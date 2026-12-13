@@ -121,7 +121,7 @@ export const maxOutboundEmailAttachments = 10
  */
 export const maxOutboundEmailAttachmentTotalBytes = 5 * 1024 * 1024
 
-export type OutboundEmailAttachmentInput = {
+type OutboundEmailAttachmentInput = {
 	filename: string
 	contentType: string
 	/** Base64-encoded attachment bytes. */
@@ -212,7 +212,7 @@ export type EmailSendResult = {
  * Provider accepted the send, but Mailbox terminal persistence failed after
  * bounded retries. The message must not be marked `failed` or resent.
  */
-export class OutboundEmailPersistenceError extends Error {
+class OutboundEmailPersistenceError extends Error {
 	override name = 'OutboundEmailPersistenceError'
 	readonly messageId: string
 	readonly providerMessageId: string | null
@@ -868,7 +868,7 @@ export async function sendOutboundEmail(
 					? mailboxMessageToEmailMessageRecord(originalRecord, input.userId)
 					: null
 				if (!original) {
-					throw new Error(
+					throw new McpCallerError(
 						`Cannot reply because original message ${input.inReplyToHeader} was not found.`,
 					)
 				}
@@ -971,7 +971,9 @@ export async function sendOutboundEmail(
 					)
 				: null
 			if (existingThreadId && !existingThread) {
-				throw new Error(`Email thread was not found: ${existingThreadId}`)
+				throw new McpCallerError(
+					`Email thread was not found: ${existingThreadId}`,
+				)
 			}
 			thread = existingThread
 				? {

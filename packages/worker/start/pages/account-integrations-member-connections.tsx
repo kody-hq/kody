@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import { orgResourcePath } from '#universal/org-pages.ts'
-import { settleConnectionResources } from '../connection-resource-settlement.ts'
+import { settleCredentialConnectionResources } from '../connection-resource-settlement.ts'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import { formatTimestampDate } from '../components/local-timestamp.tsx'
 import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
@@ -92,9 +92,7 @@ export function OrgAppMemberConnections(props: {
 			await Promise.all([
 				reload(),
 				// The page header counts the app's connections.
-				settleConnectionResources(queryClient, actorKey, orgSlug, [
-					'loadIntegrationsPage',
-				]),
+				settleCredentialConnectionResources(queryClient, actorKey, orgSlug, []),
 			])
 		} catch (error) {
 			setMessage(

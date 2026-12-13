@@ -22,7 +22,7 @@ export type AllowedPackagesWouldBlockMarker = {
 }
 
 /** Coalescing window for repeated markers in one isolate (ms). */
-export const allowedPackagesWouldBlockFlushDelayMs = 1_000
+const allowedPackagesWouldBlockFlushDelayMs = 1_000
 
 type PendingMarker = AllowedPackagesWouldBlockMarker & {
 	day: string

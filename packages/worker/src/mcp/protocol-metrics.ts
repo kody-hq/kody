@@ -22,6 +22,7 @@
  * SELECT blob1 AS lane, blob4 AS client_name, SUM(_sample_interval) AS requests
  * FROM kody_mcp_protocol_events
  * WHERE timestamp > NOW() - INTERVAL '30' DAY
+ *   AND blob1 IN ('legacy', 'modern')
  * GROUP BY lane, client_name
  * ORDER BY requests DESC
  * ```
@@ -66,14 +67,14 @@ import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export type McpProtocolLane = 'legacy' | 'modern'
+type McpProtocolLane = 'legacy' | 'modern'
 
 /**
  * How a `tools/call` identified a package (top-level or nested `target`).
  * Empty string for non-`tools/call` requests. Used as AE blob8 evidence for
  * retiring the public MCP `kody_id` input alias (#1909).
  */
-export type McpPackageIdentityParam =
+type McpPackageIdentityParam =
 	| ''
 	| 'kody_id'
 	| 'package_id'
@@ -82,9 +83,9 @@ export type McpPackageIdentityParam =
 	| 'none'
 
 /** AE blob9: whether the request's client capabilities declare MCP Events. */
-export type McpEventsClientSupport = '' | 'declared'
+type McpEventsClientSupport = '' | 'declared'
 
-export const mcpEventsExtensionId = 'io.modelcontextprotocol/events'
+const mcpEventsExtensionId = 'io.modelcontextprotocol/events'
 
 export type McpProtocolEventEnv = {
 	MCP_PROTOCOL_EVENTS?: AnalyticsEngineDataset
@@ -131,7 +132,7 @@ function hasNonEmptyString(value: unknown, key: string): boolean {
  * (`@scope/leaf`); bare names are usually plain repos or person names and are
  * not package-identity evidence.
  */
-export function classifyMcpPackageIdentityParam(
+function classifyMcpPackageIdentityParam(
 	toolArguments: unknown,
 	options?: { toolName?: string },
 ): McpPackageIdentityParam {
@@ -176,7 +177,7 @@ export function classifyMcpPackageIdentityParam(
  * Whether a capability object declares MCP Events as an object under
  * `events`, `experimental.events`, or the Events extension ID.
  */
-export function classifyMcpEventsClientSupport(
+function classifyMcpEventsClientSupport(
 	capabilities: unknown,
 ): McpEventsClientSupport {
 	if (!isRecord(capabilities)) return ''
@@ -205,8 +206,9 @@ function firstJsonRpcMessage(body: unknown): Record<string, unknown> | null {
  * first use and cached for the isolate. Keep static imports of that package
  * off the startup path (see `docs/contributing/architecture/startup-budget.md`).
  */
-export const loadMcpServerModule: () => Promise<typeof McpServerModule> =
-	isolateMemo(() => import('@modelcontextprotocol/server'))
+const loadMcpServerModule: () => Promise<typeof McpServerModule> = isolateMemo(
+	() => import('@modelcontextprotocol/server'),
+)
 
 /** Use the SDK lane predicate and extract metrics from a clone of the request. */
 export async function classifyMcpProtocolRequest(

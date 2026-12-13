@@ -30,7 +30,7 @@ import { resolveSecretPageOrgSlug } from '#mcp/secrets/package-access.ts'
 import { findSecret } from '#mcp/secrets/service.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 
-export type AllowedPackagesListEntry =
+type AllowedPackagesListEntry =
 	| { kind: 'package'; id: string; displayName: string }
 	| { kind: 'not-a-package-id'; value: string }
 
@@ -48,14 +48,14 @@ const packageCredentialKinds: ReadonlySet<string> = new Set(
 /**
  * Pure message for one mismatched credential. Never includes credential values.
  */
-export function formatCredentialAllowedPackagesPublishWarning(
+function formatCredentialAllowedPackagesPublishWarning(
 	input: CredentialAllowedPackagesPublishWarning,
 ): string {
 	const allowedList = formatAllowedPackagesList(input.allowedEntries)
 	return `Credential "${input.credentialName}" is allowed only for ${allowedList}, not ${input.packageDisplayName}, so Kody denies ${input.packageDisplayName} when it uses this credential, whether it runs on its own, through another package, or in a one-off execute run. To allow it, approve: ${input.approvalUrl}. Or move this credential use into a package that is already allowed.`
 }
 
-export function formatAllowedPackagesList(
+function formatAllowedPackagesList(
 	entries: ReadonlyArray<AllowedPackagesListEntry>,
 ): string {
 	if (entries.length === 0) return '(empty list)'
@@ -75,7 +75,7 @@ export function formatAllowedPackagesList(
 		.join(', ')
 }
 
-export function formatCredentialAllowedPackagesPublishWarnings(
+function formatCredentialAllowedPackagesPublishWarnings(
 	warnings: ReadonlyArray<CredentialAllowedPackagesPublishWarning>,
 ): string | null {
 	if (warnings.length === 0) return null
@@ -107,7 +107,7 @@ export function collectLiteralUserSecretNames(
 	return [...names].sort((left, right) => left.localeCompare(right))
 }
 
-export function resolveAllowedPackagesListEntries(input: {
+function resolveAllowedPackagesListEntries(input: {
 	allowedPackages: ReadonlyArray<string>
 	packagesById: ReadonlyMap<
 		string,

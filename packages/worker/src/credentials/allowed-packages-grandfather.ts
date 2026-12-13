@@ -36,16 +36,12 @@ import {
 	type AllowedPackagesGrandfatherSource,
 } from './allowed-packages-grant.ts'
 
-export {
-	allowedPackagesGrandfatherReason,
-	grantGrandfatheredPackageAccess,
-	type AllowedPackagesGrandfatherSource,
-} from './allowed-packages-grant.ts'
+export { grantGrandfatheredPackageAccess } from './allowed-packages-grant.ts'
 
 export const allowedPackagesGrandfatherScanLimitDefault = 50
 export const allowedPackagesGrandfatherScanLimitMax = 200
 
-export type AllowedPackagesGrandfatherPair = {
+type AllowedPackagesGrandfatherPair = {
 	ownerId: string
 	credentialId: string
 	packageId: string
@@ -142,7 +138,7 @@ type StaticPackageScan =
 	  }
 
 /** Literal user credential names the package's own published source reads. */
-export async function scanPackageUserCredentialNames(input: {
+async function scanPackageUserCredentialNames(input: {
 	env: Env
 	savedPackage: SavedPackageRecord
 }): Promise<StaticPackageScan> {

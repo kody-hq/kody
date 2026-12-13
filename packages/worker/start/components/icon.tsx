@@ -1,7 +1,8 @@
 /** @jsxImportSource react */
 /** @jsxRuntime automatic */
 import type { ReactNode } from 'react'
-import { iconGlyphs, type IconName } from './icon-glyphs.tsx'
+import { iconBrandAssets, iconGlyphs, type IconName } from './icon-glyphs.tsx'
+import { publicAsset } from '../public-assets.ts'
 
 export type { IconName } from './icon-glyphs.tsx'
 
@@ -16,12 +17,34 @@ const iconicGlyphViewBox = '3.75 3.75 16.5 16.5'
 
 const defaultIconSize = '1em'
 
+function isBrandIcon(name: IconName): name is keyof typeof iconBrandAssets {
+	return Object.hasOwn(iconBrandAssets, name)
+}
+
 export function renderIcon(
 	name: IconName,
 	options: { size?: string; title?: string } = {},
 ): ReactNode {
 	const size = options.size ?? defaultIconSize
 	const labelled = Boolean(options.title)
+	if (isBrandIcon(name)) {
+		const asset = publicAsset(`/images/icons/${iconBrandAssets[name]}.svg`)
+		return (
+			<span
+				data-icon={name}
+				aria-hidden={labelled ? undefined : 'true'}
+				role={labelled ? 'img' : undefined}
+				aria-label={options.title}
+				style={{
+					display: 'inline-block',
+					width: size,
+					height: size,
+					backgroundColor: 'currentColor',
+					mask: `url("${asset}") center / contain no-repeat`,
+				}}
+			/>
+		)
+	}
 	return (
 		<svg
 			data-icon={name}

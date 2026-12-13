@@ -54,7 +54,9 @@ function approvePublishDetailItems(
 		{
 			label: payload.package.lockedAt
 				? 'Commit in merge request'
-				: 'HEAD to publish',
+				: payload.pendingIsDefaultHead
+					? 'HEAD to publish'
+					: 'Pinned commit to publish',
 			value: <IdValue value={payload.pendingCommit} label="pending commit" />,
 		},
 	)
@@ -118,6 +120,7 @@ export function AccountPackageApprovePublishRoute({
 			{
 				packageId: payload.package.id,
 				commit: payload.pendingCommit,
+				target: payload.pendingIsDefaultHead ? 'head' : 'pinned',
 			},
 			payload.packageHref,
 		)
@@ -164,6 +167,9 @@ export function AccountPackageApprovePublishRoute({
 		payload?.pendingIsDefaultHead === false &&
 		upToDateShort != null
 	const detailItems = approvePublishDetailItems(payload)
+	const publishLabel = payload.pendingIsDefaultHead
+		? 'Publish HEAD'
+		: `Publish pinned commit ${shortCommunityCommit(payload.pendingCommit ?? '')}`
 	const checks = usePublishCommitChecks({
 		packageId: payload.package.id,
 		commit:
@@ -195,7 +201,7 @@ export function AccountPackageApprovePublishRoute({
 									? 'Nothing to publish'
 									: payload?.package.lockedAt
 										? 'Review merge requests'
-										: 'Publish HEAD'
+										: publishLabel
 				}
 				description={
 					promotedListing
@@ -208,7 +214,9 @@ export function AccountPackageApprovePublishRoute({
 									? 'No commit is available to publish from this page.'
 									: payload?.package.lockedAt
 										? 'Push changes to a branch and open a merge request. The owner reviews and merges changes on the website.'
-										: 'Review the files that changed since the last publish, then publish default-branch HEAD. Runtime keeps using the published commit until you do.'
+										: payload.pendingIsDefaultHead
+											? 'Review the files that changed since the last publish, then publish default-branch HEAD. Runtime keeps using the published commit until you do.'
+											: 'Review the files that changed since the last publish, then publish the pinned commit, not the current default-branch HEAD.'
 				}
 				currentHref={currentHref}
 			/>
@@ -362,7 +370,7 @@ export function AccountPackageApprovePublishRoute({
 									variant="primary"
 									onClick={() => void promoteCommit()}
 								>
-									{busy ? 'Publishing…' : 'Publish HEAD'}
+									{busy ? 'Publishing…' : publishLabel}
 								</Button>
 								<Button
 									href={payload.packageHref}

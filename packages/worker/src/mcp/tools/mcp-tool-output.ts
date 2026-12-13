@@ -15,14 +15,6 @@ import { z } from 'zod'
 export type McpToolOutputFields = Record<string, z.ZodType>
 
 /**
- * Infer the structuredContent object type from a tool's registered Zod field
- * record, preserving required vs optional the same way `z.object(fields)` does
- * (for example `operationId` stays required on the api tool).
- */
-export type StructuredContentFromFields<T extends McpToolOutputFields> =
-	z.infer<z.ZodObject<T>>
-
-/**
  * Convert a tool's Zod output field record to the JSON Schema shape tools/list
  * advertises (`additionalProperties: false` at the root).
  */

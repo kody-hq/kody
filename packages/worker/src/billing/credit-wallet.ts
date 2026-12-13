@@ -36,7 +36,7 @@ import {
 } from '#worker/entitlements/service.ts'
 import { readMonthlyComputeUsage } from './compute-overage-usage.ts'
 
-export type CreditWalletRow = {
+type CreditWalletRow = {
 	user_id: string
 	balance_micro_usd: number
 	auto_refill_enabled: number
@@ -79,7 +79,7 @@ const walletColumns = `user_id, balance_micro_usd, auto_refill_enabled,
 	auto_refill_failed_at, notify_auto_refilled, notify_monthly_cap,
 	notify_low_balance, created_at, updated_at`
 
-export function toCreditWallet(row: CreditWalletRow): CreditWallet {
+function toCreditWallet(row: CreditWalletRow): CreditWallet {
 	return {
 		userId: row.user_id,
 		balanceMicroUsd: Number(row.balance_micro_usd),

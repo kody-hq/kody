@@ -13,7 +13,7 @@ import {
 	mapGitRemotePushAuthFailure,
 } from './git-remote-scope.ts'
 
-export const artifactsGitRequestTimeoutMs = 8_000
+const artifactsGitRequestTimeoutMs = 8_000
 
 export class ArtifactsGitTimeoutError extends Error {
 	constructor(timeoutMs: number, options?: { cause?: unknown }) {

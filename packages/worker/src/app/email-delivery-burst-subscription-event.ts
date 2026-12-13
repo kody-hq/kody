@@ -1,8 +1,6 @@
 export const emailDeliveryBurstTopic = 'email.delivery.burst'
 
-export const emailDeliveryBurstEventTopics = [emailDeliveryBurstTopic] as const
-
-export type EmailDeliveryBurstTopic = typeof emailDeliveryBurstTopic
+type EmailDeliveryBurstTopic = typeof emailDeliveryBurstTopic
 
 export type EmailDeliveryBurstEvent = {
 	event: EmailDeliveryBurstTopic
@@ -11,14 +9,6 @@ export type EmailDeliveryBurstEvent = {
 	window_minutes: number
 	insights_url: string
 	observed_at: string
-}
-
-export function isEmailDeliveryBurstEventTopic(
-	value: string,
-): value is EmailDeliveryBurstTopic {
-	return (emailDeliveryBurstEventTopics as ReadonlyArray<string>).includes(
-		value,
-	)
 }
 
 export function buildEmailDeliveryBurstEvent(input: {

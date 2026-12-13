@@ -229,7 +229,7 @@ test('reconcileArtifactsPushes waits on a pending credential-needs request only 
 							},
 							async first<T>() {
 								if (query.includes('locked_at')) {
-									return { locked_at: null } as T
+									return { locked_at: null, kody_id: 'package-one' } as T
 								}
 								throw new Error(`Unexpected first: ${query}`)
 							},
@@ -313,7 +313,7 @@ function createPackageSourceEnv(input: {
 							},
 							async first<T>() {
 								if (query.includes('locked_at')) {
-									return { locked_at: null } as T
+									return { locked_at: null, kody_id: 'package-one' } as T
 								}
 								throw new Error(`Unexpected first: ${query}`)
 							},
@@ -396,6 +396,12 @@ test('reconcileArtifactsPushes dispatches one durable publish run for a pushed H
 		workflowName: reconciledPushPublishWorkflowName,
 		durableCode: reconciledPushPublishWorkflowCode,
 		enqueuedCommit: 'commit-new',
+		packageContext: {
+			packageId: 'pkg-1',
+			kodyId: 'package-one',
+			sourceId: 'source-package',
+		},
+		reconcile: true,
 		// A commit pushed again after it was replaced publishes again.
 		rerunComplete: true,
 		durableParams: {
@@ -426,6 +432,33 @@ test('reconcileArtifactsPushes dispatches one durable publish run for a pushed H
 		}),
 	)
 })
+
+test.each([
+	['active_publish', 'activePublishSkipped'],
+	['failed_publish', 'failedHeadSkipped'],
+] as const)(
+	'reconcile counts a %s skip and moves the cursor',
+	async (reason, count) => {
+		mockModule.resolveArtifactSourceHead.mockResolvedValue({
+			branch: 'main',
+			commit: 'commit-new',
+		})
+		mockModule.dispatchDurableRun.mockReset()
+		mockModule.dispatchDurableRun.mockResolvedValueOnce({
+			kind: 'skipped',
+			reason,
+		})
+		const updates: Array<Array<unknown>> = []
+		const result = await reconcileArtifactsPushes({
+			env: createPackageSourceEnv({ updates }),
+			baseUrl: 'https://kody.test',
+			now: new Date('2026-08-04T12:00:00.000Z'),
+		})
+		expect(result).toMatchObject({ dispatched: 0, errors: 0, [count]: 1 })
+		expect(updates).toHaveLength(1)
+		expect(updates[0]?.[0]).toContain('last_external_check_at')
+	},
+)
 
 test('reconcileArtifactsPushes counts a failed dispatch as an error and moves the cursor', async () => {
 	mockModule.pendingApproval = null

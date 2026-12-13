@@ -317,7 +317,7 @@ test('soft-delete tombstones memberships with the org even when a later step fai
 })
 
 test('org soft delete revokes team-bound API tokens and bootstrap codes', async () => {
-	const { env, appDb } = await createHarness()
+	const { env, appDb, auditDb } = await createHarness()
 	const orgId = ownerIdFromStored('org-token-revoke')
 	const memberId = 'member-token-1'
 	await seedOrg(appDb, orgId, 'token-revoke')
@@ -361,6 +361,10 @@ test('org soft delete revokes team-bound API tokens and bootstrap codes', async 
 		.bind(memberId, orgId, ts, ts)
 		.run()
 
+	await appDb
+		.prepare(`UPDATE api_tokens SET last_used_at = ? WHERE id = 'token-team'`)
+		.bind(now.toISOString())
+		.run()
 	const deleted = await softDeleteOrg({
 		env,
 		orgId,
@@ -381,6 +385,23 @@ test('org soft delete revokes team-bound API tokens and bootstrap codes', async 
 		.first<{ revoked_at: string | null; deleted_at: string | null }>()
 	expect(otherToken?.revoked_at).toBeNull()
 	expect(otherToken?.deleted_at).toBeNull()
+	expect(
+		await auditDb
+			.prepare(
+				`SELECT resource_id, actor_user_id, target_user_id, details_json FROM org_audit_events
+			 WHERE action = 'token.api_token.revoked'`,
+			)
+			.all(),
+	).toMatchObject({
+		results: [
+			{
+				resource_id: 'token-team',
+				actor_user_id: 'actor-1',
+				target_user_id: memberId,
+				details_json: JSON.stringify({ reason: 'org_deleted' }),
+			},
+		],
+	})
 	const boot = await appDb
 		.prepare(
 			`SELECT COUNT(*) AS n FROM cli_credential_bootstrap_codes WHERE id = 'boot-team'`,

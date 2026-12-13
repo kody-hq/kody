@@ -195,7 +195,7 @@ async function setup() {
 		const mintVisit = async (scopes: Array<string>) =>
 			(
 				await mintPackageAppVisitTicket({
-					env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+					env,
 					visitor: { userId: ada.personId, username: 'ada', role: 'owner' },
 					owner: {
 						userId: input.ownerOrgId,

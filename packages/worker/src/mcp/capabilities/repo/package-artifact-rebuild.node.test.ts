@@ -182,6 +182,7 @@ function rebuild(
 		}
 		publishedCommit?: string
 		force?: boolean
+		signal?: AbortSignal
 		targets?: Array<Target>
 	} = {},
 ) {
@@ -322,6 +323,34 @@ test('isolated rebuild skips already-built or unchanged targets and does not sta
 	})
 	expect(mockModule.stagePublishedPackageArtifactRebuild).not.toHaveBeenCalled()
 })
+
+test.each([true, false])(
+	'an aborted rebuild stops filtering and reusing targets (isolated: %s)',
+	async (isolated) => {
+		const { run } = setup({ targets: sampleTargets, isolated })
+		const controller = new AbortController()
+		const reason = new Error('wave cancelled')
+		mockModule.reusePublishedPackageArtifactIfUnchanged.mockImplementationOnce(
+			async ({ signal }) => {
+				expect(signal).toBe(controller.signal)
+				controller.abort(reason)
+				return true
+			},
+		)
+		await expect(rebuild({ signal: controller.signal })).rejects.toBe(reason)
+		expect(
+			mockModule.isPublishedPackageArtifactBuiltForCommit,
+		).toHaveBeenCalledTimes(1)
+		expect(
+			mockModule.reusePublishedPackageArtifactIfUnchanged,
+		).toHaveBeenCalledTimes(1)
+		expect(
+			mockModule.stagePublishedPackageArtifactRebuild,
+		).not.toHaveBeenCalled()
+		expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
+		expect(run).not.toHaveBeenCalled()
+	},
+)
 
 test('a package with many exports loads current artifacts in bounded passes, not all at once', async () => {
 	// A large package (kody-factory has 150 artifact targets) used to hydrate
@@ -1074,4 +1103,45 @@ test('a failed uploaded-build batch keeps the commit off serving, and a retry re
 	}
 	expect(mockModule.finishPublishBuild).toHaveBeenCalledTimes(1)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+})
+
+test('uploaded build skips already-stored targets before fanning out to throwaway isolates', async () => {
+	const persistUploaded = vi.fn(
+		async (input: { targets: Array<ManyExportTarget> }) => ({
+			ok: true,
+			message: 'stored',
+			results: storedResults(input.targets),
+		}),
+	)
+	const { discard } = setup({ persistUploaded })
+	stageManyExports()
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: 0,
+	})
+	expect(persistUploaded).not.toHaveBeenCalled()
+	expect(discard).toHaveBeenCalledWith(stagingKey)
+	expect(mockModule.finishPublishBuild).toHaveBeenCalledWith(
+		expect.objectContaining({
+			buildId: uploadedBuild.buildId,
+			status: 'committed',
+		}),
+	)
+	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+
+	// Partial: only unbuilt targets are persisted in throwaway isolates.
+	persistUploaded.mockClear()
+	const missingTarget = manyExportTargets[0]!
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
+		async ({ target }: { target: ManyExportTarget }) =>
+			target.entryPoint !== missingTarget.entryPoint ||
+			target.bundleKind !== missingTarget.bundleKind,
+	)
+
+	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+		rebuiltTargetCount: 1,
+	})
+	expect(persistUploaded).toHaveBeenCalledTimes(1)
+	expect(persistUploaded.mock.calls[0]?.[0]?.targets).toEqual([missingTarget])
 })

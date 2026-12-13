@@ -1,4 +1,4 @@
-export const defaultRequiredPackageDocs = {
+const defaultRequiredPackageDocs = {
 	'README.md': '# Test package\n\n## Intent\n\nTest package.\n',
 	'AGENTS.md': '# Agents\n\nImport the root export and smoke-test it.\n',
 } as const

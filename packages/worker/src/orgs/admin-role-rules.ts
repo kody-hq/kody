@@ -1,8 +1,10 @@
 /**
- * Who may hand out, change, or take away the Owner and Admin roles. Admin has
- * Owner authority, but only an Owner may touch an Owner (change, demote,
- * remove, or promote to Owner). A Member who was granted `member:write` or
- * `member:delete` cannot reach either role.
+ * Who may hand out, change, or take away the Owner, Admin, and Billing roles.
+ * Admin has Owner authority, but only an Owner may touch an Owner (change,
+ * demote, remove, or promote to Owner). Billing carries `billing:read` and
+ * `billing:write`, so only an Owner or Admin may assign or unassign it. A
+ * Member who was granted `member:write` or `member:delete` cannot reach any of
+ * these roles.
  */
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { hasOwnerAuthority } from '#worker/authorization/authorize.ts'
@@ -30,6 +32,12 @@ export function roleChangeDenial(input: {
 	) {
 		return 'Only an Owner or Admin can change the Admin role.'
 	}
+	if (
+		(currentRole === 'billing' || nextRole === 'billing') &&
+		!hasOwnerAuthority(actor)
+	) {
+		return 'Only an Owner or Admin can change the Billing role.'
+	}
 	return null
 }
 
@@ -47,7 +55,10 @@ export function removalDenial(input: {
 	return null
 }
 
-/** Why `actor` may not invite (or revoke an invite) for `role`, or null. */
+/**
+ * Why `actor` may not invite (or revoke an invite or invite link) for `role`,
+ * or null.
+ */
 export function inviteRoleDenial(input: {
 	actor: RoleActor
 	role: string
@@ -57,6 +68,9 @@ export function inviteRoleDenial(input: {
 	}
 	if (input.role === 'admin' && !hasOwnerAuthority(input.actor)) {
 		return 'Only an Owner or Admin can invite an Admin.'
+	}
+	if (input.role === 'billing' && !hasOwnerAuthority(input.actor)) {
+		return 'Only an Owner or Admin can invite a Billing member.'
 	}
 	return null
 }

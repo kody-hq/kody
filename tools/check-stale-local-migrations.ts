@@ -30,12 +30,24 @@ import { executeWranglerD1 } from './wrangler-d1-execute.ts'
  */
 export const disposableE2ePersistPath = '.wrangler/state/e2e'
 
+/** Same default as `playwright.config.ts` when `PLAYWRIGHT_PORT` is unset. */
+export const defaultE2eWebServerPort = '3847'
+
+/**
+ * Persist dir for the e2e web server on `port`. Other ports get their own
+ * dir, so a concurrent run on another port does not share D1 files.
+ */
+export function e2ePersistPathForPort(
+	port: string | undefined = process.env.PLAYWRIGHT_PORT,
+) {
+	return !port || port === defaultE2eWebServerPort
+		? disposableE2ePersistPath
+		: `${disposableE2ePersistPath}-${port}`
+}
+
 export function isDisposableLocalPersistPath(persistTo: string) {
 	const normalized = persistTo.replaceAll('\\', '/').replace(/\/+$/, '')
-	return (
-		normalized === disposableE2ePersistPath ||
-		normalized.endsWith(`/${disposableE2ePersistPath}`)
-	)
+	return /(^|\/)\.wrangler\/state\/e2e(-\d+)?$/.test(normalized)
 }
 
 /**

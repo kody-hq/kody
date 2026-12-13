@@ -28,6 +28,7 @@ export function mappingEditorKey(
 				'trigger',
 				target.trigger.kind,
 				target.trigger.name,
+				target.trigger.endpointId ?? '',
 				target.enablementId ?? '',
 				target.createInstance ? 'new' : '',
 				needKey,
@@ -164,6 +165,7 @@ export function triggerWillEnable(
 ) {
 	if (!trigger.canEdit || draft.mode === 'inherit') return false
 	if (target?.type === 'trigger' && target.createInstance) return true
+	if (target?.type === 'trigger' && target.trigger.endpointId) return false
 	return trigger.enablement === null
 }
 
@@ -177,6 +179,7 @@ export function triggerDraftProblem(
 	if (target?.type === 'trigger' && target.createInstance) {
 		return 'Inheriting writes nothing, so it would not create another instance. Pick a credential (or none on purpose), or use Add another instance for defaults.'
 	}
+	if (target?.type === 'trigger' && target.trigger.endpointId) return null
 	if (trigger.enablement !== null) return null
 	return 'This trigger is off, and inheriting writes nothing, so it would stay off. Pick a credential (or none on purpose) to turn it on with this mapping.'
 }

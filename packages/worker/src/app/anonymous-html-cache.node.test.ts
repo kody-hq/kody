@@ -32,6 +32,20 @@ const sharedHtml = {
 	vary: 'Cookie',
 }
 
+test.each([
+	'__Host-kody_session',
+	'kody_accounts',
+	'__Host-kody_accounts',
+	'kody_add_account',
+	'__Host-kody_add_account',
+])('anonymous HTML is not shared with a %s cookie', (name) => {
+	expect(
+		pageCache('/login', {
+			request: request('https://example.com/login', `other=1; ${name}=opaque`),
+		}),
+	).toEqual(noStore)
+})
+
 test('anonymous marketing HTML is cacheable only without a session', () => {
 	const sharedPaths = [
 		'/',

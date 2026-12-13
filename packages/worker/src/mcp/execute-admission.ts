@@ -59,7 +59,7 @@ export const executeRateLimitedErrorCode = 'execute_rate_limited' as const
  * params runs normally.
  */
 export const identicalExecuteCallsPerWindow = 20
-export const identicalExecuteCallWindowMs = 60_000
+const identicalExecuteCallWindowMs = 60_000
 
 export const executeLoopDetectedErrorCode = 'execute_loop_detected' as const
 
@@ -67,7 +67,7 @@ export const executeLoopDetectedErrorCode = 'execute_loop_detected' as const
  * Brake refusals are caller-clearable (wait or stop looping), so they are
  * {@link McpCallerError}s: they stay on `mcp-event` lines and out of Sentry.
  */
-export class ExecuteLoopDetectedError extends McpCallerError {
+class ExecuteLoopDetectedError extends McpCallerError {
 	readonly code = executeLoopDetectedErrorCode
 	readonly retryAfterMs: number
 
@@ -322,7 +322,7 @@ export function claimedUsageForNow(
 	return utcDayKey(claimed.claimedAt) === utcDayKey(now) ? claimed.usage : null
 }
 
-export type ExecuteUsageWindow = {
+type ExecuteUsageWindow = {
 	used: number
 	limit: number
 	remaining: number

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
 import { processCommunityIcon } from '#worker/community/community-icon.ts'
@@ -163,7 +164,9 @@ export async function setPlatformOauthAppLogo(input: {
 		includeDisabled: true,
 	})
 	if (!app) {
-		throw new Error(`Platform OAuth app "${input.slug}" was not found.`)
+		throw new McpCallerError(
+			`Platform OAuth app "${input.slug}" was not found.`,
+		)
 	}
 	const previousKey = app.logoKey
 

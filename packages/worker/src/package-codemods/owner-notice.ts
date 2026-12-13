@@ -17,8 +17,8 @@ import {
  * recipient, naming each affected package, what breaks, and how to fix it.
  */
 
-export const packageOwnerNoticeKvKeyPrefix = 'package-owner-notice:v1'
-export const packageOwnerNoticeClaimTtlSeconds = 180 * 24 * 60 * 60
+const packageOwnerNoticeKvKeyPrefix = 'package-owner-notice:v1'
+const packageOwnerNoticeClaimTtlSeconds = 180 * 24 * 60 * 60
 export const packageOwnerNoticeDefaultLimit = 20
 export const packageOwnerNoticeMaxLimit = 50
 export const packageOwnerNoticeIdPattern = /^[a-z0-9][a-z0-9-]{2,79}$/
@@ -53,7 +53,7 @@ export type PackageOwnerNoticePackage = {
 	findings: Array<string>
 }
 
-export type PackageOwnerNoticeOwner = {
+type PackageOwnerNoticeOwner = {
 	ownerId: string
 	status: PackageOwnerNoticeStatus
 	recipientCount: number

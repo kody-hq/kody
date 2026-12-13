@@ -1,16 +1,27 @@
 import { execFileSync } from 'node:child_process'
 import { appendFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
+import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { seedCandidateProbe } from './candidate-package-fixture.ts'
 import { runPackageProbes } from './deploy-package-probe.ts'
-import { readLedgerTuple } from './production-worker-ledger.ts'
 import {
+	cleanupPreviewResources,
+	prRehearsalStackNames,
+	prRehearsalStackPattern,
+} from './preview-resources.ts'
+import { readLedgerTuple } from './production-worker-ledger.ts'
+import { parseJsonc } from './resource-utils.ts'
+import {
+	candidateAccount,
 	candidateStack,
+	IncompatibleRehearsalMigrationHistory,
 	inspectCandidateTopology,
 	prepareCandidateStack,
 	rehearsalProbeStack,
 	rehearsalStack,
+	resolvePrRehearsalStacks,
 } from './worker-candidate-stack.ts'
 import { releaseWorkers } from './worker-release-bundles.ts'
 import { runWorkerPromotion, type VersionTuple } from './worker-promotion.ts'
@@ -23,6 +34,75 @@ function git(...args: Array<string>) {
 		encoding: 'utf8',
 		stdio: ['ignore', 'pipe', 'inherit'],
 	}).trim()
+}
+
+const migrationConfigs = [
+	'packages/worker/wrangler.jsonc',
+	'packages/platform-worker/wrangler.jsonc',
+	'packages/runtime-worker/wrangler.jsonc',
+	'packages/jobs-worker/wrangler.jsonc',
+	'packages/push-queue-worker/wrangler.jsonc',
+]
+
+function migrationHistories(source: string) {
+	type Config = { migrations?: unknown }
+	const { migrations, env } = parseJsonc<
+		Config & { env?: Record<string, Config> }
+	>(source)
+	return {
+		migrations,
+		environments: Object.fromEntries(
+			Object.entries(env ?? {})
+				.filter(([, config]) => config.migrations !== undefined)
+				.map(([name, config]) => [name, config.migrations]),
+		),
+	}
+}
+
+export function hasPrRehearsalMigrationChanges(commit: string, runGit = git) {
+	const base = `${commit}^1`
+	const paths = runGit(
+		'diff',
+		'--name-only',
+		'--no-renames',
+		base,
+		commit,
+		'--',
+		...migrationConfigs,
+		...defaultKnownMigrationDirectories,
+	).split('\n')
+	return paths.some((path) => {
+		if (path.endsWith('.sql')) return true
+		if (!migrationConfigs.includes(path)) return false
+		return !isDeepStrictEqual(
+			migrationHistories(runGit('show', `${base}:${path}`)),
+			migrationHistories(runGit('show', `${commit}:${path}`)),
+		)
+	})
+}
+
+export async function runPrRehearsal(
+	ref: string,
+	migrationChanges: boolean,
+	rehearse: (
+		stacks: ReturnType<typeof resolvePrRehearsalStacks>,
+		isolated: boolean,
+	) => Promise<void>,
+	prepareIsolated: (
+		stacks: ReturnType<typeof resolvePrRehearsalStacks>,
+	) => Promise<void>,
+) {
+	if (!migrationChanges) {
+		try {
+			return await rehearse(resolvePrRehearsalStacks(ref, false), false)
+		} catch (error) {
+			if (!(error instanceof IncompatibleRehearsalMigrationHistory)) throw error
+			console.log('Shared rehearsal migration history is incompatible.')
+		}
+	}
+	const stacks = resolvePrRehearsalStacks(ref, true)
+	await prepareIsolated(stacks)
+	await rehearse(stacks, true)
 }
 
 function pushRehearsalRef(
@@ -46,6 +126,27 @@ function pushRehearsalRef(
 
 const prRehearsalStateRef = 'refs/heads/deploy-state/pr-rehearsal'
 
+export function createPrRehearsalStateCommit(
+	state: {
+		commit: string
+		runId: string
+		starting: VersionTuple
+		candidate: VersionTuple
+	},
+	runGit = git,
+) {
+	return runGit(
+		'-c',
+		'user.name=Kody Deploy',
+		'-c',
+		'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+		'commit-tree',
+		runGit('mktree'),
+		'-m',
+		JSON.stringify(state),
+	)
+}
+
 function rehearsalRef(kind: 'freeze' | 'tuple', id: string) {
 	if (!runIdPattern.test(id))
 		throw new Error('Expected a numeric rehearsal run ID.')
@@ -55,6 +156,24 @@ function rehearsalRef(kind: 'freeze' | 'tuple', id: string) {
 function assertTuple(actual: VersionTuple, expected: VersionTuple) {
 	if (releaseWorkers.some((worker) => actual[worker] !== expected[worker]))
 		throw new Error('Unexpected isolated rehearsal tuple.')
+}
+
+async function cleanupPrRehearsalStacks(
+	stacks: ReturnType<typeof resolvePrRehearsalStacks>,
+) {
+	const names = Object.values(stacks)
+	if (names.some((name) => !prRehearsalStackPattern.test(name)))
+		throw new Error('Expected temporary PR rehearsal fleets.')
+	const account = candidateAccount()
+	const outcomes = await Promise.allSettled(
+		names.map((workerName) =>
+			cleanupPreviewResources({ ...account, workerName, dryRun: false }),
+		),
+	)
+	for (const outcome of outcomes)
+		if (outcome.status === 'rejected') console.error(outcome.reason)
+	if (outcomes.some(({ status }) => status === 'rejected'))
+		throw new Error('Could not clean up temporary PR rehearsal fleets.')
 }
 
 async function deployGate(input: Parameters<typeof prepareCandidateStack>[0]) {
@@ -152,9 +271,68 @@ async function run(mode: string, root: string) {
 		)
 		return
 	}
+	if (mode === 'pr') {
+		if (event !== 'pull_request' || !ref)
+			throw new Error('PR rehearsal requires a pull request merge ref.')
+		const probeAppFront = Boolean(
+			git(
+				'diff',
+				'--name-only',
+				`${commit}^1`,
+				commit,
+				'--',
+				'tools/ci/package-app-release.ts',
+				'tools/build-app-front.ts',
+				'packages/worker/src/package-app-front.ts',
+				'packages/worker/src/package-app-http.ts',
+				'packages/worker/src/app-compute-worker.ts',
+				'packages/worker/src/app-compute-binding.ts',
+			),
+		)
+		await runPrRehearsal(
+			ref,
+			probeAppFront || hasPrRehearsalMigrationChanges(commit),
+			async (stacks) => {
+				await rehearse({ stacks, mode, root, tree, commit, id, probeAppFront })
+			},
+			async (stacks) => {
+				await appendFile(output, 'isolated=true\n')
+				console.log('Using temporary PR rehearsal fleets.')
+				await cleanupPrRehearsalStacks(stacks)
+			},
+		)
+		return
+	}
+	await rehearse({
+		stacks: { gate: rehearsalProbeStack, target: rehearsalStack },
+		mode,
+		root,
+		tree,
+		commit,
+		id,
+	})
+}
+
+async function rehearse({
+	stacks,
+	mode,
+	root,
+	tree,
+	commit,
+	id,
+	probeAppFront = false,
+}: {
+	stacks: ReturnType<typeof resolvePrRehearsalStacks>
+	mode: string
+	root: string
+	tree: string
+	commit: string
+	id: string
+	probeAppFront?: boolean
+}) {
 	const isNormalDeploy = mode === 'normal' || mode === 'pr'
 	const gateTarget = await deployGate({
-		stack: rehearsalProbeStack,
+		stack: stacks.gate,
 		root,
 		tree,
 		commit,
@@ -166,9 +344,10 @@ async function run(mode: string, root: string) {
 		gate = await seedCandidateProbe({ ...gateTarget, broken: true })
 	} else if (isNormalDeploy) {
 		await runPackageProbes(gate)
+		if (probeAppFront) await gateTarget.probePackageAppFront()
 	}
 	const target = await prepareCandidateStack({
-		stack: rehearsalStack,
+		stack: stacks.target,
 		root,
 		tree,
 		commit,
@@ -176,7 +355,7 @@ async function run(mode: string, root: string) {
 		migrateRehearsal: isNormalDeploy,
 	})
 	const starting = await target.readLive()
-	const live = await seedCandidateProbe({ ...target, broken: false })
+	let live: Awaited<ReturnType<typeof seedCandidateProbe>> | undefined
 	let promoted = 0
 	let failedBefore = false
 	let failedAfter = 0
@@ -191,7 +370,14 @@ async function run(mode: string, root: string) {
 					throw new Error('Injected rehearsal post-promotion failure.')
 				}
 				try {
-					await runPackageProbes(phase === 'before' ? gate : live)
+					const probe =
+						phase === 'before'
+							? gate
+							: (live ??= await seedCandidateProbe({
+									...target,
+									broken: false,
+								}))
+					await runPackageProbes(probe)
 				} catch (error) {
 					if (phase === 'before') failedBefore = true
 					throw error
@@ -212,21 +398,12 @@ async function run(mode: string, root: string) {
 			`Both probe lanes passed before and after ${promoted} isolated Worker promotions: ${JSON.stringify({ starting, candidate })}`,
 		)
 		if (mode === 'pr') {
-			const stateCommit = git(
-				'-c',
-				'user.name=Kody Deploy',
-				'-c',
-				'user.email=41898282+github-actions[bot]@users.noreply.github.com',
-				'commit-tree',
-				tree,
-				'-m',
-				JSON.stringify({
-					commit,
-					runId: id,
-					starting,
-					candidate,
-				}),
-			)
+			const stateCommit = createPrRehearsalStateCommit({
+				commit,
+				runId: id,
+				starting,
+				candidate,
+			})
 			pushRehearsalRef(stateCommit, prRehearsalStateRef, { force: true })
 			console.log(`Recorded PR rehearsal state: ${prRehearsalStateRef}`)
 		} else {
@@ -274,6 +451,8 @@ if (isExecutedDirectly(import.meta.url)) {
 	const [mode, root] = process.argv.slice(2)
 	if (mode === 'inspect') {
 		console.log(await inspectCandidateTopology(rehearsalProbeStack))
+	} else if (mode === 'cleanup-pr') {
+		await cleanupPrRehearsalStacks(prRehearsalStackNames(root ?? ''))
 	} else {
 		if (!mode || !root)
 			throw new Error(

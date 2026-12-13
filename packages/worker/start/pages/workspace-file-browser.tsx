@@ -372,6 +372,13 @@ export function WorkspaceFileBrowser<T extends BrowserEntry>({
 													file.id === packagesFolder.id ? 'packages' : undefined
 												}
 												href={href(file.id)}
+												preload={
+													!itemHref &&
+													onSelectionChange &&
+													file.id !== packagesFolder.id
+														? false
+														: undefined
+												}
 												aria-current={
 													path[index]?.id === file.id ? 'true' : undefined
 												}

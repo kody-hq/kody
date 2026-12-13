@@ -8,6 +8,7 @@ test('equivalent bundles share one staged KV write per key', async () => {
 	const input = {
 		kv,
 		stagingKey: 'fixture',
+		stagingTtlSeconds: 3600,
 		writes: new Map(),
 		bundle: {
 			mainModule: 'index.js',
@@ -23,4 +24,7 @@ test('equivalent bundles share one staged KV write per key', async () => {
 	const keys = put.mock.calls.map(([key]) => key)
 	expect(keys.length).toBeGreaterThan(0)
 	expect(new Set(keys).size).toBe(keys.length)
+	expect(put).toHaveBeenCalledWith(results[0]!.key, expect.any(String), {
+		expirationTtl: 3600,
+	})
 })

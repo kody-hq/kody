@@ -4,10 +4,6 @@ import {
 	readWebsiteAuthProviders,
 	startWebsiteOAuth,
 } from '#start/server/auth-mutations'
-import {
-	emptyPublicFormProtection,
-	type PublicFormProtectionFields,
-} from '#universal/public-form-protection.ts'
 
 type AuthProviderInfo = { id: string; label: string }
 export type PublicAuthConfig = {
@@ -66,9 +62,13 @@ export function useSocialSignIn() {
 		async function startSocialSignIn(
 			providerId: string,
 			redirectTo: string | null,
-			protection: PublicFormProtectionFields = emptyPublicFormProtection(),
-			signal?: AbortSignal,
+			options?: {
+				signal?: AbortSignal
+				addAccount?: boolean
+				reauthIndex?: number
+			},
 		): Promise<string | null> {
+			const { signal, addAccount, reauthIndex } = options ?? {}
 			const payload = await send({
 				data: {
 					provider: providerId,
@@ -76,7 +76,7 @@ export function useSocialSignIn() {
 						buildProviderStartPath(providerId, redirectTo),
 						'http://localhost',
 					).search,
-					body: { ...protection },
+					body: addAccount ? { addAccount, reauthIndex } : {},
 				},
 				signal,
 			})

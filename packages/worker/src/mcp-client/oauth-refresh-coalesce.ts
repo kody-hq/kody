@@ -34,7 +34,7 @@ type RefreshFlightMaps = {
 const refreshFlights = new WeakMap<object, RefreshFlightMaps>()
 
 /** How long a successful refresh response stays shareable after the HTTP round-trip. */
-export const mcpOAuthRefreshCoalesceGraceMs = 30_000
+const mcpOAuthRefreshCoalesceGraceMs = 30_000
 
 function tokenRequestParamsFromBody(body: unknown): URLSearchParams | null {
 	if (typeof body === 'string') {

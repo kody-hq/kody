@@ -51,9 +51,7 @@ const recentLedgerLimit = 10
  * framed as a ceiling on credits (not a tier a balance unlocks). Stock is on
  * the Pro subscription, not listed.
  */
-export function listCreditsCeilingLimits(
-	seats = 1,
-): Array<AccountCreditsLimit> {
+function listCreditsCeilingLimits(seats = 1): Array<AccountCreditsLimit> {
 	const limits: Array<AccountCreditsLimit> = []
 	for (const resource of creditsUnlockedResources) {
 		limits.push({

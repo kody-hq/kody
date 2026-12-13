@@ -1,7 +1,7 @@
 import { clearOutboundDeliveryPause } from '#worker/email/outbound-consecutive-failures.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { authorize } from '#worker/authorization/authorize.ts'
+import { authorize, authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import {
 	deleteEmailMessage,
 	setEmailMessageClassification,
@@ -159,7 +159,8 @@ export async function classifyAccountEmailMessage({
 
 /**
  * Explicit "block this sender" follow-up offered after marking spam. The rule
- * address comes from the stored message, never from the client.
+ * address comes from the stored message, never from the client. Sender rules
+ * apply to every inbox in the org, so a grant on one inbox is not enough.
  */
 export async function blockAccountEmailSender({
 	env,
@@ -167,7 +168,7 @@ export async function blockAccountEmailSender({
 	request,
 	messageId,
 }: EmailMutationContext) {
-	await authorize({ env, request: user.request }, 'email:write')
+	await authorizeOrgWide({ env, request: user.request }, 'email:write')
 	if (!messageId.trim())
 		return operationResult({ ok: false, error: 'Message id is required.' }, 400)
 	const ownerId = ownerIdFromCaller({
@@ -234,11 +235,12 @@ export async function blockAccountEmailSender({
 	}
 }
 
+/** The outbound pause covers the whole org mailbox, so resuming is org-wide. */
 export async function resumeAccountOutboundDelivery({
 	env,
 	user,
 }: Omit<EmailMutationContext, 'messageId'>) {
-	await authorize({ env, request: user.request }, 'email:write')
+	await authorizeOrgWide({ env, request: user.request }, 'email:write')
 	await clearOutboundDeliveryPause({
 		db: env.APP_DB,
 		ownerId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),

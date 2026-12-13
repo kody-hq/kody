@@ -12,7 +12,7 @@ import {
 
 const heavyWorkOffloadGuideId = 'heavy_work_offload'
 
-export const publishLargePackagesDocsUrl =
+const publishLargePackagesDocsUrl =
 	'https://kody.codes/docs/publish-large-packages'
 
 export const publishSourceSizeLimitBuildAdvice =
@@ -24,7 +24,7 @@ export const publishSourceSizeLimitBuildAdvice =
  * on an execution context you operate. Not flag-gated: the docs page says
  * when those builds are available.
  */
-export const executionContextPublishDocsUrl =
+const executionContextPublishDocsUrl =
 	'https://kody.codes/docs/execution-contexts#try-publishing-from-a-context'
 
 /** `--build local` and `--context` publishes need this experiment on; `dev check --build local` does not. */

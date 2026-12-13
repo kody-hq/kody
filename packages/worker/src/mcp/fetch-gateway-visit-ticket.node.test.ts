@@ -1,4 +1,7 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -10,26 +13,10 @@ import { mintPackageAppVisitTicket } from '#worker/package-runtime/package-app-v
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 
 const userMeter = createInMemoryUserMeterEnv()
+const sqlite = new DatabaseSync(':memory:')
+applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 const env = {
-	APP_DB: {
-		prepare() {
-			return {
-				bind() {
-					return {
-						async first() {
-							return null
-						},
-						async all() {
-							return { results: [], meta: { changes: 0 } }
-						},
-						async run() {
-							return { meta: { changes: 0 } }
-						},
-					}
-				},
-			}
-		},
-	} as unknown as D1Database,
+	APP_DB: createD1FromSqlite(sqlite),
 	...userMeter.env,
 	SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	SENTRY_ENVIRONMENT: 'test',

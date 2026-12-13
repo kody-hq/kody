@@ -242,6 +242,7 @@ export async function listMemoriesByIds(
 	userId: string,
 	options: {
 		ids: Array<string>
+		includeDeleted?: boolean
 		statuses?: Array<McpMemoryRow['status']>
 	},
 ): Promise<Array<McpMemoryRow>> {
@@ -252,9 +253,10 @@ export async function listMemoriesByIds(
 		? `AND status IN (${statuses.map(() => '?').join(', ')})`
 		: ''
 	// The id list can be a full vector top-k page (100 ids); with the userId
-	// and status bindings on top that exceeds D1's per-statement parameter
-	// cap, so the IN list must be chunked.
-	const fixedBindings = 1 + (statuses?.length ?? 0)
+	// include-deleted and status bindings on top that exceeds D1's
+	// per-statement parameter cap, so the IN list must be chunked.
+	const fixedBindings = 2 + (statuses?.length ?? 0)
+	const includeDeleted = options.includeDeleted === true ? 1 : 0
 	const rows: Array<McpMemoryRow> = []
 	for (const chunk of chunkArray(
 		options.ids,
@@ -266,11 +268,11 @@ export async function listMemoriesByIds(
 				`SELECT id, user_id, category, status, subject, summary, details, tags_json,
 					source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
 				FROM mcp_memories
-				WHERE user_id = ?${andLiveDeletedAtSql()}
+				WHERE user_id = ? AND (deleted_at IS NULL OR ? = 1)
 					AND id IN (${idPlaceholders})
 					${statusClause}`,
 			)
-			.bind(userId, ...chunk, ...(statuses ?? []))
+			.bind(userId, includeDeleted, ...chunk, ...(statuses ?? []))
 			.all<Record<string, unknown>>()
 		rows.push(...(results ?? []).map(mapMemoryRow))
 	}
@@ -313,17 +315,6 @@ function touchMemoryAccessedAtStatement(
 			WHERE user_id = ? AND id IN (${placeholders})${andLiveDeletedAtSql()}`,
 		)
 		.bind(timestamp, userId, ...memoryIds)
-}
-
-export async function touchMemoryAccessedAt(
-	db: D1Database,
-	userId: string,
-	memoryIds: Array<string>,
-	timestamp?: string,
-) {
-	if (memoryIds.length === 0) return
-	const touchedAt = timestamp ?? new Date().toISOString()
-	await touchMemoryAccessedAtStatement(db, userId, memoryIds, touchedAt).run()
 }
 
 export async function getConversationSuppressions(input: {
@@ -371,28 +362,6 @@ function conversationSuppressionUpsertStatements(input: {
 				input.now,
 				input.expiresAt,
 			),
-	)
-}
-
-export async function upsertConversationSuppressions(input: {
-	db: D1Database
-	userId: string
-	conversationId: string
-	memoryIds: Array<string>
-	expiresAt: string
-	now?: string
-}) {
-	if (input.memoryIds.length === 0) return
-	const now = input.now ?? new Date().toISOString()
-	await input.db.batch(
-		conversationSuppressionUpsertStatements({
-			db: input.db,
-			userId: input.userId,
-			conversationId: input.conversationId,
-			memoryIds: input.memoryIds,
-			expiresAt: input.expiresAt,
-			now,
-		}),
 	)
 }
 

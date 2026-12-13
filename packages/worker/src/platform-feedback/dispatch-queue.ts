@@ -1,4 +1,12 @@
 import * as Sentry from '@sentry/cloudflare'
+import {
+	continueDeferredPackageInvocation,
+	readPackageInvocationContinuation,
+} from '#worker/package-invocations/queue-deferral.ts'
+import {
+	platformFeedbackDispatchDeadLetterQueueName,
+	platformFeedbackDispatchQueueName,
+} from './dispatch-queue-names.ts'
 import { sendPlatformFeedbackAcknowledgementEmail } from './acknowledgement-email.ts'
 import type { PlatformFeedbackDispatchQueueMessage } from './dispatch-queue-producer.ts'
 import { PlatformFeedbackDispatchCancelledError } from './errors.ts'
@@ -64,23 +72,47 @@ export async function handlePlatformFeedbackDispatchQueue(
 	_ctx: ExecutionContext,
 ) {
 	for (const queueMessage of batch.messages) {
-		const parsed = parsePlatformFeedbackDispatchQueueMessage(queueMessage.body)
+		const continuation = readPackageInvocationContinuation(queueMessage.body)
+		const parsed = parsePlatformFeedbackDispatchQueueMessage(
+			continuation ? continuation.body : queueMessage.body,
+		)
 		if (!parsed) {
 			queueMessage.ack()
 			continue
 		}
 		// Start the receipt in parallel with admin fan-out so a slow email
 		// provider cannot delay package subscription dispatch.
-		const acknowledgement = sendPlatformFeedbackAcknowledgementBestEffort({
-			env,
-			feedbackId: parsed.feedbackId,
-		})
+		const acknowledgement = continuation
+			? null
+			: sendPlatformFeedbackAcknowledgementBestEffort({
+					env,
+					feedbackId: parsed.feedbackId,
+				})
 		try {
-			await dispatchPlatformFeedbackSubmittedSubscriptionEvent({
-				env,
-				feedbackId: parsed.feedbackId,
-			})
-			queueMessage.ack()
+			const deferred = await dispatchPlatformFeedbackSubmittedSubscriptionEvent(
+				{
+					env,
+					feedbackId: parsed.feedbackId,
+				},
+			).then(
+				() => false,
+				async (error: unknown) => {
+					if (
+						await continueDeferredPackageInvocation({
+							error,
+							message: queueMessage,
+							continuation,
+							queue: env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
+							db: env.APP_DB,
+							sourceQueue: platformFeedbackDispatchQueueName,
+							deadLetterQueue: platformFeedbackDispatchDeadLetterQueueName,
+						})
+					)
+						return true
+					throw error
+				},
+			)
+			if (!deferred) queueMessage.ack()
 		} catch (error) {
 			if (error instanceof PlatformFeedbackDispatchCancelledError) {
 				queueMessage.ack()

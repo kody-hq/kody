@@ -13,7 +13,44 @@ export async function openOffice(bytes: ArrayBuffer) {
 			throw new Error('Invalid document XML')
 		return document
 	}
-	return { xml }
+	async function binary(path: string, maxBytes: number) {
+		const file = zip.file(path)
+		if (!file) return
+		return new Promise<Uint8Array>((resolve, reject) => {
+			const chunks: Array<Uint8Array> = []
+			let length = 0
+			// JSZip exposes this browser stream API but omits it from JSZipObject's types.
+			const stream = (
+				file as typeof file & {
+					internalStream(
+						type: 'uint8array',
+					): JSZip.JSZipStreamHelper<Uint8Array>
+				}
+			).internalStream('uint8array')
+			stream
+				.on('data', (chunk) => {
+					length += chunk.length
+					if (length > maxBytes) {
+						stream.pause()
+						reject(new Error('The embedded file is too large.'))
+						return
+					}
+					chunks.push(chunk)
+				})
+				.on('error', reject)
+				.on('end', () => {
+					const bytes = new Uint8Array(length)
+					let offset = 0
+					for (const chunk of chunks) {
+						bytes.set(chunk, offset)
+						offset += chunk.length
+					}
+					resolve(bytes)
+				})
+				.resume()
+		})
+	}
+	return { xml, binary }
 }
 export function descendants(node: Document | Element, name: string) {
 	return Array.from(node.getElementsByTagNameNS('*', name))

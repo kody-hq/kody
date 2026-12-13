@@ -139,17 +139,35 @@ export const deleteOwnAccount = createServerFn({ method: 'POST' })
 		return result.payload
 	})
 
-export const signOut = createServerFn({ method: 'POST' }).handler(async () => {
-	const { getRequest, setResponseHeader } =
-		await import('@tanstack/react-start/server')
-	const { destroyAuthCookie, isSecureRequest, setAuthSessionSecret } =
-		await import('#app/auth-session.ts')
-	const { env } = await import('cloudflare:workers')
-	const { getEnv } = await import('#app/env.ts')
-	setAuthSessionSecret(getEnv(env).COOKIE_SECRET)
-	setResponseHeader(
-		'Set-Cookie',
-		await destroyAuthCookie(isSecureRequest(getRequest())),
-	)
-	return { ok: true }
-})
+export const signOut = createServerFn({ method: 'POST' })
+	.validator((input: { expectedActor: string | null }) => {
+		if (
+			!input ||
+			(input.expectedActor !== null &&
+				!/^[a-f0-9]{64}$/.test(input.expectedActor))
+		)
+			throw new Error('Invalid account.')
+		return input
+	})
+	.handler(async ({ data }) => {
+		const { getRequest, setResponseHeader } =
+			await import('@tanstack/react-start/server')
+		const { env } = await import('cloudflare:workers')
+		const { getEnv } = await import('#app/env.ts')
+		const [{ signOutBrowserAccount }, { isSameOriginFormPost }] =
+			await Promise.all([
+				import('#app/browser-account-switch.ts'),
+				import('./auth-document-protocol.ts'),
+			])
+		const request = getRequest()
+		if (!isSameOriginFormPost(request))
+			throw new Error('Cross-origin account changes are not allowed.')
+		const result = await signOutBrowserAccount(
+			request,
+			getEnv(env),
+			data.expectedActor,
+			false,
+		)
+		setResponseHeader('Set-Cookie', result.cookies)
+		return { location: result.location }
+	})

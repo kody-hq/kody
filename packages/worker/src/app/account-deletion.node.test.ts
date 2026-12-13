@@ -12,6 +12,10 @@ import {
 	accountUserDataPendingDropTables,
 } from '#worker/account/data-targets.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
+import {
+	putStagedJson,
+	stagingChunkMaxBytes,
+} from '#worker/repo/chunked-kv-staging.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import {
@@ -141,6 +145,39 @@ test('account deletion preserves operator-owned system email configuration', asy
 	expect(rows.email_inbox_addresses).toEqual([
 		{ id: 'system-address', user_id: ownerIdFromStored('system:email') },
 	])
+})
+
+test('account deletion removes a codemod snapshot manifest and every chunk', async () => {
+	const userId = ownerIdFromStored('user-aaa')
+	const key = `package-codemod-revert:${userId}:item-1`
+	const otherKey = 'package-codemod-revert:user-bbb:item-2'
+	const { kv, store } = createMemoryKvNamespace()
+	await putStagedJson({
+		kv,
+		key,
+		value: { files: { 'asset.txt': 'x'.repeat(stagingChunkMaxBytes) } },
+		expirationTtl: 90 * 24 * 60 * 60,
+	})
+	await putStagedJson({
+		kv,
+		key: otherKey,
+		value: { files: {} },
+		expirationTtl: 90 * 24 * 60 * 60,
+	})
+	expect(
+		[...store.keys()].filter((name) => name.startsWith(key)).sort(),
+	).toEqual([key, `${key}:chunk:0`, `${key}:chunk:1`])
+	const { db } = createTestDb({
+		users: [{ id: 1, email: 'user@example.com', stable_user_id: userId }],
+	})
+
+	await deleteUserAccount({
+		env: createSuccessfulDeletionEnv(db, { BUNDLE_ARTIFACTS_KV: kv }),
+		dbUserId: 1,
+		mcpUserId: userId,
+	})
+
+	expect([...store.keys()].sort()).toEqual([otherKey, `${otherKey}:chunk:0`])
 })
 
 test('deleteUserAccount cascades user-scoped rows for the requested user', async () => {

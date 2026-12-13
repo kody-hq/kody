@@ -27,6 +27,7 @@ function waitingActor(user: AuthenticatedUser): DeriveWaitingUser {
 		email: user.email,
 		username: user.username,
 		emailVerified: user.emailVerified,
+		request: user.request,
 	}
 }
 

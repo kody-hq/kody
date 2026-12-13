@@ -28,7 +28,7 @@ function isRequestProfile(inject: CredentialInject) {
 }
 
 /** True when `after` lets the credential fill a request part `before` did not. */
-export function fillPlacementWidens(
+function fillPlacementWidens(
 	before: CredentialFillPlacement | null,
 	after: CredentialFillPlacement | null,
 ): boolean {
@@ -58,7 +58,7 @@ function canonicalInject(inject: CredentialInject) {
 	)
 }
 
-export function credentialInjectChanges(
+function credentialInjectChanges(
 	before: CredentialInject,
 	after: CredentialInject,
 ) {
@@ -71,9 +71,7 @@ export function credentialInjectChanges(
  * `localExecuteHop`, and package or app runtimes carry their storage context.
  * Null for the MCP `api` tool and direct Open API calls.
  */
-export function codeRunningCredentialEditor(
-	ctx: CapabilityContext,
-): string | null {
+function codeRunningCredentialEditor(ctx: CapabilityContext): string | null {
 	if (ctx.localExecuteHop) return 'execute --local code'
 	const storageContext = ctx.callerContext.storageContext
 	if (storageContext?.appId) return 'app code'

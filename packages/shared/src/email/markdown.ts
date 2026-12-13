@@ -64,9 +64,11 @@ function inline(node: InlineNode): RenderedMarkdown {
 			const label = joinContent(node.children.map(inline))
 			const href = safeEmailHttpsUrl(node.href)
 			if (!href) return label
+			const escapedHref = escapeHtml(href)
+			const showDestination = label.text !== href
 			return {
-				html: `<a href="${escapeHtml(href)}" class="kody-link" style="color: ${colors.accent}; text-decoration: underline;">${label.html}</a>`,
-				text: label.text === href ? href : `${label.text} (${href})`,
+				html: `<a href="${escapedHref}" class="kody-link" style="color: ${colors.accent}; text-decoration: underline;">${label.html}</a>${showDestination ? ` (<bdi dir="ltr">${escapedHref}</bdi>)` : ''}`,
+				text: showDestination ? `${label.text} (${href})` : href,
 			}
 		}
 		case 'image':

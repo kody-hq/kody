@@ -1,6 +1,12 @@
 import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
+import {
+	authorize,
+	authorizePackageRead,
+	authorizePackageWrite,
+	orgResource,
+} from '#worker/authorization/authorize.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -44,15 +50,25 @@ const targetSchema = z.object({
 		.describe('Webhook name or subscription topic.'),
 })
 type Target = z.infer<typeof targetSchema>
+type TargetAccess = 'read' | 'write'
 
 function notFound(message: string): never {
 	throw new ExecutionContextError({ status: 404, code: 'not_found', message })
 }
 
-/** The automation in the caller's org, as declared in its package. */
-async function loadTarget(ctx: CapabilityContext, target: Target) {
+/**
+ * The automation in the caller's org, as declared in its package, once the
+ * caller holds `access` on that job (`job:*`) or on the package declaring the
+ * webhook or subscription (`package:*`).
+ */
+async function loadTarget(
+	ctx: CapabilityContext,
+	target: Target,
+	access: TargetAccess,
+) {
 	const caller = await requireExecutionContextsCaller(ctx)
 	const orgId = caller.orgId
+	const auth = { env: caller.env, request: caller.request }
 	if (target.kind === 'job') {
 		if (!target.jobId) notFound('Pass jobId for kind "job".')
 		const row = await jobsData(caller.env).getJobById({
@@ -60,6 +76,11 @@ async function loadTarget(ctx: CapabilityContext, target: Target) {
 			jobId: target.jobId,
 		})
 		if (!row) notFound(`Job "${target.jobId}" was not found in this org.`)
+		await authorize(
+			auth,
+			access === 'write' ? 'job:write' : 'job:read',
+			orgResource(caller.request, 'job', row.record.id, row.record.name),
+		)
 		const declared = await loadDeclaredAutomation({
 			env: caller.env,
 			orgId,
@@ -86,6 +107,13 @@ async function loadTarget(ctx: CapabilityContext, target: Target) {
 	if (!savedPackage) {
 		notFound(`Package "${target.packageId}" was not found in this org.`)
 	}
+	const pkg = {
+		id: savedPackage.id,
+		userId: savedPackage.userId,
+		label: savedPackage.name,
+	}
+	if (access === 'write') await authorizePackageWrite(auth, pkg)
+	else await authorizePackageRead(auth, pkg)
 	const declared = await loadDeclaredAutomation({
 		env: caller.env,
 		orgId,
@@ -111,9 +139,10 @@ async function loadTarget(ctx: CapabilityContext, target: Target) {
 async function describe(
 	ctx: CapabilityContext,
 	target: Target,
+	access: TargetAccess,
 	notices?: Array<string>,
 ) {
-	const loaded = await loadTarget(ctx, target)
+	const loaded = await loadTarget(ctx, target, access)
 	const [override, chainSummary] = await Promise.all([
 		getAutomationExecutionOverride(loaded.caller.env.APP_DB, {
 			orgId: loaded.caller.orgId,
@@ -169,7 +198,7 @@ export const automationExecutionGetCapability = defineDomainCapability(domain, {
 	destructive: false,
 	inputSchema: targetSchema,
 	async handler(args, ctx) {
-		return await describe(ctx, args)
+		return await describe(ctx, args, 'read')
 	},
 })
 
@@ -195,7 +224,7 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 	}),
 	async handler(args, ctx) {
 		const { execution, ...target } = args
-		const loaded = await loadTarget(ctx, target)
+		const loaded = await loadTarget(ctx, target, 'write')
 		await setAutomationExecutionOverride(loaded.caller.env.APP_DB, {
 			orgId: loaded.caller.orgId,
 			kind: target.kind,
@@ -216,6 +245,6 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 				notices.push(chainSummary.cloudPinNotice)
 			}
 		}
-		return await describe(ctx, target, notices)
+		return await describe(ctx, target, 'write', notices)
 	},
 })

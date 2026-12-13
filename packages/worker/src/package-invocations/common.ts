@@ -98,15 +98,8 @@ export type LoadedPackageEventSubscription = {
 	subscription: ReturnType<typeof listPackageSubscriptions>[number]
 }
 
-export function waitUntilFromExecutionContext(ctx?: ExecutionContext) {
-	return ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
-}
-
 export const internalEmailSubscriptionTokenId = 'internal:email-subscriptions'
-export {
-	internalSyntheticSubscriptionTokenId,
-	syntheticPackageSubscriptionSource,
-} from './subscription-envelope.ts'
+export { syntheticPackageSubscriptionSource } from './subscription-envelope.ts'
 export const internalPackageEventSubscriptionTokenId = 'internal:package-events'
 export const maxPackageRuntimeInvokeDepth = 8
 

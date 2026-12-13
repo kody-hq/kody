@@ -41,7 +41,7 @@ export const orgOwnedUserIdSoftDeleteTables = softDeleteAppTables.filter(
  * Credential surfaces revoked on org soft-delete. Spec §10.3: credentials are
  * not restored even when the org is restored (the user reconnects).
  */
-export const orgCredentialTablesExcludedFromRestore = [
+const orgCredentialTablesExcludedFromRestore = [
 	'api_tokens',
 	'user_oauth_apps',
 ] as const
@@ -53,14 +53,6 @@ export const orgOwnedUserIdRestoreTables =
 				orgCredentialTablesExcludedFromRestore as ReadonlyArray<string>
 			).includes(table),
 	)
-
-/** Tables with an `org_id` column and `deleted_at` (Teams expand). */
-export const orgScopedOrgIdSoftDeleteTables = [
-	'org_memberships',
-	'teams',
-	'grants',
-	'org_user_budgets',
-] as const
 
 export type HardPurgeSubject = 'person' | 'org'
 
@@ -110,6 +102,9 @@ const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'org_id', table: 'execution_context_notices' },
 	{ kind: 'org_id', table: 'machine_capabilities' },
 	{ kind: 'org_id', table: 'execution_contexts' },
+	{ kind: 'org_id', table: 'profile_oidc_trust_rules' },
+	{ kind: 'org_id', table: 'oidc_issuers' },
+	{ kind: 'org_id', table: 'oidc_exchange_jtis' },
 	{ kind: 'org_id', table: 'profiles' },
 	{ kind: 'org_id', table: 'org_memberships' },
 	{ kind: 'org_id', table: 'invites' },

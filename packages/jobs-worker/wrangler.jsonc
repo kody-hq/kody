@@ -18,6 +18,7 @@
 		"nodejs_compat",
 		"global_fetch_strictly_public",
 		"durable_object_io_tasks_prevent_eviction",
+		"enhanced_error_serialization",
 	],
 	"minify": true,
 	"upload_source_maps": true,

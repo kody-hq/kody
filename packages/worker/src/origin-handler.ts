@@ -1,5 +1,10 @@
 import * as Sentry from '@sentry/cloudflare'
 import {
+	classifyRetryableD1Error,
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
+import {
 	beginD1ReplicaReads,
 	installD1ReplicaReads,
 	renderWithReplicaReads,
@@ -11,9 +16,15 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import { handleRequest } from '../start/http-entry.ts'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
+import {
+	desktopCliGrantPath,
+	handleDesktopCliGrant,
+} from '#app/desktop-cli-grant.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
-import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { getAppBaseUrl, getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
+import { authuserParam, stripAccountHint } from '#universal/authuser-link.ts'
 import {
 	handleAuthorizeRouteException,
 	handleAuthorizeInfo,
@@ -180,6 +191,7 @@ const plainDocumentPaths = new Set([
 
 const rateLimitedAuthPaths = new Set([
 	'/desktop/session',
+	desktopCliGrantPath,
 	'/auth',
 	...authDocumentFormPaths,
 	...socialLoginStartPaths,
@@ -218,6 +230,12 @@ const appHandler = withCors({
 	},
 	async handler(request, env, ctx) {
 		const url = new URL(request.url)
+		if (request.method === 'GET' && url.pathname === sessionGuestClaimPath) {
+			const { handleSessionGuestClaim } =
+				await import('#worker/guest/session-guest-claim.ts')
+			setAuthSessionSecret(env.COOKIE_SECRET)
+			return handleSessionGuestClaim(request, env)
+		}
 		// Limited browsers (ADR 0094) get sign-in pages without the app bundle.
 		// The flag lives in the URL so cached documents never mix the two.
 		if (
@@ -387,6 +405,12 @@ const appHandler = withCors({
 			return handleDoPitrRequest(request, env)
 		}
 
+		if (url.pathname === '/__maintenance/storage-runner-admission') {
+			const { handleStorageRunnerAdmissionRequest } =
+				await import('#worker/storage-runner-admission-maintenance.ts')
+			return handleStorageRunnerAdmissionRequest(request, env)
+		}
+
 		if (url.pathname === '/__maintenance/dr-mailbox-import') {
 			return handleMailboxImportRequest(request, env)
 		}
@@ -491,6 +515,8 @@ const appHandler = withCors({
 				}),
 			)
 		}
+		if (url.pathname === desktopCliGrantPath)
+			return handleDesktopCliGrant(request, env)
 		return handleRequest(request, env, ctx)
 	},
 })
@@ -828,11 +854,20 @@ function createMcpJsonRpcInternalError(id: string | number | null) {
 }
 
 function createMcpProviderExceptionResponse(
+	error: unknown,
 	request: Request,
 	peek: McpJsonRpcPeek,
 ) {
+	const overloaded = classifyRetryableD1Error(error) === 'overloaded'
+	const status = overloaded ? 503 : 500
 	const headers = {
 		'Cache-Control': 'no-store',
+		...(overloaded
+			? { 'Retry-After': '5', [transientOverloadHeader]: d1OverloadHeaderValue }
+			: {}),
+	}
+	const jsonHeaders = {
+		...headers,
 		'Content-Type': 'application/json',
 	}
 	switch (peek.kind) {
@@ -840,8 +875,8 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(JSON.stringify(createMcpJsonRpcInternalError(null)), {
-					status: 500,
-					headers,
+					status,
+					headers: jsonHeaders,
 				}),
 			)
 		case 'notifications':
@@ -849,8 +884,8 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(null, {
-					status: 500,
-					headers: { 'Cache-Control': 'no-store' },
+					status,
+					headers,
 				}),
 			)
 		case 'requests': {
@@ -860,8 +895,8 @@ function createMcpProviderExceptionResponse(
 			return withMcpCors(
 				request,
 				new Response(JSON.stringify(body), {
-					status: 500,
-					headers,
+					status,
+					headers: jsonHeaders,
 				}),
 			)
 		}
@@ -913,7 +948,7 @@ function createProviderOwnedPathExceptionResponse(
 	mcpPeek: McpJsonRpcPeek,
 ) {
 	if (isMcpResourceOwnedPath(pathname)) {
-		return createMcpProviderExceptionResponse(request, mcpPeek)
+		return createMcpProviderExceptionResponse(error, request, mcpPeek)
 	}
 	return createOAuthProviderExceptionResponse(error, pathname)
 }
@@ -1037,10 +1072,33 @@ async function fetchWithDynamicWorkerBudget(
 		if (gitResponse) return gitResponse
 	}
 
-	return deliverAnonymousDocument(
+	const hinted =
+		url.searchParams.has(authuserParam) &&
+		url.origin === getCanonicalAppBaseUrl({ env, requestUrl: url })
+	if (hinted) {
+		const { resolveAuthuserNavigation } =
+			await import('#app/authuser-navigation.ts')
+		const resolved = await resolveAuthuserNavigation(request, url, env)
+		if (resolved) return resolved
+		if (!request.headers.has('Upgrade')) {
+			url.search = stripAccountHint(url)
+			request = new Request(url, request)
+			request.headers.append('Cache-Control', 'no-cache')
+		}
+	}
+	const response = await deliverAnonymousDocument(
 		request,
 		await handleOriginAppFetch(request, env, ctx, url, resolveCustomHostname),
 	)
+	if (!hinted || response.status === 101) return response
+	const headers = new Headers(response.headers)
+	headers.set('Cache-Control', 'private, no-store')
+	headers.set('Referrer-Policy', 'no-referrer')
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	})
 }
 
 async function handleOriginAppFetch(
@@ -1223,8 +1281,10 @@ async function handleOriginAppFetch(
 				await discardUnreadRequestBody(request)
 				const { handleDeviceCodeTokenRequest } =
 					await import('#worker/oauth-device/token-grant.ts')
-				const fetchProvider = (providerRequest: Request) =>
-					oauthProvider.fetch(providerRequest, env, ctx)
+				const fetchProvider = (
+					providerRequest: Request,
+					providerEnv: Env = env,
+				) => oauthProvider.fetch(providerRequest, providerEnv, ctx)
 				const result = await handleDeviceCodeTokenRequest({
 					request,
 					env,
@@ -1244,12 +1304,19 @@ async function handleOriginAppFetch(
 			const { response, grantType } = await handleMcpOAuthTokenRequest({
 				request,
 				env,
-				fetchProvider: (providerRequest) =>
-					oauthProvider.fetch(providerRequest, env, ctx),
+				fetchProvider: (providerRequest, providerEnv = env) =>
+					oauthProvider.fetch(providerRequest, providerEnv, ctx),
 			})
 			return enrichOAuthTokenResponse(request, response, env, {
 				grantType,
 			})
+		}
+		if (url.pathname === oauthPaths.register && request.method === 'POST') {
+			const { screenOAuthClientRegistration } =
+				await import('#worker/oauth-client-identity.ts')
+			const screened = await screenOAuthClientRegistration(request)
+			if ('response' in screened) return screened.response
+			return await oauthProvider.fetch(screened.request, env, ctx)
 		}
 		if (isMcpResourceOwnedPath(url.pathname) && request.method === 'POST') {
 			const peeked = await peekMcpJsonRpcRequestIds(request)

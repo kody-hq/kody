@@ -8,10 +8,10 @@ import type { PlatformOauthApp } from './platform-apps.ts'
 import type { IntegrationRefreshPolicy } from './refresh-policy.ts'
 import type { GrantedScopes } from './granted-scopes.ts'
 import { integrationUsageModeValues } from './usage-mode.ts'
-export const oauthAppFlowSchema = z.enum(integrationFlowValues)
-export const oauthTokenExchangeStyleSchema = z.enum(tokenExchangeStyleValues)
+const oauthAppFlowSchema = z.enum(integrationFlowValues)
+const oauthTokenExchangeStyleSchema = z.enum(tokenExchangeStyleValues)
 
-export const userOauthAppSchema = z.object({
+const userOauthAppSchema = z.object({
 	userId: z.string().min(1),
 	slug: z.string().min(1),
 	provider: z.string().min(1),
@@ -37,7 +37,7 @@ export const userOauthAppSchema = z.object({
 
 export type UserOauthApp = z.infer<typeof userOauthAppSchema>
 
-export const userIntegrationConnectionSchema = z.object({
+const userIntegrationConnectionSchema = z.object({
 	/** Stable credential id, assigned by the database on insert. */
 	credentialId: z.string().min(1),
 	userId: z.string().min(1),
@@ -142,7 +142,7 @@ export type UserIntegrationRow = {
 	updated_at: string
 }
 
-export type IntegrationAuthFailureSnapshot = {
+type IntegrationAuthFailureSnapshot = {
 	occurredAt: string
 	reason: IntegrationAuthFailureReason
 	providerError: string | null

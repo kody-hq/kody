@@ -7,7 +7,6 @@ import {
 } from '#worker/vectorize/embedding.ts'
 import {
 	CAPABILITY_SEARCH_RRF_K,
-	blendLexicalAndVectorScore,
 	cosineSimilarity,
 	lexicalScore,
 	reciprocalRankFusion,
@@ -22,14 +21,14 @@ import { BUILTIN_VECTOR_NAMESPACE } from '#worker/vectorize/vector-namespaces.ts
  * CAPABILITY_VECTOR_INDEX (see capability-reindex.ts). Distinct from package /
  * memory / job kinds in the same index.
  */
-export const CAPABILITY_VECTOR_KIND = 'builtin'
+const CAPABILITY_VECTOR_KIND = 'builtin'
 
 /**
  * Always scope capability Vectorize queries to builtin capability vectors.
  * Caller-supplied RBAC/provider filters are merged with implicit AND; `kind` is
  * forced to builtin so callers cannot widen into packages or other corpora.
  */
-export function buildCapabilityVectorMetadataFilter(
+function buildCapabilityVectorMetadataFilter(
 	callerFilter?: VectorizeVectorMetadataFilter,
 ): VectorizeVectorMetadataFilter {
 	if (!callerFilter || Object.keys(callerFilter).length === 0) {
@@ -66,18 +65,7 @@ function capabilityLexicalScore(
 	return Math.min(1, documentScore + identityScore)
 }
 
-export function hybridSearchScore(lexical: number, vector: number): number {
-	return blendLexicalAndVectorScore(lexical, vector)
-}
-
-export function normalizeHybridSearchScore(input: {
-	lexical: number
-	vector: number
-}): number {
-	return hybridSearchScore(input.lexical, input.vector)
-}
-
-export type CapabilitySummaryRow = {
+type CapabilitySummaryRow = {
 	name: string
 	domain: string
 	description: string
@@ -85,7 +73,7 @@ export type CapabilitySummaryRow = {
 	requiredInputFields: Array<string>
 }
 
-export type CapabilityDetailRow = CapabilitySummaryRow & {
+type CapabilityDetailRow = CapabilitySummaryRow & {
 	description: string
 	keywords: Array<string>
 	readOnly: boolean
@@ -97,7 +85,7 @@ export type CapabilityDetailRow = CapabilitySummaryRow & {
 	outputFields?: Array<string>
 }
 
-export type RankedCapabilityHit = CapabilitySummaryRow | CapabilityDetailRow
+type RankedCapabilityHit = CapabilitySummaryRow | CapabilityDetailRow
 
 export type CapabilitySearchHit = RankedCapabilityHit & {
 	fusedScore: number

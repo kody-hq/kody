@@ -14,8 +14,8 @@ import {
 	repoSessionStatusValues,
 } from '#worker/repo/types.ts'
 
-export const repoSearchModeSchema = z.enum(['literal', 'regex'])
-export const repoSearchOutputModeSchema = z.enum(['content', 'files'])
+const repoSearchModeSchema = z.enum(['literal', 'regex'])
+const repoSearchOutputModeSchema = z.enum(['content', 'files'])
 
 const repoTargetShapeSchema = z.union([
 	z.object({
@@ -109,7 +109,7 @@ const repoSessionIdPlaceholderValues = new Set([
 	'na',
 ])
 
-export const repoSessionIdFieldSchema = z
+const repoSessionIdFieldSchema = z
 	.string()
 	.min(1)
 	.refine(
@@ -189,26 +189,21 @@ export const repoOpenSessionInputSchema = z
 		}
 	})
 
-export const repoSourceRefSchema = z.object({
-	source_id: z
-		.string()
-		.min(1)
-		.describe('Shared source id to open a session for.'),
-})
-
-export const repoSessionLastPublishSchema = z
+const repoSessionLastPublishSchema = z
 	.object({
 		state: z
 			.enum([
 				'running',
 				'interrupted',
+				'finalizing',
+				'finalization_failed',
 				'published',
 				'pushed',
 				'not_published',
 				'failed',
 			])
 			.describe(
-				'running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message).',
+				'running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message).',
 			),
 		started_at: z.string(),
 		finished_at: z.string().nullable(),
@@ -239,12 +234,9 @@ export const repoSessionInfoSchema = z.object({
 	last_publish: repoSessionLastPublishSchema.nullable().optional(),
 })
 
-export const repoListSessionStatusValues = [
-	...repoSessionStatusValues,
-	'all',
-] as const
+const repoListSessionStatusValues = [...repoSessionStatusValues, 'all'] as const
 
-export const repoListSessionStatusSchema = z.enum(repoListSessionStatusValues)
+const repoListSessionStatusSchema = z.enum(repoListSessionStatusValues)
 
 export const repoListSessionsInputSchema = z.object({
 	status: repoListSessionStatusSchema
@@ -268,7 +260,7 @@ export const repoListSessionsInputSchema = z.object({
 		.describe('Maximum sessions to return. Capped at 100.'),
 })
 
-export const repoListSessionInfoSchema = repoSessionInfoSchema.extend({
+const repoListSessionInfoSchema = repoSessionInfoSchema.extend({
 	status: z.enum(repoSessionStatusValues),
 	resolved_target: repoResolvedTargetSchema,
 })
@@ -290,7 +282,7 @@ export const repoReadFileInputSchema = repoSessionIdSchema.extend({
 		),
 })
 
-export const repoReadFileAnchorSchema = z.object({
+const repoReadFileAnchorSchema = z.object({
 	kind: z.enum(['lines', 'heading']),
 	requested: z.string(),
 	start_line: z.number().int(),
@@ -317,14 +309,14 @@ export const repoReadFileOutputSchema = z.object({
 		),
 })
 
-export const repoWriteFileEditSchema = z.object({
+const repoWriteFileEditSchema = z.object({
 	path: z.string(),
 	changed: z.boolean(),
 	content: z.string(),
 	diff: z.string(),
 })
 
-export const repoWriteFileOutputSchema = z.object({
+const repoWriteFileOutputSchema = z.object({
 	dry_run: z.boolean(),
 	total_changed: z.number().int().min(0),
 	edits: z.array(repoWriteFileEditSchema),
@@ -472,23 +464,7 @@ export const repoRestoreOutputSchema = z.object({
 	restored: z.array(z.string()),
 })
 
-export const repoTreeInputSchema = repoSessionIdSchema.extend({
-	path: z
-		.string()
-		.min(1)
-		.optional()
-		.describe(
-			'Optional repo-relative directory path. Defaults to the repo session source root.',
-		),
-	max_depth: z
-		.number()
-		.int()
-		.min(0)
-		.optional()
-		.describe('Optional maximum tree depth to include in the result.'),
-})
-
-export const repoTreeNodeSchema: z.ZodType<unknown> = z.lazy(() =>
+const repoTreeNodeSchema: z.ZodType<unknown> = z.lazy(() =>
 	z.object({
 		path: z.string(),
 		name: z.string(),
@@ -548,7 +524,7 @@ export const repoSearchInputSchema = repoSessionIdSchema.extend({
 		.describe('Whether to return match content or just files with matches.'),
 })
 
-export const repoSearchMatchSchema = z.object({
+const repoSearchMatchSchema = z.object({
 	line: z.number().int().min(1),
 	column: z.number().int().min(1),
 	match: z.string(),
@@ -557,7 +533,7 @@ export const repoSearchMatchSchema = z.object({
 	afterLines: z.array(z.string()),
 })
 
-export const repoSearchFileMatchSchema = z.object({
+const repoSearchFileMatchSchema = z.object({
 	path: z.string(),
 	matches: z.array(repoSearchMatchSchema),
 })
@@ -576,7 +552,7 @@ export const repoDiscardSessionOutputSchema = z.object({
 	deleted: z.boolean(),
 })
 
-export const repoCheckResultSchema = z.object({
+const repoCheckResultSchema = z.object({
 	kind: z.enum(repoCheckKinds),
 	ok: z.boolean(),
 	message: z.string(),
@@ -657,6 +633,12 @@ export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 		message: z.string(),
 		package_shaped: z.boolean().optional(),
 		notice: z.string().nullable().optional(),
+		app_access_approval_notice: z
+			.string()
+			.optional()
+			.describe(
+				"Set when this publish's private app asks for access an owner must approve.",
+			),
 	}),
 	z
 		.object({

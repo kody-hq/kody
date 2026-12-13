@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -84,9 +85,12 @@ export const metaMemoryDeleteCapability = defineDomainCapability(
 				env: ctx.env,
 				userId: auth.userId,
 				memoryId: args.memory_id,
+				includeDeleted: args.force === true,
 			})
 			if (!existing) {
-				throw new Error(getMemoryMutationNotFoundMessage(args.memory_id))
+				throw new McpCallerError(
+					getMemoryMutationNotFoundMessage(args.memory_id),
+				)
 			}
 			const memory = await deleteMemory({
 				env: ctx.env,

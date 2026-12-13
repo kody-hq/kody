@@ -14,6 +14,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'esbuild'
 import { isExecutedDirectly } from './node-runtime.ts'
+import {
+	kodyGeneratedEsModuleNames,
+	kodyGeneratedWasmNames,
+	workerBundlerSourceEntries,
+} from './worker-additional-module-allowlist.ts'
 
 /**
  * Pre-bundles `@cloudflare/worker-bundler` (and its `/typescript` entry),
@@ -82,52 +87,46 @@ export const leftoverSrcGeneratedBundlerNames = [
 	'worker-bundler.stamp.json',
 ] as const
 const leftoverPackageAppRemixModuleName = 'package-app-remix.mjs'
+function workerBundlerSourceEntry(
+	name: keyof typeof workerBundlerSourceEntries,
+) {
+	return path.join(
+		repoRoot,
+		'packages/worker',
+		workerBundlerSourceEntries[name],
+	)
+}
+
 export const localExecuteRuntimeSupportModuleName =
 	'local-execute-runtime-support.mjs'
-const localExecuteRuntimeSupportEntry = path.join(
-	repoRoot,
-	'packages/worker/src/package-runtime/local-execute-runtime-support.ts',
+const localExecuteRuntimeSupportEntry = workerBundlerSourceEntry(
+	localExecuteRuntimeSupportModuleName,
 )
 export const isomorphicGitModuleName = 'isomorphic-git.mjs'
-const isomorphicGitModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/repo/isomorphic-git-module.ts',
+const isomorphicGitModuleEntry = workerBundlerSourceEntry(
+	isomorphicGitModuleName,
 )
 export const postalMimeModuleName = 'postal-mime.mjs'
-const postalMimeModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/email/postal-mime-module.ts',
-)
+const postalMimeModuleEntry = workerBundlerSourceEntry(postalMimeModuleName)
 export const disposableEmailDomainsModuleName = 'disposable-email-domains.mjs'
-const disposableEmailDomainsModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/identity/disposable-email-domains-module.ts',
+const disposableEmailDomainsModuleEntry = workerBundlerSourceEntry(
+	disposableEmailDomainsModuleName,
 )
 const disposableEmailDomainsListPath = path.join(
 	repoRoot,
 	'packages/worker/src/identity/disposable-email-domains.ts',
 )
 export const codemodeNormalizeModuleName = 'codemode-normalize.mjs'
-const codemodeNormalizeModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/mcp/codemode-normalize-module.ts',
+const codemodeNormalizeModuleEntry = workerBundlerSourceEntry(
+	codemodeNormalizeModuleName,
 )
 export const moduleSourceParserModuleName = 'module-source-parser.mjs'
-const moduleSourceParserModuleEntry = path.join(
-	repoRoot,
-	'packages/worker/src/module-source-parser-module.ts',
+const moduleSourceParserModuleEntry = workerBundlerSourceEntry(
+	moduleSourceParserModuleName,
 )
 const generatedArtifactNames = [
-	'worker-bundler.mjs',
-	'worker-bundler-typescript.mjs',
-	'oauth-provider.mjs',
-	localExecuteRuntimeSupportModuleName,
-	isomorphicGitModuleName,
-	postalMimeModuleName,
-	codemodeNormalizeModuleName,
-	moduleSourceParserModuleName,
-	disposableEmailDomainsModuleName,
-	'esbuild.wasm',
+	...kodyGeneratedEsModuleNames,
+	...kodyGeneratedWasmNames,
 ] as const
 const leftoverWranglerVisibleNames = [
 	...generatedArtifactNames,

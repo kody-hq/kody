@@ -1,15 +1,8 @@
 export const statusIncidentOpenedTopic = 'status.incident.opened'
 export const statusIncidentResolvedTopic = 'status.incident.resolved'
 
-export const statusIncidentEventTopics = [
-	statusIncidentOpenedTopic,
-	statusIncidentResolvedTopic,
-] as const
-
-export type StatusIncidentOpenedTopic = typeof statusIncidentOpenedTopic
-export type StatusIncidentResolvedTopic = typeof statusIncidentResolvedTopic
-export type StatusIncidentEventTopic =
-	(typeof statusIncidentEventTopics)[number]
+type StatusIncidentOpenedTopic = typeof statusIncidentOpenedTopic
+type StatusIncidentResolvedTopic = typeof statusIncidentResolvedTopic
 
 type StatusIncidentOpenedFields = {
 	component: string
@@ -36,12 +29,6 @@ export type StatusIncidentResolvedEvent = {
 export type StatusIncidentEvent =
 	| StatusIncidentOpenedEvent
 	| StatusIncidentResolvedEvent
-
-export function isStatusIncidentEventTopic(
-	value: string,
-): value is StatusIncidentEventTopic {
-	return (statusIncidentEventTopics as ReadonlyArray<string>).includes(value)
-}
 
 export function buildStatusIncidentOpenedEvent(input: {
 	component: string

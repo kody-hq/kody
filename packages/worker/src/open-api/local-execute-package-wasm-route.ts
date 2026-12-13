@@ -7,8 +7,7 @@ import {
 import { ApiError } from './errors.ts'
 
 /** `GET` the bytes of an R2-stored Wasm module a package graph granted. */
-export const localExecutePackageWasmPathPrefix =
-	'/v1/local-execute/package-wasm/'
+const localExecutePackageWasmPathPrefix = '/v1/local-execute/package-wasm/'
 
 /**
  * The grant rides in its own header: execution contexts replace

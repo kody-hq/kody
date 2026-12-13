@@ -2,7 +2,6 @@ import * as Sentry from '@sentry/cloudflare'
 import { isWalletGuardLimitError } from '#worker/wallet-guard/enforce.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
-import { CommunityActionError } from '#worker/community/errors.ts'
 import {
 	isComputeOverageLimitError,
 	isEntitlementLimitError,
@@ -29,7 +28,6 @@ import {
 	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionEmptyPublishMessage,
 	isRepoSessionSourceBranchMismatchMessage,
-	isRepoRestorePathNotFoundMessage,
 	isRepoSessionStructuralEditCallerMessage,
 	isRawWorkspaceEisdirMessage,
 } from '#worker/repo/repo-session-caller-error.ts'
@@ -145,15 +143,6 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 	if (getErrorCauseChain(cause).some(isWalletGuardLimitError)) return true
 	if (getErrorCauseChain(cause).some(isComputeOverageLimitError)) return true
 	if (getErrorCauseChain(cause).some(isJobIntervalFloorError)) return true
-	// Community preconditions (rate before fork, self-rate, banned, …) are
-	// caller-clearable; keep them on mcp-event and out of Sentry.
-	if (
-		getErrorCauseChain(cause).some(
-			(entry) => entry instanceof CommunityActionError,
-		)
-	) {
-		return true
-	}
 	// Empty, mismatched-scope, or invalid package names. Agents must use the
 	// leaf or their own "@owner/…" form. KODY-83.
 	if (
@@ -225,8 +214,7 @@ function isCallerFailure(payload: McpObservabilityPayload, cause?: unknown) {
 					isRepoSessionRebaseStoppedMessage(entry.message) ||
 					isRepoSessionEmptyPublishMessage(entry.message) ||
 					isRepoSessionEmptyBaseMovedMessage(entry.message) ||
-					isRepoSessionSourceBranchMismatchMessage(entry.message) ||
-					isRepoRestorePathNotFoundMessage(entry.message)),
+					isRepoSessionSourceBranchMismatchMessage(entry.message)),
 		)
 	) {
 		return true

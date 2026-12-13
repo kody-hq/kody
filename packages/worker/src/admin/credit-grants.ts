@@ -178,7 +178,7 @@ export async function loadAdminCreditWalletByOrgId(
 	return readAdminCreditWallet(db, row, row.org_id, row.username)
 }
 
-export function parseAdminCreditGrantNote(value: unknown): string | null {
+function parseAdminCreditGrantNote(value: unknown): string | null {
 	if (value === undefined || value === null) return null
 	if (typeof value !== 'string') {
 		throw new AdminCreditGrantError(400, 'Note must be text.')

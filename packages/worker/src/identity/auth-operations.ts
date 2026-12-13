@@ -5,6 +5,7 @@ import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-ac
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import { authOperationResult } from './auth-operation-result.ts'
 import { isUsablePasswordHash } from '#worker/identity/usable-password.ts'
+import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 import {
 	findRestorableDeletedAccountByEmail,
 	startAccountRecovery,
@@ -14,7 +15,18 @@ import {
 	createAuthCookie,
 	destroyAuthCookie,
 	isSecureRequest,
+	setAuthSessionSecret,
+	type AuthSession,
 } from '#app/auth-session.ts'
+import {
+	clearAddAccountIntent,
+	hasAddAccountIntent,
+} from '#app/account-switch-cookies.ts'
+import {
+	BrowserAccountAddError,
+	issueBrowserSession,
+	withBrowserAccountAdd,
+} from '#app/browser-account-switch.ts'
 import { isTwoFactorEnabled } from '#worker/identity/two-factor.ts'
 import {
 	createVerifySessionCookie,
@@ -136,18 +148,45 @@ function signupAcceptedBody(mode: AuthMode) {
 	}
 }
 
-export async function authenticateWebsite({
-	env,
-	request,
-	url,
-	body,
-}: {
+export async function authenticateWebsite(input: {
 	env: Env
 	request: Request
 	url: URL
 	body: Record<string, unknown>
 }) {
+	const { request, env, body } = input
+	if (body?.addAccount === 'true' || body?.addAccount === true)
+		return withBrowserAccountAdd(request, env, true, (adding) =>
+			runWebsiteAuthentication({ ...input, adding }),
+		)
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const result = await runWebsiteAuthentication({ ...input, adding: false })
+	if (hasAddAccountIntent(request))
+		result.headers.append(
+			'Set-Cookie',
+			await clearAddAccountIntent(request, env.COOKIE_SECRET),
+		)
+	return result
+}
+
+async function runWebsiteAuthentication({
+	env,
+	request,
+	url,
+	body,
+	adding,
+}: {
+	env: Env
+	request: Request
+	url: URL
+	body: Record<string, unknown>
+	adding: boolean
+}) {
 	const db = createDb(env.APP_DB)
+	const issueSession = async (session: AuthSession) =>
+		adding
+			? issueBrowserSession(request, env, session)
+			: [await createAuthCookie(session, isSecureRequest(request))]
 
 	const protection = await checkPublicFormProtection({
 		env,
@@ -779,14 +818,6 @@ export async function authenticateWebsite({
 		}
 
 		const secure = isSecureRequest(request)
-		const cookie = await createAuthCookie(
-			{
-				stableUserId: record.stableUserId,
-				email: normalizedEmail,
-				rememberMe: false,
-			},
-			secure,
-		)
 		deferAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
@@ -801,7 +832,18 @@ export async function authenticateWebsite({
 			userId: record.stableUserId,
 		})
 		const headers = new Headers()
-		headers.append('Set-Cookie', cookie)
+		let addEnded = false
+		try {
+			for (const cookie of await issueSession({
+				stableUserId: record.stableUserId,
+				email: normalizedEmail,
+				rememberMe: false,
+			}))
+				headers.append('Set-Cookie', cookie)
+		} catch (error) {
+			if (!adding || !(error instanceof BrowserAccountAddError)) throw error
+			addEnded = true
+		}
 		headers.append(
 			'Set-Cookie',
 			serializeReferralCookie({ code: null, secure }),
@@ -810,6 +852,16 @@ export async function authenticateWebsite({
 			'Set-Cookie',
 			serializeFirstTouchAttributionCookie({ attribution: null, secure }),
 		)
+		if (addEnded) {
+			return authOperationResult(
+				{
+					ok: false as const,
+					code: 'account_created_sign_in' as const,
+					error: 'Your account was created. Sign in to add it to this browser.',
+				},
+				{ status: 409, headers },
+			)
+		}
 		return authOperationResult(signupAcceptedBody(normalizedMode), { headers })
 	}
 
@@ -837,6 +889,12 @@ export async function authenticateWebsite({
 			normalizedEmail,
 		)
 		if (restorable && restorable.id === userRecord.id) {
+			if (adding) {
+				return authOperationResult(
+					{ ok: false, error: deletedAccountAddMessage },
+					403,
+				)
+			}
 			const headers = new Headers()
 			for (const cookie of await startAccountRecovery({
 				env,
@@ -893,6 +951,7 @@ export async function authenticateWebsite({
 				stableUserId: personIdFromStored(liveUserRecord.stable_user_id),
 				email: normalizedEmail,
 				rememberMe,
+				...(adding ? { addAccount: true } : {}),
 			},
 			secure,
 		)
@@ -909,7 +968,7 @@ export async function authenticateWebsite({
 		headers.append('Set-Cookie', verifyCookie)
 		// A pre-existing session must not stay usable while the second
 		// factor is still pending for this new login.
-		headers.append('Set-Cookie', await destroyAuthCookie(secure))
+		if (!adding) headers.append('Set-Cookie', await destroyAuthCookie(secure))
 		return authOperationResult(
 			{ ok: true, mode: normalizedMode, requiresTwoFactor: true },
 			{ headers },
@@ -917,14 +976,11 @@ export async function authenticateWebsite({
 	}
 
 	const stableUserId = personIdFromStored(liveUserRecord.stable_user_id)
-	const cookie = await createAuthCookie(
-		{
-			stableUserId,
-			email: normalizedEmail,
-			rememberMe,
-		},
-		isSecureRequest(request),
-	)
+	const cookies = await issueSession({
+		stableUserId,
+		email: normalizedEmail,
+		rememberMe,
+	})
 	await touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})
@@ -941,12 +997,7 @@ export async function authenticateWebsite({
 		ip: requestIp,
 		path: url.pathname,
 	})
-	return authOperationResult(
-		{ ok: true, mode: normalizedMode },
-		{
-			headers: {
-				'Set-Cookie': cookie,
-			},
-		},
-	)
+	const headers = new Headers()
+	for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+	return authOperationResult({ ok: true, mode: normalizedMode }, { headers })
 }

@@ -26,6 +26,7 @@ import {
 	createFileBackend,
 	deleteCredentials,
 	fileStorePath,
+	listStoredAccounts,
 	saveCredentials,
 } from '../src/store.js'
 
@@ -35,6 +36,10 @@ const loginScopesMcpUrl = 'https://login-scopes.test/mcp'
 
 function clearSavedCredentials() {
 	for (const mcpUrl of [scopesMcpUrl, loginScopesMcpUrl]) {
+		for (let i = 0; i < 5; i++) {
+			if (!deleteCredentials(mcpUrl, undefined, undefined, { apiUrl }).deleted)
+				break
+		}
 		for (let i = 0; i < 5; i++) {
 			if (!deleteCredentials(mcpUrl).deleted) break
 		}
@@ -161,8 +166,9 @@ function saveLogin(mcpUrl: string) {
 			tokenType: 'bearer',
 			expiresAt: Date.now() + 120_000,
 			scope: 'org:execute package:read package:write',
+			apiUrl,
 		},
-		createFileBackend(fileStorePath(mcpUrl)),
+		createFileBackend(fileStorePath(mcpUrl, undefined, apiUrl)),
 	)
 }
 
@@ -387,8 +393,52 @@ test('auth bootstrap --scopes with a kody login session mints through the Open A
 			})
 			assert.equal(loadStoredApiToken(apiUrl), null)
 			// The wider token replaces the login it was minted from.
-			assert.equal(loadCredentials(mcpUrl)?.accessToken, redeemedToken)
+			assert.equal(
+				loadCredentials(mcpUrl, undefined, undefined, { apiUrl })?.accessToken,
+				redeemedToken,
+			)
 			assert.doesNotMatch(result.stdout, /kody_at_|kody_bc_/)
+		},
+	)
+})
+
+test('auth bootstrap --account legacy adopts the scoped redeem owner', async () => {
+	const mcpUrl = loginScopesMcpUrl
+	await withCliEnv(
+		(url) => {
+			if (requestPath(url).endsWith('/openapi.json'))
+				return json(openApiDocument)
+			if (requestPath(url).endsWith('/v1/tokens/bootstrap'))
+				return json(mintResponse(requestedScopes))
+			if (requestPath(url).endsWith('/v1/tokens/bootstrap/redeem'))
+				return json({ ...redeemResponse, user_id: 'a'.repeat(64) })
+			return json({}, 404)
+		},
+		async () => {
+			saveLogin(mcpUrl)
+			const result = await capture([
+				'auth',
+				'bootstrap',
+				'--account',
+				'legacy',
+				'--scopes',
+				requestedScopes.join(','),
+				'--lifetime',
+				'short',
+				'--mcp-url',
+				mcpUrl,
+				'--api-url',
+				apiUrl,
+			])
+			assert.equal(result.code, 0, result.stderr)
+			assert.equal(
+				loadCredentials(mcpUrl, undefined, undefined, { apiUrl })?.accessToken,
+				redeemedToken,
+			)
+			assert.deepEqual(
+				listStoredAccounts(mcpUrl, undefined, undefined, { apiUrl }),
+				[{ key: 'legacy', active: true }],
+			)
 		},
 	)
 })

@@ -35,11 +35,11 @@ export type SharedNpmModule = {
 /** One publish's shared npm modules, by key. Share it across targets. */
 export type SharedNpmModuleCache = Map<string, Promise<SharedNpmModule>>
 
-export function sharedNpmModuleDirectory(key: string) {
+function sharedNpmModuleDirectory(key: string) {
 	return `${sharedNpmModulePrefix}/${key}`
 }
 
-export function sharedNpmModuleEntryPath(key: string) {
+function sharedNpmModuleEntryPath(key: string) {
 	return `${sharedNpmModuleDirectory(key)}/index.js`
 }
 

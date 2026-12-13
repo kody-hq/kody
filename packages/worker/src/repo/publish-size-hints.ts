@@ -227,7 +227,7 @@ export function largestNonRuntimePaths(input: {
  * Smallest non-runtime file worth suggesting for `.kodyignore` after a limit
  * hit. Below this a file cannot plausibly have driven memory or CPU.
  */
-export const ignorableHintMinBytes = 32 * 1024
+const ignorableHintMinBytes = 32 * 1024
 
 /**
  * What a memory/CPU limit hit most likely had to process: the runtime source

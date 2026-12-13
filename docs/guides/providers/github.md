@@ -88,9 +88,8 @@ export default async function main() {
 ```
 
 A login in the result means the secret and `api.github.com` line up. When the
-error says the host is not approved, open
-`/@<org-slug>/-/connect/secrets?name=githubAccessToken&hosts=api.github.com` and
-run the call again after they approve it.
+error says the host is not approved, share the approval URL Kody returns and run
+the call again after the user approves it.
 
 ## Pull request readiness
 

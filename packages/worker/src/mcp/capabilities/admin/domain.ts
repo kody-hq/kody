@@ -23,8 +23,12 @@ import { adminOrgSeatQuantityReportCapability } from './admin-org-seat-quantity-
 import { adminClientVersionReportCapability } from './admin-client-version-report.ts'
 import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
 import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
-import { adminPackageTransferCapability } from './admin-package-transfer.ts'
+import {
+	adminPackageTransferCapability,
+	adminPackageTransferDryRunJobCapability,
+} from './admin-package-transfer.ts'
 import { adminPackageCopyCapability } from './admin-package-copy.ts'
+import { adminCredentialCopyCapability } from './admin-credential-copy.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
@@ -34,6 +38,7 @@ import { adminOrgRestoreCapability } from './admin-org-restore.ts'
 import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
 import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
 import { adminCommunityOrphanForksCleanupCapability } from './admin-community-orphan-forks-cleanup.ts'
+import { adminOrphanEntitySourcesCleanupCapability } from './admin-orphan-entity-sources-cleanup.ts'
 import { adminOrphanPackageStorageCleanupCapability } from './admin-orphan-package-storage-cleanup.ts'
 import { adminFeatureFlagDeleteStaleCapability } from './admin-feature-flag-delete-stale.ts'
 import { adminFeatureFlagListCapability } from './admin-feature-flag-list.ts'
@@ -50,6 +55,10 @@ import { adminIncidentAudienceResolveCapability } from './admin-incident-audienc
 import { adminIncidentEmailSendCapability } from './admin-incident-email-send.ts'
 import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
 import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
+import {
+	adminCodemodStaleRunListCapability,
+	adminCodemodStaleRunRecoverCapability,
+} from './admin-codemod-stale-run.ts'
 import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
 import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
 import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
@@ -96,7 +105,6 @@ import { adminHandleGetCapability } from './admin-handle-get.ts'
 import { adminOauthConnectionHostsListCapability } from './admin-oauth-connection-hosts-list.ts'
 import { adminWebhookRejectionReportCapability } from './admin-webhook-rejection-report.ts'
 import { adminWebhookVerificationScanCapability } from './admin-webhook-verification-scan.ts'
-import { adminWebhookSecretNeedBackfillCapability } from './admin-webhook-secret-need-backfill.ts'
 import { adminUserGetCapability } from './admin-user-get.ts'
 import { adminUserListCapability } from './admin-user-list.ts'
 import { adminUserUpdateCapability } from './admin-user-update.ts'
@@ -131,7 +139,10 @@ import { adminPublishedImportableArtifactBackfillCapability } from './admin-publ
 import { adminPublishedSourceSnapshotBackfillCapability } from './admin-published-source-snapshot-backfill.ts'
 import { adminPublishedCommitRefRepairCapability } from './admin-published-commit-ref-repair.ts'
 import { adminProtectedMainMigrateCapability } from './admin-protected-main-migrate.ts'
-import { adminPublishFinalizeResumeCapability } from './admin-publish-finalize-resume.ts'
+import {
+	adminAdoptPackageFinalizationCapability,
+	adminPublishFinalizeResumeCapability,
+} from './admin-publish-finalize-resume.ts'
 import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
@@ -142,6 +153,7 @@ import { adminPreBindingArtifactRebuildCapability } from './admin-pre-binding-ar
 import { adminListedPackageFetchBindingScanCapability } from './admin-listed-package-fetch-binding-scan.ts'
 import { adminCredentialAttributionLogReportCapability } from './admin-credential-attribution-log-report.ts'
 import { adminAppDbStorageReportCapability } from './admin-app-db-storage-report.ts'
+import { adminDrSealStatusCapability } from './admin-dr-seal-status.ts'
 import { adminListedPackageCredentialUseDetailCapability } from './admin-listed-package-credential-use-detail.ts'
 import { adminPackageAppCapabilityMigrationReportCapability } from './admin-package-app-capability-migration-report.ts'
 import { adminPackageCredentialSupplierReportCapability } from './admin-package-credential-supplier-report.ts'
@@ -234,7 +246,6 @@ export const adminDomain = defineDomain({
 		adminOauthConnectionHostsListCapability,
 		adminWebhookRejectionReportCapability,
 		adminWebhookVerificationScanCapability,
-		adminWebhookSecretNeedBackfillCapability,
 		adminUserCreateCapability,
 		adminUserUpdateCapability,
 		adminUserAccountDeleteCapability,
@@ -266,16 +277,20 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodDryRunCapability,
 		adminPackageCodemodApplyCapability,
 		adminPackageCodemodRevertCapability,
+		adminCodemodStaleRunListCapability,
+		adminCodemodStaleRunRecoverCapability,
 		adminPackageCodemodKodyCommitReportCapability,
 		adminPackageHistoryRepairCapability,
 		adminPackageCodemodOwnerNoticeCapability,
 		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,
 		adminPublishFinalizeResumeCapability,
+		adminAdoptPackageFinalizationCapability,
 		adminPreBindingArtifactRebuildCapability,
 		adminListedPackageFetchBindingScanCapability,
 		adminCredentialAttributionLogReportCapability,
 		adminAppDbStorageReportCapability,
+		adminDrSealStatusCapability,
 		adminListedPackageCredentialUseDetailCapability,
 		adminPublishedSourceSnapshotBackfillCapability,
 		adminCredentialNeedsBackfillCapability,
@@ -367,10 +382,13 @@ export const adminDomain = defineDomain({
 		adminCommunityActivityListCapability,
 		adminCommunityOrphanForksCleanupCapability,
 		adminCommunityListingLicenseBackfillCapability,
+		adminOrphanEntitySourcesCleanupCapability,
 		adminOrphanPackageStorageCleanupCapability,
 		adminOrgResourceTransferCapability,
 		adminPackageTransferCapability,
+		adminPackageTransferDryRunJobCapability,
 		adminPackageCopyCapability,
+		adminCredentialCopyCapability,
 		adminCredentialTransferCapability,
 		adminStaleCredentialMappingsCleanupCapability,
 		adminOrgTransferApplyStatusCapability,

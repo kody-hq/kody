@@ -13,6 +13,11 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { getRunRecord } from '#worker/run-records/service.ts'
+import {
+	jobRunTriggerFromRecord,
+	type RunRecord,
+} from '#worker/run-records/types.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { findStartedContextRun } from '#worker/execution-contexts/service.ts'
 import {
 	countHopRecordingFailure,
@@ -32,6 +37,21 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+
+/**
+ * jobRunNow returns a run_id to poll. A caller allowed to start that run can
+ * read it back: a manual run of a job they may execute, started by them.
+ */
+async function startedThisManualRun(
+	auth: { env: Env; request: RequestContext },
+	run: RunRecord,
+) {
+	const actorId = auth.request.actor?.userId
+	if (!run.jobId || !actorId || run.startedBy?.userId !== actorId) return false
+	if (jobRunTriggerFromRecord(run) !== 'manual') return false
+	const scope = await loadResourceListScope(auth, 'job:execute', 'job')
+	return listScopeIncludes(scope, run.jobId)
+}
 
 const inputSchema = z.object({
 	run_id: z
@@ -83,9 +103,9 @@ export const runGetCapability = defineDomainCapability(
 		name: 'runGet',
 		walletGuard: 'run_read',
 		contextRuns: 'allow',
-		orgPermission: 'job:read',
+		orgPermission: ['job:read', 'job:execute'],
 		description:
-			'Load one retained run with its captured log lines, error details, soft triage fields (error_triage / note / who / when), and (when available) the handler return value as `result` (a bounded snapshot, also at metadata.result) — useful for webhook deliveries, package exports, execute runs, and workflow runs. Works for ignored/resolved runs too. Records are retained about 30 days, capped per user, and pruned failure-last. Runs that started on an execution context stay findable from execution context history for 30 days (outcome, failure reason, error summary, no logs) after the full record is pruned.',
+			'Load one retained run with its captured log lines, error details, soft triage fields (error_triage / note / who / when), and (when available) the handler return value as `result` (a bounded snapshot, also at metadata.result) — useful for webhook deliveries, package exports, execute runs, and workflow runs. Works for ignored/resolved runs too. A caller with job:execute but not job:read can load the manual runs they started (the run_id jobRunNow returns). Records are retained about 30 days, capped per user, and pruned failure-last. Runs that started on an execution context stay findable from execution context history for 30 days (outcome, failure reason, error summary, no logs) after the full record is pruned.',
 		keywords: [
 			'run',
 			'logs',
@@ -138,7 +158,10 @@ export const runGetCapability = defineDomainCapability(
 			}
 			const scope = await loadResourceListScope(auth, 'job:read', 'job')
 			const jobId = result.run.jobId
-			if (!jobId || !listScopeIncludes(scope, jobId)) {
+			if (
+				(!jobId || !listScopeIncludes(scope, jobId)) &&
+				!(await startedThisManualRun(auth, result.run))
+			) {
 				await authorizeOrgWide(auth, 'job:read')
 			}
 			const retained = result.run.metadata['result']

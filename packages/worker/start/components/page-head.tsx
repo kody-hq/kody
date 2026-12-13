@@ -3,9 +3,15 @@ import {
 	useQueryClient,
 	hashKey,
 	notifyManager,
+	type QueryClient,
 	type QueryKey,
 } from '@tanstack/react-query'
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import {
+	useCallback,
+	useSyncExternalStore,
+	type ComponentType,
+	type ReactNode,
+} from 'react'
 import {
 	Asset,
 	useTags,
@@ -19,6 +25,19 @@ import {
 	type ResolvedDocumentHead,
 } from '#universal/document-head.ts'
 import { documentHead } from './document-head.ts'
+
+export type PageHeadSelectionProps = {
+	queryClient: QueryClient
+	queryKey: QueryKey
+	children: (head?: ResolvedDocumentHead) => ReactNode
+}
+
+declare module '@tanstack/router-core' {
+	// oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging
+	interface StaticDataRouteOption {
+		pageHeadSelection?: ComponentType<PageHeadSelectionProps>
+	}
+}
 
 type PageHeadReference = {
 	head?: ResolvedDocumentHead
@@ -115,17 +134,18 @@ export function PageHead({
 				)
 			)
 				return undefined
-			if (isPageHeadReference(match.context)) {
-				return {
-					...match.context,
-					head: isPageHeadReference(match.loaderData)
-						? match.loaderData.head
-						: undefined,
-				}
-			}
-			return isPageHeadReference(match.loaderData)
+			const loaderReference = isPageHeadReference(match.loaderData)
 				? match.loaderData
 				: undefined
+			const queryReference = isPageHeadReference(match.context)
+				? match.context
+				: loaderReference
+			if (!queryReference) return undefined
+			return {
+				pageHeadQueryKey: queryReference.pageHeadQueryKey,
+				head: loaderReference?.head,
+				selection: match.staticData.pageHeadSelection,
+			}
 		},
 	})
 	return resolvedOverride ? (
@@ -141,11 +161,14 @@ function QueryPageHead({
 	reference,
 	tags,
 }: {
-	reference: PageHeadReference
+	reference: PageHeadReference & {
+		selection?: ComponentType<PageHeadSelectionProps>
+	}
 	tags: Array<RouterManagedTag>
 }) {
 	const client = useQueryClient()
 	const queryKey = reference.pageHeadQueryKey
+	const Selection = reference.selection
 	// createPageQuery uses Query's default key hashing.
 	const queryHash = hashKey(queryKey)
 	const subscribe = useCallback(
@@ -171,15 +194,25 @@ function QueryPageHead({
 	// An absent state fails closed: GC after a denied read must not restore the
 	// old loader head after the body observer has unmounted.
 	const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-	const head =
-		!snapshot || isNotFound(snapshot.error)
-			? unavailableHead
-			: (snapshot?.data?.head ?? snapshot?.data?.pages?.[0]?.head)
-	const currentTags = useMemo(
-		() => (head ? mergePageHeadTags(tags, head, reference.head) : tags),
-		[tags, head, reference.head],
+	if (!snapshot || isNotFound(snapshot.error))
+		return (
+			<HeadTags
+				tags={mergePageHeadTags(tags, unavailableHead, reference.head)}
+			/>
+		)
+	const fallback = snapshot.data?.head ?? snapshot.data?.pages?.[0]?.head
+	const renderHead = (head = fallback) => (
+		<HeadTags
+			tags={head ? mergePageHeadTags(tags, head, reference.head) : tags}
+		/>
 	)
-	return <HeadTags tags={currentTags} />
+	return Selection ? (
+		<Selection queryClient={client} queryKey={queryKey}>
+			{renderHead}
+		</Selection>
+	) : (
+		renderHead()
+	)
 }
 
 function HeadTags({ tags }: { tags: Array<RouterManagedTag> }) {

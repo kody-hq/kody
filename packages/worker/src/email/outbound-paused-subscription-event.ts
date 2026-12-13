@@ -1,13 +1,9 @@
 import type { UserLifecycleIdentity } from '#worker/identity/user-lifecycle-subscription-event.ts'
 import type { EmailDeliveryStatus } from './types.ts'
 
-export const userEmailOutboundPausedTopic = 'user.email_outbound.paused'
+const userEmailOutboundPausedTopic = 'user.email_outbound.paused'
 
-export const userEmailOutboundPausedEventTopics = [
-	userEmailOutboundPausedTopic,
-] as const
-
-export type UserEmailOutboundPausedTopic = typeof userEmailOutboundPausedTopic
+type UserEmailOutboundPausedTopic = typeof userEmailOutboundPausedTopic
 
 export type UserEmailOutboundPausedReason = Extract<
 	EmailDeliveryStatus,
@@ -21,14 +17,6 @@ export type UserEmailOutboundPausedEvent = {
 	bounce_threshold: number | null
 	admin_user_url: string
 	occurred_at: string
-}
-
-export function isUserEmailOutboundPausedEventTopic(
-	value: string,
-): value is UserEmailOutboundPausedTopic {
-	return (userEmailOutboundPausedEventTopics as ReadonlyArray<string>).includes(
-		value,
-	)
 }
 
 export function isUserEmailOutboundPausedReason(

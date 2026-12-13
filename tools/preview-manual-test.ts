@@ -6,6 +6,11 @@ import { usernameFromEmail } from '../packages/worker/src/identity/username.ts'
 import { runtimeWorkerHealthPath } from '../packages/shared/src/runtime-worker.ts'
 import { platformWorkerHealthPath } from '../packages/shared/src/platform-worker.ts'
 import {
+	findPreviewComment,
+	previewUrlMarker,
+	readPreviewDispatchRun,
+} from './ci/preview-request.ts'
+import {
 	defaultDumpFile,
 	formatContainsFailure,
 	missingContainsNeedles,
@@ -15,7 +20,7 @@ import { isExecutedDirectly } from './node-runtime.ts'
 
 const execFileAsync = promisify(execFile)
 
-export const previewCommentMarker = '<!-- kody-preview-url -->'
+export const previewCommentMarker = previewUrlMarker
 export const previewSeedEmail = 'me@kentcdodds.com'
 export const previewSeedPassword = 'ilikecode'
 export const defaultWaitTimeoutMs = 15 * 60 * 1000
@@ -1307,7 +1312,7 @@ type PrView = {
 	headRefOid: string
 }
 
-type IssueComment = { body?: string }
+type IssueComment = { body?: string; user?: { login?: string } }
 
 type WorkflowRun = {
 	databaseId: number
@@ -1328,7 +1333,7 @@ async function resolveAndWait(
 
 	if (snapshot.isDraft && !options.previewUrl) {
 		throw new PreviewManualTestError(
-			`PR #${snapshot.prNumber} is a draft. Preview deploys skip drafts. Mark the PR ready for review, wait for the 🔎 Preview workflow, then re-run.`,
+			`PR #${snapshot.prNumber} is a draft. Preview deploys skip drafts. Mark the PR ready for review and request a preview with the preview label.`,
 		)
 	}
 
@@ -1453,7 +1458,7 @@ async function loadSnapshot(
 	const pr = await loadPullRequest(options, deps)
 	const comment = await loadPreviewComment(pr.number, deps)
 	const parsed = comment ? parsePreviewComment(comment) : null
-	const workflow = await loadPreviewWorkflow(pr, deps)
+	const workflow = await loadPreviewWorkflow(pr, comment, deps)
 	const previewUrl = options.previewUrl ?? parsed?.previewUrl ?? null
 	const workerName =
 		parsed?.workerName ??
@@ -1548,16 +1553,27 @@ async function loadPreviewComment(
 			`repos/${repo.nameWithOwner}/issues/${prNumber}/comments?per_page=100`,
 		]),
 	) as Array<IssueComment>
-	const match = comments.find((comment) =>
-		comment.body?.includes(previewCommentMarker),
-	)
+	const match = findPreviewComment(comments, previewCommentMarker)
 	return match?.body ?? null
 }
 
 async function loadPreviewWorkflow(
 	pr: PrView,
+	comment: string | null,
 	deps: PreviewManualTestDeps,
 ): Promise<WorkflowRun | null> {
+	const fields = 'databaseId,status,conclusion,headSha,event,url,displayTitle'
+	const dispatchRunId = readPreviewDispatchRun(comment, pr.headRefOid)
+	if (dispatchRunId) {
+		const run = await ghJson<WorkflowRun>(deps, [
+			'run',
+			'view',
+			dispatchRunId,
+			'--json',
+			fields,
+		])
+		return { ...run, headSha: pr.headRefOid }
+	}
 	const runs = await ghJson<Array<WorkflowRun>>(deps, [
 		'run',
 		'list',
@@ -1566,7 +1582,7 @@ async function loadPreviewWorkflow(
 		'--commit',
 		pr.headRefOid,
 		'--json',
-		'databaseId,status,conclusion,headSha,event,url,displayTitle',
+		fields,
 		'--limit',
 		'10',
 	])
@@ -2012,7 +2028,7 @@ function notReadyMessage(snapshot: PreviewSnapshot) {
 	}
 	return [
 		'No preview URL found on the PR.',
-		'Previews skip drafts and fork PRs. Push to a ready-for-review PR on this repo, wait for 🔎 Preview, then re-run.',
+		'Add the preview label to a ready-for-review PR on this repo, wait for the Preview workflow, then re-run. Forks cannot deploy previews.',
 		snapshot.prUrl ? `PR: ${snapshot.prUrl}` : null,
 	]
 		.filter(Boolean)

@@ -109,7 +109,11 @@ test('a shared file stays viewable without an account and can be copied into a d
 	})
 	try {
 		const sharedPage = await visitor.newPage()
-		await sharedPage.goto(shared)
+		const directLink = await sharedPage.goto(shared)
+		expect(await directLink?.text()).toMatch(
+			/<title\b[^>]*>Launch brief\.md \| Kody<\/title>/,
+		)
+		await expect(sharedPage).toHaveTitle('Launch brief.md | Kody')
 		await expect(
 			sharedPage.getByRole('navigation', { name: 'Shared file path' }),
 		).toBeVisible()
@@ -166,7 +170,11 @@ test('a shared file stays viewable without an account and can be copied into a d
 		await publicSwitch.click()
 		await expect(publicSwitch).toHaveAttribute('aria-checked', 'false')
 		expect((await request.get(asset)).status()).toBe(404)
-		await sharedPage.goto(shared)
+		const revokedLink = await sharedPage.goto(shared)
+		expect(await revokedLink?.text()).toMatch(
+			/<title\b[^>]*>Shared file<\/title>/,
+		)
+		await expect(sharedPage).toHaveTitle('Shared file')
 		await expect(
 			sharedPage.getByRole('heading', { name: 'This link is unavailable' }),
 		).toBeVisible()

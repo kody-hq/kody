@@ -21,7 +21,7 @@ import {
 	rejectPackageMergeRequest,
 	updatePackageMergeRequest,
 } from '#worker/app/package-merge-requests.ts'
-import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
+import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
 import type { PackageMergeRequestStatus } from '#worker/package-capabilities/merge-requests-repo.ts'
 
 async function packageContext(input: {
@@ -37,10 +37,11 @@ async function packageContext(input: {
 }) {
 	const user = requireMcpUser(input.callerContext)
 	const request = requireMcpRequest(input.callerContext)
-	const savedPackage = await getSavedPackageByIdInAnyOrg(
-		input.env.APP_DB,
-		input.packageId,
-	)
+	const savedPackage = await resolveSavedPackageRef(input.env.APP_DB, {
+		userId: request.org.id,
+		ref: input.packageId,
+		match: 'scoped-name-or-global-id',
+	})
 	if (!savedPackage) throw new McpCallerError('Package not found.')
 	const permissions = Array.isArray(input.permission)
 		? input.permission
@@ -86,7 +87,11 @@ async function requirePublishForOtherOpener(input: {
 	}
 }
 
-const packageIdSchema = z.string().trim().min(1)
+const packageIdSchema = z
+	.string()
+	.trim()
+	.min(1)
+	.describe('Saved package ID or scoped name (`@owner/leaf`).')
 const requestIdSchema = z.string().trim().min(1)
 
 export const packageMergeRequestOpenCapability = defineDomainCapability(
@@ -260,7 +265,7 @@ export const packageMergeRequestMergeCapability = defineDomainCapability(
 			})
 			return await mergePackageMergeRequest({
 				env: ctx.env,
-				packageId: args.package_id,
+				packageId: savedPackage.id,
 				requestId: args.request_id,
 				ownerUserId: savedPackage.userId,
 				mergerUserId: user.userId,

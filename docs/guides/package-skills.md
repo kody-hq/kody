@@ -98,8 +98,11 @@ skills/get               -> one skill's SKILL.md plus its file index (uri, diges
 resources/read           -> skill://you/my-package/hello-skill/references/checklist.md
 ```
 
-Scoped to packages the connection can use. Tools stay `search`, `execute`,
-`api`.
+Scoped to packages the connection can read. While a publish is held for
+approval, MCP lists and serves skills from the prior serving commit, if it
+exists;
+[the catalog test](../../packages/worker/src/mcp/skills/skills-catalog.node.test.ts)
+covers both indexing and resource reads. Tools stay `search`, `execute`, `api`.
 
 ## Which hosts support it
 

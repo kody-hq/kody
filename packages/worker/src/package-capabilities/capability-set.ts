@@ -8,7 +8,7 @@ import type { RequestedProfileGrant } from '#worker/profiles/rules.ts'
  * `grant` is a credential the owner granted this package, and `package` is
  * the package's own package-scoped credential.
  */
-export type CapabilityCredentialSource = 'need' | 'mount' | 'grant' | 'package'
+type CapabilityCredentialSource = 'need' | 'mount' | 'grant' | 'package'
 
 /**
  * One reachable surface in a package's resolved capability set.
@@ -58,7 +58,7 @@ export type CapabilitySetEntry = {
 	profileGrant?: PackageAppProfileGrantEntry
 }
 
-export type PackageAppProfileGrantEntry = {
+type PackageAppProfileGrantEntry = {
 	resourceType: string
 	resourceId: string
 	permissions: Array<string>

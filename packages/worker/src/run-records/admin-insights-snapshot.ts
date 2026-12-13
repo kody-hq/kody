@@ -8,13 +8,13 @@
 
 import type { ActivationMilestone } from './package-activation-state.ts'
 
-export type RunLogAdminInsightsWorkflowStatusCount = {
+type RunLogAdminInsightsWorkflowStatusCount = {
 	/** Projection `status`, or `'unknown'` when null/blank. */
 	status: string
 	count: number
 }
 
-export type RunLogAdminInsightsActivationMilestone = {
+type RunLogAdminInsightsActivationMilestone = {
 	milestone: ActivationMilestone
 	reachedAt: string
 	/** Opaque package id for aggregate joins only — never a display name. */

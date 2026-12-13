@@ -12,7 +12,6 @@ import {
 } from './system-email-graph-store.ts'
 import {
 	InboundDeliveryLeaseLostError,
-	inboundDeliveryDedupeWindowMs,
 	parseInboundDeliveryDetailJson,
 	staleInboundDeliveryAgeMs,
 	type InboundDelivery,
@@ -48,12 +47,6 @@ export {
 	recordSystemInboundUsageEffect,
 } from './system-inbound-effect-store.ts'
 export { recordBoundedSystemEmailRejection } from './system-inbound-rejection-store.ts'
-export {
-	systemInboundDeletedRejectionReason,
-	systemInboundDedupePointerId,
-	systemInboundDedupeProvider,
-	systemInboundProvider,
-} from './system-inbound-dedupe.ts'
 
 const staleBatchSize = 20
 
@@ -123,10 +116,6 @@ const deliveryOrphanCleanedToCleaningGuard = sqlSourcesOf(
 	'CLAIM_CLEANUP',
 	['orphan-cleaned'],
 )
-
-export function systemInboundDedupeExpiry(now: Date) {
-	return new Date(now.getTime() + inboundDeliveryDedupeWindowMs).toISOString()
-}
 
 export async function getSystemInboundDelivery(input: {
 	db: D1Database

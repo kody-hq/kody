@@ -436,7 +436,7 @@ export function AccountIntegrationsPage({
 			? 'No integrations yet. Pick a service and copy its prompt into your agent. Setup takes a few minutes.'
 			: 'Add another service: copy a prompt into your agent.'
 	const filteredApps = filterOauthApps(apps, search)
-	const { selectedApp, highlightedConnectionName, missingKind } =
+	const { selectedApp, managedConnectionName, missingKind } =
 		resolveIntegrationsSelection({
 			selection,
 			apps,
@@ -446,9 +446,9 @@ export function AccountIntegrationsPage({
 		missingKind === 'integration' && !isHoldingOptimisticRemoval()
 	const showConnectionNotFound =
 		missingKind === 'connection' && !isHoldingOptimisticRemoval()
-	const highlightedConnection = highlightedConnectionName
+	const managedConnection = managedConnectionName
 		? (integrations.find(
-				(connection) => connection.name === highlightedConnectionName,
+				(connection) => connection.name === managedConnectionName,
 			) ?? null)
 		: null
 
@@ -551,8 +551,8 @@ export function AccountIntegrationsPage({
 										selectedApp,
 										integrations,
 										apps,
-										highlightedConnectionName,
-										highlightedConnection,
+										managedConnectionName,
+										managedConnection,
 										currentHref,
 										currentSearch: getCurrentSearch(),
 										deleteAppConfirmation,

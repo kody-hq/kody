@@ -1,4 +1,5 @@
 import { RequestContext } from 'remix/router'
+import { packageRealtimeContextError } from '@kody-internal/shared/package-realtime-runtime-source.ts'
 import { expect, test } from 'vitest'
 import {
 	createTemporaryModuleGraph,
@@ -9,6 +10,67 @@ import {
 	createPackageRuntimeModuleSource,
 	createRuntimeModuleSource,
 } from './runtime-source-modules.ts'
+
+test('package realtime resolves only for the bound package', async () => {
+	const root = '.__kody_virtual__'
+	const graph = await createTemporaryModuleGraph({
+		[`${root}/runtime.js`]: createRuntimeModuleSource(),
+		[`${root}/package-runtime/own.js`]: createPackageRuntimeModuleSource('own'),
+		[`${root}/package-runtime/other.js`]:
+			createPackageRuntimeModuleSource('other'),
+	})
+	try {
+		const load = async (name: string) =>
+			(await graph.importModule(`${root}/${name}.js`, {
+				cacheBust: false,
+			})) as RuntimeModule & {
+				default: {
+					realtime: { broadcast(input?: { data: unknown }): Promise<unknown> }
+				}
+				__kodyRunWithPackageBindings<T>(
+					bindings: Map<string, unknown>,
+					run: () => T,
+				): T
+			}
+		const runtime = await load('runtime')
+		const own = await load('package-runtime/own')
+		const other = await load('package-runtime/other')
+		await expect(own.default.realtime.broadcast()).rejects.toThrow(
+			packageRealtimeContextError,
+		)
+		await runtime.__kodyRunInRuntime(
+			{ __kodyRealtimePackageId: 'own' },
+			async () => {
+				const bindings = new Map(
+					['own', 'other'].map((id) => [
+						id,
+						{
+							kodyCall: async (name: string, args: unknown) => ({
+								id,
+								name,
+								args,
+							}),
+						},
+					]),
+				)
+				await runtime.__kodyRunWithPackageBindings(bindings, async () => {
+					await expect(
+						own.default.realtime.broadcast({ data: 'hello' }),
+					).resolves.toMatchObject({
+						id: 'own',
+						name: '__kodyPackageRunRealtime',
+						args: { operation: 'broadcast', data: 'hello' },
+					})
+					await expect(other.default.realtime.broadcast()).rejects.toThrow(
+						packageRealtimeContextError,
+					)
+				})
+			},
+		)
+	} finally {
+		await graph.cleanup()
+	}
+})
 
 test('the app bootstrap dispatches every export shape on the mount-stripped path', async () => {
 	const moduleGraph = await createTemporaryModuleGraph({

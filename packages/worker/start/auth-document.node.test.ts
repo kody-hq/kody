@@ -21,7 +21,12 @@ function authorization(
 ): Extract<OAuthAuthorizeLoaderData, { ok: true }> {
 	return {
 		ok: true,
-		client: { id: 'client-1', name: 'Cursor' },
+		client: {
+			id: 'client-1',
+			name: 'Cursor',
+			verification: 'unverified',
+			host: null,
+		},
 		scopes: ['profile', 'email'],
 		emailVerified,
 		requireCredentials: false,

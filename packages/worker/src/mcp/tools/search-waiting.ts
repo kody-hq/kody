@@ -27,7 +27,7 @@ function waitingIndexPath(items: Array<WaitingItem>) {
 	return null
 }
 
-export function selectSearchWaitingItems(items: Array<WaitingItem>) {
+function selectSearchWaitingItems(items: Array<WaitingItem>) {
 	return items.filter((item) => item.severity !== 'setup')
 }
 

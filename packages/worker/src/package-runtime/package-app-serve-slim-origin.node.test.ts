@@ -84,6 +84,8 @@ test('servePackageAppRequest forwards to RUNTIME_WORKER when PackageAppRuntimeBr
 	runtimeForwardMock.getRuntimeWorkerService.mockReturnValue({
 		fetch: vi.fn(),
 		servePackageApp: runtimeForwardMock.servePackageApp,
+		fetchPackagePreview: vi.fn(),
+		dispatchPackagePreview: vi.fn(),
 	})
 
 	const input = createServeInput({ RUNTIME_WORKER: {} } as Env)
@@ -110,6 +112,8 @@ test('servePackageAppRequest stays local when PackageAppRuntimeBridge is availab
 	runtimeForwardMock.getRuntimeWorkerService.mockReturnValue({
 		fetch: vi.fn(),
 		servePackageApp: runtimeForwardMock.servePackageApp,
+		fetchPackagePreview: vi.fn(),
+		dispatchPackagePreview: vi.fn(),
 	})
 	runtimeForwardMock.resolveSavedPackageForPackageAppSlug.mockResolvedValue(
 		null,

@@ -4,6 +4,7 @@ import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { usePageCommands } from '../commands/context.tsx'
 import { toast } from '#client/toast.ts'
 import { createListDetailLinks } from '#client/list-detail-route.ts'
+import { credentialsRoute } from '#client/routes/account-credentials-shared.ts'
 import {
 	clearOnboardingMcpOAuthReturnCookie,
 	closeOnboardingMcpOAuthPopupIfOpened,
@@ -61,6 +62,11 @@ import {
 const clampedCellCss = recordCellClamp(26)
 
 const mcpServersRoute = createListDetailLinks('/account/mcp-servers')
+
+/** A server's read-only view; managing it takes an explicit Manage server. */
+function mcpServerViewHref(id: string, currentHref: string) {
+	return credentialsRoute.buildDetailHref(id, '?kind=mcp', currentHref)
+}
 
 function useMcpWrite<TInput, TResult>(
 	send: (input: { data: TInput }) => Promise<TResult>,
@@ -358,6 +364,9 @@ export function AccountMcpServersPage({
 	const approvalSearch: Record<string, unknown> = pageLocation.search
 	const approvalPackageId =
 		searchText(approvalSearch.package_id)?.trim() || null
+	const approvalPackage = savedPackages.find(
+		(item) => item.id === approvalPackageId,
+	)
 	const search = filters.q?.trim() ?? ''
 	const filteredServers = filterServers(servers, search)
 	const server =
@@ -469,11 +478,7 @@ export function AccountMcpServersPage({
 						// editor owns the selection until it settles.
 						href: isMutating
 							? undefined
-							: mcpServersRoute.buildDetailHref(
-									item.id,
-									getCurrentSearch(),
-									currentHref,
-								),
+							: mcpServerViewHref(item.id, currentHref),
 						cells: {
 							name: renderNamedServer(item),
 							state: (
@@ -518,24 +523,19 @@ export function AccountMcpServersPage({
 							renderMcpServerDetail({
 								server,
 								statusPending,
-								packageApproval: approvalPackageId
+								packageApproval: approvalPackage
 									? {
-											packageId: approvalPackageId,
-											packageName:
-												savedPackages.find(
-													(item) => item.id === approvalPackageId,
-												)?.kodyId ??
-												searchText(approvalSearch.package) ??
-												approvalPackageId,
+											packageId: approvalPackage.id,
+											packageName: approvalPackage.kodyId,
 											alreadyGranted:
 												server.usageMode !== 'packages' ||
 												(server.allowedPackageIds ?? []).includes(
-													approvalPackageId,
+													approvalPackage.id,
 												),
 										}
 									: null,
 								onPackageApprove: () => {
-									if (!approvalPackageId) return
+									if (!approvalPackage) return
 									void postAction({
 										write: () =>
 											usageMutation.mutateAsync({
@@ -544,7 +544,7 @@ export function AccountMcpServersPage({
 												usageMode: 'packages',
 												allowedPackageIds: [
 													...(server.allowedPackageIds ?? []),
-													approvalPackageId,
+													approvalPackage.id,
 												],
 											}),
 										successMessage: () => 'Approved package for this server.',
@@ -556,6 +556,7 @@ export function AccountMcpServersPage({
 									usageMutation.isPending &&
 									usageMutation.variables?.id === server.id,
 								isMutating,
+								closeHref: mcpServerViewHref(server.id, currentHref),
 								deleteArmed,
 								onDeleteArm: () => setDeleteArmed(true),
 								onDeleteReset: () => setDeleteArmed(false),

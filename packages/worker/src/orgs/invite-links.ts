@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { sqlSourcesOf, isState } from '@kody-internal/shared/state-machine.ts'
 /**
  * Shareable invite links. Token plaintext is shown once at create; only the
@@ -302,7 +303,7 @@ export async function assertInviteLinkTeamsInOrg(
 			.bind(teamId, orgId)
 			.first<{ id: string }>()
 		if (!row) {
-			throw new Error('That team was not found in this organization.')
+			throw new McpCallerError('That team was not found in this organization.')
 		}
 	}
 }

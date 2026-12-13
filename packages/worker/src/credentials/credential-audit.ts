@@ -35,7 +35,7 @@ export const credentialAuditActions = {
 	enabledChanged: 'credential.enabled_changed',
 } as const
 
-export type CredentialAuditAction =
+type CredentialAuditAction =
 	(typeof credentialAuditActions)[keyof typeof credentialAuditActions]
 
 /** Plain credential fields a detail edit can change. */

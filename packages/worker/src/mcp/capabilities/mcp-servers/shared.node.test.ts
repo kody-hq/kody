@@ -90,12 +90,18 @@ test('resolveMcpServerSetting resolves by id/name and rejects blank or unknown s
 	).resolves.toMatchObject({ id: 'server-by-name', name: 'ha' })
 
 	mockModule.getMcpServerSettingById.mockResolvedValueOnce(null)
-	mockModule.listMcpServerSettings.mockResolvedValueOnce([setting()])
+	mockModule.listMcpServerSettings.mockResolvedValueOnce([
+		setting({ name: 'secret-vendor-prod' }),
+	])
 	const missing = resolveMcpServerSetting({
 		...owner,
 		server: 'recipe-keeper',
 	})
 	await expect(missing).rejects.toThrow(McpCallerError)
+	await expect(missing).rejects.toThrow(
+		'No MCP server matches "recipe-keeper".',
+	)
+	await expect(missing).rejects.not.toThrow('secret-vendor-prod')
 })
 
 test('status views omit OAuth client ids and surface durable connection errors', () => {

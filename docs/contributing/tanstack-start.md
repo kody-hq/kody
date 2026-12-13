@@ -97,13 +97,17 @@ The main read also returns up to twelve apps through
 [`loadOrgOpenableAppsData`](../../packages/worker/src/app/org-apps-data.ts),
 which shares the Apps page loader. Apps the viewer opened in this workspace come
 first, most recently opened first, then the rest by newest `updatedAt`.
-`servePackageAppRequest` records each signed-in page visit that passes run
-consent in `package_app_last_opened` with
+`servePackageAppRequest` records browser page visits by signed-in people after
+the run-consent check, excluding profile visits and dispatch requests. It writes
+to `package_app_last_opened` with
 [`recordPackageAppLastOpened`](../../packages/worker/src/app/package-app-last-opened.ts),
-a deferred write that never fails the page. It applies the Apps page visibility
-rules (package visibility or an `app:execute` grant) and keeps only apps the
-viewer may open, so each Apps rail tile launches the app and its cog links the
-package page only when the viewer may open it.
+a deferred write that never fails the page. The shared Apps loader applies
+package visibility or the viewer's `app:execute` grant and returns launchable
+apps; a tile's cog links to the package page when the loader supplies that URL.
+
+Workers suites that set up a partial schema for package app visits use
+[`ensurePackageAppVisitTestSchema`](../../packages/worker/src/test-support/package-app-visit-test-schema.ts),
+which applies the last-opened, visit nonce, and pending-work migrations.
 
 ### Files feature page
 
@@ -164,21 +168,12 @@ Remix imports provide cookie, schema, data-table, and HTML utilities; they do
 not match website routes or dispatch website actions. User-authored package apps
 may also use Remix independently of Kody's web UI.
 
-Local [Redact](../../patches/@tanstack+redact+0.1.4.patch) and
-[Router](../../patches/@tanstack+router-core+1.171.34.patch) patches are part of
-the dependency maintenance cost. Upstream reviews are open for the
-[Redact fixes](https://github.com/TanStack/redact/pull/43) and
-[Router transition rejection](https://github.com/TanStack/router/pull/8703). The
-Router proposal is narrower than the local patch: it handles a skipped animation
-without retrying the navigation callback. The Redact patch removes its global
-hydration scroll interceptor, which suppressed legitimate Router restoration
-after user scrolling. The hydration scroll regression compares the same behavior
-against React, including immediate navigation after a real wheel event. It also
-sends queued updates through their Suspense boundary when an earlier ancestor
-update has retained the subtree. Without that check, a departing Router match
-could render after its store was cleared while the replacement route suspended.
-Browser regressions under [`e2e/start`](../../e2e/start) cover identity changes
-and permission revocation.
+The local [Redact patch](../../patches/@tanstack+redact+0.1.4.patch) covers
+hydration scroll restoration and Suspense updates; see the
+[upstream fixes](https://github.com/TanStack/redact/pull/43) for details. For
+navigation motion, see
+[Kody's Router adapter](../../packages/worker/start/navigation-motion.ts) and
+the [upstream transition fix](https://github.com/TanStack/router/pull/8703).
 
 `npm run build` verifies Redact in both bundles and rejects Kody's retired
 renderer and client router. `npm run validate` runs the complete local gate. SSR

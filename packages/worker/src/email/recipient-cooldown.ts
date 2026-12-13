@@ -16,10 +16,10 @@ import {
 	type EmailVerificationDeliveryStatus,
 } from '#universal/email-verification-delivery.ts'
 
-export const emailRecipientSenderBlockCooldownMs = 24 * 60 * 60 * 1000
-export const emailRecipientOtherFailureCooldownMs = 60 * 60 * 1000
+const emailRecipientSenderBlockCooldownMs = 24 * 60 * 60 * 1000
+const emailRecipientOtherFailureCooldownMs = 60 * 60 * 1000
 
-export const emailRecipientCooldownBlockedMessage =
+const emailRecipientCooldownBlockedMessage =
 	'Your mail provider is blocking our domain right now, try another address.'
 
 export type EmailRecipientCooldown = {
@@ -37,7 +37,7 @@ function cooldownMsForClass(deliveryClass: EmailVerificationDeliveryClass) {
 		: emailRecipientOtherFailureCooldownMs
 }
 
-export function isTerminalDeliveryFailureStatus(
+function isTerminalDeliveryFailureStatus(
 	status: string,
 ): status is EmailVerificationDeliveryStatus {
 	return (
@@ -70,7 +70,7 @@ export function classifyRecipientDeliveryFailure(input: {
 	return classifyVerificationDeliveryFailure(input)
 }
 
-export async function loadEmailRecipientCooldown(input: {
+async function loadEmailRecipientCooldown(input: {
 	db: D1Database
 	recipient: string
 	now?: Date

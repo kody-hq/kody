@@ -8,7 +8,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { readCurrentEntitlementResourceUsage } from '#worker/entitlements/service.ts'
 import type { AdminUsageEntitlementConsumption } from '#universal/loader-data.ts'
 
-export const adminEntitlementResources = [
+const adminEntitlementResources = [
 	'saved_packages',
 	'scheduled_jobs',
 	'repo_sessions',
@@ -24,7 +24,7 @@ export const adminEntitlementResources = [
 	'storage_bytes',
 ] as const satisfies ReadonlyArray<EntitlementResource>
 
-export const entitlementWarningThreshold = 0.8
+const entitlementWarningThreshold = 0.8
 
 /**
  * Current entitlement consumption for one account. `storage_bytes` is read from

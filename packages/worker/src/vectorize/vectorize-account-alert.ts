@@ -6,13 +6,13 @@ import {
 } from '#worker/ops-alert.ts'
 import { readVectorIndexLayout } from './vector-index-resolver.ts'
 
-export const vectorizeAccountAlert = 'vectorize_accounts'
+const vectorizeAccountAlert = 'vectorize_accounts'
 /** Early warning: half the decision 0047 trigger, time to rehearse the split on a preview. */
-export const vectorizeAccountWarnThreshold = 2_500
+const vectorizeAccountWarnThreshold = 2_500
 /** Decision 0047 trigger: start the split switch-on. */
-export const vectorizeAccountSplitThreshold = 5_000
+const vectorizeAccountSplitThreshold = 5_000
 /** A steady count re-sends at most weekly; the factory files one card per level. */
-export const vectorizeAccountAlertCooldownSeconds = 7 * 24 * 60 * 60
+const vectorizeAccountAlertCooldownSeconds = 7 * 24 * 60 * 60
 
 const runbook =
 	'docs/contributing/decisions/0047-vectorize-per-user-namespaces-until-5k-users.md'

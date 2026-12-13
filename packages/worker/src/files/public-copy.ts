@@ -1,3 +1,8 @@
+import {
+	publicWorkspacePresentation,
+	readWorkspacePresentation,
+	workspacePresentationMediaType,
+} from '#universal/workspace-presentation.ts'
 import { sealFileShareValue, openFileShareValue } from '#mcp/secrets/crypto.ts'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
@@ -60,9 +65,22 @@ export function copiedContent(
 	content: string,
 	entries: PublicCopyPlan['entries'],
 ) {
-	return mediaType === workspacePageMediaType
-		? copyPageContent(content, entries)
-		: content
+	if (mediaType === workspacePageMediaType)
+		return copyPageContent(content, entries)
+	if (mediaType !== workspacePresentationMediaType) return content
+	const deck = readWorkspacePresentation(publicWorkspacePresentation(content))
+	if (deck.timelineFile) {
+		const timeline = deck.timelineFile
+		const target = entries.find(
+			(entry) =>
+				entry.sourceId === timeline.fileId &&
+				entry.revisionId === timeline.revisionId,
+		)
+		if (!target)
+			throw new Error('The presentation timeline is unavailable in this share.')
+		deck.timelineFile = { fileId: target.targetId, revisionId: target.writeId }
+	}
+	return JSON.stringify(deck)
 }
 
 export function sealPublicCopyPlan(

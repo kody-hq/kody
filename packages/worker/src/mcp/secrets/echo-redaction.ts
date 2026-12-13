@@ -32,7 +32,7 @@ const encoder = new TextEncoder()
 export const secretRedactionWarningHeaderName =
 	'x-kody-secret-redaction-warning'
 
-export const secretRedactionWarning = `A credential filled into this request is shorter than ${minSubstringRedactionLength} characters or has fewer than ${minSubstringRedactionDistinctCharacters} distinct characters, so the gateway redacted it from the response only where it stands alone (a whole header value, path segment, query value, or word; in a JSON body, only inside a string), not inside longer values such as ids, numbers, or timestamps. Use a longer, random credential for full echo redaction.`
+const secretRedactionWarning = `A credential filled into this request is shorter than ${minSubstringRedactionLength} characters or has fewer than ${minSubstringRedactionDistinctCharacters} distinct characters, so the gateway redacted it from the response only where it stands alone (a whole header value, path segment, query value, or word; in a JSON body, only inside a string), not inside longer values such as ids, numbers, or timestamps. Use a longer, random credential for full echo redaction.`
 
 /**
  * Each value as written, plus the forms it takes once filled into a URL, a

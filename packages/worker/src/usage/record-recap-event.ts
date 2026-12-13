@@ -31,17 +31,9 @@ export type RecapEvent = {
 	entityId?: string | null
 }
 
-/** Analytics Engine blob positions for `RECAP_EVENTS` data points. */
-export const recapEventBlobIndexes = {
-	orgId: 0,
-	eventType: 1,
-	actorUserId: 2,
-	entityId: 3,
-} as const
-
 const maxRecapEntityIdLength = 200
 
-export function recapEventBlobs(event: RecapEvent): Array<string> {
+function recapEventBlobs(event: RecapEvent): Array<string> {
 	return [
 		event.orgId,
 		event.eventType,

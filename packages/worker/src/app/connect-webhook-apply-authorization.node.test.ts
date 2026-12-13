@@ -191,3 +191,23 @@ test('an owner can view, approve, and reject a webhook apply destination', async
 	).resolves.toMatchObject({ ok: false })
 	await expect(other.pendingCount()).resolves.toBe(0)
 })
+
+test('rejecting an already approved destination says it is still approved', async () => {
+	const t = await setup()
+	await approveConnectWebhookApply({ env: t.env, user: t.owner(), ...t.link })
+	await expect(t.granted()).resolves.toBe(true)
+
+	const rejected = await rejectConnectWebhookApply({
+		env: t.env,
+		user: t.owner(),
+		...t.link,
+	})
+	expect(rejected).toEqual({
+		ok: false,
+		error:
+			'This destination is already approved. Rejecting does not revoke an existing approval.',
+		handle: t.link.handle,
+		fingerprint: t.link.fingerprint,
+	})
+	await expect(t.granted()).resolves.toBe(true)
+})

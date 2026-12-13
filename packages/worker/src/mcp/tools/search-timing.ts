@@ -60,7 +60,7 @@ export function toSearchServerTiming(input: {
  * onboarding notice, and Waiting nudges that run beside ranking) are
  * published beside these and must not be summed into `exclusiveMs`.
  */
-export const searchExclusivePhaseKeys = [
+const searchExclusivePhaseKeys = [
 	'rateLimitMs',
 	'usernameLookupMs',
 	'identityResolutionMs',

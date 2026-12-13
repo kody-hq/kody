@@ -1,4 +1,5 @@
 import { timeBindingCalls } from '#worker/binding-round-trip-timing.ts'
+import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
 import type { SkillReadEvent } from '#universal/skill-metrics.ts'
 import {
 	buildWorkspaceRunCharts,
@@ -42,6 +43,7 @@ import type {
 	RunLogSqlBillingStats,
 } from './run-log-do.ts'
 import type {
+	PackagePublishCompetitionScope,
 	WorkflowProjectionProgress,
 	WorkflowProjectionRecord,
 	WorkflowProjectionReserveResult,
@@ -135,7 +137,7 @@ function truncateUtf8(value: string, maxBytes: number) {
 }
 
 function serializeJson(value: unknown, maxBytes = runRecordMaxJsonBytes) {
-	const json = JSON.stringify(toJsonSafeValue(value))
+	const json = redactGuestClaimLinks(JSON.stringify(toJsonSafeValue(value)))
 	if (textEncoder.encode(json).length <= maxBytes) return json
 	let preview = truncateUtf8(json, Math.max(0, maxBytes - 128))
 	let wrapped = JSON.stringify({
@@ -157,7 +159,7 @@ function serializeJson(value: unknown, maxBytes = runRecordMaxJsonBytes) {
  * values become `{ __truncated__: true, preview }` so `runGet` stays useful
  * without blowing per-user DO storage.
  */
-export function snapshotRunRecordResult(
+function snapshotRunRecordResult(
 	value: unknown,
 	maxBytes = runRecordMaxResultSnapshotBytes,
 ): unknown {
@@ -183,8 +185,11 @@ function getErrorFields(error: unknown) {
 	if (!error) return { errorName: null, errorMessage: null }
 	if (error instanceof Error) {
 		return {
-			errorName: error.name,
-			errorMessage: truncateUtf8(error.message, runRecordMaxTextBytes),
+			errorName: redactGuestClaimLinks(error.name),
+			errorMessage: truncateUtf8(
+				redactGuestClaimLinks(error.message),
+				runRecordMaxTextBytes,
+			),
 		}
 	}
 	if (typeof error === 'object' && error !== null) {
@@ -193,14 +198,21 @@ function getErrorFields(error: unknown) {
 		if (typeof message === 'string') {
 			const name = record['name']
 			return {
-				errorName: typeof name === 'string' ? name : 'Error',
-				errorMessage: truncateUtf8(message, runRecordMaxTextBytes),
+				errorName:
+					typeof name === 'string' ? redactGuestClaimLinks(name) : 'Error',
+				errorMessage: truncateUtf8(
+					redactGuestClaimLinks(message),
+					runRecordMaxTextBytes,
+				),
 			}
 		}
 	}
 	return {
 		errorName: 'Unknown',
-		errorMessage: truncateUtf8(String(error), runRecordMaxTextBytes),
+		errorMessage: truncateUtf8(
+			redactGuestClaimLinks(String(error)),
+			runRecordMaxTextBytes,
+		),
 	}
 }
 
@@ -234,14 +246,20 @@ function normalizeLogs(
 				return {
 					sequence: index,
 					level: split.level,
-					message: truncateUtf8(split.message, runRecordMaxTextBytes),
+					message: truncateUtf8(
+						redactGuestClaimLinks(split.message),
+						runRecordMaxTextBytes,
+					),
 					fieldsJson: null,
 				}
 			}
 			return {
 				sequence: index,
 				level: entry.level ?? 'log',
-				message: truncateUtf8(String(entry.message), runRecordMaxTextBytes),
+				message: truncateUtf8(
+					redactGuestClaimLinks(String(entry.message)),
+					runRecordMaxTextBytes,
+				),
 				fieldsJson: entry.fields == null ? null : serializeJson(entry.fields),
 			}
 		})
@@ -771,6 +789,7 @@ export async function finishRunRecord(input: {
 	 * subscribers, e.g. a durable workflow step attempt the engine retries.
 	 */
 	skipErrorSubscriptions?: boolean
+	onlyIfRunning?: boolean
 }): Promise<boolean> {
 	const handle = input.handle
 	if (!handle) return false
@@ -821,6 +840,7 @@ export async function finishRunRecord(input: {
 					}).finishRun({
 						run,
 						logs: normalizeLogs(input.logs),
+						...(input.onlyIfRunning && { onlyIfRunning: true }),
 					}),
 			)
 			// Scheduled late finishes may be fenced (`wrote: false`); do not
@@ -938,6 +958,7 @@ export async function listRunRecords(input: {
 		{ label: 'run_log.list_runs', timeoutMs: outboundTimeoutMs.durableObject },
 		() =>
 			runLogRpc({ env: input.env, userId: input.userId }).listRuns({
+				...(input.filter?.omitChildRuns ? { omitChildRuns: true } : {}),
 				surface: input.filter?.surface ?? null,
 				status: input.filter?.status ?? null,
 				packageId: normalizeOptionalString(input.filter?.packageId),
@@ -958,7 +979,7 @@ export async function listRunRecords(input: {
 	)
 }
 
-export const workflowAttemptStoppedErrorName = 'workflow_attempt_stopped'
+const workflowAttemptStoppedErrorName = 'workflow_attempt_stopped'
 
 const workflowAttemptStoppedTriageNote =
 	'auto-ignored: the durable workflow ran this step again'
@@ -1696,6 +1717,7 @@ export async function summarizeRunRecords(input: {
 	env: Env
 	userId: OwnerId
 	since?: string | null
+	omitChildRuns?: boolean
 }): Promise<RunRecordSummary> {
 	const since =
 		normalizeOptionalString(input.since) ?? new Date(0).toISOString()
@@ -1715,6 +1737,7 @@ export async function summarizeRunRecords(input: {
 		() =>
 			runLogRpc({ env: input.env, userId: input.userId }).summarize({
 				since,
+				...(input.omitChildRuns ? { omitChildRuns: true } : {}),
 			}),
 	)
 }
@@ -1981,6 +2004,7 @@ export async function reserveWorkflowProjectionSlot(input: {
 	env: Env
 	userId: OwnerId
 	projection: WorkflowProjectionUpsertInput
+	skipActivePackagePublish?: boolean
 }): Promise<WorkflowProjectionReserveResult> {
 	return await withDeadline(
 		{
@@ -1991,7 +2015,61 @@ export async function reserveWorkflowProjectionSlot(input: {
 			runLogRpc({
 				env: input.env,
 				userId: input.userId,
-			}).reserveWorkflowProjectionSlot(input.projection),
+			}).reserveWorkflowProjectionSlot(
+				input.projection,
+				input.skipActivePackagePublish,
+			),
+	)
+}
+
+export async function findCompetingPackagePublishes(input: {
+	env: Env
+	userId: OwnerId
+	scope: PackagePublishCompetitionScope
+}): Promise<Array<WorkflowProjectionRecord>> {
+	return await withDeadline(
+		{
+			label: 'run_log.find_competing_package_publishes',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc({
+				env: input.env,
+				userId: input.userId,
+			}).findCompetingPackagePublishes(input.scope),
+	)
+}
+
+export async function reserveMcpTaskWorkflowSlot(input: {
+	env: Env
+	userId: OwnerId
+	id: string
+	expiresAt: number
+}) {
+	return await withDeadline(
+		{
+			label: 'run_log.reserve_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			runLogRpc(input).reserveMcpTaskWorkflowSlot({
+				id: input.id,
+				expiresAt: input.expiresAt,
+			}),
+	)
+}
+
+export async function releaseMcpTaskWorkflowSlot(input: {
+	env: Pick<Env, 'RUN_LOG'>
+	userId: OwnerId
+	id: string
+}) {
+	await withDeadline(
+		{
+			label: 'run_log.release_mcp_task_workflow_slot',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => runLogRpc(input).releaseMcpTaskWorkflowSlot({ id: input.id }),
 	)
 }
 
@@ -2245,38 +2323,22 @@ export type {
 	PackageInvocationClaimInput,
 	PackageInvocationLedgerKey,
 	PackageInvocationLedgerRecord,
-	PackageInvocationLedgerStatus,
 } from './run-log-do.ts'
+export type { RunLogAdminInsightsSnapshot } from './admin-insights-snapshot.ts'
 export type {
-	RunLogAdminInsightsActivationMilestone,
-	RunLogAdminInsightsSnapshot,
-	RunLogAdminInsightsWorkflowStatusCount,
-} from './admin-insights-snapshot.ts'
-export type {
-	ActivationMilestone,
 	ActivationMilestoneRecord,
 	PackageRunSuccessRecord,
 } from './package-activation-state.ts'
 export type {
 	JobRunObservabilityRecord,
-	JobRunObservabilityStatus,
 	JobRunObservabilityUpsertInput,
 } from './job-run-observability.ts'
 export type {
-	WorkflowBindingName,
 	WorkflowProjectionRecord,
 	WorkflowProjectionReserveResult,
-	WorkflowProjectionSourceType,
 	WorkflowProjectionUpsertInput,
 } from './workflow-projection.ts'
-export {
-	creatingWorkflowProjectionStatus,
-	isWorkflowBindingName,
-	workflowBindingNames,
-	workflowProjectionActiveStatuses,
-	workflowProjectionCreatingTtlMs,
-	workflowProjectionReservationStatuses,
-} from './workflow-projection.ts'
+export { workflowProjectionCreatingTtlMs } from './workflow-projection.ts'
 
 /** "Where runs happened" aggregate rows for the Overview seven-day window. */
 export async function loadRunLocationCounts(input: {

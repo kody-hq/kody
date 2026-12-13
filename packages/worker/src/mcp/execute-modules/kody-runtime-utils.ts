@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import { parseSecretNameOrPlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
@@ -5,6 +6,7 @@ import {
 	IntegrationHostNotAllowedError,
 } from './integration-host-allowlist.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
 
 export { IntegrationHostNotAllowedError }
 
@@ -23,6 +25,7 @@ export type IntegrationConfig = {
 	name: string
 	apiBaseUrl?: string | null
 	requiredHosts?: Array<string>
+	editHostsHref?: string | null
 }
 
 /**
@@ -73,7 +76,7 @@ export const secretHeaders = {
 	},
 }
 
-export const EXECUTE_HELPER_CAPABILITY_NAMES = [
+const EXECUTE_HELPER_CAPABILITY_NAMES = [
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 	'integrationTokenRefresh',
 ] as const
@@ -119,7 +122,7 @@ export async function createAuthenticatedFetch(
 > {
 	const integration = await authority.readConfig(providerName)
 	if (!integration) {
-		throw new Error(`Integration "${providerName}" was not found.`)
+		throw new McpCallerError(`Integration "${providerName}" was not found.`)
 	}
 	const doFetch = options?.fetch ?? fetch
 
@@ -409,7 +412,10 @@ function getNormalizedApiBaseUrl(integration: IntegrationConfig) {
 		: integration.apiBaseUrl
 }
 
-function resolveRelativeUrl(pathname: string, integration: IntegrationConfig) {
+export function resolveRelativeUrl(
+	pathname: string,
+	integration: IntegrationConfig,
+) {
 	const normalizedBase = getNormalizedApiBaseUrl(integration)
 	if (!normalizedBase) {
 		throw new Error(
@@ -425,11 +431,12 @@ export function getExecuteHelperCapabilityNames() {
 
 export function createExecuteHelperPrelude() {
 	return `
+const __kodyOauthEditHostsHint = (href) => href === null ? ${JSON.stringify(builtInOAuthHostsGuidance)} : href ? 'Open Edit hosts for this OAuth connection: ' + href : 'In Credentials, open this OAuth connection and select Edit hosts.';
 class IntegrationHostNotAllowedError extends Error {
-  constructor(integrationName, disallowedHost) {
+  constructor(integrationName, disallowedHost, editHostsHref) {
     super(
       \`Integration "\${integrationName}" does not allow requests to host "\${disallowedHost}". \` +
-        \`The host must be listed in the integration's requiredHosts or match its apiBaseUrl.\`
+        __kodyOauthEditHostsHint(editHostsHref)
     );
     this.name = 'IntegrationHostNotAllowedError';
     this.integrationName = integrationName;
@@ -478,11 +485,11 @@ const __kodyAssertIntegrationHostAllowed = (integrationName, integration, url) =
   if (allowedHosts.length === 0) {
     throw new Error(
       \`Integration "\${integrationName}" has no allowed hosts configured (requiredHosts and apiBaseUrl are both empty). \` +
-        \`Cannot attach credentials without a host allowlist.\`
+        __kodyOauthEditHostsHint(integration.editHostsHref)
     );
   }
   if (!allowedHosts.includes(requestHost)) {
-    throw new IntegrationHostNotAllowedError(integrationName, requestHost);
+    throw new IntegrationHostNotAllowedError(integrationName, requestHost, integration.editHostsHref);
   }
 };
 const __kodyBuildAccessTokenAuthorizationHeader = (providerName, _integration) => {

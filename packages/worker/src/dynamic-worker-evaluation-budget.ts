@@ -8,7 +8,7 @@ import { executorSandboxTimeoutMessage } from '#worker/sentry-options.ts'
  */
 export const maxConcurrentDynamicWorkerEvaluationsPerRequest = 4
 
-export const dynamicWorkerCapacityErrorMessages = [
+const dynamicWorkerCapacityErrorMessages = [
 	'Too many concurrent dynamic workers',
 	'Dynamic worker concurrency limit exceeded: each request may have up to 4 concurrent dynamic worker invocations.',
 ] as const

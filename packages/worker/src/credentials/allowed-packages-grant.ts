@@ -19,7 +19,7 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export const allowedPackagesGrandfatherReason = 'grandfathered for #4129'
+const allowedPackagesGrandfatherReason = 'grandfathered for #4129'
 
 export type AllowedPackagesGrandfatherSource = 'static' | 'log' | 'static+log'
 

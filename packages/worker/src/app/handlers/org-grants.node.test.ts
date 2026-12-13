@@ -130,7 +130,7 @@ async function seed() {
 			`INSERT INTO saved_packages (id, name, kody_id, user_id)
 			 VALUES ('pkg-1', 'Demo Package', 'demo-package', ?)`,
 		)
-		.run(people.ada.personId)
+		.run(acmeId)
 	sqlite
 		.prepare(
 			`INSERT INTO grants (

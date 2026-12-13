@@ -40,7 +40,7 @@ export function findRootPackageDoc(
 	return null
 }
 
-export function formatRequiredPackageDocsFailure(
+function formatRequiredPackageDocsFailure(
 	missing: Array<RequiredPackageDocName>,
 ) {
 	const missingList = missing.join(' and ')

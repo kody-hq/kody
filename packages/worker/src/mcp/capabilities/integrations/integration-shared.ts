@@ -38,7 +38,7 @@ export const tokenExchangeStyleValues = [
 	'basic-form',
 ] as const
 
-export const integrationAuthorizationSchema = z
+const integrationAuthorizationSchema = z
 	.object({
 		authorizeUrl: z.string().url().refine(isHttpUrl, {
 			message: 'Authorize URL must use http or https.',

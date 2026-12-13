@@ -118,7 +118,7 @@ export function normalizeSetCookieDomain(raw: string): string {
 	return raw.trim().toLowerCase().replace(/^\./, '').replace(/\.+$/, '')
 }
 
-export function normalizeResponseHostname(hostname: string): string {
+function normalizeResponseHostname(hostname: string): string {
 	return hostname.trim().toLowerCase().replace(/\.+$/, '')
 }
 

@@ -19,6 +19,7 @@ import {
 import {
 	getEffectiveUsernameValidationError,
 	normalizeUsername,
+	usernameRequirements,
 } from './username.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
@@ -97,7 +98,7 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 	const { env: envWithOverride } = overrideEnv(['brandnew'], ['faq'])
 	const overrideCases = [
 		{ username: 'brandnew', expected: true },
-		{ username: 'super-brandnew', expected: true },
+		{ username: 'super-brandnew', expected: false },
 		{ username: 'faq', expected: false },
 		{ username: 'super-faq', expected: false },
 		{ username: 'kody', expected: true },
@@ -133,12 +134,12 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 	const { env: swearEnv } = overrideEnv(['fuck'])
 	const reservedMessage = 'This username is reserved.'
 	const swearValidationCases = [
-		{ username: 'fuckyou', expected: reservedMessage },
-		{ username: 'FuckYou', expected: reservedMessage },
-		{ username: normalizeUsername('FuckYou'), expected: reservedMessage },
-		{ username: normalizeUsername('SUPERFUCK'), expected: reservedMessage },
-		{ username: 'fuck_you', expected: reservedMessage },
-		{ username: 'super-fuck', expected: reservedMessage },
+		{ username: 'fuckyou', expected: null },
+		{ username: 'FuckYou', expected: usernameRequirements },
+		{ username: normalizeUsername('FuckYou'), expected: null },
+		{ username: normalizeUsername('SUPERFUCK'), expected: null },
+		{ username: 'fuck_you', expected: usernameRequirements },
+		{ username: 'super-fuck', expected: null },
 		{ username: 'fu-ck', expected: reservedMessage },
 	]
 	expect(
@@ -146,8 +147,10 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 			getEffectiveUsernameValidationError(username, swearEnv),
 		),
 	).toEqual([])
-	expect(await isEffectivelyReservedUsername('fuck_you', swearEnv)).toBe(true)
-	expect(await isEffectivelyReservedUsername('super_fuck', swearEnv)).toBe(true)
+	expect(await isEffectivelyReservedUsername('fuck_you', swearEnv)).toBe(false)
+	expect(await isEffectivelyReservedUsername('super_fuck', swearEnv)).toBe(
+		false,
+	)
 
 	consoleWarn.mockImplementation(() => {})
 	expect(
@@ -197,17 +200,36 @@ test('reserved username KV overrides, fallback, memo, permanent lock, and confli
 
 	const { sqlite, db } = createMigratedDb()
 	const conflictStableId = await insertUser(sqlite, 'brandnew')
-	const collideStableId = await insertUser(sqlite, 'fuckyou')
+	await insertUser(sqlite, 'fuckyou')
+	await insertUser(sqlite, 'kanalo')
+	const collideStableId = await insertUser(sqlite, 'a-n-a-l')
 	expect(
 		await findReservedUsernameConflicts(
 			db,
-			new Set(['brandnew', 'faq', 'fuck']),
-			['fuck'],
+			new Set(['brandnew', 'faq', 'fuck', 'anal']),
 		),
 	).toEqual([
+		{ username: 'a-n-a-l', stableUserId: collideStableId },
 		{ username: 'brandnew', stableUserId: conflictStableId },
-		{ username: 'fuckyou', stableUserId: collideStableId },
 	])
+})
+
+test('operator additions reserve the whole handle without blocking innocent substrings', async () => {
+	const { env } = overrideEnv(['anal'])
+	const cases = [
+		...['kanalo', 'canal', 'analyst', 'analytics', 'analog', 'banal'].map(
+			(username) => ({ username, expected: null }),
+		),
+		...['anal', 'a-n-a-l', 'an_al', 'my-ko-dy', 'my-ke-nt'].map((username) => ({
+			username,
+			expected: 'This username is reserved.',
+		})),
+	]
+	expect(
+		await mismatches(cases, (username) =>
+			getEffectiveUsernameValidationError(username, env),
+		),
+	).toEqual([])
 })
 
 test('admin snapshot confirms a write from another request env despite a warm validation memo', async () => {

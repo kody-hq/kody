@@ -9,9 +9,11 @@ import {
 	assertPackageGraphWithinServedLimit,
 	measurePackageGraphModules,
 	maxServedGraphBytes,
-	runIsolatedLocalExecutePackageGraphBuild,
+	runIsolatedLocalExecutePackageGraphServe,
 	serveLocalExecutePackageGraph,
-	type IsolatedLocalExecutePackageGraphRequest,
+	type IsolatedLocalExecutePackageGraphServeOutcome,
+	type IsolatedLocalExecutePackageGraphServeRequest,
+	type LocalExecutePackageGraphResponse,
 } from './isolated-local-execute-package-graph.ts'
 import {
 	LocalExecutePackageGraphError,
@@ -25,10 +27,11 @@ const mocks = vi.hoisted(() => ({
 	missingSavedPackageAdvice: vi.fn(),
 	loadPackageSourceRowForUser: vi.fn(),
 	listArtifacts: vi.fn(),
+	resolvePackageAppRunLocations: vi.fn(async (_input: unknown) => ({})),
 }))
 
 vi.mock('#worker/package-app-public-url.ts', () => ({
-	resolvePackageAppRunLocations: async () => ({}),
+	resolvePackageAppRunLocations: mocks.resolvePackageAppRunLocations,
 }))
 vi.mock('./local-execute-package-graph.ts', async () => {
 	const actual = await vi.importActual<typeof LocalExecutePackageGraphModule>(
@@ -141,8 +144,8 @@ function crossRpc<T>(value: T): T {
  */
 function createEnv(
 	isolate?: (
-		input: IsolatedLocalExecutePackageGraphRequest,
-	) => Promise<unknown>,
+		input: IsolatedLocalExecutePackageGraphServeRequest,
+	) => Promise<IsolatedLocalExecutePackageGraphServeOutcome>,
 ) {
 	const { kv, store } = createMemoryKvNamespace()
 	const isolateNames: Array<string> = []
@@ -158,47 +161,53 @@ function createEnv(
 			},
 			get() {
 				return {
-					async buildIsolatedLocalExecutePackageGraph(
-						input: IsolatedLocalExecutePackageGraphRequest,
+					async serveIsolatedLocalExecutePackageGraph(
+						input: IsolatedLocalExecutePackageGraphServeRequest,
 					) {
 						const cloned = crossRpc(input)
-						return crossRpc(
-							isolate
-								? await isolate(cloned)
-								: await runIsolatedLocalExecutePackageGraphBuild(
-										isolateEnv,
-										cloned,
-									),
-						)
+						const result = isolate
+							? await isolate(cloned)
+							: await runIsolatedLocalExecutePackageGraphServe(env, cloned)
+						if (!result.ok) return crossRpc(result)
+						const { response, ...attribution } = result.served
+						return {
+							ok: true,
+							served: {
+								...crossRpc(attribution),
+								response: new Response(response.body, response),
+							},
+						}
 					},
 				}
 			},
 		},
 	} as unknown as Env
-	// The builder runs elsewhere, with its own view of KV.
-	const isolateKv = createMemoryKvNamespace()
-	const isolateEnv = {
-		...env,
-		BUNDLE_ARTIFACTS_KV: isolateKv.kv,
-	} as unknown as Env
-	return { env, store, isolateStore: isolateKv.store, isolateNames }
+	return { env, store, isolateNames }
 }
 
-function serve(
+async function serve(
 	env: Env,
 	code: string,
 	actorUserId: string | null = 'actor-1',
 	knownRevision?: string,
 ) {
-	return serveLocalExecutePackageGraph({
-		env,
-		baseUrl,
-		userId,
-		actorUserId,
-		code,
-		request: null,
-		...(knownRevision ? { knownRevision } : {}),
-	})
+	const { response, entryPackageIds, firstBundleMissingDependencyIds } =
+		await serveLocalExecutePackageGraph({
+			env,
+			baseUrl,
+			userId,
+			actorUserId,
+			code,
+			request: null,
+			...(knownRevision ? { knownRevision } : {}),
+		})
+	return {
+		...((await response.json()) as LocalExecutePackageGraphResponse),
+		entryPackageIds,
+		...(firstBundleMissingDependencyIds
+			? { firstBundleMissingDependencyIds }
+			: {}),
+	}
 }
 
 beforeEach(() => {
@@ -250,16 +259,14 @@ export default async () => hub()`
 
 test('a cache hit serves the stored graph without rebuilding it', async () => {
 	addPackage('@acme/hub')
-	const { env, store, isolateStore, isolateNames } = createEnv()
+	const { env, store, isolateNames } = createEnv()
 
 	const first = await serve(env, hubCode, 'actor-1')
 	const second = await serve(env, hubCode, 'actor-2')
 
 	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
-	expect(isolateNames).toHaveLength(1)
-	// Stored where the next request reads it, not from the builder.
+	expect(new Set(isolateNames).size).toBe(2)
 	expect(store.size).toBe(1)
-	expect(isolateStore.size).toBe(0)
 	expect(second.modules).toEqual(
 		first.modules.map((module) =>
 			module.name === runtimeModulePath
@@ -277,8 +284,12 @@ test('a cache hit serves the stored graph without rebuilding it', async () => {
 		first.packageBindings['pkg-hub'],
 	)
 	const [stored] = [...store.values()]
+	if (!(stored instanceof Uint8Array)) throw new Error('expected binary graph')
+	const headerLength = new DataView(stored.buffer).getUint32(0)
 	const storedText = await new Response(
-		new Blob([stored!]).stream().pipeThrough(new DecompressionStream('gzip')),
+		new Blob([stored.subarray(4 + headerLength)])
+			.stream()
+			.pipeThrough(new DecompressionStream('gzip')),
 	).text()
 	expect(JSON.parse(storedText).imports).toEqual(['kody:@acme/hub/run'])
 	expect(storedText).not.toContain('kpb1.')
@@ -303,6 +314,94 @@ test('a client holding the current revision gets only the freshly signed runtime
 	expect(again.packageBindings['pkg-hub']).not.toBe(
 		first.packageBindings['pkg-hub'],
 	)
+})
+
+test('graph signing resolves apps against the origin deployment configuration', async () => {
+	addPackage('@acme/hub')
+	const { env } = createEnv()
+	Object.assign(env, { PACKAGE_APP_BASE_URL: 'https://apps.example.com' })
+
+	await serve(env, hubCode)
+	await serve(env, hubCode)
+
+	expect(mocks.resolvePackageAppRunLocations).toHaveBeenCalledTimes(2)
+	for (const [input] of mocks.resolvePackageAppRunLocations.mock.calls) {
+		expect(input).toMatchObject({
+			env: {
+				APP_DB: env.APP_DB,
+				PACKAGE_APP_BASE_URL: 'https://apps.example.com',
+			},
+			packageIds: ['pkg-hub'],
+		})
+	}
+})
+
+test('an oversized cache hit fails before decoding, including on a revision match', async () => {
+	addPackage('@acme/hub')
+	const { env, store } = createEnv()
+	const first = await serve(env, hubCode)
+	const key = [...store.keys()][0]!
+	const byteSize = maxServedGraphBytes + 1
+	const largestModules = [{ name: 'package/index.js', byteSize }]
+	const metadata = new TextEncoder().encode(
+		JSON.stringify({ byteSize, largestModules }),
+	)
+	// The body is intentionally not gzip. A decode before the size check
+	// would take the corrupt-entry path and rebuild rather than reject.
+	const cached = new Uint8Array(4 + metadata.byteLength + 1)
+	new DataView(cached.buffer).setUint32(0, metadata.byteLength)
+	cached.set(metadata, 4)
+	store.set(key, cached)
+
+	await expect(
+		serve(env, hubCode, 'actor-1', first.revision),
+	).rejects.toMatchObject({
+		code: 'package_graph_too_large',
+		message: expect.stringContaining(
+			'Largest modules: package/index.js (32.0 MiB).',
+		),
+		details: {
+			byteSize,
+			limitBytes: maxServedGraphBytes,
+			gzippedByteSize: 1,
+			gzippedLimitBytes: 30 * 1024 * 1024,
+			largestModules,
+		},
+	})
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
+})
+
+test('a cache entry with no size header is rebuilt instead of decompressed', async () => {
+	addPackage('@acme/hub')
+	const { env, store } = createEnv()
+	const first = await serve(env, hubCode)
+	const [key, stored] = [...store][0]!
+	if (!(stored instanceof Uint8Array)) throw new Error('expected binary graph')
+	const headerLength = new DataView(stored.buffer).getUint32(0)
+	store.set(key, stored.subarray(4 + headerLength))
+
+	const after = await serve(env, hubCode, 'actor-1', first.revision)
+
+	expect(after.unchanged).toBeUndefined()
+	expect(after.revision).toBe(first.revision)
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(2)
+})
+
+test('a catchable Worker memory error reading a cached graph is typed and not retried', async () => {
+	addPackage('@acme/hub')
+	const { env, isolateNames } = createEnv()
+	await serve(env, hubCode)
+	const get = vi
+		.spyOn(env.BUNDLE_ARTIFACTS_KV, 'get')
+		.mockRejectedValueOnce(new Error('Worker exceeded memory limit.'))
+
+	await expect(serve(env, hubCode)).rejects.toMatchObject({
+		code: 'package_graph_resource_limit',
+		message: expect.stringContaining('@acme/hub'),
+	})
+	expect(get).toHaveBeenCalledTimes(1)
+	expect(isolateNames).toHaveLength(2)
+	expect(mocks.buildUnsigned).toHaveBeenCalledTimes(1)
 })
 
 test('graph revalidation starts the artifact read before the source read finishes', async () => {
@@ -407,7 +506,7 @@ export default async () => small()`
 			await hugeStarted
 			throw new Error(durableObjectIsolateMemoryResetMessage)
 		}
-		return await runIsolatedLocalExecutePackageGraphBuild(env, input)
+		return await runIsolatedLocalExecutePackageGraphServe(env, input)
 	})
 
 	const huge = serve(env, hugeCode)

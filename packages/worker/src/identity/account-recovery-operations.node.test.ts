@@ -1,4 +1,5 @@
-import { setAuthSessionSecret } from '#app/auth-session.ts'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import * as JobManager from '#worker/jobs/manager-client.ts'
 import { softDeleteUserAccount } from '#worker/orgs/soft-delete.ts'
@@ -216,6 +217,57 @@ test('password sign-in to a deleted account opens the restore page without a ses
 	expect(deletedAtOf(sqlite)).toBe(deletedAt.toISOString())
 	const session = await readLiveAuthSession(recoveryRequest(cookie), env)
 	expect(session.parsed).toBeNull()
+})
+
+test('adding a deleted password account clears only the add intent', async () => {
+	const { sqlite, env, deletedAt } = await seedDeletedAccount()
+	const activeEmail = 'active@example.com'
+	const stableUserId = testStableUserIdFromEmail(activeEmail)
+	await seedUser(sqlite, {
+		id: 8,
+		email: activeEmail,
+		username: 'active-person',
+		stableUserId,
+		emailVerified: true,
+	})
+	sqlite.exec(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+	)
+	const activeCookie = getCookiePair(
+		await createAuthCookie(
+			{ stableUserId, email: activeEmail, rememberMe: false },
+			false,
+		),
+	)
+	const request = new Request('http://example.com/auth', {
+		headers: { Cookie: activeCookie },
+	})
+	const intent = getCookiePair(
+		await writeAddAccountIntent(request, testCookieSecret, stableUserId),
+	)
+	const response = await createAuthHandler(env)({
+		request: new Request(request.url, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				Cookie: `${activeCookie}; ${intent}`,
+			},
+			body: JSON.stringify({
+				email,
+				password: 'test-password',
+				mode: 'login',
+				addAccount: true,
+			}),
+		}),
+	})
+	expect(response.status).toBe(403)
+	expect(await response.json()).toMatchObject({
+		ok: false,
+		error:
+			'This account is scheduled for deletion. Sign out, then sign in to restore it.',
+	})
+	expect(cookiePairs(response.headers)).toEqual(['kody_add_account='])
+	expect(deletedAtOf(sqlite)).toBe(deletedAt.toISOString())
 })
 
 test('a wrong password for a deleted account reads as any failed sign-in', async () => {

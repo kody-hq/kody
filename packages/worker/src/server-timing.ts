@@ -3,6 +3,7 @@ export type ServerTimingEntry = {
 	durationMs: number
 	precision?: 3
 	desc?: string
+	omitDuration?: true
 }
 
 const tokenPattern = /^[A-Za-z0-9_-]+$/
@@ -99,7 +100,7 @@ export function formatServerTimingHeader(
 				entry.desc && tokenPattern.test(entry.desc)
 					? `;desc=${quoteDesc(entry.desc)}`
 					: ''
-			return `${entry.name};dur=${dur}${desc}`
+			return `${entry.name}${entry.omitDuration ? '' : `;dur=${dur}`}${desc}`
 		})
 		.join(', ')
 }

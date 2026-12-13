@@ -2,6 +2,37 @@ import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 import { ensurePrimaryUserExists, primaryTestUser } from './auth-test-user.ts'
 import { clearAuthRateLimitsInE2eDatabase } from './d1-utils.ts'
 
+test('TanStack partner page renders and links to signup with the starter destination', async ({
+	page,
+}) => {
+	const response = await page.goto('/with/tanstack')
+	expect(response?.status()).toBe(200)
+	await expect(
+		page.getByRole('heading', {
+			level: 1,
+			name: /Build on the TanStack suite/,
+		}),
+	).toBeVisible()
+	await expect(page).toHaveTitle('Kody + TanStack')
+	await expect(
+		page.getByRole('img', { name: 'TanStack', exact: true }),
+	).toBeVisible()
+	await expect(
+		page.locator('link[rel="stylesheet"][href*="feature-scenes/tanstack.css"]'),
+	).toHaveCount(1)
+	await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+		'content',
+		/TanStack Router, Query and Form/,
+	)
+	await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+		'content',
+		/\/og\/with-tanstack\.png(?:\?|$)/,
+	)
+	await expect(
+		page.getByRole('link', { name: 'Sign up and fork the starter' }).first(),
+	).toHaveAttribute('href', '/signup?redirectTo=%2F%40kody%2Fapp-starter')
+})
+
 test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	await ensurePrimaryUserExists()
 	await page.context().clearCookies()
@@ -132,6 +163,12 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 		page.getByRole('heading', { name: 'Pro', exact: true }),
 	).toBeVisible()
 	await expect(
+		page.getByText(
+			'Same factory. More room for jobs, workflows, and daily volume. Create organizations and invite team members.',
+			{ exact: true },
+		),
+	).toBeVisible()
+	await expect(
 		page.getByRole('heading', { name: 'Standard', exact: true }),
 	).toHaveCount(0)
 	await expect(
@@ -139,5 +176,5 @@ test('smoke test covers shell, auth redirect, and login', async ({ page }) => {
 	).toBeVisible()
 	await expect(
 		page.getByRole('heading', { name: 'Teams / Enterprise', exact: true }),
-	).toBeVisible()
+	).toHaveCount(0)
 })

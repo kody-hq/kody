@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -10,10 +10,43 @@ import {
 	type PublishedBundleArtifact,
 	readPackageAppWorkerTemplate,
 	readPublishedBundleArtifact,
+	readPublishedCredentialNeeds,
+	readPublishedSourceManifestSnapshot,
 	readRawPackageAppWorkerTemplate,
 	writePublishedBundleArtifact,
+	writePublishedCredentialNeeds,
 	writePublishedSourceSnapshot,
 } from './published-runtime-artifacts.ts'
+
+test('package-app credential needs reuse the commit lookup and see same-commit rewrites', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const get = vi.fn(kv.get)
+	const input = {
+		env: { BUNDLE_ARTIFACTS_KV: { ...kv, get } } as unknown as Env,
+		sourceId: 'source-app',
+		publishedCommit: 'commit-1',
+		packageAppCache: true,
+	}
+	const original = [{ key: 'first' }]
+	const updated = [{ key: 'second' }]
+	await writePublishedCredentialNeeds({ ...input, needs: original })
+	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
+	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(original)
+	expect(get).toHaveBeenCalledTimes(1)
+	expect(get).toHaveBeenCalledWith(expect.stringContaining('commit-1'), {
+		type: 'json',
+		cacheTtl: 120,
+	})
+	await expect(
+		readPublishedCredentialNeeds({ ...input, publishedCommit: 'commit-2' }),
+	).resolves.toBeNull()
+	await expect(
+		readPublishedCredentialNeeds({ ...input, publishedCommit: 'commit-2' }),
+	).resolves.toBeNull()
+	expect(get).toHaveBeenCalledTimes(3)
+	await writePublishedCredentialNeeds({ ...input, needs: updated })
+	await expect(readPublishedCredentialNeeds(input)).resolves.toEqual(updated)
+})
 
 test('publishes and deletes a source snapshot larger than one KV value', async () => {
 	const { kv, store } = createMemoryKvNamespace()
@@ -239,9 +272,10 @@ function fakeKvEnv() {
 		async put(key: string, value: string) {
 			store.set(key, value)
 		},
-		async get(key: string, type?: string) {
+		async get(key: string, options?: string | KVNamespaceGetOptions<'json'>) {
 			const value = store.get(key)
 			if (value === undefined) return null
+			const type = typeof options === 'string' ? options : options?.type
 			return type === 'json' ? JSON.parse(value) : value
 		},
 		async delete(key: string) {
@@ -434,6 +468,50 @@ test('a same-commit snapshot repair drops the template so cold builds fall back'
 	).resolves.toEqual({ app: null, client: undefined })
 })
 
+test('manifest reads do not pin the old value across a same-commit repair', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const get = vi.fn(kv.get)
+	const env = { BUNDLE_ARTIFACTS_KV: { ...kv, get } } as unknown as Env
+	const source = {
+		id: 'source-app',
+		published_commit: 'commit-2',
+		manifest_path: 'package.json',
+		source_root: '/',
+		repo_id: 'repo-1',
+		entity_kind: 'package',
+		entity_id: 'pkg-app',
+	} as unknown as EntitySourceRow
+	const read = () =>
+		readPublishedSourceManifestSnapshot({
+			env,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+		})
+	const repairedManifest = JSON.stringify({ exports: { '.': './index.ts' } })
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: { 'package.json': '{}' },
+	})
+	await expect(read()).resolves.toMatchObject({ manifestContent: '{}' })
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: {
+			'package.json': repairedManifest,
+			'index.ts': 'export default () => null',
+		},
+		invalidateExistingArtifacts: true,
+	})
+	await expect(read()).resolves.toMatchObject({
+		manifestContent: repairedManifest,
+	})
+	expect(get.mock.calls).toEqual([
+		[expect.stringContaining('commit-2'), 'json'],
+		[expect.stringContaining('commit-2'), 'json'],
+	])
+})
+
 const linkedDependencyPrefix = `.__kody_linked__/artifacts/${'ab'.repeat(48)}/cd12`
 
 function linkedBuildArtifact(
@@ -455,7 +533,20 @@ function linkedBuildArtifact(
 
 test('targets of one commit that link the same dependency store its modules once and read them back', async () => {
 	const { env, store } = fakeKvEnv()
-	const first = linkedBuildArtifact()
+	const first = linkedBuildArtifact({
+		credentialImports: [
+			{
+				importer: null,
+				specifier: 'kody:@former/leaf',
+				pin: {
+					sourceId: 'leaf',
+					publishedCommit: 'built-l1',
+					packageName: '@current/leaf',
+				},
+				embeddedImports: [],
+			},
+		],
+	})
 	const second = linkedBuildArtifact({
 		entryPoint: 'src/b.ts',
 		mainModule: 'b.js',
@@ -489,6 +580,7 @@ test('targets of one commit that link the same dependency store its modules once
 	] as const) {
 		const loaded = await readPublishedBundleArtifact({ env, kvKey })
 		expect(loaded?.modules).toEqual(artifact.modules)
+		expect(loaded?.credentialImports).toEqual(artifact.credentialImports)
 	}
 })
 

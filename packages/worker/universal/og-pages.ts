@@ -186,6 +186,14 @@ export const publicOgPages = {
 			'Give your teams and AI agents a shared home for tools, data, and automations. Run work across departments and client organizations with clear ownership.',
 		path: '/for/business',
 	},
+	'with-tanstack': {
+		imageTitle: 'Kody + TanStack',
+		imageSubtitle: 'Fork a starter. Publish a package app.',
+		ogTitle: 'Kody + TanStack | Publish a package app',
+		ogDescription:
+			'Fork the Kody app starter with TanStack Router, Query and Form, then publish it as a hosted package app.',
+		path: '/with/tanstack',
+	},
 	pricing: {
 		imageTitle: 'Simple Kody pricing',
 		imageSubtitle: 'Every plan is the whole factory. You pay for volume.',

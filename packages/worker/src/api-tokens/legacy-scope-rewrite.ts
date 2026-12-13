@@ -138,7 +138,7 @@ const tokensRead = [
  * scope. Write scopes include the matching read set.
  * Permanent: org-bound and legacy-scoped tokens stay valid until they expire or are revoked.
  */
-export const legacyApiTokenScopeMap = {
+const legacyApiTokenScopeMap = {
 	'account:read': [...accountRead],
 	'account:write': [...accountRead, 'org:write', 'billing:write'],
 	'memories:read': [...memoriesRead],
@@ -201,15 +201,13 @@ export const legacyApiTokenScopeMap = {
 	'local-execute': [...localExecuteOrgPermissions],
 } as const satisfies Record<string, ReadonlyArray<OrgPermission>>
 
-export type LegacyApiTokenScope = keyof typeof legacyApiTokenScopeMap
+type LegacyApiTokenScope = keyof typeof legacyApiTokenScopeMap
 
 const legacyApiTokenScopeSet: ReadonlySet<string> = new Set(
 	Object.keys(legacyApiTokenScopeMap),
 )
 
-export function isLegacyApiTokenScope(
-	value: unknown,
-): value is LegacyApiTokenScope {
+function isLegacyApiTokenScope(value: unknown): value is LegacyApiTokenScope {
 	return typeof value === 'string' && legacyApiTokenScopeSet.has(value)
 }
 

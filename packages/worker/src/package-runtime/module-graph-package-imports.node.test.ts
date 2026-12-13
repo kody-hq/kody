@@ -46,6 +46,8 @@ vi.mock('./published-bundle-artifacts.ts', async () => {
 
 const { buildKodyImportableModuleBundle, buildKodyModuleBundle } =
 	await import('./module-graph.ts')
+const { buildUnsignedLocalExecutePackageGraph } =
+	await import('./local-execute-package-graph.ts')
 
 const graphInput = {
 	env: { APP_DB: {}, REPO_SESSION: {} } as Env,
@@ -865,6 +867,11 @@ test('a pre-fix multi-package npm artifact that cannot rebuild is still composed
 								kodyId: 'other-package',
 								packageId: 'pkg-other',
 							},
+							{
+								sourceId: 'source-legacy',
+								publishedCommit: 'commit-legacy',
+								kodyId: 'legacy-package',
+							},
 						],
 						// Explicitly unmarked: a pre-fix multi-package leftover.
 						packageBindingRewrite: undefined,
@@ -880,6 +887,15 @@ test('a pre-fix multi-package npm artifact that cannot rebuild is still composed
 			path.includes('.__published_bundle__') && path.endsWith('/dist/html.js'),
 	)?.[1]
 	expect(artifactEntry).toContain('fetch("https://example.com")')
+	await expect(
+		buildUnsignedLocalExecutePackageGraph({
+			...graphInput,
+			code: 'import render from "kody:@kentcdodds/example-package/html"\nexport default render\n',
+		}),
+	).resolves.toMatchObject({
+		graphPackageIds: ['pkg-1', 'pkg-other'],
+		firstBundleMissingDependencyIds: { id: 'pkg-1', name: examplePackage.name },
+	})
 	expect(
 		consoleWarn.mock.calls.some((call) =>
 			String(call[0]).includes('pre_binding_bundle_needs_republish'),

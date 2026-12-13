@@ -1,5 +1,7 @@
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { repoPushQueueUpstreamHeader } from '@kody-internal/shared/repo-push-queue-protocol.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { userMeterRpc } from '#worker/entitlements/user-meter-client.ts'
@@ -43,7 +45,7 @@ const passThroughPushQueue = {
 
 function testEnv() {
 	return {
-		APP_DB: {},
+		APP_DB: createD1FromSqlite(new DatabaseSync(':memory:')),
 		USAGE_EVENTS: fakeAnalyticsDataset().binding,
 		REPO_PUSH_QUEUE: passThroughPushQueue,
 	} as unknown as Env
@@ -79,6 +81,8 @@ const {
 	handlePlainRepoGitHttpRequest,
 	isArtifactsGitReceivePackBusyResponse,
 	parsePlainRepoGitHttpPath,
+	plainRepoGitAuthFailureIpRateLimit,
+	plainRepoGitAuthFailureSourceRateLimit,
 	readCappedResponseText,
 	repositoryBusyRetryResponse,
 } = await import('./plain-repo-git-http.ts')
@@ -513,5 +517,103 @@ test('a full git ceiling answers 429, and a forged token never spends the org al
 	expect(Number(refused!.headers.get('Retry-After'))).toBeGreaterThan(0)
 	expect(await refused!.text()).toContain(
 		`Rate limit reached (git_operations_per_5_minutes, per organization): ${orgLimit.toLocaleString('en-US')} git operations per 5 minutes per organization.`,
+	)
+})
+
+test('repeated rejected tokens answer 429 before the source lookup and upstream call', async () => {
+	resetMocks()
+	seedPlainRepo()
+	let upstreamCalls = 0
+	using _server = createMswNodeServer([
+		http.get(`${artifactsRemote}/info/refs`, ({ request }) => {
+			upstreamCalls += 1
+			return request.headers.get('Authorization')?.includes('forged')
+				? HttpResponse.text('Unauthorized', { status: 401 })
+				: HttpResponse.text('001e# service=git-upload-pack\n0000', {
+						status: 200,
+					})
+		}),
+	])
+	const env = testEnv()
+	const infoRefs = (token: string, ip: string) =>
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/info/refs?service=git-upload-pack`,
+				{
+					headers: {
+						Authorization: `Bearer ${token}`,
+						'CF-Connecting-IP': ip,
+					},
+				},
+			),
+			env,
+		)
+
+	// Accepted tokens refund their slot, so steady git traffic never trips it.
+	for (
+		let attempt = 0;
+		attempt < plainRepoGitAuthFailureIpRateLimit.maxRequests + 5;
+		attempt += 1
+	) {
+		expect((await infoRefs(artifactToken, '198.51.100.1'))!.status).toBe(200)
+	}
+
+	for (
+		let attempt = 0;
+		attempt < plainRepoGitAuthFailureIpRateLimit.maxRequests;
+		attempt += 1
+	) {
+		expect((await infoRefs(`forged-${attempt}`, '198.51.100.2'))!.status).toBe(
+			401,
+		)
+	}
+	const lookupsBefore = getEntitySourceById.mock.calls.length
+	const upstreamBefore = upstreamCalls
+	const refused = await infoRefs('forged-final', '198.51.100.2')
+	expect(refused!.status).toBe(429)
+	expect(refused!.headers.get('Retry-After')).toBe(
+		String(plainRepoGitAuthFailureIpRateLimit.windowSeconds),
+	)
+	// Even a valid token from the throttled address waits out the window.
+	expect((await infoRefs(artifactToken, '198.51.100.2'))!.status).toBe(429)
+	expect(getEntitySourceById.mock.calls.length).toBe(lookupsBefore)
+	expect(upstreamCalls).toBe(upstreamBefore)
+
+	// Another address keeps working.
+	expect((await infoRefs(artifactToken, '198.51.100.3'))!.status).toBe(200)
+})
+
+test('unknown repos count as auth failures and the per-source budget spans addresses', async () => {
+	resetMocks()
+	getEntitySourceById.mockResolvedValue(null)
+	const env = testEnv()
+	const uploadPack = (ip: string) =>
+		handlePlainRepoGitHttpRequest(
+			new Request(
+				`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${artifactToken}`,
+						'CF-Connecting-IP': ip,
+						'Content-Type': 'application/x-git-upload-pack-request',
+					},
+					body: '0000',
+				},
+			),
+			env,
+		)
+	for (
+		let attempt = 0;
+		attempt < plainRepoGitAuthFailureSourceRateLimit.maxRequests;
+		attempt += 1
+	) {
+		expect((await uploadPack(`203.0.113.${attempt}`))!.status).toBe(404)
+	}
+	const refused = await uploadPack('203.0.113.250')
+	expect(refused!.status).toBe(429)
+	expect(Number(refused!.headers.get('Retry-After'))).toBeGreaterThan(0)
+	expect(getEntitySourceById).toHaveBeenCalledTimes(
+		plainRepoGitAuthFailureSourceRateLimit.maxRequests,
 	)
 })

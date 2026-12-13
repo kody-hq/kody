@@ -10,7 +10,7 @@ import {
 	vectorEmbedFingerprintKey,
 } from './embed-fingerprints.ts'
 
-export type VectorReindexFailurePhase = 'load' | 'embed' | 'upsert'
+type VectorReindexFailurePhase = 'load' | 'embed' | 'upsert'
 
 export type VectorReindexFailure = {
 	id: string

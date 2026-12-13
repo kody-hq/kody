@@ -27,6 +27,36 @@ with [0002](./0002-data-placement.md)). The legacy lane is removed when the
 metrics show its traffic has gone (a sustained window of zero or negligible
 legacy-lane requests from real clients), not on a calendar date.
 
+### MCP Tasks compatibility pilot
+
+The modern OAuth lane can advertise SEP-2663 under `mcp-tasks` for explicitly
+selected users. The flag defaults off. To opt in a test user, add an enabled
+user override in the admin feature flag UI. If a global disabled row exists,
+restore global enabled with a 0 percent rollout to clear the kill switch first.
+Global disabled suppresses advertisement and rejects all task methods, including
+for tasks already issued. Do not use a public experiment opt-in for this pilot.
+
+A client must declare Tasks on its request. An eligible direct cloud execute
+prepares its module graph within the ordinary response budget, reserves a
+concurrent workflow slot, claims the exact worker-day, and starts a workflow
+with a five-minute sandbox budget. A preparation or admission failure returns
+the ordinary execute error rather than a task. Execution-context routes,
+non-declaring clients, and prepared graphs that may resolve computed Kody
+package imports keep ordinary results and follow handles.
+
+The task binds the result to the OAuth user, grant, client, and org. The
+workflow rechecks the grant and membership, fences execution before running the
+immutable prepared graph, and does not retry the sandbox. Polling neither
+dispatches nor bills execution. There is no task-specific quota or duration
+charge. Completion, failure, cancellation, and expiry release the workflow slot.
+Tasks expire after one hour. Revocation makes tasks inaccessible. Cancellation
+attempts to terminate the workflow, but work already running in the sandbox may
+continue.
+
+The SDK 2.3.1 stateless adapter preserves ordinary tool result validation and
+swaps the ordinary tool result before encoding. Remove it when the SDK ships
+`ext/tasks`. A raw wire test covers the workaround and strict ordinary output.
+
 ## Consequences
 
 Modern clients get stateless serving with no MCP session Durable Object on the
@@ -37,11 +67,9 @@ behavior. Tool definitions cannot drift between lanes, but the two SDK
 generations meet at a typed seam (`asMcpToolServer` in
 `packages/worker/src/mcp/mcp-registration-agent.ts`) that a future SDK bump must
 revisit. Retiring the legacy lane later also deletes the `mcp_agent_sessions`
-registry, the `MCP_OBJECT` Durable Object, and the session purge path. Tasks
-(the `io.modelcontextprotocol/tasks` extension) are deliberately not implemented
-yet: the SDK v2 ships the vocabulary without a runtime, no major client supports
-it, and execute's idempotency-key + `runGet` flow already covers the need;
-revisit when a major host ships task support.
+registry, the `MCP_OBJECT` Durable Object, and the session purge path. The
+opt-in Tasks compatibility pilot does not replace execute's idempotency-key and
+`runGet` flow or require a session.
 
 ## Retirement criterion (added 2026-08-10)
 
@@ -54,6 +82,7 @@ a judgment. Run the weighted lane query from
 SELECT blob1 AS lane, blob4 AS client_name, SUM(_sample_interval) AS requests
 FROM kody_mcp_protocol_events
 WHERE timestamp > NOW() - INTERVAL '30' DAY
+  AND blob1 IN ('legacy', 'modern')
 GROUP BY lane, client_name
 ORDER BY requests DESC
 ```

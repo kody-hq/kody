@@ -1,4 +1,8 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -27,6 +31,14 @@ function fakeUser(userId: string) {
 		email: 'user@example.com',
 		username: 'user',
 		mcpUser: { userId, email: 'user@example.com', username: 'user' },
+		request: deriveRequestContext({
+			user: { userId: personIdFromStored(userId) },
+			source: { kind: 'session' },
+			orgBinding: {
+				org: { id: ownerIdFromStored(userId), slug: 'user' },
+				role: 'owner',
+			},
+		}),
 	} as LoaderUser
 }
 

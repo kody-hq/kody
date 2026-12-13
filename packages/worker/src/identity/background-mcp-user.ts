@@ -31,6 +31,7 @@ function isMissingRbacTableError(error: unknown) {
 }
 
 function backgroundMcpUserNotFound(userId: string) {
+	// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 	return new Error(`Background MCP user was not found: ${userId}`)
 }
 

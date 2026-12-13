@@ -3,6 +3,8 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { compileAccessForRequest } from '#worker/authorization/access-compile.ts'
 import { LivePersonRequiredError } from '#worker/authorization/authorize.ts'
 import { orgEpochFromRow } from '#worker/mcp-auth-cache.ts'
+import type { GrantView } from '#worker/orgs/access-writes.ts'
+import { listOrgGrantsForView } from '#worker/orgs/org-grants-view.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import {
@@ -41,6 +43,21 @@ async function createDb() {
 	await ensureOrgsTestSchema(db)
 	await ensureUsersTestSchema({ db })
 	return db
+}
+
+async function insertSavedPackage(
+	db: D1Database,
+	orgId: string,
+	name: string | null = null,
+) {
+	const packageId = crypto.randomUUID()
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id) VALUES (?, ?, ?, ?)`,
+		)
+		.bind(packageId, orgId, name, name)
+		.run()
+	return packageId
 }
 
 async function insertPerson(
@@ -110,7 +127,7 @@ test('package use grants compile only read and execute access', async () => {
 		owner,
 	)
 	const guestId = testStableUserIdFromEmail('guest@example.com')
-	const packageId = crypto.randomUUID()
+	const packageId = await insertSavedPackage(db, created.org.id)
 	await accessGrantCapability.handler(
 		{
 			resource_type: 'package',
@@ -150,6 +167,83 @@ test('package use grants compile only read and execute access', async () => {
 			?.has('package:read'),
 	).toBe(true)
 	expect(compiled.orgPermissions.has('package:write')).toBe(false)
+})
+
+test('accessGrant refuses packages outside the bound org and the grants view hides their labels', async () => {
+	const db = await createDb()
+	const ownerId = testStableUserIdFromEmail('owner-cross@example.com')
+	await provisionPersonalOrg(db, {
+		stableUserId: ownerId,
+		username: 'crossowner',
+	})
+	const created = await orgCreateCapability.handler(
+		{ slug: 'Cross-Co', display_name: 'Cross Co' },
+		capabilityContext({
+			db,
+			userId: ownerId,
+			email: 'owner-cross@example.com',
+			username: 'crossowner',
+		}),
+	)
+	const ctx = capabilityContext({
+		db,
+		userId: ownerId,
+		email: 'owner-cross@example.com',
+		username: 'crossowner',
+		org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
+	})
+	const foreignPackageId = await insertSavedPackage(
+		db,
+		testStableUserIdFromEmail('victim@example.com'),
+		'@victim/private-package',
+	)
+	for (const resource_type of ['package', 'app'] as const) {
+		await expect(
+			accessGrantCapability.handler(
+				{
+					resource_type,
+					resource_id: foreignPackageId,
+					subject_type: 'org',
+					preset: 'read',
+				},
+				ctx,
+			),
+		).rejects.toThrow(/was not found in this organization/)
+	}
+	const grants = await db
+		.prepare(`SELECT COUNT(*) AS n FROM grants WHERE resource_id = ?`)
+		.bind(foreignPackageId)
+		.first<{ n: number }>()
+	expect(grants?.n).toBe(0)
+
+	const ownPackageId = await insertSavedPackage(
+		db,
+		created.org.id,
+		'@cross-co/own-package',
+	)
+	const grantView = (resourceId: string): GrantView => ({
+		id: `grant-${resourceId}`,
+		orgId: created.org.id,
+		resourceType: 'package',
+		resourceId,
+		subjectType: 'org',
+		subjectId: created.org.id,
+		preset: 'read',
+		permissions: [],
+		createdByUserId: ownerId,
+		createdAt: '2026-01-01T00:00:00.000Z',
+		updatedAt: '2026-01-01T00:00:00.000Z',
+		expiresAt: null,
+		allowUnmappableCredentialChanges: false,
+	})
+	const listed = await listOrgGrantsForView(db, created.org.id, [
+		grantView(foreignPackageId),
+		grantView(ownPackageId),
+	])
+	expect(listed.map((grant) => grant.resourceLabel)).toEqual([
+		`package:${foreignPackageId}`,
+		'@cross-co/own-package',
+	])
 })
 
 test('teamCreate refuses the personal organization', async () => {
@@ -905,7 +999,7 @@ test('teamDelete soft-deletes, keeps grants inert, and frees the slug', async ()
 		{ team_slug: 'core', user_id: people.seat.id },
 		owner,
 	)
-	const packageId = crypto.randomUUID()
+	const packageId = await insertSavedPackage(db, org.id)
 	await accessGrantCapability.handler(
 		{
 			resource_type: 'package',

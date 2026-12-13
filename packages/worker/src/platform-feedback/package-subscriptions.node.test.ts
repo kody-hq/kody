@@ -2,7 +2,10 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	consoleError,
+	consoleWarn,
+} from '#worker/test-support/console-spies.ts'
 import { platformFeedbackContentWarning } from './content-warning.ts'
 import { PlatformFeedbackDispatchCancelledError } from './errors.ts'
 import {
@@ -45,8 +48,14 @@ vi.mock('./service.ts', () => ({
 	getPlatformFeedbackForAdmin: mocks.getPlatformFeedbackForAdmin,
 }))
 
+vi.mock('./acknowledgement-email.ts', () => ({
+	sendPlatformFeedbackAcknowledgementEmail: vi.fn(),
+}))
+
 const { dispatchPlatformFeedbackSubmittedSubscriptionEvent } =
 	await import('./package-subscriptions.ts')
+const { handlePlatformFeedbackDispatchQueue } =
+	await import('./dispatch-queue.ts')
 
 const openFeedback = {
 	id: 'feedback-1',
@@ -324,6 +333,52 @@ test('platform feedback dispatch isolates terminal handler failures and rejects 
 			status: 409,
 		},
 	)
+})
+
+test('platform feedback defers a busy subscription without failure logs', async () => {
+	mocks.getPlatformFeedbackForAdmin.mockResolvedValue(openFeedback)
+	const subscriber = pkg('subscriber')
+	seedAdminPackages({ 'admin-stable-1': [subscriber] })
+	stubInvocations({
+		[subscriber.id]: {
+			status: 409,
+			body: {
+				ok: false,
+				error: {
+					code: 'invocation_in_progress',
+					message: 'Already processing.',
+					details: { reclaimAtMs: Date.now() + 120_500 },
+				},
+			},
+		},
+	})
+	const message = {
+		id: 'queue-1',
+		body: { feedbackId: openFeedback.id },
+		ack: vi.fn(),
+		retry: vi.fn(),
+	}
+	const send = vi.fn()
+	await handlePlatformFeedbackDispatchQueue(
+		{ messages: [message] } as unknown as MessageBatch<unknown>,
+		{
+			APP_BASE_URL: 'https://example.com',
+			PLATFORM_FEEDBACK_DISPATCH_QUEUE: { send },
+		} as unknown as Env,
+		{} as ExecutionContext,
+	)
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		{
+			kind: 'package-invocation-continuation',
+			hops: 1,
+			body: message.body,
+		},
+		{ delaySeconds: 121 },
+	)
+	expect(message.retry).not.toHaveBeenCalled()
+	expect(message.ack).toHaveBeenCalledOnce()
+	expect(consoleWarn).not.toHaveBeenCalled()
+	expect(consoleError).not.toHaveBeenCalled()
 })
 
 test('platform feedback skips lazy enrichment without admins and cancels permanently when the row is deleted', async () => {

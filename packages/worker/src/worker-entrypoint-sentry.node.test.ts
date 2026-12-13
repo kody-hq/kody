@@ -12,7 +12,7 @@ const srcDir = path.resolve(import.meta.dirname)
  */
 const bareEntrypointAllowlist = new Map([
 	['mcp/fetch-gateway.ts', 'KodyFetchGateway'],
-	['package-runtime/package-app.ts', 'PackageAppRuntimeBridge'],
+	['package-runtime/package-app.ts', 'PackageAppRuntimeBridgeRpc'],
 ])
 
 function listSourceFiles(dir: string): Array<string> {

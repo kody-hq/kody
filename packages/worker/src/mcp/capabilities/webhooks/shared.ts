@@ -54,10 +54,10 @@ export const webhookReplayPublicSchema = z
 	})
 	.nullable()
 
-export const webhookChallengePublicSchema = packageWebhookChallengeSchema
+const webhookChallengePublicSchema = packageWebhookChallengeSchema
 	.nullable()
 	.describe(
-		'Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared.',
+		'Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a credential need key, never a value). Null when not declared.',
 	)
 
 export const listedWebhookSchema = z.object({

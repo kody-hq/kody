@@ -1,4 +1,8 @@
 import {
+	workspacePresentationMediaType,
+	readWorkspacePresentation,
+} from '#universal/workspace-presentation.ts'
+import {
 	defaultFileAssetSettings,
 	signedAssetRouteToken,
 } from '#universal/file-assets.ts'
@@ -21,7 +25,7 @@ export async function publicFileAssetHttp({
 	const [
 		{ getRequest },
 		{ getStartRequestEnv },
-		{ publicFileScope },
+		{ publicFileScope, resolveLivePresentationInvitation },
 		{ fileBlobKey },
 		{ fileObjectReader },
 		{ parseFileRange, fileAssetPolicy, inlineFileType },
@@ -40,24 +44,113 @@ export async function publicFileAssetHttp({
 		const request = getRequest()
 		const query = new URL(request.url).searchParams
 		const signed = params.token === signedAssetRouteToken
-		const publicAsset = !signed && query.get('asset') === '1'
-		const result = signed
-			? await resolveSignedAsset(env, params, query.get('signature'))
-			: await publicFileScope(
-					env,
-					params.orgSlug,
-					params.rootId,
-					params.token,
-					params.itemId,
-				)
+		const publicAsset =
+			!signed && query.get('invite') !== '1' && query.get('asset') === '1'
+		const { fileStoreRpc } = await import('../../src/files/client.ts')
+		const sessionInvite = !signed && query.get('invite') === '1'
+		const result = sessionInvite
+			? await (async () => {
+					const sessionId = z.uuid().parse(query.get('session'))
+					if (query.get('deck') !== params.rootId) throw new Error('Not found')
+					const live = await resolveLivePresentationInvitation(
+						env,
+						params.orgSlug,
+						params.rootId,
+						sessionId,
+						params.token,
+					)
+					const pinned =
+						live.deck &&
+						readWorkspacePresentation(live.deck.content).timelineFile
+					if (
+						pinned?.fileId !== params.itemId ||
+						pinned.revisionId !== query.get('revision')
+					)
+						throw new Error('Not found')
+					const store = fileStoreRpc(env, live.ownerId)
+					const asset = await store.metadata(live.ownerId, params.itemId)
+					if (
+						!asset ||
+						asset.trashedAt ||
+						asset.accessMode === 'restricted' ||
+						asset.parentId !== live.file.parentId
+					)
+						throw new Error('Not found')
+					const revision = await store.revision(
+						live.ownerId,
+						asset.id,
+						pinned.revisionId,
+					)
+					if (!revision) throw new Error('Not found')
+					return {
+						ownerId: live.ownerId,
+						file: { ...asset, revisionId: revision.id, revisions: [revision] },
+					}
+				})()
+			: signed
+				? await resolveSignedAsset(env, params, query.get('signature'))
+				: await publicFileScope(
+						env,
+						params.orgSlug,
+						params.rootId,
+						params.token,
+						params.itemId,
+					)
 		const file = result.file
-		const revision = file.revisions.find(
+		let revision = file.revisions.find(
 			(revision) => revision.id === file.revisionId,
 		)
-		if (!revision) throw new Error('Not found')
-		const range = parseFileRange(request.headers.get('Range'), revision.bytes),
-			type = detectFileMediaType(file.name, file.mediaType)
-		const { fileStoreRpc } = await import('../../src/files/client.ts')
+		if (!signed && !sessionInvite && query.has('session')) {
+			const sessionId = z.uuid().parse(query.get('session'))
+			const deckId = z.uuid().parse(query.get('deck'))
+			const [{ resolvePublicFileScope }, { fileRoomRpc }] = await Promise.all([
+				import('../../src/files/public-links.ts'),
+				import('../../src/files/room.ts'),
+			])
+			const { ownerId } = await resolvePublicFileScope(
+				env,
+				params.orgSlug,
+				params.rootId,
+				params.token,
+				deckId,
+			)
+			const session = await fileRoomRpc(
+				env,
+				ownerId,
+				deckId,
+			).publicPresentationSession(ownerId, deckId, sessionId)
+			const pinned =
+				session?.deck &&
+				readWorkspacePresentation(session.deck.content).timelineFile
+			if (
+				pinned?.fileId !== file.id ||
+				pinned.revisionId !== query.get('revision')
+			)
+				throw new Error('Not found')
+			revision =
+				(await fileStoreRpc(env, ownerId).revision(
+					ownerId,
+					file.id,
+					pinned.revisionId,
+				)) ?? undefined
+		}
+		if (
+			!revision ||
+			(!signed &&
+				query.has('revision') &&
+				query.get('revision') !== revision.id)
+		)
+			throw new Error('Not found')
+		const type = detectFileMediaType(file.name, file.mediaType)
+		const publicDeck =
+			!signed &&
+			'content' in file &&
+			typeof file.content === 'string' &&
+			file.mediaType === workspacePresentationMediaType
+				? new TextEncoder().encode(file.content)
+				: undefined
+		const bytes = publicDeck?.byteLength ?? revision.bytes
+		const range = parseFileRange(request.headers.get('Range'), bytes)
 		const settings =
 			signed || publicAsset
 				? ((await fileStoreRpc(env, result.ownerId).assetSettings(
@@ -83,23 +176,24 @@ export async function publicFileAssetHttp({
 			`${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
 		)
 		if (range === false) {
-			headers.set('Content-Range', `bytes */${revision.bytes}`)
+			headers.set('Content-Range', `bytes */${bytes}`)
 			return new Response(null, { status: 416, headers })
 		}
 		if (range)
 			headers.set(
 				'Content-Range',
-				`bytes ${range.offset}-${range.offset + range.length - 1}/${revision.bytes}`,
+				`bytes ${range.offset}-${range.offset + range.length - 1}/${bytes}`,
 			)
-		headers.set('Content-Length', String(range ? range.length : revision.bytes))
+		headers.set('Content-Length', String(range ? range.length : bytes))
 		const object =
-			request.method === 'HEAD'
+			request.method === 'HEAD' || publicDeck
 				? null
 				: await fileObjectReader(env, result.ownerId).get(
 						fileBlobKey(result.ownerId, file.id, revision.id),
 						range ? { range } : undefined,
 					)
-		if (request.method !== 'HEAD' && !object) throw new Error('Not found')
+		if (request.method !== 'HEAD' && !object && !publicDeck)
+			throw new Error('Not found')
 		if (signed || publicAsset) {
 			headers.set('Access-Control-Allow-Origin', '*')
 			headers.set(
@@ -110,7 +204,13 @@ export async function publicFileAssetHttp({
 		if (publicAsset) {
 			headers.set('Cache-Control', settings.cacheControl)
 		}
-		return new Response(object?.body ?? null, {
+		const body =
+			request.method !== 'HEAD' && publicDeck
+				? range
+					? publicDeck.slice(range.offset, range.offset + range.length)
+					: publicDeck
+				: (object?.body ?? null)
+		return new Response(body, {
 			status: range ? 206 : 200,
 			headers,
 		})

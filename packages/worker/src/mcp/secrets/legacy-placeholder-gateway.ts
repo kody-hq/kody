@@ -71,10 +71,6 @@ import {
 	sealedTokenMinter,
 	sealedTokenMinterBucket,
 } from '#worker/credentials/sealed-token.ts'
-import {
-	type JwtSignAnyHostCaller,
-	recordJwtSignAnyHostDestination,
-} from '#worker/credentials/jwt-sign-any-host.ts'
 import { pathSegmentEncodedCredentialNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
 import { createMissingIntegrationAccessTokenMessage } from '#worker/integrations/credentials.ts'
 import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration-host-allowlist.ts'
@@ -476,7 +472,6 @@ export async function expandSecretPlaceholders(input: {
 			) {
 				continue
 			}
-			const anyHostFill: { caller?: JwtSignAnyHostCaller } = {}
 			const opened = await openSealedToken({
 				env: input.env,
 				name,
@@ -486,9 +481,6 @@ export async function expandSecretPlaceholders(input: {
 				parts: (fillSitesByPlaceholder.get(placeholder) ?? []).map(
 					(site) => site.part,
 				),
-				onAnyHostFill: (caller) => {
-					anyHostFill.caller = caller
-				},
 				// A package or session secret is approved in its own bucket, so
 				// only link when this run resolves the minter's bucket.
 				hostApprovalUrl: (minter) =>
@@ -506,15 +498,6 @@ export async function expandSecretPlaceholders(input: {
 			})
 			const value = opened.value
 			mintedWith.push(...opened.mintedWith)
-			if (anyHostFill.caller) {
-				const recorded = recordJwtSignAnyHostDestination({
-					env: input.env,
-					caller: anyHostFill.caller,
-					host: requestHost,
-				})
-				if (input.waitUntil) input.waitUntil(recorded)
-				else await recorded
-			}
 			referencedAnyCredential = true
 			credentialNamesByPlaceholder.set(placeholder, 'sealed token')
 			replacements.set(placeholder, value)

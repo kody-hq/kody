@@ -89,6 +89,25 @@ test('credential submissions retain bot protection before authorization', async 
 	expect(mocks.post).not.toHaveBeenCalled()
 	expect(mocks.discard).toHaveBeenCalledWith(request)
 })
+test('multipart credential submissions cannot skip bot protection', async () => {
+	mocks.protect.mockResolvedValueOnce({
+		ok: false,
+		response: new Response('blocked', { status: 403 }),
+	})
+	const body = new FormData()
+	body.set('decision', 'approve')
+	body.set('email', 'user@example.com')
+	body.set('password', 'secret')
+	const request = new Request('https://kody.test/oauth/authorize', {
+		method: 'POST',
+		body,
+	})
+	expect(request.headers.get('Content-Type')).toContain('multipart/form-data')
+	expect((await oauthAuthorizePost({ request })).status).toBe(403)
+	expect(mocks.protect).toHaveBeenCalledTimes(1)
+	expect(mocks.post).not.toHaveBeenCalled()
+	expect(mocks.discard).toHaveBeenCalledWith(request)
+})
 test('approval posts preserve the original body and operation response', async () => {
 	const request = new Request('https://kody.test/oauth/authorize', {
 		method: 'POST',

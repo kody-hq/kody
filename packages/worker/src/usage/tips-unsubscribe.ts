@@ -11,7 +11,7 @@ import {
 	loadStoredNotificationPreferences,
 	setNotificationPreferences,
 } from '#worker/notifications/preferences.ts'
-export const tipsUnsubscribePath = '/unsubscribe/tips'
+const tipsUnsubscribePath = '/unsubscribe/tips'
 export const tipsUnsubscribeLabel = 'Unsubscribe from tips'
 export const tipsUnsubscribeOneClickBody = 'List-Unsubscribe=One-Click'
 

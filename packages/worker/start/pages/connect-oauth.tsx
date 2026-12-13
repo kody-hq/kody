@@ -617,7 +617,12 @@ export function ConnectOauthRoute({
 				setStatus(result.error, 'error')
 				return
 			}
-			const saved = { ...nextConfig, clientId: result.clientId }
+			const saved = {
+				...nextConfig,
+				clientId: result.clientId,
+				appSlug: result.appSlug,
+				extraAuthorizeParams: result.extraAuthorizeParams,
+			}
 			persistConnectOauthConfig(saved)
 			update({
 				config: saved,
@@ -928,6 +933,9 @@ export function ConnectOauthRoute({
 		)
 	}
 	const currentConfig = config
+	const memberConnectionName =
+		initialData.pinnedConnect?.connectionName ??
+		currentConfig.memberConnectionName
 	return (
 		<section css={connectOauthPageCss}>
 			<header css={connectOauthHeaderCss}>
@@ -950,7 +958,7 @@ export function ConnectOauthRoute({
 							orgSlug: flowOrg ?? '',
 							appSlug: currentConfig.pinnedAppSlug,
 							appLabel: null,
-							existing: null,
+							connectionName: memberConnectionName,
 						},
 					})
 				: null}
@@ -1075,6 +1083,7 @@ export function ConnectOauthRoute({
 						},
 						onToggleScope: toggleRequestedScope,
 						orgSlug: flowOrg,
+						memberConnectionName,
 						wouldReplace: wouldReplaceDifferentApp({
 							config: currentConfig,
 							existingConnection,

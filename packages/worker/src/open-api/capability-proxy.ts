@@ -2,6 +2,7 @@ import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { packageRunRealtimeToolName } from '@kody-internal/shared/package-realtime-runtime-source.ts'
 import {
 	buildKodyToolContext,
 	createWorkflowTools,
@@ -353,6 +354,15 @@ async function callKodyPath(input: {
 }) {
 	const { ctx, path, args, redactor, callMap } = input
 	const [, name] = path
+	if (path.length === 2 && name === packageRunRealtimeToolName) {
+		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
+			invokeCapability(async () => {
+				const { runCapabilityProxyPackageRealtime } =
+					await import('./capability-proxy-package-realtime.ts')
+				return await runCapabilityProxyPackageRealtime(ctx, args)
+			}),
+		)
+	}
 	if (path.length === 2 && name === 'authenticatedFetch') {
 		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
 			invokeCapability(() =>

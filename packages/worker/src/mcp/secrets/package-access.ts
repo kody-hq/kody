@@ -106,7 +106,7 @@ export async function packageHasImplicitUserSecretReadAccess(input: {
  * Same check as `packageHasImplicitUserSecretReadAccess`, but says why access
  * is implied (`self_authored` or `adopted`), or null when it is not.
  */
-export async function implicitUserSecretReadAccessKind(input: {
+async function implicitUserSecretReadAccessKind(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId: string
@@ -243,6 +243,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 		| null
 		| undefined
 	secretName: string
+	credentialKey?: string
 	resolved: FoundSecret
 	/** Default `'use'` (read/resolve). `'mutate'` always requires allowed_packages. */
 	intent?: 'use' | 'mutate'
@@ -286,6 +287,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 					ownerId: String(input.userId),
 					credentialId,
 					credentialName: input.secretName,
+					credentialKey: input.credentialKey,
 					surface: unboundCall.surface,
 					pattern: unboundCall.pattern,
 					runPackageId,
@@ -319,6 +321,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 					ownerId: String(input.userId),
 					credentialId,
 					credentialName: input.secretName,
+					credentialKey: input.credentialKey,
 					surface: boundIntrinsics.surface,
 					runPackageId: runPackageIdForLog(input),
 					boundPackageId: boundIntrinsics.packageId,
@@ -508,7 +511,9 @@ export async function loadPackageSecretMounts(input: {
 		packageId: input.packageId,
 	})
 	if (!savedPackage) {
-		throw new Error(`Saved package "${input.packageId}" was not found.`)
+		throw new McpCallerError(
+			`Saved package "${input.packageId}" was not found.`,
+		)
 	}
 	const loaded = await loadPackageManifestBySourceId({
 		env: input.env,
@@ -542,7 +547,9 @@ export async function findMissingPackageApprovals(input: {
 		packageId: input.packageId,
 	})
 	if (!savedPackage) {
-		throw new Error(`Saved package "${input.packageId}" was not found.`)
+		throw new McpCallerError(
+			`Saved package "${input.packageId}" was not found.`,
+		)
 	}
 	const implicit = await savedPackageHasImplicitUserSecretReadAccess({
 		db: input.env.APP_DB,

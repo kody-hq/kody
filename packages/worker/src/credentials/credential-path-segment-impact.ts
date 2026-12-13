@@ -26,7 +26,7 @@ type ImpactCredentialRow = {
 	ownerId: OwnerId
 }
 
-export type PathSegmentImpactPackage = {
+type PathSegmentImpactPackage = {
 	packageId: string
 	ownerId: OwnerId
 	ownerHandle: string | null

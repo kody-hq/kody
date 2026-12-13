@@ -11,7 +11,7 @@ import {
 } from '#worker/package-registry/types.ts'
 import { loadPublishedEntityManifest } from '#worker/repo/published-source.ts'
 
-export type SecretProviderSlotFailure = {
+type SecretProviderSlotFailure = {
 	code: 'unstampable_pattern'
 	message: string
 }
@@ -27,7 +27,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** Described secret-provider slots in a package.json, by key. */
-export function readSecretProviderSlotPackages(
+function readSecretProviderSlotPackages(
 	manifestSource: string | undefined,
 ): Record<string, string> {
 	if (manifestSource == null) return {}

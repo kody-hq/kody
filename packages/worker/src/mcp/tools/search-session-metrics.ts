@@ -35,7 +35,7 @@ export const searchCallsPerSessionMetric = 'search_calls_per_session'
 export const searchFollowupEntityLookupsMetric =
 	'search_followup_entity_lookups'
 
-export type SearchMetricsCohort = 'on' | 'off'
+type SearchMetricsCohort = 'on' | 'off'
 
 type SearchSessionState = {
 	searchCalls: number

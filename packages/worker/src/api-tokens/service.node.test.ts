@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	parseApiToken,
 	redactApiTokens,
@@ -31,6 +31,15 @@ const shortLife = apiTokenLifetimeAliases.short
 function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory)
+	return { sqlite, db: createD1FromSqlite(sqlite) }
+}
+
+function createAuditDb() {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(
+		sqlite,
+		new URL('../../audit-migrations/', import.meta.url),
+	)
 	return { sqlite, db: createD1FromSqlite(sqlite) }
 }
 
@@ -180,7 +189,7 @@ test('use slides expiry forward, debounced, and never past the absolute expiry',
 		(await getApiTokenRecord({ db, userId, tokenId: minted.id }))!
 	const touch = async (seconds: number) => {
 		const slid = slideApiTokenExpiry(await load(), at(seconds))
-		return slid ? touchApiToken({ db, record: slid }) : false
+		return slid ? touchApiToken({ db, record: slid, now: at(seconds) }) : false
 	}
 
 	expect(await touch(200)).toBe(true)
@@ -194,6 +203,32 @@ test('use slides expiry forward, debounced, and never past the absolute expiry',
 	expect(
 		await authenticateApiToken({ db, token: minted.token, now: at(601) }),
 	).toMatchObject({ ok: false, reason: 'expired' })
+})
+
+test('a deferred touch cannot revive an expired token', async () => {
+	const { db } = createDb()
+	const minted = await mintApiToken({
+		db,
+		userId,
+		name: 'deferred',
+		scopes: ['org:read'],
+		idleTtlSeconds: 300,
+		maxLifetimeSeconds: 600,
+		createdVia: 'api',
+		now: start,
+	})
+	const record = (await getApiTokenRecord({ db, userId, tokenId: minted.id }))!
+	const slid = slideApiTokenExpiry(record, at(200))!
+	expect(slid.expires_at).toBe(at(500).toISOString())
+	await expect(touchApiToken({ db, record: slid, now: at(301) })).resolves.toBe(
+		false,
+	)
+	await expect(
+		getApiTokenRecord({ db, userId, tokenId: minted.id }),
+	).resolves.toMatchObject({
+		expires_at: at(300).toISOString(),
+		last_used_at: null,
+	})
 })
 
 test('a token used at its minimum idle TTL keeps at least three quarters of it', async () => {
@@ -212,7 +247,7 @@ test('a token used at its minimum idle TTL keeps at least three quarters of it',
 	for (let seconds = 5; seconds <= 600; seconds += 5) {
 		const slid = slideApiTokenExpiry(record, at(seconds))
 		if (slid) {
-			await touchApiToken({ db, record: slid })
+			await touchApiToken({ db, record: slid, now: at(seconds) })
 			record = slid
 		}
 		expect(
@@ -317,8 +352,10 @@ test('mint validates scopes, ttl bounds, org:execute access, and parent limits',
 	expect(child.max_expires_at).toBe(at(3600).toISOString())
 })
 
-test('at the active-token cap, mint reclaims the soonest-to-expire token', async () => {
+test('at the personal cap, mint reclaims the least recently active token and audits it', async () => {
 	const { db } = createDb()
+	const { sqlite: auditSqlite, db: auditDb } = createAuditDb()
+	const reclaimAt = at(86_401)
 	const base = {
 		db,
 		userId,
@@ -327,43 +364,157 @@ test('at the active-token cap, mint reclaims the soonest-to-expire token', async
 		now: start,
 	}
 	const longLife = apiTokenLifetimeAliases.long
-	const mintedIds: Array<string> = []
 	for (
 		let index = 0;
-		index < apiTokenPolicy.maxActiveTokensPerUser - 1;
+		index < apiTokenPolicy.maxActiveTokensPerUser - 2;
 		index++
 	) {
-		const minted = await mintApiToken({
+		await mintApiToken({
 			...base,
 			name: `bulk-${index}`,
 			idleTtlSeconds: longLife.idleTtlSeconds,
 			maxLifetimeSeconds: longLife.maxLifetimeSeconds,
+			now: at(3_600),
 		})
-		mintedIds.push(minted.id)
 	}
-	const soonest = await mintApiToken({
+	const oldest = await mintApiToken({
 		...base,
-		name: 'soonest',
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 120,
+		name: 'oldest',
+		...longLife,
 	})
-	mintedIds.push(soonest.id)
+	const recentShort = await mintApiToken({
+		...base,
+		name: 'recent-short-bootstrap',
+		createdVia: 'cli-bootstrap',
+		idleTtlSeconds: 3_600,
+		maxLifetimeSeconds: 7_200,
+		now: at(86_301),
+	})
+	expect(
+		await authenticateApiToken({
+			db,
+			token: recentShort.token,
+			now: at(86_302),
+		}),
+	).toMatchObject({ ok: true })
 
 	const next = await mintApiToken({
 		...base,
+		auditDb,
 		name: 'after-cap',
 		idleTtlSeconds: shortLife.idleTtlSeconds,
 		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
-		now: at(1),
+		now: reclaimAt,
 	})
 	expect(next.status).toBe('active')
 	expect(
-		await getApiTokenRecord({ db, userId, tokenId: soonest.id }),
-	).toMatchObject({ revoked_at: at(1).toISOString() })
-	const active = await listApiTokens({ db, userId, now: at(1) })
+		await getApiTokenRecord({ db, userId, tokenId: oldest.id }),
+	).toMatchObject({ revoked_at: reclaimAt.toISOString() })
+	const active = await listApiTokens({ db, userId, now: reclaimAt })
 	expect(active).toHaveLength(apiTokenPolicy.maxActiveTokensPerUser)
-	expect(active.some((token) => token.id === soonest.id)).toBe(false)
+	expect(active.some((token) => token.id === oldest.id)).toBe(false)
 	expect(active.some((token) => token.id === next.id)).toBe(true)
+	expect(active.some((token) => token.id === recentShort.id)).toBe(true)
+	expect(
+		auditSqlite
+			.prepare('SELECT action, resource_id, details_json FROM org_audit_events')
+			.all(),
+	).toEqual([
+		{
+			action: 'token.api_token.reclaimed',
+			resource_id: oldest.id,
+			details_json: JSON.stringify({
+				reason: 'personal_token_cap_idle',
+				revoker: 'platform',
+				cap: 500,
+			}),
+		},
+	])
+})
+
+test('a mint that loses a reclaim race reselects the next idle token', async () => {
+	const { db } = createDb()
+	const { db: auditDb, sqlite: auditSqlite } = createAuditDb()
+	const base = {
+		db,
+		auditDb,
+		userId,
+		scopes: ['org:read'],
+		createdVia: 'api' as const,
+		...apiTokenLifetimeAliases.long,
+	}
+	const oldest = await mintApiToken({ ...base, name: 'oldest', now: start })
+	const nextOldest = await mintApiToken({
+		...base,
+		name: 'next-oldest',
+		now: at(1),
+	})
+	const now = at(86_402)
+	for (let i = 2; i < apiTokenPolicy.maxActiveTokensPerUser; i++) {
+		await mintApiToken({ ...base, name: `recent-${i}`, now })
+	}
+	const batch = db.batch.bind(db)
+	const race = vi
+		.spyOn(db, 'batch')
+		.mockImplementationOnce(async (statements) => {
+			await mintApiToken({ ...base, name: 'competing-mint', now })
+			return batch(statements)
+		})
+	try {
+		await expect(
+			mintApiToken({ ...base, name: 'retrying-mint', now }),
+		).resolves.toMatchObject({ status: 'active' })
+	} finally {
+		race.mockRestore()
+	}
+	expect(await listApiTokens({ db, userId, now })).toHaveLength(500)
+	expect(
+		auditSqlite.prepare('SELECT resource_id FROM org_audit_events').all(),
+	).toEqual([{ resource_id: oldest.id }, { resource_id: nextOldest.id }])
+})
+
+test('a full profile pool refuses minting rather than reclaim a recently used token', async () => {
+	const { db } = createDb()
+	const { db: auditDb } = createAuditDb()
+	const profileId = 'profile-test'
+	await db
+		.prepare(
+			`INSERT INTO profiles (
+				id, org_id, acting_user_id, name, depth, created_by_user_id, created_at, updated_at
+			) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
+		)
+		.bind(
+			profileId,
+			userId,
+			userId,
+			profileId,
+			userId,
+			start.toISOString(),
+			start.toISOString(),
+		)
+		.run()
+	const base = {
+		db,
+		auditDb,
+		userId,
+		profileId,
+		scopes: ['org:read'],
+		createdVia: 'api' as const,
+		...shortLife,
+	}
+	for (
+		let index = 0;
+		index < apiTokenPolicy.maxActiveProfileTokensPerUser;
+		index++
+	) {
+		await mintApiToken({ ...base, name: `profile-token-${index}`, now: start })
+	}
+	await expect(
+		mintApiToken({ ...base, name: 'over-cap', now: at(1) }),
+	).rejects.toThrow(/500 active profile token cap/)
+	expect(await listApiTokens({ db, userId, now: at(1) })).toHaveLength(
+		apiTokenPolicy.maxActiveProfileTokensPerUser,
+	)
 })
 
 test('reclaim never revokes the caller token even when it is soonest to expire', async () => {
@@ -373,8 +524,8 @@ test('reclaim never revokes the caller token even when it is soonest to expire',
 		userId,
 		name: 'caller',
 		scopes: ['token:delete', 'org:read'],
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 120,
+		idleTtlSeconds: 88_000,
+		maxLifetimeSeconds: 90_000,
 		createdVia: 'api',
 		now: start,
 	})
@@ -399,23 +550,81 @@ test('reclaim never revokes the caller token even when it is soonest to expire',
 		db,
 		userId,
 		name: 'protected-mint',
+		auditDb: createAuditDb().db,
 		scopes: ['org:read'],
 		idleTtlSeconds: shortLife.idleTtlSeconds,
 		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
 		createdVia: 'api',
 		excludeTokenId: caller.id,
-		now: at(1),
+		now: at(86_401),
 	})
 	expect(next.status).toBe('active')
 	expect(
 		await getApiTokenRecord({ db, userId, tokenId: caller.id }),
 	).toMatchObject({ revoked_at: null })
-	const active = await listApiTokens({ db, userId, now: at(1) })
+	const active = await listApiTokens({ db, userId, now: at(86_401) })
 	expect(active.some((token) => token.id === caller.id)).toBe(true)
 	expect(active).toHaveLength(apiTokenPolicy.maxActiveTokensPerUser)
 })
 
-test('reclaim ranks by expires_at so a recently rotated token is not preferred', async () => {
+test('minting above the personal cap either reclaims every needed slot or none', async () => {
+	const { sqlite, db } = createDb()
+	const { sqlite: auditSqlite, db: auditDb } = createAuditDb()
+	const later = at(86_401)
+	const base = {
+		db,
+		auditDb,
+		userId,
+		scopes: ['org:read'] as const,
+		createdVia: 'api' as const,
+		...apiTokenLifetimeAliases.long,
+	}
+	const idle = await mintApiToken({ ...base, name: 'idle', now: start })
+	const recent = await mintApiToken({ ...base, name: 'recent', now: at(60) })
+	sqlite
+		.prepare(
+			`WITH RECURSIVE cap(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM cap WHERE n < 499
+		)
+		INSERT INTO api_tokens (
+			id, user_id, org_id, org_binding, name, token_hash, scopes_json,
+			idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at
+		)
+		SELECT 'fixture-' || n, user_id, org_id, org_binding, name, 'fixture-hash-' || n,
+			scopes_json, idle_ttl_seconds, expires_at, max_expires_at, created_via,
+			created_at, updated_at
+		FROM api_tokens CROSS JOIN cap WHERE id = ?`,
+		)
+		.run(recent.id)
+	const audits = auditSqlite.prepare(
+		'SELECT resource_id FROM org_audit_events ORDER BY resource_id',
+	)
+	await expect(
+		mintApiToken({ ...base, name: 'refused', now: later }),
+	).rejects.toThrow(/500 active API token cap/)
+	expect(
+		await getApiTokenRecord({ db, userId, tokenId: idle.id }),
+	).toMatchObject({ revoked_at: null })
+	expect(audits.all()).toEqual([])
+	expect(await listApiTokens({ db, userId, now: later })).toHaveLength(501)
+
+	sqlite
+		.prepare('UPDATE api_tokens SET created_at = ? WHERE id = ?')
+		.run(start.toISOString(), recent.id)
+	const minted = await mintApiToken({
+		...base,
+		name: 'replacement',
+		now: later,
+	})
+	const active = await listApiTokens({ db, userId, now: later })
+	expect(active).toHaveLength(500)
+	expect(active.some(({ id }) => id === minted.id)).toBe(true)
+	expect(audits.all()).toEqual(
+		[idle.id, recent.id].sort().map((resource_id) => ({ resource_id })),
+	)
+})
+
+test('reclaim protects a recently rotated token even if its expiry is sooner', async () => {
 	const { db } = createDb()
 	const longLife = apiTokenLifetimeAliases.long
 	for (
@@ -431,7 +640,7 @@ test('reclaim ranks by expires_at so a recently rotated token is not preferred',
 			idleTtlSeconds: longLife.idleTtlSeconds,
 			maxLifetimeSeconds: longLife.maxLifetimeSeconds,
 			createdVia: 'api',
-			now: start,
+			now: at(3_600),
 		})
 	}
 	const aged = await mintApiToken({
@@ -439,8 +648,8 @@ test('reclaim ranks by expires_at so a recently rotated token is not preferred',
 		userId,
 		name: 'aged-then-rotated',
 		scopes: ['org:read'],
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 24 * 60 * 60,
+		idleTtlSeconds: 90_000,
+		maxLifetimeSeconds: 100_000,
 		createdVia: 'api',
 		now: start,
 	})
@@ -449,35 +658,33 @@ test('reclaim ranks by expires_at so a recently rotated token is not preferred',
 		userId,
 		name: 'soon',
 		scopes: ['org:read'],
-		idleTtlSeconds: 60,
-		maxLifetimeSeconds: 90,
+		...longLife,
 		createdVia: 'api',
 		now: start,
 	})
-	// Rotation slides expires_at to now+idle (110s). The old created_at+idle
-	// formula would still rank this token first; expires_at ranking must not.
 	const rotated = await rotateApiToken({
 		db,
 		userId,
 		tokenId: aged.id,
-		now: at(50),
+		now: at(86_400),
 	})
-	expect(rotated?.expires_at).toBe(at(110).toISOString())
+	expect(rotated?.expires_at).toBe(at(100_000).toISOString())
 
 	const next = await mintApiToken({
 		db,
 		userId,
 		name: 'after-cap',
+		auditDb: createAuditDb().db,
 		scopes: ['org:read'],
 		idleTtlSeconds: shortLife.idleTtlSeconds,
 		maxLifetimeSeconds: shortLife.maxLifetimeSeconds,
 		createdVia: 'api',
-		now: at(51),
+		now: at(86_401),
 	})
 	expect(next.status).toBe('active')
 	expect(
 		await getApiTokenRecord({ db, userId, tokenId: soon.id }),
-	).toMatchObject({ revoked_at: at(51).toISOString() })
+	).toMatchObject({ revoked_at: at(86_401).toISOString() })
 	expect(
 		await getApiTokenRecord({ db, userId, tokenId: aged.id }),
 	).toMatchObject({ revoked_at: null })

@@ -16,7 +16,7 @@ const resolveGuard = sqlSourcesOf(packageApprovalState, 'APPROVE', ['pending'])
  * One table and one page serve every reason a publish waits for the owner;
  * each reason owns the shape of its `details`.
  */
-export const packageApprovalReasons = [
+const packageApprovalReasons = [
 	'credential_needs_changed',
 	'went_public',
 ] as const

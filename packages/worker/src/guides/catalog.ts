@@ -12,6 +12,7 @@ import {
 	type DocsNavSection,
 } from '#universal/docs-nav.ts'
 import accountSecretSetup from '../../../../docs/guides/account-secret-setup.md'
+import ciOidc from '../../../../docs/guides/ci-oidc.md'
 import adminEvents from '../../../../docs/guides/admin-events.md'
 import connectYourAgent from '../../../../docs/guides/connect-your-agent.md'
 import museChat from '../../../../docs/guides/muse-chat.md'
@@ -136,6 +137,7 @@ const guideSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'mcp-events', raw: mcpEvents },
 	{ slug: 'execution-contexts', raw: executionContexts },
 	{ slug: 'profiles', raw: profiles },
+	{ slug: 'ci-oidc', raw: ciOidc },
 	{ slug: 'agent-apps', raw: agentApps },
 	{ slug: 'wake-your-agent', raw: wakeYourAgent },
 	{ slug: 'heavy-work-offload', raw: heavyWorkOffload },
@@ -234,17 +236,6 @@ function guideIsAdvertised(guide: Guide, includeAdmin: boolean): boolean {
 	if (guide.unadvertised) return false
 	if (guide.adminOnly && !includeAdmin) return false
 	return true
-}
-
-/** Advertised platform docs in reading order. */
-export function listPlatformGuides(
-	options?: ListGuidesOptions,
-): ReadonlyArray<Guide> {
-	const includeAdmin = options?.includeAdmin === true
-	return guides.filter(
-		(guide) =>
-			guideIsAdvertised(guide, includeAdmin) && guide.category === 'platform',
-	)
 }
 
 /**

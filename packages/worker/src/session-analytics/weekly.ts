@@ -5,13 +5,13 @@ import { enqueueSessionCategoryMerged } from './category-merged-delivery.ts'
 import { loadStuckPatterns } from './insights.ts'
 import { sweepSessionAnalytics } from './store.ts'
 
-export const sessionStuckPatternCrossedTopic = 'session.stuck_pattern.crossed'
+const sessionStuckPatternCrossedTopic = 'session.stuck_pattern.crossed'
 
 const sessionAnalyticsEventActorTokenId = 'internal:session-analytics-events'
 const weeklyWindowDays = 7
 
 /** Metadata only: no user, org, package, or session identity. */
-export type SessionStuckPatternCrossedEvent = {
+type SessionStuckPatternCrossedEvent = {
 	event: typeof sessionStuckPatternCrossedTopic
 	category: { id: string; name: string }
 	stuck_kind: SessionStuckKind
@@ -121,10 +121,7 @@ function dayKey(date: Date) {
  * Weekly: merge near-duplicate categories, then emit one event per stuck
  * pattern over the minimum in the seven days ending the day before yesterday.
  */
-export async function runWeeklySessionAnalytics(input: {
-	env: EventEnv
-	now: Date
-}) {
+async function runWeeklySessionAnalytics(input: { env: EventEnv; now: Date }) {
 	const db = input.env.APP_DB
 	const observedAt = input.now.toISOString()
 	const merges = await mergeNearDuplicateCategories(db)

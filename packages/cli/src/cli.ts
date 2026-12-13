@@ -30,13 +30,25 @@ import { isRemoteDaemonCommand } from './execution-context/daemon-remote.js'
 import { orgSlugFromFlag, resolveOrgSlug } from './org-resolve.js'
 import { refreshGitCredentialHelperPinIfNeeded } from './setup-git.js'
 import {
+	credentialAccountForPerson,
+	credentialAccountKey,
 	deleteCredentials,
+	hasCredentialAccountSelection,
+	legacyCredentialAccount,
+	listStoredAccounts,
 	listStoredOrgs,
 	loadCredentialStore,
 	loadCredentials,
+	setActiveCredentialAccount,
+	withCredentialAccount,
+	withOwningCredentialAccount,
 } from './store.js'
 import { formatToolResult, type ToolCallResult } from './tool-result.js'
-import { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
+import {
+	publishCliExitCode,
+	publishDeduplicationMessage,
+	publishRefusalMessage,
+} from './publish-exit.js'
 import { resolveLocalExecuteBearer } from './local-execute-auth.js'
 import { withLocalRanOn } from './local-ran-on.js'
 import { assertNoUnknownCliOptions } from './unknown-cli-option.js'
@@ -81,6 +93,7 @@ export {
 } from './api-token.js'
 export { publishCliExitCode, publishRefusalMessage } from './publish-exit.js'
 export { resolveLocalExecuteBearer } from './local-execute-auth.js'
+export { requestDesktopGrant } from './desktop-auth.js'
 export {
 	authBootstrap,
 	authBootstrapWithScopes,
@@ -98,6 +111,7 @@ export type CommandName =
 	| 'login'
 	| 'logout'
 	| 'org'
+	| 'account'
 	| 'status'
 	| 'auth'
 	| 'git-credential'
@@ -107,6 +121,7 @@ export type CommandName =
 	| 'package'
 	| 'execute'
 	| 'dev'
+	| 'preview'
 	| 'app'
 	| 'billing'
 	| 'install'
@@ -126,6 +141,7 @@ const orgScopedCommands = new Set<CommandName>([
 	'connect',
 	'chain',
 	'login',
+	'account',
 	'logout',
 	'whoami',
 	'search',
@@ -133,6 +149,7 @@ const orgScopedCommands = new Set<CommandName>([
 	'package',
 	'execute',
 	'dev',
+	'preview',
 	'app',
 	'billing',
 	'auth',
@@ -161,6 +178,7 @@ function commandUsesStoredActiveOrg(input: {
 		case 'help':
 		case 'status':
 		case 'org':
+		case 'account':
 		case 'login':
 		case 'logout':
 		case 'update':
@@ -184,6 +202,7 @@ function commandUsesStoredActiveOrg(input: {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'preview':
 		case 'app':
 		case 'billing':
 		case 'auth':
@@ -218,6 +237,8 @@ export function apiUrlFrom(
 }
 
 const cliFlagOptions = {
+	account: { type: 'string' },
+	desktop: { type: 'boolean' },
 	help: { type: 'boolean', short: 'h' },
 	version: { type: 'boolean', short: 'v' },
 	json: { type: 'boolean' },
@@ -237,6 +258,10 @@ const cliFlagOptions = {
 	credential: { type: 'string', multiple: true },
 	token: { type: 'string' },
 	'api-url': { type: 'string' },
+	profile: { type: 'string' },
+	'token-env': { type: 'string' },
+	'token-file': { type: 'string' },
+	audience: { type: 'string' },
 	lifetime: { type: 'string' },
 	'idle-ttl-seconds': { type: 'string' },
 	'max-lifetime-seconds': { type: 'string' },
@@ -267,6 +292,7 @@ const cliFlagOptions = {
 	target: { type: 'string' },
 	'reset-storage': { type: 'boolean' },
 	'dry-run': { type: 'boolean' },
+	'no-wait': { type: 'boolean' },
 	offline: { type: 'boolean' },
 	debug: { type: 'boolean' },
 	passthrough: { type: 'string' },
@@ -339,6 +365,7 @@ export function resolveCommand(argv: Array<string>): {
 		case 'login':
 		case 'logout':
 		case 'org':
+		case 'account':
 		case 'status':
 		case 'auth':
 		case 'git-credential':
@@ -348,6 +375,7 @@ export function resolveCommand(argv: Array<string>): {
 		case 'package':
 		case 'execute':
 		case 'dev':
+		case 'preview':
 		case 'app':
 		case 'billing':
 		case 'install':
@@ -451,6 +479,16 @@ export async function runCli(
 					? parsed.values['mcp-url']
 					: undefined,
 		})
+		const helpApiUrl = apiUrlFrom(
+			{
+				apiUrl:
+					typeof parsed.values['api-url'] === 'string'
+						? parsed.values['api-url']
+						: undefined,
+			},
+			process.env,
+			helpMcpUrl,
+		)
 		if (
 			parsed.values.help &&
 			(parsed.command !== 'help' || argv[0] === 'help')
@@ -461,9 +499,29 @@ export async function runCli(
 						? parsed.positionals
 						: ['help']
 					: [parsed.command, ...parsed.positionals]
-			write(buildCommandHelp(helpPath) ?? buildUsage({ mcpUrl: helpMcpUrl }))
+			write(
+				buildCommandHelp(helpPath) ??
+					buildUsage({ mcpUrl: helpMcpUrl, apiUrl: helpApiUrl }),
+			)
 			return 0
 		}
+		if (typeof parsed.values.account === 'string') {
+			if (parsed.values.token || parsed.command === 'account') {
+				throw new Error(
+					'Use `--account` to select a saved login without `--token`.',
+				)
+			}
+			const key = credentialAccountKey(
+				helpMcpUrl,
+				helpApiUrl,
+				parsed.values.account,
+			)
+			return await withCredentialAccount(key, () =>
+				dispatch(parsed, write, writeErr, io.isTTY),
+			)
+		}
+		if (parsed.values.account !== undefined)
+			throw new Error('Expected an account selector after `--account`.')
 		return await dispatch(parsed, write, writeErr, io.isTTY)
 	} catch (error) {
 		const redacted = redactError(error)
@@ -559,10 +617,11 @@ async function dispatch(
 		parsed.values['reset-storage'] === true &&
 		parsed.command !== 'dev' &&
 		parsed.command !== 'execute' &&
-		parsed.command !== 'search'
+		parsed.command !== 'search' &&
+		parsed.command !== 'preview'
 	) {
 		throw new Error(
-			'`--reset-storage` is only used with --target mock on execute, search, or dev.',
+			'`--reset-storage` is only used on preview update or with --target mock on execute, search, or dev.',
 		)
 	}
 	if (
@@ -581,9 +640,24 @@ async function dispatch(
 			'`--debug` is only used with `kody dev check` (prints the HTTP status, server error code and request id of the publish checks call).',
 		)
 	}
-	if (parsed.values['dry-run'] === true && parsed.command !== 'dev') {
+	if (
+		parsed.values['dry-run'] === true &&
+		parsed.command !== 'dev' &&
+		parsed.command !== 'preview'
+	) {
 		throw new Error(
-			'`--dry-run` is only used with `kody dev job|webhook|emit` (shows the plan without invoking).',
+			'`--dry-run` is only used with dev or preview dispatch (shows the plan without invoking).',
+		)
+	}
+	if (parsed.values.desktop && parsed.command !== 'login')
+		throw new Error('`--desktop` is only used with `kody login`.')
+	if (
+		parsed.values['no-wait'] === true &&
+		parsed.command !== 'preview' &&
+		(parsed.command !== 'dev' || parsed.positionals[0] !== 'job')
+	) {
+		throw new Error(
+			'`--no-wait` is only used with `kody dev job` or preview dispatch.',
 		)
 	}
 	if (
@@ -599,7 +673,7 @@ async function dispatch(
 		typeof parsed.values.org === 'string' ? parsed.values.org : undefined
 	if (orgFlag !== undefined && !orgScopedCommands.has(parsed.command)) {
 		throw new Error(
-			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, app, auth, secret, or run.`,
+			`\`--org\` is not used with \`kody ${parsed.command}\`. Use it with login, logout, whoami, search, api, package, execute, dev, preview, app, auth, secret, or run.`,
 		)
 	}
 	// Version checks must work without opening the user's keychain.
@@ -624,6 +698,29 @@ async function dispatch(
 		process.env,
 		mcpUrl,
 	)
+	if (parsed.command === 'account' && parsed.positionals[0] !== 'add') {
+		const [action, selector, ...rest] = parsed.positionals
+		if (action === 'list' && selector === undefined) {
+			const accounts = listStoredAccounts(mcpUrl, undefined, undefined, {
+				apiUrl: earlyApiUrl,
+			})
+			write(
+				json
+					? `${JSON.stringify(accounts)}\n`
+					: accounts.length
+						? `${accounts.map(({ key, username, active }) => `${active ? '* ' : '  '}${username ?? key}`).join('\n')}\n`
+						: 'No saved accounts. Run `kody login`.\n',
+			)
+			return 0
+		}
+		if (action === 'use' && selector && rest.length === 0) {
+			const key = credentialAccountKey(mcpUrl, earlyApiUrl, selector)
+			setActiveCredentialAccount(mcpUrl, earlyApiUrl, key)
+			write('Switched active Kody account.\n')
+			return 0
+		}
+		throw new Error('Usage: kody account list | use <account> | add')
+	}
 	const org =
 		orgFromFlagOrEnv ??
 		(commandUsesStoredActiveOrg({
@@ -636,7 +733,9 @@ async function dispatch(
 				: {}),
 		})
 			? resolveOrgSlug({
-					activeOrg: loadCredentialStore(mcpUrl)?.activeOrg,
+					activeOrg: loadCredentialStore(mcpUrl, undefined, undefined, {
+						apiUrl: earlyApiUrl,
+					})?.activeOrg,
 				})
 			: undefined)
 
@@ -645,7 +744,7 @@ async function dispatch(
 			write(
 				(parsed.positionals.length > 0
 					? buildCommandHelp(parsed.positionals)
-					: null) ?? buildUsage({ mcpUrl }),
+					: null) ?? buildUsage({ mcpUrl, apiUrl: earlyApiUrl }),
 			)
 			return 0
 		case 'context':
@@ -709,6 +808,48 @@ async function dispatch(
 				},
 				apiUrl,
 				...(org ? { org } : {}),
+				registrationToken: async () => {
+					const target = { apiUrl, mcpUrl, ...(org ? { org } : {}) }
+					const tokenValues = tokenFlagValues(parsed.values)
+					const credential = resolveCliCredential({ ...target, tokenValues })
+					if (credential?.token) return { token: credential.token }
+					const account = () => credentialAccountKey(mcpUrl, apiUrl)
+					const credentialAccount = credential?.login
+						? withOwningCredentialAccount(credential.login, account)
+						: account()
+					const token = await withCredentialAccount(credentialAccount, () =>
+						accessTokenForOpenApi({ ...target, tokenValues: {} }),
+					)
+					return { token, credentialAccount }
+				},
+				runnerLoginToken: async (context, readOperator) => {
+					const target = {
+						apiUrl,
+						mcpUrl,
+						...(context.orgSlug ? { org: context.orgSlug } : {}),
+					}
+					if (context.credentialAccount)
+						return runnerLoginToken({
+							...target,
+							account: context.credentialAccount,
+						})
+					if (tokenFlagValues(parsed.values).token?.trim()) return undefined
+					const operator = await readOperator()
+					if (!operator) return undefined
+					const account = credentialAccountForPerson(mcpUrl, apiUrl, operator)
+					if (account) return runnerLoginToken({ ...target, account })
+					if (
+						listStoredAccounts(mcpUrl, undefined, undefined, target).some(
+							(row) => row.key === legacyCredentialAccount,
+						)
+					) {
+						try {
+							return await verifiedLegacyRunnerLogin(target, operator)
+						} catch {
+							return undefined
+						}
+					}
+				},
 				token: () =>
 					accessTokenForOpenApi({
 						tokenValues: tokenFlagValues(parsed.values),
@@ -720,8 +861,25 @@ async function dispatch(
 				write,
 			})
 		}
+		case 'account':
 		case 'login': {
 			const { login, loginWithDevice } = await import('./auth.js')
+			const addAccount = parsed.command === 'account'
+			if (
+				addAccount &&
+				(parsed.positionals.length !== 1 ||
+					parsed.values.device ||
+					parsed.values.desktop)
+			) {
+				throw new Error('Usage: kody account add [--org <slug>] [--no-browser]')
+			}
+			if (
+				parsed.values.desktop &&
+				(parsed.values['no-browser'] || parsed.values.device)
+			)
+				throw new Error(
+					'`--desktop` cannot be combined with `--no-browser` or `--device`.',
+				)
 			const openBrowser = parsed.values['no-browser'] !== true
 			const lifetimeOption =
 				typeof parsed.values.lifetime === 'string'
@@ -762,6 +920,15 @@ async function dispatch(
 				...lifetimeOption,
 				...(orgFlagOnly ? { org: orgFlagOnly } : {}),
 				openBrowser,
+				addAccount,
+				...(parsed.values.desktop
+					? {
+							openUrlFn: (url: string) =>
+								import('./desktop-auth.js').then(({ openDesktopApproval }) =>
+									openDesktopApproval(url),
+								),
+						}
+					: {}),
 				onAuthorizationUrl: (url) => {
 					write(formatLoginUrlNotice({ url, openBrowser }))
 				},
@@ -784,15 +951,15 @@ async function dispatch(
 				process.env,
 				mcpUrl,
 			)
-			const oauth = deleteCredentials(
-				mcpUrl,
-				undefined,
-				undefined,
-				orgFlagOnly ? { org: orgFlagOnly } : undefined,
-			)
+			const oauth = deleteCredentials(mcpUrl, undefined, undefined, {
+				...(orgFlagOnly ? { org: orgFlagOnly } : {}),
+				apiUrl,
+			})
 			// Clear the bootstrap/API token only when removing the last org login
 			// or when not targeting a specific remaining multi-org set.
-			const clearApiToken = !orgFlagOnly || oauth.remaining === 0
+			const clearApiToken =
+				!hasCredentialAccountSelection() &&
+				(!orgFlagOnly || oauth.remaining === 0)
 			const apiToken = clearApiToken
 				? deleteStoredApiToken(apiUrl)
 				: { deleted: false }
@@ -828,26 +995,29 @@ async function dispatch(
 				useOrg,
 			} = await import('./org.js')
 			const { listStoredOrgs } = await import('./store.js')
+			const apiUrl = earlyApiUrl
 			const action = parsed.positionals[0]
 			if (action === 'list') {
-				const orgs = listStoredOrgs(mcpUrl)
+				const orgs = listStoredOrgs(mcpUrl, undefined, undefined, { apiUrl })
 				write(json ? formatOrgListJson(orgs) : formatOrgListHuman(orgs))
 				return orgs.length === 0 ? 1 : 0
 			}
 			if (action === 'use') {
 				const slugArg = parsed.positionals[1]
 				if (slugArg) {
-					const next = useOrg(slugArg, mcpUrl)
+					const next = useOrg(slugArg, mcpUrl, undefined, undefined, { apiUrl })
 					write(`Active org is now ${next.activeOrg}.\n`)
 					return 0
 				}
-				const orgs = listStoredOrgs(mcpUrl)
+				const orgs = listStoredOrgs(mcpUrl, undefined, undefined, { apiUrl })
 				const chosen = await chooseOrgInteractively({ orgs })
-				const next = useOrg(chosen, mcpUrl)
+				const next = useOrg(chosen, mcpUrl, undefined, undefined, { apiUrl })
 				write(`Active org is now ${next.activeOrg}.\n`)
 				return 0
 			}
-			throw new Error('Usage: kody org list [--json] | kody org use [<slug>]')
+			throw new Error(
+				'Usage: kody org list [--json] [--api-url <url>] | kody org use [<slug>] [--api-url <url>]',
+			)
 		}
 		case 'status': {
 			const apiUrl = apiUrlFrom(
@@ -863,9 +1033,11 @@ async function dispatch(
 			// Resolve first: adopting an old-slot token changes what the lines below
 			// show, and they must match what every command will send.
 			const inUse = resolveCliCredential({ mcpUrl, apiUrl })
-			// Status always reports the active (or pending) login — not KODY_ORG.
-			const credentials = loadCredentials(mcpUrl)
-			const orgs = listStoredOrgs(mcpUrl)
+			// Status always reports the active (or pending) login for this API host, not KODY_ORG.
+			const credentials = loadCredentials(mcpUrl, undefined, undefined, {
+				apiUrl,
+			})
+			const orgs = listStoredOrgs(mcpUrl, undefined, undefined, { apiUrl })
 			const storedApi = loadStoredApiToken(apiUrl)
 			if (!credentials && orgs.length === 0 && !storedApi) {
 				write('Not logged in.\n')
@@ -921,6 +1093,14 @@ async function dispatch(
 					...(org ? { org } : {}),
 				})
 			}
+			if (action === 'oidc') {
+				return runAuthOidc({
+					values: parsed.values,
+					mcpUrl,
+					write,
+					...(org ? { org } : {}),
+				})
+			}
 			if (action === 'remove-git') {
 				return runAuthRemoveGit({
 					values: parsed.values,
@@ -930,7 +1110,7 @@ async function dispatch(
 			}
 			if (action !== 'bootstrap') {
 				throw new Error(
-					'Usage: kody auth bootstrap (…) | kody auth setup-git […] | kody auth remove-git [--api-url <url>] [--mcp-url <url>]',
+					'Usage: kody auth bootstrap (…) | kody auth oidc --org <slug> --profile <name> […] | kody auth setup-git […] | kody auth remove-git [--api-url <url>] [--mcp-url <url>]',
 				)
 			}
 			const code =
@@ -969,12 +1149,16 @@ async function dispatch(
 					'--max-lifetime-seconds',
 				),
 			})
-			const apiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			const apiUrl = apiUrlFrom(
+				{
+					apiUrl:
+						typeof parsed.values['api-url'] === 'string'
+							? parsed.values['api-url']
+							: undefined,
+				},
+				process.env,
+				mcpUrl,
+			)
 			if (code && scopes) {
 				throw new Error(
 					`--scopes cannot change a bootstrap code: its scopes are fixed when it is minted. From Kody MCP, call \`${cliBootstrapMintCall(scopes, bootstrapMintLifetimeFields(lifetime))}\` and redeem the new code, or drop --code to mint with the current kody login session or API token.`,
@@ -1012,7 +1196,7 @@ async function dispatch(
 			const storedScopes = result.stored.scopes?.join(', ') || '(none)'
 			write(
 				[
-					`Saved as the CLI credential (the same slot \`kody login\` uses). Every command, including git, uses it.`,
+					`Saved as the CLI credential for ${result.stored.apiUrl} (isolated per API host). Every command targeting this API, including git, uses it.`,
 					`api: ${result.stored.apiUrl}`,
 					`token id: ${result.stored.tokenId}`,
 					`scopes: ${storedScopes}`,
@@ -1793,6 +1977,60 @@ async function dispatch(
 			write(output)
 			return exitCode
 		}
+		case 'preview': {
+			const { runPreview } = await import('./preview.js')
+			const { terminalConfirm } =
+				await import('./execution-context/service-commands.js')
+			const apiUrlFlag = parsed.values['api-url']
+			const targetFlag = parsed.values.target
+			const apiUrl = apiUrlFrom(
+				{ apiUrl: typeof apiUrlFlag === 'string' ? apiUrlFlag : undefined },
+				process.env,
+				mcpUrl,
+			)
+			const result = await runPreview({
+				args: parsed.positionals,
+				dryRun: parsed.values['dry-run'] === true,
+				noWait: parsed.values['no-wait'] === true,
+				follow: parsed.values.follow === true,
+				write,
+				method:
+					typeof parsed.values.method === 'string'
+						? parsed.values.method
+						: undefined,
+				bodyPath:
+					typeof parsed.values.body === 'string'
+						? parsed.values.body
+						: undefined,
+				yes: parsed.values.yes === true,
+				resetStorage: parsed.values['reset-storage'] === true,
+				confirm: parsed.values.json
+					? undefined
+					: (terminalConfirm() ?? undefined),
+				target:
+					typeof targetFlag === 'string'
+						? targetFlag
+						: parsed.positionals[0] === 'create'
+							? process.env.KODY_TARGET
+							: undefined,
+				apiUrl,
+				org,
+				token: () =>
+					accessTokenForOpenApi({
+						tokenValues: tokenFlagValues(parsed.values),
+						apiUrl,
+						mcpUrl,
+						org,
+					}),
+			})
+			write(`${JSON.stringify(result, null, 2)}\n`)
+			return result &&
+				typeof result === 'object' &&
+				'status' in result &&
+				result.status === 'error'
+				? 1
+				: 0
+		}
 		case 'dev': {
 			const { resolveTarget } = await import('./target.js')
 			const {
@@ -2170,6 +2408,7 @@ async function dispatch(
 							jobName,
 							json,
 							allowPrivateNetwork,
+							wait: parsed.values['no-wait'] === true ? false : undefined,
 							io,
 						})
 					}
@@ -2501,6 +2740,8 @@ async function dispatch(
 				writeErr(`Notice: ${unmappableNotice}\n`)
 			}
 			const code = publishCliExitCode(result)
+			const deduplication = publishDeduplicationMessage(result)
+			if (deduplication) writeErr(`${deduplication}\n`)
 			if (code !== 0) {
 				writeErr(`${publishRefusalMessage(result)}\n`)
 			}
@@ -2679,6 +2920,87 @@ function attachExecuteCommonArgs(
 	return args
 }
 
+async function runAuthOidc(input: {
+	values: ReturnType<typeof parseKnown>['values']
+	mcpUrl: string
+	write: (text: string) => void
+	org?: string
+}): Promise<number> {
+	const { authOidc, githubOidcAvailable } = await import('./oidc-exchange.js')
+	const text = (key: 'profile' | 'token-env' | 'token-file' | 'audience') =>
+		typeof input.values[key] === 'string' && input.values[key].trim()
+			? input.values[key].trim()
+			: undefined
+	const profile = text('profile')
+	if (!input.org || !profile) {
+		throw new Error(
+			'Usage: kody auth oidc --org <slug> --profile <name|prf_id> [--token-env <VAR> | --token-file <path>] [--audience <aud>] [--api-url <url>]',
+		)
+	}
+	const tokenEnv = text('token-env')
+	const tokenFile = text('token-file')
+	if (tokenEnv && tokenFile) {
+		throw new Error('Pass --token-env or --token-file, not both.')
+	}
+	const source = tokenEnv
+		? { kind: 'env' as const, name: tokenEnv }
+		: tokenFile
+			? { kind: 'file' as const, path: tokenFile }
+			: githubOidcAvailable()
+				? { kind: 'github-actions' as const }
+				: null
+	if (!source) {
+		throw new Error(
+			'No CI OIDC token found. In GitHub Actions, grant `permissions: id-token: write`. Elsewhere, pass --token-env <VAR> or --token-file <path> with your CI OIDC token.',
+		)
+	}
+	const audience = text('audience')
+	const { result } = await authOidc({
+		org: input.org,
+		profile,
+		source,
+		apiUrl: apiUrlFrom(
+			{
+				apiUrl:
+					typeof input.values['api-url'] === 'string'
+						? input.values['api-url']
+						: undefined,
+			},
+			process.env,
+			input.mcpUrl,
+		),
+		mcpUrl: input.mcpUrl,
+		...(audience ? { audience } : {}),
+	})
+	if (input.values.json === true) {
+		input.write(
+			`${JSON.stringify({
+				profile: result.profile,
+				org: result.org,
+				token_id: result.tokenId,
+				scopes: result.scopes,
+				expires_at: new Date(result.expiresAt).toISOString(),
+				reexchange: source.kind === 'github-actions' ? 'automatic' : 'manual',
+			})}\n`,
+		)
+		return 0
+	}
+	input.write(
+		[
+			`Exchanged a CI OIDC token for profile ${result.profile.name} (${result.profile.id}) in ${result.org.slug}.`,
+			'Saved as the CLI credential for this org. Later commands use it.',
+			`token id: ${result.tokenId}`,
+			`scopes: ${result.scopes.join(', ') || '(none)'}`,
+			`expires: ${new Date(result.expiresAt).toISOString()}`,
+			source.kind === 'github-actions'
+				? 'When it expires, the CLI requests a fresh GitHub ID token and exchanges again.'
+				: 'When it expires, run `kody auth oidc` again with a fresh CI OIDC token.',
+			'',
+		].join('\n'),
+	)
+	return 0
+}
+
 async function runAuthSetupGit(input: {
 	values: ReturnType<typeof parseKnown>['values']
 	mcpUrl: string
@@ -2846,6 +3168,46 @@ async function accessTokenForOpenApi(input: {
 	})
 	noteActiveLoginCredential({ login: session })
 	return session.accessToken
+}
+
+async function runnerLoginToken(input: {
+	account: string
+	apiUrl: string
+	mcpUrl: string
+	org?: string
+}): Promise<string> {
+	const { account, ...target } = input
+	const accounts = listStoredAccounts(
+		target.mcpUrl,
+		undefined,
+		undefined,
+		target,
+	)
+	const downgraded =
+		/^[a-f0-9]{64}$/.test(account) &&
+		!accounts.some((row) => row.key === account) &&
+		accounts.some((row) => row.key === legacyCredentialAccount)
+	if (!downgraded)
+		return withCredentialAccount(account, () =>
+			accessTokenForOpenApi({ ...target, tokenValues: {} }),
+		)
+	return verifiedLegacyRunnerLogin(target, account)
+}
+
+function verifiedLegacyRunnerLogin(
+	target: { apiUrl: string; mcpUrl: string; org?: string },
+	operator: string,
+) {
+	return withCredentialAccount(legacyCredentialAccount, async () => {
+		const { ensureOpenApiCredentials } = await import('./auth.js')
+		const { discoverLoginIdentity } =
+			await import('./discover-login-identity.js')
+		const { accessToken } = await ensureOpenApiCredentials(target)
+		const { personId } = await discoverLoginIdentity({ ...target, accessToken })
+		if (personId !== operator)
+			throw new Error('The saved legacy login does not belong to this runner.')
+		return accessToken
+	})
 }
 
 const packageIdUuidPattern =

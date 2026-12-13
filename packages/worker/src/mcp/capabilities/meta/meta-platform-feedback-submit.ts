@@ -49,7 +49,7 @@ export const metaPlatformFeedbackSubmitCapability = defineDomainCapability(
 				.min(1)
 				.max(8000)
 				.describe(
-					'Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Do not include secrets or unrelated private content.',
+					'Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Details should use Markdown: bold labels for sections, numbered steps to reproduce, inline code for names and IDs, and block quotes for verbatim errors. Avoid raw HTML, images, and link syntax. Write URLs as plain text. Do not include secrets or unrelated private content.',
 				),
 			user_confirmed: z
 				.literal(true)

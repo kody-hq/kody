@@ -3,7 +3,7 @@ import {
 	mailboxSchemaVersion,
 } from './mailbox-types.ts'
 
-export function getMailboxMeta(
+function getMailboxMeta(
 	storage: DurableObjectStorage,
 	key: string,
 ): number | null {
@@ -16,7 +16,7 @@ export function getMailboxMeta(
 	return row == null ? null : Number(row.value) || 0
 }
 
-export function setMailboxMeta(
+function setMailboxMeta(
 	storage: DurableObjectStorage,
 	key: string,
 	value: number,

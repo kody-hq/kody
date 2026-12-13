@@ -74,9 +74,7 @@ test('profile avatar cache visibility, anon 404, and cacheKey mismatch', async (
 		{ username: 'alice', hash: 'abcdef', ext: 'png' },
 	)
 	expect(publicResponse.status).toBe(200)
-	expect(publicResponse.headers.get('Cache-Control')).toBe(
-		'public, max-age=31536000, immutable',
-	)
+	expect(publicResponse.headers.get('Cache-Control')).toBe('public, max-age=60')
 	expect(publicResponse.headers.get('Content-Type')).toBe('image/png')
 
 	mocks.readAuthenticatedAppUser.mockResolvedValue({

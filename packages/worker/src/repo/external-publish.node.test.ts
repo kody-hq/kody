@@ -61,6 +61,9 @@ const mockModule = vi.hoisted(() => ({
 	requireCredentialNeedsApproval: vi.fn<
 		typeof NeedsApproval.requireCredentialNeedsApproval
 	>(async () => null),
+	diffCredentialNeedsForPublish: vi.fn<
+		typeof NeedsApproval.diffCredentialNeedsForPublish
+	>(async () => null),
 	syncActiveCommunityListingToPublishedCommit: vi.fn(
 		async (_input?: unknown) => 'skipped' as const,
 	),
@@ -90,6 +93,7 @@ vi.mock(
 	'#worker/credentials/credential-needs-approval.ts',
 	async (importOriginal) => ({
 		...(await importOriginal<typeof NeedsApproval>()),
+		diffCredentialNeedsForPublish: mockModule.diffCredentialNeedsForPublish,
 		requireCredentialNeedsApproval: (
 			...args: Parameters<typeof NeedsApproval.requireCredentialNeedsApproval>
 		) => mockModule.requireCredentialNeedsApproval(...args),
@@ -322,6 +326,7 @@ function setupPublish(sourceOverrides: Record<string, unknown> = {}) {
 	mockModule.storePublishedCredentialStamp.mockResolvedValue(null)
 	mockModule.loadLockedSavedPackage.mockResolvedValue(null)
 	mockModule.requireCredentialNeedsApproval.mockResolvedValue(null)
+	mockModule.diffCredentialNeedsForPublish.mockResolvedValue(null)
 	mockModule.getEntitySourceById.mockResolvedValue(source(sourceOverrides))
 }
 
@@ -343,6 +348,30 @@ function publish(
 		...overrides,
 	})
 }
+
+test('platform external publishes can keep app capability gaps advisory', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockImplementation(async (input) =>
+		input.enforceAppCapabilities === false
+			? passingChecks
+			: {
+					...passingChecks,
+					ok: false,
+					results: [
+						{
+							kind: 'capabilities',
+							ok: false,
+							message: 'Undeclared secretList call',
+						},
+					],
+				},
+	)
+
+	expect((await publish()).status).toBe('checks_failed')
+	expect((await publish({ enforceAppCapabilities: false })).status).toBe(
+		'published',
+	)
+})
 
 test('publishes an external fast-forward ref after checks pass', async () => {
 	setupPublish({ external_check_until: '2026-05-04T04:00:00.000Z' })
@@ -1487,6 +1516,31 @@ test('changed credential needs pause the publish unless the owner approved them'
 	mockModule.requireCredentialNeedsApproval.mockClear()
 	const approved = await publish({ credentialNeedsApproved: true })
 	expect(approved.status).toBe('published')
+	expect(mockModule.requireCredentialNeedsApproval).not.toHaveBeenCalled()
+})
+
+test('preview publish refuses changed credential needs without queuing approval or advancing main', async () => {
+	setupPublish()
+	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	const beforeFinalize = vi.fn(async () => {})
+	mockModule.diffCredentialNeedsForPublish.mockResolvedValueOnce([
+		{
+			key: 'MAIL',
+			change: 'added',
+			after: { kind: 'secret', provider: 'resend', multiple: false },
+		},
+	])
+	await expect(
+		publish({ refuseCredentialNeedsApproval: true, beforeFinalize }),
+	).rejects.toThrow('Use the normal publish workflow')
+	expect(mockModule.requireCredentialNeedsApproval).not.toHaveBeenCalled()
+	expect(beforeFinalize).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+
+	await expect(
+		publish({ refuseCredentialNeedsApproval: true, beforeFinalize }),
+	).resolves.toMatchObject({ status: 'published' })
+	expect(beforeFinalize).toHaveBeenCalledOnce()
 	expect(mockModule.requireCredentialNeedsApproval).not.toHaveBeenCalled()
 })
 

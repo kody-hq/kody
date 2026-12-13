@@ -1,4 +1,17 @@
+import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
+import {
+	loadPackageAppRunsAs,
+	createPackageAppVisitorPersonalRequest,
+	type PackageAppAuthorityScope,
+	type PackageAppVisitorGrantScope,
+} from '#worker/package-runtime/package-app-authority.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	reportedCallerHeader,
+	resolveReportedCaller,
+	runWithReportedCaller,
+	type ExecutedPackage,
+} from '#worker/credentials/reported-caller.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import {
 	gatewayErrorResponse,
@@ -37,11 +50,6 @@ import {
 	billedOrgIdOf,
 	type RequestContext,
 } from '@kody-internal/shared/request-context.ts'
-import {
-	createPackageAppVisitorPersonalRequest,
-	type PackageAppAuthorityScope,
-	type PackageAppVisitorGrantScope,
-} from '#worker/package-runtime/package-app-authority.ts'
 import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
 import {
 	recordUsage,
@@ -71,9 +79,9 @@ export {
 	isPlaceholderAuthorityFailure,
 	secretResolutionHeaderName,
 } from '#mcp/secrets/legacy-placeholder-gateway.ts'
-export { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 
 type FetchGatewayProps = {
+	reportedCallerModules?: Readonly<Record<string, ExecutedPackage>>
 	/**
 	 * Run whose non-idempotent writes are counted (a workflow step attempt, or
 	 * an execution-context run under one), so a failed step is not retried.
@@ -196,7 +204,11 @@ async function applyPackageAppVisitTicketToGateway(input: {
 	idleTimeoutMs?: number
 }) {
 	const ticket = input.request.headers.get(packageAppVisitTicketHeaderName)
+	const previewScope = input.props.packageAppAuthority?.scope
+	const prodPreview = previewScope?.preview?.target === 'prod'
 	if (!ticket) {
+		if (prodPreview)
+			throw new Error('Prod preview authority requires an organization member.')
 		if (!input.props.visitAudience) return input
 		// A warm Dynamic Worker may keep the first visitor's gateway props.
 		// Ticketless package-app fetch is anonymous and must not inherit that
@@ -220,6 +232,24 @@ async function applyPackageAppVisitTicketToGateway(input: {
 		ticket,
 		audience,
 	})
+	if (prodPreview && previewScope) {
+		if (
+			!claims.visitor ||
+			claims.executorOnly ||
+			!(await getLiveOrgMembership(
+				input.env.APP_DB,
+				previewScope.orgId,
+				claims.visitor.userId,
+			))
+		)
+			throw new Error('Prod preview authority requires an organization member.')
+		const runsAs = await loadPackageAppRunsAs({
+			env: input.env,
+			scope: previewScope,
+		})
+		if (runsAs.status !== 'ready')
+			throw new Error('Prod preview authority is unavailable.')
+	}
 	const headers = new Headers(input.request.headers)
 	headers.delete(packageAppVisitTicketHeaderName)
 	if (!claims.visitor) {
@@ -256,6 +286,58 @@ async function applyPackageAppVisitTicketToGateway(input: {
 	}
 }
 
+export async function runKodyGatewayFetch(input: {
+	env: Env
+	props: FetchGatewayProps
+	request: Request
+	waitUntil?: (promise: Promise<unknown>) => void
+	changedIntrinsics?: ReadonlyArray<string> | null
+}): Promise<Response> {
+	try {
+		const { env, props, waitUntil, changedIntrinsics } = input
+		let request = input.request
+		const surface = props?.packageAppAuthority ? 'app' : 'hosted'
+		const boundPackageId = props?.boundPackageId?.trim() || null
+		const reportedCaller = resolveReportedCaller(
+			request.headers.get(reportedCallerHeader),
+			props?.reportedCallerModules,
+		)
+		if (request.headers.has(reportedCallerHeader)) {
+			const headers = new Headers(request.headers)
+			headers.delete(reportedCallerHeader)
+			request = new Request(request, { headers })
+		}
+		// Run code reaches this entrypoint. Only the per-package binding
+		// says which package's code is fetching.
+		const unboundCall: UnboundSandboxCall | null = boundPackageId
+			? null
+			: {
+					surface,
+					pattern: 'shared_fetch',
+					loadedPackageIds: props?.grantedSecretAuthorityPackageIds ?? null,
+				}
+		return withoutForgedGatewayErrorHeader(
+			await runAsSandboxCall(
+				unboundCall,
+				() =>
+					runWithReportedCaller(env, reportedCaller, () =>
+						executeGatewayFetch({
+							env,
+							props,
+							request,
+							waitUntil,
+						}),
+					),
+				boundPackageId && changedIntrinsics?.length
+					? { surface, packageId: boundPackageId, changedIntrinsics }
+					: null,
+			),
+		)
+	} catch (error) {
+		return gatewayErrorResponse(error)
+	}
+}
+
 export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 	/** Refusals come back as a marked response; see `sandbox-rpc-outcome.ts`. */
 	async fetch(request: Request) {
@@ -277,41 +359,17 @@ export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 		request: Request,
 		changedIntrinsics: ReadonlyArray<string> | null | undefined,
 	) {
-		try {
-			const props = this.ctx.props
-			const surface = props?.packageAppAuthority ? 'app' : 'hosted'
-			const boundPackageId = props?.boundPackageId?.trim() || null
-			// Run code reaches this entrypoint. Only the per-package binding
-			// says which package's code is fetching.
-			const unboundCall: UnboundSandboxCall | null = boundPackageId
-				? null
-				: {
-						surface,
-						pattern: 'shared_fetch',
-						loadedPackageIds: props?.grantedSecretAuthorityPackageIds ?? null,
-					}
-			return withoutForgedGatewayErrorHeader(
-				await runAsSandboxCall(
-					unboundCall,
-					() =>
-						executeGatewayFetch({
-							env: this.env,
-							props,
-							request,
-							waitUntil: (promise) => this.ctx.waitUntil(promise),
-						}),
-					boundPackageId && changedIntrinsics?.length
-						? { surface, packageId: boundPackageId, changedIntrinsics }
-						: null,
-				),
-			)
-		} catch (error) {
-			return gatewayErrorResponse(error)
-		}
+		return await runKodyGatewayFetch({
+			env: this.env,
+			props: this.ctx.props,
+			request,
+			waitUntil: (promise) => this.ctx.waitUntil(promise),
+			changedIntrinsics,
+		})
 	}
 }
 
-export const gatewayWithoutRunContextMessage =
+const gatewayWithoutRunContextMessage =
 	'Outbound fetch has no run context: fetch() was called outside the run that owns it (for example from a detached callback or inside AsyncLocalStorage.run(null)), so it was refused.'
 
 /** The executor's shared `globalOutbound` gateway is minted with empty props. */

@@ -44,23 +44,23 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const credentialStampFleetScanPageSize = 50
+const credentialStampFleetScanPageSize = 50
 export const credentialStampFleetScanLimitDefault = 50
 export const credentialStampFleetScanLimitMax = 200
 export const credentialStampFleetApplyLimitDefault = 5
 export const credentialStampFleetApplyLimitMax = 10
 
 /** Max blockingFailures samples per unconvertible outcome (response budget). */
-export const credentialStampFleetFailureSampleMax = 3
+const credentialStampFleetFailureSampleMax = 3
 /** Truncate each sampled failure message for execute response budgets. */
-export const credentialStampFleetFailureMessageMax = 120
+const credentialStampFleetFailureMessageMax = 120
 
 /**
  * Sample blocking failures for fleet dry-run: at least one example per distinct
  * code (when possible), then fill remaining slots. Truncates messages so a
  * full unconvertible page stays within the execute result budget.
  */
-export function sampleFleetBlockingFailures(
+function sampleFleetBlockingFailures(
 	failures: ReadonlyArray<CredentialStampGateFailure>,
 ): Array<CredentialStampGateFailure> {
 	const truncate = (
@@ -88,7 +88,7 @@ export function sampleFleetBlockingFailures(
 	return out.slice(0, credentialStampFleetFailureSampleMax)
 }
 
-export type CredentialStampFleetOutcome =
+type CredentialStampFleetOutcome =
 	| {
 			packageId: string
 			ownerUserId: OwnerId

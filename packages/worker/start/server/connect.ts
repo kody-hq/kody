@@ -76,6 +76,13 @@ export const readConnectSecrets = createServerOnlyFn(
 				user,
 				selectedSecretId: data.selectedSecretId,
 				approval: data.approval,
+				hostApprovalSearch:
+					path === '/connect/secrets' &&
+					data.orgSlug &&
+					data.placement.length === 0 &&
+					!data.placementCredentialId
+						? search
+						: undefined,
 			}),
 			path !== '/connect/secrets'
 				? null
@@ -92,23 +99,45 @@ export const readConnectSecrets = createServerOnlyFn(
 		const approvalNames = normalizeBulkPackageSecretApprovalNames(
 			data.approval.names.flatMap((value) => value.split(',')),
 		)
-		const approvalOtherOrgs =
+		const scopedNames = new Set(
+			selection.scopedHostApprovalLinks?.map(({ name }) => name),
+		)
+		const fallbackNames = approvalNames.filter((name) => !scopedNames.has(name))
+		const missingUserSecrets =
 			path === '/connect/secrets' &&
 			data.approval.scope === 'user' &&
+			fallbackNames.length > 0 &&
 			selection.approvalError &&
 			approvalSecretsMissingErrors.has(selection.approvalError)
-				? await findApprovalSecretsInOtherOrgs({
+		const [approvalOtherOrgs, oauthHostApproval] = missingUserSecrets
+			? await Promise.all([
+					findApprovalSecretsInOtherOrgs({
 						env: bindings,
 						user,
-						names: approvalNames,
-					})
-				: []
+						names: fallbackNames,
+					}),
+					data.approval.hosts.length > 0 &&
+					!placement &&
+					!data.approval.packageId
+						? import('../../src/app/oauth-host-approval-targets.ts').then(
+								({ findOAuthHostApprovalTargets }) =>
+									findOAuthHostApprovalTargets({
+										env: bindings,
+										request: user.request,
+										names: fallbackNames,
+									}),
+							)
+						: null,
+				])
+			: [[], null]
 		const scoped: AccountSecretsLoaderData = {
 			...selection,
 			approvalOrg: approvalOrgSlug
 				? { slug: approvalOrgSlug, fromLink: Boolean(data.orgSlug) }
 				: null,
 			approvalOtherOrgs,
+			oauthHostApprovalTargets: oauthHostApproval?.targets,
+			oauthHostApprovalUnmatchedNames: oauthHostApproval?.unmatchedNames,
 		}
 		const payload: AccountSecretsLoaderData = placement
 			? { ...scoped, ...placement }

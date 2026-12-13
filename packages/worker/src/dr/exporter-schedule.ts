@@ -1,8 +1,8 @@
 import { readDrBackupS3Config } from '#worker/dr/backup-s3.ts'
 
 /**
- * Nightly DR export window: roughly 00:30–06:10 UTC on the worker's
- * every-5-minute cron (~68 ticks × 45 s ≈ 51 minutes of staging work).
+ * Nightly DR export window: 00:30 to 06:10 UTC on the worker's
+ * every-5-minute cron (69 ticks, up to about 172.5 minutes of staging work).
  * Ticks outside this window are skipped so daytime traffic is not competing
  * with a full-platform export. Inside the window, each tick prefers the
  * oldest stranded day in the lookback (progress without summary), then today.
@@ -21,7 +21,7 @@ export function shouldRunDrExportCron(now: Date) {
  *
  * Sized for the 2026-09 lookback failure and the 2026-10 pace, when ~700
  * Mailbox owners took ~28h of wall clock per staged day. Owner export now
- * waves 8 Durable Object reads inside a 45s tick so a day should finish
+ * waves 8 Durable Object reads per tick so a day should finish
  * inside 24h, but the 14-day window stays: a regression must not age a day
  * out mid-phase the way 2026-09-12..2026-09-22 did under a 2-day lookback.
  */

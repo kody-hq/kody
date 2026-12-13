@@ -3,7 +3,7 @@
  * and stable identifiers leave this module: never values that could carry
  * user content, message text, tokens, or secrets.
  */
-export type DeadLetterPayloadType =
+type DeadLetterPayloadType =
 	| 'object'
 	| 'array'
 	| 'string'

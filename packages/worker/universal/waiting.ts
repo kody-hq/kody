@@ -23,6 +23,7 @@ export const waitingItemKinds = [
 	'enablement-paused',
 	'secret-expired',
 	'publish-held',
+	'app-access-approval',
 	'package-merge-requests',
 	'app-runs-as',
 	'app-call-denied',
@@ -154,6 +155,13 @@ type WaitingHeldPublishSignal = {
 	heldCommit: string
 }
 
+/** A private app whose access waits for an owner after an uncertain publish scan. */
+type WaitingAppAccessApprovalSignal = {
+	id: string
+	name: string
+	kodyId: string
+}
+
 type WaitingMergeRequestSignal = {
 	id: string
 	name: string
@@ -191,6 +199,7 @@ export type WaitingSignals = {
 	pausedEnablements: Array<WaitingPausedEnablementSignal>
 	expiredSecrets: Array<WaitingExpiredSecretSignal>
 	heldPublishes?: Array<WaitingHeldPublishSignal>
+	appAccessApprovals?: Array<WaitingAppAccessApprovalSignal>
 	mergeRequests?: Array<WaitingMergeRequestSignal>
 	appsWithoutRunsAs?: Array<WaitingAppRunsAsSignal>
 	appCallsDenied?: Array<WaitingAppCallDeniedSignal>
@@ -232,6 +241,7 @@ const kindRank: Record<WaitingItemKind, number> = {
 	'enablement-paused': 3,
 	'secret-expired': 4,
 	'publish-held': 6,
+	'app-access-approval': 6,
 	'package-merge-requests': 7,
 	'app-runs-as': 7,
 	'app-call-denied': 8,
@@ -431,6 +441,27 @@ export function buildWaitingItems(
 			href: routes.communityPackageApproveCapabilities.href({
 				username: scope?.ownerUsername ?? signals.username,
 				kodyId: scope?.kodyId ?? held.kodyId,
+			}),
+			severity: 'block',
+		})
+	}
+
+	for (const app of signals.appAccessApprovals ?? []) {
+		const scope = packageScopeFromNameOrOwner({
+			packageName: app.name,
+			ownerUsername: signals.username,
+			kodyId: app.kodyId,
+		})
+		items.push({
+			id: `app-access-approval:${app.id}`,
+			kind: 'app-access-approval',
+			title: `${app.name} waits for you to approve its access`,
+			why: 'Kody could not check statically what its latest version calls, so the access it asks for beyond what it already has waits for approval. Until then, its calls that need that access fail.',
+			who: 'you',
+			doLabel: 'Review and approve',
+			href: routes.communityPackageApproveCapabilities.href({
+				username: scope?.ownerUsername ?? signals.username,
+				kodyId: scope?.kodyId ?? app.kodyId,
 			}),
 			severity: 'block',
 		})

@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	decryptWebhookHmacSecret,
 	encryptSecretValue,
@@ -9,6 +9,7 @@ import {
 	userWebhookHmacSecretContext,
 } from '#mcp/secrets/crypto.ts'
 import { upsertSecretBucket, upsertSecretEntry } from '#mcp/secrets/repo.ts'
+import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
 import * as authorization from '#worker/authorization/authorize.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
@@ -18,10 +19,7 @@ import {
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
-import {
-	consoleWarn,
-	silenceExpectedConsoleWarns,
-} from '#worker/test-support/console-spies.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	encryptWebhookVerificationSnapshot,
 	rotateWebhookHmacSecretsForSecretValueChange,
@@ -111,8 +109,6 @@ const env = {
 	SENTRY_ENVIRONMENT: 'test',
 } as unknown as Env
 
-beforeEach(() => silenceExpectedConsoleWarns(['webhook-secret-name-fallback']))
-
 const stripeVerification = {
 	type: 'hmac-sha256',
 	header: 'stripe-signature',
@@ -148,19 +144,9 @@ test('apply injects the package-owned ciphertext and never looks up secretName l
 	expect(resolveSecret).not.toHaveBeenCalled()
 })
 
-async function trackedDeclaredEndpoint(
-	overrides: Partial<WebhookEndpointRecord> = {},
-) {
-	const declared = 'legacy-secret-store-value'
-	return endpoint({
-		hmacSecretName: stripeVerification.secretName,
-		hmacCredentialId: 'cred-legacy-webhook-secret',
-		hmacVerificationSecretEncrypted: await storedCiphertext(declared),
-		...overrides,
-	})
-}
-
 test('inbound verification tries a declared secretName before the stored generated secret', async () => {
+	const { env, userId } = await seededEndpointEnv()
+	await writeSigningMapping(env, userId, ['cred-legacy-webhook-secret'])
 	vi.mocked(resolveSecret).mockClear()
 	vi.mocked(resolveSecret).mockResolvedValue({
 		found: true,
@@ -174,7 +160,7 @@ test('inbound verification tries a declared secretName before the stored generat
 	const secrets = await resolveSecrets({
 		env,
 		userId: ownerIdFromStored('user-1'),
-		endpoint: await trackedDeclaredEndpoint({
+		endpoint: endpoint({
 			hmacSecretEncrypted: await storedCiphertext(
 				'kody-generated-at-migration',
 			),
@@ -194,6 +180,8 @@ test('inbound verification tries a declared secretName before the stored generat
 })
 
 test('inbound verification lists a stored copy of the declared secret once', async () => {
+	const { env, userId } = await seededEndpointEnv()
+	await writeSigningMapping(env, userId, ['cred-legacy-webhook-secret'])
 	vi.mocked(resolveSecret).mockResolvedValue({
 		found: true,
 		credentialId: 'cred-legacy-webhook-secret',
@@ -206,7 +194,7 @@ test('inbound verification lists a stored copy of the declared secret once', asy
 	const secrets = await resolveSecrets({
 		env,
 		userId: ownerIdFromStored('user-1'),
-		endpoint: await trackedDeclaredEndpoint({
+		endpoint: endpoint({
 			hmacSecretEncrypted: await storedCiphertext('legacy-secret-store-value'),
 		}),
 		verification: stripeVerification,
@@ -216,38 +204,27 @@ test('inbound verification lists a stored copy of the declared secret once', asy
 	])
 })
 
-test('inbound verification keeps the stored secret when the declared one cannot be read', async () => {
-	consoleWarn.mockImplementation(() => {})
-	vi.mocked(findSecretForUse).mockRejectedValueOnce(new Error('not found'))
-	const secrets = await resolveSecrets({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		endpoint: await trackedDeclaredEndpoint({
-			hmacSecretEncrypted: await storedCiphertext(
-				'kody-generated-at-migration',
-			),
-		}),
-		verification: stripeVerification,
-	})
-	expect(secrets).toEqual([
-		{ value: 'kody-generated-at-migration', source: 'stored' },
-	])
-	expect(consoleWarn).toHaveBeenCalledWith('webhook-secret-name-fallback', {
-		endpointId: 'ep-1',
-	})
-
-	vi.mocked(findSecretForUse).mockRejectedValueOnce(new Error('not found'))
+test('an unusable mapping fails closed even with a stored signing secret', async () => {
+	const { env, userId, record } = await seededEndpointEnv()
+	await writeSigningMapping(env, userId, ['missing-key'])
+	vi.mocked(findSecretForUse).mockRejectedValueOnce(
+		new PackageSecretAccessDeniedError('denied'),
+	)
 	await expect(
 		resolveSecrets({
 			env,
-			userId: ownerIdFromStored('user-1'),
-			endpoint: endpoint(),
+			userId,
+			endpoint: record,
 			verification: stripeVerification,
 		}),
-	).rejects.toThrow(/stripeWebhookSecretCancelFarewell/)
+	).rejects.toThrow(
+		`verification_secret_unmapped:${stripeVerification.secretName}`,
+	)
 })
 
 test('an unreadable stored secret does not block a resolved declared secret', async () => {
+	const { env, userId } = await seededEndpointEnv()
+	await writeSigningMapping(env, userId, ['cred-legacy-webhook-secret'])
 	consoleWarn.mockImplementation(() => {})
 	vi.mocked(resolveSecret).mockResolvedValue({
 		found: true,
@@ -258,7 +235,7 @@ test('an unreadable stored secret does not block a resolved declared secret', as
 		placement: null,
 		scope: 'user',
 	})
-	const unreadable = await trackedDeclaredEndpoint({
+	const unreadable = endpoint({
 		hmacSecretEncrypted: 'not-a-ciphertext',
 	})
 	expect(
@@ -301,20 +278,14 @@ test('inbound verification without secretName uses the stored secret and no look
 	expect(resolveSecret).not.toHaveBeenCalled()
 })
 
-test('resolveHmacCiphertextForMint copies legacy secretName onto the endpoint', async () => {
-	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
-	await provisionPersonalOrgForSqliteUser(sqlite, {
-		stableUserId: 'user-1',
-		username: 'ada',
-	})
-	const db = createD1FromSqlite(sqlite)
-	const env = {
-		APP_DB: db,
-		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-		// Opt out of credential-resolution audit writes (#3456).
-		SENTRY_ENVIRONMENT: 'test',
-	} as unknown as Env
+test('resolveHmacCiphertextForMint copies the mapped Key onto the endpoint', async () => {
+	const { env, userId } = await seededEndpointEnv()
+	await writeSigningMapping(
+		env,
+		userId,
+		['cred-legacy-webhook-secret'],
+		'prDeskGithubWebhookSecret',
+	)
 	vi.mocked(resolveSecret).mockClear()
 	const encrypted = await resolveHmacCiphertextForMint({
 		env,
@@ -409,22 +380,30 @@ async function seededEndpointEnv() {
 	return { env, userId, endpointId, record, previousPlaintext }
 }
 
+function writeSigningMapping(
+	env: Env,
+	userId: string,
+	credentialIds: Array<string>,
+	needKey: string = stripeVerification.secretName,
+) {
+	return runCredentialMappingWrite(
+		env.APP_DB,
+		buildWriteCredentialMappingStatement({
+			db: env.APP_DB,
+			orgId: userId,
+			packageId: 'pkg-1',
+			needKey,
+			target: { target: 'org' },
+			credentialIds,
+			updatedByUserId: userId,
+			now: new Date().toISOString(),
+		}),
+	)
+}
+
 test('mapped verification uses the selected Key and explicit none does not fall back', async () => {
 	const { env, userId, record } = await seededEndpointEnv()
-	const write = (credentialIds: Array<string>) =>
-		runCredentialMappingWrite(
-			env.APP_DB,
-			buildWriteCredentialMappingStatement({
-				db: env.APP_DB,
-				orgId: userId,
-				packageId: record.packageId,
-				needKey: stripeVerification.secretName,
-				target: { target: 'org' },
-				updatedByUserId: 'user-1',
-				now: new Date().toISOString(),
-				credentialIds,
-			}),
-		)
+	await writeSigningMapping(env, userId, ['mapped-key'])
 	vi.mocked(resolveSecret).mockResolvedValueOnce({
 		found: true,
 		credentialId: 'mapped-key',
@@ -434,7 +413,6 @@ test('mapped verification uses the selected Key and explicit none does not fall 
 		placement: null,
 		scope: 'user',
 	})
-	await write(['mapped-key'])
 	expect(
 		(
 			await resolveSecrets({
@@ -448,7 +426,7 @@ test('mapped verification uses the selected Key and explicit none does not fall 
 	expect(resolveSecret).toHaveBeenLastCalledWith(
 		expect.objectContaining({ credentialId: 'mapped-key' }),
 	)
-	await write([])
+	await writeSigningMapping(env, userId, [])
 	await expect(
 		resolveSecrets({
 			env,
@@ -459,90 +437,7 @@ test('mapped verification uses the selected Key and explicit none does not fall 
 	).rejects.toThrow(
 		`verification_secret_unmapped:${stripeVerification.secretName}`,
 	)
-	expect(consoleWarn).not.toHaveBeenCalledWith(
-		'webhook-secret-name-fallback',
-		expect.anything(),
-	)
 })
-
-test.each([null, 'genuine-legacy-pin'])(
-	'inherit resolves the legacy Key (pin %s), not the reconciled mapped ID',
-	async (legacyPin) => {
-		const { env, userId, record } = await seededEndpointEnv()
-		await setWebhookEndpointHmacVerificationState({
-			db: env.APP_DB,
-			userId,
-			endpointId: record.id,
-			hmacSecretName: legacyPin ? stripeVerification.secretName : null,
-			hmacCredentialId: legacyPin,
-			hmacVerificationSecretEncrypted: null,
-		})
-		const write = (credentialIds: Array<string> | null) =>
-			runCredentialMappingWrite(
-				env.APP_DB,
-				buildWriteCredentialMappingStatement({
-					db: env.APP_DB,
-					orgId: userId,
-					packageId: record.packageId,
-					needKey: stripeVerification.secretName,
-					target: { target: 'org' },
-					updatedByUserId: 'user-1',
-					now: new Date().toISOString(),
-					credentialIds,
-				}),
-			)
-		const load = () =>
-			getWebhookEndpointByIdForUser({
-				db: env.APP_DB,
-				userId,
-				endpointId: record.id,
-			})
-		const resolve = async () =>
-			resolveSecrets({
-				env,
-				userId,
-				endpoint: (await load())!,
-				verification: stripeVerification,
-			})
-		const reply = (credentialId: string, value: string) =>
-			vi.mocked(resolveSecret).mockResolvedValueOnce({
-				found: true,
-				credentialId,
-				value,
-				allowedHosts: [],
-				allowedPackages: ['pkg-1'],
-				placement: null,
-				scope: 'user',
-			})
-		await write(['mapped-key'])
-		reply('mapped-key', 'mapped-secret')
-		expect((await resolve())[0]).toEqual({
-			source: 'declared',
-			value: 'mapped-secret',
-		})
-		expect(await load()).toMatchObject({
-			hmacCredentialId: 'mapped-key',
-			legacyHmacPin: { credentialId: legacyPin },
-		})
-		await write([])
-		await expect(resolve()).rejects.toThrow(
-			`verification_secret_unmapped:${stripeVerification.secretName}`,
-		)
-		await write(null)
-		reply(legacyPin ?? 'legacy-key-by-name', 'legacy-secret')
-		expect((await resolve())[0]).toEqual({
-			source: 'declared',
-			value: 'legacy-secret',
-		})
-		expect(resolveSecret).toHaveBeenLastCalledWith(
-			expect.objectContaining({
-				name: stripeVerification.secretName,
-				credentialId: legacyPin ?? undefined,
-			}),
-		)
-		expect(await load()).toMatchObject({ legacyHmacPin: null })
-	},
-)
 
 test('mint does not copy a mapped Key when the actor is denied Use', async () => {
 	const { env, userId, record } = await seededEndpointEnv()
@@ -580,6 +475,7 @@ test('mint does not copy a mapped Key when the actor is denied Use', async () =>
 
 test('signing-secret rotation: new secret verifies and an unrelated secret does not appear', async () => {
 	const { env, userId, record, previousPlaintext } = await seededEndpointEnv()
+	await writeSigningMapping(env, userId, ['cred-stripe'])
 	const rotatedAt = new Date('2026-07-24T12:00:00.000Z')
 	await rotateWebhookHmacSecretsForSecretValueChange({
 		env,
@@ -704,6 +600,12 @@ test('dropping secretName clears declared tracking so leftover name rotates cann
 
 test('secretName rename records previous identity and accepts the old value within grace', async () => {
 	const { env, userId, record, previousPlaintext } = await seededEndpointEnv()
+	await writeSigningMapping(
+		env,
+		userId,
+		['cred-stripe-new'],
+		'stripeWebhookSecretNewName',
+	)
 	const renamedAt = new Date('2026-07-24T12:00:00.000Z')
 	vi.mocked(resolveSecret).mockResolvedValue({
 		found: true,

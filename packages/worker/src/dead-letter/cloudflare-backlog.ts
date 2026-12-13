@@ -47,6 +47,7 @@ export async function readCloudflareBacklogs(
 		deadLetterQueues.map(async (queue) => {
 			const queueId = queueIds.get(queue.name)
 			if (!queueId) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- collected as a per-item result value, not thrown to a caller
 				metrics.set(queue.name, new Error('Queue not found in Cloudflare.'))
 				return
 			}

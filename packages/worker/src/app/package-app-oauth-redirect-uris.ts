@@ -24,7 +24,7 @@ import type { PackageAppOauthClientId } from '#app/package-app-oauth-client-id.t
  * the app origin itself.
  */
 
-function normalizeCallbackUrl(raw: string): URL | null {
+export function normalizePackageAppOauthCallbackUrl(raw: string): URL | null {
 	let url: URL
 	try {
 		url = new URL(raw)
@@ -120,7 +120,7 @@ export async function isAllowedPackageAppOauthRedirectUri(input: {
 	redirectUri: string
 	requestUrl?: string | URL | null
 }): Promise<boolean> {
-	const normalized = normalizeCallbackUrl(input.redirectUri)
+	const normalized = normalizePackageAppOauthCallbackUrl(input.redirectUri)
 	if (!normalized) return false
 	const allowed = await listAllowedPackageAppOauthRedirectUris({
 		env: input.env,

@@ -17,7 +17,7 @@ import { DynamicCallableWorkflow } from '#worker/package-runtime/package-workflo
 import { OrgTransferApplyWorkflow } from '#worker/package-transfer/apply-workflow.ts'
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
-import { PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
+import { PackageAppRuntimeBridgeRpc as PackageAppRuntimeBridge } from '#worker/package-runtime/package-app.ts'
 import { OAuthPurgeCoordinator } from './oauth-purge.ts'
 import { ExecutionContextSessionV1 } from './execution-contexts/session-do.ts'
 import { originWorkerHandler } from './origin-handler.ts'

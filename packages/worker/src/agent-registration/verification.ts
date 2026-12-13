@@ -32,8 +32,6 @@ export type AgentClaimUser = {
 	email: string
 }
 
-export type { AgentClaimOrg, AgentClaimRequest } from './claim-types.ts'
-
 export type AgentClaimLookupResult =
 	| { kind: 'found'; request: AgentClaimRequest }
 	| { kind: 'not_found' }

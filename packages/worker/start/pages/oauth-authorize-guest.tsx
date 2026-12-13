@@ -145,7 +145,7 @@ export function OAuthAuthorizeGuestConnected(props: {
 			>
 				Return to {props.clientLabel}
 			</Button>
-			<div css={claimBoxCss}>
+			<div css={claimBoxCss} data-guest-claim-link="">
 				<span css={claimLabelCss}>Your claim link</span>
 				<div css={claimRowCss}>
 					<code css={claimUrlCss} data-testid="oauth-authorize-guest-claim-url">

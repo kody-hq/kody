@@ -34,6 +34,7 @@ function formatOrgsHelpBlock(orgs: Array<ListedOrg>, indent = '  '): string {
 export function buildUsage(
 	input: {
 		mcpUrl?: string
+		apiUrl?: string
 		backend?: SecretBackend
 		resolution?: StoreResolution
 		orgs?: Array<ListedOrg>
@@ -43,7 +44,12 @@ export function buildUsage(
 	let orgs = input.orgs
 	if (!orgs) {
 		try {
-			orgs = listStoredOrgs(mcpUrl, input.backend, input.resolution)
+			orgs = listStoredOrgs(
+				mcpUrl,
+				input.backend,
+				input.resolution,
+				input.apiUrl ? { apiUrl: input.apiUrl } : undefined,
+			)
 		} catch {
 			orgs = []
 		}
@@ -55,13 +61,16 @@ export function buildUsage(
 Install Kody as a remote MCP server in local agents, or use this CLI as a local client.
 
 Usage:
-  kody login [--mcp-url <url>] [--org <slug>] [--no-browser | --device]
+  kody login [--mcp-url <url>] [--api-url <url>] [--org <slug>] [--no-browser | --device | --desktop]
+  kody account list [--json] | use <account> | add
+  Use --account <account> to select a saved account for one command.
   kody logout [--org <slug>] [--mcp-url <url>] [--api-url <url>]
-  kody org list [--json] [--mcp-url <url>]
-  kody org use [<slug>] [--mcp-url <url>]
+  kody org list [--json] [--mcp-url <url>] [--api-url <url>]
+  kody org use [<slug>] [--mcp-url <url>] [--api-url <url>]
   kody status [--mcp-url <url>] [--api-url <url>]
   kody auth bootstrap (--code <kody_bc_…> | --scopes <list>) [--lifetime short|long | --idle-ttl-seconds <n> --max-lifetime-seconds <n>]
                       [--token <token>] [--mcp-url <url>] [--api-url <url>]
+  kody auth oidc --org <slug> --profile <name> [--token-env <VAR> | --token-file <path>] [--audience <aud>] [--api-url <url>] [--json]
   kody auth setup-git [--mcp-url <url>] [--api-url <url>]
   kody auth remove-git [--mcp-url <url>] [--api-url <url>]
   kody git-credential <get|store|erase>
@@ -99,7 +108,7 @@ Usage:
                [--credential <key=id:credential-id>]… [--context <id|name>] [--fallback chain] [--requires fs,lan] [--chain <a,b,cloud>] [--target prod|mock] [--token <token>] [--api-url <url>] [--local] [--allow-private-network]
   kody dev [serve] [--org <slug>] [--target prod|mock] [--reset-storage] [--host <addr>] [--expose-prod] [--port <n>] [--app-base-path <path>] [--allow-private-network] [--no-live-reload] [--run-jobs] [--simulate-latency] [--cold] [--clock <iso|ms>] [--cpu-limit-ms <n>] [--json] [--ready-file <path>]
   kody dev fetch <path> [--method <verb>] [--body <file>] [--target prod|mock] [--json] [--no-attach]
-  kody dev job <name> [--target prod|mock] [--dry-run] [--json]
+  kody dev job <name> [--target prod|mock] [--dry-run] [--no-wait] [--json]
   kody dev webhook <name> --body <file.json> [--target prod|mock] [--dry-run] [--json]
   kody dev emit <event> --body <event.json> [--target prod|mock] [--dry-run] [--json]
   kody dev check [--target prod|mock] [--build local] [--offline] [--debug] [--json]
@@ -159,18 +168,22 @@ ${orgBlock}
              ${orgEnvVar}, then the active org (\`kody org use\`).
 
   kody org list
-             Show logged-in orgs and mark the active one. \`--json\` for agents.
+             Show logged-in orgs and mark the active one for the selected API
+             host (default: production). Pass \`--api-url\` for a preview host.
+             \`--json\` for agents.
 
   kody org use [<slug>]
-             Switch the active org. With a slug (agents), switches directly.
-             With no slug on a TTY (humans), opens an interactive chooser.
-             Without a TTY, pass a slug.
+             Switch the active org for the selected API host (switching on a
+             preview host never changes production). With a slug (agents),
+             switches directly. With no slug on a TTY (humans), opens an
+             interactive chooser. Without a TTY, pass a slug.
 
   kody logout
              Without \`--org\`, removes the active org login only (or the
-             pending legacy session). With \`--org <slug>\`, removes just
-             that org. Other org logins stay. Also clears a stored
-             bootstrap/API token when present.
+             pending legacy session) for the selected API host. With
+             \`--org <slug>\`, removes just that org. Other org logins and
+             other API hosts stay untouched. Also clears a stored
+             bootstrap/API token for that host when present.
 
   --clients  Comma-separated ids: ${hostIds.join(', ')}
 
@@ -184,12 +197,16 @@ ${orgBlock}
              This command redeems a one-shot \`kody_bc_…\` (POST
              /v1/tokens/bootstrap/redeem, no Authorization header).
              Saves the same credential \`kody login\` saves (every scope
-             your org role grants, 14d idle / 3mo max) in the same slot;
-             every command, including git, uses it. \`--lifetime short|long\`
-             or \`--idle-ttl-seconds\` + \`--max-lifetime-seconds\` are
-             optional and default to the code's lifetime. Never prints the
-             token. Do not call \`kody api cliCredentialBootstrapRedeem\`
-             (that would print the token).
+             your org role grants, 14d idle / 3mo max), isolated per API host
+             (credentials-kody.codes.json for production,
+             credentials-<api-host>.json for preview/other hosts; preview
+             bootstrap never touches production credentials or activeOrg);
+             every command targeting that API host, including git, uses it.
+             \`--lifetime short|long\` or \`--idle-ttl-seconds\` +
+             \`--max-lifetime-seconds\` are optional and default to the code's
+             lifetime. Never prints the token. Do not call
+             \`kody api cliCredentialBootstrapRedeem\` (that would print the
+             token).
 
   --scopes <list>
              Save a deliberately narrower credential (comma- or
@@ -199,6 +216,14 @@ ${orgBlock}
              credential, then redeems and saves it. A child never exceeds
              its parent's scopes or expiry. \`--code\` with \`--scopes\` is
              an error.
+
+  auth oidc  CI only. Trade the job's OIDC token for a short-lived token
+             bound to a profile with a matching trust rule (see
+             guide:ci_oidc), saved as the CLI credential for --org. In
+             GitHub Actions (\`permissions: id-token: write\`) it requests
+             the ID token itself and exchanges again on expiry. Elsewhere,
+             pass --token-env or --token-file. The audience is
+             \`https://kody.codes/@<org>\`.
 
   auth setup-git
              Install a Git credential helper for HTTPS clones/fetches/pushes
@@ -260,7 +285,8 @@ ${orgBlock}
              as a durable workflow: the CLI follows it, prints each phase
              to stderr, then prints the stored result JSON. Ctrl-C cancels
              the run. Exit 0 for \`published\` and \`already_published\`
-             (including when \`artifacts_rebuilt\` is true). Exit 1 for a
+             (including when \`artifacts_rebuilt\` is true) or \`deduped\`,
+             which names the workflow handling the same commit. Exit 1 for a
              run that failed, and for refusal/rejection
              statuses (\`checks_failed\`, \`locked\`, \`approval_required\`,
              \`not_fast_forward\`) — the API \`message\` (or a checks summary)
@@ -410,6 +436,9 @@ ${orgBlock}
   --dry-run  With \`kody dev job|webhook|emit\`, print the module path and
              params that would run without invoking (safe against prod side
              effects). Does not apply to serve/fetch/check.
+
+  --no-wait  With \`kody dev job\` attached to a running mock dev server,
+             return the run ID as soon as the run starts.
 
   --passthrough <host,…>
              With \`--target mock\` and a package \`.kody/mocks.ts\`, allow

@@ -17,7 +17,7 @@ import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 export const memoryLegacyWriteFrozenMessage =
 	'Memory is personal-only. Write or delete only in your personal org. Shared org knowledge belongs in documented packages and org instructions.'
 
-export const memoryLegacyGrantBlockedMessage =
+const memoryLegacyGrantBlockedMessage =
 	'Memory is personal-only. New memory grants are only allowed on a personal org. Shared org knowledge belongs in documented packages and org instructions.'
 
 /** Provenance URI stamped on every migrated copy (stable, queryable). */

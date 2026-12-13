@@ -21,7 +21,7 @@ import {
 import type { SatoriElement } from '#worker/og/render.ts'
 
 /** Matches the page OG hero slot (bled past frame padding). */
-export const AGENTS_HERO_SIZE = 560
+const AGENTS_HERO_SIZE = 560
 
 const CHIP_SIZE = 50
 const CHIP_ICON_SIZE = 24

@@ -2,9 +2,9 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 
-export const inboundDueOwnerBatchSize = 25
-export const inboundDueOwnerFailureDelayMs = 5 * 60 * 1000
-export const mailboxInboundStaleDeliveryAgeMs = 48 * 60 * 60 * 1000
+const inboundDueOwnerBatchSize = 25
+const inboundDueOwnerFailureDelayMs = 5 * 60 * 1000
+const mailboxInboundStaleDeliveryAgeMs = 48 * 60 * 60 * 1000
 
 export type InboundDueOwner = {
 	userId: OwnerId

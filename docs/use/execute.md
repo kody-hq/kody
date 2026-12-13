@@ -79,14 +79,18 @@ a [workflow](./workflows.md).
 
 Sandbox budgets are the same on every plan:
 
-| Run                                                                       | Budget                                                                                  |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks        | ~90s                                                                                    |
-| Jobs (scheduled and `jobRunNow`, including package exports they import)   | 5 minutes                                                                               |
-| Ack (queued) webhook deliveries                                           | 5 minutes                                                                               |
-| Each workflow step                                                        | 5 minutes                                                                               |
-| `execute --local`                                                         | none (fetch deadlines apply)                                                            |
-| Any run on an execution context (execute, jobs, webhooks, workflow steps) | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
+| Run                                                                     | Budget                                                                                  |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| MCP / ad-hoc execute, package export HTTP invokes, `sync` webhooks      | ~90s                                                                                    |
+| Jobs (scheduled and `jobRunNow`, including package exports they import) | 5 minutes                                                                               |
+| Ack (queued) webhook deliveries                                         | 5 minutes                                                                               |
+| Package subscription deliveries                                         | 5 minutes                                                                               |
+| Each workflow step                                                      | 5 minutes                                                                               |
+| `execute --local`                                                       | none (fetch deadlines apply)                                                            |
+| Any of the hosted runs above on an execution context                    | the same surface's budget above, or the grant's `timeoutMs` when set (up to 15 minutes) |
+
+Publish builds on an execution context have a separate 10-minute limit. The
+grant's `timeoutMs` does not change it.
 
 A `sync` webhook's HTTP response stops waiting after 30s. Work that does not fit
 the interactive budget goes in a workflow or a job.
@@ -143,6 +147,15 @@ Progress notifications do not extend the client timeout (`-32001`). Follow
 `runGet({ run_id: runId })` for the retained result (4 KiB), or retry the same
 key. After the follow response, Kody can keep cloud work alive about 20 s
 longer. CLI cloud execute waits for the sandbox budget instead.
+
+Check `executionFailure` on a failed hosted call or `execution_failure` in
+`runGet` or `runList`. Retry a transient platform failure only if
+[`safe_to_retry` is true](../../packages/worker/src/mcp/execute-failure.ts#L54-L90).
+Keep the original key to recover a run if retry safety is unknown or unreported.
+If a retained failure is safe to retry, use a fresh key to rerun; the original
+key replays the retained failure. See
+[run records](../contributing/architecture/run-records.md#persistence-policy)
+for timeout and replay behavior.
 
 If an API error after startup contains `error.details.run_id` (CLI JSON:
 `runId`), follow that run. Do not start a second mutation.

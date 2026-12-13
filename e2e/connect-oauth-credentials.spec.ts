@@ -2,10 +2,8 @@ import { readE2eCloudflareMockState } from '../tools/e2e-cloudflare-mock-state.t
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
 import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import { observeRehearsalOauthAuthorizations } from './rehearsal-oauth.ts'
 
-// Only the provider's authorization page is simulated in the browser. The
-// callback, Start server functions, HTTP token exchange, storage and credential listing
-// all run through the app and the existing mock worker.
 test('OAuth callback exchanges and persists a connection with its required hosts', async ({
 	page,
 	seedE2eUser,
@@ -28,23 +26,7 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	const mock = readE2eCloudflareMockState()
 	const provider = `rehearsal-${id}`
 	const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
-	let authorizations = 0
-	await page.route(`${authorizeUrl}?**`, async (route) => {
-		const authorization = new URL(route.request().url())
-		expect(authorization.searchParams.get('response_type')).toBe('code')
-		expect(authorization.searchParams.get('client_id')).toBe('rehearsal-client')
-		const state = authorization.searchParams.get('state')
-		expect(state).toBeTruthy()
-		const callback = new URL(authorization.searchParams.get('redirect_uri')!)
-		expect(callback.origin).toBe(
-			new URL(test.info().project.use.baseURL!).origin,
-		)
-		expect(callback.pathname).toBe('/connect/oauth')
-		callback.searchParams.set('code', `rehearsal-code-${id}`)
-		callback.searchParams.set('state', state!)
-		authorizations += 1
-		await route.fulfill({ status: 302, headers: { location: callback.href } })
-	})
+	const authorizations = observeRehearsalOauthAuthorizations(page, authorizeUrl)
 	const configuration = new URLSearchParams({
 		provider,
 		authorizeUrl,
@@ -71,7 +53,14 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	).toBeVisible()
 	await expect(details.getByText('Yes', { exact: true })).toHaveCount(2)
 	await expect(page).toHaveURL(/\/connect\/oauth$/)
-	expect(authorizations).toBe(1)
+	expect(authorizations).toHaveLength(1)
+	const authorization = authorizations[0]!
+	expect(authorization.searchParams.get('response_type')).toBe('code')
+	expect(authorization.searchParams.get('client_id')).toBe('rehearsal-client')
+	expect(authorization.searchParams.get('state')).toBeTruthy()
+	const callback = new URL(authorization.searchParams.get('redirect_uri')!)
+	expect(callback.origin).toBe(new URL(test.info().project.use.baseURL!).origin)
+	expect(callback.pathname).toBe('/connect/oauth')
 
 	// A fresh document must read the persisted connection, rather than merely
 	// retaining the callback component's success state.
@@ -126,13 +115,6 @@ test('a team Member connects through the org app and edits their allowed hosts',
 		VALUES ('${org}', '${provider}', '${provider}', 'rehearsal-client', '${tokenUrl}', '${authorizeUrl}', 'pkce');
 	`)
 	await login({ ...member, mode: 'login' })
-	await page.route(`${authorizeUrl}?**`, async (route) => {
-		const authorization = new URL(route.request().url())
-		const callback = new URL(authorization.searchParams.get('redirect_uri')!)
-		callback.searchParams.set('code', `rehearsal-code-${id}`)
-		callback.searchParams.set('state', authorization.searchParams.get('state')!)
-		await route.fulfill({ status: 302, headers: { location: callback.href } })
-	})
 	await page.goto(`/connect/oauth?org=${org}&provider=${provider}`)
 	await waitForClientHydration(page)
 	await page.getByRole('button', { name: `Continue to ${provider}` }).click()
@@ -175,13 +157,6 @@ test('connect page names the destination org and asks multi-org users to pick on
 	const mock = readE2eCloudflareMockState()
 	const provider = `rehearsal-${id}`
 	const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
-	await page.route(`${authorizeUrl}?**`, async (route) => {
-		const authorization = new URL(route.request().url())
-		const callback = new URL(authorization.searchParams.get('redirect_uri')!)
-		callback.searchParams.set('code', `rehearsal-code-${id}`)
-		callback.searchParams.set('state', authorization.searchParams.get('state')!)
-		await route.fulfill({ status: 302, headers: { location: callback.href } })
-	})
 	const configuration = new URLSearchParams({
 		provider,
 		authorizeUrl,

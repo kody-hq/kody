@@ -50,7 +50,7 @@ const javascriptReservedWords = new Set([
 const identifierPattern = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const snakeCasePattern = /_/
 
-export function snakeToCamelIdentifier(name: string) {
+function snakeToCamelIdentifier(name: string) {
 	return name.replace(/_([a-zA-Z0-9])/g, (_, char: string) =>
 		char.toUpperCase(),
 	)

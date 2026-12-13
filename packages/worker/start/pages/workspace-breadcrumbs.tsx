@@ -32,6 +32,21 @@ const separator = (
 	</svg>
 )
 
+export function workspaceFileAncestors(
+	entry: BreadcrumbEntry | undefined,
+	filesById: ReadonlyMap<string, BreadcrumbEntry>,
+) {
+	const ancestors: Array<BreadcrumbEntry> = []
+	const seen = new Set<string>()
+	let current = entry
+	while (current && !seen.has(current.id)) {
+		seen.add(current.id)
+		ancestors.unshift(current)
+		current = current.parentId ? filesById.get(current.parentId) : undefined
+	}
+	return ancestors
+}
+
 export function WorkspaceBreadcrumbs({
 	files,
 	directory,
@@ -47,14 +62,10 @@ export function WorkspaceBreadcrumbs({
 	itemHref?: (id: string) => string
 	collection?: { name: string; href: string }
 }) {
-	const ancestors: Array<BreadcrumbEntry> = []
-	const seen = new Set<string>()
-	let current = directory
-	while (current && !seen.has(current.id)) {
-		seen.add(current.id)
-		ancestors.unshift(current)
-		current = files.find((file) => file.id === current?.parentId)
-	}
+	const ancestors = workspaceFileAncestors(
+		directory,
+		new Map(files.map((file) => [file.id, file])),
+	)
 	const crumbs = [
 		{ id: 'root', name: 'Files', href: rootHref },
 		...(collection ? [{ id: 'collection', ...collection }] : []),

@@ -27,7 +27,7 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      # The existing @kody/ci-cards integration files a Factory card for
+      # The existing @kody-ops/ci-cards integration files a Factory card for
       # failed workflows on the default branch.
       - name: Fully reconcile production resources and audit managed secrets
         env:

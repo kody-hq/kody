@@ -1,10 +1,10 @@
 import { toHex } from '@kody-internal/shared/hex.ts'
 
-export const passwordResetTokenBytes = 32
+const passwordResetTokenBytes = 32
 export const passwordResetTokenExpiryMs = 60 * 60 * 1000
 export const adminPasswordSetupTokenExpiryMs = 7 * 24 * 60 * 60 * 1000
 
-export function generatePasswordResetToken() {
+function generatePasswordResetToken() {
 	const bytes = new Uint8Array(passwordResetTokenBytes)
 	crypto.getRandomValues(bytes)
 	return toHex(bytes)

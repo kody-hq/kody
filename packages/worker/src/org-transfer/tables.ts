@@ -32,6 +32,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	saved_packages: move(
 		'user_id re-pointed; name rewritten to @<target slug>/<kody_id>.',
 	),
+	package_previews: keep(
+		'Previews and their isolated storage stay with the source org for cleanup. Moving the source package revokes its previews.',
+	),
 	package_app_served_commits: keep(
 		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
 	),
@@ -55,6 +58,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	),
 	credential_attribution_log: keep(
 		'Credential attribution history belongs to the owner at the time of use.',
+	),
+	credential_attribution_callers: keep(
+		'Reported caller breakdown stays with its credential attribution history.',
 	),
 	feature_flag_org_overrides: keep(orgMembershipShape),
 	file_storage_quota_overrides: keep(usageHistory),
@@ -238,6 +244,13 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	profiles: move(
 		'Only hidden profiles tied to moved package apps are re-pointed. Personal profiles stay in their original org.',
 	),
+	oidc_issuers: keep(orgMembershipShape),
+	profile_oidc_trust_rules: keep(
+		'CI OIDC trust rules are org access configuration and stay; the target org adds its own rules for a moved profile.',
+	),
+	oidc_exchange_jtis: keep(
+		'Single-use replay markers for past exchanges; they expire on their own.',
+	),
 	execution_context_org_attachments: keep(
 		'Attachments link a context to an org by its operator; they are not resources of the transferred packages.',
 	),
@@ -276,7 +289,14 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	mcp_event_subscriptions: keep(
 		'Client callback subscriptions belong to the OAuth client connection.',
 	),
+	mcp_tasks: keep(
+		'Task results are scoped to the issuing OAuth grant and org.',
+	),
+	mcp_tasks_revoked_grants: keep(personOwned),
 	oauth_connections: keep(personOwned),
+	revoked_auth_sessions: keep(
+		'Signed-out website session ids belong to the person, not to an organization.',
+	),
 	oauth_device_authorizations: keep(personOwned),
 	agent_registrations: keep(personOwned),
 	org_invite_link_pending: keep(orgMembershipShape),

@@ -16,6 +16,8 @@ import {
 } from '#client/public-form-protection.ts'
 import { useServerFn } from '@tanstack/react-start'
 import { verifyWebsiteTwoFactor } from '#start/server/auth-mutations'
+import { startAddAccount } from '#start/server/browser-account-switch'
+import { RestartAccountAdd } from '../components/restart-account-add.tsx'
 import {
 	normalizeRedirectTo,
 	resolvePostAuthLandingPath,
@@ -48,8 +50,16 @@ function buildLoginHref(redirectTo: string | null) {
 		: '/login'
 }
 
-export function VerifyRoute() {
+export function VerifyRoute({
+	addExpectedActor,
+}: {
+	addExpectedActor: string | null
+}) {
 	const verifyTwoFactor = useServerFn(verifyWebsiteTwoFactor)
+	const startAdd = useServerFn(startAddAccount)
+	const [requiresRestart, setRequiresRestart] = useState(false)
+	const [restartPending, setRestartPending] = useState(false)
+	const [restartError, setRestartError] = useState<string | null>(null)
 	const [flowSnapshot, , flowActor] = useActor(twoFactorVerifyState)
 	const flow = uiState<TwoFactorVerifyState>(flowSnapshot)
 	const transition = useCallback(
@@ -82,8 +92,30 @@ export function VerifyRoute() {
 		return normalizeRedirectTo(params.get('redirectTo'))
 	}
 
+	async function restartAdd() {
+		if (!addExpectedActor || restartPending) return
+		setRestartPending(true)
+		try {
+			const indexParam = new URLSearchParams(search).get('index')
+			const index =
+				indexParam !== null && /^\d+$/.test(indexParam)
+					? Number(indexParam)
+					: undefined
+			const result = await startAdd({
+				data: { expectedActor: addExpectedActor, index },
+			})
+			window.location.assign(result.location)
+		} catch {
+			setRestartError(
+				'Unable to restart Add account. Return to your account and try again.',
+			)
+			setRestartPending(false)
+		}
+	}
+
 	async function handleSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
+		if (requiresRestart) return
 		if (getFlow().status === 'submitting') return
 		if (!(event.currentTarget instanceof HTMLFormElement)) return
 		const form = event.currentTarget
@@ -119,7 +151,8 @@ export function VerifyRoute() {
 			})
 			if (!payload) return
 			if (!payload.successful || !payload.ok) {
-				if (payload?.code === 'expired') {
+				if (addExpectedActor) setRequiresRestart(true)
+				else if (payload?.code === 'expired') {
 					window.location.assign(buildLoginHref(getRedirectTo()))
 					return
 				}
@@ -143,6 +176,7 @@ export function VerifyRoute() {
 				resolvePostAuthLandingPath(getRedirectTo()) ?? '/account',
 			)
 		} catch {
+			if (addExpectedActor) setRequiresRestart(true)
 			transition({
 				type: flowActor.getSnapshot().matches('submitting')
 					? 'RESPONSE_ERROR'
@@ -196,22 +230,30 @@ export function VerifyRoute() {
 				) : null}
 				<Button
 					type="submit"
-					disabled={isSubmitting}
+					disabled={requiresRestart || isSubmitting}
 					variant="primary"
 					size="md"
 				>
 					{isSubmitting ? 'Verifying...' : 'Verify'}
 				</Button>
-				{(message ?? formErrorMessage) ? (
+				{(restartError ?? message ?? formErrorMessage) || addExpectedActor ? (
 					<p
 						aria-live="polite"
 						css={{
 							color: colors.error,
 							fontSize: typography.fontSize.sm,
+							minBlockSize: addExpectedActor ? '3lh' : undefined,
 						}}
 					>
-						{message ?? formErrorMessage}
+						{restartError ?? message ?? formErrorMessage}
 					</p>
+				) : null}
+				{addExpectedActor ? (
+					<RestartAccountAdd
+						visible={requiresRestart}
+						disabled={restartPending}
+						onClick={() => void restartAdd()}
+					/>
 				) : null}
 			</form>
 			{turnstileSiteKey ? (

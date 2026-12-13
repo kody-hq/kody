@@ -49,7 +49,9 @@ import kodyWeekly20261113 from './posts/kody-weekly-2026-11-13.md'
 import kodyWeekly20261120 from './posts/kody-weekly-2026-11-20.md'
 import kodyWeekly20261127 from './posts/kody-weekly-2026-11-27.md'
 import kodyWeekly20261204 from './posts/kody-weekly-2026-12-04.md'
+import kodyWeekly20261211 from './posts/kody-weekly-2026-12-11.md'
 import whatsNewInKody20261112 from './posts/whats-new-in-kody-2026-11-12.md'
+import whatsNewInKody20261210 from './posts/whats-new-in-kody-2026-12-10.md'
 import whyWeMovedKodyFromRemix3ToTanstackStart from './posts/why-we-moved-kody-from-remix-3-to-tanstack-start.md'
 import selfServiceMeansOwnership from './posts/self-service-means-ownership.md'
 import theAssistantThatCantLeakYourKeychain from './posts/the-assistant-that-cant-leak-your-keychain.md'
@@ -239,7 +241,9 @@ const postSources: Array<{ slug: string; raw: string }> = [
 	{ slug: 'kody-weekly-2026-11-20', raw: kodyWeekly20261120 },
 	{ slug: 'kody-weekly-2026-11-27', raw: kodyWeekly20261127 },
 	{ slug: 'kody-weekly-2026-12-04', raw: kodyWeekly20261204 },
+	{ slug: 'kody-weekly-2026-12-11', raw: kodyWeekly20261211 },
 	{ slug: 'whats-new-in-kody-2026-11-12', raw: whatsNewInKody20261112 },
+	{ slug: 'whats-new-in-kody-2026-12-10', raw: whatsNewInKody20261210 },
 	{
 		slug: 'why-we-moved-kody-from-remix-3-to-tanstack-start',
 		raw: whyWeMovedKodyFromRemix3ToTanstackStart,

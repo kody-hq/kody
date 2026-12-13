@@ -20,7 +20,6 @@ import {
 } from '#app/clear-account-factors.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-export type { ClearedAccountFactors }
 
 export type ApplyPasswordChangeResult =
 	| { ok: true; changedAtMs: number; cleared: ClearedAccountFactors | null }
@@ -76,6 +75,7 @@ export async function applyPasswordChange(
 			await revokeAllOAuthGrantsForUser({
 				helpers,
 				userId: input.stableUserId,
+				db: input.d1,
 			})
 			await deleteMcpEventSubscriptionsForUser({
 				db: input.d1,

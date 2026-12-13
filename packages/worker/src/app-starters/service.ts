@@ -23,11 +23,11 @@ import {
 import { readSharedTokenUsage } from './shared-tokens.ts'
 
 /** Starters are ordinary packages owned by this org. */
-export const appStarterOrgSlug = 'kody'
+const appStarterOrgSlug = 'kody'
 
 export const maxAppStarterNoteLength = 500
 
-export type AppStarterCheck = {
+type AppStarterCheck = {
 	id: string
 	label: string
 	ok: boolean

@@ -23,6 +23,7 @@ import type {
 	JobView,
 } from '#worker/jobs/types.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
+import { isKodyDevStack } from '#worker/package-runtime/kody-dev-simulation.ts'
 
 const intervalScheduleSchema = z.object({
 	type: z.literal('interval'),
@@ -44,12 +45,12 @@ const cronScheduleSchema = z.object({
 		),
 })
 
-export const scheduledJobScheduleSchema = z.discriminatedUnion('type', [
+const scheduledJobScheduleSchema = z.discriminatedUnion('type', [
 	intervalScheduleSchema,
 	cronScheduleSchema,
 ])
 
-export const scheduledJobSummarySchema = scheduledJobScheduleSchema.describe(
+const scheduledJobSummarySchema = scheduledJobScheduleSchema.describe(
 	'Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...).',
 )
 
@@ -115,7 +116,7 @@ const runHistoryEntrySchema = z.object({
 
 export type JobRecentRunOutput = z.infer<typeof jobRunHistoryEntrySchema>
 
-export const jobInspectionSchema = z.object({
+const jobInspectionSchema = z.object({
 	id: z.string(),
 	name: z.string(),
 	source_id: z.string(),
@@ -162,7 +163,7 @@ export const jobInspectionSchema = z.object({
 		),
 })
 
-export const jobSourceInspectionSchema = z.object({
+const jobSourceInspectionSchema = z.object({
 	entrypoint: z
 		.string()
 		.nullable()
@@ -181,7 +182,7 @@ export const jobSourceInspectionSchema = z.object({
 		.describe('Source resolution error, or null when code was loaded.'),
 })
 
-export const jobManagerDebugSchema = z.object({
+const jobManagerDebugSchema = z.object({
 	binding_available: z.boolean(),
 	status: z.enum(['missing_binding', 'idle', 'armed', 'out_of_sync']),
 	stored_user_id: z.string().nullable(),
@@ -243,7 +244,7 @@ export const jobViewOutputSchema = z.object({
 		),
 })
 
-export const jobExecutionOutputSchema = z.discriminatedUnion('ok', [
+const jobExecutionOutputSchema = z.discriminatedUnion('ok', [
 	z.object({
 		ok: z.literal(true),
 		result: z.unknown().optional(),
@@ -258,6 +259,12 @@ export const jobExecutionOutputSchema = z.discriminatedUnion('ok', [
 
 export const jobRunNowInputSchema = z.object({
 	id: z.string().min(1).describe('Existing job id to execute immediately.'),
+	wait: z
+		.boolean()
+		.optional()
+		.describe(
+			'Wait briefly for the result. Defaults to false, which returns a run id as soon as the run starts.',
+		),
 })
 
 export const jobUpdateInputSchema = z
@@ -358,10 +365,18 @@ export const jobUpdateInputSchema = z
 		}
 	})
 
-export const jobRunNowOutputSchema = z.object({
-	job: jobViewOutputSchema,
-	execution: jobExecutionOutputSchema,
-})
+export const jobRunNowOutputSchema = z.discriminatedUnion('status', [
+	z.object({
+		status: z.literal('completed'),
+		run_id: z.string(),
+		job: jobViewOutputSchema,
+		execution: jobExecutionOutputSchema,
+	}),
+	z.object({
+		status: z.literal('in_progress'),
+		run_id: z.string().describe('Poll runGet with this run_id.'),
+	}),
+])
 
 export type JobRunNowCapabilityInput = z.infer<typeof jobRunNowInputSchema>
 export type JobUpdateCapabilityInput = z.infer<typeof jobUpdateInputSchema>
@@ -383,7 +398,7 @@ function assertNeverScheduledJobSchedule(schedule: never): never {
 	)
 }
 
-export function buildJobScheduleSummaryOutput(schedule: JobView['schedule']) {
+function buildJobScheduleSummaryOutput(schedule: JobView['schedule']) {
 	switch (schedule.type) {
 		case 'interval':
 			return {
@@ -399,7 +414,7 @@ export function buildJobScheduleSummaryOutput(schedule: JobView['schedule']) {
 	return assertNeverScheduledJobSchedule(schedule)
 }
 
-export function toJobSchedule(
+function toJobSchedule(
 	schedule: z.infer<typeof scheduledJobScheduleSchema>,
 ): JobSchedule {
 	switch (schedule.type) {
@@ -431,7 +446,7 @@ export function formatJobRecentRunFromRecord(
 	}
 }
 
-export function buildJobViewOutput(
+function buildJobViewOutput(
 	job: JobView,
 	input: {
 		recentRuns?: Array<JobRecentRunOutput>
@@ -566,7 +581,7 @@ export function buildJobManagerDebugOutput(
 	}
 }
 
-export function buildJobRunNowOutput(input: {
+function buildJobRunNowOutput(input: {
 	job: JobView
 	execution: JobExecutionResult
 	enablementHint?: string | null
@@ -579,9 +594,7 @@ export function buildJobRunNowOutput(input: {
 	}
 }
 
-export function resolveJobUpdateBody(
-	input: JobUpdateCapabilityInput,
-): JobUpdateInput {
+function resolveJobUpdateBody(input: JobUpdateCapabilityInput): JobUpdateInput {
 	return {
 		id: input.id,
 		params: input.params,
@@ -622,13 +635,20 @@ export async function runJobNowFromArgs(input: {
 		permission: 'job:execute',
 		jobId: input.args.id,
 	})
-	const { runJobNowViaManager } = await import('#worker/jobs/manager-client.ts')
-	const result = await runJobNowViaManager({
+	const { runJobNowFollowViaManager } =
+		await import('#worker/jobs/manager-client.ts')
+	const result = await runJobNowFollowViaManager({
 		env: input.env,
 		userId: ownerIdFromCaller(input.callerContext),
 		jobId: input.args.id,
 		callerContext: input.callerContext,
+		wait: input.args.wait ?? false,
+		...(isKodyDevStack(input.env) &&
+			input.env.KODY_DEV_WAIT_FOR_JOB_COMPLETION === 'true' && {
+				waitForCompletion: true,
+			}),
 	})
+	if (result.status === 'in_progress') return result
 	const enablementHint = await resolveCronJobEnablementHint({
 		env: input.env,
 		orgId: ownerIdFromCaller(input.callerContext),
@@ -636,7 +656,11 @@ export async function runJobNowFromArgs(input: {
 		jobName: result.job.name,
 		enabled: result.job.enabled,
 	})
-	return buildJobRunNowOutput({ ...result, enablementHint })
+	return {
+		status: result.status,
+		run_id: result.run_id,
+		...buildJobRunNowOutput({ ...result, enablementHint }),
+	}
 }
 
 export async function updateJobFromArgs(input: {

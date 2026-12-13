@@ -199,3 +199,82 @@ test('Triggers view and handler allow turning an off approved webhook back on', 
 		error: expect.stringContaining('needs a new approval'),
 	})
 })
+
+test('a mixed save that would stale a webhook approval writes nothing', async () => {
+	const t = await setup()
+	const scope = await t.loadScope()
+	const proposal = parseCredentialApprovalQuery(
+		new URL(
+			buildCredentialApprovalHref({
+				username: 'acme-clients',
+				kodyId: t.savedPackage.kodyId,
+				changes: [],
+				enable: [
+					{ kind: 'webhook', name: 'incoming', endpointId: 'ep-incoming' },
+				],
+			}),
+			baseUrl,
+		).searchParams,
+	)
+	const { view } = await resolveCredentialApproval(scope, proposal)
+	expect(
+		(
+			await approveCredentialProposal({
+				scope,
+				proposal,
+				fingerprint: view.fingerprint,
+			})
+		).status,
+	).toBe('approved')
+	const webhookId = (await t.db
+		.prepare(`SELECT id FROM enablements WHERE trigger_kind = 'webhook'`)
+		.first<{ id: string }>())!.id
+	await disableEnablementForCaller({
+		env: t.env,
+		request: t.annRequest,
+		enablementId: webhookId,
+		baseUrl,
+	})
+	const snapshot = async () => ({
+		mappings: (
+			await t.db
+				.prepare(
+					`SELECT * FROM credential_mappings WHERE package_id = ? ORDER BY rowid`,
+				)
+				.bind(t.savedPackage.id)
+				.all()
+		).results,
+		enablements: (
+			await t.db
+				.prepare(
+					`SELECT id, trigger_kind, state FROM enablements WHERE package_id = ? ORDER BY id`,
+				)
+				.bind(t.savedPackage.id)
+				.all()
+		).results,
+	})
+	const before = await snapshot()
+
+	const refused = await mutatePackageCredentialMappings({
+		scope: await t.loadScope(),
+		body: {
+			changes: [
+				{
+					target: { type: 'default', layer: 'mine' },
+					needKey: 'mail',
+					credentials: [],
+				},
+			],
+			enablements: [
+				{ trigger: { kind: 'cron', name: 'daily' }, state: 'on' },
+				{ trigger: { kind: 'webhook', name: 'incoming' }, state: 'on' },
+			],
+		},
+	})
+	expect(refused.status).toBe(400)
+	expect(refused.data).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('needs a new approval'),
+	})
+	expect(await snapshot()).toEqual(before)
+})

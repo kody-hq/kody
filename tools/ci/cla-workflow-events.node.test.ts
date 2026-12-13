@@ -52,6 +52,28 @@ test('post-sign re-run looks up pull_request_target only', () => {
 	expect(claRerunEventOrder()).toEqual(['pull_request_target'])
 })
 
+test.each([
+	['Bot', 'automation', 'kody-hq/kody', false],
+	['User', 'automation[bot]', 'kody-hq/kody', false],
+	['User', 'contributor', 'kody-hq/kody', true],
+	['Bot', 'automation[bot]', 'example/kody', true],
+	['User', 'contributor', 'example/kody', true],
+] as const)(
+	'routes CLA for %s %s from %s',
+	(authorType, authorLogin, headRepository, run) => {
+		expect(
+			shouldRunClaCheckJob({
+				eventName: 'pull_request_target',
+				action: 'synchronize',
+				repository: 'kody-hq/kody',
+				headRepository,
+				authorType,
+				authorLogin,
+			}),
+		).toBe(run)
+	},
+)
+
 test('re-run selection skips skipped workflow runs', () => {
 	expect(
 		pickClaRerunCandidate([

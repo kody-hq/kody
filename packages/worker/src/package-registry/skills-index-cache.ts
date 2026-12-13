@@ -36,7 +36,7 @@ export function buildPackageSkillsIndexKey(input: {
 	].join(':')
 }
 
-export function buildPackageSkillsIndexPrefix(input: {
+function buildPackageSkillsIndexPrefix(input: {
 	userId: string
 	packageId: string
 }) {

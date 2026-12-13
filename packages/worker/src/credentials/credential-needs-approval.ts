@@ -220,7 +220,7 @@ export function describeCredentialNeedChange(change: CredentialNeedChange) {
 	}
 }
 
-export function describeCredentialNeedChanges(
+function describeCredentialNeedChanges(
 	changes: ReadonlyArray<CredentialNeedChange>,
 ) {
 	return changes.map(describeCredentialNeedChange).join('. ')

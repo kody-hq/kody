@@ -26,7 +26,7 @@ import {
 	type StripePaymentIntentListItem,
 } from './stripe-client.ts'
 
-export const creditAutoRefillMetadataKey = 'kody_credit_auto_refill'
+const creditAutoRefillMetadataKey = 'kody_credit_auto_refill'
 
 export type CreditAutoRefillOutcome =
 	| 'charged'
@@ -39,7 +39,7 @@ export type CreditAutoRefillOutcome =
  * unchanged across metadata dual-write so Stripe can return a cached intent
  * when parameters are replayed for a deploy-boundary retry (#3679).
  */
-export function buildCreditAutoRefillIdempotencyKey(input: {
+function buildCreditAutoRefillIdempotencyKey(input: {
 	userId: string
 	month: string
 	refillNumber: number

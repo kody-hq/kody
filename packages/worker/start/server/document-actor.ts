@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers'
 import { loadResolvedRequestAuth } from '../../src/app/request-auth-cache.ts'
 import { setAuthSessionSecret } from '../../src/app/auth-session.ts'
 import { getEnv } from '../../src/app/env.ts'
+import { pinD1ReadsToPrimary } from '../../src/d1-replica-reads.ts'
 import {
 	documentActorHeader,
 	verifyDocumentActor,
@@ -12,7 +13,16 @@ export function markRpcResponsePrivate() {
 	setResponseHeader('Cache-Control', 'private, no-store')
 }
 
-export async function verifyBrowserDocument() {
+export async function verifyBrowserDocument(serverFn?: {
+	name: string
+	filename: string
+}) {
+	if (
+		serverFn?.name === 'loadBillingPage' &&
+		serverFn.filename === 'packages/worker/start/server/account-collections.ts'
+	) {
+		pinD1ReadsToPrimary()
+	}
 	const request = getRequest()
 	if (!request.headers.has(documentActorHeader)) return
 	setAuthSessionSecret(getEnv(env).COOKIE_SECRET)

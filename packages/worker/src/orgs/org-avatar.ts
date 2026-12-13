@@ -9,7 +9,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 const orgAvatarR2KeyPrefix = 'org-avatars/'
-const orgAvatarCacheControl = 'public, max-age=31536000, immutable'
+const orgAvatarCacheControl = 'public, max-age=60'
 
 function extensionForContentType(contentType: UserAvatarOutputContentType) {
 	switch (contentType) {
@@ -97,6 +97,7 @@ export async function saveOrgAvatar(input: {
 		.bind(input.orgId)
 		.first<{ avatar_key: string | null }>()
 	if (!existing) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('Organization was not found.')
 	}
 	const previousKey =
@@ -158,6 +159,7 @@ export async function deleteOrgAvatar(input: {
 		.bind(input.orgId)
 		.first<{ avatar_key: string | null }>()
 	if (!existing) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('Organization was not found.')
 	}
 	const previousKey =

@@ -22,15 +22,21 @@ function createProductionEnv() {
 	return {
 		queues: {
 			producers: [
-				'PLATFORM_FEEDBACK',
-				'COMMUNITY_ACTIVITY',
-				'COMMUNITY_LISTING_PUBLISHED',
-				'PACKAGE_EVENTS',
-				'WEBHOOK',
-			].map((name) => ({
-				binding: `${name}_DISPATCH_QUEUE`,
-				queue: `kody-${name.toLowerCase().replaceAll('_', '-')}-dispatch`,
-			})),
+				...[
+					'PLATFORM_FEEDBACK',
+					'COMMUNITY_ACTIVITY',
+					'COMMUNITY_LISTING_PUBLISHED',
+					'PACKAGE_EVENTS',
+					'WEBHOOK',
+				].map((name) => ({
+					binding: `${name}_DISPATCH_QUEUE`,
+					queue: `kody-${name.toLowerCase().replaceAll('_', '-')}-dispatch`,
+				})),
+				{
+					binding: 'ARTIFACTS_REPO_EVENTS_QUEUE',
+					queue: 'kody-artifacts-repo-events',
+				},
+			],
 			consumers: [
 				consumer('kody-email-delivery'),
 				consumer('kody-artifacts-repo-events'),

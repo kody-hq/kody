@@ -10,6 +10,7 @@ import {
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import { PersonalApiTokenCapError } from '#worker/api-tokens/service.ts'
 import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
@@ -37,9 +38,11 @@ import {
 import { isQuarantinedInboundReplyError } from '#worker/email/quarantined-inbound-reply.ts'
 import {
 	classifyRetryableD1Error,
+	d1OverloadHeaderValue,
 	isRetryableD1LockMessage,
 	readD1RetryAttempts,
 	transientDatabaseUnavailableMessage,
+	transientOverloadHeader,
 } from '#worker/d1-retry.ts'
 import { captureInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
@@ -47,15 +50,20 @@ import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit
 import { readRemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ArtifactsGitUnavailableError,
-	artifactsGitTemporarilyUnavailableMessage,
 	isArtifactsGitTransientRemapError,
 	toArtifactsGitUnavailableError,
 } from '#worker/repo/artifacts-git-retry.ts'
-
-export { artifactsGitTemporarilyUnavailableMessage }
 export { transientDatabaseUnavailableMessage }
 
 const transientDatabaseRetryAfterSeconds = '5'
+
+function hasD1OverloadCause(error: unknown) {
+	return getErrorCauseChain(error).some(
+		(entry) =>
+			!(entry instanceof McpCallerError) &&
+			classifyRetryableD1Error(getErrorMessage(entry)) === 'overloaded',
+	)
+}
 
 /**
  * A bare Durable Object CPU or memory reset (not a D1 / DO SQLite error) is
@@ -120,6 +128,7 @@ const platformApiErrorCodes = [
 	'feature_unavailable',
 	'feature_disabled',
 	'not_found',
+	'conflict',
 	'method_not_allowed',
 	'account_deleting',
 	'account_writes_active',
@@ -221,7 +230,8 @@ export function notFound(message: string) {
 
 /**
  * Map a thrown value to the public error envelope. Caller errors become
- * 400 (or 404 when they say something was not found); unknown errors are
+ * 400 (or 404 when they say something was not found, or 409 `conflict` with
+ * `Retry-After` when they carry `retryAfterSeconds`); unknown errors are
  * 500 with a generic message so internals never leak. Exhausted Artifacts
  * git unavailability is 503 `internal_error` with a report id and upstream
  * status class in the message/details (closed OpenAPI code enum — no new
@@ -266,7 +276,12 @@ export function toApiError(
 			status: 503,
 			code: error.code,
 			message: error.message,
-			headers: { 'Retry-After': String(error.retryAfterSeconds) },
+			headers: {
+				'Retry-After': String(error.retryAfterSeconds),
+				...(hasD1OverloadCause(error)
+					? { [transientOverloadHeader]: d1OverloadHeaderValue }
+					: {}),
+			},
 			cause: error,
 		})
 	}
@@ -547,7 +562,36 @@ export function toApiError(
 			status: 503,
 			code: 'internal_error',
 			message: transientDatabaseUnavailableMessage,
-			headers: { 'Retry-After': transientDatabaseRetryAfterSeconds },
+			headers: {
+				'Retry-After': transientDatabaseRetryAfterSeconds,
+				...(hasD1OverloadCause(error)
+					? { [transientOverloadHeader]: d1OverloadHeaderValue }
+					: {}),
+			},
+			cause: error,
+		})
+	}
+	if (error instanceof PersonalApiTokenCapError) {
+		return new ApiError({
+			status: 409,
+			code: 'invalid_request',
+			message: error.message,
+		})
+	}
+	const callerConflict = getErrorCauseChain(error).find(
+		(entry): entry is McpCallerError =>
+			entry instanceof McpCallerError && entry.retryAfterSeconds !== undefined,
+	)
+	if (callerConflict?.retryAfterSeconds !== undefined) {
+		return new ApiError({
+			status: 409,
+			code: 'conflict',
+			message: callerConflict.message,
+			details: {
+				retryable: true,
+				retry_after_seconds: callerConflict.retryAfterSeconds,
+			},
+			headers: { 'Retry-After': String(callerConflict.retryAfterSeconds) },
 			cause: error,
 		})
 	}

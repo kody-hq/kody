@@ -33,6 +33,12 @@ function createRetentionDb() {
 	sqlite.exec('PRAGMA foreign_keys = ON')
 	sqlite.exec(
 		readFileSync(
+			new URL('../../migrations/0381-mcp-tasks.sql', import.meta.url),
+			'utf8',
+		),
+	)
+	sqlite.exec(
+		readFileSync(
 			new URL('../../migrations/0354-client-installs.sql', import.meta.url),
 			'utf8',
 		),
@@ -166,6 +172,13 @@ function createRetentionDb() {
 			updated_at TEXT NOT NULL,
 			CHECK (owner_kind <> 'person' OR acting_user_id IS NOT NULL),
 			CHECK ((parent_profile_id IS NULL) = (depth = 1))
+		);
+		CREATE TABLE IF NOT EXISTS oidc_exchange_jtis (
+			issuer_url TEXT NOT NULL,
+			jti TEXT NOT NULL,
+			org_id TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			PRIMARY KEY (issuer_url, jti)
 		);
 		CREATE TABLE grants (
 			id TEXT PRIMARY KEY NOT NULL,

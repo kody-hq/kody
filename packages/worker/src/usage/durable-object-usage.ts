@@ -6,7 +6,7 @@ import {
 	type UsageOutcome,
 } from './record-usage.ts'
 
-export const durableObjectGbSecondsEventType = 'durable_object_gb_seconds'
+const durableObjectGbSecondsEventType = 'durable_object_gb_seconds'
 
 /** Coalesced Durable Object metrics that share one burst queue. */
 type DurableObjectUsageEventType =
@@ -20,7 +20,7 @@ type DurableObjectUsageEventType =
  * `writeDataPoint` instead of competing with `package_static_call` and
  * `outbound_fetch` for the per-invocation budget.
  */
-export const durableObjectUsageCoalesceDelayMs = 25
+const durableObjectUsageCoalesceDelayMs = 25
 
 /** Force a write if same-outcome RPCs keep resetting the debounce timer. */
 export const durableObjectUsageMaxBurstMs = 5_000
@@ -72,6 +72,7 @@ export function createMeteredDurableObjectStub<T extends object>(input: {
 	userId: string
 	doClass: string
 	stub: T
+	classifyResult?: (result: unknown) => UsageOutcome
 }): T {
 	if (!input.env.USAGE_EVENTS) return input.stub
 	const stub = input.stub
@@ -103,6 +104,9 @@ export function createMeteredDurableObjectStub<T extends object>(input: {
 					if (result && typeof result === 'object' && 'then' in result) {
 						return Promise.resolve(result).then(
 							(resolved) => {
+								if (input.classifyResult) {
+									outcome = input.classifyResult(resolved)
+								}
 								finish()
 								return resolved
 							},
@@ -112,6 +116,9 @@ export function createMeteredDurableObjectStub<T extends object>(input: {
 								throw error
 							},
 						)
+					}
+					if (input.classifyResult) {
+						outcome = input.classifyResult(result)
 					}
 					finish()
 					return result

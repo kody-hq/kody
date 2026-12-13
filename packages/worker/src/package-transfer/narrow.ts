@@ -11,7 +11,7 @@ import { narrowCredentialTransferRows } from './credentials.ts'
 /**
  * Credentials stay unless selected through adminCredentialTransfer.
  */
-export const packageTransferKeptTables = [
+const packageTransferKeptTables = [
 	'user_repos',
 	'mcp_server_settings',
 	'mcp_user_server_instructions',

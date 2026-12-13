@@ -495,7 +495,7 @@ export type MailboxDeleteResult =
 	| { status: 'stale' }
 
 /** Per-event outcome from {@link MailboxRpc.upsertDeliveryEvents}. */
-export type MailboxUpsertDeliveryEventBatchItemResult = {
+type MailboxUpsertDeliveryEventBatchItemResult = {
 	eventId: string
 	inserted: boolean
 	accepted: boolean
@@ -516,7 +516,7 @@ export const replyAllStoredHeader = 'X-Kody-Reply-All'
  * `max` reply-all sends created at or after `since`; otherwise record this
  * send in the reply-all ledger.
  */
-export type MailboxThreadReplyAllLimit = {
+type MailboxThreadReplyAllLimit = {
 	threadId: string
 	since: string
 	max: number
@@ -744,7 +744,7 @@ type MailboxCoreRpc = {
 	purge: (input: { ownerId: OwnerId }) => Promise<{ ok: true }>
 }
 
-export type MailboxInboundLedgerRpc = MailboxInboundDeliveryLedgerRpc &
+type MailboxInboundLedgerRpc = MailboxInboundDeliveryLedgerRpc &
 	MailboxInboundEffectLedgerRpc
 
 export type MailboxRpc = MailboxCoreRpc &

@@ -62,7 +62,7 @@ function parseAppEntryFromPackageJson(files: Record<string, string>): {
  * Resolve the configured app entry file path from an explicit entry point,
  * manifest, or `package.json` in `files`. Returns null for non-app packages.
  */
-export function resolveAppEntryConfig(input: {
+function resolveAppEntryConfig(input: {
 	files: Record<string, string>
 	manifest?: AppEntryManifest | null
 	entryPoint?: string | null

@@ -20,7 +20,10 @@ import {
 	createOrg,
 	getInviteById,
 	getGrantById,
+	markInviteDeclined,
+	markInviteRevoked,
 	OrgSlugValidationError,
+	softDeleteGrant,
 	updateOrgMemberRole,
 	upsertGrant,
 } from './access-writes.ts'
@@ -366,6 +369,143 @@ test('write helpers record org audit events for the acting person', async () => 
 		},
 	])
 	expect(grant.permissions).toEqual(['package:read', 'package:execute'])
+})
+
+/** Runs `raceWinner` just before the next batch, after any precheck read. */
+function raceBeforeNextBatch(db: D1Database, raceWinner: () => void) {
+	return new Proxy(db, {
+		get(target, prop, receiver) {
+			if (prop === 'batch') {
+				return async (statements: Array<D1PreparedStatement>) => {
+					raceWinner()
+					return target.batch(statements)
+				}
+			}
+			const value = Reflect.get(target, prop, receiver)
+			return typeof value === 'function' ? value.bind(target) : value
+		},
+	})
+}
+
+test('revoking, declining, or deleting after losing a race fails without auditing', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = withAccessEpochWriteGuard(createD1FromSqlite(sqlite))
+	const auditDb = createAuditTestDb()
+	const ownerId = testStableUserIdFromEmail('owner@example.com')
+	const recipientId = testStableUserIdFromEmail('recipient@example.com')
+	const audit = createTestOrgAuditWriter({
+		db: auditDb,
+		appDb: db,
+		actorUserId: ownerId,
+	})
+	const org = await createOrg({
+		db,
+		env: {} as Env,
+		slug: 'raceco',
+		createdByUserId: ownerId,
+		audit,
+	})
+	const newInvite = (tokenHash: string) =>
+		createInvite({
+			db,
+			orgId: org.id,
+			kind: 'grant',
+			resourceType: 'package',
+			resourceId: 'pkg-race',
+			preset: 'use',
+			inviteeEmail: 'recipient@example.com',
+			invitedByUserId: ownerId,
+			tokenHash,
+			audit,
+		})
+	const acceptFirst = (inviteId: string) =>
+		raceBeforeNextBatch(db, () => {
+			sqlite
+				.prepare(
+					`UPDATE invites SET status = 'accepted', accepted_by_user_id = ?
+					 WHERE id = ? AND status = 'pending'`,
+				)
+				.run(recipientId, inviteId)
+		})
+
+	const revoked = await newInvite('race-revoke')
+	await expect(
+		markInviteRevoked({
+			db: acceptFirst(revoked.id),
+			orgId: org.id,
+			inviteId: revoked.id,
+			audit,
+		}),
+	).rejects.toThrow('Only a pending invite can be revoked.')
+
+	const declined = await newInvite('race-decline')
+	await expect(
+		markInviteDeclined({
+			db: acceptFirst(declined.id),
+			orgId: org.id,
+			inviteId: declined.id,
+			declinedByUserId: recipientId,
+			audit,
+		}),
+	).rejects.toThrow('Only a pending invite can be declined.')
+
+	for (const invite of [revoked, declined]) {
+		expect(
+			await getInviteById({ db, orgId: org.id, inviteId: invite.id }),
+		).toMatchObject({ status: 'accepted' })
+	}
+
+	const grant = await upsertGrant({
+		db,
+		orgId: org.id,
+		resourceType: 'package',
+		resourceId: 'pkg-race',
+		family: 'package',
+		subject: { type: 'user', id: recipientId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: ownerId,
+		audit,
+	})
+	await softDeleteGrant({ db, orgId: org.id, grantId: grant.id, audit })
+	sqlite
+		.prepare(`UPDATE grants SET deleted_at = NULL WHERE id = ?`)
+		.run(grant.id)
+	await expect(
+		softDeleteGrant({
+			db: raceBeforeNextBatch(db, () => {
+				sqlite
+					.prepare(`UPDATE grants SET deleted_at = ? WHERE id = ?`)
+					.run(new Date().toISOString(), grant.id)
+			}),
+			orgId: org.id,
+			grantId: grant.id,
+			audit,
+		}),
+	).rejects.toThrow('Grant was not found in this org.')
+
+	const rows = await auditDb
+		.prepare(
+			`SELECT action FROM org_audit_events WHERE org_id = ? ORDER BY rowid ASC`,
+		)
+		.bind(org.id)
+		.all<{ action: string }>()
+	expect(rows.results.map((row) => row.action)).toEqual([
+		'org.created',
+		'invite.created',
+		'invite.created',
+		'grant.created',
+		'grant.revoked',
+	])
+	const outbox = await db
+		.prepare(`SELECT payload_json FROM org_audit_outbox`)
+		.all<{ payload_json: string }>()
+	expect(
+		outbox.results.map(
+			(row) => (JSON.parse(row.payload_json) as { action: string }).action,
+		),
+	).not.toContain('invite.revoked')
 })
 
 test('an audit write failure is reported without undoing the access change', async () => {

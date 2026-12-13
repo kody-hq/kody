@@ -14,10 +14,10 @@ import {
 } from '#universal/package-file-media.ts'
 
 export const packageSkillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-export const packageSkillNameMaxLength = 64
-export const packageSkillDescriptionMaxLength = 1024
+const packageSkillNameMaxLength = 64
+const packageSkillDescriptionMaxLength = 1024
 export const packageSkillMaxFiles = 512
-export const packageSkillMaxBytes = 16 * 1024 * 1024
+const packageSkillMaxBytes = 16 * 1024 * 1024
 export const packageSkillsIndexVersion = 1
 
 const skillManifestPathPattern = /^skills\/([^/]+)\/SKILL\.md$/
@@ -27,7 +27,7 @@ const skillScalarOptionalKeys = [
 	'allowed-tools',
 ] as const
 
-export type PackageSkillResource = {
+type PackageSkillResource = {
 	/** Path relative to skill root, e.g. `SKILL.md` or `references/x.md` */
 	relativePath: string
 	/** Absolute package path, e.g. `skills/foo/SKILL.md` */
@@ -183,7 +183,7 @@ export function guessMimeType(path: string): string {
 	}
 }
 
-export function validatePackageSkillName(name: string): string | null {
+function validatePackageSkillName(name: string): string | null {
 	if (name.length < 1 || name.length > packageSkillNameMaxLength) {
 		return `must be 1-${packageSkillNameMaxLength} characters`
 	}

@@ -61,6 +61,10 @@ export type SelfPublishBlockerReason =
 			matches?: Array<PackageStorageMatch>
 	  }
 	| {
+			kind: 'profile_grant_entry'
+			permissions: Array<string>
+	  }
+	| {
 			kind: 'realtime_entry'
 			anonymousRealtime: PackageAppAnonymousRealtimeMode
 	  }
@@ -145,6 +149,8 @@ function formatReason(reason: SelfPublishBlockerReason): string {
 				matches.length > 3 ? ` (+${String(matches.length - 3)} more)` : ''
 			return `Package storage detected${via} at ${shown}${more}.`
 		}
+		case 'profile_grant_entry':
+			return `Capability set lists app access${reason.permissions.length ? ` (${reason.permissions.join(', ')})` : ''}.`
 		case 'realtime_entry':
 			return `Published manifest opts in to anonymous realtime (kody.app.realtime.anonymous: "${reason.anonymousRealtime}").`
 		case 'manifest_field':
@@ -250,6 +256,13 @@ export function credentialAndStorageReasonsFromEntries(
 			reasons.push({
 				kind: 'realtime_entry',
 				anonymousRealtime: entry.anonymousRealtime ?? 'receive',
+			})
+			continue
+		}
+		if (entry.kind === 'profile-grant') {
+			reasons.push({
+				kind: 'profile_grant_entry',
+				permissions: [...(entry.profileGrant?.permissions ?? [])],
 			})
 			continue
 		}

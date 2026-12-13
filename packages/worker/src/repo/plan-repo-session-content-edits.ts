@@ -24,7 +24,7 @@ export type RepoSessionContentEditInstruction =
 			}
 	  }
 
-export type RepoSessionPlannedContentEdit = {
+type RepoSessionPlannedContentEdit = {
 	instruction: RepoSessionContentEditInstruction
 	path: string
 	changed: boolean

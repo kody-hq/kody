@@ -1,4 +1,7 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -9,10 +12,14 @@ import { PackageAppRuntimeBridge } from './package-app.ts'
 import type * as PackageAppAuthority from './package-app-authority.ts'
 import {
 	createPackageAppRequestVisit,
+	endPackageAppVisit,
 	mintPackageAppVisitTicket,
 } from './package-app-visit-ticket.ts'
 
 const seenBindings: Array<string> = []
+const sqlite = new DatabaseSync(':memory:')
+applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+const visitEnv = { APP_DB: createD1FromSqlite(sqlite) } as Env
 
 vi.mock('#worker/mcp/credential-client-tools.ts', () => ({
 	createCredentialClientKodyTools: (input: {
@@ -63,7 +70,7 @@ test('credential client binding comes from the visit ticket so open and sign sha
 		publishedCommit: 'commit-1',
 	}
 	const minted = await mintPackageAppVisitTicket({
-		env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+		env: visitEnv,
 		visitor: {
 			userId: personIdFromStored('user-1'),
 			username: 'user',
@@ -100,14 +107,14 @@ test('credential client binding comes from the visit ticket so open and sign sha
 			props: { ...props, credentialClientBinding: 'run:stale-opener' },
 			waitUntil() {},
 		} as never,
-		{} as Env,
+		visitEnv,
 	)
 	const signer = new PackageAppRuntimeBridge(
 		{
 			props: { ...props, credentialClientBinding: 'run:stale-signer' },
 			waitUntil() {},
 		} as never,
-		{} as Env,
+		visitEnv,
 	)
 	for (const bridge of [opener, signer]) {
 		vi.spyOn(
@@ -174,6 +181,73 @@ test('plain credential(key) on an executor need is refused before any credential
 	expect(seenBindings).toEqual([])
 })
 
+test.each(['member', 'former-member'])(
+	'prod preview work requires live membership (%s)',
+	async (username) => {
+		const visitAudience = {
+			host: 'https://example.com',
+			packageId: 'package-1',
+			kodyId: 'example',
+			sourceId: 'source-1',
+			publishedCommit: 'commit-1',
+		}
+		const orgId = ownerIdFromStored('org-preview')
+		const userId = personIdFromStored(username)
+		if (username === 'member') {
+			sqlite
+				.prepare(
+					`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+				)
+				.run(orgId, userId, new Date().toISOString())
+		}
+		const bindingToken = 'binding-token-for-test'
+		const { ticket, nonce } = await mintPackageAppVisitTicket({
+			env: visitEnv,
+			visitor: {
+				userId,
+				username,
+				role: 'member',
+			},
+			owner: { userId: orgId, orgSlug: 'org', email: '', displayName: 'Org' },
+			audience: visitAudience,
+			credentialClientBinding: 'run:preview',
+		})
+		const bridge = new PackageAppRuntimeBridge(
+			{
+				props: {
+					userId: orgId,
+					visitAudience,
+					packageBindingToken: bindingToken,
+					preview: { target: 'prod' },
+				},
+				waitUntil() {},
+			} as never,
+			visitEnv,
+		)
+		const readVisit = sqlite.prepare(
+			'SELECT work_pending FROM package_app_visits WHERE nonce = ?',
+		)
+		const started = bridge.packageRuntimeVisitWork(
+			bindingToken,
+			ticket,
+			'started',
+		)
+		if (username === 'member') {
+			await expect(started).resolves.toEqual({ ok: true })
+			expect(readVisit.get(nonce)).toEqual({ work_pending: 1 })
+			await bridge.packageRuntimeVisitWork(bindingToken, ticket, 'settled')
+		} else {
+			await expect(started).rejects.toThrow(
+				'Prod preview authority requires an organization member.',
+			)
+		}
+		expect(readVisit.get(nonce)).toEqual({ work_pending: 0 })
+		await endPackageAppVisit(visitEnv.APP_DB, nonce)
+		expect(readVisit.get(nonce)).toBeUndefined()
+	},
+)
+
 test('an executor-only ticket answers identity only and acts as no visitor elsewhere', async () => {
 	resetIsolateState()
 	const visitAudience = {
@@ -184,7 +258,7 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 		publishedCommit: 'commit-1',
 	}
 	const minted = await mintPackageAppVisitTicket({
-		env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+		env: visitEnv,
 		visitor: {
 			userId: personIdFromStored('outsider-1'),
 			username: 'outsider',
@@ -222,7 +296,7 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 			},
 			waitUntil() {},
 		} as never,
-		{} as Env,
+		visitEnv,
 	)
 	const internals = bridge as unknown as {
 		visitorFor: (ticket: string) => Promise<unknown>
@@ -271,11 +345,12 @@ test('an anonymous request carries its own binding across RPC instances and stay
 	}
 	const visit = () =>
 		createPackageAppRequestVisit({
-			env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+			env: visitEnv,
 			visitor: null,
 			owner,
 			audience: visitAudience,
 			request: null,
+			requireAnonymousTicket: true,
 		})
 	const first = await visit()
 	const second = await visit()
@@ -302,7 +377,7 @@ test('an anonymous request carries its own binding across RPC instances and stay
 				},
 				waitUntil() {},
 			} as never,
-			{} as Env,
+			visitEnv,
 		)
 		vi.spyOn(
 			instance as unknown as {
@@ -360,7 +435,11 @@ test('a ticketless call still fails closed with no binding instead of reusing pr
 				baseUrl: 'https://example.com',
 				userId: ownerIdFromStored('org-1'),
 				orgSlug: 'example',
-				visitor: null,
+				visitor: {
+					userId: 'frozen-visitor',
+					username: 'frozen',
+					role: 'owner',
+				},
 				packageId: 'package-1',
 				kodyId: 'rooms',
 				sourceId: 'source-1',
@@ -386,9 +465,19 @@ test('a ticketless call still fails closed with no binding instead of reusing pr
 		bridge as unknown as { publishedCredentialSupplier: () => Promise<null> },
 		'publishedCredentialSupplier',
 	).mockResolvedValue(null)
-	await bridge.credentialClientCall({
-		name: credentialClientToolNames.open,
-		args: { key: 'webhook' },
-	})
-	expect(seenBindings).toEqual([''])
+	const context = await (
+		bridge as unknown as {
+			createCallerContext: (storageId: null, ticket: null) => Promise<unknown>
+		}
+	).createCallerContext(null, null)
+	expect(context).toMatchObject({ user: null, request: null })
+	for (const name of [
+		credentialClientToolNames.open,
+		credentialClientToolNames.sign,
+	]) {
+		await expect(
+			bridge.credentialClientCall({ name, args: { key: 'webhook' } }),
+		).rejects.toThrow('Package app credentials require an active visit.')
+	}
+	expect(seenBindings).toEqual([])
 })

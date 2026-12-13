@@ -20,7 +20,7 @@ import {
 } from './guest-claim.ts'
 import type { GuestAccount } from './guest-accounts.ts'
 
-export const guestClaimCodeTtlMs = 15 * 60 * 1000
+const guestClaimCodeTtlMs = 15 * 60 * 1000
 export const guestClaimCodeMaxAttempts = 5
 
 /** Fresh claim codes per guest per hour (each resets the guess counter). */
@@ -38,7 +38,7 @@ export type GuestClaimCodeErrorCode =
 	| 'send_failed'
 	| 'rate_limited'
 
-export const guestClaimCodeEmailKind = 'guest_claim_code'
+const guestClaimCodeEmailKind = 'guest_claim_code'
 
 export class GuestClaimCodeError extends Error {
 	readonly code: GuestClaimCodeErrorCode

@@ -82,6 +82,8 @@ export const mcpCallerContextSchema = object({
 	 * the connection. Absent for sessions, API tokens, and Automation.
 	 */
 	oauthClientId: optional(nullable(string())),
+	/** Recognized client identifier for display only. */
+	clientKind: optional(string()),
 	/**
 	 * DB-backed org membership the request acts in. Absent / null derives the
 	 * person's personal org from `user`.
@@ -138,6 +140,7 @@ export type McpCallerContextWire = Omit<
 	| 'profileId'
 	| 'profileChain'
 	| 'oauthClientId'
+	| 'clientKind'
 	| 'orgBinding'
 	| 'resourceEventDepth'
 > & {
@@ -145,6 +148,7 @@ export type McpCallerContextWire = Omit<
 	profileId?: string | null
 	profileChain?: ReadonlyArray<string> | null
 	oauthClientId?: string | null
+	clientKind?: string
 	orgBinding?: McpOrgBinding | null
 	resourceEventDepth?: number | null
 }

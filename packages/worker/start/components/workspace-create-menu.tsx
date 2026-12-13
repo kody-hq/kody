@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { useState } from 'react'
+import FileStorageSettings from '../pages/file-storage-settings.tsx'
 import { Button } from './button.tsx'
 import { renderIcon } from './icon.tsx'
 import {
@@ -17,38 +19,76 @@ export function workspaceNewPageHref(orgSlug: string, parentId?: string) {
 export function WorkspaceCreateMenu({
 	orgSlug,
 	parentId,
+	triggerId,
 	canCreate,
 	onUpload,
+	onCreatePageFromTemplate,
+	onCreateOfficeFile,
+	canManageStorage = false,
 }: {
 	orgSlug: string
 	parentId?: string
+	triggerId: string
 	canCreate: boolean
 	onUpload: () => void
+	onCreatePageFromTemplate?: () => void
+	onCreateOfficeFile?: (kind: 'workbook' | 'presentation') => void
+	canManageStorage?: boolean
 }) {
+	const [storageOpen, setStorageOpen] = useState(false)
 	if (!canCreate) return null
 	return (
-		<Menu>
-			<MenuTrigger
-				aria-label="Create"
-				title="Create"
-				render={
-					<Button variant="ghost" size="xs" iconOnly css={denseIconCss} />
-				}
-			>
-				{renderIcon('plus', { size: '16px' })}
-			</MenuTrigger>
-			<MenuContent aria-label="Create item">
-				<MenuLinkItem href={workspaceNewPageHref(orgSlug, parentId)}>
-					New page
-				</MenuLinkItem>
-				<MenuLinkItem
-					href={`/@${orgSlug}/-/files?new=folder${parentId ? `&parent=${parentId}` : ''}`}
+		<>
+			<Menu>
+				<MenuTrigger
+					id={triggerId}
+					aria-label="Create"
+					title="Create"
+					render={
+						<Button variant="ghost" size="xs" iconOnly css={denseIconCss} />
+					}
 				>
-					New directory
-				</MenuLinkItem>
-				<MenuItem onClick={onUpload}>Upload files</MenuItem>
-			</MenuContent>
-		</Menu>
+					{renderIcon('plus', { size: '16px' })}
+				</MenuTrigger>
+				<MenuContent aria-label="Create item">
+					<MenuLinkItem href={workspaceNewPageHref(orgSlug, parentId)}>
+						New page
+					</MenuLinkItem>
+					<MenuLinkItem
+						href={`/@${orgSlug}/-/files?new=folder${parentId ? `&parent=${parentId}` : ''}`}
+					>
+						New directory
+					</MenuLinkItem>
+					{onCreatePageFromTemplate && (
+						<MenuItem onClick={onCreatePageFromTemplate}>
+							New page from template
+						</MenuItem>
+					)}
+					{onCreateOfficeFile && (
+						<>
+							<MenuItem onClick={() => onCreateOfficeFile('workbook')}>
+								New workbook
+							</MenuItem>
+							<MenuItem onClick={() => onCreateOfficeFile('presentation')}>
+								New presentation
+							</MenuItem>
+						</>
+					)}
+					{canManageStorage && (
+						<MenuItem onClick={() => setStorageOpen(true)}>
+							Storage settings
+						</MenuItem>
+					)}
+					<MenuItem onClick={onUpload}>Upload files</MenuItem>
+				</MenuContent>
+			</Menu>
+			{storageOpen && (
+				<FileStorageSettings
+					orgSlug={orgSlug}
+					onClose={() => setStorageOpen(false)}
+				/>
+			)}
+		</>
 	)
 }
 

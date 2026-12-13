@@ -8,6 +8,34 @@ const mcpFile = 'packages/worker/src/mcp/capabilities/admin/admin-user-get.ts'
 const packageRegistryFile = 'packages/worker/src/package-registry/repo.ts'
 const appFile = 'packages/worker/src/app/handlers/admin-users.ts'
 
+test('request auth cannot import the background-cookie parser or its operations', () => {
+	for (const file of [
+		'auth-session',
+		'request-auth-cache',
+		'authenticated-user',
+		'session-info',
+	]) {
+		for (const specifier of [
+			'#app/account-switch-cookies.ts',
+			'./account-switch-cookies.ts',
+			'./browser-account-switch.ts',
+		]) {
+			expect(
+				findImportBoundaryViolation(
+					`packages/worker/src/app/${file}.ts`,
+					specifier,
+				),
+			).toMatch(/Request auth must not import/)
+		}
+	}
+	expect(
+		findImportBoundaryViolation(
+			'packages/worker/src/app/browser-account-switch.ts',
+			'#app/account-switch-cookies.ts',
+		),
+	).toBe(null)
+})
+
 test('the layer boundaries forbid upward imports and never allow handler imports', () => {
 	expect(
 		findImportBoundaryViolation(mcpFile, '#worker/admin/users-data.ts'),

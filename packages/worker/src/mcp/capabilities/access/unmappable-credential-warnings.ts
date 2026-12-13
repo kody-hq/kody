@@ -19,7 +19,7 @@ export const allowUnmappableCredentialChangesDescription =
 	"Owners only. true lets this person or team push, publish, and change the package even while it has unmappable credentials (publisher-supplied or shared with app visitors), so they could make its code use those credentials. false (the default) keeps changes owner-only while the package has them; running it is unaffected. Omit to keep the grant's current choice. Not available for everyone-in-org or profile grants."
 
 /** `Package "name"` for warnings; falls back to the id. */
-export async function packageWarningLabel(
+async function packageWarningLabel(
 	db: D1Database,
 	orgId: string,
 	packageId: string,

@@ -894,6 +894,7 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		subscriptionEffectLease: string
 		expectedFinalizationToken: string
 		error: string
+		preExecutionFailure?: boolean
 		now?: string
 	}) {
 		this.assertReadable()
@@ -954,7 +955,6 @@ export {
 	mailboxRetentionRetryDelayMs,
 	type MailboxAttachmentInput,
 	type MailboxAttachmentRecord,
-	type MailboxBlobReference,
 	type MailboxBlobReferencePage,
 	type MailboxCountResult,
 	type MailboxDeleteDeliveryEventInput,
@@ -964,12 +964,10 @@ export {
 	type MailboxDeliveryEventInput,
 	type MailboxDeliveryEventRecord,
 	type MailboxExportResult,
-	type MailboxExportRow,
 	type MailboxMessageInput,
 	type MailboxMessageRecord,
 	type MailboxPartialMutationResult,
 	type MailboxRunRetentionNowResult,
-	type MailboxRestoreStatus,
 	type MailboxSetMessageClassificationInput,
 	type MailboxThreadInput,
 	type MailboxThreadRecord,

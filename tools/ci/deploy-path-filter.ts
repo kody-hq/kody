@@ -82,6 +82,18 @@ const fleetSharedExactPaths = new Set([
 	'packages/shared/src/chat.ts',
 ])
 
+const publishBuilderFleetPaths = new Set([
+	'packages/shared/src/backup-restore-safety.ts',
+	'packages/shared/src/jobs/disabled-reason.ts',
+	'packages/shared/src/jobs/package-job-id.ts',
+	'packages/shared/src/jobs/package-job-schedule.ts',
+	'packages/shared/src/jobs/repo.ts',
+	'packages/shared/src/jobs/storage-id.ts',
+	'packages/shared/src/jobs/store.ts',
+	'tools/build-publish-builder.mjs',
+	'tools/vite-publish-builder.ts',
+])
+
 const platformPathPrefixes = [
 	'packages/platform-worker/',
 	'packages/worker/src/platform-worker',
@@ -249,6 +261,14 @@ function classifyPath(path: string): PathClass {
 		isFleetSharedPath(path)
 	) {
 		scripts.add('origin')
+	}
+	if (
+		publishBuilderFleetPaths.has(path) ||
+		path.startsWith('packages/worker/universal/styles/')
+	) {
+		scripts.add('origin')
+		scripts.add('platform')
+		scripts.add('runtime')
 	}
 
 	if (scripts.size > 0) return { kind: 'scripts', scripts: [...scripts] }

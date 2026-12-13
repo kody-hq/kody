@@ -31,7 +31,7 @@ type PitrLogRecord = {
 	undoBookmark: string
 }
 
-export class PitrUnavailableError extends Error {
+class PitrUnavailableError extends Error {
 	readonly code = pitrUnavailableCode
 
 	constructor() {

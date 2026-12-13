@@ -1,4 +1,3 @@
-import type { StorageContext } from '#mcp/storage.ts'
 import type { CredentialFillPlacement } from '#worker/credentials/fill-placement.ts'
 import type { CredentialPlacementOrigin } from '#worker/credentials/placement-origin.ts'
 
@@ -49,6 +48,7 @@ export type SecretEntryRow = {
 
 export type SecretMetadata = {
 	name: string
+	kind?: StoredCredentialKind
 	scope: SecretScope
 	description: string
 	packageId: string | null
@@ -80,5 +80,3 @@ export type SecretSearchRow = Pick<
 	SecretMetadata,
 	'name' | 'scope' | 'description' | 'packageId' | 'updatedAt'
 > & { credentialId: string }
-
-export type { StorageContext }

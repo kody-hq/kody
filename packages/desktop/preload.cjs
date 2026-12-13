@@ -12,14 +12,16 @@ if (process.isMainFrame && location.origin === origin) {
 		...(process.argv.includes('--kody-browser-login')
 			? {
 					authentication: {
-						signIn: async (mode) => {
+						signIn: async (mode, adding) => {
 							const result = await ipcRenderer.invoke(
 								'kody:authentication',
 								mode,
+								adding,
 							)
 							if (result?.error) throw new Error(result.error)
 						},
 						cancel: () => ipcRenderer.invoke('kody:authentication', 'cancel'),
+						supportsCliLogin: true,
 					},
 				}
 			: {}),

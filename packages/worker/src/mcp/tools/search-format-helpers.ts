@@ -3,7 +3,6 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { buildKodyCapabilityAccessor } from '#mcp/kody-capability-accessors.ts'
 import { listingAheadSearchNotice } from '#universal/community-listing-ahead.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
-import type { PackageJobSchedule } from '#worker/package-registry/types.ts'
 import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
 
 import {
@@ -163,7 +162,7 @@ export function buildPackageListNextStep(
 	return `Inspect package detail with search({ entity: "package:${match.kodyId}" }) to review exports, then import the needed entry from "${buildPackageImportSpecifier(match.name, '.')}".${listingAheadSuffix}`
 }
 
-export function formatInlineTypeDefinition(typeDefinition: string) {
+function formatInlineTypeDefinition(typeDefinition: string) {
 	return typeDefinition.replace(/\s+/g, ' ').trim()
 }
 
@@ -179,7 +178,7 @@ export function buildGuideUsage(id: string) {
 	return `search({ entity: ${JSON.stringify(buildEntityRef(id, 'guide'))} })`
 }
 
-export function formatSearchEntityRefTypeList() {
+function formatSearchEntityRefTypeList() {
 	const types = [...searchEntityRefTypes]
 	if (types.length <= 1) return types[0] ?? ''
 	return `${types.slice(0, -1).join(', ')}, or ${types[types.length - 1]}`
@@ -209,16 +208,6 @@ export function formatOneLineSentence(value: string, maxLength?: number) {
 	const summary = formatOneLineSummary(value, maxLength)
 	if (!summary) return 'No description.'
 	return /[.!?]$/.test(summary) ? summary : `${summary}.`
-}
-
-export function formatPackageSchedule(
-	schedule: PackageJobSchedule,
-	timezone?: string,
-) {
-	if (schedule.type === 'cron') {
-		return `Runs on cron "${schedule.expression}" in ${timezone?.trim() || 'UTC'}`
-	}
-	return `Runs every ${schedule.every}`
 }
 
 export function parseEntityRef(entity: string): {
@@ -262,9 +251,4 @@ export function parseEntityRef(entity: string): {
 export function formatList(items: Array<string>) {
 	if (items.length === 0) return 'none'
 	return items.map((item) => `\`${item}\``).join(', ')
-}
-
-export function formatTtlMs(ttlMs: number | null) {
-	if (ttlMs == null) return 'none'
-	return `\`${ttlMs.toLocaleString()}\``
 }

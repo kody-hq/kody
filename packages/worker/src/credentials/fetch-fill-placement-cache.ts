@@ -20,7 +20,7 @@ const fillPlacementByActor = new WeakMap<
 	Map<string, CachedFillPlacement>
 >()
 
-export function fetchFillPlacementCacheKey(input: {
+function fetchFillPlacementCacheKey(input: {
 	orgId: string
 	packageStamp?: PackageStamp | null
 	credential: CredentialTarget

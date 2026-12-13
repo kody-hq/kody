@@ -23,13 +23,13 @@
 
 import type { SearchPhaseTimings } from './search-types.ts'
 
-export type SearchObservabilityMode = 'list' | 'entity' | 'entity-batch'
+type SearchObservabilityMode = 'list' | 'entity' | 'entity-batch'
 
 export type SearchObservabilityEnv = {
 	MCP_SEARCH_EVENTS?: AnalyticsEngineDataset
 }
 
-export const searchObservabilityTelemetryIndex = 'mcp_search'
+const searchObservabilityTelemetryIndex = 'mcp_search'
 
 export type SearchObservabilityPoint = {
 	outcome: 'success' | 'failure'

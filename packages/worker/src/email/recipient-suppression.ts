@@ -35,7 +35,7 @@ export const recipientSuppressedMessage =
 	'Email was not sent because this address hard-bounced repeatedly. An admin can clear the suppression once the address accepts mail again.'
 
 export const systemEmailHardBounceSuppressionThreshold = 2
-export const recipientSuppressionTrackingRetentionDays = 90
+const recipientSuppressionTrackingRetentionDays = 90
 
 const detailMaxLength = 500
 
@@ -46,7 +46,7 @@ export type HardBounceInput = {
 	smtpStatusCode?: string | null
 }
 
-export type RecipientSuppressionScope = 'all' | 'verification' | 'tracking'
+type RecipientSuppressionScope = 'all' | 'verification' | 'tracking'
 
 export type RecipientSuppression = {
 	recipient: string
@@ -128,7 +128,7 @@ export function canonicalSuppressionRecipient(recipient: string) {
 	return normalizeEmailAddress(trimmed)
 }
 
-export function truncateSuppressionDetail(value: string | null | undefined) {
+function truncateSuppressionDetail(value: string | null | undefined) {
 	if (typeof value !== 'string') return null
 	const trimmed = value.trim()
 	if (!trimmed) return null

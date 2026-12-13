@@ -12,7 +12,7 @@ const teamOrgSlug = 'seed-team'
 
 function seedPreview(
 	sqlite: DatabaseSync,
-	enableFlags: Array<'files-workspace'>,
+	enableFlags: Array<'files-workspace' | 'mcp-tasks'>,
 ) {
 	sqlite.exec(
 		buildSeedSql(
@@ -54,6 +54,29 @@ const seededOrgIds = [
 	seedStableUserIdFromEmail(memberEmail),
 	seedTeamOrgIds(teamOrgSlug).orgId,
 ]
+
+test('mcp-tasks opts in only the primary synthetic preview account', () => {
+	const { sqlite } = createSeedDb()
+	seedPreview(sqlite, ['mcp-tasks', 'files-workspace'])
+	expect(
+		sqlite
+			.prepare(`SELECT users.email FROM feature_flag_user_overrides
+		JOIN users ON users.id = user_id WHERE flag_key = 'mcp-tasks'`)
+			.all(),
+	).toEqual([{ email: ownerEmail }])
+	expect(
+		sqlite
+			.prepare(`SELECT org_id FROM feature_flag_org_overrides
+		WHERE flag_key = 'mcp-tasks'`)
+			.all(),
+	).toEqual([{ org_id: seededOrgIds[0] }])
+	expect(
+		sqlite
+			.prepare(`SELECT COUNT(*) AS count FROM feature_flag_org_overrides
+		WHERE flag_key = 'files-workspace'`)
+			.get(),
+	).toEqual({ count: 3 })
+})
 
 test('--enable-flag files-workspace turns on sharing links for every seeded org', async () => {
 	const { sqlite, env } = createSeedDb()

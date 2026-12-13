@@ -1,7 +1,7 @@
 /**
  * soft-delete-read-filter: opt-out
  *
- * Reads every owner-keyed row an org resource transfer can touch, live and
+ * Reads rows in the org resource transfer tables, live and
  * soft-deleted alike: soft-deleted target rows still hold unique keys, and
  * soft-deleted source rows are what stays behind.
  */
@@ -61,8 +61,7 @@ export const orgTransferBucketEntryTables = {
 	secret_entries: 'secret_buckets',
 } as const
 
-export type OrgTransferBucketEntryTable =
-	keyof typeof orgTransferBucketEntryTables
+type OrgTransferBucketEntryTable = keyof typeof orgTransferBucketEntryTables
 
 export type OrgTransferTableRows = Record<
 	OrgTransferOwnerTable | OrgTransferBucketEntryTable,
@@ -183,7 +182,7 @@ async function readBucketEntryRows(input: {
 	return results ?? []
 }
 
-export async function readOrgTransferTableRows(
+async function readOrgTransferTableRows(
 	db: D1Database,
 	ownerId: string,
 ): Promise<OrgTransferTableRows> {
@@ -272,7 +271,7 @@ export async function loadOrgTransferSnapshot(input: {
 	}
 }
 
-/** Read-only. Memories are personal and are never part of the move snapshot. */
+/** Count live source memories for the report without loading memory rows. */
 async function countLiveSourceMemories(db: D1Database, ownerId: string) {
 	const row = await db
 		.prepare(

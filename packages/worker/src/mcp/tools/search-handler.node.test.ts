@@ -515,25 +515,22 @@ test('ranked search prepends ## Waiting for block items, skips domain browse, an
 test('ranked search returns results without waiting the full onboarding notice when it outlives its budget', async () => {
 	vi.clearAllMocks()
 	consoleWarn.mockImplementation(() => {})
-	mockModule.buildOnboardingSearchNotice.mockImplementationOnce(
-		() => new Promise(() => {}),
-	)
+	let markOnboardingStarted!: () => void
+	const onboardingStarted = new Promise<void>((resolve) => {
+		markOnboardingStarted = resolve
+	})
+	mockModule.buildOnboardingSearchNotice.mockImplementationOnce(() => {
+		markOnboardingStarted()
+		return new Promise(() => {})
+	})
 	const handler = await getSearchHandler()
-	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
 	try {
 		const pending = handler({
 			query: 'search docs',
 			conversationId: 'conv-onboarding-budget',
 		})
-		// setImmediate is not faked, so loaded CI runners can finish the async
-		// work before the notice starts without moving the fake clock.
-		for (
-			let tick = 0;
-			tick < 2_000 && !mockModule.buildOnboardingSearchNotice.mock.calls.length;
-			tick += 1
-		) {
-			await new Promise((resolve) => setImmediate(resolve))
-		}
+		await Promise.race([onboardingStarted, pending])
 		expect(mockModule.buildOnboardingSearchNotice).toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(SEARCH_ONBOARDING_NOTICE_BUDGET_MS)
 		const response = await pending

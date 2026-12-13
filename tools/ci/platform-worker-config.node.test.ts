@@ -12,6 +12,7 @@ const platformBaseConfigPath = 'packages/platform-worker/wrangler.jsonc'
 type Entry = Record<string, unknown>
 type EnvConfig = {
 	name?: string
+	limits?: { cpu_ms?: number; subrequests?: number }
 	workers_dev?: boolean
 	durable_objects?: { bindings?: Array<Entry> }
 	d1_databases?: Array<Entry>
@@ -26,6 +27,7 @@ type EnvConfig = {
 }
 type WorkerConfig = {
 	name?: string
+	limits?: EnvConfig['limits']
 	env?: Record<string, EnvConfig>
 	migrations?: Array<{
 		tag?: string
@@ -141,6 +143,7 @@ function buildMainGeneratedConfig(envName: string) {
 			producers: [
 				...producers(
 					envName === 'production' ? 'kody' : 'kody-pr-7',
+					'ARTIFACTS_REPO_EVENTS_QUEUE',
 					'PLATFORM_FEEDBACK_DISPATCH_QUEUE',
 					'COMMUNITY_ACTIVITY_DISPATCH_QUEUE',
 					'COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE',
@@ -184,15 +187,21 @@ async function generatePlatform(input: {
 	envName: 'preview' | 'production'
 	workerPrefix: string
 	mainWorkerName: string
+	useAppStateLimiter?: boolean
 }) {
 	consoleError.mockImplementation(() => {})
 	const tempDir = await mkdtemp(path.join(os.tmpdir(), 'kody-platform-config-'))
 	try {
 		const mainConfigPath = path.join(tempDir, 'main.generated.json')
-		await writeFile(
-			mainConfigPath,
-			JSON.stringify(buildMainGeneratedConfig(input.envName)),
-		)
+		const main = buildMainGeneratedConfig(input.envName)
+		if (input.useAppStateLimiter) {
+			main.env[input.envName]?.durable_objects.bindings.push({
+				name: 'PACKAGE_APP_RATE_LIMIT_BUCKET',
+				class_name: 'PackageAppRateLimitBucketV2',
+				script_name: 'kody-app-state',
+			})
+		}
+		await writeFile(mainConfigPath, JSON.stringify(main))
 		const outConfigPath = path.join(tempDir, 'platform.generated.json')
 		const bootstrapPath = path.join(
 			tempDir,
@@ -272,6 +281,7 @@ test('generate rewrites worker names, copies resource ids, and writes a bootstra
 		{ binding: 'MCP_SEARCH_EVENTS', dataset: 'kody_mcp_search_events_pr' },
 	])
 	expect(previewEnv?.queues?.producers?.map((entry) => entry.binding)).toEqual([
+		'ARTIFACTS_REPO_EVENTS_QUEUE',
 		'PLATFORM_FEEDBACK_DISPATCH_QUEUE',
 		'COMMUNITY_ACTIVITY_DISPATCH_QUEUE',
 		'COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE',
@@ -340,10 +350,28 @@ test('generate rewrites the production transfer from_script to the main worker n
 		mainWorkerName: 'kody-production',
 	})
 	expect(platform.env?.production?.name).toBe('kody-platform')
+	expect(platform.env?.production?.limits ?? platform.limits).toEqual({
+		cpu_ms: 300_000,
+		subrequests: 100_000,
+	})
 	expect(platform.migrations?.[0]?.tag).toBe('v1')
 	expect(
 		platform.migrations?.[0]?.transferred_classes?.every(
 			(entry) => entry.from_script === 'kody-production',
 		),
 	).toBe(true)
+})
+
+test('production MCP app fetch uses the same limiter namespace as runtime and origin', async () => {
+	const { platform } = await generatePlatform({
+		envName: 'production',
+		workerPrefix: 'kody',
+		mainWorkerName: 'kody-production',
+		useAppStateLimiter: true,
+	})
+	expect(platform.env?.production?.durable_objects?.bindings).toContainEqual({
+		name: 'PACKAGE_APP_RATE_LIMIT_BUCKET',
+		class_name: 'PackageAppRateLimitBucketV2',
+		script_name: 'kody-app-state',
+	})
 })

@@ -523,6 +523,7 @@ test('no-floating-promise and no-swallowed-error cover deployed server source an
 		'kody-custom/no-floating-promise': 'error',
 		'kody-custom/require-outbound-deadline': 'error',
 		'kody-custom/no-swallowed-error': 'error',
+		'kody-custom/no-bare-not-found-error': 'error',
 	})
 	const testOverride = config.overrides.find(
 		(override) =>

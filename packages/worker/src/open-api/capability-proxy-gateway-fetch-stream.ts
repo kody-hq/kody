@@ -58,7 +58,7 @@ export function capabilityProxyGatewayFetchResponse(
 	})
 }
 
-export function gatewayFetchUploadLimitMessage() {
+function gatewayFetchUploadLimitMessage() {
 	return `Request body exceeds the Worker upload limit of ${maxGatewayFetchUploadBytes} bytes (100 MiB).`
 }
 

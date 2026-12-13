@@ -24,6 +24,17 @@ function validate(data: {
 	return data
 }
 
+async function orPageNotFound<T>(read: Promise<T>) {
+	try {
+		return await read
+	} catch (error) {
+		const { isPackageMergeRequestNotFound } =
+			await import('../../src/app/package-merge-requests.ts')
+		if (isPackageMergeRequestNotFound(error)) throw notFound()
+		throw error
+	}
+}
+
 async function mergeRequestPage(data: ReturnType<typeof validate>) {
 	const [
 		{ env },
@@ -105,7 +116,7 @@ async function review(
 			actorUserId,
 		}
 		const [requests, branches] = await Promise.all([
-			listPackageMergeRequestsForPackage(packageAccess),
+			orPageNotFound(listPackageMergeRequestsForPackage(packageAccess)),
 			page.viewerCanManage
 				? packageBranchList(packageAccess).catch(async (error) => {
 						const { reportHandledError } =
@@ -157,13 +168,15 @@ async function review(
 		}
 	}
 
-	const mergeRequest = await getPackageMergeRequestForPackage({
-		env: bindings,
-		ownerUserId: page.ownerUserId,
-		packageId,
-		actorUserId,
-		requestId: data.requestId,
-	})
+	const mergeRequest = await orPageNotFound(
+		getPackageMergeRequestForPackage({
+			env: bindings,
+			ownerUserId: page.ownerUserId,
+			packageId,
+			actorUserId,
+			requestId: data.requestId,
+		}),
+	)
 	return {
 		kind: 'detail',
 		data: {
@@ -228,13 +241,15 @@ export const loadPackageMergeRequestDiff = createServerFn({ method: 'GET' })
 			import('../../src/app/package-merge-requests.ts'),
 			import('../../src/app/package-merge-request-review-diff.ts'),
 		])
-		const mergeRequest = await getPackageMergeRequestForPackage({
-			env: bindings,
-			ownerUserId: page.ownerUserId,
-			packageId: ownerPackage.id,
-			actorUserId: user.mcpUser.userId,
-			requestId: data.requestId,
-		})
+		const mergeRequest = await orPageNotFound(
+			getPackageMergeRequestForPackage({
+				env: bindings,
+				ownerUserId: page.ownerUserId,
+				packageId: ownerPackage.id,
+				actorUserId: user.mcpUser.userId,
+				requestId: data.requestId,
+			}),
+		)
 		return loadPackageMergeRequestReviewDiff({
 			env: bindings,
 			repoId: ownerPackage.repoId ?? null,

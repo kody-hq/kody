@@ -17,13 +17,8 @@
 import {
 	assertNoUnfilledEncodedPlaceholder,
 	assertNoUnfilledBase64Placeholder,
-	EncodedPlaceholderError,
 } from './encoded-placeholder.ts'
 import {
-	buildBasicAuthSecretPlaceholderFromReference,
-	buildIntegrationTokenPlaceholder,
-	buildProviderSecretPlaceholder,
-	buildSecretPlaceholder,
 	decodeSecretPlaceholderPunctuation,
 	parseBasicAuthSecretPlaceholders,
 	parseIntegrationTokenPlaceholders,
@@ -45,7 +40,7 @@ export type PlaceholderStreamBodyFormat = 'text' | 'json' | 'form' | 'multipart'
  * Longest placeholder we will hold across chunks. Vault refs can be long;
  * past this an unclosed `{{secret…` prefix fails closed.
  */
-export const placeholderStreamHoldLimitBytes = 4096
+const placeholderStreamHoldLimitBytes = 4096
 
 const literalSecretStarters = [
 	'{{secret:',
@@ -285,7 +280,7 @@ export type PlaceholderReferenceBatch = {
 }
 
 /** Every distinct placeholder reference in `text` (literal forms only). */
-export function collectLiteralPlaceholderReferences(
+function collectLiteralPlaceholderReferences(
 	text: string,
 ): PlaceholderReferenceBatch {
 	return {
@@ -514,31 +509,4 @@ export function createPlaceholderFillStream(input: {
 		done,
 		substitutedValues,
 	}
-}
-
-export { EncodedPlaceholderError }
-
-/** Build replacement keys a Basic Auth placeholder may appear as. */
-export function basicAuthReplacementKeys(
-	placeholder: ReferencedBasicAuthSecretPlaceholder,
-) {
-	const rendered = buildBasicAuthSecretPlaceholderFromReference(placeholder)
-	return [
-		rendered,
-		`Basic ${rendered}`,
-		`basic ${rendered}`,
-		`BASIC ${rendered}`,
-	]
-}
-
-export function secretReplacementKey(secret: ReferencedSecret) {
-	return buildSecretPlaceholder(secret)
-}
-
-export function integrationTokenReplacementKey(name: string) {
-	return buildIntegrationTokenPlaceholder(name)
-}
-
-export function providerSecretReplacementKey(secret: ReferencedProviderSecret) {
-	return buildProviderSecretPlaceholder(secret)
 }

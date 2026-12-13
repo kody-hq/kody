@@ -7,7 +7,7 @@ import {
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-const publicOrgAvatarCacheControl = 'public, max-age=31536000, immutable'
+const publicOrgAvatarCacheControl = 'public, max-age=60'
 const privateOrgAvatarCacheControl = 'private, no-store'
 
 export function createOrgAvatarHandler(env: Env) {

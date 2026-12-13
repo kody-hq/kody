@@ -15,7 +15,7 @@ import type {
 	MailboxThreadInput,
 } from './mailbox-do.ts'
 
-export function mailboxEnv(): { MAILBOX: DurableObjectNamespace<Mailbox> } {
+function mailboxEnv(): { MAILBOX: DurableObjectNamespace<Mailbox> } {
 	const mailbox = env.MAILBOX
 	if (!mailbox) {
 		throw new Error(

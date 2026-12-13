@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import type { AuthenticatedAppUser } from '#worker/app/authenticated-user.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
@@ -15,7 +16,7 @@ import {
 async function liveOrgId(db: D1Database, value: string) {
 	const orgId = parseOwnerId(value)
 	if (!orgId || !(await getOrgById(db, orgId)))
-		throw new Error('Organization not found.')
+		throw new McpCallerError('Organization not found.')
 	return orgId
 }
 

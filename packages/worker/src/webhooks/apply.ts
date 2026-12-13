@@ -505,7 +505,7 @@ export function isFormUrlEncodedContentType(contentType: string | null) {
 	)
 }
 
-export function isJsonContentType(contentType: string | null) {
+function isJsonContentType(contentType: string | null) {
 	if (!contentType) return false
 	return (
 		contentType.split(';', 1)[0]!.trim().toLowerCase() === 'application/json'
@@ -513,12 +513,12 @@ export function isJsonContentType(contentType: string | null) {
 }
 
 /** Escape a value for splicing into a JSON string literal (quotes/backslashes). */
-export function escapeForJsonString(value: string) {
+function escapeForJsonString(value: string) {
 	return JSON.stringify(value).slice(1, -1)
 }
 
 /** Form-urlencoded serialization of a single value (spaces become `+`). */
-export function formEncodeApplicationValue(value: string) {
+function formEncodeApplicationValue(value: string) {
 	return new URLSearchParams({ v: value }).toString().slice('v='.length)
 }
 
@@ -568,7 +568,7 @@ export function httpDestinationIncludesWebhookUrlPlaceholder(destination: {
 	return countWebhookUrlPlaceholdersInFormBody(body) >= 1
 }
 
-export function httpDestinationIncludesWebhookSecretPlaceholder(destination: {
+function httpDestinationIncludesWebhookSecretPlaceholder(destination: {
 	url: string
 	headers?: Record<string, string>
 	body?: string

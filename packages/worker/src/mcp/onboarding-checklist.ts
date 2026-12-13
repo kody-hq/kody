@@ -9,10 +9,7 @@ import {
 	userHasFirstSearch,
 } from '#worker/identity/activation-stamps.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
-import type {
-	OnboardingChecklistItem,
-	OnboardingChecklistItemId,
-} from '#universal/onboarding-process.ts'
+import type { OnboardingChecklistItem } from '#universal/onboarding-process.ts'
 
 /**
  * Derived onboarding progress. Every item is computed from data the platform
@@ -21,7 +18,6 @@ import type {
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-export type { OnboardingChecklistItem, OnboardingChecklistItemId }
 
 export type OnboardingChecklist = {
 	items: Array<OnboardingChecklistItem>

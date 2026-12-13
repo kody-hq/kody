@@ -82,3 +82,54 @@ test('undo never sends the integration write and still confirms the current coll
 	expect(read).toHaveBeenCalledTimes(2)
 	client.clear()
 })
+
+test('an integration write confirms a Credentials read that started before it committed', async () => {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	})
+	let connected = true
+	let releaseWrite!: () => void
+	let releaseRead!: () => void
+	const write = async () => {
+		await new Promise<void>((resolve) => {
+			releaseWrite = resolve
+		})
+		connected = false
+	}
+	const mutation = new MutationObserver(
+		client,
+		integrationMutationOptions(client),
+	)
+	const completion = mutation.mutate({
+		actorKey: 'actor',
+		orgSlug: 'org',
+		write,
+		removeNames: ['github'],
+	})
+	await vi.waitFor(() => expect(releaseWrite).toBeTypeOf('function'), {
+		interval: 1,
+	})
+	const read = vi.fn(async () => {
+		const snapshot = connected
+		if (snapshot)
+			await new Promise<void>((resolve) => {
+				releaseRead = resolve
+			})
+		return snapshot
+	})
+	const navigation = client.fetchQuery({
+		queryKey: key('loadCredentialsPage'),
+		queryFn: read,
+	})
+	await vi.waitFor(() => expect(releaseRead).toBeTypeOf('function'), {
+		interval: 1,
+	})
+	releaseWrite()
+	await Promise.resolve()
+	releaseRead()
+	await expect(navigation).resolves.toBe(true)
+	await completion
+	expect(read).toHaveBeenCalledTimes(2)
+	expect(client.getQueryData(key('loadCredentialsPage'))).toBe(false)
+	client.clear()
+})

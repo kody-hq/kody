@@ -1,4 +1,8 @@
 import { historyRanOn } from '#worker/execution-contexts/routing.ts'
+import {
+	executeFailureSchema,
+	readExecuteFailure,
+} from '#mcp/execute-failure.ts'
 import { z } from 'zod'
 import {
 	type RunRecord,
@@ -20,7 +24,7 @@ export const runSurfaceSchema = z.enum(runSurfaceValues)
 
 export const runStatusSchema = z.enum(runStatusValues)
 
-export const runErrorTriageSchema = z.enum(runErrorTriageValues)
+const runErrorTriageSchema = z.enum(runErrorTriageValues)
 
 export const runErrorTriageFilterSchema = z.enum(runErrorTriageFilterValues)
 
@@ -57,6 +61,7 @@ export const runRecordSchema = z.object({
 	duration_ms: z.number().int().nonnegative().nullable(),
 	error_name: z.string().nullable(),
 	error_message: z.string().nullable(),
+	execution_failure: executeFailureSchema.optional(),
 	error_triage: runErrorTriageSchema
 		.nullable()
 		.describe(
@@ -93,7 +98,7 @@ export const runRecordLogSchema = z.object({
 	fields: z.record(z.string(), z.unknown()).nullable(),
 })
 
-export const runRecordSurfaceSummarySchema = z.object({
+const runRecordSurfaceSummarySchema = z.object({
 	surface: runSurfaceSchema,
 	total: z.number().int().nonnegative(),
 	errors: z.number().int().nonnegative(),
@@ -142,6 +147,16 @@ export const runTriageNoteSchema = z
 export function formatRunRecord(
 	run: RunRecord,
 ): z.infer<typeof runRecordSchema> {
+	const executionFailure =
+		run.surface === 'execute' && run.status === 'error'
+			? readExecuteFailure(run.metadata)
+			: undefined
+	const hasRunLocation =
+		run.surface === 'execute' ||
+		run.surface === 'job' ||
+		run.surface === 'subscription' ||
+		run.surface === 'webhook' ||
+		run.surface === 'workflow'
 	return {
 		id: run.id,
 		surface: run.surface,
@@ -163,6 +178,7 @@ export function formatRunRecord(
 		duration_ms: run.durationMs,
 		error_name: run.errorName,
 		error_message: run.errorMessage,
+		...(executionFailure && { execution_failure: executionFailure }),
 		error_triage: run.errorTriage,
 		triage_note: run.triageNote,
 		triaged_at: run.triagedAt,
@@ -175,13 +191,12 @@ export function formatRunRecord(
 					label: run.startedBy.label,
 				}
 			: null,
-		metadata:
-			run.surface === 'execute'
-				? {
-						...run.metadata,
-						ranOn: historyRanOn(run.metadata['executionContext']),
-					}
-				: run.metadata,
+		metadata: hasRunLocation
+			? {
+					...run.metadata,
+					ranOn: historyRanOn(run.metadata['executionContext']),
+				}
+			: run.metadata,
 		log_count: run.logCount,
 	}
 }
@@ -198,7 +213,7 @@ export function formatRunRecordLog(
 	}
 }
 
-export function formatRunRecordSurfaceSummary(
+function formatRunRecordSurfaceSummary(
 	summary: RunRecordSurfaceSummary,
 ): z.infer<typeof runRecordSurfaceSummarySchema> {
 	return {

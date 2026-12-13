@@ -1,10 +1,10 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
-export const contextRunDeniedCode = 'context_run_denied'
+const contextRunDeniedCode = 'context_run_denied'
 
 /** True when the request (or the root of its lineage) is an execution context run. */
-export function isExecutionContextRunRequest(
+function isExecutionContextRunRequest(
 	request: RequestContext | null | undefined,
 ) {
 	return request?.credential.kind === 'execution-context-run'

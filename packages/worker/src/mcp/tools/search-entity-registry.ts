@@ -29,14 +29,6 @@ function hasDetailFormatter(
 	return 'formatEntityDetail' in plugin
 }
 
-export const searchableEntityTypes = searchEntityPlugins.map(
-	(plugin) => plugin.type,
-)
-
-export const entityDetailTypes = searchEntityPlugins
-	.filter(hasDetailFormatter)
-	.map((plugin) => plugin.type)
-
 export function getSearchEntityPluginForMatch(match: SearchMatch) {
 	return searchEntityPlugins.find((plugin) => plugin.type === match.type)
 }

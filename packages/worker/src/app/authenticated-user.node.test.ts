@@ -25,7 +25,7 @@ async function sessionRequest(url: string, sessionStableUserId = stableUserId) {
 			email,
 			rememberMe: false,
 		} satisfies AuthSession,
-		false,
+		true,
 	)
 	return new Request(url, { headers: { Cookie: cookie } })
 }

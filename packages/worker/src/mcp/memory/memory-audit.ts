@@ -27,7 +27,7 @@ export type MemoryAuditField =
 
 const maxNameLength = 80
 
-export function memoryAuditName(subject: string) {
+function memoryAuditName(subject: string) {
 	const trimmed = subject.trim()
 	return trimmed.length > maxNameLength
 		? `${trimmed.slice(0, maxNameLength - 1)}…`

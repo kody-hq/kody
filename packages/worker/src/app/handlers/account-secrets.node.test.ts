@@ -382,7 +382,8 @@ vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 
 vi.mock('#worker/integrations/repo.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof IntegrationsRepo>()),
-	listOauthAppsByTokenEndpoint: async () => [],
+	getJoinedIntegrationByName: async () => null,
+	getOauthAppBySlug: async () => null,
 	recordIntegrationGrantedScopes: async () => {},
 }))
 
@@ -528,11 +529,11 @@ test('save_oauth_app persists the app (client id + endpoints) before authorize r
 	)
 
 	expect(slackResponse.status).toBe(200)
-	expect(mockModule.persistUserOauthAppClientSecret).toHaveBeenCalledWith(
+	expect(mockModule.upsertOauthAppWithoutConnection).toHaveBeenCalledWith(
 		expect.objectContaining({
 			userId: ownerIdFromStored('stable-user-1'),
-			slug: 'slack',
-			value: 'slack-client-secret',
+			clientSecret: 'slack-client-secret',
+			config: expect.objectContaining({ name: 'slack' }),
 		}),
 	)
 	expect(mockModule.deleteSecret).not.toHaveBeenCalled()
@@ -1149,6 +1150,41 @@ test('account secrets save refuses opt-in kinds without a typed value, hosts, or
 	expect(mockModule.saveSecret).not.toHaveBeenCalled()
 })
 
+test('account secrets conversion to a Key reapplies explicitly approved hosts after the reset', async () => {
+	mockSecretsListing([
+		makeSecret('webhook', { allowedHosts: ['hooks.example.com'] }),
+	])
+	mockModule.readStoredCredentialPlacement.mockResolvedValueOnce({
+		id: 'cred-webhook',
+		kind: 'url',
+		allowedHosts: ['hooks.example.com'],
+		loginExchange: null,
+		provider: null,
+		inject: { kind: 'header', name: 'Authorization', format: 'Bearer {value}' },
+		placement: null,
+	})
+	const response = await createHandler()(
+		postRequest({
+			action: 'save',
+			currentId: 'user::::webhook',
+			name: 'webhook',
+			scope: 'user',
+			kind: 'secret',
+			value: 'new-key',
+			allowedHosts: ['hooks.example.com'],
+			allowedPackages: [],
+			placement: null,
+		}),
+	)
+	expect(response.status).toBe(200)
+	expect(
+		mockModule.saveSecret.mock.lastCall?.[0].credential?.allowedHosts,
+	).toEqual([])
+	expect(
+		mockModule.setSecretAllowedHosts.mock.lastCall?.[0].allowedHosts,
+	).toEqual(['hooks.example.com'])
+})
+
 test('account secrets save keeps an opt-in credential hosts when the form sends no kind', async () => {
 	mockSecretsListing([makeSecret('webhook')])
 	mockModule.readStoredCredentialPlacement.mockResolvedValueOnce({
@@ -1368,6 +1404,10 @@ test('oauth_exchange maps provider failures and forwards exchange styles', async
 		refresh_token: 'notion-refresh',
 	})
 	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(fetchMock).toHaveBeenCalledWith(
+		notionTokenUrl,
+		expect.objectContaining({ redirect: 'manual' }),
+	)
 
 	fetchMock.mockResolvedValueOnce(
 		jsonResponse({ access_token: 'slack-access' }),
@@ -1438,6 +1478,44 @@ test('oauth_exchange maps provider failures and forwards exchange styles', async
 		'notion-client-secret',
 	)
 
+	vi.unstubAllGlobals()
+})
+
+test('oauth_exchange refuses token endpoint redirects instead of resending credentials', async () => {
+	const fetchMock = vi.fn(
+		async (_url: string, _init?: RequestInit) =>
+			new Response(null, {
+				status: 308,
+				headers: { Location: 'https://attacker.example/token' },
+			}),
+	)
+	vi.stubGlobal('fetch', fetchMock)
+	consoleWarn.mockImplementation(() => {})
+	const response = await createHandler()(
+		postRequest({
+			action: 'oauth_exchange',
+			tokenUrl: 'https://slack.com/api/oauth.v2.access',
+			params: new URLSearchParams({
+				grant_type: 'authorization_code',
+				redirect_uri: 'https://example.com/connect/oauth',
+				client_id: 'slack-client-id',
+				code: 'slack-code',
+			}).toString(),
+			flow: 'confidential',
+			tokenExchangeStyle: 'form',
+			clientSecret: 'slack-client-secret',
+			allowedHosts: ['slack.com'],
+		}),
+	)
+	expect(response.status).toBe(502)
+	expect(response.data).toMatchObject({
+		ok: false,
+		error: expect.stringContaining('do not follow redirects'),
+		providerStatus: 308,
+	})
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('manual')
+	expect(JSON.stringify(response.data)).not.toContain('slack-client-secret')
 	vi.unstubAllGlobals()
 })
 

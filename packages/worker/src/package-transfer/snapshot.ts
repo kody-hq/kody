@@ -1,4 +1,5 @@
 import { createJobStorageId } from '@kody-internal/shared/jobs/storage-id.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
 import { jobsData, type JobsDataEnv } from '#worker/jobs/jobs-data.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'
@@ -41,10 +42,15 @@ async function rows(
 	sql: string,
 	...bindings: Array<unknown>
 ): Promise<Array<OrgTransferRow>> {
+	const maxRows = 2000
 	const { results } = await db
-		.prepare(sql)
+		.prepare(`${sql} LIMIT ${maxRows + 1}`)
 		.bind(...bindings)
 		.all<OrgTransferRow>()
+	if ((results?.length ?? 0) > maxRows)
+		throw new McpCallerError(
+			`Transfer refused: a resource lookup exceeds the planning budget of ${maxRows} rows. Narrow the batch before trying again.`,
+		)
 	return results ?? []
 }
 

@@ -17,10 +17,10 @@ import { upsertSavedPackageVector } from '#worker/package-registry/vectorize.ts'
 import { ensureEntitySource } from '#worker/repo/source-service.ts'
 import { syncArtifactSourceSnapshot } from '#worker/repo/source-sync.ts'
 
-export const defaultStubPackageDescription =
+const defaultStubPackageDescription =
 	'Stub package created for a clone-edit-push workflow. Replace this description on the first real publish.'
 
-export function buildStubPackageFiles(input: {
+function buildStubPackageFiles(input: {
 	name: string
 	description: string
 }): Record<string, string> {
@@ -124,7 +124,7 @@ export async function createStubSavedPackage(input: {
  * Publish `files` as a new private saved package owned by `owner`, then
  * refresh its projection (which syncs any `kody.jobs` into job rows).
  */
-export async function createSavedPackageFromFiles(input: {
+async function createSavedPackageFromFiles(input: {
 	env: Env
 	baseUrl: string
 	owner: PackageOwnerContext

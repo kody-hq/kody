@@ -7,7 +7,7 @@ import type { RunLocation } from '#universal/run-locations.ts'
 export type { RunLocation }
 
 /** Run metadata key the CLI stamps on `kody execute --local` runs. */
-export const localExecuteRanOnMetadataKey = 'ranOn'
+const localExecuteRanOnMetadataKey = 'ranOn'
 
 export const localExecuteRanOnMetadata = {
 	kind: 'local',
@@ -15,7 +15,7 @@ export const localExecuteRanOnMetadata = {
 	name: 'CLI --local',
 } as const
 
-export type RunLocationFallback = {
+type RunLocationFallback = {
 	/** Execution context id the run tried before it finished on Kody cloud. */
 	from: string
 	fromName: string
@@ -66,16 +66,4 @@ export function runLocationFromMetadata(
 /** Aggregate key for a location: `cloud`, `local`, or `context:<id>`. */
 export function runLocationKey(location: RunLocation) {
 	return location.kind === 'context' ? `context:${location.id}` : location.kind
-}
-
-/** Inverse of {@link runLocationKey}; null for an unknown key. */
-export function parseRunLocationKey(
-	key: string,
-): { kind: RunLocation['kind']; id: string } | null {
-	if (key === 'cloud') return { kind: 'cloud', id: 'cloud' }
-	if (key === 'local') return { kind: 'local', id: 'local' }
-	if (key.startsWith('context:') && key.length > 'context:'.length) {
-		return { kind: 'context', id: key.slice('context:'.length) }
-	}
-	return null
 }

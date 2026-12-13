@@ -11,7 +11,6 @@ export {
 	dirname,
 	joinPath,
 	normalizeWorkspaceModulePath,
-	relativePath,
 	runtimeModulePath,
 } from './module-graph-path-basics.ts'
 

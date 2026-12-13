@@ -23,7 +23,7 @@ export const packageIdLookupDescription =
  * `package_id`. Tracked in docs/contributing/planned-breaking-changes.md and
  * #3676.
  */
-export const packageKodyIdLeftoverDescription =
+const packageKodyIdLeftoverDescription =
 	'Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`.'
 
 /** Optional input field: leftover `kody_id`, marked deprecated in JSON Schema. */

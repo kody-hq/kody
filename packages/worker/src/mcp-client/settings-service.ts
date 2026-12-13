@@ -73,9 +73,7 @@ import {
 } from './usage-mode.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export { mcpServerOAuthCallbackPath } from './client-id-metadata.ts'
-
-export function buildMcpServerOAuthCallbackUrl(baseUrl: string) {
+function buildMcpServerOAuthCallbackUrl(baseUrl: string) {
 	const origin = baseUrl.trim().replace(/\/+$/, '')
 	return `${origin}${mcpServerOAuthCallbackPath}`
 }
@@ -135,7 +133,7 @@ export async function listMcpServerSettings(input: {
 	return rows.map(toMetadata)
 }
 
-export async function listEnabledMcpServerRefs(input: {
+async function listEnabledMcpServerRefs(input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 }): Promise<Array<EnabledMcpServerRef>> {
@@ -152,7 +150,7 @@ export async function listEnabledMcpServerRefs(input: {
 }
 
 export const enabledMcpServerRefsCacheTtlMs = 30_000
-export const enabledMcpServerRefsCacheLimit = 200
+const enabledMcpServerRefsCacheLimit = 200
 
 function createEnabledMcpServerRefsCache() {
 	return new PromiseLruCache<ReadonlyArray<EnabledMcpServerRef>>({
@@ -582,10 +580,32 @@ export async function setMcpServerUsage(input: {
 		throw new McpCallerError(mcpServerSettingNotFoundMessage)
 	}
 	const usageMode = normalizeMcpServerUsageMode(input.usageMode)
-	const allowedPackageIds =
+	const requestedPackageIds =
 		usageMode === 'packages'
 			? normalizeAllowedPackages(input.allowedPackageIds ?? [])
 			: []
+	const packages = await Promise.all(
+		requestedPackageIds.map((packageId) =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId,
+			}),
+		),
+	)
+	const previouslyAllowedPackageIds = new Set(existing.allowedPackageIds)
+	if (
+		requestedPackageIds.some(
+			(packageId, index) =>
+				!packages[index] && !previouslyAllowedPackageIds.has(packageId),
+		)
+	) {
+		throw new McpCallerError(
+			'Every allowed package must be a saved package in this organization.',
+		)
+	}
+	const allowedPackageIds = requestedPackageIds.filter(
+		(_packageId, index) => packages[index],
+	)
 	const updated = await updateMcpServerSettingUsageRow({
 		db: input.env.APP_DB,
 		userId: input.userId,

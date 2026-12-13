@@ -60,7 +60,7 @@ import {
 import type { PackageSearchRow, SearchCandidate } from '../search-types.ts'
 import { extractMeaningfulSearchTokens } from '../understand-search-query.ts'
 
-export function flattenReferencedTypeFields(
+function flattenReferencedTypeFields(
 	referencedTypes:
 		| ReadonlyArray<{ name: string; definition: string }>
 		| undefined,
@@ -94,7 +94,7 @@ function buildPackageExportSearchFields(
  * Parent package identity folded into export candidates so aliases (tags),
  * `kodyId`, scoped name, and name leaf help pick among that package's exports.
  */
-export function buildPackageExportParentIdentityFields(input: {
+function buildPackageExportParentIdentityFields(input: {
 	kodyId: string
 	name: string
 	tags: ReadonlyArray<string>
@@ -107,7 +107,7 @@ export function buildPackageExportParentIdentityFields(input: {
 	]
 }
 
-export function buildPackageActionMatches(input: {
+function buildPackageActionMatches(input: {
 	query: string
 	meaningfulTokens: ReadonlyArray<string>
 	exports: ReadonlyArray<PackageSearchProjection['exports'][number]>
@@ -167,7 +167,7 @@ export function buildPackageActionMatches(input: {
  * when the query clearly targets the export (multi-term hit or strong score)
  * and at least one term hits export-local fields (not parent identity alone).
  */
-export function shouldPromotePackageExportCandidate(
+function shouldPromotePackageExportCandidate(
 	actionMatch: PackageActionMatch,
 ): boolean {
 	const exportLocalMatchedTermCount =

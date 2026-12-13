@@ -5,7 +5,9 @@ import { tooltipRows } from './tooltip-content.ts'
 import { useMemo } from 'react'
 import { defineChart } from '@tanstack/charts'
 import { Chart } from './chart.tsx'
-import { pie, polar, radialArc } from '@tanstack/charts/polar'
+import { pie, polar, radialArc, radialText } from '@tanstack/charts/polar'
+import { scaleLinear } from '@tanstack/charts/scales/linear'
+import { workbookContrastTextColor } from '#universal/workbook-display.ts'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { portal } from '@tanstack/charts/tooltip/portal'
 import {
@@ -15,6 +17,7 @@ import {
 } from '#client/charts/chart-theme.ts'
 
 type DonutSlice = {
+	id?: string
 	label: string
 	value: number
 	color: string
@@ -23,57 +26,104 @@ type DonutSlice = {
 type DonutChartProps = {
 	slices: Array<DonutSlice>
 	centerLabel: string
+	filled?: boolean
+	formatValue?: (value: number) => string
 	ariaLabel: string
 	/** Text shown when every slice is zero. */
 	emptyText?: string
 	showLegend?: boolean
+	sliceLabel?: 'value' | 'percentage'
 	size?: number
 }
 
 export function DonutChart(props: DonutChartProps) {
-	const { slices, centerLabel, ariaLabel } = props
+	const {
+		slices,
+		centerLabel,
+		filled = false,
+		sliceLabel,
+		ariaLabel,
+		formatValue = formatIntegerNumber,
+	} = props
 	const total = slices.reduce((sum, slice) => sum + slice.value, 0)
-	const definition = useMemo(
-		() =>
-			defineChart({
-				marks: [
-					polar({
-						scales: { angle: null, radius: null },
-						inset: 11,
-						marks: [
-							radialArc(
-								pie(
-									total > 0
-										? slices
-										: [{ label: centerLabel, value: 1, color: chartEmptyFill }],
-									{ value: 'value' },
-								),
-								{
-									key: 'label',
-									fill: (slice) => slice.color,
-									innerRadius: ({ radius }) => (radius * 53) / 79,
-								},
-							),
-						],
-					}),
-				],
-				scales: { x: null, y: null },
-				guides: false,
-				tooltip:
-					total > 0
-						? {
-								use: tooltip,
-								portal,
-								content: (points, context) =>
-									tooltipRows(points, context, (datum) => ({
-										label: datum.label,
-										value: `${formatIntegerNumber(datum.value)} (${formatPercentShare(datum.fraction)})`,
-									})),
-							}
-						: undefined,
-			}),
-		[slices, total, centerLabel],
-	)
+	const definition = useMemo(() => {
+		const arcs = pie(
+			total > 0
+				? slices
+				: [{ label: centerLabel, value: 1, color: chartEmptyFill }],
+			{ value: 'value' },
+		)
+		const labels =
+			sliceLabel && total > 0
+				? arcs.filter(({ fraction }) => fraction >= 0.04)
+				: []
+		return defineChart({
+			marks: [
+				polar({
+					scales: {
+						angle: null,
+						radius: null,
+						...(labels.length
+							? {
+									'slice-label-angle': {
+										channel: 'angle' as const,
+										scale: scaleLinear().domain([0, 2 * Math.PI]),
+									},
+									'slice-label-radius': {
+										channel: 'radius' as const,
+										scale: scaleLinear().domain([0, 1]),
+									},
+								}
+							: {}),
+					},
+					inset: 11,
+					marks: [
+						radialArc(arcs, {
+							key: (slice) => slice.id ?? slice.label,
+							fill: (slice) => slice.color,
+							innerRadius: ({ radius }) => (filled ? 0 : (radius * 53) / 79),
+						}),
+						...(labels.length
+							? [
+									radialText(labels, {
+										id: 'slice-data-labels',
+										angle: 'angle',
+										angleScale: 'slice-label-angle',
+										radius: () => (filled ? 0.65 : 0.83),
+										radiusScale: 'slice-label-radius',
+										key: (slice) => slice.id ?? slice.label,
+										text: (slice) =>
+											sliceLabel === 'percentage'
+												? formatPercentShare(slice.fraction)
+												: formatValue(slice.value),
+										fill: (slice) =>
+											/^#[0-9a-f]{6}$/i.test(slice.color)
+												? workbookContrastTextColor(slice.color)
+												: colors.text,
+										fontSize: 11,
+										fontWeight: 600,
+									}),
+								]
+							: []),
+					],
+				}),
+			],
+			scales: { x: null, y: null },
+			guides: false,
+			tooltip:
+				total > 0
+					? {
+							use: tooltip,
+							portal,
+							content: (points, context) =>
+								tooltipRows(points, context, (datum) => ({
+									label: datum.label,
+									value: `${formatValue(datum.value)} (${formatPercentShare(datum.fraction)})`,
+								})),
+						}
+					: undefined,
+		})
+	}, [slices, total, centerLabel, formatValue, filled, sliceLabel])
 	return (
 		<div
 			css={{
@@ -97,30 +147,32 @@ export function DonutChart(props: DonutChartProps) {
 					initialWidth={props.size ?? 180}
 					ariaLabel={ariaLabel}
 				/>
-				<div
-					css={{
-						position: 'absolute',
-						inset: 0,
-						display: 'flex',
-						flexDirection: 'column',
-						alignItems: 'center',
-						justifyContent: 'center',
-						pointerEvents: 'none',
-					}}
-				>
-					<span
+				{!filled && (
+					<div
 						css={{
-							color: colors.text,
-							fontSize: '26px',
-							fontWeight: typography.fontWeight.semibold,
+							position: 'absolute',
+							inset: 0,
+							display: 'flex',
+							flexDirection: 'column',
+							alignItems: 'center',
+							justifyContent: 'center',
+							pointerEvents: 'none',
 						}}
 					>
-						{formatIntegerNumber(total)}
-					</span>
-					<span css={{ color: colors.textMuted, fontSize: '11px' }}>
-						{centerLabel}
-					</span>
-				</div>
+						<span
+							css={{
+								color: colors.text,
+								fontSize: '26px',
+								fontWeight: typography.fontWeight.semibold,
+							}}
+						>
+							{formatValue(total)}
+						</span>
+						<span css={{ color: colors.textMuted, fontSize: '11px' }}>
+							{centerLabel}
+						</span>
+					</div>
+				)}
 			</div>
 			{props.showLegend !== false ? (
 				<ul
@@ -147,7 +199,7 @@ export function DonutChart(props: DonutChartProps) {
 							.filter((slice) => slice.value > 0)
 							.map((slice) => (
 								<li
-									key={slice.label}
+									key={slice.id ?? slice.label}
 									css={{
 										display: 'flex',
 										alignItems: 'center',
@@ -178,7 +230,7 @@ export function DonutChart(props: DonutChartProps) {
 											fontVariantNumeric: 'tabular-nums',
 										}}
 									>
-										{formatIntegerNumber(slice.value)} ·{' '}
+										{formatValue(slice.value)} ·{' '}
 										{formatPercentShare(slice.value / total)}
 									</span>
 								</li>

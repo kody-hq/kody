@@ -18,11 +18,6 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 
-export {
-	credentialStampConvertCodemodId as convertCredentialStampsCodemodId,
-	credentialStampConvertMessages as convertCredentialStampsMessages,
-}
-
 const packageManifestPath = 'package.json'
 
 function normalizeSnapshotPath(path: string) {

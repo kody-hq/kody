@@ -19,6 +19,7 @@ import {
 	upsertGrant,
 } from '#worker/orgs/access-writes.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
+import { reservePackagePreview } from '#worker/package-previews/repo.ts'
 import { insertEntitySource } from '#worker/repo/entity-sources.ts'
 import { insertRepoSession } from '#worker/repo/repo-sessions.ts'
 import { insertUserRepo } from '#worker/repo/user-repos.ts'
@@ -132,7 +133,7 @@ async function insertPackage(
 
 async function insertPlainRepo(
 	db: D1Database,
-	input: { ownerId: string; name: string },
+	input: { ownerId: string; name: string; isPrivate?: boolean },
 ) {
 	const repoId = crypto.randomUUID()
 	const sourceId = crypto.randomUUID()
@@ -142,6 +143,7 @@ async function insertPlainRepo(
 		user_id: ownerIdFromStored(input.ownerId),
 		name: input.name,
 		description: null,
+		is_private: input.isPrivate === false ? 0 : 1,
 		created_at: now,
 		updated_at: now,
 	})
@@ -359,6 +361,24 @@ test('a missing package points at packageList, which lists the bound org package
 	expect(listed.packages.map((pkg) => pkg.package_id)).toEqual([team.packageId])
 })
 
+test('packageList does not expose previews of packages visible to the caller', async () => {
+	const { db, boundToTeam, kentId, team, teamOrgId } = await setup()
+	expect(
+		await reservePackagePreview({
+			db,
+			id: crypto.randomUUID(),
+			orgId: teamOrgId,
+			creatorUserId: kentId,
+			sourcePackageId: team.packageId,
+			sourceId: team.sourceId,
+			sourceCommit: 'commit-1',
+		}),
+	).not.toBeNull()
+
+	const listed = await listPackagesCapability.handler({}, boundToTeam)
+	expect(listed.packages.map((pkg) => pkg.package_id)).toEqual([team.packageId])
+})
+
 test('a package whose source record is missing reports a data-integrity failure, not an org binding', async () => {
 	const { db, boundToTeam, teamOrgId } = await setup()
 	await insertPackage(db, {
@@ -462,6 +482,74 @@ test('plain repos list and open in the bound team org', async () => {
 			sourceId: teamRepo.sourceId,
 			userId: teamOrgId,
 		}),
+	)
+})
+
+test('repoList lists private plain repos only with org-wide package:read', async () => {
+	const { db, audit, kentId, teamOrgId, team, context } = await setup()
+	const privateRepo = await insertPlainRepo(db, {
+		ownerId: teamOrgId,
+		name: 'secret-notes',
+	})
+	const publicRepo = await insertPlainRepo(db, {
+		ownerId: teamOrgId,
+		name: 'public-notes',
+		isPrivate: false,
+	})
+	const memberEmail = 'member@example.com'
+	const memberId = testStableUserIdFromEmail(memberEmail)
+	await addOrgMember({
+		db,
+		orgId: teamOrgId,
+		userId: memberId,
+		role: 'member',
+		invitedByUserId: kentId,
+		audit,
+	})
+	// package:read on one package passes the capability's surface check but
+	// must not reveal every private plain repo.
+	await upsertGrant({
+		db,
+		orgId: teamOrgId,
+		resourceType: 'package',
+		resourceId: team.packageId,
+		subject: { type: 'user', id: memberId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: kentId,
+		audit,
+	})
+	const member = context({
+		personId: memberId,
+		username: 'member',
+		email: memberEmail,
+		org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
+	})
+	const listedByMember = await repoListCapability.handler({}, member)
+	expect(listedByMember.repos.map((repo) => repo.repo_id)).toEqual([
+		publicRepo.repoId,
+	])
+
+	await upsertGrant({
+		db,
+		orgId: teamOrgId,
+		resourceType: 'org',
+		resourceId: teamOrgId,
+		subject: { type: 'user', id: memberId },
+		preset: null,
+		permissions: ['package:read'],
+		createdByUserId: kentId,
+		audit,
+	})
+	const reader = context({
+		personId: memberId,
+		username: 'member',
+		email: memberEmail,
+		org: { id: teamOrgId, slug: 'rocket-co', role: 'member' },
+	})
+	const listedByReader = await repoListCapability.handler({}, reader)
+	expect(listedByReader.repos.map((repo) => repo.repo_id).sort()).toEqual(
+		[privateRepo.repoId, publicRepo.repoId].sort(),
 	)
 })
 

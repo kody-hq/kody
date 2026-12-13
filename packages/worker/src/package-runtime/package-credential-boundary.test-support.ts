@@ -282,6 +282,7 @@ export async function buildModule(
 	sourceFiles: Record<string, string>,
 	entryPoint = 'entry.ts',
 	rootPackageId?: string,
+	attachPublishedArtifacts?: boolean,
 ) {
 	return await buildKodyModuleBundle({
 		env,
@@ -289,6 +290,7 @@ export async function buildModule(
 		userId,
 		sourceFiles,
 		entryPoint,
+		attachPublishedArtifacts,
 		...(rootPackageId ? { rootPackageId } : {}),
 	})
 }
@@ -333,7 +335,11 @@ export async function publishDependent(
 export async function runModule(
 	userId: string,
 	sourceFiles: Record<string, string>,
-	options: { entryPoint?: string; asPackage?: PublishedPackage } = {},
+	options: {
+		entryPoint?: string
+		asPackage?: PublishedPackage
+		attachPublishedArtifacts?: boolean
+	} = {},
 ) {
 	const { asPackage } = options
 	return await runBundledModuleWithRegistry(
@@ -344,6 +350,7 @@ export async function runModule(
 			sourceFiles,
 			options.entryPoint,
 			asPackage?.packageId,
+			options.attachPublishedArtifacts,
 		),
 		undefined,
 		{

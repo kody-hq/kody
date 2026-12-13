@@ -19,7 +19,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { collectLiteralImportNodes } from '#worker/package-runtime/import-specifiers.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 
-export const executeThinGlueClasses = [
+const executeThinGlueClasses = [
 	'thin_single_export',
 	'thin_few_exports',
 	'glue',

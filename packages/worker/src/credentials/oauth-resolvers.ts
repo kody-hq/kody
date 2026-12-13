@@ -31,6 +31,7 @@ import {
 	refusalLinkOrgSlug,
 } from './fill-placement-enforcement.ts'
 import { loadPinnedOrgId } from './personal-credentials.ts'
+import { resolveOAuthHostEditHref } from './oauth-host-edit-href.ts'
 
 export type IntegrationNameLookup = {
 	owner: 'org' | 'personal'
@@ -247,6 +248,16 @@ export const integrationTokenResolver: CredentialResolver<'integration-token'> =
 						{
 							requiredHosts: joined.connection.requiredHosts,
 							apiBaseUrl: joined.app.apiBaseUrl,
+							editHostsHref: lookup.credentialId
+								? await resolveOAuthHostEditHref({
+										db: input.env.APP_DB,
+										ownerId: lookup.ownerId,
+										credentialId: lookup.credentialId,
+										request: input.actor,
+										baseUrl: input.baseUrl,
+										builtIn: joined.lane === 'platform',
+									})
+								: undefined,
 						},
 						credential.requestHost,
 					)

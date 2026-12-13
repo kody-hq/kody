@@ -150,7 +150,7 @@ const sessionInjectSchema = z.discriminatedUnion('kind', [
 
 export type LoginExchange = z.infer<typeof loginExchangeSchema>
 
-export type LoginSessionPlacement =
+type LoginSessionPlacement =
 	| { kind: 'header'; name: string; value: string }
 	| { kind: 'query'; param: string; value: string }
 

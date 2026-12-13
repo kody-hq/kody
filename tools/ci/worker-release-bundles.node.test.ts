@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, test } from 'vitest'
+import { retainClientAssets } from '../retain-client-assets.ts'
 import {
+	packageAppReleaseWorkers,
 	readReleaseBundles,
 	recordReleaseBundles,
 	releaseVersionMatches,
@@ -15,6 +17,8 @@ test('rejects wrong trees, changed deployable files, and missing Worker entries'
 		const entries = [
 			'platform/platform-worker.js',
 			'runtime/runtime-worker.js',
+			'compute/app-compute-worker.js',
+			'front/package-app-front.js',
 			'origin/server/index.js',
 			'origin/client/assets/client.js',
 		]
@@ -24,6 +28,13 @@ test('rejects wrong trees, changed deployable files, and missing Worker entries'
 			await writeFile(file, 'export default {}')
 		}
 		await recordReleaseBundles(root, 'tested-tree')
+		await writeFile(
+			path.join(
+				root,
+				'origin/server/release.kody-pr-42-rehearsal-gate.wrangler.json',
+			),
+			'{}',
+		)
 		await expect(
 			readReleaseBundles(root, 'tested-tree'),
 		).resolves.toMatchObject({
@@ -43,6 +54,56 @@ test('rejects wrong trees, changed deployable files, and missing Worker entries'
 		await expect(recordReleaseBundles(root, 'tested-tree')).rejects.toThrow(
 			'Worker artifact hash mismatch: runtime',
 		)
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
+})
+
+test('verifies package-app bundles after origin carries forward client assets', async () => {
+	const root = await mkdtemp(path.join(tmpdir(), 'worker-release-'))
+	try {
+		const previousDirectory = path.join(root, 'previous')
+		const archiveDirectory = path.join(root, 'archive')
+		const clientDirectory = path.join(root, 'origin/client')
+		const retained = 'client-oldhash01.js'
+		const now = Date.now()
+		for (const entry of [
+			'platform/platform-worker.js',
+			'runtime/runtime-worker.js',
+			'compute/app-compute-worker.js',
+			'front/package-app-front.js',
+			'origin/server/index.js',
+			'origin/client/assets/client-newhash01.js',
+			`previous/assets/${retained}`,
+		]) {
+			const file = path.join(root, entry)
+			await mkdir(path.dirname(file), { recursive: true })
+			await writeFile(file, 'export default {}')
+		}
+		await writeFile(
+			path.join(previousDirectory, 'manifest.json'),
+			JSON.stringify({ [retained]: now - 1 }),
+		)
+		await recordReleaseBundles(root, 'tested-tree')
+		retainClientAssets({
+			clientDirectory,
+			previousDirectory,
+			archiveDirectory,
+			now,
+		})
+		await expect(
+			readFile(path.join(archiveDirectory, 'assets', retained), 'utf8'),
+		).resolves.toBe('export default {}')
+		await expect(readReleaseBundles(root, 'tested-tree')).rejects.toThrow(
+			'Worker artifact hash mismatch: origin',
+		)
+		await expect(
+			readReleaseBundles(root, 'tested-tree', packageAppReleaseWorkers),
+		).resolves.toMatchObject({ tree: 'tested-tree' })
+		await writeFile(path.join(root, 'front/package-app-front.js'), 'changed')
+		await expect(
+			readReleaseBundles(root, 'tested-tree', packageAppReleaseWorkers),
+		).rejects.toThrow('Worker artifact hash mismatch: front')
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}

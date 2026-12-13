@@ -62,6 +62,7 @@ export type InboundDelivery = {
 	subscriptionEffectLeaseAt?: string
 	subscriptionEffectRetryAt?: string
 	subscriptionEffectAttemptCount?: number
+	subscriptionEffectFastRetryUsedAt?: string
 	subscriptionEffectDeadLetterAt?: string
 	subscriptionEffectLastError?: string
 }
@@ -244,6 +245,12 @@ export function parseInboundDeliveryDetailJson(
 							detail.subscriptionEffectAttemptCount,
 					}
 				: {}),
+			...(typeof detail.subscriptionEffectFastRetryUsedAt === 'string'
+				? {
+						subscriptionEffectFastRetryUsedAt:
+							detail.subscriptionEffectFastRetryUsedAt,
+					}
+				: {}),
 			...(typeof detail.subscriptionEffectDeadLetterAt === 'string'
 				? {
 						subscriptionEffectDeadLetterAt:
@@ -254,39 +261,6 @@ export function parseInboundDeliveryDetailJson(
 				? { subscriptionEffectLastError: detail.subscriptionEffectLastError }
 				: {}),
 		}
-	} catch {
-		return null
-	}
-}
-
-export function parseStrictInboundDeliveryDetailJson(
-	detailJson: unknown,
-): InboundDelivery | null {
-	const delivery = parseInboundDeliveryDetailJson(detailJson)
-	if (!delivery || typeof detailJson !== 'string') return null
-	try {
-		const raw = JSON.parse(detailJson) as unknown
-		if (
-			typeof raw !== 'object' ||
-			raw == null ||
-			!('state' in raw) ||
-			raw.state !== delivery.state
-		) {
-			return null
-		}
-		const record = raw as Record<string, unknown>
-		for (const field of ['cleanupRetryAt', 'reconcileAfter'] as const) {
-			const value = record[field]
-			if (
-				field in record &&
-				(typeof value !== 'string' ||
-					!Number.isFinite(Date.parse(value)) ||
-					new Date(value).toISOString() !== value)
-			) {
-				return null
-			}
-		}
-		return delivery
 	} catch {
 		return null
 	}

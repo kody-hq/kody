@@ -25,7 +25,7 @@ const mcpServerLogoCacheControl = 'private, no-store'
  * Relative serving path for a user-added MCP server favicon. `v` is the
  * content hash so a re-fetch busts the private cache key.
  */
-export function buildMcpServerLogoPath(server: {
+function buildMcpServerLogoPath(server: {
 	id: string
 	logoKey: string | null
 }): string | null {
@@ -176,7 +176,7 @@ export async function deleteMcpServerLogoAsset(input: {
 	}
 }
 
-export async function getMcpServerLogoObject(input: {
+async function getMcpServerLogoObject(input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string
 }): Promise<R2ObjectBody | null> {

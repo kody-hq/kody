@@ -29,7 +29,7 @@ export type StableAccountMailboxEmailObjectRef =
 		source: AccountMailboxEmailObjectSource
 	}
 
-export function mailboxBlobReferenceToAccountObjectRef(
+function mailboxBlobReferenceToAccountObjectRef(
 	reference: MailboxBlobReference,
 ): AccountMailboxEmailObjectRef {
 	return {

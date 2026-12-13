@@ -114,6 +114,7 @@ vi.mock('#worker/identity/background-mcp-user.ts', () => ({
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
+	findCompetingPackagePublishes: async () => [],
 	beginRunRecord: (
 		...args: Parameters<typeof RunRecordsServiceModule.beginRunRecord>
 	) => runRecordMocks.beginRunRecord(...args),
@@ -868,7 +869,8 @@ test('a durable publish that loses the HEAD race fails off Sentry and reopens re
 		status: 'errored',
 		lastError: expect.stringMatching(/^Publish workflow: .* Package state: /),
 	})
-	expect(result.run?.lastError).toContain(race)
+	expect(result.run?.lastError).toContain(race.split(' Retry')[0])
+	expect(result.run?.lastError).not.toContain('Retry the publish')
 	expect(result.externalCheckUntil).not.toBeNull()
 })
 
@@ -1784,7 +1786,9 @@ test('a reconciled push superseded by a newer publish fails once as the owner ou
 	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
 	expect(findRun(created.id)).toMatchObject({
 		status: 'errored',
-		lastError: `Publishing pushed commit commit-new returned superseded: ${publishedCommitMovedDuringPublishMessage}`,
+		lastError:
+			'Publishing pushed commit commit-new returned superseded: The published commit moved while this publish was running.',
+		retryHint: null,
 	})
 })
 

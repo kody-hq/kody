@@ -51,6 +51,26 @@ test('ordinary document reads remain allowed', async () => {
 	expect(state.match).toHaveBeenCalledWith('/pricing')
 })
 
+test('the billing document reads primary but overview still opts into replica reads', async () => {
+	const billing = new Request('https://kody.test/@team/-/billing')
+	state.match.mockReturnValue([
+		[],
+		{},
+		{ id: '/_app/@{$orgSlug}_/-/billing', options: {} },
+	])
+	expect(await rejectUnsupportedRouteMethod(billing)).toBeUndefined()
+	expect(state.allowReplicaReads).not.toHaveBeenCalled()
+
+	const overview = new Request('https://kody.test/@team/-/overview')
+	state.match.mockReturnValue([
+		[],
+		{},
+		{ id: '/_app/@{$orgSlug}_/-/overview', options: {} },
+	])
+	expect(await rejectUnsupportedRouteMethod(overview)).toBeUndefined()
+	expect(state.allowReplicaReads).toHaveBeenCalledWith(overview)
+})
+
 test('reads of POST-only protocols return 405 instead of rendering a document', async () => {
 	state.match.mockReturnValue([
 		[],

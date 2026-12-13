@@ -1,23 +1,13 @@
 /**
- * Which credentials a package uses in its owner org, including through the
- * packages it imports (the whole recorded import graph), for transfer dry
- * runs. Three ways a package reaches a credential:
- *
- * - `mapping`: a published need resolves through a stored mapping.
- * - `auto`: a need in the published needs closure (own and inherited) that
- *   auto-resolves to it with no mapping.
- * - `name`: a `{{secret:name}}` placeholder in its bundle or a dependency's
- *   bundle, which fills from the run org's secret of that name.
- *
- * `literal` is weaker: a dependency or the package names the credential in a
- * string literal (for example an SDK option), which may or may not reach it.
- * A package whose bundle or closure cannot be read is `unknown`, never "uses
- * nothing". Names built at runtime stay invisible.
+ * Scans source-org credential use across a package's recorded import graph.
+ * For match types, caller pools, and unknown results, see “Credentials the
+ * packages use” in docs/contributing/package-transfer.md.
  */
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { UsableCredential } from '#worker/credentials/credential-candidates.ts'
@@ -28,24 +18,51 @@ import {
 import { parseCredentialMappingIds } from '#worker/credentials/credential-mappings.ts'
 import { resolveDeclaredCredentialNeed } from '#worker/credentials/resolve-declared-credential-need.ts'
 import { createCredentialBundleScanner } from './credential-bundle-scan.ts'
-import { readCredentialCallerScopes } from './credential-caller-scopes.ts'
+import {
+	callerScopesDeferredReason,
+	readCredentialCallerScopes,
+	type createCallerScopePass,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import { readCredentialNeedsForScan } from './credential-needs-for-scan.ts'
 
-/** Reads one call makes at most (bundles plus closures), and its time cap. */
+/** Limits for bundle and closure reads and the scan time. */
 export const packageTransferCredentialUseBudget = {
 	concurrency: 8,
 	maxReads: 3_000,
 	budgetMs: 25_000,
 	/**
 	 * A page's first package is read to the end past `budgetMs`, up to this
-	 * long and `maxReads`, so one large package always progresses a page.
+	 * long and `maxReads`, so a package that exceeds the normal page budget
+	 * can still be classified.
 	 */
 	leadBudgetMs: 90_000,
+	/**
+	 * Computing caller scopes on a cache miss, outside the page budget. Pages
+	 * of one scan share the cached result.
+	 */
+	callerScopesBudgetMs: 60_000,
 } as const
 
-export type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
+export const workflowCredentialUsePageSize = 8
+export const applyCredentialDigestPageSize = 4
+export const workflowCredentialUseBudget = {
+	...packageTransferCredentialUseBudget,
+	concurrency: 2,
+	maxReads: 512,
+	budgetMs: 8_000,
+} as const
 
-export type PackageCredentialUseEntry = {
+export { callerScopesDeferredReason }
+
+/** A page stalled on caller scopes is transient: a retry recomputes them. */
+export function isCallerScopesDeferral(reason: string | undefined) {
+	return reason?.includes(callerScopesDeferredReason) ?? false
+}
+
+type PackageCredentialUseHow = 'mapping' | 'auto' | 'name' | 'literal'
+
+type PackageCredentialUseEntry = {
 	credential_id: string
 	credential: string
 	/** The imported package the use comes through; null for the package itself. */
@@ -70,7 +87,7 @@ export type PackageCredentialUse = {
 	digest?: string
 }
 
-export type CredentialUsePackage = {
+type CredentialUsePackage = {
 	id: string
 	name: string
 	sourceId: string
@@ -83,6 +100,12 @@ type ArtifactRow = {
 	dependencies_json: string
 	bundle_sha256: string | null
 	updated_at: string | null
+}
+
+function artifactMetadataKey(
+	row: Pick<ArtifactRow, 'source_id' | 'kv_key'> & { artifact_rowid: number },
+) {
+	return [row.source_id, row.kv_key, row.artifact_rowid]
 }
 
 type Dependency = {
@@ -102,9 +125,10 @@ type MappingRow = {
 }
 
 function parseDependencies(json: string): Array<Dependency> | null {
+	if (json.length > 128 * 1024) return null
 	try {
 		const parsed: unknown = JSON.parse(json || '[]')
-		if (!Array.isArray(parsed)) return null
+		if (!Array.isArray(parsed) || parsed.length > 512) return null
 		return parsed.flatMap((entry) => {
 			if (!entry || typeof entry !== 'object') return []
 			const record = entry as Record<string, unknown>
@@ -144,29 +168,43 @@ function parseIds(json: string): Array<string> {
 	}
 }
 
-async function rows<T>(
-	db: D1Database,
-	sql: string,
-	...binds: Array<string>
-): Promise<Array<T>> {
-	const { results } = await db
-		.prepare(sql)
-		.bind(...binds)
-		.all<T>()
-	return results ?? []
+const metadataPageSize = 128
+
+function metadataReader(db: D1Database, canRead: () => boolean) {
+	return async function rows<T>(
+		sql: string,
+		binds: Array<string>,
+		order: ReadonlyArray<string>,
+		key: (row: T) => ReadonlyArray<string | number>,
+	): Promise<Array<T>> {
+		const rows: Array<T> = []
+		let after: ReadonlyArray<string | number> = []
+		const columns = order.join(', ')
+		for (;;) {
+			if (!canRead()) throw new CredentialScanMetadataDeadline()
+			const seek = after.length
+				? `AND (${columns}) > (${after.map(() => '?').join(', ')})`
+				: ''
+			const { results } = await db
+				.prepare(`${sql} ${seek} ORDER BY ${columns} LIMIT ${metadataPageSize}`)
+				.bind(...binds, ...after)
+				.all<T>()
+			rows.push(...results)
+			const last = results.at(-1)
+			if (!last || results.length < metadataPageSize) return rows
+			after = key(last)
+		}
+	}
 }
 
-/**
- * Credential use of each package in `packages`, all owned by `ownerId`,
- * against the owner-org credentials in `credentials`. Bounded by `budget`:
- * packages it cannot finish are `unknown`.
- */
+class CredentialScanMetadataDeadline extends Error {}
+
 /**
  * Bump when the scanner's logic changes: every cached result keyed under the
  * old version stops matching.
  */
-export const credentialUseScannerVersion = 15
-export const credentialUseCacheTtlSeconds = 86_400
+export const credentialUseScannerVersion = 18
+const credentialUseCacheTtlSeconds = 86_400
 
 async function sha256Hex(text: string) {
 	const digest = await crypto.subtle.digest(
@@ -178,123 +216,55 @@ async function sha256Hex(text: string) {
 		.join('')
 }
 
-export async function scanPackagesCredentialUse(input: {
-	env: Env
-	ownerId: string
-	packages: ReadonlyArray<CredentialUsePackage>
-	credentials: ReadonlyArray<UsableCredential>
-	budget?: {
-		concurrency: number
-		maxReads: number
-		budgetMs: number
-		leadBudgetMs?: number
-	}
-	nowMs?: () => number
-	/** Only compute each package's input digest from D1; read no bundles. */
-	digestsOnly?: boolean
-}): Promise<Array<PackageCredentialUse>> {
-	const budget = input.budget ?? packageTransferCredentialUseBudget
-	const nowMs = input.nowMs ?? Date.now
-	const startedAt = nowMs()
-	const db = input.env.APP_DB
-	const kv = (input.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
-		.BUNDLE_ARTIFACTS_KV
-	// Results only (ids, names, refs), never values, keyed by a digest of
-	// every D1 input the scan reads, so apply can trust a dry run's pages.
-	const cache = (input.env as Env & { CREDENTIAL_USE_CACHE_KV?: KVNamespace })
-		.CREDENTIAL_USE_CACHE_KV
-	if (input.packages.length === 0) return []
-	const sourceIdsJson = JSON.stringify(input.packages.map((p) => p.sourceId))
-	const packageIdsJson = JSON.stringify(input.packages.map((p) => p.id))
-	const [
-		sources,
-		artifacts,
-		mappings,
-		packageKeyRows,
-		publishedSources,
-		redirects,
-	] = await Promise.all([
-		rows<{
-			id: string
-			published_commit: string | null
-			serving_commit: string | null
-			updated_at: string | null
-		}>(
-			db,
-			`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
-			 WHERE user_id = ?1 AND entity_kind = 'package'
-			   AND id IN (SELECT value FROM json_each(?2))`,
-			input.ownerId,
-			sourceIdsJson,
-		),
-		rows<ArtifactRow>(
-			db,
-			`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
-			   a.bundle_sha256, a.updated_at
-			 FROM published_bundle_artifacts a
-			 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
-			 WHERE a.user_id = ?1
-			   AND a.source_id IN (SELECT value FROM json_each(?2))
-			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)
-			 ORDER BY a.source_id, a.kv_key`,
-			input.ownerId,
-			sourceIdsJson,
-		),
-		rows<MappingRow>(
-			db,
-			`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
-			 FROM credential_mappings
-			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))
-			 ORDER BY package_id, need_key, target, person_user_id, enablement_id`,
-			input.ownerId,
-			packageIdsJson,
-		),
-		// Keys bound to each package take part in its auto-resolve and shadow
-		// an org secret of the same name, as in a run.
-		rows<{
-			id: string
-			name: string
-			kind: string
-			provider: string | null
-			allowed_hosts: string
-			package_id: string
-			expires_at: string | null
-			bucket_expires_at: string | null
-		}>(
-			db,
-			`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
+async function readCredentialUseOwnerMetadata(
+	ownerId: string,
+	rows: ReturnType<typeof metadataReader>,
+) {
+	// Keys bound to each package take part in its auto-resolve and shadow
+	// an org secret of the same name, as in a run.
+	const packageKeyRows = await rows<{
+		id: string
+		name: string
+		kind: string
+		provider: string | null
+		allowed_hosts: string
+		package_id: string
+		expires_at: string | null
+		bucket_expires_at: string | null
+	}>(
+		`SELECT e.id, e.name, e.kind, e.provider, e.allowed_hosts,
 				b.binding_key AS package_id, e.expires_at, b.expires_at AS bucket_expires_at
 			 FROM secret_entries e JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ?1 AND b.scope = 'package'
 			   AND e.deleted_at IS NULL AND b.deleted_at IS NULL
 			   AND e.id IS NOT NULL
-			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''
-			 ORDER BY b.binding_key, e.name`,
-			input.ownerId,
-		),
-		// Permanent: snapshot closure reconstruction follows current imports,
-		// including transitive imports absent from recorded bundle metadata.
-		rows<{
-			id: string
-			name: string
-			source_id: string
-			published_commit: string | null
-			serving_commit: string | null
-			held_commit: string | null
-		}>(
-			db,
-			`SELECT p.id, p.name, p.source_id, s.published_commit,
+			   AND e.encrypted_value IS NOT NULL AND e.encrypted_value != ''`,
+		[ownerId],
+		['b.binding_key', 'e.name', 'e.id'],
+		(row) => [row.package_id, row.name, row.id],
+	)
+	// Permanent: snapshot closure reconstruction follows current imports,
+	// including transitive imports absent from recorded bundle metadata.
+	const publishedSources = await rows<{
+		id: string
+		name: string
+		source_id: string
+		published_commit: string | null
+		serving_commit: string | null
+		held_commit: string | null
+	}>(
+		`SELECT p.id, p.name, p.source_id, s.published_commit,
 					s.serving_commit, s.held_commit
 			 FROM saved_packages p
 			 LEFT JOIN entity_sources s ON s.id = p.source_id AND s.user_id = p.user_id
 			   AND s.deleted_at IS NULL
-			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL
-				ORDER BY p.name, p.source_id`,
-			input.ownerId,
-		),
-		rows<{ name: string; package_id: string }>(
-			db,
-			`WITH active_orgs AS (
+			 WHERE p.user_id = ?1 AND p.deleted_at IS NULL`,
+		[ownerId],
+		['p.name'],
+		(row) => [row.name],
+	)
+	const redirects = await rows<{ name: string; package_id: string }>(
+		`WITH active_orgs AS (
 					SELECT id, slug FROM orgs WHERE deleted_at IS NULL AND suspended_at IS NULL
 				), claimed_handles AS (
 					SELECT h.handle, h.org_id FROM handles h JOIN active_orgs o ON o.id = h.org_id
@@ -308,11 +278,179 @@ export async function scanPackagesCredentialUse(input: {
 				FROM saved_packages p
 				JOIN package_owner_redirects r ON r.package_id = p.id
 				JOIN owner_names n ON n.org_id = r.old_owner_id
-				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1
-				ORDER BY name, r.package_id`,
-			input.ownerId,
+				WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND r.old_owner_id != ?1`,
+		[ownerId],
+		["'@' || n.handle || '/' || r.old_slug", 'r.package_id'],
+		(row) => [row.name, row.package_id],
+	)
+	return {
+		packageKeyRows,
+		publishedSourcesDigest: await sha256Hex(
+			JSON.stringify([publishedSources, redirects]),
 		),
-	])
+		packageIdByName: new Map(publishedSources.map((pkg) => [pkg.name, pkg.id])),
+		packageIdBySource: new Map(
+			publishedSources.map((pkg) => [pkg.source_id, pkg.id]),
+		),
+		redirectedPackageIdByName: new Map(
+			redirects.map((redirect) => [redirect.name, redirect.package_id]),
+		),
+	}
+}
+
+function ownerMetadataDigest(
+	metadata: Awaited<ReturnType<typeof readCredentialUseOwnerMetadata>>,
+) {
+	return sha256Hex(
+		JSON.stringify([metadata.publishedSourcesDigest, metadata.packageKeyRows]),
+	)
+}
+
+export function createCredentialUseOwnerMetadataReader(
+	db: D1Database,
+	ownerId: string,
+) {
+	let metadata: ReturnType<typeof readCredentialUseOwnerMetadata> | undefined
+	let digest: Promise<string> | undefined
+	return {
+		read(rows: ReturnType<typeof metadataReader>) {
+			return (metadata ??= readCredentialUseOwnerMetadata(ownerId, rows).then(
+				async (value) => {
+					digest = ownerMetadataDigest(value)
+					await digest
+					return value
+				},
+			))
+		},
+		snapshotDigest: () => digest,
+		async currentDigest() {
+			return ownerMetadataDigest(
+				await readCredentialUseOwnerMetadata(
+					ownerId,
+					metadataReader(db, () => true),
+				),
+			)
+		},
+	}
+}
+
+/** Scan source-org credential use; report unfinished packages as unknown. */
+export async function scanPackagesCredentialUse(
+	input: Parameters<typeof scanPackagesCredentialUseWithinBudget>[0],
+): Promise<Array<PackageCredentialUse>> {
+	try {
+		return await scanPackagesCredentialUseWithinBudget(input)
+	} catch (error) {
+		if (!(error instanceof CredentialScanMetadataDeadline)) throw error
+		return input.packages.map((pkg) => ({
+			package_id: pkg.id,
+			package: pkg.name,
+			status: 'unknown',
+			unknown_reason: 'credential metadata not read (scan budget)',
+			deferred: true,
+			uses: [],
+		}))
+	}
+}
+
+async function scanPackagesCredentialUseWithinBudget(input: {
+	env: Env
+	ownerId: string
+	packages: ReadonlyArray<CredentialUsePackage>
+	credentials: ReadonlyArray<UsableCredential>
+	excludedAppPackageIds?: ReadonlySet<string>
+	budget?: {
+		concurrency: number
+		maxReads: number
+		budgetMs: number
+		leadBudgetMs?: number
+		callerScopesBudgetMs?: number
+	}
+	nowMs?: () => number
+	/** Only compute each package's input digest from D1; read no bundles. */
+	digestsOnly?: boolean
+	callerScopePackageIds?: ReadonlyArray<string>
+	callerScopePaging?: CallerScopePaging
+	callerScopePass?: ReturnType<typeof createCallerScopePass>
+	readOwnerMetadata?: ReturnType<
+		typeof createCredentialUseOwnerMetadataReader
+	>['read']
+}): Promise<Array<PackageCredentialUse>> {
+	const budget = input.budget ?? packageTransferCredentialUseBudget
+	const nowMs = input.nowMs ?? Date.now
+	const startedAt = nowMs()
+	const leadBudgetMs = Math.max(
+		budget.budgetMs,
+		budget.leadBudgetMs ?? budget.budgetMs,
+	)
+	const rows = metadataReader(
+		input.env.APP_DB,
+		() => input.digestsOnly || nowMs() - startedAt < leadBudgetMs,
+	)
+	const kv = (input.env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
+		.BUNDLE_ARTIFACTS_KV
+	// Results only (ids, names, refs), never values, keyed by a digest of
+	// every D1 input the scan reads, so apply can trust a dry run's pages.
+	const cache = (input.env as Env & { CREDENTIAL_USE_CACHE_KV?: KVNamespace })
+		.CREDENTIAL_USE_CACHE_KV
+	if (input.packages.length === 0) return []
+	const sourceIdsJson = JSON.stringify(input.packages.map((p) => p.sourceId))
+	const packageIdsJson = JSON.stringify(input.packages.map((p) => p.id))
+	const sources = await rows<{
+		id: string
+		published_commit: string | null
+		serving_commit: string | null
+		updated_at: string | null
+	}>(
+		`SELECT id, published_commit, serving_commit, updated_at FROM entity_sources
+			 WHERE user_id = ?1 AND entity_kind = 'package'
+			   AND id IN (SELECT value FROM json_each(?2))`,
+		[input.ownerId, sourceIdsJson],
+		['id'],
+		(row) => [row.id],
+	)
+	const artifacts = await rows<ArtifactRow & { artifact_rowid: number }>(
+		`SELECT a.source_id, a.published_commit, a.kv_key, a.dependencies_json,
+			   a.bundle_sha256, a.updated_at, a.rowid AS artifact_rowid
+			 FROM json_each(?2) wanted
+			 CROSS JOIN published_bundle_artifacts a
+			 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
+			 WHERE a.user_id = ?1
+			   AND a.source_id = wanted.value
+			   AND (s.serving_commit IS NULL OR a.published_commit = s.serving_commit)`,
+		[input.ownerId, sourceIdsJson],
+		['a.source_id', 'a.kv_key', 'a.rowid'],
+		artifactMetadataKey,
+	)
+	const mappingOrder = [
+		'package_id',
+		'need_key',
+		'target',
+		'person_user_id',
+		'enablement_id',
+	] as const
+	const mappings = await rows<MappingRow>(
+		`SELECT package_id, need_key, target, person_user_id, enablement_id, credential_ids_json
+			 FROM credential_mappings
+			 WHERE org_id = ?1 AND package_id IN (SELECT value FROM json_each(?2))`,
+		[input.ownerId, packageIdsJson],
+		mappingOrder,
+		(row) => mappingOrder.map((column) => row[column]),
+	)
+	const mappingsByPackage = new Map<string, Array<MappingRow>>()
+	for (const row of mappings) {
+		const own = mappingsByPackage.get(row.package_id) ?? []
+		own.push(row)
+		mappingsByPackage.set(row.package_id, own)
+	}
+	const {
+		packageKeyRows,
+		publishedSourcesDigest,
+		packageIdByName,
+		packageIdBySource,
+		redirectedPackageIdByName,
+	} = await (input.readOwnerMetadata?.(rows) ??
+		readCredentialUseOwnerMetadata(input.ownerId, rows))
 	// Needs are read at the commit runtime serves (`servingCommitForSource`).
 	const servingCommit = new Map(
 		sources.map((row) => [row.id, row.serving_commit ?? row.published_commit]),
@@ -365,46 +503,115 @@ export async function scanPackagesCredentialUse(input: {
 			)
 		}
 	}
-	const dependencyArtifacts =
-		dependencyKeys.size === 0
-			? []
-			: await rows<ArtifactRow & { artifact_kind: string }>(
-					db,
-					`SELECT source_id, published_commit, kv_key, dependencies_json,
-					   artifact_kind, bundle_sha256, updated_at
-					 FROM published_bundle_artifacts
-					 WHERE source_id IN (SELECT value FROM json_each(?1))
-					   AND artifact_kind IN ('importable-module', 'module')
-					 ORDER BY source_id, kv_key`,
-					JSON.stringify([
-						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
-					]),
-				)
 	// Retention drops artifact rows of commits a dependency no longer
 	// publishes or serves, while importers still pin them. Static imports are
 	// bundled into the importer, so its own bundle covers that code; dynamic
 	// imports load the dependency's serving commit, which stands in here.
-	const dependencySources =
-		dependencyKeys.size === 0
-			? []
-			: await rows<{
-					id: string
-					published_commit: string | null
-					serving_commit: string | null
-				}>(
-					db,
-					`SELECT id, published_commit, serving_commit FROM entity_sources
-					 WHERE id IN (SELECT value FROM json_each(?1))`,
-					JSON.stringify([
-						...new Set([...dependencyKeys.values()].map((d) => d.sourceId)),
-					]),
-				)
-	const dependencyServing = new Map(
-		dependencySources.map((row) => [
-			row.id,
-			row.serving_commit ?? row.published_commit,
-		]),
+	const leadSourceId = input.packages[0]?.sourceId
+	const leadDependencySourceIds = new Set(
+		(leadSourceId ? (dependenciesBySource.get(leadSourceId) ?? []) : []).map(
+			(dependency) => dependency.sourceId,
+		),
 	)
+	const laterDependencySourceIds = new Set<string>()
+	for (const dependency of dependencyKeys.values()) {
+		if (input.digestsOnly) {
+			leadDependencySourceIds.add(dependency.sourceId)
+			continue
+		}
+		if (!leadDependencySourceIds.has(dependency.sourceId)) {
+			laterDependencySourceIds.add(dependency.sourceId)
+		}
+	}
+	const laterRows = metadataReader(
+		input.env.APP_DB,
+		() => input.digestsOnly || nowMs() - startedAt < budget.budgetMs,
+	)
+	const dependencyServing = new Map<string, string>()
+	const loadedDependencySourceIds = new Set<string>()
+	const loadDependencySources = async (
+		ids: ReadonlyArray<string>,
+		reader: typeof rows,
+	) => {
+		for (const sourceIds of chunkArray(ids, metadataPageSize)) {
+			const dependencySources = await reader<{
+				id: string
+				published_commit: string | null
+				serving_commit: string | null
+			}>(
+				`SELECT id, published_commit, serving_commit FROM entity_sources
+				 WHERE id IN (SELECT value FROM json_each(?1))`,
+				[JSON.stringify(sourceIds)],
+				['id'],
+				(row) => [row.id],
+			)
+			for (const row of dependencySources) {
+				const commit = row.serving_commit ?? row.published_commit
+				if (commit !== null) dependencyServing.set(row.id, commit)
+			}
+			for (const id of sourceIds) loadedDependencySourceIds.add(id)
+		}
+	}
+	let dependencyMetadataExhausted = false
+	await loadDependencySources([...leadDependencySourceIds], rows)
+	if (laterDependencySourceIds.size > 0) {
+		try {
+			await loadDependencySources([...laterDependencySourceIds], laterRows)
+		} catch (error) {
+			if (!(error instanceof CredentialScanMetadataDeadline)) throw error
+			dependencyMetadataExhausted = true
+		}
+	}
+	const leadCommitsBySource = new Map<string, Set<string>>()
+	const laterCommitsBySource = new Map<string, Set<string>>()
+	for (const { sourceId, publishedCommit } of dependencyKeys.values()) {
+		if (!loadedDependencySourceIds.has(sourceId)) continue
+		const target = leadDependencySourceIds.has(sourceId)
+			? leadCommitsBySource
+			: laterCommitsBySource
+		const commits = target.get(sourceId) ?? new Set<string>()
+		commits.add(publishedCommit)
+		const serving = dependencyServing.get(sourceId)
+		if (serving !== undefined) commits.add(serving)
+		target.set(sourceId, commits)
+	}
+	type DependencyArtifact = Omit<ArtifactRow, 'dependencies_json'> & {
+		artifact_kind: string
+		artifact_rowid: number
+	}
+	const dependencyArtifacts: Array<DependencyArtifact> = []
+	const loadedDependencyArtifactSourceIds = new Set<string>()
+	const loadDependencyArtifacts = async (
+		entries: ReadonlyArray<[string, Set<string>]>,
+		reader: typeof rows,
+	) => {
+		for (const sources of chunkArray(entries, metadataPageSize)) {
+			dependencyArtifacts.push(
+				...(await reader<DependencyArtifact>(
+					`SELECT a.source_id, a.published_commit, a.kv_key,
+					   a.artifact_kind, a.bundle_sha256, a.updated_at, a.rowid AS artifact_rowid
+					 FROM json_each(?1) wanted
+					 CROSS JOIN published_bundle_artifacts a
+					 WHERE a.source_id = json_extract(wanted.value, '$[0]')
+					   AND a.published_commit IN (SELECT value FROM json_each(wanted.value, '$[1]'))
+					   AND a.artifact_kind IN ('importable-module', 'module')`,
+					[JSON.stringify(sources.map(([id, commits]) => [id, [...commits]]))],
+					['a.source_id', 'a.kv_key', 'a.rowid'],
+					artifactMetadataKey,
+				)),
+			)
+			for (const [id] of sources) loadedDependencyArtifactSourceIds.add(id)
+		}
+	}
+	await loadDependencyArtifacts([...leadCommitsBySource], rows)
+	if (!dependencyMetadataExhausted && laterCommitsBySource.size > 0) {
+		try {
+			await loadDependencyArtifacts([...laterCommitsBySource], laterRows)
+		} catch (error) {
+			if (!(error instanceof CredentialScanMetadataDeadline)) throw error
+			dependencyMetadataExhausted = true
+		}
+	}
 	// Exports publish an importable-module artifact next to their module one;
 	// older publishes only have the module artifact, so it stands in there.
 	const importable = new Set(
@@ -412,21 +619,26 @@ export async function scanPackagesCredentialUse(input: {
 			.filter((row) => row.artifact_kind === 'importable-module')
 			.map((row) => `${row.source_id}\u0000${row.published_commit}`),
 	)
-	const dependencyKvKeys = new Map<string, Array<string>>()
-	const servingKvKeys = new Map<string, Array<string>>()
+	const artifactsByDependency = new Map<string, Array<DependencyArtifact>>()
 	for (const row of dependencyArtifacts) {
 		const key = `${row.source_id}\u0000${row.published_commit}`
 		if (row.artifact_kind !== 'importable-module' && importable.has(key))
 			continue
-		if (dependencyServing.get(row.source_id) === row.published_commit) {
-			const list = servingKvKeys.get(row.source_id) ?? []
-			list.push(row.kv_key)
-			servingKvKeys.set(row.source_id, list)
-		}
-		if (!dependencyKeys.has(key)) continue
-		const list = dependencyKvKeys.get(key) ?? []
-		list.push(row.kv_key)
-		dependencyKvKeys.set(key, list)
+		const list = artifactsByDependency.get(key) ?? []
+		list.push(row)
+		artifactsByDependency.set(key, list)
+	}
+	const artifactsForDependency = ({
+		sourceId,
+		publishedCommit,
+	}: Dependency) => {
+		const serving = dependencyServing.get(sourceId)
+		return (
+			artifactsByDependency.get(`${sourceId}\u0000${publishedCommit}`) ??
+			(serving === undefined
+				? undefined
+				: artifactsByDependency.get(`${sourceId}\u0000${serving}`))
+		)
 	}
 
 	const byName = new Map<string, Array<UsableCredential>>()
@@ -449,18 +661,18 @@ export async function scanPackagesCredentialUse(input: {
 	let reads = 0
 	let leadReads = 0
 	const leadId = input.packages[0]?.id
-	const leadBudgetMs = Math.max(
-		budget.budgetMs,
-		budget.leadBudgetMs ?? budget.budgetMs,
-	)
 	// Only a full lead allowance (the apply workflow's) or the read cap rules
 	// a package too large; a shorter one defers it like any other package.
 	const leadIsFinal =
 		leadBudgetMs >= packageTransferCredentialUseBudget.leadBudgetMs
-	const overBudget = (lead: boolean) =>
-		lead
-			? leadReads >= budget.maxReads || nowMs() - startedAt >= leadBudgetMs
-			: reads >= budget.maxReads || nowMs() - startedAt >= budget.budgetMs
+	// Caller scopes have their own budget; time spent on them is not the page's.
+	let callerScopesMs = 0
+	const overBudget = (lead: boolean) => {
+		const elapsed = nowMs() - startedAt - callerScopesMs
+		return lead
+			? leadReads >= budget.maxReads || elapsed >= leadBudgetMs
+			: reads >= budget.maxReads || elapsed >= budget.budgetMs
+	}
 	const countRead = (lead: boolean) => {
 		reads += 1
 		if (lead) leadReads += 1
@@ -501,35 +713,34 @@ export async function scanPackagesCredentialUse(input: {
 
 	// A bundle or needs closure rewritten in place moves these stamps.
 	const sourceStamp = new Map(sources.map((row) => [row.id, row.updated_at]))
-	const artifactStamp = new Map(
-		[...artifacts, ...dependencyArtifacts].map((row) => [
-			row.kv_key,
-			[row.bundle_sha256, row.updated_at],
-		]),
-	)
 	const credentialsDigest = input.credentials
 		.map((c) => [c.id, c.name, c.kind, c.provider, c.hosts, c.scope, c.expired])
 		.toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
-	const publishedSourcesDigest = await sha256Hex(
-		JSON.stringify([publishedSources, redirects]),
-	)
-	const packageIdByName = new Map(
-		publishedSources.map((pkg) => [pkg.name, pkg.id]),
-	)
-	const packageIdBySource = new Map(
-		publishedSources.map((pkg) => [pkg.source_id, pkg.id]),
-	)
-	const redirectedPackageIdByName = new Map(
-		redirects.map((redirect) => [redirect.name, redirect.package_id]),
-	)
+	const callerScopesStartedAt = nowMs()
 	const callerScopes = await readCredentialCallerScopes({
 		env: input.env,
+		cache,
 		ownerId: input.ownerId,
-		packageIds: input.packages.map((pkg) => pkg.id),
+		packageIds:
+			input.callerScopePackageIds ?? input.packages.map((pkg) => pkg.id),
+		excludedAppPackageIds: input.excludedAppPackageIds,
 		keyPackageIds: [...packageKeys.keys()],
+		credentialsDigest: await sha256Hex(
+			JSON.stringify([
+				credentialsDigest,
+				packageKeyRows,
+				// Expiry flips without a row change; the scopes pick keys by it.
+				[...packageKeys.values()].flat().map((key) => [key.id, key.expired]),
+			]),
+		),
 		concurrency: budget.concurrency,
-		timeoutMs: budget.budgetMs,
+		paging: input.callerScopePaging,
+		pass: input.callerScopePass,
+		timeoutMs:
+			budget.callerScopesBudgetMs ??
+			packageTransferCredentialUseBudget.callerScopesBudgetMs,
 	})
+	callerScopesMs = nowMs() - callerScopesStartedAt
 	const cacheKeyFor = async (pkg: CredentialUsePackage) => {
 		const dependencies = dependenciesBySource.get(pkg.sourceId)
 		return `credential-use:v${credentialUseScannerVersion}:${await sha256Hex(
@@ -552,22 +763,19 @@ export async function scanPackagesCredentialUse(input: {
 								dependency.name,
 								dependency.sourceId,
 								dependency.publishedCommit,
-								(
-									dependencyKvKeys.get(
-										`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
-									) ?? servingKvKeys.get(dependency.sourceId)
-								)?.map((kvKey) => [kvKey, artifactStamp.get(kvKey) ?? null]) ??
-									null,
+								artifactsForDependency(dependency)?.map((row) => [
+									row.kv_key,
+									row.bundle_sha256,
+									row.updated_at,
+								]) ?? null,
 							]),
-				mappings: mappings
-					.filter((row) => row.package_id === pkg.id)
-					.map((row) => [
-						row.need_key,
-						row.target,
-						row.person_user_id,
-						row.enablement_id,
-						row.credential_ids_json,
-					]),
+				mappings: (mappingsByPackage.get(pkg.id) ?? []).map((row) => [
+					row.need_key,
+					row.target,
+					row.person_user_id,
+					row.enablement_id,
+					row.credential_ids_json,
+				]),
 				keys: (packageKeys.get(pkg.id) ?? []).map((key) => [
 					key.id,
 					key.name,
@@ -629,6 +837,23 @@ export async function scanPackagesCredentialUse(input: {
 		input.packages,
 		budget.concurrency,
 		async (pkg): Promise<PackageCredentialUse> => {
+			if (dependencyMetadataExhausted) {
+				const deps = dependenciesBySource.get(pkg.sourceId) ?? []
+				if (
+					deps.some(
+						(dep) => !loadedDependencyArtifactSourceIds.has(dep.sourceId),
+					)
+				) {
+					return {
+						package_id: pkg.id,
+						package: pkg.name,
+						status: 'unknown',
+						unknown_reason: 'credential metadata not read (scan budget)',
+						deferred: true,
+						uses: [],
+					}
+				}
+			}
 			const lead = pkg.id === leadId
 			const digest = await cacheKeyFor(pkg)
 			const cacheKey = cache ? digest : null
@@ -647,6 +872,7 @@ export async function scanPackagesCredentialUse(input: {
 			}
 			const uses = new Map<string, PackageCredentialUseEntry>()
 			let budgetHit = false
+			let scopesDeferred = false
 			let transient = false
 			const add = (entry: PackageCredentialUseEntry) => {
 				const key = [
@@ -658,7 +884,7 @@ export async function scanPackagesCredentialUse(input: {
 				if (!uses.has(key)) uses.set(key, entry)
 			}
 			const unknown: Array<string> = []
-			const ownMappings = mappings.filter((row) => row.package_id === pkg.id)
+			const ownMappings = mappingsByPackage.get(pkg.id) ?? []
 
 			const commit = servingCommit.get(pkg.sourceId)
 			const ownKeys = packageKeys.get(pkg.id) ?? []
@@ -695,7 +921,8 @@ export async function scanPackagesCredentialUse(input: {
 					for (const need of needs) {
 						if (need.supplier === 'executor') continue
 						if (!callerScopes) {
-							unknown.push('credential caller scopes could not be enumerated')
+							scopesDeferred = true
+							unknown.push(callerScopesDeferredReason)
 							break
 						}
 						const needPackageIds = new Set([pkg.id])
@@ -802,16 +1029,13 @@ export async function scanPackagesCredentialUse(input: {
 			const bundles: Array<{ kvKey: string; via: string | null }> =
 				ownArtifacts.map((row) => ({ kvKey: row.kv_key, via: null }))
 			for (const dependency of dependencies ?? []) {
-				const kvKeys =
-					dependencyKvKeys.get(
-						`${dependency.sourceId}\u0000${dependency.publishedCommit}`,
-					) ?? servingKvKeys.get(dependency.sourceId)
-				if (!kvKeys || kvKeys.length === 0) {
+				const imported = artifactsForDependency(dependency)
+				if (!imported || imported.length === 0) {
 					unknown.push(`no bundle for ${dependency.name}`)
 					continue
 				}
-				for (const kvKey of kvKeys) {
-					bundles.push({ kvKey, via: dependency.name })
+				for (const row of imported) {
+					bundles.push({ kvKey: row.kv_key, via: dependency.name })
 				}
 			}
 			let bundlesRead = 0
@@ -831,6 +1055,14 @@ export async function scanPackagesCredentialUse(input: {
 					continue
 				}
 				bundlesRead += 1
+				if (names === 'oversized') {
+					unknown.push(
+						bundle.via
+							? `bundle of ${bundle.via} exceeds the scan byte budget`
+							: 'bundle exceeds the scan byte budget',
+					)
+					continue
+				}
 				if (names === 'missing') {
 					unknown.push(
 						bundle.via ? `bundle of ${bundle.via} missing` : 'bundle missing',
@@ -869,8 +1101,12 @@ export async function scanPackagesCredentialUse(input: {
 			}
 			// The lead read past the page budget and still ran out: another
 			// page would stop at the same place, so it is unknown, not deferred.
+			// Missing caller scopes are never the package's size: always retried.
 			const tooLarge =
-				lead && budgetHit && (leadIsFinal || leadReads >= budget.maxReads)
+				lead &&
+				budgetHit &&
+				!scopesDeferred &&
+				(leadIsFinal || leadReads >= budget.maxReads)
 			const reasons = [
 				...new Set(
 					tooLarge
@@ -885,7 +1121,7 @@ export async function scanPackagesCredentialUse(input: {
 			].toSorted()
 			const onlyBudget =
 				!tooLarge &&
-				budgetHit &&
+				(budgetHit || scopesDeferred) &&
 				reasons.every((reason) => reason.endsWith('(scan budget)'))
 			const result: PackageCredentialUse = {
 				package_id: pkg.id,

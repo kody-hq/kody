@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	repoPushQueueAttemptsHeader,
@@ -11,6 +12,7 @@ import {
 	repoPushQueueWallMsHeader,
 } from '@kody-internal/shared/repo-push-queue-protocol.ts'
 import { http, HttpResponse } from 'msw'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
@@ -139,7 +141,7 @@ test('receive-pack goes to the push queue, not Artifacts', async () => {
 	})
 
 	const response = await handlePlainRepoGitHttpRequest(pushRequest('PACK-Q'), {
-		APP_DB: {},
+		APP_DB: createD1FromSqlite(new DatabaseSync(':memory:')),
 		USAGE_EVENTS: usageEvents.binding,
 		REPO_PUSH_QUEUE: queue.binding,
 	} as unknown as Env)
@@ -171,7 +173,7 @@ test('an unhealthy queue returns a retryable 503 with no fallback to Artifacts',
 	})
 
 	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
+		APP_DB: createD1FromSqlite(new DatabaseSync(':memory:')),
 		USAGE_EVENTS: usageEvents.binding,
 		REPO_PUSH_QUEUE: queue.binding,
 	} as unknown as Env)
@@ -190,7 +192,7 @@ test('without the queue binding the push gets a retryable 503, not Artifacts', a
 	using _server = direct.server
 
 	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
+		APP_DB: createD1FromSqlite(new DatabaseSync(':memory:')),
 		USAGE_EVENTS: usageEvents.binding,
 	} as unknown as Env)
 
@@ -236,7 +238,7 @@ test('queued pushes record git_push cost from queue headers', async () => {
 	)
 
 	const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-		APP_DB: {},
+		APP_DB: createD1FromSqlite(new DatabaseSync(':memory:')),
 		USAGE_EVENTS: usageEvents.binding,
 		REPO_PUSH_QUEUE: queue.binding,
 	} as unknown as Env)
@@ -276,7 +278,7 @@ test('queue timeouts and busy rejections are recorded as git_push errors', async
 				}),
 		)
 		const response = await handlePlainRepoGitHttpRequest(pushRequest(), {
-			APP_DB: {},
+			APP_DB: createD1FromSqlite(new DatabaseSync(':memory:')),
 			USAGE_EVENTS: usageEvents.binding,
 			REPO_PUSH_QUEUE: queue.binding,
 		} as unknown as Env)

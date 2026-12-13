@@ -11,8 +11,8 @@
 | On skip                          | Production worker | A storage identity left out after 3 aborted attempts → Sentry, fingerprint `dr / export-storage-identity-skipped`                                                                                                                                                                                                                                                          |
 | `*/5` during 00:30–06:10         | Production worker | Paced D1 walk (`dr_d1_paced_backup`): APP_DB, AUDIT_DB, and JOBS_DB                                                                                                                                                                                                                                                                                                        |
 | Every 5 min outside 00:30–06:10  | Production worker | Paced D1 catch-up: resume the oldest incomplete paced night (today − ≤14 days)                                                                                                                                                                                                                                                                                             |
-| 06:15                            | Production worker | Paced D1 watchdog: tonight's paced staging/sealed manifests still missing → Sentry                                                                                                                                                                                                                                                                                         |
-| Hourly `:45` outside 00:30–06:10 | Production worker | Paced D1 freshness: yesterday's staged sources that have yet to seal → Sentry. The 06:15 watchdog checks today's sources.                                                                                                                                                                                                                                                  |
+| 06:15                            | Production worker | Paced D1 watchdog: tonight's paced staging still missing, or yesterday's staged night unsealed → Sentry. A source staged but still sealing does not page                                                                                                                                                                                                                   |
+| Hourly `:45` outside 00:30–06:10 | Production worker | Paced D1 freshness: staged sources that have yet to seal → Sentry, for yesterday and, from 12:00, today                                                                                                                                                                                                                                                                    |
 | Sunday 07:00–08:59               | Production worker | Paced D1 restore drill: resumable per source, verify tip checksums; failure → Sentry                                                                                                                                                                                                                                                                                       |
 
 ## Stranded staging days (manual finish)
@@ -22,8 +22,10 @@ with too much work leaves `staging/{day}/exporter/progress.json` without
 `exporter/summary.json`. The 06:15 watchdog pages when tonight is genuinely
 incomplete and not deferred for older backlog; without a summary the day can
 never seal. Nightly and daytime catch-up ticks (table above) should finish a day
-well inside 24h: Mailbox and RunLog read 8 owners at a time inside a ~45s tick,
-instead of one owner per ~5s serial round trip. When more than one day in the
+well inside 24h: Mailbox and RunLog read 8 owners at a time, and each nightly
+tick budgets 150s of staging work. Daytime catch-up and operator ticks budget
+45s. The storage export logs both pages processed and dumps completed, since one
+large dump can advance across multiple ticks. When more than one day in the
 lookback is stranded, both lanes finish the oldest first so earlier days seal
 before later nights stack more backlog. The hourly control-plane seal (16-day
 lookback, matched to catch-up plus overnight gap) then seals it — no operator
@@ -59,3 +61,27 @@ Page yourself on paced freshness or watchdog Sentry issues, seal failures
 (`paced-d1-seal-missing`, `paced-d1-seal-corrupt`), paced drill failures, or
 unexpected disablement of the enable gates. REST-era days are not restorable;
 their immutable media stays unchanged until it ages out.
+
+## Paced D1 seals
+
+The paced walk seals each finished table before walking the next table. Staging
+keeps a cursor per table tied to the staged table manifest digest. A tick
+checkpoints a bounded unit before yielding on time: a validated index part, a
+copied part pair, or a completed table seal. No part is copied until its table's
+index has passed ordering validation. The sealed night manifest is published
+only after all tables are sealed. Older nights that already have a staging
+manifest resume through their existing source seal cursor
+(`seal-progress-v1.json`) without walking D1 again.
+
+On delta nights, the D1 walk has a 45 second budget excluding time spent in the
+table sealer, and the combined work has a 120 second budget. Full-base nights
+retain a 180 second combined budget. These are soft deadlines checked after
+bounded units, not limits on the number of tables per tick.
+
+In `dr_d1_paced_backup_tick`, use `sealProgress` to compare the frontier across
+ticks for the same day and source `binding`. Its entries report the next
+`phase`, `table` and `nextPart`, cumulative `tablesSealed` out of `totalTables`,
+and this tick's `tablesSealedThisTick`, `partsValidated`, `partsSealed` and seal
+`elapsedMs`. The top-level `tablesCompleted` only counts staging work. If the
+frontier stops moving, check the scheduled lane's failure logs and the staging
+seal cursor.

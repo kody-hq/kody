@@ -43,11 +43,8 @@ export {
 	type CredentialFillPlacement,
 	credentialFillPlacementSchema,
 	defaultNewCredentialFillPlacement,
-	fillPlacementAllows,
-	fillPlacementPartLabels,
 	readCredentialFillPlacement,
 	serializeCredentialFillPlacement,
-	type CredentialFillSite,
 } from './fill-placement.ts'
 
 /** RFC 9110 token characters for HTTP field names. */
@@ -449,7 +446,7 @@ export async function updateCredentialFields(input: {
 	return { credential, provider, inject, placement }
 }
 
-export function injectWithoutRequestDetails(inject: CredentialInject) {
+function injectWithoutRequestDetails(inject: CredentialInject) {
 	return inject.kind === 'body' ||
 		inject.kind === 'path' ||
 		inject.kind === 'composition'

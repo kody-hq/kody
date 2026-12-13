@@ -48,6 +48,12 @@ export function createAccountMemoriesExportHandler(env: Env) {
 			user: scopedUser,
 			includeDeleted: readAccountMemoriesIncludeDeleted(request.url),
 		})
+		if (!payload) {
+			return jsonResponse(
+				{ ok: false, error: 'Organization unavailable.' },
+				404,
+			)
+		}
 		return new Response(
 			request.method === 'HEAD' ? null : JSON.stringify(payload, null, 2),
 			{

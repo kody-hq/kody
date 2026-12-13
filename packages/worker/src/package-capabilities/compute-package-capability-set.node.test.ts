@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
+import * as suppliersFlag from '#worker/credentials/credential-suppliers-flag.ts'
+import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
+import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
+import { upsertIntegration } from '#worker/integrations/service.ts'
 import {
 	ownCredentialNeeds,
 	type CredentialNeed,
@@ -101,6 +105,71 @@ test('a package that declares nothing reaches no credentials and no storage, eve
 	const { capabilitySet } = await t.compute()
 
 	expect(capabilitySet.entries).toEqual([])
+})
+
+test('a visitor-supplied OAuth need declares no publisher credential access', async () => {
+	const flag = vi.spyOn(suppliersFlag, 'isPackageCredentialSuppliersEnabled')
+	flag.mockResolvedValue(true)
+	try {
+		const t = await setup({
+			kody: {
+				app: { entry: 'app/router.ts' },
+				credentials: {
+					calendar: {
+						kind: 'oauth',
+						provider: 'google',
+						description: 'Read the visitor’s calendar',
+						supplier: 'executor',
+					},
+				},
+			},
+		})
+		for (const name of ['google-one', 'google-two']) {
+			await upsertIntegration({
+				env: t.env,
+				userId: t.acmeId,
+				config: {
+					name,
+					clientId: 'test-client',
+					flow: 'pkce',
+					tokenUrl: 'https://oauth2.googleapis.com/token',
+					authorization: {
+						authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+						scopes: ['openid'],
+					},
+					requiredHosts: ['www.googleapis.com'],
+				},
+				audit: null,
+			})
+			await persistIntegrationTokens({
+				env: t.env,
+				userId: t.acmeId,
+				name,
+				accessToken: 'fixture-token',
+				refreshPolicy: 'not_applicable',
+				audit: null,
+			})
+		}
+		const reachable = await listOrgReachableCredentials({
+			db: t.db,
+			orgId: t.acmeId,
+		})
+		expect(
+			reachable
+				.filter(
+					({ kind, provider }) => kind === 'oauth' && provider === 'google',
+				)
+				.map(({ name }) => name)
+				.sort(),
+		).toEqual(['google-one', 'google-two'])
+		const { capabilitySet, declarations } = await t.compute()
+		expect(capabilitySet.entries).toEqual([])
+		expect(declarations.credentialNeeds).toEqual([
+			expect.objectContaining({ needKey: 'calendar', provider: 'google' }),
+		])
+	} finally {
+		flag.mockRestore()
+	}
 })
 
 test('a declared credential need lists only the credentials that fill it', async () => {

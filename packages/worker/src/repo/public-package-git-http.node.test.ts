@@ -603,6 +603,34 @@ test('public package git HTTP redirects listing renames and falls back to a loca
 	expect(body.endsWith('0000')).toBe(true)
 })
 
+test('snapshot upload-pack rejects unsupported depth directives before proxying', async () => {
+	resetMocks()
+	seedPublicListing()
+	const upstream = vi.fn(() => new HttpResponse(null, { status: 500 }))
+	using _server = createMswNodeServer([
+		http.post(
+			'https://artifacts.example.test/git/default/package-pkg-1.git/git-upload-pack',
+			upstream,
+		),
+	])
+	const response = await handlePublicPackageGitHttpRequest(
+		new Request('https://kody.codes/@kody/cloudflare.git/git-upload-pack', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-git-upload-pack-request' },
+			body:
+				encodeGitPktLine(`want ${publishedCommit}\n`) +
+				encodeGitPktLine('deepen-not refs/heads/example\n') +
+				encodeGitFlushPkt() +
+				encodeGitPktLine('done\n'),
+		}),
+		envStub(),
+	)
+	expect(await response!.text()).toContain(
+		'ERR Public package git remotes only serve the published snapshot commit.',
+	)
+	expect(upstream).not.toHaveBeenCalled()
+})
+
 test('upload-pack negotiation rewrites a bare ACK and leaves done responses unchanged', async () => {
 	resetMocks()
 	seedPublicListing()

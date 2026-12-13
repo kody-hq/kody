@@ -2,12 +2,7 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
-import * as anyHostCallers from '#worker/credentials/jwt-sign-any-host.ts'
-import {
-	anySealedTokenDomain,
-	jwtSignSendToHostRequiredAt,
-	sealToken,
-} from '#worker/credentials/sealed-token.ts'
+import { sealToken } from '#worker/credentials/sealed-token.ts'
 import * as secretService from '#mcp/secrets/service.ts'
 import {
 	isActiveOrgQuery,
@@ -242,73 +237,45 @@ test('an Entra client-credentials token reaches its audience APIs with the secre
 	expect(seen).toHaveLength(4)
 })
 
-test('an any-host JWT fill counts the host it was sent to for the caller that minted it', async () => {
-	vi.useFakeTimers({ toFake: ['Date'] })
-	vi.setSystemTime(jwtSignSendToHostRequiredAt - 60_000)
-	try {
-		const record = vi
-			.spyOn(anyHostCallers, 'recordJwtSignAnyHostDestination')
-			.mockResolvedValue(undefined)
-		const seen: Array<string | null> = []
-		const globalFetch = vi.fn(async (outbound: Request) => {
-			seen.push(outbound.headers.get('authorization'))
-			return Response.json({ ok: true })
-		}) as unknown as typeof fetch
-		const runProps = { ...props, credentialClientBinding: 'run-a' }
-		const anyHost = await sealToken({
-			env,
-			value: 'signed-jwt',
-			to: {
-				org: props.userId,
-				binding: 'run-a',
-				domains: [anySealedTokenDomain],
-				source: 'jwt-sign',
-				anyHostPackageId: 'pkg-1',
-			},
-		})
-		const pending: Array<Promise<unknown>> = []
-		await executeGatewayFetch({
-			env,
-			props: runProps,
-			request: new Request('https://API.Partner.example/v1', {
-				headers: { Authorization: `Bearer ${anyHost}` },
-			}),
-			globalFetch,
-			waitUntil: (promise) => pending.push(promise),
-		})
-		expect(seen).toEqual(['Bearer signed-jwt'])
-		await Promise.all(pending)
-		expect(record).toHaveBeenCalledWith({
-			env,
-			caller: { ownerId: props.userId, packageId: 'pkg-1' },
-			host: 'api.partner.example',
-		})
-		expect(JSON.stringify(record.mock.calls)).not.toContain('signed-jwt')
-
-		record.mockClear()
-		const bound = await sealToken({
-			env,
-			value: 'bound-jwt',
-			to: {
-				org: props.userId,
-				binding: 'run-a',
-				domains: ['partner.example'],
-				source: 'jwt-sign',
-			},
-		})
-		await executeGatewayFetch({
+test('the gateway refuses a legacy wildcard JWT and fills a host-bound JWT', async () => {
+	const seen: Array<string | null> = []
+	const globalFetch = vi.fn(async (outbound: RequestInfo | URL) => {
+		seen.push(new Request(outbound).headers.get('authorization'))
+		return Response.json({ ok: true })
+	})
+	const runProps = { ...props, credentialClientBinding: 'run-a' }
+	const to = {
+		org: props.userId,
+		binding: 'run-a',
+		source: 'jwt-sign',
+	} as const
+	const legacy = await sealToken({
+		env,
+		value: 'signed-jwt',
+		to: { ...to, domains: ['*'] },
+	})
+	const send = (handle: string) =>
+		executeGatewayFetch({
 			env,
 			props: runProps,
 			request: new Request('https://api.partner.example/v1', {
-				headers: { Authorization: `Bearer ${bound}` },
+				headers: { Authorization: `Bearer ${handle}` },
 			}),
 			globalFetch,
 		})
-		expect(record).not.toHaveBeenCalled()
-	} finally {
-		vi.useRealTimers()
-		vi.restoreAllMocks()
-	}
+
+	await expect(send(legacy)).rejects.toThrow(
+		/pass send_to_host: "api\.partner\.example" to secretJwtSign/,
+	)
+	expect(globalFetch).not.toHaveBeenCalled()
+
+	const bound = await sealToken({
+		env,
+		value: 'bound-jwt',
+		to: { ...to, domains: ['partner.example'] },
+	})
+	await send(bound)
+	expect(seen).toEqual(['Bearer bound-jwt'])
 })
 
 test('a token exchanged for a secretJwtSign JWT fills on the signing secret approved hosts and names it when refused', async () => {

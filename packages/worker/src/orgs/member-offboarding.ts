@@ -56,6 +56,7 @@ export async function onMemberSoftRemoved(
 	await offboardOrgMember({
 		appDb: input.env.APP_DB,
 		env: input.env,
+		audit: input.audit,
 		orgId: input.orgId,
 		memberUserId: input.userId,
 		memberLeftVoluntarily: true,

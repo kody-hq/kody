@@ -54,9 +54,59 @@ export function normalizeKnownMcpServerUrl(url: string): string {
 /**
  * Remote MCP servers must be reachable over HTTP(S). Plain HTTP is only
  * allowed for loopback hosts so local development against a mock server works;
- * anything else must use HTTPS. Private/internal addresses are additionally
- * rejected at connect time by the Agents SDK MCP client.
+ * anything else must use HTTPS. Private/internal addresses are refused here
+ * with the same ranges the Agents SDK MCP client blocks at connect time, so the
+ * caller gets a validation error instead of a failed connection.
  */
+const blockedHostnames = new Set([
+	'0.0.0.0',
+	'[::]',
+	'metadata.google.internal',
+])
+
+function isPrivateIpv4(octets: Array<number>) {
+	const [a = -1, b = -1] = octets
+	return (
+		a === 10 ||
+		(a === 172 && b >= 16 && b <= 31) ||
+		(a === 192 && b === 168) ||
+		(a === 169 && b === 254) ||
+		a === 0
+	)
+}
+
+function readIpv4Octets(host: string) {
+	const parts = host.split('.')
+	if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) {
+		return null
+	}
+	return parts.map(Number)
+}
+
+function isPrivateIpv6(address: string) {
+	if (address.startsWith('fc') || address.startsWith('fd')) return true
+	if (/^fe[89ab][0-9a-f]/.test(address)) return true
+	if (!address.startsWith('::ffff:')) return false
+	const mapped = address.slice('::ffff:'.length)
+	const dotted = readIpv4Octets(mapped)
+	if (dotted) return isPrivateIpv4(dotted)
+	const hex = mapped.split(':')
+	if (hex.length !== 2) return false
+	const hi = Number.parseInt(hex[0] ?? '', 16)
+	const lo = Number.parseInt(hex[1] ?? '', 16)
+	return isPrivateIpv4([(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255])
+}
+
+function isPrivateOrInternalHostname(hostname: string) {
+	if (blockedHostnames.has(hostname)) return true
+	const ipv4 = readIpv4Octets(hostname)
+	if (ipv4) return isPrivateIpv4(ipv4)
+	if (hostname.startsWith('[') && hostname.endsWith(']')) {
+		return isPrivateIpv6(hostname.slice(1, -1).toLowerCase())
+	}
+	return false
+}
+
 export function validateMcpServerUrl(url: string): {
 	ok: boolean
 	url?: string
@@ -71,6 +121,13 @@ export function validateMcpServerUrl(url: string): {
 		parsed = new URL(trimmed)
 	} catch {
 		return { ok: false, error: 'Server URL must be a valid absolute URL.' }
+	}
+	if (isPrivateOrInternalHostname(parsed.hostname)) {
+		return {
+			ok: false,
+			error:
+				'Server URL must not point to a private or internal address. MCP client connections to private/internal addresses are not allowed.',
+		}
 	}
 	if (parsed.protocol === 'https:') {
 		return { ok: true, url: parsed.toString() }

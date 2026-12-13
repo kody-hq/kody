@@ -569,11 +569,12 @@ function NoticesPanel(props: {
 			{openShell ? (
 				<div role="status" data-testid="context-open-shell" css={calloutCss}>
 					<p css={{ margin: 0 }}>
-						<strong>This machine has an unrestricted shell.</strong> Every run
-						of yours here can run any command, including every package you wrote
-						or adopted. Limit it on the machine (list the packages that may use
-						the shell, or define named commands and turn the shell off), or keep
-						it as it is.
+						<strong>This machine has an unrestricted shell.</strong> By default,
+						a run can use it only if every saved package it loads belongs to the
+						context's org. This applies to ad hoc code and includes transitive
+						dependencies. Limit it on the machine (list the packages that may
+						use the shell, or define named commands and turn the shell off), or
+						keep it as it is.
 					</p>
 					{openShell.use ? <ShellUse use={openShell.use} /> : null}
 					<Inline gap="sm">

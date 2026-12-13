@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
+import knipConfig from '../knip.ts'
 import { parseJsonc } from './ci/resource-utils.ts'
 import {
 	committedGeneratedEsModuleNames,
@@ -9,10 +10,23 @@ import {
 	kodyGeneratedEsModuleNames,
 	kodyGeneratedWasmNames,
 	strayKodyGeneratedModuleName,
+	workerBundlerSourceEntries,
 	wranglerAdditionalModuleConfigPaths,
 } from './worker-additional-module-allowlist.ts'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+
+test('Knip treats the sources of dynamically loaded Worker modules as entries', () => {
+	expect(knipConfig).toMatchObject({
+		workspaces: {
+			'packages/worker': {
+				entry: expect.arrayContaining(
+					Object.values(workerBundlerSourceEntries),
+				),
+			},
+		},
+	})
+})
 
 type ModuleRule = {
 	type?: string

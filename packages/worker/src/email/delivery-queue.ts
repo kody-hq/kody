@@ -1,3 +1,4 @@
+import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
 import {
 	deliverabilityEffectsClaimMs,
 	DeliverabilityEffectsClaimHeldError,
@@ -155,6 +156,7 @@ export async function handleEmailDeliveryQueue(
 				}
 			}
 		} catch (error) {
+			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			console.error('email-delivery-event-processing-failed', error)
 			queueMessage.retry({
 				delaySeconds:

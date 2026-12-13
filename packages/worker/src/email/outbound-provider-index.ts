@@ -25,7 +25,7 @@ export type OutboundProviderIndexHealthReport = {
 	healthy: boolean
 }
 
-export function classifyOutboundProviderIndexHealth(
+function classifyOutboundProviderIndexHealth(
 	counts: Pick<
 		OutboundProviderIndexHealthReport,
 		'indexCount' | 'distinctOwnerCount' | 'malformedCount'
@@ -116,33 +116,6 @@ export async function deleteOutboundProviderIndexByMessageId(input: {
 		.bind(input.messageId)
 		.run()
 	return Number(result.meta.changes ?? 0)
-}
-
-export async function deleteOutboundProviderIndexByMessageIds(input: {
-	db: D1Database
-	messageIds: ReadonlyArray<string>
-}): Promise<number> {
-	if (input.messageIds.length === 0) return 0
-	let deleted = 0
-	const chunkSize = 100
-	for (let index = 0; index < input.messageIds.length; index += chunkSize) {
-		const chunk = input.messageIds.slice(index, index + chunkSize)
-		const results = await input.db.batch(
-			chunk.map((messageId) =>
-				input.db
-					.prepare(
-						`DELETE FROM email_outbound_provider_index
-						WHERE message_id = ?`,
-					)
-					.bind(messageId),
-			),
-		)
-		deleted += results.reduce(
-			(total, result) => total + Number(result.meta.changes ?? 0),
-			0,
-		)
-	}
-	return deleted
 }
 
 /**

@@ -13,7 +13,7 @@ import {
  * Public OAuth-app projection for MCP capabilities.
  * Never includes client secret or token values.
  */
-export const oauthAppConnectionRefSchema = z.object({
+const oauthAppConnectionRefSchema = z.object({
 	name: z.string().min(1),
 	accountLabel: z.string().nullable(),
 })

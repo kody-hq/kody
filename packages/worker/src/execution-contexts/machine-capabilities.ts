@@ -7,9 +7,9 @@ import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.t
  * (`grants` rows with resource_type `machine_capability`) and from which
  * packages (`allowed_packages_json`).
  */
-export const machineCapabilityKinds = ['shell', 'command', 'lan', 'fs'] as const
+const machineCapabilityKinds = ['shell', 'command', 'lan', 'fs'] as const
 
-export type MachineCapabilityKind = (typeof machineCapabilityKinds)[number]
+type MachineCapabilityKind = (typeof machineCapabilityKinds)[number]
 
 export type MachineCapabilityRow = {
 	id: string

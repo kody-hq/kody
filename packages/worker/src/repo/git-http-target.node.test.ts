@@ -222,3 +222,91 @@ test('resolveGitHttpTargetAccess still resolves cross-org package write when mem
 		resourceOwnerId,
 	)
 })
+
+test.each([false, true])(
+	'an org-bound Git credential cannot open a package in another org (write: %s)',
+	async (needWrite) => {
+		resetMocks()
+		seedCrossOrgPackage()
+		await expect(
+			resolveGitHttpTargetAccess({
+				env: { APP_DB: {} } as Env,
+				viewer: { userId: viewerUserId, username: 'viewer' },
+				ownerHandle: 'kody',
+				repoName: 'issue-triage',
+				scopes: ['package:read', 'package:write'],
+				tokenOrgId: 'another-org',
+				needWrite,
+			}),
+		).resolves.toBeNull()
+		expect(computeEffectivePermissions).not.toHaveBeenCalled()
+	},
+)
+
+test('Git permission checks carry credential profile authority', async () => {
+	resetMocks()
+	seedCrossOrgPackage()
+	const profile = {
+		profileId: 'limited-profile',
+		profileChain: ['parent-profile', 'limited-profile'],
+		profileOrgId: resourceOwnerId,
+	}
+	computeEffectivePermissions.mockImplementation(({ request }) => ({
+		orgId: resourceOwnerId,
+		isOwner: true,
+		permissions: new Set(),
+		resourcePermissions: new Map(),
+		credentialScopes: new Set(['package:read', 'package:write']),
+		profileChain: request.credential.profileId
+			? {
+					inactive: null,
+					layers: [
+						{
+							id: 'limited-profile',
+							name: 'Limited',
+							self: true,
+							orgPermissions: new Set(),
+							resourcePermissions: new Map([
+								[
+									'package:another-package',
+									new Set(['package:read', 'package:write']),
+								],
+							]),
+						},
+					],
+				}
+			: null,
+	}))
+	const input = {
+		env: { APP_DB: {} } as Env,
+		viewer: { userId: viewerUserId, username: 'viewer' },
+		ownerHandle: 'kody',
+		repoName: 'issue-triage',
+		scopes: ['package:read', 'package:write'] as const,
+		tokenOrgId: resourceOwnerId,
+		profile,
+	}
+	await expect(
+		resolveGitHttpTargetAccess({ ...input, needWrite: false }),
+	).resolves.toBeNull()
+	expect(computeEffectivePermissions).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			request: expect.objectContaining({
+				credential: expect.objectContaining({
+					profileId: profile.profileId,
+					profileChain: profile.profileChain,
+					orgId: resourceOwnerId,
+				}),
+			}),
+		}),
+	)
+	resolvePackagePageUrl.mockResolvedValue(null)
+	getUserRepoByName.mockResolvedValue({ id: 'repo-1', name: 'issue-triage' })
+	await expect(
+		resolveGitHttpTargetAccess({
+			...input,
+			scopes: ['package:write'],
+			needWrite: true,
+		}),
+	).resolves.toBeNull()
+})

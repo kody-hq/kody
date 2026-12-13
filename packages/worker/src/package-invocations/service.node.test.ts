@@ -15,6 +15,7 @@ import {
 } from '#worker/test-support/console-spies.ts'
 import { invokePackageExport, invokePackageSubscription } from './service.ts'
 import { invalidateInvokeContractFreshness } from './invoke-contract-cache.ts'
+import { packageInvocationStaleAfterMs } from './idempotent-module-invocation.ts'
 import {
 	maxStoredInvocationResponseJsonBytes,
 	packageInvocationStagedOversizedFenceJson,
@@ -601,6 +602,40 @@ test('invokePackageExport enforces idempotency replay, mismatch, corruption, and
 	)
 })
 
+test('a duplicate waits until the ledger can reclaim, then reclaims once and replays', async () => {
+	const db = createDatabase()
+	seedPackageResolution()
+	runMock.mockResolvedValue({ result: { handled: true }, logs: [] })
+	expect((await invoke(db, dispatchRequest('evt-seed-shape', {}))).status).toBe(
+		200,
+	)
+	const key = 'evt-duplicate'
+	db.runLog.seedFreshInvocation(key, null)
+	const record = db.runLog.ledgerRows.find((row) => row.idempotencyKey === key)!
+	const reclaimAtMs =
+		Date.parse(record.updatedAt) + packageInvocationStaleAfterMs
+	const request = dispatchRequest(key, {})
+	runMock.mockClear()
+
+	expect(await invoke(db, request)).toMatchObject({
+		status: 409,
+		body: {
+			error: { code: 'invocation_in_progress', details: { reclaimAtMs } },
+		},
+	})
+	expect(runMock).not.toHaveBeenCalled()
+
+	record.updatedAt = new Date(
+		Date.now() - packageInvocationStaleAfterMs - 1000,
+	).toISOString()
+	expect(await invoke(db, request)).toMatchObject({ status: 200 })
+	expect(await invoke(db, request)).toMatchObject({
+		status: 200,
+		body: { idempotency: { replayed: true } },
+	})
+	expect(runMock).toHaveBeenCalledTimes(1)
+})
+
 test('same claimOwner reclaims a fresh in-progress claim so ack retries are not dropped', async () => {
 	const db = createDatabase()
 	seedPackageResolution()
@@ -632,7 +667,13 @@ test('same claimOwner reclaims a fresh in-progress claim so ack retries are not 
 		),
 	).toMatchObject({
 		status: 409,
-		body: { ok: false, error: { code: 'invocation_in_progress' } },
+		body: {
+			ok: false,
+			error: {
+				code: 'invocation_in_progress',
+				details: { reclaimAtMs: Date.parse(freshRow.updatedAt) + 15 * 60_000 },
+			},
+		},
 	})
 	expect(runMock).not.toHaveBeenCalled()
 
@@ -647,7 +688,13 @@ test('same claimOwner reclaims a fresh in-progress claim so ack retries are not 
 		),
 	).toMatchObject({
 		status: 409,
-		body: { ok: false, error: { code: 'invocation_in_progress' } },
+		body: {
+			ok: false,
+			error: {
+				code: 'invocation_in_progress',
+				details: { reclaimAtMs: Date.parse(freshRow.updatedAt) + 60_000 },
+			},
+		},
 	})
 	expect(runMock).not.toHaveBeenCalled()
 

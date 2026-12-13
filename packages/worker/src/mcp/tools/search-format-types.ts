@@ -194,7 +194,7 @@ export type SearchResultStructuredContent = {
 	}
 }
 
-export type RelatedCapabilityOperation = {
+type RelatedCapabilityOperation = {
 	name: string
 	entityRef: string
 	description: string

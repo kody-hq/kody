@@ -1,8 +1,19 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type ReactNode } from 'react'
+import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { Alert } from '../components/alert.tsx'
+import {
+	AccountPickerPreview,
+	AccountsPicker,
+} from '../components/account-picker.tsx'
+import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import {
+	NativeAuth,
+	NativeAuthPreview,
+	NativeAuthUpdateRequired,
+} from '../components/native-auth.tsx'
 import { Checkbox, Radio, Switch } from '../components/choice-controls.tsx'
 import {
 	Dialog,
@@ -35,6 +46,7 @@ import {
 	PackageSecurityAuditReport,
 	PublicPackageSecurityAuditSection,
 } from '../components/package-security-audit-report.tsx'
+import { PublishDiffList } from '../components/publish-diff-list.tsx'
 import { Table } from '../components/table.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -102,6 +114,31 @@ const variants: Array<ButtonVariant> = [
 ]
 const sizes: Array<ButtonSize> = ['xs', 'sm', 'md', 'lg']
 
+function GalleryPackageAccess({
+	mode,
+}: {
+	mode: 'any' | 'empty' | 'selected'
+}) {
+	const [selected, setSelected] = useState(
+		mode === 'selected' ? ['stripe'] : [],
+	)
+	return (
+		<AllowedPackagesPicker
+			id={`gallery-access-${mode}`}
+			options={[
+				{ id: 'stripe', label: 'stripe' },
+				{ id: 'alerts', label: 'stripe-alerts' },
+			]}
+			selected={selected}
+			showScopeRadios={mode !== 'empty'}
+			onChange={setSelected}
+			unknownLabel="Unknown package"
+			allSelectedText="All packages selected"
+			emptyText="No packages selected yet."
+		/>
+	)
+}
+
 /**
  * One section per shared component. `npm run ui:verify` screenshots, scans,
  * and keyboard-tests each `[data-ui-gallery-section]`, so a new component only
@@ -112,6 +149,48 @@ const uiGallerySections: ReadonlyArray<{
 	title: string
 	render: () => ReactNode
 }> = [
+	{
+		id: 'allowed-packages',
+		title: 'Package access',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="Any package">
+					<GalleryPackageAccess mode="any" />
+				</GalleryRow>
+				<GalleryRow label="Restricted, empty">
+					<GalleryPackageAccess mode="empty" />
+				</GalleryRow>
+				<GalleryRow label="Selected packages">
+					<GalleryPackageAccess mode="selected" />
+				</GalleryRow>
+			</Stack>
+		),
+	},
+	{
+		id: 'native-auth',
+		title: 'Desktop sign-in',
+		render: () => (
+			<NativeAuthPreview.Provider
+				value={{
+					supportsCliLogin: true,
+					signIn: () => Promise.resolve(),
+					cancel: () => Promise.resolve(),
+				}}
+			>
+				<GalleryRow label="Use CLI login">
+					<NativeAuth mode="login">{null}</NativeAuth>
+				</GalleryRow>
+				<GalleryRow label="Add an account">
+					<NativeAuth mode="login" adding>
+						{null}
+					</NativeAuth>
+				</GalleryRow>
+				<GalleryRow label="Desktop update required">
+					<NativeAuthUpdateRequired />
+				</GalleryRow>
+			</NativeAuthPreview.Provider>
+		),
+	},
 	{
 		id: 'button',
 		title: 'Button',
@@ -344,6 +423,61 @@ const uiGallerySections: ReadonlyArray<{
 		render: () => <InstallAppDemo />,
 	},
 	{
+		id: 'account-switcher',
+		title: 'Account menu and picker',
+		render: () => (
+			<AccountPickerPreview
+				value={[
+					{
+						index: -1,
+						targetId: 'current',
+						name: 'Gallery Member',
+						username: 'gallery-member',
+						avatarUrl: null,
+						status: 'current',
+					},
+					{
+						index: 0,
+						targetId: 'ready',
+						name: 'Second Account',
+						username: 'gallery-second',
+						avatarUrl: null,
+						status: 'ready',
+					},
+					{
+						index: 1,
+						targetId: 'expired',
+						name: 'Expired Account',
+						username: 'gallery-expired',
+						avatarUrl: null,
+						status: 'sign-in-again',
+					},
+				]}
+			>
+				<GalleryRow label="avatar menu">
+					<AccountMenu
+						username="gallery-member"
+						displayName="Gallery Member"
+						avatarUrl={null}
+					/>
+				</GalleryRow>
+				<GalleryRow label="mobile menu">
+					<PhoneAccountGroups
+						session={{
+							organizations: [],
+							inviteCount: 0,
+							username: 'gallery-member',
+						}}
+						currentPathname="/dev/ui"
+					/>
+				</GalleryRow>
+				<GalleryRow label="picker">
+					<AccountsPicker expectedActor={null} onBack={() => {}} />
+				</GalleryRow>
+			</AccountPickerPreview>
+		),
+	},
+	{
 		id: 'menu',
 		title: 'Menu',
 		render: () => (
@@ -377,6 +511,17 @@ const uiGallerySections: ReadonlyArray<{
 						Escape hides it until focus leaves.
 					</Tooltip>
 				</Button>
+			</GalleryRow>
+		),
+	},
+	{
+		id: 'icon',
+		title: 'Icon',
+		render: () => (
+			<GalleryRow label="client presence">
+				{renderIcon('agent-grok-bot', { title: 'Grok Bot' })}
+				{renderIcon('robot', { title: 'Unknown agent' })}
+				{renderIcon('terminal', { title: 'Kody CLI' })}
 			</GalleryRow>
 		),
 	},
@@ -451,6 +596,23 @@ const uiGallerySections: ReadonlyArray<{
 					</Badge>
 				))}
 			</GalleryRow>
+		),
+	},
+	{
+		id: 'publish-diff-list',
+		title: 'Publish diff list',
+		render: () => (
+			<PublishDiffList
+				files={[
+					{
+						path: 'src/review\u202E.ts',
+						status: 'added',
+						patch: '+ export {}',
+					},
+					{ path: 'src/review\\u202E.ts', status: 'modified', patch: null },
+				]}
+				omittedCount={1}
+			/>
 		),
 	},
 	{

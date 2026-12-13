@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
 import { runCli } from '../src/cli.js'
 import { clearOpenApiRouteCache } from '../src/open-api-client.js'
 import {
@@ -8,6 +11,25 @@ import {
 	parsePackageCollaboratorCommand,
 	runPackageCollaboratorPlan,
 } from '../src/package-collaborators.js'
+
+// A saved login or `KODY_ORG` on the machine would add `?org=` to requests.
+const isolatedEnvKeys = ['HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'KODY_ORG']
+const savedEnv = new Map(isolatedEnvKeys.map((key) => [key, process.env[key]]))
+let isolatedHome = ''
+before(() => {
+	isolatedHome = mkdtempSync(join(tmpdir(), 'kody-package-collaborators-'))
+	for (const key of ['HOME', 'XDG_CONFIG_HOME', 'APPDATA']) {
+		process.env[key] = isolatedHome
+	}
+	delete process.env.KODY_ORG
+})
+after(() => {
+	for (const [key, value] of savedEnv) {
+		if (value === undefined) delete process.env[key]
+		else process.env[key] = value
+	}
+	rmSync(isolatedHome, { recursive: true, force: true })
+})
 
 const pkg = {
 	id: 'pkg-1',

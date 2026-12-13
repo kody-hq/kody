@@ -6,17 +6,11 @@
 
 import { getDomain } from 'tldts'
 
-export const emailMxLookupCacheTtlSeconds = 6 * 60 * 60
-export const emailMxLookupNegativeTtlSeconds = 15 * 60
-export const emailMxDohTimeoutMs = 3_000
+const emailMxLookupCacheTtlSeconds = 6 * 60 * 60
+const emailMxLookupNegativeTtlSeconds = 15 * 60
+const emailMxDohTimeoutMs = 3_000
 
 const dohEndpoint = 'https://cloudflare-dns.com/dns-query'
-
-/** Static MX-host suffixes used when DoH is unavailable or before observations. */
-export const emailProviderMxSeedSuffixes = [
-	'messagingengine.com',
-	'simplelogin.co',
-] as const
 
 type DohMxAnswer = {
 	name?: string
@@ -53,7 +47,7 @@ export function providerKeyFromMxHost(mxHost: string): string | null {
 	return labels.slice(-2).join('.')
 }
 
-export function normalizeEmailDomain(domain: string): string | null {
+function normalizeEmailDomain(domain: string): string | null {
 	const normalized = domain.trim().toLowerCase().replace(/\.$/u, '')
 	if (!normalized || normalized.includes('@') || !normalized.includes('.')) {
 		return null

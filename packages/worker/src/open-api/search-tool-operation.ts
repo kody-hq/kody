@@ -8,7 +8,7 @@ import {
 
 const searchToolHttpInputSchema = z.object(searchToolInputSchema)
 
-export const searchToolHttpOutputSchema = z.object({
+const searchToolHttpOutputSchema = z.object({
 	content: z.array(z.unknown()),
 	structuredContent: z.record(z.string(), z.unknown()),
 	isError: z.boolean(),

@@ -44,6 +44,12 @@ test.each([
 	['/account/connected-apps', 'account', 'connected-apps', null],
 	['/account/mcp-oauth-clients', 'workspace', 'agents', null],
 	['/@acme/-/integrations/apps/google', 'workspace', 'integrations', 'acme'],
+	[
+		'/@acme/-/integrations/built-in/google',
+		'workspace',
+		'integrations',
+		'acme',
+	],
 	['/@acme/-/mcp-servers/server/authorize', 'workspace', 'credentials', 'acme'],
 	['/@acme/-/workflows/run', 'workspace', 'workflows', 'acme'],
 	['/@acme/-/waiting', 'workspace', 'waiting', 'acme'],
@@ -185,6 +191,10 @@ test.each([
 	[
 		'/@acme/-/integrations/apps/google',
 		{ section: 'integrations', rest: 'apps/google' },
+	],
+	[
+		'/@acme/-/integrations/built-in/google',
+		{ section: 'integrations', rest: 'built-in/google' },
 	],
 	[
 		'/@acme/-/mcp-servers/server/authorize',

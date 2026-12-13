@@ -350,6 +350,8 @@ export type CliOptions = {
 	mainWorkerName: string
 	baseConfigPath: string
 	outConfigPath: string
+	useAppStateLimiter?: boolean
+	armStorageRunnerAdmission?: boolean
 }
 
 function parseArgs(argv: Array<string>): CliOptions {
@@ -428,6 +430,30 @@ export async function generate(options: CliOptions) {
 		envName: options.envName,
 	})
 	rewriteWorkerNameReferences(runtimeConfig, names)
+	if (options.envName === 'production' && options.armStorageRunnerAdmission) {
+		asRecord(runtimeEnv.vars, 'runtime vars').STORAGE_RUNNER_ADMISSION_ARMED =
+			'true'
+		runtimeEnv.version_metadata = { binding: 'CF_VERSION_METADATA' }
+		asRecord(
+			runtimeEnv.durable_objects,
+			'runtime durable_objects',
+		).code_update_strategy = {
+			mode: 'immediate',
+		}
+	}
+	if (options.envName === 'production' && options.useAppStateLimiter) {
+		for (const env of [runtimeEnv, mainEnv]) {
+			const bindings = asRecord(env.durable_objects, 'durable_objects').bindings
+			const bucket = findByKey(
+				bindings,
+				'name',
+				'PACKAGE_APP_RATE_LIMIT_BUCKET',
+			)
+			if (!bucket) fail('Missing PACKAGE_APP_RATE_LIMIT_BUCKET binding.')
+			bucket.class_name = 'PackageAppRateLimitBucketV2'
+			bucket.script_name = 'kody-app-state'
+		}
+	}
 	if (Array.isArray(runtimeEnv.workflows)) {
 		// Renaming assumes the single dynamic-callable workflow; a second
 		// entry would silently receive the same name and bind the wrong
@@ -495,7 +521,12 @@ export async function main() {
 	if (command !== 'generate') {
 		fail('Usage: node tools/ci/runtime-worker-config.ts generate ...')
 	}
-	await generate(parseArgs(rest))
+	await generate({
+		...parseArgs(rest),
+		useAppStateLimiter: process.env.KODY_USE_APP_STATE_LIMITER === 'true',
+		armStorageRunnerAdmission:
+			process.env.STORAGE_RUNNER_ADMISSION_ARMED === 'true',
+	})
 }
 
 if (isExecutedDirectly(import.meta.url)) {

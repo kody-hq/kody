@@ -11,7 +11,7 @@
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 
-export const stripeWebhookDefaultToleranceSeconds = 300
+const stripeWebhookDefaultToleranceSeconds = 300
 
 export class StripeWebhookSignatureError extends Error {
 	readonly code:

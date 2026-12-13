@@ -21,7 +21,7 @@ import {
 const heroVideosTtlMs = 5 * 60 * 1000
 const heroVideosStaleWhileRevalidateMs = 60 * 60 * 1000
 const youtubeFetchTimeoutMs = 2_500
-export const landingHeroVideosCacheKeyPrefix = 'landing-hero-videos:v5:'
+const landingHeroVideosCacheKeyPrefix = 'landing-hero-videos:v5:'
 
 export function buildLandingHeroVideosCacheKey(playlistId: string) {
 	return `${landingHeroVideosCacheKeyPrefix}${playlistId}`

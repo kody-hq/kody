@@ -34,11 +34,12 @@ export async function addMcpServerThroughUi(
 	page: Page,
 	orgSlug: string,
 	name: string,
+	url = 'http://127.0.0.1:9/mcp',
 ) {
 	await page.goto(`/@${orgSlug}/-/mcp-servers/new`)
 	await waitForClientHydration(page)
 	await page.locator('input[name="name"]').fill(name)
-	await page.getByLabel('Server URL').fill('http://127.0.0.1:9/mcp')
+	await page.getByLabel('Server URL').fill(url)
 	await page
 		.locator('button[type="submit"]')
 		.filter({ hasText: /^Add server$/ })

@@ -6,10 +6,12 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	getSecretBucket,
+	updateSecretAccessById,
 	getSecretEntry,
 	getStoredCredentialEntry,
 	listPackageScopeSecretMetadata,
 	listSecretBucketsByScope,
+	prepareUpsertCredentialSecretEntryStatement,
 } from './repo.ts'
 
 function createSecretsDb(options?: {
@@ -79,6 +81,79 @@ function insertPackageSecret(
 		)
 		.run(input.bucketId, input.name)
 }
+
+test('value and credential field upserts preserve the latest approved hosts when omitted', async () => {
+	const { sqlite, db } = createSecretsDb()
+	insertPackageSecret(sqlite, {
+		bucketId: 'bucket',
+		userId: 'user',
+		packageId: 'package',
+		name: 'key',
+	})
+	const existing = await getSecretEntry({ db, bucketId: 'bucket', name: 'key' })
+	if (!existing) throw new Error('Missing seeded Key')
+	const save = prepareUpsertCredentialSecretEntryStatement({
+		db,
+		row: existing,
+		credential: {
+			id: existing.id,
+			kind: 'secret',
+			config_json: null,
+			provider: null,
+			inject_json:
+				'{"kind":"header","name":"Authorization","format":"Bearer {value}"}',
+			placement_json: null,
+		},
+		preserveAllowedHosts: true,
+	})
+	sqlite
+		.prepare('UPDATE secret_entries SET allowed_hosts = ? WHERE id = ?')
+		.run('["approved.example.com"]', existing.id)
+	await save.run()
+	expect(
+		await getSecretEntry({ db, bucketId: 'bucket', name: 'key' }),
+	).toMatchObject({
+		allowed_hosts: '["approved.example.com"]',
+	})
+})
+
+test('a Key rotation does not inherit hosts from a concurrent URL conversion', async () => {
+	const { sqlite, db } = createSecretsDb()
+	insertPackageSecret(sqlite, {
+		bucketId: 'bucket',
+		userId: 'user',
+		packageId: 'package',
+		name: 'key',
+	})
+	const existing = await getSecretEntry({ db, bucketId: 'bucket', name: 'key' })
+	if (!existing) throw new Error('Missing seeded Key')
+	const rotation = prepareUpsertCredentialSecretEntryStatement({
+		db,
+		row: { ...existing, allowed_hosts: '["previous-key.example.com"]' },
+		credential: {
+			id: existing.id,
+			kind: 'secret',
+			config_json: null,
+			provider: null,
+			inject_json:
+				'{"kind":"header","name":"Authorization","format":"Bearer {value}"}',
+			placement_json: null,
+		},
+		preserveAllowedHosts: true,
+	})
+	sqlite
+		.prepare(
+			"UPDATE secret_entries SET kind = 'url', allowed_hosts = ? WHERE id = ?",
+		)
+		.run('["url.example.com"]', existing.id)
+	await rotation.run()
+	expect(
+		await getSecretEntry({ db, bucketId: 'bucket', name: 'key' }),
+	).toMatchObject({
+		kind: 'secret',
+		allowed_hosts: '[]',
+	})
+})
 
 test('getSecretBucket shares one D1 read for concurrent identical lookups (KODY-9K)', async () => {
 	const queries: Array<string> = []
@@ -376,4 +451,37 @@ test('secret reads return the stored kind and exchange config', async () => {
 	await expect(readStored()).resolves.toEqual(
 		expect.objectContaining({ kind: 'login', config_json: '{}' }),
 	)
+})
+
+test('access edits reject a stale package list before overwriting the audited change', async () => {
+	const { sqlite, db } = createSecretsDb()
+	insertPackageSecret(sqlite, {
+		bucketId: 'bucket',
+		userId: 'user',
+		packageId: 'package',
+		name: 'key',
+	})
+	const key = await getSecretEntry({ db, bucketId: 'bucket', name: 'key' })
+	if (!key) throw new Error('Missing seeded Key')
+	const update = {
+		db,
+		credentialId: key.id,
+		bucketId: 'bucket',
+		name: 'key',
+		previousPackages: key.allowed_packages,
+		updatedAt: new Date().toISOString(),
+	}
+	expect(
+		await updateSecretAccessById({ ...update, allowedPackages: '["first"]' }),
+	).toBe(true)
+	expect(
+		await updateSecretAccessById({ ...update, allowedPackages: '["second"]' }),
+	).toBe(false)
+	expect(
+		await getSecretEntry({ db, bucketId: 'bucket', name: 'key' }),
+	).toMatchObject({
+		allowed_packages: '["first"]',
+		encrypted_value: 'ciphertext',
+	})
+	sqlite.close()
 })

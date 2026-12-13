@@ -321,6 +321,29 @@ test('a direct link to a listed job shares its row and package lookup with the l
 	expect(mockModule.listRunRecords).not.toHaveBeenCalled()
 })
 
+test('a job-scoped reader pages through only the jobs they can read', async () => {
+	const { loadAccountJobList } = await import('#app/account-jobs-data.ts')
+	const { env } = createJobsClient()
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(jobsUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	mockModule.listJobs.mockResolvedValue([packageJob])
+	mockModule.listJobs.mockClear()
+	const visibleJobIds = new Set([packageJob.id])
+
+	const page = await loadAccountJobList({ env, user, visibleJobIds })
+	expect(page.jobs.map((job) => job.id)).toEqual([packageJob.id])
+	expect(mockModule.listJobs).toHaveBeenCalledWith({
+		env,
+		userId: expect.anything(),
+		limit: 101,
+		offset: 0,
+		visibleJobIds,
+	})
+})
+
 test('jobs API lists package jobs and selected detail', async () => {
 	const { get } = createJobsClient()
 	const highlight = vi.mocked(highlightJsonValue)
@@ -483,6 +506,12 @@ test('jobs API kill switch and run now are user-scoped', async () => {
 		}),
 	)
 
+	expect(mockModule.authorize).toHaveBeenCalledWith(
+		expect.objectContaining({ env }),
+		'job:write',
+		expect.objectContaining({ type: 'job', id: packageJob.id }),
+	)
+
 	const runNowResponse = await post({ action: 'run_now', id: packageJob.id })
 	expect(runNowResponse.status).toBe(200)
 	expect(mockModule.authorize).toHaveBeenCalledWith(
@@ -515,6 +544,25 @@ test('run now refuses a caller without job:execute', async () => {
 		error: 'Missing job:execute. An org Owner can grant it.',
 	})
 	expect(mockModule.runJobNowViaManager).not.toHaveBeenCalled()
+})
+
+test('kill switch refuses a caller without job:write', async () => {
+	const { post } = createJobsClient()
+	mockModule.updateJob.mockClear()
+	mockModule.authorize.mockRejectedValueOnce(
+		new Error('Missing job:write. An org Owner can grant it.'),
+	)
+	const response = await post({
+		action: 'set_kill_switch',
+		id: packageJob.id,
+		killSwitchEnabled: true,
+	})
+	expect(response.status).toBe(400)
+	expect(response.data).toEqual({
+		ok: false,
+		error: 'Missing job:write. An org Owner can grant it.',
+	})
+	expect(mockModule.updateJob).not.toHaveBeenCalled()
 })
 
 test('accepted job changes do not depend on a jobs page read', async () => {

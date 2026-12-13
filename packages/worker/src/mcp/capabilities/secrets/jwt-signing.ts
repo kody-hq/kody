@@ -23,7 +23,7 @@ export const jwtAlgorithms = [
 	'HS512',
 ] as const
 export const jwtKeyEncodings = ['base64', 'utf8', 'base64url'] as const
-export const hmacJwtAlgorithms = ['HS256', 'HS384', 'HS512'] as const
+const hmacJwtAlgorithms = ['HS256', 'HS384', 'HS512'] as const
 
 export type JwtAlgorithm = (typeof jwtAlgorithms)[number]
 export type JwtKeyEncoding = (typeof jwtKeyEncodings)[number]
@@ -44,7 +44,7 @@ type SignJwtInput = {
 	  }
 )
 
-export function isHmacJwtAlgorithm(
+function isHmacJwtAlgorithm(
 	algorithm: JwtAlgorithm,
 ): algorithm is HmacJwtAlgorithm {
 	return (hmacJwtAlgorithms as ReadonlyArray<JwtAlgorithm>).includes(algorithm)

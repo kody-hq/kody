@@ -16,19 +16,18 @@ import {
 	type FleetPackageErrorRateWindowSnapshot,
 } from './fleet-package-error-rate-subscription-event.ts'
 
-export const fleetPackageErrorRateKvKey = 'fleet-package-error-rate:v1'
+const fleetPackageErrorRateKvKey = 'fleet-package-error-rate:v1'
 
 /** Completed-hour windows: last 1h vs the hour before. */
-export const fleetPackageErrorRateHourWindowMs = 60 * 60 * 1000
+const fleetPackageErrorRateHourWindowMs = 60 * 60 * 1000
 /** Completed-hour-aligned day windows: last 24h vs the 24h before. */
-export const fleetPackageErrorRateDayWindowMs = 24 * 60 * 60 * 1000
+const fleetPackageErrorRateDayWindowMs = 24 * 60 * 60 * 1000
 
-export const fleetPackageErrorRateMinHourEvents = 20
+const fleetPackageErrorRateMinHourEvents = 20
 export const fleetPackageErrorRateMinDayEvents = 50
-export const fleetPackageErrorRateMinRecentRate = 0.05
-export const fleetPackageErrorRateAbsoluteDelta = 0.05
-export const fleetPackageErrorRateRelativeFactor = 2
-export const fleetPackageErrorRateAlertCooldownMinutes = 6 * 60
+const fleetPackageErrorRateMinRecentRate = 0.05
+const fleetPackageErrorRateAbsoluteDelta = 0.05
+const fleetPackageErrorRateRelativeFactor = 2
 
 const hourMs = fleetPackageErrorRateHourWindowMs
 
@@ -71,7 +70,7 @@ export type FleetPackageErrorRateElevation = {
 	comparison: FleetPackageErrorRateComparison
 }
 
-export function isFleetPackageErrorRateMetric(
+function isFleetPackageErrorRateMetric(
 	value: string,
 ): value is FleetPackageErrorRateMetric {
 	return (fleetPackageErrorRateMetrics as ReadonlyArray<string>).includes(value)
@@ -101,7 +100,7 @@ export function countsOf(
 	}
 }
 
-export function emptyMetricCounts(): Record<
+function emptyMetricCounts(): Record<
 	FleetPackageErrorRateMetric,
 	FleetPackageErrorRateCounts
 > {
@@ -113,7 +112,7 @@ export function emptyMetricCounts(): Record<
 	}
 }
 
-export function combineMetricCounts(
+function combineMetricCounts(
 	byMetric: Record<FleetPackageErrorRateMetric, FleetPackageErrorRateCounts>,
 ) {
 	let events = 0
@@ -522,7 +521,7 @@ async function resolveElevatedConcentration(input: {
 	}
 }
 
-export async function writeFleetPackageErrorRateSnapshot(
+async function writeFleetPackageErrorRateSnapshot(
 	kv: KVNamespace,
 	snapshot: FleetPackageErrorRateSnapshot,
 ) {

@@ -100,6 +100,14 @@ function titleOnly(title: string): DocumentHeadDescriptor {
 	return { title }
 }
 
+export function fileDocumentHead(
+	name: string | undefined,
+	fallback: 'Files' | 'Shared file',
+): ResolvedDocumentHead {
+	const title = name?.trim()
+	return { title: title ? `${title} | Kody` : fallback }
+}
+
 function packageCredentialsHead(
 	tab: PackageCredentialsTab,
 ): DocumentHeadResolver {
@@ -552,6 +560,7 @@ const routeDocumentHeads = {
 		'AI Agent Cloud for Business and Agencies | Kody',
 	),
 	pricing: publicPageHead('pricing', 'Pricing'),
+	withTanStack: featurePageHead('with-tanstack', 'Kody + TanStack', 'tanstack'),
 	faq: publicPageHead('faq', 'FAQ'),
 	n8nAlternatives: acquisitionHead,
 	mcpGateway: acquisitionHead,
@@ -630,7 +639,6 @@ const orgDocumentHeads = {
 	orgCredentialNew: titleOnly('Add a credential'),
 	orgCredentialLocalReads: titleOnly('Turn on local reads'),
 	orgExecutionContexts: titleOnly('Execution contexts'),
-	orgFiles: titleOnly('Files'),
 	orgProfiles: titleOnly('Agent profiles'),
 	orgEmail: titleOnly('Email inbox'),
 	orgIntegrations: titleOnly('Integrations'),

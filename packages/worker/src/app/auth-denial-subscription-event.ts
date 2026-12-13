@@ -1,8 +1,6 @@
 export const authDenialBurstTopic = 'auth.denial.burst'
 
-export const authDenialBurstEventTopics = [authDenialBurstTopic] as const
-
-export type AuthDenialBurstTopic = typeof authDenialBurstTopic
+type AuthDenialBurstTopic = typeof authDenialBurstTopic
 
 export type AuthDenialBurstEvent = {
 	event: AuthDenialBurstTopic
@@ -11,12 +9,6 @@ export type AuthDenialBurstEvent = {
 	window_minutes: number
 	insights_url: string
 	observed_at: string
-}
-
-export function isAuthDenialBurstEventTopic(
-	value: string,
-): value is AuthDenialBurstTopic {
-	return (authDenialBurstEventTopics as ReadonlyArray<string>).includes(value)
 }
 
 export function buildAuthDenialBurstEvent(input: {

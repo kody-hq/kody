@@ -175,7 +175,7 @@ test('package README asset handlers serve published image bytes and refuse unsaf
 	const response = await callPackageHandler()
 	expect(Object.fromEntries(response.headers)).toMatchObject({
 		'content-type': 'image/png',
-		'cache-control': 'public, max-age=3600',
+		'cache-control': 'public, max-age=60',
 		'x-content-type-options': 'nosniff',
 		'cross-origin-resource-policy': 'same-origin',
 	})

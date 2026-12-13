@@ -5,8 +5,20 @@ import {
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
+import { runModuleWithRegistry } from '#mcp/run-kody-registry.ts'
+import type { ExecuteStartEvidence } from '#mcp/execute-failure.ts'
+import {
+	d1DbOverloadedResourceWindowMessage,
+	transientDatabaseUnavailableMessage,
+} from '#worker/d1-retry.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
+import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
+import {
+	beginRunRecord,
+	finishRunRecord,
+	summarizeRunRecords,
+} from '#worker/run-records/service.ts'
 import type {
 	RunRecordContext,
 	RunRecordHandle,
@@ -79,6 +91,78 @@ function createTenant(label: string) {
 		},
 	}
 }
+
+test.each([false, true])(
+	'run history preserves D1 overload and reports module started: %s',
+	{ timeout: runLogSuiteTimeoutMs },
+	async (started) => {
+		silenceIncidentalRuntimeWarnings()
+		const tenant = createTenant('module-start')
+		const rawError = `D1_ERROR: ${d1DbOverloadedResourceWindowMessage}.`
+		const fail = async () => {
+			throw new Error(rawError)
+		}
+		let capabilityCalls = 0
+		const handle = beginRunRecord({
+			env,
+			userId: ownerIdFromStored(tenant.userId),
+			context: { surface: 'execute' },
+		})!
+		const startEvidence: ExecuteStartEvidence = { started: false }
+		const execution = runModuleWithRegistry(
+			env,
+			tenant.ctx.callerContext,
+			`
+			import { kody } from 'kody:runtime'
+			export default async function main() {
+				return await kody.test_capability({})
+			}
+		`,
+			undefined,
+			{
+				runRecordHandle: handle,
+				capabilityRegistry: buildCapabilityRegistry([]),
+				startEvidence,
+				claimWorkerDay: started ? async () => ({ created: false }) : fail,
+				additionalTools: {
+					test_capability: async () => {
+						capabilityCalls++
+						return await fail()
+					},
+				},
+			},
+		)
+		if (started) {
+			await expect(execution).resolves.toMatchObject({
+				error: rawError,
+				logs: [],
+			})
+		} else {
+			await expect(execution).rejects.toThrow(rawError)
+		}
+		expect(capabilityCalls).toBe(started ? 1 : 0)
+		const run = await tenant.get(handle.id)
+		expect(run).toMatchObject({
+			run: {
+				error_message: rawError,
+				execution_failure: {
+					kind: 'd1_transient',
+					started,
+					safe_to_retry: !started,
+					message: expect.stringContaining(
+						started
+							? 'The module started. Side effects may have happened.'
+							: transientDatabaseUnavailableMessage,
+					),
+				},
+			},
+			logs: [],
+		})
+		expect(run).not.toHaveProperty('result')
+		const listed = await tenant.list({ surface: 'execute', status: 'error' })
+		expect(listed.runs).toEqual([run.run])
+	},
+)
 
 test(
 	'run capabilities smoke: authentication, list, get, summary, and tenant isolation',
@@ -474,6 +558,163 @@ test(
 		})
 		expect(packageJob.run.metadata).not.toHaveProperty('entry')
 		expect(packageJob.run.metadata).not.toHaveProperty('workerId')
+	},
+	runLogSuiteTimeoutMs,
+)
+
+test(
+	'runList counts scheduled cloud and context fires once and runGet still exposes child details',
+	async () => {
+		const owner = createTenant('job-run-location')
+		const executionContext = { id: 'ec_box', name: 'build-box' }
+		const startedBy = {
+			userId: owner.userId,
+			username: null,
+			client: 'schedule' as const,
+			label: null,
+		}
+		const context = { packageId: 'pkg-1', startedBy }
+		const cloud = await owner.finishRun({
+			id: 'run-cloud',
+			offsetMs: -1,
+			context: { ...context, jobId: 'job-1' },
+		})
+		const parent = await owner.finishRun({
+			id: 'run-parent',
+			offsetMs: 0,
+			context: { ...context, jobId: 'job-1', metadata: { executionContext } },
+			logs: ['job output'],
+		})
+		const child = await owner.finishRun({
+			id: 'run-child',
+			offsetMs: 1,
+			context: {
+				...context,
+				parentRunId: parent.id,
+				metadata: { executionContext },
+			},
+		})
+
+		const history = await owner.list({ surface: 'job' })
+		const ranOn = {
+			kind: 'context',
+			...executionContext,
+			attempts: [],
+			fellBackToCloud: false,
+		}
+		expect(history.runs).toEqual([
+			expect.objectContaining({
+				id: parent.id,
+				parent_run_id: null,
+				job_id: 'job-1',
+				metadata: { executionContext, ranOn },
+			}),
+			expect.objectContaining({ id: cloud.id, parent_run_id: null }),
+		])
+		const childDetail = await owner.get(child.id)
+		expect(childDetail.run).toMatchObject({
+			id: child.id,
+			parent_run_id: parent.id,
+			job_id: null,
+			started_by: { client: 'schedule' },
+			metadata: { executionContext, ranOn },
+		})
+		const jobHistory = await owner.list({ job_id: 'job-1' })
+		expect(jobHistory.runs.map((run) => run.id)).toEqual([parent.id, cloud.id])
+		const firstPage = await owner.list({ package_id: 'pkg-1', limit: 1 })
+		expect(firstPage.runs.map((run) => run.id)).toEqual([parent.id])
+		expect(firstPage.next_cursor).toEqual(expect.any(String))
+		const lastPage = await owner.list({
+			package_id: 'pkg-1',
+			limit: 1,
+			cursor: firstPage.next_cursor!,
+		})
+		expect(lastPage.runs.map((run) => run.id)).toEqual([cloud.id])
+		expect(lastPage.next_cursor).toBeNull()
+		const detail = await owner.get(parent.id)
+		expect(detail.run.metadata.ranOn).toEqual(ranOn)
+		expect(detail.logs.map((log) => log.message)).toEqual(['job output'])
+	},
+	runLogSuiteTimeoutMs,
+)
+
+test.each(['job', 'subscription', 'webhook', 'workflow'] as const)(
+	'runList keeps the failed %s parent but not its failed context child',
+	{ timeout: runLogSuiteTimeoutMs },
+	async (surface) => {
+		const owner = createTenant(`${surface}-context-error`)
+		const executionContext = { id: 'ec_box', name: 'build-box' }
+		const context = {
+			surface,
+			packageId: 'pkg-1',
+			metadata: { executionContext },
+		}
+		const error = 'context handler failed'
+		const parent = await owner.finishRun({
+			id: 'run-parent',
+			offsetMs: 0,
+			context,
+			error,
+		})
+		await owner.finishRun({
+			id: 'run-child',
+			offsetMs: 1,
+			context: { ...context, parentRunId: parent.id },
+			error,
+		})
+		for (const filter of [{ surface }, { package_id: 'pkg-1' }]) {
+			const history = await owner.list({ ...filter, status: 'error' })
+			expect(history.runs).toEqual([
+				expect.objectContaining({ id: parent.id, error_message: error }),
+			])
+		}
+		const locationHistory = await owner.list({
+			execution_context_id: executionContext.id,
+		})
+		expect(locationHistory.runs.map((run) => run.id)).toEqual([parent.id])
+	},
+)
+
+test(
+	'runSummary counts a failed context fire once and clears its open error when the parent is resolved',
+	async () => {
+		const owner = createTenant('context-error-summary')
+		const error = 'context handler failed'
+		const context = {
+			packageId: 'pkg-1',
+			metadata: { executionContext: { id: 'ec_box', name: 'build-box' } },
+		}
+		const parent = await owner.finishRun({
+			id: 'run-parent',
+			offsetMs: 0,
+			context: { ...context, jobId: 'job-1' },
+			error,
+		})
+		const child = await owner.finishRun({
+			id: 'run-child',
+			offsetMs: 1,
+			context: { ...context, parentRunId: parent.id },
+			error,
+		})
+		const rawSummary = () =>
+			summarizeRunRecords({ env, userId: ownerIdFromStored(owner.userId) })
+		expect(await rawSummary()).toMatchObject({ total: 2, errors: 2 })
+		expect(await owner.summary()).toMatchObject({
+			total: 1,
+			errors: 1,
+			resolved: 0,
+			by_surface: [{ surface: 'job', total: 1, errors: 1 }],
+		})
+		await owner.update({ run_id: parent.id, triage: 'resolved' })
+		expect((await owner.get(child.id)).run.error_triage).toBeNull()
+		expect((await owner.list({ status: 'error' })).runs).toEqual([])
+		expect(await owner.summary()).toMatchObject({
+			total: 1,
+			errors: 0,
+			resolved: 1,
+			by_surface: [{ surface: 'job', total: 1, errors: 0 }],
+		})
+		expect(await rawSummary()).toMatchObject({ total: 2, errors: 1 })
 	},
 	runLogSuiteTimeoutMs,
 )

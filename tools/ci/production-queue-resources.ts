@@ -20,6 +20,7 @@ import {
 } from '../../packages/worker/src/platform-feedback/dispatch-queue-names.ts'
 import {
 	artifactsRepoEventsDeadLetterQueueName,
+	artifactsRepoEventsQueueBinding,
 	artifactsRepoEventsQueueName,
 } from '../../packages/worker/src/repo/artifacts-event-queue-names.ts'
 import {
@@ -224,6 +225,12 @@ export function parseProductionQueueResources(input: {
 			`wrangler config "${input.configPath}" must define production Queue producers.`,
 		)
 	}
+	readQueueProducer({
+		producers,
+		binding: artifactsRepoEventsQueueBinding,
+		queueName: artifactsRepoEventsQueueName,
+		configPath: input.configPath,
+	})
 	readQueueProducer({
 		producers,
 		binding: platformFeedbackDispatchQueueBinding,

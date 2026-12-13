@@ -4,4 +4,5 @@
  * `@babel/parser` stays out of the platform and runtime startup bundles.
  */
 export { parse } from '@babel/parser'
+export { tokenizer as tokenizeJavaScript } from 'acorn'
 export { parseCompactJavaScriptModule } from './compact-javascript-module.ts'

@@ -5,7 +5,6 @@ import {
 	notificationChannels,
 	optionalCategoryCells,
 	type NotificationCategoryId,
-	type NotificationCellDefault,
 	type NotificationChannel,
 	type NotificationKind,
 } from '#universal/notification-catalog.ts'
@@ -18,8 +17,6 @@ export type NotificationPreferenceSource =
 	| 'admin'
 	| 'newsletter_page'
 
-export type NotificationCellState = Exclude<NotificationCellDefault, never>
-
 type StoredPreferences = Map<string, boolean>
 
 const cellKey = (kind: string, channel: string) => `${kind}:${channel}`
@@ -28,7 +25,7 @@ const cellKey = (kind: string, channel: string) => `${kind}:${channel}`
  * Whether a cell delivers: locked always does, unavailable never does, and an
  * optional cell uses the stored choice or else the catalog default.
  */
-export function resolveNotificationCell(
+function resolveNotificationCell(
 	kind: NotificationKind,
 	channel: NotificationChannel,
 	stored: boolean | undefined,
@@ -226,7 +223,7 @@ export async function setNotificationCategory(
 	})
 }
 
-export type NotificationSettingsCell = 'on' | 'off' | 'locked' | 'na'
+type NotificationSettingsCell = 'on' | 'off' | 'locked' | 'na'
 
 export type NotificationSettings = Record<
 	string,

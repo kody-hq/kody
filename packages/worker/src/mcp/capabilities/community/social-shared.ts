@@ -19,7 +19,7 @@ export const communityProfileOutputSchema = z.object({
 	listing_count: z.number().int().nonnegative(),
 })
 
-export const communityProfilePackageSchema = z.object({
+const communityProfilePackageSchema = z.object({
 	package_id: z.string().optional(),
 	name: z.string(),
 	kody_id: z.string(),

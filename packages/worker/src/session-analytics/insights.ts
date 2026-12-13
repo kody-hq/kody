@@ -9,7 +9,7 @@ import {
 	type SessionStuckKind,
 } from '#universal/session-analytics.ts'
 
-export const sessionInsightsWindowDays = 30
+const sessionInsightsWindowDays = 30
 
 function dayKey(now: Date, daysAgo: number) {
 	return new Date(now.getTime() - daysAgo * 24 * 60 * 60 * 1000)
@@ -213,14 +213,14 @@ export async function deleteSessionInsights(
 }
 
 /** A cross-org cell is shown only over both minimums. */
-export function meetsCrossOrgMinimum(cell: { sessions: number; orgs: number }) {
+function meetsCrossOrgMinimum(cell: { sessions: number; orgs: number }) {
 	return (
 		cell.sessions >= sessionInsightsMinSessions &&
 		cell.orgs >= sessionInsightsMinOrgs
 	)
 }
 
-export type AdminSessionPattern = {
+type AdminSessionPattern = {
 	categoryId: string
 	categoryName: string
 	stuckKind: SessionStuckKind

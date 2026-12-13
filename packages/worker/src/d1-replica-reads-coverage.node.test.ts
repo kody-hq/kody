@@ -7,8 +7,10 @@ import {
 	refreshD1ReplicaReadRollout,
 	renderWithReplicaReads,
 	settleReplicaReadResponse,
+	writeD1OnViewIfChanged,
 	type D1ReplicaRequestClass,
 } from '#worker/d1-replica-reads.ts'
+import { refreshPackageMergeRequestHead } from '#worker/package-capabilities/merge-requests-repo.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { fakeReplicatedD1 } from '#worker/test-support/replicated-d1.ts'
@@ -70,6 +72,46 @@ const reads = (served: Array<string>) =>
 	served.filter((entry) => !entry.endsWith(':SELECT 1'))
 
 const readOnlyTool = (env: Env) => async () => new Response(await readRole(env))
+
+test.each([
+	{ branchHead: 'stored-head', statements: ['replica:SELECT role'] },
+	{
+		branchHead: 'moved-head',
+		statements: [
+			'replica:SELECT role',
+			'primary:SELECT role',
+			expect.stringMatching(/^primary:UPDATE package_merge_requests/),
+		],
+	},
+])(
+	'a GET syncs the merge-request head on primary only when it moves ($branchHead)',
+	async ({ branchHead, statements }) => {
+		const { env, served } = await setup()
+		consoleWarn.mockImplementation(() => {})
+		const request = new Request('https://kody.codes/_serverFn/sync')
+		const response = await runWithRequestContext(request, async () => {
+			beginD1ReplicaReads(request, env, 'server-function')
+			allowReplicaReads(request)
+			return renderWithReplicaReads(request, async () => {
+				await readRole(env)
+				await writeD1OnViewIfChanged('stored-head', branchHead, (headCommit) =>
+					refreshPackageMergeRequestHead(env.APP_DB, {
+						id: 'request',
+						packageId: 'package',
+						ownerUserId: 'owner',
+						headCommit,
+					}),
+				)
+				return new Response('ok')
+			})
+		})
+		expect(response.status).toBe(200)
+		expect(served).toEqual(statements)
+		expect(consoleWarn).toHaveBeenCalledTimes(
+			branchHead === 'stored-head' ? 0 : 1,
+		)
+	},
+)
 
 test('a read-only POST server function reads a replica and sets no bookmark', async () => {
 	const { env, served, sessions } = await setup()

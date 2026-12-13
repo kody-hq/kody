@@ -1,4 +1,4 @@
-export const softDeleteRetentionDays = 30
+const softDeleteRetentionDays = 30
 
 export function softDeletePurgeCutoffIso(now: Date = new Date()): string {
 	const cutoff = new Date(now.getTime())

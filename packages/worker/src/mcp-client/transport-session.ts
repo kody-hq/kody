@@ -23,12 +23,8 @@ export type PersistedMcpServerOptions = {
 	discoverResult?: unknown
 }
 
-export function isModernMcpProtocolVersion(value: unknown): boolean {
+function isModernMcpProtocolVersion(value: unknown): boolean {
 	return value === modernMcpProtocolVersion
-}
-
-export function isLegacyMcpProtocolVersion(value: unknown): boolean {
-	return typeof value === 'string' && value.startsWith('2025-')
 }
 
 /**

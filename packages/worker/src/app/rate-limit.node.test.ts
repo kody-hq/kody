@@ -34,16 +34,32 @@ test('D1 rate limiting cleans up only the key being checked', async () => {
 	vi.useRealTimers()
 })
 
-test('auth binding preserves the ten requests per sixty seconds contract', async () => {
-	let requests = 0
+test('auth binding stays an outer layer that rejects before D1', async () => {
+	const sqlite = new DatabaseSync(':memory:')
 	const limit = vi.fn(async ({ key }: RateLimitOptions) => {
 		expect(key).toBe('auth:ip:198.51.100.42')
-		requests++
-		return { success: requests <= authRateLimitConfig.maxRequests }
+		return { success: false }
 	})
 	const env = {
 		AUTH_RATE_LIMITER: { limit },
-		APP_DB: null as unknown as D1Database,
+		APP_DB: createD1FromSqlite(sqlite),
+	}
+
+	await expect(
+		checkAuthRateLimit(env, 'auth:ip:198.51.100.42'),
+	).resolves.toEqual({
+		allowed: false,
+		retryAfterSeconds: authRateLimitConfig.windowSeconds,
+	})
+	expect(limit).toHaveBeenCalledTimes(1)
+})
+
+test('auth budget holds globally even when the per-location binding admits every request', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	const limit = vi.fn(async (_options: RateLimitOptions) => ({ success: true }))
+	const env = {
+		AUTH_RATE_LIMITER: { limit },
+		APP_DB: createD1FromSqlite(sqlite),
 	}
 
 	for (let index = 0; index < authRateLimitConfig.maxRequests; index++) {
@@ -51,11 +67,15 @@ test('auth binding preserves the ten requests per sixty seconds contract', async
 			checkAuthRateLimit(env, 'auth:ip:198.51.100.42'),
 		).resolves.toEqual({ allowed: true, retryAfterSeconds: null })
 	}
+	for (let index = 0; index < 10; index++) {
+		await expect(
+			checkAuthRateLimit(env, 'auth:ip:198.51.100.42'),
+		).resolves.toEqual({
+			allowed: false,
+			retryAfterSeconds: authRateLimitConfig.windowSeconds,
+		})
+	}
 	await expect(
-		checkAuthRateLimit(env, 'auth:ip:198.51.100.42'),
-	).resolves.toEqual({
-		allowed: false,
-		retryAfterSeconds: authRateLimitConfig.windowSeconds,
-	})
-	expect(limit).toHaveBeenCalledTimes(11)
+		checkAuthRateLimit(env, 'auth:ip:198.51.100.43'),
+	).resolves.toEqual({ allowed: true, retryAfterSeconds: null })
 })

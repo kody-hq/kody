@@ -4,9 +4,10 @@ The legacy user-targeted billing capabilities still work as deprecated
 forwarders for personal organizations, preserving their existing inputs and
 outputs. New integrations should use `adminOrgPlanSet`, `adminOrgCreditGrant`,
 `adminOrgCreditEligibilitySet`, and `adminOrgGet` with an organization handle.
-This change introduced the deprecation and forwarder behavior. Removal is ready
-when there are no invocations of the four tools in the platform audit log for 4
-consecutive weeks.
+Preview rehearsal uses the organization capabilities. Restart the four-week
+no-use window on the date the caller migration deploys to production. Remove all
+four legacy capabilities together only when the platform audit log shows no
+invocations of any of them for four consecutive weeks after that deploy.
 
 # Planned breaking changes
 

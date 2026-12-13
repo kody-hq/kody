@@ -64,7 +64,7 @@ export async function loadPublishedCapabilityAllowance(
 }
 
 /** Allowed capabilities a source does not declare yet, sorted. */
-export function undeclaredAllowedCapabilities(input: {
+function undeclaredAllowedCapabilities(input: {
 	allowance: ReadonlyArray<string>
 	declared: ReadonlySet<string>
 }): Array<string> {

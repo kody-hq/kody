@@ -297,7 +297,9 @@ test('the claim page email code (merge) emits one user.guest_claimed with counts
 		code: devCode!,
 	})
 	expect(finish.headers.get('Location')).toContain('result=claimed')
-	expect(finish.headers.has('Set-Cookie')).toBe(false)
+	const setCookies = finish.headers.getSetCookie()
+	expect(setCookies.some((c) => c.startsWith('kody_session='))).toBe(false)
+	expect(setCookies.some((c) => c.startsWith('kody_flow_done='))).toBe(true)
 	expect(mocks.sendEmail).toHaveBeenCalledWith(
 		expect.objectContaining({
 			kind: 'guest_claim_code',
@@ -395,7 +397,8 @@ test('signed-in merge on the claim page emits one user.guest_claimed and no user
 	const response = await claimPost(guest.claimCode, {
 		action: 'merge_signed_in',
 	})
-	expect(response.headers.get('Location')).toContain('mode=merge')
+	expect(response.headers.get('Location')).toContain('result=claimed')
+	expect(response.headers.get('Set-Cookie')).toMatch(/^kody_flow_done=/)
 	const event = expectOnlyOneClaimEvent()
 	expect(event).toMatchObject({
 		mode: 'merge',

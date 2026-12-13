@@ -6,6 +6,7 @@ import {
 	getMemoryById,
 	searchMemoryMetadata,
 	deleteMemory,
+	listMemoriesByIds,
 	listMemoriesByUserId,
 	listMemoriesByUserIdPage,
 } from './repo.ts'
@@ -118,7 +119,7 @@ test('listMemoriesByUserIdPage is user-scoped, status-filtered, and keyset-paged
 	expect(withDeleted.some((row) => row.user_id !== 'user-1')).toBe(false)
 })
 
-test('deleted memory reads require an explicit owner-scoped opt-in for list, detail, and export pages', async () => {
+test('deleted memory reads require an explicit owner-scoped opt-in for list, by-id, detail, and export pages', async () => {
 	const { sqlite, db } = createMemoryDb()
 	const owner = ownerIdFromStored('owner')
 	const foreign = ownerIdFromStored('foreign')
@@ -156,6 +157,12 @@ test('deleted memory reads require an explicit owner-scoped opt-in for list, det
 			includeDeleted,
 		})
 		expect(page.map((row) => row.id)).toEqual(expected)
+		const byIds = await listMemoriesByIds(db, owner, {
+			ids: ['owner-live', 'owner-deleted', 'foreign-live', 'foreign-deleted'],
+			statuses: [...statuses],
+			includeDeleted,
+		})
+		expect(byIds.map((row) => row.id).sort()).toEqual(expected)
 		const detail = await getMemoryById(db, owner, 'owner-deleted', {
 			includeDeleted,
 		})

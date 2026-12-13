@@ -64,6 +64,7 @@ declare module '*/node_modules/.kody-generated/module-source-parser.mjs' {
 	export {
 		parse,
 		parseCompactJavaScriptModule,
+		tokenizeJavaScript,
 	} from './module-source-parser-module.ts'
 }
 

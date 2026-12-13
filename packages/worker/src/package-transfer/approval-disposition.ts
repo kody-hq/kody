@@ -6,9 +6,11 @@ export type TransferStagingFailure =
 	| 'published_source_read_failed'
 	| 'renamed_source_invalid'
 	| 'renamed_build_failed'
+	| 'pinned_dependency_stays_in_source'
 	| 'staged_git_ref_unavailable'
 	| 'target_review_unavailable'
 	| 'staged_credential_needs_unavailable'
+	| 'transfer_dependency_cycle'
 
 type TransferCapabilityReview =
 	| { fingerprint: string }

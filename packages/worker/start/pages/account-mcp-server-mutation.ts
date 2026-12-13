@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { invalidatePageResources } from '../page-invalidation-cache.ts'
+import { settleCredentialConnectionResources } from '../connection-resource-settlement.ts'
 
 export function mcpServerMutationOptions<TInput, TResult>(
 	client: QueryClient,
@@ -18,17 +18,16 @@ export function mcpServerMutationOptions<TInput, TResult>(
 			submitted: typeof scope | undefined,
 		) =>
 			submitted
-				? invalidatePageResources(
+				? settleCredentialConnectionResources(
 						client,
 						submitted.actorKey,
+						submitted.orgSlug,
 						[
 							'loadMcpServersPage',
 							'loadOnboarding',
 							'loadAccountPage',
 							'loadUsagePage',
 						],
-						'active',
-						{ orgSlug: submitted.orgSlug },
 					)
 				: undefined,
 	}

@@ -5,6 +5,7 @@ import {
 	type ComboboxFieldProps,
 	type ComboboxOption,
 } from './combobox-field.tsx'
+import { SelectCombobox } from './select-combobox.tsx'
 import { spacing } from '#universal/styles/tokens.ts'
 import { getSelectControlCss } from '#universal/styles/style-primitives.ts'
 import { renderIcon } from './icon.tsx'
@@ -19,6 +20,8 @@ export type { ComboboxOption } from './combobox-field.tsx'
 type ComboboxProps = ComboboxFieldProps & {
 	/** Typed text, so callers can offer an option built from it. */
 	onInputValueChange?: (value: string, reason: string) => void
+	selectOnly?: boolean
+	onSearchInput?: () => void
 }
 
 function matchesOption(option: ComboboxOption, query: string) {
@@ -31,6 +34,7 @@ function matchesOption(option: ComboboxOption, query: string) {
 }
 
 export function Combobox(props: ComboboxProps) {
+	if (props.selectOnly) return <SelectCombobox {...props} />
 	const selected =
 		props.options.find((option) => option.id === props.value) ?? null
 	const popupCss = {
@@ -52,13 +56,15 @@ export function Combobox(props: ComboboxProps) {
 					onValueChange={(option) => {
 						if (option) props.onChange(option.id)
 					}}
+
 					itemToStringLabel={(option) => option.label}
 					itemToStringValue={(option) => option.id}
 					isItemEqualToValue={(option, value) => option.id === value.id}
 					filter={matchesOption}
-					onInputValueChange={(value, details) =>
+					onInputValueChange={(value, details) => {
 						props.onInputValueChange?.(value, details.reason)
-					}
+						if (details.reason === 'input-change') props.onSearchInput?.()
+					}}
 					disabled={props.disabled}
 				>
 					<BaseCombobox.Input

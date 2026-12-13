@@ -1,6 +1,7 @@
 import { deleteStoredApiToken, loadStoredApiToken } from './api-token-store.js'
 import { apiTokenEnvVar, defaultApiUrl, defaultMcpUrl } from './defaults.js'
 import {
+	hasCredentialAccountSelection,
 	loadCredentials,
 	saveCredentials,
 	type SecretBackend,
@@ -85,10 +86,13 @@ function loadCandidate(
 			: loadCredentials(mcpUrl, input.loginBackend, undefined, {
 					org: input.org,
 					allowUserOwnedFallback: !desktop,
+					...(input.apiUrl ? { apiUrl: input.apiUrl } : {}),
 				})
 		const saved =
 			login ??
-			(desktop || input.org ? null : adoptLegacyStoredApiToken(input, mcpUrl))
+			(desktop || hasCredentialAccountSelection() || input.org
+				? null
+				: adoptLegacyStoredApiToken(input, mcpUrl))
 		return { candidate: saved ? { source, token: null, login: saved } : null }
 	} catch (error) {
 		return { candidate: null, error }
@@ -119,7 +123,14 @@ function adoptLegacyStoredApiToken(
 		apiUrl,
 	})
 	try {
-		;(input.saveLogin ?? saveCredentials)(adopted, input.loginBackend)
+		;(input.saveLogin ?? saveCredentials)(
+			adopted,
+			input.loginBackend,
+			undefined,
+			{
+				apiUrl,
+			},
+		)
 		;(input.deleteApiToken ?? deleteStoredApiToken)(
 			apiUrl,
 			input.apiTokenBackend,
@@ -179,7 +190,8 @@ export function resolveCliCredential(
 		throw new Error('KODY_CREDENTIAL_SOURCE must be login when set.')
 	let picked: CliCredentialCandidate | null = null
 	const shadowed: Array<CliCredentialCandidate> = []
-	for (const candidateSource of source === 'login'
+	for (const candidateSource of source === 'login' ||
+	hasCredentialAccountSelection()
 		? ['login' as const]
 		: precedence) {
 		const loaded = loadCandidate(candidateSource, input)

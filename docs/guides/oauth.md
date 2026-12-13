@@ -51,6 +51,13 @@ Owners and Admins. These links can specify `app=<app-slug>` to select an exact
 app, `provider=<provider>` to find matching apps, or neither to choose from the
 team's apps.
 
+To request more scopes for your connection, use
+`/connect/oauth?org=<team-slug>&app=<app-slug>&mode=personal&scopes=<additional-scopes>`.
+URL-encode the space-separated additional scopes. The page starts with your
+connection's saved scopes and any defaults from a shared connection for that
+app. If several shared connections match, Kody uses the requested connection
+name or the app slug rather than guessing. Review the total before reconnecting.
+
 If there is no matching browser sign-in app, ask an Owner to set one up or send
 you the app's **Connect your own account** link. If you already connected
 through the app, use your existing credential, reconnect to sign in again, or
@@ -91,6 +98,12 @@ Register the [callback](#redirect-uri), enable the provider's APIs and scopes,
 then paste the client ID and (for confidential flows) secret into
 `/connect/oauth`. See [provider setup](https://kody.codes/docs/connect).
 
+When editing an app with a saved client secret, re-enter the secret if you
+change its client ID, authorization URL, device authorization URL, token URL, or
+token exchange style. The
+[app save](../../packages/worker/src/integrations/repo.ts) rejects those changes
+without a replacement secret.
+
 ## Query parameters
 
 | Param          | Purpose                                                                                                                                                          |
@@ -108,7 +121,10 @@ building `/connect/oauth`. Verify that every `authorizeUrl` and `tokenUrl`
 belongs to the provider's own domain.
 
 The token endpoint host is always included for host approval. Add more API hosts
-with `allowedHosts` when needed.
+with `allowedHosts` when setting up a connection. For an existing OAuth
+connection, send the **Edit hosts** link from the error or use
+`/@<org-slug>/-/credentials/<credential-id>#edit-hosts` for that exact
+connection. The `/connect/secrets` host-approval link is only for Keys.
 
 ## Common optional parameters
 
@@ -142,6 +158,10 @@ denied, or expired. The provider `device_code` and any client secret stay on the
 server. Public device clients need only a client ID; confidential device clients
 may also store a client secret.
 
+A saved client secret stays with its OAuth app. Re-enter it to change the app's
+browser authorization, device authorization, or token URL, or to change the
+token exchange style. Saving a different app does not copy an existing secret.
+
 Agents can drive the same backend with MCP `integrationDeviceConnectStart` /
 `integrationDeviceConnectPoll` (outputs never include token values or
 `device_code`). Prefer `/connect/oauth` for interactive browser users.
@@ -172,9 +192,10 @@ Names normalize to lowercase provider keys (letters, numbers, `.`, `_`, `-`);
 `integrationList` to distinguish accounts. Apps share credentials only when all
 app-level settings match; rotation affects every connection on that app.
 
-At `/@<slug>/-/integrations`, expand a service to disconnect or delete (confirm,
-then optional Undo). Open apps at `/@<slug>/-/integrations/apps/<app-slug>`;
-rotate under **Advanced details**. API: `integrationOauthAppList`,
+At `/@<slug>/-/integrations`, expand a service and choose **Manage connection**
+on one account to disconnect it, or delete the app (confirm, then optional
+Undo). Open apps at `/@<slug>/-/integrations/apps/<app-slug>`; rotate under
+**Advanced details**. API: `integrationOauthAppList`,
 `integrationOauthAppDelete`, `integrationOauthAppRotateCredentials`.
 
 ## Not the same as MCP OAuth

@@ -1594,7 +1594,7 @@ export const capabilityManifest = {
 				{
 					"name": "inviteLinkCreate",
 					"domain": "access",
-					"description": "Create a shareable invite link for the organization this request is bound to. kind membership (default) needs member:write and never grants Owner. kind team needs team:write and member:write. kind resource needs Manage on that package. The token and URL are returned once, with a prompt that tells recipients to open /join/{token} or call inviteLinkAccept. Kody stores only a hash.",
+					"description": "Create a shareable invite link for the organization this request is bound to. kind membership (default) needs member:write, never grants Owner or Admin, and only an Owner or Admin can make a Billing link. kind team needs team:write and member:write. kind resource needs Manage on that package. The token and URL are returned once, with a prompt that tells recipients to open /join/{token} or call inviteLinkAccept. Kody stores only a hash.",
 					"keywords": [
 						"invite",
 						"link",
@@ -2230,7 +2230,7 @@ export const capabilityManifest = {
 				{
 					"name": "orgMemberUpdate",
 					"domain": "access",
-					"description": "Change the role of a live member of the organization this request is bound to. Only an Owner can grant or change the Owner role. Only an Owner or Admin can grant or change the Admin role. The last Owner cannot be demoted.",
+					"description": "Change the role of a live member of the organization this request is bound to. Only an Owner can grant or change the Owner role. Only an Owner or Admin can grant or change the Admin or Billing role. The last Owner cannot be demoted.",
 					"keywords": [
 						"member",
 						"role",
@@ -3664,6 +3664,7 @@ export const capabilityManifest = {
 												"enablement-paused",
 												"secret-expired",
 												"publish-held",
+												"app-access-approval",
 												"package-merge-requests",
 												"app-runs-as",
 												"app-call-denied",
@@ -3725,7 +3726,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WaitingSummaryInput = Record<string, never>",
-					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-held\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
+					"outputTypeDefinition": "type WaitingSummaryOutput = {\n\tcount: number\n\twaiting_url: string\n\titems: Array<{\n\tid: string\n\tkind: \"verify-email\" | \"mcp-server\" | \"integration-auth\" | \"enablement-paused\" | \"secret-expired\" | \"publish-held\" | \"app-access-approval\" | \"package-merge-requests\" | \"app-runs-as\" | \"app-call-denied\" | \"email-change\" | \"entitlement\" | \"error-rate\" | \"onboarding\" | \"first-use\" | \"context-elevation\" | \"context-misconfigured\" | \"context-open-shell\" | \"session-analytics-choice\"\n\ttitle: string\n\twhy: string\n\twho: \"you\"\n\tdo_label: string\n\thref: string\n\tseverity: \"block\" | \"degraded\" | \"setup\"\n}>\n}"
 				},
 				{
 					"name": "billingCheckoutLink",
@@ -5976,221 +5977,6 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminWebhookVerificationScanInput = {\n\t/** ISO 8601 lower bound for counting successful deliveries. Defaults to 30 days ago (RunLog retention). */\n\tsince?: string\n\t/** Also scan disabled (but undeleted) webhook URLs. Ingress 404s them until re-enabled. */\n\tincludeDisabled?: boolean\n\t/** Also list webhooks that declare an HMAC or oidc-jwt signature scheme. Totals always count them. */\n\tincludeSignature?: boolean\n}",
 					"outputTypeDefinition": "type AdminWebhookVerificationScanOutput = {\n\tsince: string\n\tendpointsScanned: number\n\tsecretNeedOwners: number\n\t/** Owners whose RunLog could not be read. */\n\townersFailed: Array<string>\n\t/** True when a RunLog page cap cut an owner delivery count short. */\n\ttruncated: boolean\n\ttotals: {\n\timplicit_url_secret: number\n\turl_secret: number\n\tsignature: number\n\toidc_jwt: number\n\tundeclared: number\n\tmanifest_unavailable: number\n\timplicitUrlSecretOwners: number\n\timplicitUrlSecretDelivered: number\n}\n\tendpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\tpackageKodyId: string | null\n\twebhookName: string\n\tenabled: boolean\n\tstatus: \"implicit_url_secret\" | \"url_secret\" | \"signature\" | \"oidc_jwt\" | \"undeclared\" | \"manifest_unavailable\"\n\tverification: {\n\ttype: string\n\theader: string | null\n\tsecretName: string | null\n} | null\n\tsecretNeedMapped: boolean | null\n\tsecretNeeds: Array<{\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tmapped: boolean\n}>\n\t/** Successful deliveries since `since`. */\n\tdelivered: number\n\tlastDeliveredAt: string | null\n}>\n}"
-				},
-				{
-					"name": "adminWebhookSecretNeedBackfill",
-					"domain": "admin",
-					"description": "Dry-run or apply the migration from legacy webhook signing and challenge Key names to credential need mappings. Applies only to live endpoints, never overwrites a mapping (including none), and reports parity, conflicts, unreadable manifests and unresolved names. No credential values are read or returned. Admin-only.",
-					"keywords": [],
-					"readOnly": false,
-					"idempotent": true,
-					"destructive": false,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"default": true,
-								"type": "boolean"
-							}
-						},
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"type": "boolean"
-							},
-							"endpointsScanned": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"ownersWithNeeds": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"mappingsWritten": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"needs": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"ownerSlug": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"endpointId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"webhookName": {
-											"type": "string"
-										},
-										"source": {
-											"type": "string",
-											"enum": [
-												"verification",
-												"prove"
-											]
-										},
-										"key": {
-											"type": "string"
-										},
-										"layer": {
-											"type": "string",
-											"enum": [
-												"enablement",
-												"org"
-											]
-										},
-										"legacyCredentialId": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"mappedCredentialIds": {
-											"anyOf": [
-												{
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												},
-												{
-													"type": "null"
-												}
-											]
-										},
-										"status": {
-											"type": "string",
-											"enum": [
-												"would_write",
-												"written",
-												"already_mapped",
-												"conflict",
-												"unresolved"
-											]
-										}
-									},
-									"required": [
-										"ownerId",
-										"ownerSlug",
-										"endpointId",
-										"packageId",
-										"webhookName",
-										"source",
-										"key",
-										"layer",
-										"legacyCredentialId",
-										"mappedCredentialIds",
-										"status"
-									],
-									"additionalProperties": false
-								}
-							},
-							"unreadableManifests": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"ownerSlug": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"endpointId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"webhookName": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"ownerId",
-										"ownerSlug",
-										"endpointId",
-										"packageId",
-										"webhookName"
-									],
-									"additionalProperties": false
-								}
-							},
-							"undeclaredEndpoints": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"ownerSlug": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"endpointId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"webhookName": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"ownerId",
-										"ownerSlug",
-										"endpointId",
-										"packageId",
-										"webhookName"
-									],
-									"additionalProperties": false
-								}
-							}
-						},
-						"required": [
-							"dryRun",
-							"endpointsScanned",
-							"ownersWithNeeds",
-							"mappingsWritten",
-							"needs",
-							"unreadableManifests",
-							"undeclaredEndpoints"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminWebhookSecretNeedBackfillInput = {\n\tdryRun?: boolean\n}",
-					"outputTypeDefinition": "type AdminWebhookSecretNeedBackfillOutput = {\n\tdryRun: boolean\n\tendpointsScanned: number\n\townersWithNeeds: number\n\tmappingsWritten: number\n\tneeds: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n\tsource: \"verification\" | \"prove\"\n\tkey: string\n\tlayer: \"enablement\" | \"org\"\n\tlegacyCredentialId: string | null\n\tmappedCredentialIds: Array<string> | null\n\tstatus: \"would_write\" | \"written\" | \"already_mapped\" | \"conflict\" | \"unresolved\"\n}>\n\tunreadableManifests: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n\tundeclaredEndpoints: Array<{\n\townerId: string\n\townerSlug: string | null\n\tendpointId: string\n\tpackageId: string\n\twebhookName: string\n}>\n}"
 				},
 				{
 					"name": "adminUserCreate",
@@ -14106,6 +13892,205 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCodemodRevertOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
+					"name": "adminCodemodStaleRunList",
+					"domain": "admin",
+					"description": "List running package codemod runs whose last heartbeat is more than one hour old. Read-only preview of runs the admin history would abandon, including history repair runs, which can only be abandoned. Page with nextCursor.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"stale",
+						"heartbeat",
+						"recovery"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"cursor": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 50
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"runId": {
+											"type": "string"
+										},
+										"codemodId": {
+											"type": "string"
+										},
+										"mode": {
+											"type": "string"
+										},
+										"scopeUserId": {
+											"description": "Null for a fleet run.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"filtersJson": {
+											"type": "string",
+											"description": "Stored run scope filters, including user and package IDs."
+										},
+										"revertOfRunId": {
+											"description": "Source run for a revert.",
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"startedAt": {
+											"type": "string"
+										},
+										"lastHeartbeatAt": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"const": "running"
+										},
+										"action": {
+											"type": "string",
+											"const": "abandon"
+										}
+									},
+									"required": [
+										"runId",
+										"codemodId",
+										"mode",
+										"scopeUserId",
+										"filtersJson",
+										"revertOfRunId",
+										"startedAt",
+										"lastHeartbeatAt",
+										"status",
+										"action"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"runs",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCodemodStaleRunListInput = {\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminCodemodStaleRunListOutput = {\n\truns: Array<{\n\trunId: string\n\tcodemodId: string\n\tmode: string\n\t/** Null for a fleet run. */\n\tscopeUserId: string | null\n\t/** Stored run scope filters, including user and package IDs. */\n\tfiltersJson: string\n\t/** Source run for a revert. */\n\trevertOfRunId: string | null\n\tstartedAt: string\n\tlastHeartbeatAt: string\n\tstatus: \"running\"\n\taction: \"abandon\"\n}>\n\tnextCursor: string | null\n}"
+				},
+				{
+					"name": "adminCodemodStaleRunRecover",
+					"domain": "admin",
+					"description": "Recover one package codemod run. Abandon requires a running run with a heartbeat more than one hour old. Resume reopens a stale running, abandoned, or failed run with a fresh heartbeat, except for history repair runs, which cannot be resumed by runId. No packages are processed. Continue fleet runs with the matching codemod capability and user-scoped runs with the site-admin codemod operation.",
+					"keywords": [
+						"admin",
+						"codemod",
+						"stale",
+						"heartbeat",
+						"abandon",
+						"resume"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"action": {
+								"type": "string",
+								"enum": [
+									"abandon",
+									"resume"
+								]
+							}
+						},
+						"required": [
+							"runId",
+							"action"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runId": {
+								"type": "string"
+							},
+							"codemodId": {
+								"type": "string"
+							},
+							"revertOfRunId": {
+								"description": "Source run for a revert.",
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"status": {
+								"type": "string",
+								"enum": [
+									"abandoned",
+									"running"
+								]
+							},
+							"updatedAt": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"runId",
+							"codemodId",
+							"revertOfRunId",
+							"status",
+							"updatedAt"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCodemodStaleRunRecoverInput = {\n\trunId: string\n\taction: \"abandon\" | \"resume\"\n}",
+					"outputTypeDefinition": "type AdminCodemodStaleRunRecoverOutput = {\n\trunId: string\n\tcodemodId: string\n\t/** Source run for a revert. */\n\trevertOfRunId: string | null\n\tstatus: \"abandoned\" | \"running\"\n\tupdatedAt: string\n}"
+				},
+				{
 					"name": "adminPackageCodemodKodyCommitReport",
 					"domain": "admin",
 					"description": "Read-only counts of live packages each codemod wrote a commit to: how many were written before codemod commits kept their parent (so may have a parentless commit) and how many still serve the codemod commit. Counts only. Admin-only.",
@@ -15358,6 +15343,143 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPublishFinalizeResumeOutput = {\n\tdryRun: boolean\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string | null\n\tsourceId: string | null\n\tpublishedCommit: string | null\n\toutcome: \"complete\" | \"incomplete\" | \"resumed\" | \"partially_resumed\" | \"skipped_not_found\" | \"skipped_unpublished\" | \"skipped_head_differs\" | \"failed\"\n\tsealed?: boolean\n\tstaleJobCount?: number\n\tpublishNoteFound?: boolean\n\tunbuiltArtifactTargetCount?: number\n\trebuiltTargetCount?: number\n\tremainingTargetCount?: number\n\terror?: string\n}>\n}"
 				},
 				{
+					"name": "adminAdoptPackageFinalization",
+					"domain": "admin",
+					"description": "Adopt a sealed, noted package publish into durable artifact and serving finalization. Requires the exact published and prior serving commits. Defaults to dry run; repeat with the same inputs to read the tracked outcome.",
+					"keywords": [
+						"admin",
+						"publish",
+						"finalize",
+						"adopt",
+						"package"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"packageId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expectedSealedCommit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"expectedPriorServingCommit": {
+								"type": "string",
+								"minLength": 1
+							},
+							"dryRun": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"packageId",
+							"expectedSealedCommit",
+							"expectedPriorServingCommit"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "would_schedule"
+									}
+								},
+								"required": [
+									"outcome"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "scheduled"
+									}
+								},
+								"required": [
+									"outcome"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "refused"
+									},
+									"reason": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"outcome",
+									"reason"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"outcome": {
+										"type": "string",
+										"const": "tracked"
+									},
+									"status": {
+										"type": "object",
+										"properties": {
+											"state": {
+												"type": "string"
+											},
+											"published_commit": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"error_message": {
+												"type": [
+													"string",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"state",
+											"published_commit",
+											"error_message"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"outcome",
+									"status"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminAdoptPackageFinalizationInput = {\n\tpackageId: string\n\texpectedSealedCommit: string\n\texpectedPriorServingCommit: string\n\tdryRun?: boolean\n}",
+					"outputTypeDefinition": "type AdminAdoptPackageFinalizationOutput = {\n\toutcome: \"would_schedule\"\n} | {\n\toutcome: \"scheduled\"\n} | {\n\toutcome: \"refused\"\n\treason: string\n} | {\n\toutcome: \"tracked\"\n\tstatus: {\n\tstate: string\n\tpublished_commit: string | null\n\terror_message: string | null\n}\n}"
+				},
+				{
 					"name": "adminPreBindingArtifactRebuild",
 					"domain": "admin",
 					"description": "Rebuild pre-binding module/importable/job/app bundles (GHSA-5fv3), not browser app-client bundles. Works at the current published commit without source, version, visibility, enablement, job or hostname changes. Rechecks each target; not yet current is rebuilt_unverified, not failed. dryRun defaults true. Page one call at a time until nextCursor is null. Use maxTargets to split large packages.",
@@ -15782,7 +15904,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCredentialAttributionLogReport",
 					"domain": "admin",
-					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package and bound package id with first and last seen times. Package ids, kinds and counts only: no credential names, owner ids or values. Writes nothing.",
+					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package, bound package id and unverified sandbox-reported caller provenance with first and last seen times. No credential names, owner ids or values. Writes nothing.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -15897,6 +16019,24 @@ export const capabilityManifest = {
 										"changedIntrinsics": {
 											"type": "string"
 										},
+										"reportedCallerModule": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"reportedCallerRevision": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"reportedCallerDeclaredKeyMatch": {
+											"type": [
+												"boolean",
+												"null"
+											]
+										},
 										"observations": {
 											"type": "integer",
 											"minimum": 0,
@@ -15926,6 +16066,9 @@ export const capabilityManifest = {
 										"runPackageId",
 										"boundPackageId",
 										"changedIntrinsics",
+										"reportedCallerModule",
+										"reportedCallerRevision",
+										"reportedCallerDeclaredKeyMatch",
 										"observations",
 										"owners",
 										"credentials",
@@ -15949,7 +16092,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialAttributionLogReportInput = {\n\t/** UTC days to include, counting today (default 2, max 31). */\n\tdays?: number\n\t/** Only rows whose run package or bound package is one of these saved package ids. */\n\tpackageIds?: Array<string>\n}",
-					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
+					"outputTypeDefinition": "type AdminCredentialAttributionLogReportOutput = {\n\tsinceDay: string\n\ttotals: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trows: number\n\tobservations: number\n\towners: number\n\tcredentials: number\n}>\n\t/** Largest groups first, capped. */\n\tpackages: Array<{\n\tkind: string\n\tsurface: string\n\tpattern: string\n\trunPackageId: string\n\tboundPackageId: string\n\tchangedIntrinsics: string\n\treportedCallerModule: string | null\n\treportedCallerRevision: string | null\n\treportedCallerDeclaredKeyMatch: boolean | null\n\tobservations: number\n\towners: number\n\tcredentials: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n\tpackagesTruncated: boolean\n}"
 				},
 				{
 					"name": "adminAppDbStorageReport",
@@ -16146,6 +16289,354 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminAppDbStorageReportInput = {\n\t/** Largest tables to return (default 20, max 100). */\n\tlimit?: number\n}",
 					"outputTypeDefinition": "type AdminAppDbStorageReportOutput = {\n\tmeasuredAt: string\n\t/** D1 database file size in bytes. */\n\ttotalBytes: number | null\n\ttotalSource: \"d1_meta_size_after\" | \"unavailable\"\n\t/** dbstat: page bytes per table including indexes. estimated: row count times average sampled row length, without indexes (D1 refused dbstat). */\n\ttableSizeSource: \"dbstat\" | \"estimated\"\n\tdbstatError: string | null\n\ttableCount: number\n\t/** Largest tables first. */\n\ttables: Array<{\n\tname: string\n\tbytes: number\n\trows: number | null\n}>\n\tthresholds: {\n\twarnBytes: number\n\tactBytes: number\n\tdrRefusalBytes: number\n}\n\tpercentOf: {\n\twarn: number | null\n\tact: number | null\n\tdrRefusal: number | null\n}\n}"
+				},
+				{
+					"name": "adminDrSealStatus",
+					"domain": "admin",
+					"description": "Read-only site-admin DR seal status for one UTC backup day: per-source paced D1 staging/sealed manifest presence, walk and seal cursor frontiers, daily full backup manifest presence and sealedAt timestamp, and latest restore drill run summary. Requires no DR bucket listing or maintenance bearer secret. Writes nothing.",
+					"keywords": [
+						"admin",
+						"dr",
+						"backup",
+						"seal",
+						"status",
+						"d1",
+						"paced"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"day": {
+								"description": "UTC backup day (YYYY-MM-DD) to inspect. Defaults to today UTC.",
+								"type": "string",
+								"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"configured": {
+								"type": "boolean"
+							},
+							"day": {
+								"type": "string"
+							},
+							"tier": {
+								"type": "string",
+								"enum": [
+									"daily",
+									"weekly"
+								]
+							},
+							"boundCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"stagingPresentCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"sealedPresentCount": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"sources": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"binding": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"id": {
+											"type": "string"
+										},
+										"bound": {
+											"type": "boolean"
+										},
+										"stagingPresent": {
+											"type": "boolean"
+										},
+										"sealedPresent": {
+											"type": "boolean"
+										},
+										"stagingKey": {
+											"type": "string"
+										},
+										"sealedKey": {
+											"type": "string"
+										},
+										"walkCursor": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"startedAt": {
+															"type": "string"
+														},
+														"completedTablesCount": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sealedTablesCount": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"currentTable": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"lastRowid": {
+															"anyOf": [
+																{
+																	"type": "integer",
+																	"minimum": -9007199254740991,
+																	"maximum": 9007199254740991
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"partCount": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"revision": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"walkComplete": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"startedAt",
+														"completedTablesCount",
+														"sealedTablesCount",
+														"currentTable",
+														"lastRowid",
+														"partCount",
+														"revision",
+														"walkComplete"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"sealCursor": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"tableIndex": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"phase": {
+															"type": "string",
+															"enum": [
+																"table",
+																"validate-index",
+																"copy-parts"
+															]
+														},
+														"partIndex": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														}
+													},
+													"required": [
+														"tableIndex",
+														"phase",
+														"partIndex"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"binding",
+										"name",
+										"id",
+										"bound",
+										"stagingPresent",
+										"sealedPresent",
+										"stagingKey",
+										"sealedKey",
+										"walkCursor",
+										"sealCursor"
+									],
+									"additionalProperties": false
+								}
+							},
+							"fullManifest": {
+								"type": "object",
+								"properties": {
+									"key": {
+										"type": "string"
+									},
+									"present": {
+										"type": "boolean"
+									},
+									"valid": {
+										"type": "boolean"
+									},
+									"sealedAt": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"buildCommit": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"d1PacedSourcesCount": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"error": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"key",
+									"present",
+									"valid",
+									"sealedAt",
+									"buildCommit",
+									"d1PacedSourcesCount",
+									"error"
+								],
+								"additionalProperties": false
+							},
+							"restoreDrill": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"day": {
+												"type": "string"
+											},
+											"status": {
+												"type": "string"
+											},
+											"sourcesTotal": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"sourcesOk": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"reportKey": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"error": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"startedAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"finishedAt": {
+												"type": [
+													"string",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"day",
+											"status",
+											"sourcesTotal",
+											"sourcesOk",
+											"reportKey",
+											"error",
+											"startedAt",
+											"updatedAt",
+											"finishedAt"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"configured",
+							"day",
+							"tier",
+							"boundCount",
+							"stagingPresentCount",
+							"sealedPresentCount",
+							"sources",
+							"fullManifest",
+							"restoreDrill"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminDrSealStatusInput = {\n\t/** UTC backup day (YYYY-MM-DD) to inspect. Defaults to today UTC. */\n\tday?: string\n}",
+					"outputTypeDefinition": "type AdminDrSealStatusOutput = {\n\tconfigured: boolean\n\tday: string\n\ttier: \"daily\" | \"weekly\"\n\tboundCount: number\n\tstagingPresentCount: number\n\tsealedPresentCount: number\n\tsources: Array<{\n\tbinding: string\n\tname: string\n\tid: string\n\tbound: boolean\n\tstagingPresent: boolean\n\tsealedPresent: boolean\n\tstagingKey: string\n\tsealedKey: string\n\twalkCursor: {\n\tstartedAt: string\n\tcompletedTablesCount: number\n\tsealedTablesCount: number\n\tcurrentTable: string | null\n\tlastRowid: number | null\n\tpartCount: number\n\trevision: number\n\twalkComplete: boolean\n} | null\n\tsealCursor: {\n\ttableIndex: number\n\tphase: \"table\" | \"validate-index\" | \"copy-parts\"\n\tpartIndex: number\n} | null\n}>\n\tfullManifest: {\n\tkey: string\n\tpresent: boolean\n\tvalid: boolean\n\tsealedAt: string | null\n\tbuildCommit: string | null\n\td1PacedSourcesCount: number | null\n\terror: string | null\n}\n\trestoreDrill: {\n\tday: string\n\tstatus: string\n\tsourcesTotal: number\n\tsourcesOk: number\n\treportKey: string | null\n\terror: string | null\n\tstartedAt: string\n\tupdatedAt: string\n\tfinishedAt: string | null\n} | null\n}"
 				},
 				{
 					"name": "adminListedPackageCredentialUseDetail",
@@ -36092,6 +36583,128 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCommunityListingLicenseBackfillOutput = {\n\tapplied: boolean\n\tnext_cursor: string | null\n\toutcomes: Array<{\n\tlisting_id: string\n\tname: string\n\tpinned_commit: string\n\toutcome: \"would_update\" | \"updated\" | \"no_license\" | \"republished\" | \"failed\"\n\tlicense: string | null\n\terror: string | null\n}>\n}"
 				},
 				{
+					"name": "adminOrphanEntitySourcesCleanup",
+					"domain": "admin",
+					"description": "Admin-only maintenance for orphaned package entity_sources rows: live `entity_kind = \"package\"` rows older than min_age_minutes (default 60m) with no active community_fork_claims lease for the owner, no saved_packages row (soft-deleted packages count as present), and no community_forks row reserving the source or package id. Returns only opaque ids, boolean commit flags, and timestamps (never package names, source content, commit hashes, or repo ids). apply defaults to false (preview). When true, atomically soft-deletes each matching row, skipping any row claimed concurrently. Optional source_ids restricts the scan (max 90). Audited.",
+					"keywords": [
+						"admin",
+						"package",
+						"entity_sources",
+						"source",
+						"orphan",
+						"cleanup",
+						"maintenance"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"apply": {
+								"description": "When true, soft-delete the listed orphan entity_sources rows. Defaults to false (preview only).",
+								"type": "boolean"
+							},
+							"limit": {
+								"description": "Max orphan entity_sources rows to preview or soft-delete in one call (default 100).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 100
+							},
+							"source_ids": {
+								"description": "Optional entity_sources row ids to inspect (max 90). When set, only those ids that are true orphans are previewed or soft-deleted.",
+								"minItems": 1,
+								"maxItems": 90,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
+							"min_age_minutes": {
+								"description": "Minimum age in minutes before an unclaimed source is considered orphaned (default 60, max 525600).",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 525600
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"applied": {
+								"type": "boolean"
+							},
+							"soft_deleted_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"skipped_count": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"orphans": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string"
+										},
+										"user_id": {
+											"type": "string"
+										},
+										"entity_id": {
+											"type": "string"
+										},
+										"has_published_commit": {
+											"type": "boolean"
+										},
+										"has_serving_commit": {
+											"type": "boolean"
+										},
+										"created_at": {
+											"type": "string"
+										},
+										"updated_at": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"id",
+										"user_id",
+										"entity_id",
+										"has_published_commit",
+										"has_serving_commit",
+										"created_at",
+										"updated_at"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"applied",
+							"soft_deleted_count",
+							"skipped_count",
+							"orphans"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminOrphanEntitySourcesCleanupInput = {\n\t/** When true, soft-delete the listed orphan entity_sources rows. Defaults to false (preview only). */\n\tapply?: boolean\n\t/** Max orphan entity_sources rows to preview or soft-delete in one call (default 100). */\n\tlimit?: number\n\t/** Optional entity_sources row ids to inspect (max 90). When set, only those ids that are true orphans are previewed or soft-deleted. */\n\tsource_ids?: Array<string>\n\t/** Minimum age in minutes before an unclaimed source is considered orphaned (default 60, max 525600). */\n\tmin_age_minutes?: number\n}",
+					"outputTypeDefinition": "type AdminOrphanEntitySourcesCleanupOutput = {\n\tapplied: boolean\n\tsoft_deleted_count: number\n\tskipped_count: number\n\torphans: Array<{\n\tid: string\n\tuser_id: string\n\tentity_id: string\n\thas_published_commit: boolean\n\thas_serving_commit: boolean\n\tcreated_at: string\n\tupdated_at: string\n}>\n}"
+				},
+				{
 					"name": "adminOrphanPackageStorageCleanup",
 					"domain": "admin",
 					"description": "Admin-only maintenance for leftover package storage buckets: live `package:<uuid>` user_storage_buckets rows whose package has no saved_packages row (soft-deleted packages count as present) and no community fork reserving the id. apply defaults to false (preview). When true, clears each bucket and removes its inventory row, the same cleanup packageDelete runs. Each id is rechecked right before its clear; ids a package or fork claimed since the listing are skipped. Audited.",
@@ -36404,6 +37017,29 @@ export const capabilityManifest = {
 													"properties": {
 														"failure": {
 															"type": "string"
+														},
+														"message": {
+															"type": "string"
+														},
+														"build_diagnostic": {
+															"type": "object",
+															"properties": {
+																"code": {
+																	"type": "string",
+																	"enum": [
+																		"target_dependency_unavailable",
+																		"artifact_build_error"
+																	]
+																},
+																"message": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"code",
+																"message"
+															],
+															"additionalProperties": false
 														}
 													},
 													"required": [
@@ -36677,7 +37313,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -36689,6 +37331,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -36798,7 +37441,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -36810,6 +37459,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -36919,7 +37569,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -36931,6 +37587,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -37068,7 +37725,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -37080,6 +37743,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -37283,7 +37947,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -37295,6 +37965,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -37459,12 +38130,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminOrgResourceTransferInput = {\n\t/** Source org id (orgs.id). */\n\tfromOrgId: string\n\t/** Target org id (orgs.id). */\n\ttoOrgId: string\n\t/** dry-run stages package releases without moving resources; apply starts the transfer workflow. */\n\tmode: \"dry-run\" | \"apply\"\n\t/** Leave rows whose parent no longer exists out of the move and delete them. */\n\tskipOrphans?: boolean\n\t/** The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since. */\n\texpectedFingerprint?: string\n}",
-					"outputTypeDefinition": "type AdminOrgResourceTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"started\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tworkflow?: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n}\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\tpackage_releases?: Array<{\n\tid: string\n\tstaging: {\n\tcontent_hash: string\n\tcommit: string\n\tref: string\n\texpires_at: string\n\tcapability_fingerprint: string\n} | {\n\tfailure: string\n}\n\tapprovals: Array<{\n\tid: string\n\tkind: string\n\taction: \"carry\" | \"reset\"\n\treason: string\n\tstaging_failure?: string\n}>\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminOrgResourceTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"started\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tworkflow?: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n}\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\tpackage_releases?: Array<{\n\tid: string\n\tstaging: {\n\tcontent_hash: string\n\tcommit: string\n\tref: string\n\texpires_at: string\n\tcapability_fingerprint: string\n} | {\n\tfailure: string\n\tmessage?: string\n\tbuild_diagnostic?: {\n\tcode: \"target_dependency_unavailable\" | \"artifact_build_error\"\n\tmessage: string\n}\n}\n\tapprovals: Array<{\n\tid: string\n\tkind: string\n\taction: \"carry\" | \"reset\"\n\treason: string\n\tstaging_failure?: string\n}>\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n}"
 				},
 				{
 					"name": "adminPackageTransfer",
 					"domain": "admin",
-					"description": "Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), subscriptions, the community listing (same id, ratings, forks) and follows. Credentials (unless moved with adminCredentialTransfer), package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run lists the credentials each package uses, directly or through imported packages (unknown when unreadable), and returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs’ write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.",
+					"description": "Admin-only: move selected packages (by package id) from one org to another; the acting admin must own both orgs. Package ids stay the same; each package becomes @<target>/<kody_id>. Moves code, git history, published versions, package storage (copied under a short StorageRunner freeze; callers retry), package jobs, webhooks (URLs and signing secrets keep working; the sealed verification secret is resealed in place), the community listing (same id, ratings, forks) and follows. Enablements (including subscriptions) move with their states by default, like adminOrgResourceTransfer. Set enablements: \"leave\" to retain off non-webhook enablements in the source; apply refuses if any selected package has a webhook enablement in any state or another enablement that is on or paused. Webhook enablements must move with their endpoints. The dry run lists each enablement, its enabler and target membership, whether it moves or stays, and what to re-verify in the target after apply. Credentials (unless moved with adminCredentialTransfer), package secrets, repos, integrations, OAuth apps, MCP servers, team and member access do not move: dry-run lists each with a set or connect link in the target. Old @<source>/<name> URLs (webhooks, git, package and listing pages, app hosts) keep serving and old kody: imports keep resolving for callers in the target org with a deprecation warning, until a package with that name is created in or moved into the source org (that ends the redirect, like GitHub). Moving a package back restores its old name. dry-run lists the credentials each package uses, directly or through imported packages (unknown when unreadable), and returns the plan, coded clashes, blockers (old-org importers, broken event edges, missing webhook signing secrets) and warnings, the redirects it adds, restores and ends, and a plan fingerprint. apply refuses on any clash or blocker or a fingerprint drift, holds both orgs’ write leases, writes an R2 backup, switches ownership in one D1 batch with the redirect rows and a package_transfers record, and writes org audit events on both orgs. Audited.",
 					"keywords": [
 						"admin",
 						"package",
@@ -37496,14 +38167,40 @@ export const capabilityManifest = {
 								"description": "Target org id (orgs.id)."
 							},
 							"packageIds": {
+								"description": "Saved package ids (saved_packages.id) to move together.",
 								"minItems": 1,
 								"maxItems": 100,
 								"type": "array",
 								"items": {
 									"type": "string",
 									"minLength": 1
-								},
-								"description": "Saved package ids (saved_packages.id) to move together."
+								}
+							},
+							"files": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "all"
+									},
+									{
+										"type": "object",
+										"properties": {
+											"rootIds": {
+												"minItems": 1,
+												"type": "array",
+												"items": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												}
+											}
+										},
+										"required": [
+											"rootIds"
+										],
+										"additionalProperties": false
+									}
+								]
 							},
 							"mode": {
 								"type": "string",
@@ -37513,8 +38210,85 @@ export const capabilityManifest = {
 								],
 								"description": "dry-run stages package releases without moving resources; apply starts the transfer workflow."
 							},
+							"subscriptionRepoints": {
+								"description": "Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										},
+										"fromTopic": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 512
+										},
+										"toTopic": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 512
+										},
+										"emitterPackageId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										}
+									},
+									"required": [
+										"packageId",
+										"fromTopic",
+										"toTopic",
+										"emitterPackageId"
+									],
+									"additionalProperties": false
+								}
+							},
+							"dependencyRewrites": {
+								"description": "Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"from": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256,
+											"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+										},
+										"to": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256,
+											"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+										}
+									},
+									"required": [
+										"from",
+										"to"
+									],
+									"additionalProperties": false
+								}
+							},
+							"enablements": {
+								"description": "Defaults to move, preserving enablement states. leave keeps off non-webhook rows in the source and refuses apply if any selected enablement is a webhook, on, or paused. Use the same option for dry-run and apply.",
+								"type": "string",
+								"enum": [
+									"move",
+									"leave"
+								]
+							},
 							"expectedFingerprint": {
 								"description": "The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since.",
+								"type": "string",
+								"minLength": 1
+							},
+							"dryRunJobId": {
+								"description": "Apply a completed async dry run. Supply the same expectedFingerprint and selection.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -37527,7 +38301,6 @@ export const capabilityManifest = {
 						"required": [
 							"fromOrgId",
 							"toOrgId",
-							"packageIds",
 							"mode"
 						],
 						"additionalProperties": false
@@ -37683,6 +38456,29 @@ export const capabilityManifest = {
 													"properties": {
 														"failure": {
 															"type": "string"
+														},
+														"message": {
+															"type": "string"
+														},
+														"build_diagnostic": {
+															"type": "object",
+															"properties": {
+																"code": {
+																	"type": "string",
+																	"enum": [
+																		"target_dependency_unavailable",
+																		"artifact_build_error"
+																	]
+																},
+																"message": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"code",
+																"message"
+															],
+															"additionalProperties": false
 														}
 													},
 													"required": [
@@ -37956,7 +38752,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -37968,6 +38770,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -38077,7 +38880,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -38089,6 +38898,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -38198,7 +39008,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -38210,6 +39026,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -38347,7 +39164,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -38359,6 +39182,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -38562,7 +39386,13 @@ export const capabilityManifest = {
 												"personal_credential_granted_to_org",
 												"package_app_host_label_too_long",
 												"package_not_in_source",
+												"enablements_left_live_in_source",
+												"webhook_enablement_left_in_source",
 												"old_org_importer",
+												"pinned_dependency_stays_in_source",
+												"transfer_dependency_cycle",
+												"dependency_rewrite_invalid",
+												"dependency_rewrite_target_unavailable",
 												"old_org_source_reference",
 												"event_edge_broken",
 												"webhook_signing_secret_missing",
@@ -38574,6 +39404,7 @@ export const capabilityManifest = {
 												"credential_mapping_partial",
 												"orphans_present",
 												"plan_drifted",
+												"job_running",
 												"actor_not_authorized",
 												"package_source_missing",
 												"job_source_missing",
@@ -38714,6 +39545,83 @@ export const capabilityManifest = {
 										"type": "array",
 										"items": {
 											"type": "string"
+										}
+									},
+									"enablements_mode": {
+										"type": "string",
+										"enum": [
+											"move",
+											"leave"
+										]
+									},
+									"enablements": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"trigger_kind": {
+													"type": "string"
+												},
+												"trigger_name": {
+													"type": "string"
+												},
+												"state": {
+													"type": "string"
+												},
+												"enabler": {
+													"type": "string"
+												},
+												"enabler_is_target_member": {
+													"type": "boolean"
+												},
+												"disposition": {
+													"type": "string",
+													"enum": [
+														"move",
+														"stay"
+													]
+												},
+												"reverify_after_apply": {
+													"type": "object",
+													"properties": {
+														"mapped_credential_needs": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"credentials": {
+															"type": "string"
+														},
+														"approvals": {
+															"type": "string"
+														},
+														"event_routing": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"mapped_credential_needs",
+														"credentials",
+														"approvals",
+														"event_routing"
+													],
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"package",
+												"trigger_kind",
+												"trigger_name",
+												"state",
+												"enabler",
+												"enabler_is_target_member",
+												"disposition"
+											],
+											"additionalProperties": false
 										}
 									},
 									"redirects_added": {
@@ -39239,11 +40147,97 @@ export const capabilityManifest = {
 											"paused_enablements"
 										],
 										"additionalProperties": false
+									},
+									"dependency_rewrites": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 256,
+													"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+												},
+												"to": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 256,
+													"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+												},
+												"package_id": {
+													"type": "string"
+												},
+												"source_id": {
+													"type": "string"
+												},
+												"serving_commit": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"from",
+												"to",
+												"package_id",
+												"source_id",
+												"serving_commit"
+											],
+											"additionalProperties": false
+										}
+									},
+									"subscription_repoints": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"packageId": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 128
+												},
+												"fromTopic": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 512
+												},
+												"toTopic": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 512
+												},
+												"emitterPackageId": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 128
+												},
+												"subscriberCommit": {
+													"type": "string"
+												},
+												"emitterCommit": {
+													"type": "string"
+												},
+												"movingEmitter": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"packageId",
+												"fromTopic",
+												"toTopic",
+												"emitterPackageId",
+												"subscriberCommit",
+												"emitterCommit",
+												"movingEmitter"
+											],
+											"additionalProperties": false
+										}
 									}
 								},
 								"required": [
 									"transfer",
 									"package_ids",
+									"enablements_mode",
+									"enablements",
 									"redirects_added",
 									"redirects_restored",
 									"redirects_ended",
@@ -39255,6 +40249,42 @@ export const capabilityManifest = {
 									"webhooks_kept"
 								],
 								"additionalProperties": false
+							},
+							"timings": {
+								"anyOf": [
+									{
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"phase": {
+													"type": "string"
+												},
+												"package_id": {
+													"type": "string"
+												},
+												"elapsed_ms": {
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 9007199254740991
+												},
+												"completed": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"phase",
+												"elapsed_ms",
+												"completed"
+											],
+											"additionalProperties": false
+										}
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "Dry-run wall time in milliseconds by phase, including each staged package and build. Excluded from the plan fingerprint."
 							},
 							"source_reference_scan": {
 								"anyOf": [
@@ -39345,12 +40375,213 @@ export const capabilityManifest = {
 							"post_commit_warnings",
 							"mcp_connections",
 							"scope",
+							"timings",
 							"source_reference_scan"
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageTransferInput = {\n\t/** Source org id (orgs.id). */\n\tfromOrgId: string\n\t/** Target org id (orgs.id). */\n\ttoOrgId: string\n\t/** Saved package ids (saved_packages.id) to move together. */\n\tpackageIds: Array<string>\n\t/** dry-run stages package releases without moving resources; apply starts the transfer workflow. */\n\tmode: \"dry-run\" | \"apply\"\n\t/** The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since. */\n\texpectedFingerprint?: string\n\t/** dry-run only: source_reference_scan.next_cursor from an earlier dry run, to scan the next page of old-org bundles for kody: references. The fingerprint does not depend on it. */\n\tsourceReferenceCursor?: string\n}",
-					"outputTypeDefinition": "type AdminPackageTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"started\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tworkflow?: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n}\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\tpackage_releases?: Array<{\n\tid: string\n\tstaging: {\n\tcontent_hash: string\n\tcommit: string\n\tref: string\n\texpires_at: string\n\tcapability_fingerprint: string\n} | {\n\tfailure: string\n}\n\tapprovals: Array<{\n\tid: string\n\tkind: string\n\taction: \"carry\" | \"reset\"\n\treason: string\n\tstaging_failure?: string\n}>\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n\tscope: {\n\ttransfer: \"packages\"\n\tpackage_ids: Array<string>\n\tredirects_added: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_restored: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_ended: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tpackage_secrets: Array<{\n\tpackage: string\n\tname: string\n\tset_url: string\n}>\n\tcredentials: Array<{\n\tpackage: string\n\tneed: string\n\tconnect_url: string\n}>\n\tapp_hosts: Array<{\n\tpackage: string\n\told_label: string\n\tnew_label: string\n}>\n\tfollows: Array<{\n\tpackage: string\n\tcount: number\n}>\n\tforks: number\n\twebhooks_kept: Array<{\n\tpackage: string\n\tname: string\n\told_path_prefix: string\n}>\n\t/** dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none. */\n\tcredential_use?: Array<{\n\tpackage_id: string\n\tpackage: string\n\tstatus: \"resolved\" | \"unknown\"\n\tunknown_reason?: string\n\tuses: Array<{\n\tcredential_id: string\n\tcredential: string\n\tvia: string | null\n\thow: \"mapping\" | \"auto\" | \"name\" | \"literal\"\n\tref: string\n}>\n}>\n\t/** Set when the batch also moves credentials. */\n\tcredential_transfer?: {\n\tcredential_ids: Array<string>\n\tcredentials: Array<{\n\tid: string\n\tname: string\n\tkind: string\n\tprovider: string | null\n\tfrom_owner: \"personal\" | \"org\"\n\tto_owner: \"personal\" | \"org\"\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tplacement: unknown\n\tplacement_origin: string | null\n\tfill_placement_opt_in: {\n\tquery: boolean\n\tpath: boolean\n\tbody: boolean\n\tsource: string\n} | null\n\tlocal_reads: \"off\" | \"reset_off\"\n\traw_signing: \"off\" | \"reset_off\"\n\tupdated_at?: string\n\tplatform_app_slug?: string\n\taccount_label?: string | null\n\trequested_scopes?: Array<string>\n\tgranted_scopes?: Array<string> | null\n\tgrant_revision?: string\n}>\n\tmappings_moved: Array<{\n\tid: string\n\tpackage: string\n\tneed: string\n\ttarget: string\n}>\n\tsource_users: Array<{\n\tcredential: string\n\tkind: \"mapping\" | \"grant\" | \"org_grant\" | \"app\" | \"webhook\" | \"secret_provider\" | \"code\"\n\tsubject: string\n}>\n\tdormant_org_grants: Array<{\n\tcredential: string\n\torg_id: string\n}>\n\tpaused_enablements: Array<{\n\tcredential: string\n\tenablement_id: string\n}>\n}\n}\n\t/** dry-run only: a bounded page of the scan of old-org serving bundles for kody: specifiers of moved packages (static or dynamic; runtime-built specifiers are invisible). Hits are also warnings. When next_cursor is set, dry-run again with sourceReferenceCursor to scan the rest. */\n\tsource_reference_scan: {\n\tscanned: number\n\tnext_cursor: string | null\n\treferences: Array<{\n\timporter_id: string\n\timporter: string\n\tpackage_id: string\n\tpackage: string\n}>\n} | null\n}"
+					"inputTypeDefinition": "type AdminPackageTransferInput = {\n\t/** Source org id (orgs.id). */\n\tfromOrgId: string\n\t/** Target org id (orgs.id). */\n\ttoOrgId: string\n\t/** Saved package ids (saved_packages.id) to move together. */\n\tpackageIds?: Array<string>\n\tfiles?: \"all\" | {\n\trootIds: Array<string>\n}\n\t/** dry-run stages package releases without moving resources; apply starts the transfer workflow. */\n\tmode: \"dry-run\" | \"apply\"\n\t/** Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch. */\n\tsubscriptionRepoints?: Array<{\n\tpackageId: string\n\tfromTopic: string\n\ttoTopic: string\n\temitterPackageId: string\n}>\n\t/** Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply. */\n\tdependencyRewrites?: Array<{\n\tfrom: string\n\tto: string\n}>\n\t/** Defaults to move, preserving enablement states. leave keeps off non-webhook rows in the source and refuses apply if any selected enablement is a webhook, on, or paused. Use the same option for dry-run and apply. */\n\tenablements?: \"move\" | \"leave\"\n\t/** The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since. */\n\texpectedFingerprint?: string\n\t/** Apply a completed async dry run. Supply the same expectedFingerprint and selection. */\n\tdryRunJobId?: string\n\t/** dry-run only: source_reference_scan.next_cursor from an earlier dry run, to scan the next page of old-org bundles for kody: references. The fingerprint does not depend on it. */\n\tsourceReferenceCursor?: string\n}",
+					"outputTypeDefinition": "type AdminPackageTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"started\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\tworkflow?: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n}\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\tpackage_releases?: Array<{\n\tid: string\n\tstaging: {\n\tcontent_hash: string\n\tcommit: string\n\tref: string\n\texpires_at: string\n\tcapability_fingerprint: string\n} | {\n\tfailure: string\n\tmessage?: string\n\tbuild_diagnostic?: {\n\tcode: \"target_dependency_unavailable\" | \"artifact_build_error\"\n\tmessage: string\n}\n}\n\tapprovals: Array<{\n\tid: string\n\tkind: string\n\taction: \"carry\" | \"reset\"\n\treason: string\n\tstaging_failure?: string\n}>\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n\tscope: {\n\ttransfer: \"packages\"\n\tpackage_ids: Array<string>\n\tenablements_mode: \"move\" | \"leave\"\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler: string\n\tenabler_is_target_member: boolean\n\tdisposition: \"move\" | \"stay\"\n\treverify_after_apply?: {\n\tmapped_credential_needs: Array<string>\n\tcredentials: string\n\tapprovals: string\n\tevent_routing: string\n}\n}>\n\tredirects_added: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_restored: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_ended: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tpackage_secrets: Array<{\n\tpackage: string\n\tname: string\n\tset_url: string\n}>\n\tcredentials: Array<{\n\tpackage: string\n\tneed: string\n\tconnect_url: string\n}>\n\tapp_hosts: Array<{\n\tpackage: string\n\told_label: string\n\tnew_label: string\n}>\n\tfollows: Array<{\n\tpackage: string\n\tcount: number\n}>\n\tforks: number\n\twebhooks_kept: Array<{\n\tpackage: string\n\tname: string\n\told_path_prefix: string\n}>\n\t/** dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none. */\n\tcredential_use?: Array<{\n\tpackage_id: string\n\tpackage: string\n\tstatus: \"resolved\" | \"unknown\"\n\tunknown_reason?: string\n\tuses: Array<{\n\tcredential_id: string\n\tcredential: string\n\tvia: string | null\n\thow: \"mapping\" | \"auto\" | \"name\" | \"literal\"\n\tref: string\n}>\n}>\n\t/** Set when the batch also moves credentials. */\n\tcredential_transfer?: {\n\tcredential_ids: Array<string>\n\tcredentials: Array<{\n\tid: string\n\tname: string\n\tkind: string\n\tprovider: string | null\n\tfrom_owner: \"personal\" | \"org\"\n\tto_owner: \"personal\" | \"org\"\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tplacement: unknown\n\tplacement_origin: string | null\n\tfill_placement_opt_in: {\n\tquery: boolean\n\tpath: boolean\n\tbody: boolean\n\tsource: string\n} | null\n\tlocal_reads: \"off\" | \"reset_off\"\n\traw_signing: \"off\" | \"reset_off\"\n\tupdated_at?: string\n\tplatform_app_slug?: string\n\taccount_label?: string | null\n\trequested_scopes?: Array<string>\n\tgranted_scopes?: Array<string> | null\n\tgrant_revision?: string\n}>\n\tmappings_moved: Array<{\n\tid: string\n\tpackage: string\n\tneed: string\n\ttarget: string\n}>\n\tsource_users: Array<{\n\tcredential: string\n\tkind: \"mapping\" | \"grant\" | \"org_grant\" | \"app\" | \"webhook\" | \"secret_provider\" | \"code\"\n\tsubject: string\n}>\n\tdormant_org_grants: Array<{\n\tcredential: string\n\torg_id: string\n}>\n\tpaused_enablements: Array<{\n\tcredential: string\n\tenablement_id: string\n}>\n}\n\tdependency_rewrites?: Array<{\n\tfrom: string\n\tto: string\n\tpackage_id: string\n\tsource_id: string\n\tserving_commit: string\n}>\n\tsubscription_repoints?: Array<{\n\tpackageId: string\n\tfromTopic: string\n\ttoTopic: string\n\temitterPackageId: string\n\tsubscriberCommit: string\n\temitterCommit: string\n\tmovingEmitter: boolean\n}>\n}\n\t/** Dry-run wall time in milliseconds by phase, including each staged package and build. Excluded from the plan fingerprint. */\n\ttimings: Array<{\n\tphase: string\n\tpackage_id?: string\n\telapsed_ms: number\n\tcompleted: boolean\n}> | null\n\t/** dry-run only: a bounded page of the scan of old-org serving bundles for kody: specifiers of moved packages (static or dynamic; runtime-built specifiers are invisible). Hits are also warnings. When next_cursor is set, dry-run again with sourceReferenceCursor to scan the rest. */\n\tsource_reference_scan: {\n\tscanned: number\n\tnext_cursor: string | null\n\treferences: Array<{\n\timporter_id: string\n\timporter: string\n\tpackage_id: string\n\tpackage: string\n}>\n} | null\n}"
+				},
+				{
+					"name": "adminPackageTransferDryRunJob",
+					"domain": "admin",
+					"description": "Start a checkpointed transfer dry run or poll an existing job. Never applies a transfer. Start with both org IDs and package IDs, a Files selection, or both; poll with instanceId. Optional credentialIds plan the combined batch of adminCredentialTransfer: the job pages the credential-use scan of packages that stay in the source in durable steps and reports it as result.credential_use_scan. Apply a completed job with adminCredentialTransfer when moving credentials or adminPackageTransfer otherwise. Pass dryRunJobId, the job fingerprint, and the same selection, subscriptionRepoints, dependencyRewrites and enablements.",
+					"keywords": [
+						"admin",
+						"package",
+						"transfer",
+						"dry-run",
+						"workflow"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"instanceId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"fromOrgId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"toOrgId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"packageIds": {
+								"minItems": 1,
+								"maxItems": 16,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
+							"files": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "all"
+									},
+									{
+										"type": "object",
+										"properties": {
+											"rootIds": {
+												"minItems": 1,
+												"type": "array",
+												"items": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												}
+											}
+										},
+										"required": [
+											"rootIds"
+										],
+										"additionalProperties": false
+									}
+								]
+							},
+							"credentialIds": {
+								"description": "Credential ids to move in the same batch (as adminCredentialTransfer).",
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
+							"subscriptionRepoints": {
+								"description": "Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										},
+										"fromTopic": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 512
+										},
+										"toTopic": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 512
+										},
+										"emitterPackageId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										}
+									},
+									"required": [
+										"packageId",
+										"fromTopic",
+										"toTopic",
+										"emitterPackageId"
+									],
+									"additionalProperties": false
+								}
+							},
+							"dependencyRewrites": {
+								"description": "Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"from": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256,
+											"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+										},
+										"to": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256,
+											"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+										}
+									},
+									"required": [
+										"from",
+										"to"
+									],
+									"additionalProperties": false
+								}
+							},
+							"enablements": {
+								"description": "Defaults to move. Use the same enablements mode for dry run and apply.",
+								"type": "string",
+								"enum": [
+									"move",
+									"leave"
+								]
+							},
+							"sourceReferenceCursor": {
+								"type": "string",
+								"minLength": 1
+							},
+							"credentialUseCursor": {
+								"description": "result.credential_use_scan.next_cursor from an earlier job, to scan on from there. The fingerprint does not depend on it.",
+								"type": "string",
+								"minLength": 1
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"instance_id": {
+								"type": "string"
+							},
+							"status": {
+								"type": "string"
+							},
+							"result": {
+								"anyOf": [
+									{},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"error": {
+								"type": [
+									"string",
+									"null"
+								]
+							}
+						},
+						"required": [
+							"instance_id",
+							"status",
+							"result",
+							"error"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageTransferDryRunJobInput = {\n\tinstanceId?: string\n\tfromOrgId?: string\n\ttoOrgId?: string\n\tpackageIds?: Array<string>\n\tfiles?: \"all\" | {\n\trootIds: Array<string>\n}\n\t/** Credential ids to move in the same batch (as adminCredentialTransfer). */\n\tcredentialIds?: Array<string>\n\t/** Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch. */\n\tsubscriptionRepoints?: Array<{\n\tpackageId: string\n\tfromTopic: string\n\ttoTopic: string\n\temitterPackageId: string\n}>\n\t/** Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply. */\n\tdependencyRewrites?: Array<{\n\tfrom: string\n\tto: string\n}>\n\t/** Defaults to move. Use the same enablements mode for dry run and apply. */\n\tenablements?: \"move\" | \"leave\"\n\tsourceReferenceCursor?: string\n\t/** result.credential_use_scan.next_cursor from an earlier job, to scan on from there. The fingerprint does not depend on it. */\n\tcredentialUseCursor?: string\n}",
+					"outputTypeDefinition": "type AdminPackageTransferDryRunJobOutput = {\n\tinstance_id: string\n\tstatus: string\n\tresult: unknown | null\n\terror: string | null\n}"
 				},
 				{
 					"name": "adminPackageCopy",
@@ -39647,9 +40878,543 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tsource_package_id: string\n\tsource_revision: string | null\n\ttarget_name: string | null\n\tfingerprint: string\n\tcreated_package_id: string | null\n\tnotice: string\n\tnext_action: string\n\tfindings: Array<{\n\tcode: \"source_read_denied\" | \"target_create_denied\" | \"no_published_revision\" | \"published_revision_held_for_approval\" | \"target_scope_or_name_invalid\" | \"name_collision\" | \"plan_drifted\"\n\tmessage: string\n}>\n\tskipped: {\n\tgrants: number\n\tcredential_secret_bindings: number\n\toauth_connections: number\n\tpackage_storage_kv: {\n\tregistered_buckets: number\n\tnotice: string\n}\n\tjobs: {\n\trecords: number\n\tdeclared: Array<string>\n}\n\ttriggers: {\n\tenablements: number\n\tdeclared_subscriptions: Array<string>\n}\n\twebhooks: {\n\tendpoints: number\n\tdeclared: Array<string>\n}\n} | null\n}"
 				},
 				{
+					"name": "adminCredentialCopy",
+					"domain": "admin",
+					"description": "Site admins who are owners or admins of the source organization and can create credentials in the target can copy stored org-level credentials and stage OAuth transfers. Dry-run lists copies, conflicts, reconnects and source dependents. Apply requires the dry-run fingerprint. For pending OAuth copies, use finalize-dry-run and finalize-apply to hand over refresh and delete the original only after source dependents are gone. Only the owner can copy from their private vault. Values are never returned and source access grants do not carry over. Audited in both organizations.",
+					"keywords": [
+						"admin",
+						"credential",
+						"secret",
+						"copy",
+						"org",
+						"reveal"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "dry-run"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "apply"
+									},
+									"expectedFingerprint": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode",
+									"expectedFingerprint"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "finalize-dry-run"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"fromOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"toOrgId": {
+										"type": "string",
+										"minLength": 1
+									},
+									"credentialIds": {
+										"minItems": 1,
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1
+										}
+									},
+									"mode": {
+										"type": "string",
+										"const": "finalize-apply"
+									},
+									"expectedFingerprint": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									}
+								},
+								"required": [
+									"fromOrgId",
+									"toOrgId",
+									"credentialIds",
+									"mode",
+									"expectedFingerprint"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"outcome": {
+								"type": "string",
+								"enum": [
+									"planned",
+									"refused",
+									"applied"
+								]
+							},
+							"from_org_id": {
+								"type": "string"
+							},
+							"to_org_id": {
+								"type": "string"
+							},
+							"fingerprint": {
+								"type": "string"
+							},
+							"access": {
+								"type": "string"
+							},
+							"creates": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"kind": {
+											"type": "string"
+										},
+										"expires_at": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"skipped_allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										}
+									},
+									"required": [
+										"source_id",
+										"name",
+										"kind",
+										"expires_at",
+										"allowed_package_ids",
+										"skipped_allowed_package_ids"
+									],
+									"additionalProperties": false
+								}
+							},
+							"oauth": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"target_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"name": {
+											"type": "string"
+										},
+										"kind": {
+											"type": "string",
+											"enum": [
+												"platform_oauth",
+												"byo_oauth"
+											]
+										},
+										"app": {
+											"type": "object",
+											"properties": {
+												"slug": {
+													"type": "string"
+												},
+												"configuration": {
+													"type": "string",
+													"enum": [
+														"shared_platform_app",
+														"target_owned_clone"
+													]
+												},
+												"flow": {
+													"type": "string"
+												},
+												"has_client_secret": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"slug",
+												"configuration",
+												"flow",
+												"has_client_secret"
+											],
+											"additionalProperties": false
+										},
+										"provider": {
+											"type": "string"
+										},
+										"account_label": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"requested_scopes": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"granted_scopes": {
+											"anyOf": [
+												{
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"refresh_policy": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"required",
+														"not_applicable"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"skipped_allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										}
+									},
+									"required": [
+										"source_id",
+										"target_id",
+										"name",
+										"kind",
+										"app",
+										"provider",
+										"account_label",
+										"requested_scopes",
+										"granted_scopes",
+										"refresh_policy",
+										"allowed_package_ids",
+										"skipped_allowed_package_ids"
+									],
+									"additionalProperties": false
+								}
+							},
+							"source_dependents": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"credential": {
+											"type": "string"
+										},
+										"kind": {
+											"type": "string"
+										},
+										"subject": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"credential",
+										"kind",
+										"subject"
+									],
+									"additionalProperties": false
+								}
+							},
+							"source_usage_findings": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string"
+										},
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"reconnect": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"code": {
+											"type": "string",
+											"enum": [
+												"platform_oauth",
+												"byo_oauth",
+												"external_oauth",
+												"mcp_server",
+												"rotating_login"
+											]
+										},
+										"message": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"source_id",
+										"name",
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"findings": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"code": {
+											"type": "string",
+											"enum": [
+												"source_access_denied",
+												"target_create_denied",
+												"target_storage_unavailable",
+												"private_vault",
+												"reveal_required",
+												"not_found",
+												"not_copyable",
+												"vault_backed",
+												"package_scoped",
+												"allowed_packages_unavailable",
+												"composition_requires_reconfiguration",
+												"name_collision",
+												"plan_drifted",
+												"oauth_transfer_pending",
+												"oauth_transfer_not_pending",
+												"oauth_grant_changed",
+												"connection_refresh_in_progress",
+												"credential_used_in_source",
+												"credential_use_unscanned",
+												"credential_use_unknown"
+											]
+										},
+										"source_id": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string"
+										},
+										"message": {
+											"type": "string"
+										},
+										"skipped_allowed_package_ids": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										}
+									},
+									"required": [
+										"code",
+										"message"
+									],
+									"additionalProperties": false
+								}
+							},
+							"created": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"source_id": {
+											"type": "string"
+										},
+										"target_id": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"source_id",
+										"target_id"
+									],
+									"additionalProperties": false
+								}
+							},
+							"warnings": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"outcome",
+							"from_org_id",
+							"to_org_id",
+							"fingerprint",
+							"access",
+							"creates",
+							"oauth",
+							"source_dependents",
+							"source_usage_findings",
+							"reconnect",
+							"findings",
+							"created",
+							"warnings"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCredentialCopyInput = {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"apply\"\n\texpectedFingerprint: string\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"finalize-dry-run\"\n} | {\n\tfromOrgId: string\n\ttoOrgId: string\n\tcredentialIds: Array<string>\n\tmode: \"finalize-apply\"\n\texpectedFingerprint: string\n}",
+					"outputTypeDefinition": "type AdminCredentialCopyOutput = {\n\toutcome: \"planned\" | \"refused\" | \"applied\"\n\tfrom_org_id: string\n\tto_org_id: string\n\tfingerprint: string\n\taccess: string\n\tcreates: Array<{\n\tsource_id: string\n\tname: string\n\tkind: string\n\texpires_at: string | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\toauth: Array<{\n\tsource_id: string\n\ttarget_id: string | null\n\tname: string\n\tkind: \"platform_oauth\" | \"byo_oauth\"\n\tapp: {\n\tslug: string\n\tconfiguration: \"shared_platform_app\" | \"target_owned_clone\"\n\tflow: string\n\thas_client_secret: boolean\n}\n\tprovider: string\n\taccount_label: string | null\n\trequested_scopes: Array<string>\n\tgranted_scopes: Array<string> | null\n\trefresh_policy: \"required\" | \"not_applicable\" | null\n\tallowed_package_ids: Array<string>\n\tskipped_allowed_package_ids: Array<string>\n}>\n\tsource_dependents: Array<{\n\tcredential: string\n\tkind: string\n\tsubject: string\n}>\n\tsource_usage_findings: Array<{\n\tcode: string\n\tmessage: string\n}>\n\treconnect: Array<{\n\tsource_id: string\n\tname: string\n\tcode: \"platform_oauth\" | \"byo_oauth\" | \"external_oauth\" | \"mcp_server\" | \"rotating_login\"\n\tmessage: string\n}>\n\tfindings: Array<{\n\tcode: \"source_access_denied\" | \"target_create_denied\" | \"target_storage_unavailable\" | \"private_vault\" | \"reveal_required\" | \"not_found\" | \"not_copyable\" | \"vault_backed\" | \"package_scoped\" | \"allowed_packages_unavailable\" | \"composition_requires_reconfiguration\" | \"name_collision\" | \"plan_drifted\" | \"oauth_transfer_pending\" | \"oauth_transfer_not_pending\" | \"oauth_grant_changed\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_use_unscanned\" | \"credential_use_unknown\"\n\tsource_id?: string\n\tname?: string\n\tmessage: string\n\tskipped_allowed_package_ids?: Array<string>\n}>\n\tcreated: Array<{\n\tsource_id: string\n\ttarget_id: string\n}>\n\twarnings: Array<string>\n}"
+				},
+				{
 					"name": "adminCredentialTransfer",
 					"domain": "admin",
-					"description": "Admin-only: move selected credentials (org-level Keys, URLs, logins, signing keys and platform OAuth connections) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. Secrets and OAuth grants never leave Kody. Apply re-seals them in the worker and retains the connection's provider account and scopes, without reconnecting. Only the personal credential's actual owner can transfer it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: BYO OAuth connections, personal connections pinned to an external OAuth app, MCP servers, package-scoped Keys, or vault-backed secrets. Use full org transfer for the OAuth app or reconnect in the target. apply needs the dry-run fingerprint: it checks the plan, then starts a workflow and returns outcome started with workflow.instance_id right away; poll adminOrgTransferApplyStatus. The workflow scans the source in durable pages (no time limit), rechecks packages that changed since their page, and only then holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",
+					"description": "Admin-only: move selected credentials (org-level Keys, URLs, logins, signing keys and platform OAuth connections) from one org to another without re-entering the value; the acting admin must own both orgs (a personal org's owner owns its personal credentials). A personal credential becomes org-owned in the target; org to org works too, and moving back into the personal org is the reverse. Secrets and OAuth grants never leave Kody. Apply re-seals them in the worker and retains the connection's provider account and scopes, without reconnecting. Only the personal credential's actual owner can transfer it. The credential keeps its id, kind, provider, host approvals, capabilities, allowed packages and fill placement exactly (dry-run lists them); local reads and raw signing reset to off. Optional packageIds move packages in the same atomic batch (as adminPackageTransfer, with its subscriptionRepoints, dependencyRewrites and enablements), and their credential_mappings to a moved credential move with them. dry-run lists everything left in the source that still uses each credential (mappings, member grants, personal org grants, app grants, webhooks, secret providers, and packages whose code or needs reach it, including through imported packages) and refuses while any remain, plus target name clashes; packages whose use cannot be read are listed as unknown. Not moved: BYO OAuth connections, personal connections pinned to an external OAuth app, MCP servers, package-scoped Keys, or vault-backed secrets. Use full org transfer for the OAuth app or reconnect in the target. A batch too large to stage within the synchronous dry-run budget runs as adminPackageTransferDryRunJob with credentialIds; apply it here with dryRunJobId. apply needs the dry-run fingerprint: it checks the plan, then starts a workflow and returns outcome started with workflow.instance_id right away; poll adminOrgTransferApplyStatus. The workflow scans the source in durable pages (no time limit), rechecks packages that changed since their page, and only then holds both orgs' write leases, writes an R2 backup, switches ownership in one D1 batch, and writes org audit events on both orgs. Audited.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -39670,6 +41435,83 @@ export const capabilityManifest = {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
 						"type": "object",
 						"properties": {
+							"subscriptionRepoints": {
+								"description": "Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"packageId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										},
+										"fromTopic": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 512
+										},
+										"toTopic": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 512
+										},
+										"emitterPackageId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										}
+									},
+									"required": [
+										"packageId",
+										"fromTopic",
+										"toTopic",
+										"emitterPackageId"
+									],
+									"additionalProperties": false
+								}
+							},
+							"dependencyRewrites": {
+								"description": "Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply.",
+								"maxItems": 50,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"from": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256,
+											"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+										},
+										"to": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256,
+											"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+										}
+									},
+									"required": [
+										"from",
+										"to"
+									],
+									"additionalProperties": false
+								}
+							},
+							"enablements": {
+								"description": "As adminPackageTransfer: defaults to move; leave keeps the moved packages' non-webhook enablements off in the source. Use the same option for dry-run and apply.",
+								"type": "string",
+								"enum": [
+									"move",
+									"leave"
+								]
+							},
+							"dryRunJobId": {
+								"description": "apply only: a completed adminPackageTransferDryRunJob instance run with these credentialIds. Apply reuses its staged releases; pass the job fingerprint and the same selection and options.",
+								"type": "string",
+								"minLength": 1
+							},
 							"fromOrgId": {
 								"type": "string",
 								"minLength": 1,
@@ -39679,6 +41521,32 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"description": "Target org id (orgs.id)."
+							},
+							"files": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "all"
+									},
+									{
+										"type": "object",
+										"properties": {
+											"rootIds": {
+												"minItems": 1,
+												"type": "array",
+												"items": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												}
+											}
+										},
+										"required": [
+											"rootIds"
+										],
+										"additionalProperties": false
+									}
+								]
 							},
 							"credentialIds": {
 								"minItems": 1,
@@ -39729,34 +41597,2125 @@ export const capabilityManifest = {
 					},
 					"outputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"mode": {
-								"type": "string",
-								"enum": [
-									"dry-run",
-									"apply"
-								]
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"mode": {
+										"type": "string",
+										"enum": [
+											"dry-run",
+											"apply"
+										]
+									},
+									"outcome": {
+										"type": "string",
+										"enum": [
+											"planned",
+											"started",
+											"refused",
+											"failed",
+											"applied"
+										]
+									},
+									"applied": {
+										"type": "boolean"
+									},
+									"fingerprint": {
+										"type": "string"
+									},
+									"workflow": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"instance_id": {
+														"type": "string"
+													},
+													"status_capability": {
+														"type": "string",
+														"const": "adminOrgTransferApplyStatus"
+													}
+												},
+												"required": [
+													"instance_id",
+													"status_capability"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run."
+									},
+									"from": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string"
+											},
+											"slug": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"slug"
+										],
+										"additionalProperties": false
+									},
+									"to": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string"
+											},
+											"slug": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"slug"
+										],
+										"additionalProperties": false
+									},
+									"counts": {
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {
+											"type": "number"
+										}
+									},
+									"packages": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"from_name": {
+													"type": "string"
+												},
+												"to_name": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"from_name",
+												"to_name"
+											],
+											"additionalProperties": false
+										}
+									},
+									"package_releases": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"staging": {
+													"anyOf": [
+														{
+															"type": "object",
+															"properties": {
+																"content_hash": {
+																	"type": "string"
+																},
+																"commit": {
+																	"type": "string"
+																},
+																"ref": {
+																	"type": "string"
+																},
+																"expires_at": {
+																	"type": "string"
+																},
+																"capability_fingerprint": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"content_hash",
+																"commit",
+																"ref",
+																"expires_at",
+																"capability_fingerprint"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"failure": {
+																	"type": "string"
+																},
+																"message": {
+																	"type": "string"
+																},
+																"build_diagnostic": {
+																	"type": "object",
+																	"properties": {
+																		"code": {
+																			"type": "string",
+																			"enum": [
+																				"target_dependency_unavailable",
+																				"artifact_build_error"
+																			]
+																		},
+																		"message": {
+																			"type": "string"
+																		}
+																	},
+																	"required": [
+																		"code",
+																		"message"
+																	],
+																	"additionalProperties": false
+																}
+															},
+															"required": [
+																"failure"
+															],
+															"additionalProperties": false
+														}
+													]
+												},
+												"approvals": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string"
+															},
+															"kind": {
+																"type": "string"
+															},
+															"action": {
+																"type": "string",
+																"enum": [
+																	"carry",
+																	"reset"
+																]
+															},
+															"reason": {
+																"type": "string"
+															},
+															"staging_failure": {
+																"type": "string"
+															}
+														},
+														"required": [
+															"id",
+															"kind",
+															"action",
+															"reason"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"id",
+												"staging",
+												"approvals"
+											],
+											"additionalProperties": false
+										}
+									},
+									"repos": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									"secrets": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"scope": {
+													"type": "string"
+												},
+												"binding": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"scope",
+												"binding",
+												"name"
+											],
+											"additionalProperties": false
+										}
+									},
+									"integrations": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									"oauth_apps": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									"mcp_servers": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"name"
+											],
+											"additionalProperties": false
+										}
+									},
+									"webhooks": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"url_changed": {
+													"type": "boolean",
+													"const": true
+												},
+												"old_path_prefix": {
+													"type": "string"
+												},
+												"new_path_prefix": {
+													"type": "string"
+												},
+												"manage_path": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"package",
+												"name",
+												"url_changed",
+												"old_path_prefix",
+												"new_path_prefix",
+												"manage_path"
+											],
+											"additionalProperties": false
+										}
+									},
+									"enablements": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"package": {
+													"type": "string"
+												},
+												"trigger_kind": {
+													"type": "string"
+												},
+												"trigger_name": {
+													"type": "string"
+												},
+												"state": {
+													"type": "string"
+												},
+												"enabler_user_id": {
+													"type": "string"
+												},
+												"enabler_is_target_member": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"package",
+												"trigger_kind",
+												"trigger_name",
+												"state",
+												"enabler_user_id",
+												"enabler_is_target_member"
+											],
+											"additionalProperties": false
+										}
+									},
+									"jobs": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"package": {
+													"type": "string"
+												},
+												"schedule": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"package",
+												"schedule"
+											],
+											"additionalProperties": false
+										}
+									},
+									"storages": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"storage_id": {
+													"type": "string"
+												},
+												"kind": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"storage_id",
+												"kind"
+											],
+											"additionalProperties": false
+										}
+									},
+									"orphans": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"table": {
+													"type": "string"
+												},
+												"key": {
+													"type": "string"
+												},
+												"reason": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"table",
+												"key",
+												"reason"
+											],
+											"additionalProperties": false
+										}
+									},
+									"clashes": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"code": {
+													"type": "string",
+													"enum": [
+														"target_row_exists",
+														"target_bucket_deleted_not_purged",
+														"target_entry_exists",
+														"target_mcp_instructions_exist",
+														"target_hub_has_mcp_server",
+														"target_storage_not_empty",
+														"source_hub_missing_mcp_server",
+														"integration_oauth_app_not_live",
+														"enabler_not_target_member",
+														"grant_names_source_subjects",
+														"personal_credential_granted_to_org",
+														"package_app_host_label_too_long",
+														"package_not_in_source",
+														"enablements_left_live_in_source",
+														"webhook_enablement_left_in_source",
+														"old_org_importer",
+														"pinned_dependency_stays_in_source",
+														"transfer_dependency_cycle",
+														"dependency_rewrite_invalid",
+														"dependency_rewrite_target_unavailable",
+														"old_org_source_reference",
+														"event_edge_broken",
+														"webhook_signing_secret_missing",
+														"credential_not_in_source",
+														"credential_not_movable",
+														"connection_refresh_in_progress",
+														"credential_used_in_source",
+														"credential_mapping_exists",
+														"credential_mapping_partial",
+														"orphans_present",
+														"plan_drifted",
+														"job_running",
+														"actor_not_authorized",
+														"package_source_missing",
+														"job_source_missing",
+														"creator_grant_dropped",
+														"profile_grant_dropped",
+														"credential_reconnect_needed",
+														"package_secret_not_moved",
+														"redirect_ended",
+														"package_app_host_changed",
+														"internet_visibility_cleared",
+														"package_manifest_scope_stale",
+														"credential_stays_behind",
+														"credential_use_unknown",
+														"credential_use_unscanned",
+														"credential_maybe_used_in_source",
+														"credential_setting_reset",
+														"credential_paused_enablement",
+														"post_commit_step_failed"
+													]
+												},
+												"message": {
+													"type": "string"
+												},
+												"table": {
+													"type": "string"
+												},
+												"subject": {
+													"type": "string"
+												},
+												"details": {
+													"type": "object",
+													"properties": {
+														"profile_name": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"acting_person": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"app_profile": {
+															"type": "boolean"
+														},
+														"permissions": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"profile_expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"resource_name": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"profile_name",
+														"acting_person",
+														"app_profile",
+														"permissions",
+														"expires_at",
+														"profile_expires_at",
+														"resource_name"
+													],
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"code",
+												"message"
+											],
+											"additionalProperties": false
+										}
+									},
+									"blockers": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"code": {
+													"type": "string",
+													"enum": [
+														"target_row_exists",
+														"target_bucket_deleted_not_purged",
+														"target_entry_exists",
+														"target_mcp_instructions_exist",
+														"target_hub_has_mcp_server",
+														"target_storage_not_empty",
+														"source_hub_missing_mcp_server",
+														"integration_oauth_app_not_live",
+														"enabler_not_target_member",
+														"grant_names_source_subjects",
+														"personal_credential_granted_to_org",
+														"package_app_host_label_too_long",
+														"package_not_in_source",
+														"enablements_left_live_in_source",
+														"webhook_enablement_left_in_source",
+														"old_org_importer",
+														"pinned_dependency_stays_in_source",
+														"transfer_dependency_cycle",
+														"dependency_rewrite_invalid",
+														"dependency_rewrite_target_unavailable",
+														"old_org_source_reference",
+														"event_edge_broken",
+														"webhook_signing_secret_missing",
+														"credential_not_in_source",
+														"credential_not_movable",
+														"connection_refresh_in_progress",
+														"credential_used_in_source",
+														"credential_mapping_exists",
+														"credential_mapping_partial",
+														"orphans_present",
+														"plan_drifted",
+														"job_running",
+														"actor_not_authorized",
+														"package_source_missing",
+														"job_source_missing",
+														"creator_grant_dropped",
+														"profile_grant_dropped",
+														"credential_reconnect_needed",
+														"package_secret_not_moved",
+														"redirect_ended",
+														"package_app_host_changed",
+														"internet_visibility_cleared",
+														"package_manifest_scope_stale",
+														"credential_stays_behind",
+														"credential_use_unknown",
+														"credential_use_unscanned",
+														"credential_maybe_used_in_source",
+														"credential_setting_reset",
+														"credential_paused_enablement",
+														"post_commit_step_failed"
+													]
+												},
+												"message": {
+													"type": "string"
+												},
+												"table": {
+													"type": "string"
+												},
+												"subject": {
+													"type": "string"
+												},
+												"details": {
+													"type": "object",
+													"properties": {
+														"profile_name": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"acting_person": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"app_profile": {
+															"type": "boolean"
+														},
+														"permissions": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"profile_expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"resource_name": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"profile_name",
+														"acting_person",
+														"app_profile",
+														"permissions",
+														"expires_at",
+														"profile_expires_at",
+														"resource_name"
+													],
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"code",
+												"message"
+											],
+											"additionalProperties": false
+										}
+									},
+									"warnings": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"code": {
+													"type": "string",
+													"enum": [
+														"target_row_exists",
+														"target_bucket_deleted_not_purged",
+														"target_entry_exists",
+														"target_mcp_instructions_exist",
+														"target_hub_has_mcp_server",
+														"target_storage_not_empty",
+														"source_hub_missing_mcp_server",
+														"integration_oauth_app_not_live",
+														"enabler_not_target_member",
+														"grant_names_source_subjects",
+														"personal_credential_granted_to_org",
+														"package_app_host_label_too_long",
+														"package_not_in_source",
+														"enablements_left_live_in_source",
+														"webhook_enablement_left_in_source",
+														"old_org_importer",
+														"pinned_dependency_stays_in_source",
+														"transfer_dependency_cycle",
+														"dependency_rewrite_invalid",
+														"dependency_rewrite_target_unavailable",
+														"old_org_source_reference",
+														"event_edge_broken",
+														"webhook_signing_secret_missing",
+														"credential_not_in_source",
+														"credential_not_movable",
+														"connection_refresh_in_progress",
+														"credential_used_in_source",
+														"credential_mapping_exists",
+														"credential_mapping_partial",
+														"orphans_present",
+														"plan_drifted",
+														"job_running",
+														"actor_not_authorized",
+														"package_source_missing",
+														"job_source_missing",
+														"creator_grant_dropped",
+														"profile_grant_dropped",
+														"credential_reconnect_needed",
+														"package_secret_not_moved",
+														"redirect_ended",
+														"package_app_host_changed",
+														"internet_visibility_cleared",
+														"package_manifest_scope_stale",
+														"credential_stays_behind",
+														"credential_use_unknown",
+														"credential_use_unscanned",
+														"credential_maybe_used_in_source",
+														"credential_setting_reset",
+														"credential_paused_enablement",
+														"post_commit_step_failed"
+													]
+												},
+												"message": {
+													"type": "string"
+												},
+												"table": {
+													"type": "string"
+												},
+												"subject": {
+													"type": "string"
+												},
+												"details": {
+													"type": "object",
+													"properties": {
+														"profile_name": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"acting_person": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"app_profile": {
+															"type": "boolean"
+														},
+														"permissions": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"profile_expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"resource_name": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"profile_name",
+														"acting_person",
+														"app_profile",
+														"permissions",
+														"expires_at",
+														"profile_expires_at",
+														"resource_name"
+													],
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"code",
+												"message"
+											],
+											"additionalProperties": false
+										}
+									},
+									"kept": {
+										"type": "object",
+										"properties": {
+											"memories": {
+												"type": "object",
+												"properties": {
+													"count": {
+														"type": "integer",
+														"minimum": 0,
+														"maximum": 9007199254740991
+													},
+													"note": {
+														"type": "string",
+														"const": "Memories are personal and stay with their owner; they are not moved."
+													}
+												},
+												"required": [
+													"count",
+													"note"
+												],
+												"additionalProperties": false
+											}
+										},
+										"required": [
+											"memories"
+										],
+										"additionalProperties": false
+									},
+									"refusals": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"code": {
+													"type": "string",
+													"enum": [
+														"target_row_exists",
+														"target_bucket_deleted_not_purged",
+														"target_entry_exists",
+														"target_mcp_instructions_exist",
+														"target_hub_has_mcp_server",
+														"target_storage_not_empty",
+														"source_hub_missing_mcp_server",
+														"integration_oauth_app_not_live",
+														"enabler_not_target_member",
+														"grant_names_source_subjects",
+														"personal_credential_granted_to_org",
+														"package_app_host_label_too_long",
+														"package_not_in_source",
+														"enablements_left_live_in_source",
+														"webhook_enablement_left_in_source",
+														"old_org_importer",
+														"pinned_dependency_stays_in_source",
+														"transfer_dependency_cycle",
+														"dependency_rewrite_invalid",
+														"dependency_rewrite_target_unavailable",
+														"old_org_source_reference",
+														"event_edge_broken",
+														"webhook_signing_secret_missing",
+														"credential_not_in_source",
+														"credential_not_movable",
+														"connection_refresh_in_progress",
+														"credential_used_in_source",
+														"credential_mapping_exists",
+														"credential_mapping_partial",
+														"orphans_present",
+														"plan_drifted",
+														"job_running",
+														"actor_not_authorized",
+														"package_source_missing",
+														"job_source_missing",
+														"creator_grant_dropped",
+														"profile_grant_dropped",
+														"credential_reconnect_needed",
+														"package_secret_not_moved",
+														"redirect_ended",
+														"package_app_host_changed",
+														"internet_visibility_cleared",
+														"package_manifest_scope_stale",
+														"credential_stays_behind",
+														"credential_use_unknown",
+														"credential_use_unscanned",
+														"credential_maybe_used_in_source",
+														"credential_setting_reset",
+														"credential_paused_enablement",
+														"post_commit_step_failed"
+													]
+												},
+												"message": {
+													"type": "string"
+												},
+												"table": {
+													"type": "string"
+												},
+												"subject": {
+													"type": "string"
+												},
+												"details": {
+													"type": "object",
+													"properties": {
+														"profile_name": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"acting_person": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"app_profile": {
+															"type": "boolean"
+														},
+														"permissions": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"profile_expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"resource_name": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"profile_name",
+														"acting_person",
+														"app_profile",
+														"permissions",
+														"expires_at",
+														"profile_expires_at",
+														"resource_name"
+													],
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"code",
+												"message"
+											],
+											"additionalProperties": false
+										}
+									},
+									"failure": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"committed": {
+														"type": "boolean",
+														"const": false
+													},
+													"failed_step": {
+														"type": "string",
+														"enum": [
+															"reseal",
+															"backup",
+															"logo_copy",
+															"storage_copy",
+															"mcp_import",
+															"jobs_transfer",
+															"commit"
+														]
+													},
+													"failed_undo": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
+													},
+													"backup_key": {
+														"type": [
+															"string",
+															"null"
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"committed",
+													"failed_step",
+													"backup_key",
+													"message"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"backup_key": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"storage_copies": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"storage_id": {
+													"type": "string"
+												},
+												"kv_entries": {
+													"type": "number"
+												},
+												"sql_rows": {
+													"type": "object",
+													"propertyNames": {
+														"type": "string"
+													},
+													"additionalProperties": {
+														"type": "number"
+													}
+												}
+											},
+											"required": [
+												"storage_id",
+												"kv_entries",
+												"sql_rows"
+											],
+											"additionalProperties": false
+										}
+									},
+									"leftovers": {
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {
+											"type": "number"
+										}
+									},
+									"post_commit_warnings": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"code": {
+													"type": "string",
+													"enum": [
+														"target_row_exists",
+														"target_bucket_deleted_not_purged",
+														"target_entry_exists",
+														"target_mcp_instructions_exist",
+														"target_hub_has_mcp_server",
+														"target_storage_not_empty",
+														"source_hub_missing_mcp_server",
+														"integration_oauth_app_not_live",
+														"enabler_not_target_member",
+														"grant_names_source_subjects",
+														"personal_credential_granted_to_org",
+														"package_app_host_label_too_long",
+														"package_not_in_source",
+														"enablements_left_live_in_source",
+														"webhook_enablement_left_in_source",
+														"old_org_importer",
+														"pinned_dependency_stays_in_source",
+														"transfer_dependency_cycle",
+														"dependency_rewrite_invalid",
+														"dependency_rewrite_target_unavailable",
+														"old_org_source_reference",
+														"event_edge_broken",
+														"webhook_signing_secret_missing",
+														"credential_not_in_source",
+														"credential_not_movable",
+														"connection_refresh_in_progress",
+														"credential_used_in_source",
+														"credential_mapping_exists",
+														"credential_mapping_partial",
+														"orphans_present",
+														"plan_drifted",
+														"job_running",
+														"actor_not_authorized",
+														"package_source_missing",
+														"job_source_missing",
+														"creator_grant_dropped",
+														"profile_grant_dropped",
+														"credential_reconnect_needed",
+														"package_secret_not_moved",
+														"redirect_ended",
+														"package_app_host_changed",
+														"internet_visibility_cleared",
+														"package_manifest_scope_stale",
+														"credential_stays_behind",
+														"credential_use_unknown",
+														"credential_use_unscanned",
+														"credential_maybe_used_in_source",
+														"credential_setting_reset",
+														"credential_paused_enablement",
+														"post_commit_step_failed"
+													]
+												},
+												"message": {
+													"type": "string"
+												},
+												"table": {
+													"type": "string"
+												},
+												"subject": {
+													"type": "string"
+												},
+												"details": {
+													"type": "object",
+													"properties": {
+														"profile_name": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"acting_person": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"app_profile": {
+															"type": "boolean"
+														},
+														"permissions": {
+															"type": "array",
+															"items": {
+																"type": "string"
+															}
+														},
+														"expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"profile_expires_at": {
+															"type": [
+																"string",
+																"null"
+															]
+														},
+														"resource_name": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"profile_name",
+														"acting_person",
+														"app_profile",
+														"permissions",
+														"expires_at",
+														"profile_expires_at",
+														"resource_name"
+													],
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"code",
+												"message"
+											],
+											"additionalProperties": false
+										}
+									},
+									"mcp_connections": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string"
+												},
+												"name": {
+													"type": "string"
+												},
+												"source_removed": {
+													"type": "boolean"
+												},
+												"state": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"needs_authorization": {
+													"type": "boolean"
+												},
+												"authorize_url": {
+													"type": [
+														"string",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"source_removed",
+												"state",
+												"needs_authorization",
+												"authorize_url"
+											],
+											"additionalProperties": false
+										}
+									},
+									"scope": {
+										"type": "object",
+										"properties": {
+											"transfer": {
+												"type": "string",
+												"const": "packages"
+											},
+											"package_ids": {
+												"type": "array",
+												"items": {
+													"type": "string"
+												}
+											},
+											"enablements_mode": {
+												"type": "string",
+												"enum": [
+													"move",
+													"leave"
+												]
+											},
+											"enablements": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package": {
+															"type": "string"
+														},
+														"trigger_kind": {
+															"type": "string"
+														},
+														"trigger_name": {
+															"type": "string"
+														},
+														"state": {
+															"type": "string"
+														},
+														"enabler": {
+															"type": "string"
+														},
+														"enabler_is_target_member": {
+															"type": "boolean"
+														},
+														"disposition": {
+															"type": "string",
+															"enum": [
+																"move",
+																"stay"
+															]
+														},
+														"reverify_after_apply": {
+															"type": "object",
+															"properties": {
+																"mapped_credential_needs": {
+																	"type": "array",
+																	"items": {
+																		"type": "string"
+																	}
+																},
+																"credentials": {
+																	"type": "string"
+																},
+																"approvals": {
+																	"type": "string"
+																},
+																"event_routing": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"mapped_credential_needs",
+																"credentials",
+																"approvals",
+																"event_routing"
+															],
+															"additionalProperties": false
+														}
+													},
+													"required": [
+														"package",
+														"trigger_kind",
+														"trigger_name",
+														"state",
+														"enabler",
+														"enabler_is_target_member",
+														"disposition"
+													],
+													"additionalProperties": false
+												}
+											},
+											"redirects_added": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"old_owner_id": {
+															"type": "string"
+														},
+														"old_slug": {
+															"type": "string"
+														},
+														"package_id": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"old_owner_id",
+														"old_slug",
+														"package_id"
+													],
+													"additionalProperties": false
+												}
+											},
+											"redirects_restored": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"old_owner_id": {
+															"type": "string"
+														},
+														"old_slug": {
+															"type": "string"
+														},
+														"package_id": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"old_owner_id",
+														"old_slug",
+														"package_id"
+													],
+													"additionalProperties": false
+												}
+											},
+											"redirects_ended": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"old_owner_id": {
+															"type": "string"
+														},
+														"old_slug": {
+															"type": "string"
+														},
+														"package_id": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"old_owner_id",
+														"old_slug",
+														"package_id"
+													],
+													"additionalProperties": false
+												}
+											},
+											"package_secrets": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"set_url": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"package",
+														"name",
+														"set_url"
+													],
+													"additionalProperties": false
+												}
+											},
+											"credentials": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package": {
+															"type": "string"
+														},
+														"need": {
+															"type": "string"
+														},
+														"connect_url": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"package",
+														"need",
+														"connect_url"
+													],
+													"additionalProperties": false
+												}
+											},
+											"app_hosts": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package": {
+															"type": "string"
+														},
+														"old_label": {
+															"type": "string"
+														},
+														"new_label": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"package",
+														"old_label",
+														"new_label"
+													],
+													"additionalProperties": false
+												}
+											},
+											"follows": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package": {
+															"type": "string"
+														},
+														"count": {
+															"type": "number"
+														}
+													},
+													"required": [
+														"package",
+														"count"
+													],
+													"additionalProperties": false
+												}
+											},
+											"forks": {
+												"type": "number"
+											},
+											"webhooks_kept": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package": {
+															"type": "string"
+														},
+														"name": {
+															"type": "string"
+														},
+														"old_path_prefix": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"package",
+														"name",
+														"old_path_prefix"
+													],
+													"additionalProperties": false
+												}
+											},
+											"credential_use": {
+												"description": "dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none.",
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"package_id": {
+															"type": "string"
+														},
+														"package": {
+															"type": "string"
+														},
+														"status": {
+															"type": "string",
+															"enum": [
+																"resolved",
+																"unknown"
+															]
+														},
+														"unknown_reason": {
+															"type": "string"
+														},
+														"uses": {
+															"type": "array",
+															"items": {
+																"type": "object",
+																"properties": {
+																	"credential_id": {
+																		"type": "string"
+																	},
+																	"credential": {
+																		"type": "string"
+																	},
+																	"via": {
+																		"type": [
+																			"string",
+																			"null"
+																		]
+																	},
+																	"how": {
+																		"type": "string",
+																		"enum": [
+																			"mapping",
+																			"auto",
+																			"name",
+																			"literal"
+																		]
+																	},
+																	"ref": {
+																		"type": "string"
+																	}
+																},
+																"required": [
+																	"credential_id",
+																	"credential",
+																	"via",
+																	"how",
+																	"ref"
+																],
+																"additionalProperties": false
+															}
+														}
+													},
+													"required": [
+														"package_id",
+														"package",
+														"status",
+														"uses"
+													],
+													"additionalProperties": false
+												}
+											},
+											"credential_transfer": {
+												"description": "Set when the batch also moves credentials.",
+												"type": "object",
+												"properties": {
+													"credential_ids": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
+													},
+													"credentials": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string"
+																},
+																"name": {
+																	"type": "string"
+																},
+																"kind": {
+																	"type": "string"
+																},
+																"provider": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"from_owner": {
+																	"type": "string",
+																	"enum": [
+																		"personal",
+																		"org"
+																	]
+																},
+																"to_owner": {
+																	"type": "string",
+																	"enum": [
+																		"personal",
+																		"org"
+																	]
+																},
+																"allowed_hosts": {
+																	"type": "array",
+																	"items": {
+																		"type": "string"
+																	}
+																},
+																"allowed_packages": {
+																	"type": "array",
+																	"items": {
+																		"type": "string"
+																	}
+																},
+																"placement": {},
+																"placement_origin": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"fill_placement_opt_in": {
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"query": {
+																					"type": "boolean"
+																				},
+																				"path": {
+																					"type": "boolean"
+																				},
+																				"body": {
+																					"type": "boolean"
+																				},
+																				"source": {
+																					"type": "string"
+																				}
+																			},
+																			"required": [
+																				"query",
+																				"path",
+																				"body",
+																				"source"
+																			],
+																			"additionalProperties": false
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"local_reads": {
+																	"type": "string",
+																	"enum": [
+																		"off",
+																		"reset_off"
+																	]
+																},
+																"raw_signing": {
+																	"type": "string",
+																	"enum": [
+																		"off",
+																		"reset_off"
+																	]
+																},
+																"updated_at": {
+																	"type": "string"
+																},
+																"platform_app_slug": {
+																	"type": "string"
+																},
+																"account_label": {
+																	"type": [
+																		"string",
+																		"null"
+																	]
+																},
+																"requested_scopes": {
+																	"type": "array",
+																	"items": {
+																		"type": "string"
+																	}
+																},
+																"granted_scopes": {
+																	"anyOf": [
+																		{
+																			"type": "array",
+																			"items": {
+																				"type": "string"
+																			}
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"grant_revision": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"id",
+																"name",
+																"kind",
+																"provider",
+																"from_owner",
+																"to_owner",
+																"allowed_hosts",
+																"allowed_packages",
+																"placement",
+																"placement_origin",
+																"fill_placement_opt_in",
+																"local_reads",
+																"raw_signing"
+															],
+															"additionalProperties": false
+														}
+													},
+													"mappings_moved": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string"
+																},
+																"package": {
+																	"type": "string"
+																},
+																"need": {
+																	"type": "string"
+																},
+																"target": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"id",
+																"package",
+																"need",
+																"target"
+															],
+															"additionalProperties": false
+														}
+													},
+													"source_users": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"credential": {
+																	"type": "string"
+																},
+																"kind": {
+																	"type": "string",
+																	"enum": [
+																		"mapping",
+																		"grant",
+																		"org_grant",
+																		"app",
+																		"webhook",
+																		"secret_provider",
+																		"code"
+																	]
+																},
+																"subject": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"credential",
+																"kind",
+																"subject"
+															],
+															"additionalProperties": false
+														}
+													},
+													"dormant_org_grants": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"credential": {
+																	"type": "string"
+																},
+																"org_id": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"credential",
+																"org_id"
+															],
+															"additionalProperties": false
+														}
+													},
+													"paused_enablements": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"credential": {
+																	"type": "string"
+																},
+																"enablement_id": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"credential",
+																"enablement_id"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"credential_ids",
+													"credentials",
+													"mappings_moved",
+													"source_users",
+													"dormant_org_grants",
+													"paused_enablements"
+												],
+												"additionalProperties": false
+											},
+											"dependency_rewrites": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"from": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 256,
+															"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+														},
+														"to": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 256,
+															"pattern": "^@[a-z0-9][a-z0-9._-]*\\/[a-z0-9][a-z0-9._-]*$"
+														},
+														"package_id": {
+															"type": "string"
+														},
+														"source_id": {
+															"type": "string"
+														},
+														"serving_commit": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"from",
+														"to",
+														"package_id",
+														"source_id",
+														"serving_commit"
+													],
+													"additionalProperties": false
+												}
+											},
+											"subscription_repoints": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"packageId": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 128
+														},
+														"fromTopic": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 512
+														},
+														"toTopic": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 512
+														},
+														"emitterPackageId": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 128
+														},
+														"subscriberCommit": {
+															"type": "string"
+														},
+														"emitterCommit": {
+															"type": "string"
+														},
+														"movingEmitter": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"packageId",
+														"fromTopic",
+														"toTopic",
+														"emitterPackageId",
+														"subscriberCommit",
+														"emitterCommit",
+														"movingEmitter"
+													],
+													"additionalProperties": false
+												}
+											}
+										},
+										"required": [
+											"transfer",
+											"package_ids",
+											"enablements_mode",
+											"enablements",
+											"redirects_added",
+											"redirects_restored",
+											"redirects_ended",
+											"package_secrets",
+											"credentials",
+											"app_hosts",
+											"follows",
+											"forks",
+											"webhooks_kept"
+										],
+										"additionalProperties": false
+									},
+									"timings": {
+										"anyOf": [
+											{
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"phase": {
+															"type": "string"
+														},
+														"package_id": {
+															"type": "string"
+														},
+														"elapsed_ms": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"completed": {
+															"type": "boolean"
+														}
+													},
+													"required": [
+														"phase",
+														"elapsed_ms",
+														"completed"
+													],
+													"additionalProperties": false
+												}
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "Dry-run wall time in milliseconds by phase, including each staged package and build. Excluded from the plan fingerprint."
+									},
+									"credential_use_scan": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"scanned": {
+														"type": "integer",
+														"minimum": 0,
+														"maximum": 9007199254740991
+													},
+													"next_cursor": {
+														"type": [
+															"string",
+															"null"
+														]
+													},
+													"source_users": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"credential": {
+																	"type": "string"
+																},
+																"kind": {
+																	"type": "string"
+																},
+																"subject": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"credential",
+																"kind",
+																"subject"
+															],
+															"additionalProperties": false
+														}
+													},
+													"unknown": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"package": {
+																	"type": "string"
+																},
+																"reason": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"package",
+																"reason"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"scanned",
+													"next_cursor",
+													"source_users",
+													"unknown"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										],
+										"description": "dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan."
+									}
+								},
+								"required": [
+									"mode",
+									"outcome",
+									"applied",
+									"fingerprint",
+									"workflow",
+									"from",
+									"to",
+									"counts",
+									"packages",
+									"repos",
+									"secrets",
+									"integrations",
+									"oauth_apps",
+									"mcp_servers",
+									"webhooks",
+									"enablements",
+									"jobs",
+									"storages",
+									"orphans",
+									"clashes",
+									"blockers",
+									"warnings",
+									"kept",
+									"refusals",
+									"failure",
+									"backup_key",
+									"storage_copies",
+									"leftovers",
+									"post_commit_warnings",
+									"mcp_connections",
+									"scope",
+									"timings",
+									"credential_use_scan"
+								],
+								"additionalProperties": false
 							},
-							"outcome": {
-								"type": "string",
-								"enum": [
-									"planned",
-									"started",
-									"refused",
-									"failed",
-									"applied"
-								]
-							},
-							"applied": {
-								"type": "boolean"
-							},
-							"fingerprint": {
-								"type": "string"
-							},
-							"workflow": {
-								"anyOf": [
-									{
+							{
+								"type": "object",
+								"properties": {
+									"mode": {
+										"type": "string",
+										"const": "apply"
+									},
+									"outcome": {
+										"type": "string",
+										"const": "started"
+									},
+									"applied": {
+										"type": "boolean",
+										"const": false
+									},
+									"fingerprint": {
+										"type": "string"
+									},
+									"workflow": {
 										"type": "object",
 										"properties": {
 											"instance_id": {
@@ -39772,1810 +43731,26 @@ export const capabilityManifest = {
 											"status_capability"
 										],
 										"additionalProperties": false
-									},
-									{
-										"type": "null"
-									}
-								],
-								"description": "apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run."
-							},
-							"from": {
-								"type": "object",
-								"properties": {
-									"id": {
-										"type": "string"
-									},
-									"slug": {
-										"type": "string"
 									}
 								},
 								"required": [
-									"id",
-									"slug"
+									"mode",
+									"outcome",
+									"applied",
+									"fingerprint",
+									"workflow"
 								],
 								"additionalProperties": false
-							},
-							"to": {
-								"type": "object",
-								"properties": {
-									"id": {
-										"type": "string"
-									},
-									"slug": {
-										"type": "string"
-									}
-								},
-								"required": [
-									"id",
-									"slug"
-								],
-								"additionalProperties": false
-							},
-							"counts": {
-								"type": "object",
-								"propertyNames": {
-									"type": "string"
-								},
-								"additionalProperties": {
-									"type": "number"
-								}
-							},
-							"packages": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"id": {
-											"type": "string"
-										},
-										"from_name": {
-											"type": "string"
-										},
-										"to_name": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"id",
-										"from_name",
-										"to_name"
-									],
-									"additionalProperties": false
-								}
-							},
-							"package_releases": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"id": {
-											"type": "string"
-										},
-										"staging": {
-											"anyOf": [
-												{
-													"type": "object",
-													"properties": {
-														"content_hash": {
-															"type": "string"
-														},
-														"commit": {
-															"type": "string"
-														},
-														"ref": {
-															"type": "string"
-														},
-														"expires_at": {
-															"type": "string"
-														},
-														"capability_fingerprint": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"content_hash",
-														"commit",
-														"ref",
-														"expires_at",
-														"capability_fingerprint"
-													],
-													"additionalProperties": false
-												},
-												{
-													"type": "object",
-													"properties": {
-														"failure": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"failure"
-													],
-													"additionalProperties": false
-												}
-											]
-										},
-										"approvals": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"properties": {
-													"id": {
-														"type": "string"
-													},
-													"kind": {
-														"type": "string"
-													},
-													"action": {
-														"type": "string",
-														"enum": [
-															"carry",
-															"reset"
-														]
-													},
-													"reason": {
-														"type": "string"
-													},
-													"staging_failure": {
-														"type": "string"
-													}
-												},
-												"required": [
-													"id",
-													"kind",
-													"action",
-													"reason"
-												],
-												"additionalProperties": false
-											}
-										}
-									},
-									"required": [
-										"id",
-										"staging",
-										"approvals"
-									],
-									"additionalProperties": false
-								}
-							},
-							"repos": {
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
-							},
-							"secrets": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"scope": {
-											"type": "string"
-										},
-										"binding": {
-											"type": "string"
-										},
-										"name": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"scope",
-										"binding",
-										"name"
-									],
-									"additionalProperties": false
-								}
-							},
-							"integrations": {
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
-							},
-							"oauth_apps": {
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
-							},
-							"mcp_servers": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"id": {
-											"type": "string"
-										},
-										"name": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"id",
-										"name"
-									],
-									"additionalProperties": false
-								}
-							},
-							"webhooks": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"package": {
-											"type": "string"
-										},
-										"name": {
-											"type": "string"
-										},
-										"url_changed": {
-											"type": "boolean",
-											"const": true
-										},
-										"old_path_prefix": {
-											"type": "string"
-										},
-										"new_path_prefix": {
-											"type": "string"
-										},
-										"manage_path": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"package",
-										"name",
-										"url_changed",
-										"old_path_prefix",
-										"new_path_prefix",
-										"manage_path"
-									],
-									"additionalProperties": false
-								}
-							},
-							"enablements": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"package": {
-											"type": "string"
-										},
-										"trigger_kind": {
-											"type": "string"
-										},
-										"trigger_name": {
-											"type": "string"
-										},
-										"state": {
-											"type": "string"
-										},
-										"enabler_user_id": {
-											"type": "string"
-										},
-										"enabler_is_target_member": {
-											"type": "boolean"
-										}
-									},
-									"required": [
-										"package",
-										"trigger_kind",
-										"trigger_name",
-										"state",
-										"enabler_user_id",
-										"enabler_is_target_member"
-									],
-									"additionalProperties": false
-								}
-							},
-							"jobs": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"id": {
-											"type": "string"
-										},
-										"name": {
-											"type": "string"
-										},
-										"package": {
-											"type": "string"
-										},
-										"schedule": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"id",
-										"name",
-										"package",
-										"schedule"
-									],
-									"additionalProperties": false
-								}
-							},
-							"storages": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"storage_id": {
-											"type": "string"
-										},
-										"kind": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"storage_id",
-										"kind"
-									],
-									"additionalProperties": false
-								}
-							},
-							"orphans": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"table": {
-											"type": "string"
-										},
-										"key": {
-											"type": "string"
-										},
-										"reason": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"table",
-										"key",
-										"reason"
-									],
-									"additionalProperties": false
-								}
-							},
-							"clashes": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"code": {
-											"type": "string",
-											"enum": [
-												"target_row_exists",
-												"target_bucket_deleted_not_purged",
-												"target_entry_exists",
-												"target_mcp_instructions_exist",
-												"target_hub_has_mcp_server",
-												"target_storage_not_empty",
-												"source_hub_missing_mcp_server",
-												"integration_oauth_app_not_live",
-												"enabler_not_target_member",
-												"grant_names_source_subjects",
-												"personal_credential_granted_to_org",
-												"package_app_host_label_too_long",
-												"package_not_in_source",
-												"old_org_importer",
-												"old_org_source_reference",
-												"event_edge_broken",
-												"webhook_signing_secret_missing",
-												"credential_not_in_source",
-												"credential_not_movable",
-												"connection_refresh_in_progress",
-												"credential_used_in_source",
-												"credential_mapping_exists",
-												"credential_mapping_partial",
-												"orphans_present",
-												"plan_drifted",
-												"actor_not_authorized",
-												"package_source_missing",
-												"job_source_missing",
-												"creator_grant_dropped",
-												"profile_grant_dropped",
-												"credential_reconnect_needed",
-												"package_secret_not_moved",
-												"redirect_ended",
-												"package_app_host_changed",
-												"internet_visibility_cleared",
-												"package_manifest_scope_stale",
-												"credential_stays_behind",
-												"credential_use_unknown",
-												"credential_use_unscanned",
-												"credential_maybe_used_in_source",
-												"credential_setting_reset",
-												"credential_paused_enablement",
-												"post_commit_step_failed"
-											]
-										},
-										"message": {
-											"type": "string"
-										},
-										"table": {
-											"type": "string"
-										},
-										"subject": {
-											"type": "string"
-										},
-										"details": {
-											"type": "object",
-											"properties": {
-												"profile_name": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"acting_person": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"app_profile": {
-													"type": "boolean"
-												},
-												"permissions": {
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												},
-												"expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"profile_expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"resource_name": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"profile_name",
-												"acting_person",
-												"app_profile",
-												"permissions",
-												"expires_at",
-												"profile_expires_at",
-												"resource_name"
-											],
-											"additionalProperties": false
-										}
-									},
-									"required": [
-										"code",
-										"message"
-									],
-									"additionalProperties": false
-								}
-							},
-							"blockers": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"code": {
-											"type": "string",
-											"enum": [
-												"target_row_exists",
-												"target_bucket_deleted_not_purged",
-												"target_entry_exists",
-												"target_mcp_instructions_exist",
-												"target_hub_has_mcp_server",
-												"target_storage_not_empty",
-												"source_hub_missing_mcp_server",
-												"integration_oauth_app_not_live",
-												"enabler_not_target_member",
-												"grant_names_source_subjects",
-												"personal_credential_granted_to_org",
-												"package_app_host_label_too_long",
-												"package_not_in_source",
-												"old_org_importer",
-												"old_org_source_reference",
-												"event_edge_broken",
-												"webhook_signing_secret_missing",
-												"credential_not_in_source",
-												"credential_not_movable",
-												"connection_refresh_in_progress",
-												"credential_used_in_source",
-												"credential_mapping_exists",
-												"credential_mapping_partial",
-												"orphans_present",
-												"plan_drifted",
-												"actor_not_authorized",
-												"package_source_missing",
-												"job_source_missing",
-												"creator_grant_dropped",
-												"profile_grant_dropped",
-												"credential_reconnect_needed",
-												"package_secret_not_moved",
-												"redirect_ended",
-												"package_app_host_changed",
-												"internet_visibility_cleared",
-												"package_manifest_scope_stale",
-												"credential_stays_behind",
-												"credential_use_unknown",
-												"credential_use_unscanned",
-												"credential_maybe_used_in_source",
-												"credential_setting_reset",
-												"credential_paused_enablement",
-												"post_commit_step_failed"
-											]
-										},
-										"message": {
-											"type": "string"
-										},
-										"table": {
-											"type": "string"
-										},
-										"subject": {
-											"type": "string"
-										},
-										"details": {
-											"type": "object",
-											"properties": {
-												"profile_name": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"acting_person": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"app_profile": {
-													"type": "boolean"
-												},
-												"permissions": {
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												},
-												"expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"profile_expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"resource_name": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"profile_name",
-												"acting_person",
-												"app_profile",
-												"permissions",
-												"expires_at",
-												"profile_expires_at",
-												"resource_name"
-											],
-											"additionalProperties": false
-										}
-									},
-									"required": [
-										"code",
-										"message"
-									],
-									"additionalProperties": false
-								}
-							},
-							"warnings": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"code": {
-											"type": "string",
-											"enum": [
-												"target_row_exists",
-												"target_bucket_deleted_not_purged",
-												"target_entry_exists",
-												"target_mcp_instructions_exist",
-												"target_hub_has_mcp_server",
-												"target_storage_not_empty",
-												"source_hub_missing_mcp_server",
-												"integration_oauth_app_not_live",
-												"enabler_not_target_member",
-												"grant_names_source_subjects",
-												"personal_credential_granted_to_org",
-												"package_app_host_label_too_long",
-												"package_not_in_source",
-												"old_org_importer",
-												"old_org_source_reference",
-												"event_edge_broken",
-												"webhook_signing_secret_missing",
-												"credential_not_in_source",
-												"credential_not_movable",
-												"connection_refresh_in_progress",
-												"credential_used_in_source",
-												"credential_mapping_exists",
-												"credential_mapping_partial",
-												"orphans_present",
-												"plan_drifted",
-												"actor_not_authorized",
-												"package_source_missing",
-												"job_source_missing",
-												"creator_grant_dropped",
-												"profile_grant_dropped",
-												"credential_reconnect_needed",
-												"package_secret_not_moved",
-												"redirect_ended",
-												"package_app_host_changed",
-												"internet_visibility_cleared",
-												"package_manifest_scope_stale",
-												"credential_stays_behind",
-												"credential_use_unknown",
-												"credential_use_unscanned",
-												"credential_maybe_used_in_source",
-												"credential_setting_reset",
-												"credential_paused_enablement",
-												"post_commit_step_failed"
-											]
-										},
-										"message": {
-											"type": "string"
-										},
-										"table": {
-											"type": "string"
-										},
-										"subject": {
-											"type": "string"
-										},
-										"details": {
-											"type": "object",
-											"properties": {
-												"profile_name": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"acting_person": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"app_profile": {
-													"type": "boolean"
-												},
-												"permissions": {
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												},
-												"expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"profile_expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"resource_name": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"profile_name",
-												"acting_person",
-												"app_profile",
-												"permissions",
-												"expires_at",
-												"profile_expires_at",
-												"resource_name"
-											],
-											"additionalProperties": false
-										}
-									},
-									"required": [
-										"code",
-										"message"
-									],
-									"additionalProperties": false
-								}
-							},
-							"kept": {
-								"type": "object",
-								"properties": {
-									"memories": {
-										"type": "object",
-										"properties": {
-											"count": {
-												"type": "integer",
-												"minimum": 0,
-												"maximum": 9007199254740991
-											},
-											"note": {
-												"type": "string",
-												"const": "Memories are personal and stay with their owner; they are not moved."
-											}
-										},
-										"required": [
-											"count",
-											"note"
-										],
-										"additionalProperties": false
-									}
-								},
-								"required": [
-									"memories"
-								],
-								"additionalProperties": false
-							},
-							"refusals": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"code": {
-											"type": "string",
-											"enum": [
-												"target_row_exists",
-												"target_bucket_deleted_not_purged",
-												"target_entry_exists",
-												"target_mcp_instructions_exist",
-												"target_hub_has_mcp_server",
-												"target_storage_not_empty",
-												"source_hub_missing_mcp_server",
-												"integration_oauth_app_not_live",
-												"enabler_not_target_member",
-												"grant_names_source_subjects",
-												"personal_credential_granted_to_org",
-												"package_app_host_label_too_long",
-												"package_not_in_source",
-												"old_org_importer",
-												"old_org_source_reference",
-												"event_edge_broken",
-												"webhook_signing_secret_missing",
-												"credential_not_in_source",
-												"credential_not_movable",
-												"connection_refresh_in_progress",
-												"credential_used_in_source",
-												"credential_mapping_exists",
-												"credential_mapping_partial",
-												"orphans_present",
-												"plan_drifted",
-												"actor_not_authorized",
-												"package_source_missing",
-												"job_source_missing",
-												"creator_grant_dropped",
-												"profile_grant_dropped",
-												"credential_reconnect_needed",
-												"package_secret_not_moved",
-												"redirect_ended",
-												"package_app_host_changed",
-												"internet_visibility_cleared",
-												"package_manifest_scope_stale",
-												"credential_stays_behind",
-												"credential_use_unknown",
-												"credential_use_unscanned",
-												"credential_maybe_used_in_source",
-												"credential_setting_reset",
-												"credential_paused_enablement",
-												"post_commit_step_failed"
-											]
-										},
-										"message": {
-											"type": "string"
-										},
-										"table": {
-											"type": "string"
-										},
-										"subject": {
-											"type": "string"
-										},
-										"details": {
-											"type": "object",
-											"properties": {
-												"profile_name": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"acting_person": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"app_profile": {
-													"type": "boolean"
-												},
-												"permissions": {
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												},
-												"expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"profile_expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"resource_name": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"profile_name",
-												"acting_person",
-												"app_profile",
-												"permissions",
-												"expires_at",
-												"profile_expires_at",
-												"resource_name"
-											],
-											"additionalProperties": false
-										}
-									},
-									"required": [
-										"code",
-										"message"
-									],
-									"additionalProperties": false
-								}
-							},
-							"failure": {
-								"anyOf": [
-									{
-										"type": "object",
-										"properties": {
-											"committed": {
-												"type": "boolean",
-												"const": false
-											},
-											"failed_step": {
-												"type": "string",
-												"enum": [
-													"reseal",
-													"backup",
-													"logo_copy",
-													"storage_copy",
-													"mcp_import",
-													"jobs_transfer",
-													"commit"
-												]
-											},
-											"failed_undo": {
-												"type": "array",
-												"items": {
-													"type": "string"
-												}
-											},
-											"backup_key": {
-												"type": [
-													"string",
-													"null"
-												]
-											},
-											"message": {
-												"type": "string"
-											}
-										},
-										"required": [
-											"committed",
-											"failed_step",
-											"backup_key",
-											"message"
-										],
-										"additionalProperties": false
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"backup_key": {
-								"type": [
-									"string",
-									"null"
-								]
-							},
-							"storage_copies": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"storage_id": {
-											"type": "string"
-										},
-										"kv_entries": {
-											"type": "number"
-										},
-										"sql_rows": {
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {
-												"type": "number"
-											}
-										}
-									},
-									"required": [
-										"storage_id",
-										"kv_entries",
-										"sql_rows"
-									],
-									"additionalProperties": false
-								}
-							},
-							"leftovers": {
-								"type": "object",
-								"propertyNames": {
-									"type": "string"
-								},
-								"additionalProperties": {
-									"type": "number"
-								}
-							},
-							"post_commit_warnings": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"code": {
-											"type": "string",
-											"enum": [
-												"target_row_exists",
-												"target_bucket_deleted_not_purged",
-												"target_entry_exists",
-												"target_mcp_instructions_exist",
-												"target_hub_has_mcp_server",
-												"target_storage_not_empty",
-												"source_hub_missing_mcp_server",
-												"integration_oauth_app_not_live",
-												"enabler_not_target_member",
-												"grant_names_source_subjects",
-												"personal_credential_granted_to_org",
-												"package_app_host_label_too_long",
-												"package_not_in_source",
-												"old_org_importer",
-												"old_org_source_reference",
-												"event_edge_broken",
-												"webhook_signing_secret_missing",
-												"credential_not_in_source",
-												"credential_not_movable",
-												"connection_refresh_in_progress",
-												"credential_used_in_source",
-												"credential_mapping_exists",
-												"credential_mapping_partial",
-												"orphans_present",
-												"plan_drifted",
-												"actor_not_authorized",
-												"package_source_missing",
-												"job_source_missing",
-												"creator_grant_dropped",
-												"profile_grant_dropped",
-												"credential_reconnect_needed",
-												"package_secret_not_moved",
-												"redirect_ended",
-												"package_app_host_changed",
-												"internet_visibility_cleared",
-												"package_manifest_scope_stale",
-												"credential_stays_behind",
-												"credential_use_unknown",
-												"credential_use_unscanned",
-												"credential_maybe_used_in_source",
-												"credential_setting_reset",
-												"credential_paused_enablement",
-												"post_commit_step_failed"
-											]
-										},
-										"message": {
-											"type": "string"
-										},
-										"table": {
-											"type": "string"
-										},
-										"subject": {
-											"type": "string"
-										},
-										"details": {
-											"type": "object",
-											"properties": {
-												"profile_name": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"acting_person": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"app_profile": {
-													"type": "boolean"
-												},
-												"permissions": {
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												},
-												"expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"profile_expires_at": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"resource_name": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"profile_name",
-												"acting_person",
-												"app_profile",
-												"permissions",
-												"expires_at",
-												"profile_expires_at",
-												"resource_name"
-											],
-											"additionalProperties": false
-										}
-									},
-									"required": [
-										"code",
-										"message"
-									],
-									"additionalProperties": false
-								}
-							},
-							"mcp_connections": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"id": {
-											"type": "string"
-										},
-										"name": {
-											"type": "string"
-										},
-										"source_removed": {
-											"type": "boolean"
-										},
-										"state": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"needs_authorization": {
-											"type": "boolean"
-										},
-										"authorize_url": {
-											"type": [
-												"string",
-												"null"
-											]
-										}
-									},
-									"required": [
-										"id",
-										"name",
-										"source_removed",
-										"state",
-										"needs_authorization",
-										"authorize_url"
-									],
-									"additionalProperties": false
-								}
-							},
-							"scope": {
-								"type": "object",
-								"properties": {
-									"transfer": {
-										"type": "string",
-										"const": "packages"
-									},
-									"package_ids": {
-										"type": "array",
-										"items": {
-											"type": "string"
-										}
-									},
-									"redirects_added": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"old_owner_id": {
-													"type": "string"
-												},
-												"old_slug": {
-													"type": "string"
-												},
-												"package_id": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"old_owner_id",
-												"old_slug",
-												"package_id"
-											],
-											"additionalProperties": false
-										}
-									},
-									"redirects_restored": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"old_owner_id": {
-													"type": "string"
-												},
-												"old_slug": {
-													"type": "string"
-												},
-												"package_id": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"old_owner_id",
-												"old_slug",
-												"package_id"
-											],
-											"additionalProperties": false
-										}
-									},
-									"redirects_ended": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"old_owner_id": {
-													"type": "string"
-												},
-												"old_slug": {
-													"type": "string"
-												},
-												"package_id": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"old_owner_id",
-												"old_slug",
-												"package_id"
-											],
-											"additionalProperties": false
-										}
-									},
-									"package_secrets": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"package": {
-													"type": "string"
-												},
-												"name": {
-													"type": "string"
-												},
-												"set_url": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"package",
-												"name",
-												"set_url"
-											],
-											"additionalProperties": false
-										}
-									},
-									"credentials": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"package": {
-													"type": "string"
-												},
-												"need": {
-													"type": "string"
-												},
-												"connect_url": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"package",
-												"need",
-												"connect_url"
-											],
-											"additionalProperties": false
-										}
-									},
-									"app_hosts": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"package": {
-													"type": "string"
-												},
-												"old_label": {
-													"type": "string"
-												},
-												"new_label": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"package",
-												"old_label",
-												"new_label"
-											],
-											"additionalProperties": false
-										}
-									},
-									"follows": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"package": {
-													"type": "string"
-												},
-												"count": {
-													"type": "number"
-												}
-											},
-											"required": [
-												"package",
-												"count"
-											],
-											"additionalProperties": false
-										}
-									},
-									"forks": {
-										"type": "number"
-									},
-									"webhooks_kept": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"package": {
-													"type": "string"
-												},
-												"name": {
-													"type": "string"
-												},
-												"old_path_prefix": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"package",
-												"name",
-												"old_path_prefix"
-											],
-											"additionalProperties": false
-										}
-									},
-									"credential_use": {
-										"description": "dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none.",
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"package_id": {
-													"type": "string"
-												},
-												"package": {
-													"type": "string"
-												},
-												"status": {
-													"type": "string",
-													"enum": [
-														"resolved",
-														"unknown"
-													]
-												},
-												"unknown_reason": {
-													"type": "string"
-												},
-												"uses": {
-													"type": "array",
-													"items": {
-														"type": "object",
-														"properties": {
-															"credential_id": {
-																"type": "string"
-															},
-															"credential": {
-																"type": "string"
-															},
-															"via": {
-																"type": [
-																	"string",
-																	"null"
-																]
-															},
-															"how": {
-																"type": "string",
-																"enum": [
-																	"mapping",
-																	"auto",
-																	"name",
-																	"literal"
-																]
-															},
-															"ref": {
-																"type": "string"
-															}
-														},
-														"required": [
-															"credential_id",
-															"credential",
-															"via",
-															"how",
-															"ref"
-														],
-														"additionalProperties": false
-													}
-												}
-											},
-											"required": [
-												"package_id",
-												"package",
-												"status",
-												"uses"
-											],
-											"additionalProperties": false
-										}
-									},
-									"credential_transfer": {
-										"description": "Set when the batch also moves credentials.",
-										"type": "object",
-										"properties": {
-											"credential_ids": {
-												"type": "array",
-												"items": {
-													"type": "string"
-												}
-											},
-											"credentials": {
-												"type": "array",
-												"items": {
-													"type": "object",
-													"properties": {
-														"id": {
-															"type": "string"
-														},
-														"name": {
-															"type": "string"
-														},
-														"kind": {
-															"type": "string"
-														},
-														"provider": {
-															"type": [
-																"string",
-																"null"
-															]
-														},
-														"from_owner": {
-															"type": "string",
-															"enum": [
-																"personal",
-																"org"
-															]
-														},
-														"to_owner": {
-															"type": "string",
-															"enum": [
-																"personal",
-																"org"
-															]
-														},
-														"allowed_hosts": {
-															"type": "array",
-															"items": {
-																"type": "string"
-															}
-														},
-														"allowed_packages": {
-															"type": "array",
-															"items": {
-																"type": "string"
-															}
-														},
-														"placement": {},
-														"placement_origin": {
-															"type": [
-																"string",
-																"null"
-															]
-														},
-														"fill_placement_opt_in": {
-															"anyOf": [
-																{
-																	"type": "object",
-																	"properties": {
-																		"query": {
-																			"type": "boolean"
-																		},
-																		"path": {
-																			"type": "boolean"
-																		},
-																		"body": {
-																			"type": "boolean"
-																		},
-																		"source": {
-																			"type": "string"
-																		}
-																	},
-																	"required": [
-																		"query",
-																		"path",
-																		"body",
-																		"source"
-																	],
-																	"additionalProperties": false
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"local_reads": {
-															"type": "string",
-															"enum": [
-																"off",
-																"reset_off"
-															]
-														},
-														"raw_signing": {
-															"type": "string",
-															"enum": [
-																"off",
-																"reset_off"
-															]
-														},
-														"updated_at": {
-															"type": "string"
-														},
-														"platform_app_slug": {
-															"type": "string"
-														},
-														"account_label": {
-															"type": [
-																"string",
-																"null"
-															]
-														},
-														"requested_scopes": {
-															"type": "array",
-															"items": {
-																"type": "string"
-															}
-														},
-														"granted_scopes": {
-															"anyOf": [
-																{
-																	"type": "array",
-																	"items": {
-																		"type": "string"
-																	}
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"grant_revision": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"id",
-														"name",
-														"kind",
-														"provider",
-														"from_owner",
-														"to_owner",
-														"allowed_hosts",
-														"allowed_packages",
-														"placement",
-														"placement_origin",
-														"fill_placement_opt_in",
-														"local_reads",
-														"raw_signing"
-													],
-													"additionalProperties": false
-												}
-											},
-											"mappings_moved": {
-												"type": "array",
-												"items": {
-													"type": "object",
-													"properties": {
-														"id": {
-															"type": "string"
-														},
-														"package": {
-															"type": "string"
-														},
-														"need": {
-															"type": "string"
-														},
-														"target": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"id",
-														"package",
-														"need",
-														"target"
-													],
-													"additionalProperties": false
-												}
-											},
-											"source_users": {
-												"type": "array",
-												"items": {
-													"type": "object",
-													"properties": {
-														"credential": {
-															"type": "string"
-														},
-														"kind": {
-															"type": "string",
-															"enum": [
-																"mapping",
-																"grant",
-																"org_grant",
-																"app",
-																"webhook",
-																"secret_provider",
-																"code"
-															]
-														},
-														"subject": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"credential",
-														"kind",
-														"subject"
-													],
-													"additionalProperties": false
-												}
-											},
-											"dormant_org_grants": {
-												"type": "array",
-												"items": {
-													"type": "object",
-													"properties": {
-														"credential": {
-															"type": "string"
-														},
-														"org_id": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"credential",
-														"org_id"
-													],
-													"additionalProperties": false
-												}
-											},
-											"paused_enablements": {
-												"type": "array",
-												"items": {
-													"type": "object",
-													"properties": {
-														"credential": {
-															"type": "string"
-														},
-														"enablement_id": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"credential",
-														"enablement_id"
-													],
-													"additionalProperties": false
-												}
-											}
-										},
-										"required": [
-											"credential_ids",
-											"credentials",
-											"mappings_moved",
-											"source_users",
-											"dormant_org_grants",
-											"paused_enablements"
-										],
-										"additionalProperties": false
-									}
-								},
-								"required": [
-									"transfer",
-									"package_ids",
-									"redirects_added",
-									"redirects_restored",
-									"redirects_ended",
-									"package_secrets",
-									"credentials",
-									"app_hosts",
-									"follows",
-									"forks",
-									"webhooks_kept"
-								],
-								"additionalProperties": false
-							},
-							"credential_use_scan": {
-								"anyOf": [
-									{
-										"type": "object",
-										"properties": {
-											"scanned": {
-												"type": "integer",
-												"minimum": 0,
-												"maximum": 9007199254740991
-											},
-											"next_cursor": {
-												"type": [
-													"string",
-													"null"
-												]
-											},
-											"source_users": {
-												"type": "array",
-												"items": {
-													"type": "object",
-													"properties": {
-														"credential": {
-															"type": "string"
-														},
-														"kind": {
-															"type": "string"
-														},
-														"subject": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"credential",
-														"kind",
-														"subject"
-													],
-													"additionalProperties": false
-												}
-											},
-											"unknown": {
-												"type": "array",
-												"items": {
-													"type": "object",
-													"properties": {
-														"package": {
-															"type": "string"
-														},
-														"reason": {
-															"type": "string"
-														}
-													},
-													"required": [
-														"package",
-														"reason"
-													],
-													"additionalProperties": false
-												}
-											}
-										},
-										"required": [
-											"scanned",
-											"next_cursor",
-											"source_users",
-											"unknown"
-										],
-										"additionalProperties": false
-									},
-									{
-										"type": "null"
-									}
-								],
-								"description": "dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan."
 							}
-						},
-						"required": [
-							"mode",
-							"outcome",
-							"applied",
-							"fingerprint",
-							"workflow",
-							"from",
-							"to",
-							"counts",
-							"packages",
-							"repos",
-							"secrets",
-							"integrations",
-							"oauth_apps",
-							"mcp_servers",
-							"webhooks",
-							"enablements",
-							"jobs",
-							"storages",
-							"orphans",
-							"clashes",
-							"blockers",
-							"warnings",
-							"kept",
-							"refusals",
-							"failure",
-							"backup_key",
-							"storage_copies",
-							"leftovers",
-							"post_commit_warnings",
-							"mcp_connections",
-							"scope",
-							"credential_use_scan"
-						],
-						"additionalProperties": false
+						]
 					},
-					"inputTypeDefinition": "type AdminCredentialTransferInput = {\n\t/** Source org id (orgs.id). */\n\tfromOrgId: string\n\t/** Target org id (orgs.id). */\n\ttoOrgId: string\n\t/** Credential ids (secret_entries.id or user_integrations.id) to move together. */\n\tcredentialIds: Array<string>\n\t/** Saved package ids to move in the same batch, so packages that use the credentials keep them. */\n\tpackageIds?: Array<string>\n\t/** dry-run writes nothing; apply moves. */\n\tmode: \"dry-run\" | \"apply\"\n\t/** The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since. */\n\texpectedFingerprint?: string\n\t/** dry-run only: credential_use_scan.next_cursor from an earlier dry run, to scan the next page of source packages for use of the credentials. The fingerprint does not depend on it. */\n\tcredentialUseCursor?: string\n}",
-					"outputTypeDefinition": "type AdminCredentialTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"started\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\t/** apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run. */\n\tworkflow: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n} | null\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\tpackage_releases?: Array<{\n\tid: string\n\tstaging: {\n\tcontent_hash: string\n\tcommit: string\n\tref: string\n\texpires_at: string\n\tcapability_fingerprint: string\n} | {\n\tfailure: string\n}\n\tapprovals: Array<{\n\tid: string\n\tkind: string\n\taction: \"carry\" | \"reset\"\n\treason: string\n\tstaging_failure?: string\n}>\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"old_org_importer\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n\tscope: {\n\ttransfer: \"packages\"\n\tpackage_ids: Array<string>\n\tredirects_added: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_restored: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_ended: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tpackage_secrets: Array<{\n\tpackage: string\n\tname: string\n\tset_url: string\n}>\n\tcredentials: Array<{\n\tpackage: string\n\tneed: string\n\tconnect_url: string\n}>\n\tapp_hosts: Array<{\n\tpackage: string\n\told_label: string\n\tnew_label: string\n}>\n\tfollows: Array<{\n\tpackage: string\n\tcount: number\n}>\n\tforks: number\n\twebhooks_kept: Array<{\n\tpackage: string\n\tname: string\n\told_path_prefix: string\n}>\n\t/** dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none. */\n\tcredential_use?: Array<{\n\tpackage_id: string\n\tpackage: string\n\tstatus: \"resolved\" | \"unknown\"\n\tunknown_reason?: string\n\tuses: Array<{\n\tcredential_id: string\n\tcredential: string\n\tvia: string | null\n\thow: \"mapping\" | \"auto\" | \"name\" | \"literal\"\n\tref: string\n}>\n}>\n\t/** Set when the batch also moves credentials. */\n\tcredential_transfer?: {\n\tcredential_ids: Array<string>\n\tcredentials: Array<{\n\tid: string\n\tname: string\n\tkind: string\n\tprovider: string | null\n\tfrom_owner: \"personal\" | \"org\"\n\tto_owner: \"personal\" | \"org\"\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tplacement: unknown\n\tplacement_origin: string | null\n\tfill_placement_opt_in: {\n\tquery: boolean\n\tpath: boolean\n\tbody: boolean\n\tsource: string\n} | null\n\tlocal_reads: \"off\" | \"reset_off\"\n\traw_signing: \"off\" | \"reset_off\"\n\tupdated_at?: string\n\tplatform_app_slug?: string\n\taccount_label?: string | null\n\trequested_scopes?: Array<string>\n\tgranted_scopes?: Array<string> | null\n\tgrant_revision?: string\n}>\n\tmappings_moved: Array<{\n\tid: string\n\tpackage: string\n\tneed: string\n\ttarget: string\n}>\n\tsource_users: Array<{\n\tcredential: string\n\tkind: \"mapping\" | \"grant\" | \"org_grant\" | \"app\" | \"webhook\" | \"secret_provider\" | \"code\"\n\tsubject: string\n}>\n\tdormant_org_grants: Array<{\n\tcredential: string\n\torg_id: string\n}>\n\tpaused_enablements: Array<{\n\tcredential: string\n\tenablement_id: string\n}>\n}\n}\n\t/** dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan. */\n\tcredential_use_scan: {\n\tscanned: number\n\tnext_cursor: string | null\n\tsource_users: Array<{\n\tcredential: string\n\tkind: string\n\tsubject: string\n}>\n\tunknown: Array<{\n\tpackage: string\n\treason: string\n}>\n} | null\n}"
+					"inputTypeDefinition": "type AdminCredentialTransferInput = {\n\t/** Repoint declared subscriptions of moving packages to topics published by destination packages or packages moving in this batch. */\n\tsubscriptionRepoints?: Array<{\n\tpackageId: string\n\tfromTopic: string\n\ttoTopic: string\n\temitterPackageId: string\n}>\n\t/** Rewrite static imports of source packages left behind to published, serving packages in the destination. Use the same mappings for dry run and apply. */\n\tdependencyRewrites?: Array<{\n\tfrom: string\n\tto: string\n}>\n\t/** As adminPackageTransfer: defaults to move; leave keeps the moved packages' non-webhook enablements off in the source. Use the same option for dry-run and apply. */\n\tenablements?: \"move\" | \"leave\"\n\t/** apply only: a completed adminPackageTransferDryRunJob instance run with these credentialIds. Apply reuses its staged releases; pass the job fingerprint and the same selection and options. */\n\tdryRunJobId?: string\n\t/** Source org id (orgs.id). */\n\tfromOrgId: string\n\t/** Target org id (orgs.id). */\n\ttoOrgId: string\n\tfiles?: \"all\" | {\n\trootIds: Array<string>\n}\n\t/** Credential ids (secret_entries.id or user_integrations.id) to move together. */\n\tcredentialIds: Array<string>\n\t/** Saved package ids to move in the same batch, so packages that use the credentials keep them. */\n\tpackageIds?: Array<string>\n\t/** dry-run writes nothing; apply moves. */\n\tmode: \"dry-run\" | \"apply\"\n\t/** The fingerprint from a reviewed dry-run. apply refuses (plan_drifted) if the plan changed since. */\n\texpectedFingerprint?: string\n\t/** dry-run only: credential_use_scan.next_cursor from an earlier dry run, to scan the next page of source packages for use of the credentials. The fingerprint does not depend on it. */\n\tcredentialUseCursor?: string\n}",
+					"outputTypeDefinition": "type AdminCredentialTransferOutput = {\n\tmode: \"dry-run\" | \"apply\"\n\toutcome: \"planned\" | \"started\" | \"refused\" | \"failed\" | \"applied\"\n\tapplied: boolean\n\tfingerprint: string\n\t/** apply only: the started workflow instance (outcome started). Poll adminOrgTransferApplyStatus({ instanceId }) until it is complete or errored; its output says applied or refused, with the same refusal codes as a dry run. */\n\tworkflow: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n} | null\n\tfrom: {\n\tid: string\n\tslug: string\n}\n\tto: {\n\tid: string\n\tslug: string\n}\n\tcounts: Record<string, number>\n\tpackages: Array<{\n\tid: string\n\tfrom_name: string\n\tto_name: string\n}>\n\tpackage_releases?: Array<{\n\tid: string\n\tstaging: {\n\tcontent_hash: string\n\tcommit: string\n\tref: string\n\texpires_at: string\n\tcapability_fingerprint: string\n} | {\n\tfailure: string\n\tmessage?: string\n\tbuild_diagnostic?: {\n\tcode: \"target_dependency_unavailable\" | \"artifact_build_error\"\n\tmessage: string\n}\n}\n\tapprovals: Array<{\n\tid: string\n\tkind: string\n\taction: \"carry\" | \"reset\"\n\treason: string\n\tstaging_failure?: string\n}>\n}>\n\trepos: Array<string>\n\tsecrets: Array<{\n\tscope: string\n\tbinding: string\n\tname: string\n}>\n\tintegrations: Array<string>\n\toauth_apps: Array<string>\n\tmcp_servers: Array<{\n\tid: string\n\tname: string\n}>\n\twebhooks: Array<{\n\tpackage: string\n\tname: string\n\turl_changed: true\n\told_path_prefix: string\n\tnew_path_prefix: string\n\tmanage_path: string\n}>\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler_user_id: string\n\tenabler_is_target_member: boolean\n}>\n\tjobs: Array<{\n\tid: string\n\tname: string\n\tpackage: string\n\tschedule: string\n}>\n\tstorages: Array<{\n\tstorage_id: string\n\tkind: string\n}>\n\torphans: Array<{\n\ttable: string\n\tkey: string\n\treason: string\n}>\n\tclashes: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tblockers: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\twarnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tkept: {\n\tmemories: {\n\tcount: number\n\tnote: \"Memories are personal and stay with their owner; they are not moved.\"\n}\n}\n\trefusals: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tfailure: {\n\tcommitted: false\n\tfailed_step: \"reseal\" | \"backup\" | \"logo_copy\" | \"storage_copy\" | \"mcp_import\" | \"jobs_transfer\" | \"commit\"\n\tfailed_undo?: Array<string>\n\tbackup_key: string | null\n\tmessage: string\n} | null\n\tbackup_key: string | null\n\tstorage_copies: Array<{\n\tstorage_id: string\n\tkv_entries: number\n\tsql_rows: Record<string, number>\n}>\n\tleftovers: Record<string, number>\n\tpost_commit_warnings: Array<{\n\tcode: \"target_row_exists\" | \"target_bucket_deleted_not_purged\" | \"target_entry_exists\" | \"target_mcp_instructions_exist\" | \"target_hub_has_mcp_server\" | \"target_storage_not_empty\" | \"source_hub_missing_mcp_server\" | \"integration_oauth_app_not_live\" | \"enabler_not_target_member\" | \"grant_names_source_subjects\" | \"personal_credential_granted_to_org\" | \"package_app_host_label_too_long\" | \"package_not_in_source\" | \"enablements_left_live_in_source\" | \"webhook_enablement_left_in_source\" | \"old_org_importer\" | \"pinned_dependency_stays_in_source\" | \"transfer_dependency_cycle\" | \"dependency_rewrite_invalid\" | \"dependency_rewrite_target_unavailable\" | \"old_org_source_reference\" | \"event_edge_broken\" | \"webhook_signing_secret_missing\" | \"credential_not_in_source\" | \"credential_not_movable\" | \"connection_refresh_in_progress\" | \"credential_used_in_source\" | \"credential_mapping_exists\" | \"credential_mapping_partial\" | \"orphans_present\" | \"plan_drifted\" | \"job_running\" | \"actor_not_authorized\" | \"package_source_missing\" | \"job_source_missing\" | \"creator_grant_dropped\" | \"profile_grant_dropped\" | \"credential_reconnect_needed\" | \"package_secret_not_moved\" | \"redirect_ended\" | \"package_app_host_changed\" | \"internet_visibility_cleared\" | \"package_manifest_scope_stale\" | \"credential_stays_behind\" | \"credential_use_unknown\" | \"credential_use_unscanned\" | \"credential_maybe_used_in_source\" | \"credential_setting_reset\" | \"credential_paused_enablement\" | \"post_commit_step_failed\"\n\tmessage: string\n\ttable?: string\n\tsubject?: string\n\tdetails?: {\n\tprofile_name: string | null\n\tacting_person: string | null\n\tapp_profile: boolean\n\tpermissions: Array<string>\n\texpires_at: string | null\n\tprofile_expires_at: string | null\n\tresource_name: string\n}\n}>\n\tmcp_connections: Array<{\n\tid: string\n\tname: string\n\tsource_removed: boolean\n\tstate: string | null\n\tneeds_authorization: boolean\n\tauthorize_url: string | null\n}>\n\tscope: {\n\ttransfer: \"packages\"\n\tpackage_ids: Array<string>\n\tenablements_mode: \"move\" | \"leave\"\n\tenablements: Array<{\n\tpackage: string\n\ttrigger_kind: string\n\ttrigger_name: string\n\tstate: string\n\tenabler: string\n\tenabler_is_target_member: boolean\n\tdisposition: \"move\" | \"stay\"\n\treverify_after_apply?: {\n\tmapped_credential_needs: Array<string>\n\tcredentials: string\n\tapprovals: string\n\tevent_routing: string\n}\n}>\n\tredirects_added: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_restored: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tredirects_ended: Array<{\n\told_owner_id: string\n\told_slug: string\n\tpackage_id: string\n}>\n\tpackage_secrets: Array<{\n\tpackage: string\n\tname: string\n\tset_url: string\n}>\n\tcredentials: Array<{\n\tpackage: string\n\tneed: string\n\tconnect_url: string\n}>\n\tapp_hosts: Array<{\n\tpackage: string\n\told_label: string\n\tnew_label: string\n}>\n\tfollows: Array<{\n\tpackage: string\n\tcount: number\n}>\n\tforks: number\n\twebhooks_kept: Array<{\n\tpackage: string\n\tname: string\n\told_path_prefix: string\n}>\n\t/** dry-run only, outside the fingerprint: credentials each moved package uses in the source: stored mappings, needs that auto-resolve, and {{secret:name}} in its own or any imported package code (the whole recorded import graph; `via` names the import). status unknown means it could not be read, not that it uses none. */\n\tcredential_use?: Array<{\n\tpackage_id: string\n\tpackage: string\n\tstatus: \"resolved\" | \"unknown\"\n\tunknown_reason?: string\n\tuses: Array<{\n\tcredential_id: string\n\tcredential: string\n\tvia: string | null\n\thow: \"mapping\" | \"auto\" | \"name\" | \"literal\"\n\tref: string\n}>\n}>\n\t/** Set when the batch also moves credentials. */\n\tcredential_transfer?: {\n\tcredential_ids: Array<string>\n\tcredentials: Array<{\n\tid: string\n\tname: string\n\tkind: string\n\tprovider: string | null\n\tfrom_owner: \"personal\" | \"org\"\n\tto_owner: \"personal\" | \"org\"\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tplacement: unknown\n\tplacement_origin: string | null\n\tfill_placement_opt_in: {\n\tquery: boolean\n\tpath: boolean\n\tbody: boolean\n\tsource: string\n} | null\n\tlocal_reads: \"off\" | \"reset_off\"\n\traw_signing: \"off\" | \"reset_off\"\n\tupdated_at?: string\n\tplatform_app_slug?: string\n\taccount_label?: string | null\n\trequested_scopes?: Array<string>\n\tgranted_scopes?: Array<string> | null\n\tgrant_revision?: string\n}>\n\tmappings_moved: Array<{\n\tid: string\n\tpackage: string\n\tneed: string\n\ttarget: string\n}>\n\tsource_users: Array<{\n\tcredential: string\n\tkind: \"mapping\" | \"grant\" | \"org_grant\" | \"app\" | \"webhook\" | \"secret_provider\" | \"code\"\n\tsubject: string\n}>\n\tdormant_org_grants: Array<{\n\tcredential: string\n\torg_id: string\n}>\n\tpaused_enablements: Array<{\n\tcredential: string\n\tenablement_id: string\n}>\n}\n\tdependency_rewrites?: Array<{\n\tfrom: string\n\tto: string\n\tpackage_id: string\n\tsource_id: string\n\tserving_commit: string\n}>\n\tsubscription_repoints?: Array<{\n\tpackageId: string\n\tfromTopic: string\n\ttoTopic: string\n\temitterPackageId: string\n\tsubscriberCommit: string\n\temitterCommit: string\n\tmovingEmitter: boolean\n}>\n}\n\t/** Dry-run wall time in milliseconds by phase, including each staged package and build. Excluded from the plan fingerprint. */\n\ttimings: Array<{\n\tphase: string\n\tpackage_id?: string\n\telapsed_ms: number\n\tcompleted: boolean\n}> | null\n\t/** dry-run only, outside the fingerprint: a budget-bound page of the scan of packages that stay in the source for code that names or auto-resolves a moved credential, including through imports. Uses are also blockers. When next_cursor is set, dry-run again with credentialUseCursor until it is null. The apply workflow rescans every page itself and ends refused (credential_used_in_source, credential_use_unknown, credential_use_unscanned) on any use, unknown, or unfinished scan. */\n\tcredential_use_scan: {\n\tscanned: number\n\tnext_cursor: string | null\n\tsource_users: Array<{\n\tcredential: string\n\tkind: string\n\tsubject: string\n}>\n\tunknown: Array<{\n\tpackage: string\n\treason: string\n}>\n} | null\n} | {\n\tmode: \"apply\"\n\toutcome: \"started\"\n\tapplied: false\n\tfingerprint: string\n\tworkflow: {\n\tinstance_id: string\n\tstatus_capability: \"adminOrgTransferApplyStatus\"\n}\n}"
 				},
 				{
 					"name": "adminStaleCredentialMappingsCleanup",
 					"domain": "admin",
-					"description": "Admin-only cleanup of credential mapping rows for needs no longer declared by a published package. Examines one page within one org. Defaults to preview, and apply is idempotent and audited. Unreadable needs and packages with an older serving commit are not changed.",
+					"description": "Preview stale credential mappings for one page of packages in an org. A need must be absent from the package and its checked dependency versions. If any credential dependency scan is incomplete, the entire page is refused. To delete the reviewed rows, apply the same page with its fingerprint. Apply is audited; packages serving an older commit are skipped.",
 					"keywords": [
 						"admin",
 						"credential",
@@ -43993,7 +46168,7 @@ export const capabilityManifest = {
 							"guide": {
 								"type": "string",
 								"minLength": 1,
-								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
+								"description": "Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `ci_oidc`: Let a CI job act as one of your profiles without storing a Kody token. The job trades its short-lived OIDC token for a short-lived profile token. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Build a hosted Worker app on `*.kody.run`. Find the fetch-handler and browser contracts, app identity and approvals, realtime, and local and hosted testing. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact)."
 							},
 							"section": {
 								"description": "Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide.",
@@ -44135,7 +46310,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the platform-built browser client (`kody.app.client`) and static assets directory (`kody.app.assets`), session handoff, optional CLI local testing with `kody dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks, compiled clients, and listing verification. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
+					"inputTypeDefinition": "type CodingGuideGetInput = {\n\t/** Which guide to load (id or page slug, same as `guide:{id}` on search). `what_is_kody`: Start here. Connect your AI agent over MCP to share memory, credentials, and packages across agents. Find, run, publish, share, or automate reusable work. `search_and_execute`: Find tools, packages, guides, and memory with search. Read an exact schema or guide section, then run one-off code with the local CLI or choose Open API. `how_kody_works`: Turn a one-off GitHub query into a package export any agent can call, then schedule a digest that sends email only when new releases or repos appear. `kody_factory`: Map Kody's discovery, credentials, integrations, packages, storage, schedules, hosted surfaces, memories, and the limits of hosted execution. `connect_your_agent`: Set up the Kody MCP server in Cursor, ChatGPT, Claude, Codex, and other agents. Authorize OAuth, make one useful thing, then reuse it from a second agent. `muse_chat`: Connect Meta Muse chat to Kody over MCP with a custom connector and a pre-registered OAuth client. Covers the exact redirect URIs, the search-only proof step, and the failures to check before diagnosing scope or grants. `onboarding`: First run after connecting Kody. Find existing skills, memories, instructions, and routines worth moving. Help the user finish one useful task before connecting a second agent. `quick_example`: Test one useful call against your account, save the working code as a package you own, and find it again from another agent. `portability`: Second-agent proof after a first win. Find what the account already has, reuse it once, and stop. Retrieved as guide:portability from Step 3. `first_win`: Optional email and memory onboarding. Send to the verified account address, wait for the person to reply, read the stored message, and save useful facts as shared memories. `memory`: What a Kody memory is (personal-only), why it follows the person instead of one host's chat or a team org, how memories surface automatically on search and execute, the verify-first rule for writes, and what does not belong in memory (package state, config, credentials, shared org knowledge). Load this when someone asks what their agents remember about them or how memory travels between agents. `agent_guidance`: Choose where agent guidance lives: export JSDoc, package README or AGENTS.md, shared memory, or MCP server instructions. Check before writing memory or changing the MCP overlay. `credentials`: What a Kody credential is and every kind it comes in (Key, OAuth, MCP server, URL, login, signing), how scoped `credential(key)` clients place a value at the network boundary, how packages declare needs in `kody.credentials` (including publisher and executor credential needs that app visitors fill with `credential.visitor(key)`), how callers pick between credential IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook verification. Load this when someone asks how credentials work, which kind to use, or why a credential did not resolve. `secrets`: How agents use stored API keys, tokens, and private keys through declared needs and `credential(key)`: what the API returns, what echo redaction masks, and how host approval, package approval, and expiry work. The Credentials guide covers all credential kinds. `secret_providers`: Use credentials from an external vault through credential(key) without the agent ever reading them. `packages_integrations_mcp`: Packages are saved behavior. Integrations are account-owned logins. MCP servers are how agents connect. Use this when those three look interchangeable. `organizations`: Personal vs team orgs, Owner/Admin/Member/Billing roles, invite links, who automation runs as, the org-wide execute pool, connecting one client to several orgs, free-org limits, paid seats, and checkout links an agent hands a person to upgrade to Pro (billingCheckoutLink). `text_your_agent`: How to let a spouse or friend talk to *your agent* over a familiar chat surface (iMessage worked example). Surface vs brain vs home: the agent holds the conversation; Kody is the home it reaches into for memory, secrets, packages, and jobs. Covers OpenClaw/Bezalel/Grok Bot patterns and a simpler SMS path with Twilio. `openmuse`: How and why to use OpenMuse, CopilotKit's open-source, self-hostable personal agent, alongside Kody. OpenMuse is the personal-agent app (phone and web chat, an agent computer, goals, reviewed actions); Kody is the home that agent shares with your other agents (memory, credentials it never reads, packages, jobs, webhooks, inbox). Covers what each is good at, what to put where, and how to connect OpenMuse's agent harness to Kody over MCP. `triggers`: How work runs when nobody is in the chat. Package-owned jobs for recurring schedules, workflows for deferred or long one-shot runs, inbound webhooks for provider events, subscriptions for events inside Kody, and the inbox: which to pick, how each is declared, and how to test one safely before enabling it. Load this when someone asks how to run something later, on a schedule, or when a provider knocks. `platform_efficiency`: How unique Dynamic Worker days work across execute, jobs, package exports, and other surfaces, and how the acting user plus a stable module graph reuse one isolate per UTC day. `local_execute`: Prefer @kodycodes/cli execute --local when Node ≥22.19 and the CLI are available. Orthogonal to Open API: use this guide for CLI setup and --local usage; see guide:open_api for HTTPS / MCP api fallback. `execution_contexts`: Run execute, jobs, webhooks, or package builds on your laptop or server. Set up a machine, choose cloud fallback, check execute time limits, and share a runner or grant access to named host commands. `profiles`: Give an agent or bot its own scoped identity in an org, with a snapshot of your access, an expiry that only shortens, and sub-profiles for the agents it starts. `ci_oidc`: Let a CI job act as one of your profiles without storing a Kody token. The job trades its short-lived OIDC token for a short-lived profile token. `agent_apps`: How an agent finds, calls, and opens the package apps its person can run. List them with appList, call one with appFetch or kody app fetch, and open one in the agent's own browser with appOpenLink or kody app open-link. Covers acting as the person with an optional profile label, consent links, profiles, and using hosted URLs as app addresses. `auth_setup_git`: Server contract for `kody auth setup-git`: user-owned CLI tokens, `?org=`, and persistent HTTPS git auth with a long-lived `kody_at_…` on `https://kody.codes/@owner/name.git` (clone, fetch, and push). `open_api`: Call Kody over HTTPS at api.kody.codes. MCP api runs one operation (operationId + params), including tokenCreate / tokenList / tokenRevoke. Available to every signed-in account. `api_tokens`: List, inspect, rotate, and revoke your Kody API tokens (kody_at_ API keys) with tokenList / tokenGet / tokenRotate / tokenRevoke. These are Open API operations, reachable from the MCP api tool, HTTPS, or `kody api`, not from execute. `api_versioning`: How Kody versions the HTTP Open API under /v1, signals deprecations, and migrates without breaking people and their packages. `flake_hunter`: Homepage cron example: a package-owned daily job that scans CI for flaky end-to-end runs, stays quiet on a clean day, and only acts when a flake signal is present. Load this when someone asks how Flake Hunter works or how to hang a schedule on a package they own. `sentry_issues`: Homepage webhook example: a package-owned inbound URL that accepts a Sentry issue POST, verifies HMAC on the platform, and starts triage without a model in the request path. Load this when someone asks how Sentry Issues works or how to hang a vendor webhook on a package they own. `agent_inbox`: Homepage email example: every account has a platform inbox, inbound mail emits email.message.received, and a package can wake work from a plus-tag without a model reading the mailbox. Load this when someone asks how Agent inbox works or how to treat email as a trigger. `purchase_thanks`: Homepage event example: a verified purchase becomes a fact your factory already knows, and a package drafts a thank-you without anyone typing. Load this when someone asks how Purchase thanks works or how to react to an event Kody (or a package you own) already emitted. `package_lifecycle`: Choose between invoking existing behavior, temporary execute exploration, forking a close public package, deferred workflows, and creating a durable repo-backed package; session/tool-only lane validates with `repoRunChecks`, git lane with local checks plus `packagePublishExternalPush`; when the host can run the CLI use `kody dev` / mocks / `--local` before publish. `package_authoring`: START HERE when creating or materially changing a Kody package: shape, required README.md and AGENTS.md, README Intent, per-export JSDoc, runtime input checking, public-visibility hygiene, and secret-using approvals. `package_export_jsdoc`: Per-export JSDoc rules for Kody packages: what search's Exports Purpose column reads, the required what/when line, @param, @returns, and an importing @example, and where JSDoc must sit for types files and re-exports. `package_sharing`: Give a person or team Read, Use, Contribute, or Manage on one package with a grant, invite someone who is not in your organization yet, share private source with one person (Read, then they fork it), and know what each side can run, read, and pay for. Also covers unmappable credentials: share-time warnings, the owner-only change lock, and the per-grant \"allow changes despite unmappable credentials\" option. `shared_packages`: Build one package that many callers import, each with its own account of the same provider. Declare the need once, let each caller map it on its own package, pick per run, open several accounts with multiple, or pass a client in. `package_skills`: Put skills/<name>/SKILL.md in a package, publish, and expose them over MCP to hosts that support Skills-over-MCP. `making_great_apps`: Start every package app from a recommended starter so it ships with light and dark themes, a mobile layout, accessible components, loading and error states, and sign-in and storage already wired up. Ask who the app is for, fork a starter, fill in content and logic, then run `kody app check`. `package_apps`: Build a hosted Worker app on `*.kody.run`. Find the fetch-handler and browser contracts, app identity and approvals, realtime, and local and hosted testing. `package_app_custom_domains`: Serve an app on a domain you own. Covers which hostnames are allowed, the exact DNS records (DNS only, proxy off), how Kody checks status and emails you, and what pending, active, and needs attention mean. `package_subscriptions`: Use package.json#kody.subscriptions for package-owned event handlers; discover subscribers with packageSubscriptionsList; smoke-test one handler from interactive MCP with packageSubscriptionDispatch; follow metadata-first email, run.error.recorded activity notifiers, integration.auth.failed / integration.auth.succeeded reconnect notifiers, mcp.server.disconnected / mcp.server.reconnected connection episodes, follow.published / follow.pushed follow notifiers, community.fork.upstream_updated fork notifiers, resource change events (credentials, packages, jobs, triggers, membership, memories), and repo / package lifecycle topics. `mcp_events`: Opt a package topic into MCP Events so ChatGPT (and other webhook-capable MCP clients) can subscribe. Delivery reuses the same package event bus as kody.subscriptions. Behind the mcp-events-extension flag. `wake_your_agent`: Recipe for waking a connected agent when something happens in Kody (a failed run, a package event, inbound mail). Lead with MCP Events when the MCP client supports the events extension (behind the mcp-events-extension flag; ChatGPT today). Otherwise use a package subscription or job that POSTs to the agent's webhook URL, or the email-wake pattern. Pick by what the client supports. `heavy_work_offload`: When package checks or publish rebuilds exceed isolate memory or CPU - usually a large npm graph such as PDF.js - keep the Kody package as a thin orchestrator and run the heavy work in a process the owner operates (Cloudflare Container, Fly machine, or similar). Do not provision paid infra without asking. `publish_large_packages`: When a cloud build hits the worker's memory, CPU, or payload limits, build the package on your own machine (`kody package publish --build local`) or on an execution context you operate (`--build context`). Local builds push HEAD first. Context builds use the pushed commit. Kody checks the upload, links its `kody:@` imports, and writes the registry. `integration_bootstrap`: START HERE when a third-party integration must work before saving a dependent package or package app: inspect integration/secret state, stop for setup, run an authenticated smoke test, then communitySearch before building from scratch. `oauth`: START HERE for third-party OAuth: hosted /connect/oauth, the exact redirect URI (https://kody.codes/connect/oauth), required query params, PKCE vs confidential, the post-connect copyable agent prompt, and how it differs from MCP OAuth. `google_oauth`: Interactive transcript of a coding agent walking a naive user through Google OAuth for Gmail inbox reading: official guides first, one console step at a time, prefilled /connect/oauth, refuse secrets in chat, then a Gmail profile smoke test. `secret_backed_integration`: Default non-OAuth recipe for secret-backed integrations: research auth, collect secrets through /connect/secret-set, run a smoke test, build the downstream package, then surface package secret approval links (prefer bulk) before calling the work complete. `connect_secret`: Send the user a prefilled /connect/secret-set link when they must type a secret value such as an API key, PAT, or token into Kody themselves. Covers the link URL shape and its parameters (name, description, allowed hosts, expiry as expiresAt, scope), approval policy, and post-hoc package approval URLs including bulk approve. `openapi_integrations`: Prefer a close community helpers package, then fork `@kody/openapi` to bind and call selected operations. `local_mcp_tunnels`: Run an MCP server beside a vault, CLI, or home device, publish it with Cloudflare Tunnel and Access, and connect its HTTPS URL to Kody. `locked_mcp_server`: Restrict a connected MCP server to specific packages and wrap the tools you need in a thin published export. `locked_gmail_drafts`: Google has gmail.send but no drafts-only scope. gmail.compose can manage drafts and send. Publish a drafts-only package, lock it, then resourceLock the connection so execute cannot use the token. `provider_discord`: Verified walkthrough for connecting Discord to Kody: the OAuth user-token lane for identity and server membership, the bot-token lane required for reading or posting in servers, 7-day rotating tokens, prefilled connect links, and users/@me smoke tests for both lanes. `provider_dropbox`: Walkthrough for connecting Dropbox to Kody with your own Dropbox app: app console setup, the PKCE connect link with offline refresh tokens, the three Dropbox API hosts (api, content, notify), and a smoke test through a Community helper. `provider_figma`: Verified walkthrough for connecting Figma to Kody (BYO OAuth or personal/plan access token), then using @kody/figma over Figma REST, not Figma's remote MCP. `provider_github`: Verified walkthrough for connecting GitHub to Kody: fine-grained personal access tokens, bring-your-own OAuth Apps, scope choices, prefilled connect links, and copy-paste smoke tests. `provider_google`: Verified walkthrough for connecting Google to Kody: bring-your-own OAuth client, Google Auth Platform console steps, the Testing-status 7-day refresh-token trap, and a Calendar or Gmail smoke test. `provider_notion`: Verified walkthrough for connecting Notion to Kody: the personal internal connection token lane (fastest), the public connection OAuth lane, the page-picker access model (Notion has no OAuth scopes), prefilled connect links, and a users/me smoke test for both lanes. `provider_origin`: Verified walkthrough for connecting Cursor Origin to Kody: Origin Apps with Ed25519 signing keys, installation access tokens, the community helpers package, and a rate-limit smoke test. Cloud Agents API keys are not Origin credentials. `provider_salesforce`: Verified connect walkthrough for Salesforce: bring-your-own Connected App or External Client App, the exact /connect/oauth callback, production vs sandbox login hosts, scopes, prefilled connect links, and a smoke test. `provider_slack`: Verified walkthrough for connecting Slack to Kody with a user-token Slack app, then calling it from `@kody/slack`. `provider_spotify`: Verified walkthrough for connecting Spotify to Kody: dashboard app creation, the Development Mode Premium requirement and endpoint limits in force since February 2026, the PKCE public-client connect link, listening and playback scopes, and a profile smoke test. `limited_browser_sign_in`: Sign in to a Kody package app from a browser that cannot run Kody's page JavaScript (e-readers, older Chromium, JavaScript off) with your email and password, or with Sign in with another device (short code plus QR code). `cant_open_or_get_mail`: Unblock NextDNS and similar DNS filters for kody.codes, and recover missing signup or verification mail when a provider is blocking our domain. `platform_friction`: Use for meaningful Kody friction, bugs, poor experiences, or suggestions: show the exact proposal and account-identity notification disclosure before asking for explicit approval, and write one actionable issue per submission (repro steps, expected vs actual, impact). */\n\tguide: string\n\t/** Optional heading title or slug, or a line anchor (`L165`, `L165-L180`). Oversized guides return a table of contents until a heading is requested. A missing heading or line fails instead of returning the whole guide. */\n\tsection?: string\n}",
 					"outputTypeDefinition": "type CodingGuideGetOutput = {\n\t/** Guide title. */\n\ttitle: string\n\t/** Markdown body, a heading section, or a table of contents when the bundled guide exceeds the search response budget. */\n\tbody: string\n\t/** Whether body is the full guide, a contents index, one requested heading, or a line anchor. */\n\tbodyMode: \"full\" | \"toc\" | \"section\" | \"lines\"\n\t/** The resolved heading when bodyMode is section. */\n\tsection: {\n\ttitle: string\n\tslug: string\n} | null\n\t/** The resolved line window when bodyMode is lines. startLine/endLine include context around a single requested line. */\n\tlines: {\n\tstartLine: number\n\tendLine: number\n\trequestedStartLine: number\n\trequestedEndLine: number\n\ttotalLines: number\n} | null\n\t/** Headings that can be requested with section or guide:{id}#{slug}. Line anchors use L165 or L165-L180. */\n\tsections: Array<{\n\ttitle: string\n\tslug: string\n\tlevel: number\n}>\n}"
 				}
 			]
@@ -47450,7 +49625,7 @@ export const capabilityManifest = {
 				{
 					"name": "executionContextMachineAccessPackagesSet",
 					"domain": "executionContexts",
-					"description": "Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind \"shell\", name \"shell\"; entire LAN: kind \"lan\", name \"*\", CLI 3.44.0+. Every loaded package must be on a nonempty list; ad hoc code cannot use it. Empty restores own code and authored/adopted packages. This narrows access; it never shares it.",
+					"description": "Operator only: replace the full package-ID allowlist for a named command, LAN destination or host folder. Shell: kind \"shell\", name \"shell\"; entire LAN: kind \"lan\", name \"*\", CLI 3.44.0+. Every directly loaded package must be on a nonempty list; ad hoc code cannot use it. Empty permits ad hoc code and packages owned by the context's org. For the shell, entire LAN and host folders, the default also checks transitive dependencies. The list never shares access.",
 					"keywords": [
 						"execution context",
 						"machine access",
@@ -47494,7 +49669,7 @@ export const capabilityManifest = {
 									"type": "string",
 									"minLength": 1
 								},
-								"description": "Saved package ids (packageGet package_id). [] lifts it."
+								"description": "Saved package ids (packageGet package_id). [] restores the default rule."
 							}
 						},
 						"required": [
@@ -47505,7 +49680,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type ExecutionContextMachineAccessPackagesSetInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tkind: \"shell\" | \"command\" | \"lan\" | \"fs\"\n\t/** The name the machine gave it. */\n\tname: string\n\t/** Saved package ids (packageGet package_id). [] lifts it. */\n\tpackage_ids: Array<string>\n}"
+					"inputTypeDefinition": "type ExecutionContextMachineAccessPackagesSetInput = {\n\t/** Execution context id (ec_...) or its name in this org. */\n\tid: string\n\tkind: \"shell\" | \"command\" | \"lan\" | \"fs\"\n\t/** The name the machine gave it. */\n\tname: string\n\t/** Saved package ids (packageGet package_id). [] restores the default rule. */\n\tpackage_ids: Array<string>\n}"
 				},
 				{
 					"name": "executionContextShellSuggestions",
@@ -49806,6 +51981,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -49877,7 +52064,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type FileThreadCommentsGetInput = {\n\tfile_id: string\n\tthread_id: string\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type FileThreadCommentsGetOutput = {\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type FileThreadCommentsGetOutput = {\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "filePublicLinkSet",
@@ -50314,6 +52501,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -50396,6 +52595,42 @@ export const capabilityManifest = {
 													},
 													"required": [
 														"kind"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
+															"const": "presentation"
+														},
+														"slideId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"revealId": {
+															"anyOf": [
+																{
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																{
+																	"type": "string",
+																	"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																}
+															]
+														},
+														"title": {
+															"type": "string",
+															"maxLength": 200
+														}
+													},
+													"required": [
+														"kind",
+														"slideId"
 													],
 													"additionalProperties": false
 												},
@@ -50535,6 +52770,42 @@ export const capabilityManifest = {
 													"properties": {
 														"kind": {
 															"type": "string",
+															"const": "workbook-cell"
+														},
+														"sheetId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"rowId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"columnId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"address": {
+															"type": "string",
+															"maxLength": 20,
+															"pattern": "^[A-Z]+[1-9]\\d*$"
+														}
+													},
+													"required": [
+														"kind",
+														"sheetId",
+														"rowId",
+														"columnId"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
 															"const": "block"
 														},
 														"blockId": {
@@ -50626,6 +52897,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -50676,6 +52959,18 @@ export const capabilityManifest = {
 																"agent"
 															]
 														},
+														"clientKind": {
+															"type": "string",
+															"enum": [
+																"grok-bot",
+																"grok",
+																"claude",
+																"cursor",
+																"devin",
+																"chatgpt",
+																"kody-cli"
+															]
+														},
 														"profileId": {
 															"type": [
 																"string",
@@ -50711,6 +53006,28 @@ export const capabilityManifest = {
 										},
 										"outdated": {
 											"type": "boolean"
+										},
+										"suggestion": {
+											"type": "object",
+											"properties": {
+												"replacement": {
+													"type": "string",
+													"maxLength": 8000
+												},
+												"status": {
+													"type": "string",
+													"enum": [
+														"pending",
+														"accepted",
+														"rejected"
+													]
+												}
+											},
+											"required": [
+												"replacement",
+												"status"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -50765,6 +53082,18 @@ export const capabilityManifest = {
 													"enum": [
 														"person",
 														"agent"
+													]
+												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
 													]
 												},
 												"profileId": {
@@ -50851,6 +53180,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -50927,6 +53268,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -50952,6 +53305,16 @@ export const capabilityManifest = {
 										},
 										"lastSeen": {
 											"type": "number"
+										},
+										"presentingSlideId": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"presentingFragment": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 99
 										},
 										"state": {
 											"type": "string",
@@ -51012,6 +53375,18 @@ export const capabilityManifest = {
 										"enum": [
 											"person",
 											"agent"
+										]
+									},
+									"clientKind": {
+										"type": "string",
+										"enum": [
+											"grok-bot",
+											"grok",
+											"claude",
+											"cursor",
+											"devin",
+											"chatgpt",
+											"kody-cli"
 										]
 									},
 									"profileId": {
@@ -51084,12 +53459,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type FileCollaborationGetInput = {\n\tfile_id: string\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type FileCollaborationGetOutput = {\n\tcommentCursors?: Record<string, string | null>\n\tnotifications: Array<{\n\tid: string\n\tthreadId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\tsequence: number\n\tread: boolean\n}>\n\tstate: string\n\trevisionId: string\n\tsequence: number\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\trecent: Array<{\n\tid: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tactiveUntil?: number\n\tlastAction: \"viewed\" | \"edited\" | \"commented\"\n}>\n\tpresence: Array<{\n\tsessionId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tstate: \"viewing\" | \"editing\" | \"idle\" | \"working\"\n\tblockId?: string\n\tselection?: {\n\tanchor: string\n\thead: string\n}\n}>\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\taccess: {\n\tread: boolean\n\twrite: boolean\n\tcomment: boolean\n\tmanage: boolean\n}\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type FileCollaborationGetOutput = {\n\tcommentCursors?: Record<string, string | null>\n\tnotifications: Array<{\n\tid: string\n\tthreadId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\tsequence: number\n\tread: boolean\n}>\n\tstate: string\n\trevisionId: string\n\tsequence: number\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\trecent: Array<{\n\tid: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tactiveUntil?: number\n\tlastAction: \"viewed\" | \"edited\" | \"commented\"\n}>\n\tpresence: Array<{\n\tsessionId: string\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tlastSeen: number\n\tpresentingSlideId?: string\n\tpresentingFragment?: number\n\tstate: \"viewing\" | \"editing\" | \"idle\" | \"working\"\n\tblockId?: string\n\tselection?: {\n\tanchor: string\n\thead: string\n}\n}>\n\tactor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\taccess: {\n\tread: boolean\n\twrite: boolean\n\tcomment: boolean\n\tmanage: boolean\n}\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "fileComment",
 					"domain": "files",
-					"description": "Create, reply, edit own comment, resolve/reopen, remove under moderation policy or mark read. Unique operation IDs make retries safe; use expectedVersion on changes. Audio/image/JSON/CSV anchors need the current revisionId from fileCollaborationGet. Audio/video timeMs starts at playback start; image x/y are top-left fractions; JSON Pointer \"\" means root; CSV indices are zero-based, row 0 header; text uses encoded Yjs relative positions. Auth supplies author; mentions start no agents.",
+					"description": "Create or reply to a file discussion, edit your own comment, resolve/reopen a thread, remove a comment under moderation policy, or mark a discussion read. Use unique operation IDs for safe retries and expectedVersion for changes. Video and audio anchors use timeMs from the start of playback. Audio, image, JSON and CSV anchors require the current revisionId from fileCollaborationGet. Image x and y are fractions from the top-left of the image. JSON pointer is a JSON Pointer (empty string for the root). CSV row and column are zero-based and row 0 is the header. For workbook-cell anchors, read fileGet and use the stable sheetId, rowId, and columnId. For presentation anchors, read fileGet and use the stable slideId and optional explicit revealId. Text anchors use encoded Yjs relative positions. On Pages, suggest accepts a blockId and zero-based UTF-16 from/to offsets from the current revisionId. Use decide-suggestion with expectedVersion and accept true or false. Only writers can decide. Author identity comes from authentication. Mentions do not start agents.",
 					"keywords": [
 						"files",
 						"documents",
@@ -51151,6 +53526,42 @@ export const capabilityManifest = {
 														},
 														"required": [
 															"kind"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "presentation"
+															},
+															"slideId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"revealId": {
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"format": "uuid",
+																		"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																	},
+																	{
+																		"type": "string",
+																		"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																	}
+																]
+															},
+															"title": {
+																"type": "string",
+																"maxLength": 200
+															}
+														},
+														"required": [
+															"kind",
+															"slideId"
 														],
 														"additionalProperties": false
 													},
@@ -51290,6 +53701,42 @@ export const capabilityManifest = {
 														"properties": {
 															"kind": {
 																"type": "string",
+																"const": "workbook-cell"
+															},
+															"sheetId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"rowId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"columnId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"address": {
+																"type": "string",
+																"maxLength": 20,
+																"pattern": "^[A-Z]+[1-9]\\d*$"
+															}
+														},
+														"required": [
+															"kind",
+															"sheetId",
+															"rowId",
+															"columnId"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"kind": {
+																"type": "string",
 																"const": "block"
 															},
 															"blockId": {
@@ -51363,6 +53810,160 @@ export const capabilityManifest = {
 											"commentId",
 											"anchor",
 											"body"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string",
+												"const": "suggest"
+											},
+											"operationId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"threadId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"commentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"target": {
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"kind": {
+																"type": "string",
+																"const": "text"
+															},
+															"blockId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"start": {
+																"type": "string",
+																"maxLength": 2000
+															},
+															"end": {
+																"type": "string",
+																"maxLength": 2000
+															},
+															"quote": {
+																"type": "string",
+																"minLength": 1,
+																"maxLength": 2000
+															},
+															"revisionId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"kind",
+															"blockId",
+															"start",
+															"end",
+															"quote",
+															"revisionId"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"blockId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"from": {
+																"type": "integer",
+																"minimum": 0,
+																"maximum": 9007199254740991
+															},
+															"to": {
+																"type": "integer",
+																"minimum": 0,
+																"maximum": 9007199254740991
+															},
+															"revisionId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"blockId",
+															"from",
+															"to",
+															"revisionId"
+														],
+														"additionalProperties": false
+													}
+												]
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 8000
+											},
+											"body": {
+												"default": "",
+												"type": "string",
+												"maxLength": 8000
+											}
+										},
+										"required": [
+											"kind",
+											"operationId",
+											"threadId",
+											"commentId",
+											"target",
+											"replacement"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"kind": {
+												"type": "string",
+												"const": "decide-suggestion"
+											},
+											"operationId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"threadId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"expectedVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accept": {
+												"type": "boolean"
+											}
+										},
+										"required": [
+											"kind",
+											"operationId",
+											"threadId",
+											"expectedVersion",
+											"accept"
 										],
 										"additionalProperties": false
 									},
@@ -51591,6 +54192,42 @@ export const capabilityManifest = {
 													"properties": {
 														"kind": {
 															"type": "string",
+															"const": "presentation"
+														},
+														"slideId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"revealId": {
+															"anyOf": [
+																{
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																{
+																	"type": "string",
+																	"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																}
+															]
+														},
+														"title": {
+															"type": "string",
+															"maxLength": 200
+														}
+													},
+													"required": [
+														"kind",
+														"slideId"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
 															"const": "video"
 														},
 														"timeMs": {
@@ -51722,6 +54359,42 @@ export const capabilityManifest = {
 													"properties": {
 														"kind": {
 															"type": "string",
+															"const": "workbook-cell"
+														},
+														"sheetId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"rowId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"columnId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"address": {
+															"type": "string",
+															"maxLength": 20,
+															"pattern": "^[A-Z]+[1-9]\\d*$"
+														}
+													},
+													"required": [
+														"kind",
+														"sheetId",
+														"rowId",
+														"columnId"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"kind": {
+															"type": "string",
 															"const": "block"
 														},
 														"blockId": {
@@ -51813,6 +54486,18 @@ export const capabilityManifest = {
 														"agent"
 													]
 												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
+													]
+												},
 												"profileId": {
 													"type": [
 														"string",
@@ -51863,6 +54548,18 @@ export const capabilityManifest = {
 																"agent"
 															]
 														},
+														"clientKind": {
+															"type": "string",
+															"enum": [
+																"grok-bot",
+																"grok",
+																"claude",
+																"cursor",
+																"devin",
+																"chatgpt",
+																"kody-cli"
+															]
+														},
 														"profileId": {
 															"type": [
 																"string",
@@ -51898,6 +54595,28 @@ export const capabilityManifest = {
 										},
 										"outdated": {
 											"type": "boolean"
+										},
+										"suggestion": {
+											"type": "object",
+											"properties": {
+												"replacement": {
+													"type": "string",
+													"maxLength": 8000
+												},
+												"status": {
+													"type": "string",
+													"enum": [
+														"pending",
+														"accepted",
+														"rejected"
+													]
+												}
+											},
+											"required": [
+												"replacement",
+												"status"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -51952,6 +54671,18 @@ export const capabilityManifest = {
 													"enum": [
 														"person",
 														"agent"
+													]
+												},
+												"clientKind": {
+													"type": "string",
+													"enum": [
+														"grok-bot",
+														"grok",
+														"claude",
+														"cursor",
+														"devin",
+														"chatgpt",
+														"kody-cli"
 													]
 												},
 												"profileId": {
@@ -52040,8 +54771,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type FileCommentInput = {\n\tfile_id: string\n\tcommand: {\n\tkind: \"create\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tbody: string\n} | {\n\tkind: \"reply\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tbody: string\n} | {\n\tkind: \"resolve\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\tresolved: boolean\n} | {\n\tkind: \"edit\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n\tbody: string\n} | {\n\tkind: \"remove\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n} | {\n\tkind: \"read\"\n\toperationId: string\n\tthreadId: string\n\tsequence: number\n}\n}",
-					"outputTypeDefinition": "type FileCommentOutput = {\n\tsequence: number\n\treplayed: boolean\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n\tcommentCursors: Record<string, string | null>\n}"
+					"inputTypeDefinition": "type FileCommentInput = {\n\tfile_id: string\n\tcommand: {\n\tkind: \"create\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tbody: string\n} | {\n\tkind: \"suggest\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\ttarget: {\n\tkind: \"text\"\n\tblockId: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n} | {\n\tblockId: string\n\tfrom: number\n\tto: number\n\trevisionId: string\n}\n\treplacement: string\n\tbody?: string\n} | {\n\tkind: \"decide-suggestion\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\taccept: boolean\n} | {\n\tkind: \"reply\"\n\toperationId: string\n\tthreadId: string\n\tcommentId: string\n\tbody: string\n} | {\n\tkind: \"resolve\"\n\toperationId: string\n\tthreadId: string\n\texpectedVersion: number\n\tresolved: boolean\n} | {\n\tkind: \"edit\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n\tbody: string\n} | {\n\tkind: \"remove\"\n\toperationId: string\n\tcommentId: string\n\texpectedVersion: number\n} | {\n\tkind: \"read\"\n\toperationId: string\n\tthreadId: string\n\tsequence: number\n}\n}",
+					"outputTypeDefinition": "type FileCommentOutput = {\n\tsequence: number\n\treplayed: boolean\n\tthreads: Array<{\n\tid: string\n\tfileId: string\n\tanchor: {\n\tkind: \"file\"\n} | {\n\tkind: \"presentation\"\n\tslideId: string\n\trevealId?: string | string\n\ttitle?: string\n} | {\n\tkind: \"video\"\n\ttimeMs: number\n} | {\n\tkind: \"audio\"\n\ttimeMs: number\n\trevisionId: string\n} | {\n\tkind: \"image\"\n\tx: number\n\ty: number\n\trevisionId: string\n} | {\n\tkind: \"json\"\n\tpointer: string\n\trevisionId: string\n} | {\n\tkind: \"csv\"\n\trow: number\n\tcolumn: number\n\trevisionId: string\n} | {\n\tkind: \"workbook-cell\"\n\tsheetId: string\n\trowId: string\n\tcolumnId: string\n\taddress?: string\n} | {\n\tkind: \"block\"\n\tblockId: string\n\tquote?: string\n} | {\n\tkind: \"text\"\n\tblockId?: string\n\tstart: string\n\tend: string\n\tquote: string\n\trevisionId: string\n}\n\tanchorVersion: 1\n\trevisionId: string\n\tcreatedAt: string\n\tcreatedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tresolvedAt: string | null\n\tresolvedBy: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n} | null\n\tversion: number\n\toutdated: boolean\n\tsuggestion?: {\n\treplacement: string\n\tstatus: \"pending\" | \"accepted\" | \"rejected\"\n}\n}>\n\tcomments: Array<{\n\tid: string\n\tthreadId: string\n\tbody: string\n\tauthor: {\n\tid: string\n\tpersonId: string\n\tname: string\n\tkind: \"person\" | \"agent\"\n\tclientKind?: \"grok-bot\" | \"grok\" | \"claude\" | \"cursor\" | \"devin\" | \"chatgpt\" | \"kody-cli\"\n\tprofileId: string | null\n\trunId: string | null\n}\n\tcreatedAt: string\n\teditedAt: string | null\n\tdeletedAt: string | null\n\tversion: number\n}>\n\tnextCursor: string | null\n\tcommentCursors: Record<string, string | null>\n}"
 				},
 				{
 					"name": "fileList",
@@ -52306,6 +55037,95 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type FileListInput = {\n\tinclude_trash?: boolean\n}",
 					"outputTypeDefinition": "type FileListOutput = {\n\tfiles: Array<{\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\taccess: {\n\tcomment?: boolean\n\twrite: boolean\n\tdelete: boolean\n\tmanage_access: boolean\n}\n}>\n\tcan_create: boolean\n\twrites_enabled: boolean\n\tstorage: {\n\tincludedBytes: number\n\tusedBytes: number | null\n\texternal: boolean\n}\n}"
+				},
+				{
+					"name": "filePageBacklinks",
+					"domain": "files",
+					"description": "List Pages you can read that link to or embed this workspace file. Results use saved Page revisions. If nextCursor is present, call again with that cursor to finish indexing older Pages. Each response includes all backlinks found so far.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "file:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"cursor": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							}
+						},
+						"required": [
+							"file_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"pages": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"name": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 200
+										}
+									},
+									"required": [
+										"id",
+										"name"
+									],
+									"additionalProperties": false
+								}
+							},
+							"nextCursor": {
+								"anyOf": [
+									{
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"pages",
+							"nextCursor"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type FilePageBacklinksInput = {\n\tfile_id: string\n\tcursor?: string\n}",
+					"outputTypeDefinition": "type FilePageBacklinksOutput = {\n\tpages: Array<{\n\tid: string\n\tname: string\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "fileGet",
@@ -53190,6 +56010,7 @@ export const capabilityManifest = {
 																		"paragraph",
 																		"heading",
 																		"bullet",
+																		"ordered",
 																		"numbered",
 																		"task",
 																		"quote",
@@ -53201,8 +56022,80 @@ export const capabilityManifest = {
 																"text": {
 																	"type": "string"
 																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																},
 																"checked": {
 																	"type": "boolean"
+																},
+																"listDepth": {
+																	"type": "integer",
+																	"minimum": 0,
+																	"maximum": 8
 																}
 															},
 															"required": [
@@ -53215,6 +56108,21 @@ export const capabilityManifest = {
 														{
 															"type": "object",
 															"properties": {
+																"workbookRange": {
+																	"type": "string",
+																	"minLength": 184,
+																	"maxLength": 184
+																},
+																"sourceBlockId": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"workbookFilterView": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
 																"id": {
 																	"type": "string",
 																	"format": "uuid",
@@ -53254,6 +56162,73 @@ export const capabilityManifest = {
 																},
 																"text": {
 																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
 																}
 															},
 															"required": [
@@ -53261,6 +56236,119 @@ export const capabilityManifest = {
 																"kind",
 																"title",
 																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "link"
+																},
+																"title": {
+																	"type": "string"
+																},
+																"text": {
+																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																}
+															},
+															"required": [
+																"id",
+																"kind",
+																"title",
+																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "toc"
+																}
+															},
+															"required": [
+																"id",
+																"kind"
 															],
 															"additionalProperties": false
 														},
@@ -53293,33 +56381,6 @@ export const capabilityManifest = {
 																},
 																"kind": {
 																	"type": "string",
-																	"const": "link"
-																},
-																"title": {
-																	"type": "string"
-																},
-																"text": {
-																	"type": "string"
-																}
-															},
-															"required": [
-																"id",
-																"kind",
-																"title",
-																"text"
-															],
-															"additionalProperties": false
-														},
-														{
-															"type": "object",
-															"properties": {
-																"id": {
-																	"type": "string",
-																	"format": "uuid",
-																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-																},
-																"kind": {
-																	"type": "string",
 																	"const": "table"
 																},
 																"rows": {
@@ -53329,7 +56390,116 @@ export const capabilityManifest = {
 																		"minItems": 1,
 																		"type": "array",
 																		"items": {
-																			"type": "string"
+																			"anyOf": [
+																				{
+																					"type": "object",
+																					"properties": {
+																						"paragraphs": {
+																							"minItems": 1,
+																							"type": "array",
+																							"items": {
+																								"type": "object",
+																								"properties": {
+																									"text": {
+																										"type": "string"
+																									},
+																									"marks": {
+																										"type": "array",
+																										"items": {
+																											"anyOf": [
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"enum": [
+																																"bold",
+																																"italic",
+																																"strike",
+																																"underline",
+																																"code"
+																															]
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style"
+																													],
+																													"additionalProperties": false
+																												},
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"const": "link"
+																														},
+																														"href": {
+																															"type": "string"
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style",
+																														"href"
+																													],
+																													"additionalProperties": false
+																												}
+																											]
+																										}
+																									}
+																								},
+																								"required": [
+																									"text"
+																								],
+																								"additionalProperties": false
+																							}
+																						},
+																						"header": {
+																							"type": "boolean"
+																						},
+																						"colspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						},
+																						"rowspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						}
+																					},
+																					"required": [
+																						"paragraphs"
+																					],
+																					"additionalProperties": false
+																				},
+																				{
+																					"type": "string"
+																				}
+																			]
 																		}
 																	}
 																}
@@ -53375,6 +56545,7 @@ export const capabilityManifest = {
 																		"paragraph",
 																		"heading",
 																		"bullet",
+																		"ordered",
 																		"numbered",
 																		"task",
 																		"quote",
@@ -53386,8 +56557,80 @@ export const capabilityManifest = {
 																"text": {
 																	"type": "string"
 																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																},
 																"checked": {
 																	"type": "boolean"
+																},
+																"listDepth": {
+																	"type": "integer",
+																	"minimum": 0,
+																	"maximum": 8
 																}
 															},
 															"required": [
@@ -53400,6 +56643,21 @@ export const capabilityManifest = {
 														{
 															"type": "object",
 															"properties": {
+																"workbookRange": {
+																	"type": "string",
+																	"minLength": 184,
+																	"maxLength": 184
+																},
+																"sourceBlockId": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"workbookFilterView": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
 																"id": {
 																	"type": "string",
 																	"format": "uuid",
@@ -53439,6 +56697,73 @@ export const capabilityManifest = {
 																},
 																"text": {
 																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
 																}
 															},
 															"required": [
@@ -53446,6 +56771,119 @@ export const capabilityManifest = {
 																"kind",
 																"title",
 																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "link"
+																},
+																"title": {
+																	"type": "string"
+																},
+																"text": {
+																	"type": "string"
+																},
+																"marks": {
+																	"type": "array",
+																	"items": {
+																		"anyOf": [
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"enum": [
+																							"bold",
+																							"italic",
+																							"strike",
+																							"underline",
+																							"code"
+																						]
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style"
+																				],
+																				"additionalProperties": false
+																			},
+																			{
+																				"type": "object",
+																				"properties": {
+																					"from": {
+																						"type": "integer",
+																						"minimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"to": {
+																						"type": "integer",
+																						"exclusiveMinimum": 0,
+																						"maximum": 9007199254740991
+																					},
+																					"style": {
+																						"type": "string",
+																						"const": "link"
+																					},
+																					"href": {
+																						"type": "string"
+																					}
+																				},
+																				"required": [
+																					"from",
+																					"to",
+																					"style",
+																					"href"
+																				],
+																				"additionalProperties": false
+																			}
+																		]
+																	}
+																}
+															},
+															"required": [
+																"id",
+																"kind",
+																"title",
+																"text"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"kind": {
+																	"type": "string",
+																	"const": "toc"
+																}
+															},
+															"required": [
+																"id",
+																"kind"
 															],
 															"additionalProperties": false
 														},
@@ -53478,33 +56916,6 @@ export const capabilityManifest = {
 																},
 																"kind": {
 																	"type": "string",
-																	"const": "link"
-																},
-																"title": {
-																	"type": "string"
-																},
-																"text": {
-																	"type": "string"
-																}
-															},
-															"required": [
-																"id",
-																"kind",
-																"title",
-																"text"
-															],
-															"additionalProperties": false
-														},
-														{
-															"type": "object",
-															"properties": {
-																"id": {
-																	"type": "string",
-																	"format": "uuid",
-																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-																},
-																"kind": {
-																	"type": "string",
 																	"const": "table"
 																},
 																"rows": {
@@ -53514,7 +56925,116 @@ export const capabilityManifest = {
 																		"minItems": 1,
 																		"type": "array",
 																		"items": {
-																			"type": "string"
+																			"anyOf": [
+																				{
+																					"type": "object",
+																					"properties": {
+																						"paragraphs": {
+																							"minItems": 1,
+																							"type": "array",
+																							"items": {
+																								"type": "object",
+																								"properties": {
+																									"text": {
+																										"type": "string"
+																									},
+																									"marks": {
+																										"type": "array",
+																										"items": {
+																											"anyOf": [
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"enum": [
+																																"bold",
+																																"italic",
+																																"strike",
+																																"underline",
+																																"code"
+																															]
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style"
+																													],
+																													"additionalProperties": false
+																												},
+																												{
+																													"type": "object",
+																													"properties": {
+																														"from": {
+																															"type": "integer",
+																															"minimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"to": {
+																															"type": "integer",
+																															"exclusiveMinimum": 0,
+																															"maximum": 9007199254740991
+																														},
+																														"style": {
+																															"type": "string",
+																															"const": "link"
+																														},
+																														"href": {
+																															"type": "string"
+																														}
+																													},
+																													"required": [
+																														"from",
+																														"to",
+																														"style",
+																														"href"
+																													],
+																													"additionalProperties": false
+																												}
+																											]
+																										}
+																									}
+																								},
+																								"required": [
+																									"text"
+																								],
+																								"additionalProperties": false
+																							}
+																						},
+																						"header": {
+																							"type": "boolean"
+																						},
+																						"colspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						},
+																						"rowspan": {
+																							"type": "integer",
+																							"minimum": 1,
+																							"maximum": 250
+																						}
+																					},
+																					"required": [
+																						"paragraphs"
+																					],
+																					"additionalProperties": false
+																				},
+																				{
+																					"type": "string"
+																				}
+																			]
 																		}
 																	}
 																}
@@ -53920,8 +57440,4595 @@ export const capabilityManifest = {
 							}
 						]
 					},
-					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\t/** New UUID per batch. Reuse it only to retry the identical request. */\n\twrite_id: string\n\t/** fileGet headVersion, or revisionId when headVersion is absent. */\n\tbase_revision_id: string\n\t/** 1 to 100 edits, applied in order as one atomic batch. */\n\toperations: Array<{\n\tkind: \"insert\"\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n\t/** A page block: its id, its kind, and the fields of that kind. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"replace\"\n\t/** The whole new block. Its id names the block to replace. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tchecked?: boolean\n} | {\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<string>>\n}\n} | {\n\tkind: \"remove\"\n\t/** ID of the block to remove. */\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\t/** ID of the block to move. */\n\tblock_id: string\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n}>\n}",
+					"inputTypeDefinition": "type PagePatchInput = {\n\tfile_id: string\n\t/** New UUID per batch. Reuse it only to retry the identical request. */\n\twrite_id: string\n\t/** fileGet headVersion, or revisionId when headVersion is absent. */\n\tbase_revision_id: string\n\t/** 1 to 100 edits, applied in order as one atomic batch. */\n\toperations: Array<{\n\tkind: \"insert\"\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n\t/** A page block: its id, its kind, and the fields of that kind. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"ordered\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n\tchecked?: boolean\n\tlistDepth?: number\n} | {\n\tworkbookRange?: string\n\tsourceBlockId?: string\n\tworkbookFilterView?: string\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"toc\"\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<{\n\tparagraphs: Array<{\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n}>\n\theader?: boolean\n\tcolspan?: number\n\trowspan?: number\n} | string>>\n}\n} | {\n\tkind: \"replace\"\n\t/** The whole new block. Its id names the block to replace. */\n\tblock: {\n\tid: string\n\tkind: \"paragraph\" | \"heading\" | \"bullet\" | \"ordered\" | \"numbered\" | \"task\" | \"quote\" | \"callout\" | \"code\" | \"mermaid\"\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n\tchecked?: boolean\n\tlistDepth?: number\n} | {\n\tworkbookRange?: string\n\tsourceBlockId?: string\n\tworkbookFilterView?: string\n\tid: string\n\tkind: \"file\"\n\tfileId: string\n} | {\n\tid: string\n\tkind: \"collapse\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"link\"\n\ttitle: string\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n} | {\n\tid: string\n\tkind: \"toc\"\n} | {\n\tid: string\n\tkind: \"contents\"\n} | {\n\tid: string\n\tkind: \"table\"\n\trows: Array<Array<{\n\tparagraphs: Array<{\n\ttext: string\n\tmarks?: Array<{\n\tfrom: number\n\tto: number\n\tstyle: \"bold\" | \"italic\" | \"strike\" | \"underline\" | \"code\"\n} | {\n\tfrom: number\n\tto: number\n\tstyle: \"link\"\n\thref: string\n}>\n}>\n\theader?: boolean\n\tcolspan?: number\n\trowspan?: number\n} | string>>\n}\n} | {\n\tkind: \"remove\"\n\t/** ID of the block to remove. */\n\tblock_id: string\n} | {\n\tkind: \"move\"\n\t/** ID of the block to move. */\n\tblock_id: string\n\t/** ID of the block to place this block after; null places it first. */\n\tafter_id: string | null\n}>\n}",
 					"outputTypeDefinition": "type PagePatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n} | {\n\tok: false\n\tcode: \"invalid_patch\"\n\tmessage: string\n\t/** Index of the operation that failed; null for the whole batch. */\n\toperation_index: number | null\n\t/** Current head version. Use it as the next base_revision_id. */\n\tcurrent_revision_id: string | null\n\t/** Current page JSON with every block id and kind. */\n\tcurrent: string\n}"
+				},
+				{
+					"name": "presentationImportHyperFrames",
+					"domain": "files",
+					"description": "Create a Files presentation from self-contained HyperFrames HTML. Import the slideshow manifest as slides and reveal stops, and move its speaker notes to private slide metadata. Supply assets by relative path or exact URL to include scripts, stylesheets, fonts and media. Supply timeline_asset with a distinct file ID and write ID to save larger HTML as a sibling Files asset. Read importDiagnostics in the resulting file JSON for warnings and errors that block sharing. Reuse IDs to retry.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": [
+						"file:create",
+						"file:write"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"parent_id": {
+								"description": "Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent.",
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"html": {
+								"type": "string",
+								"maxLength": 16777216
+							},
+							"assets": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 2048
+								},
+								"additionalProperties": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"encoding": {
+													"type": "string",
+													"const": "utf8"
+												},
+												"content": {
+													"type": "string",
+													"maxLength": 16777216
+												}
+											},
+											"required": [
+												"encoding",
+												"content"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"encoding": {
+													"type": "string",
+													"const": "base64"
+												},
+												"mediaType": {
+													"type": "string",
+													"maxLength": 127,
+													"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+												},
+												"content": {
+													"type": "string",
+													"format": "base64",
+													"contentEncoding": "base64",
+													"pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+												}
+											},
+											"required": [
+												"encoding",
+												"mediaType",
+												"content"
+											],
+											"additionalProperties": false
+										}
+									]
+								}
+							},
+							"timeline_asset": {
+								"type": "object",
+								"properties": {
+									"file_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"write_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"file_id",
+									"write_id"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"name",
+							"html"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PresentationImportHyperFramesInput = {\n\tfile_id: string\n\twrite_id: string\n\tname: string\n\t/** Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent. */\n\tparent_id?: string\n\thtml: string\n\tassets?: Record<string, {\n\tencoding: \"utf8\"\n\tcontent: string\n} | {\n\tencoding: \"base64\"\n\tmediaType: string\n\tcontent: string\n}>\n\ttimeline_asset?: {\n\tfile_id: string\n\twrite_id: string\n}\n}",
+					"outputTypeDefinition": "type PresentationImportHyperFramesOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+				},
+				{
+					"name": "presentationImportPowerPoint",
+					"domain": "files",
+					"description": "Import a PowerPoint file from Files as a Kody presentation. Imports slide order, basic slide content, and private speaker notes. Supply timeline_asset with separate IDs for large decks. Read importDiagnostics for fidelity warnings and reuse IDs to retry.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": [
+						"file:create",
+						"file:write"
+					],
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 200
+							},
+							"parent_id": {
+								"description": "Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent.",
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"source_file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"source_revision_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"timeline_asset": {
+								"type": "object",
+								"properties": {
+									"file_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"write_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"file_id",
+									"write_id"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"name",
+							"source_file_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PresentationImportPowerPointInput = {\n\tfile_id: string\n\twrite_id: string\n\tname: string\n\t/** Parent page or directory ID. Omit for the workspace root. Requires read and write access to the parent. */\n\tparent_id?: string\n\tsource_file_id: string\n\tsource_revision_id?: string\n\ttimeline_asset?: {\n\tfile_id: string\n\twrite_id: string\n}\n}",
+					"outputTypeDefinition": "type PresentationImportPowerPointOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+				},
+				{
+					"name": "presentationPatch",
+					"domain": "files",
+					"description": "Insert, update, move, or remove slides by stable ID in one atomic write. A slide can hold custom HTML and JavaScript and optional speaker notes. Replace a shared timeline with timeline_html or a pinned HTML revision in timeline_file. Kody rechecks the timeline and updates importDiagnostics. Declare named workspace JSON data sources in data_sources. A file manager can explicitly approve public snapshot values in approve_audience_data. Read fileGet first and supply headVersion or revisionId as base_revision_id. A null after_id inserts at the beginning. Reuse write_id when retrying.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "file:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"base_revision_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"data_sources": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+								},
+								"additionalProperties": {
+									"type": "object",
+									"properties": {
+										"fileId": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"required": [
+										"fileId"
+									],
+									"additionalProperties": false
+								}
+							},
+							"approve_audience_data": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+								},
+								"additionalProperties": {
+									"$ref": "#/$defs/__schema0"
+								}
+							},
+							"timeline_html": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"timeline_file": {
+								"type": "object",
+								"properties": {
+									"fileId": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"revisionId": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"fileId",
+									"revisionId"
+								],
+								"additionalProperties": false
+							},
+							"operations": {
+								"default": [],
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "insert"
+												},
+												"slide": {
+													"type": "object",
+													"properties": {
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"title": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"sceneId": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"html": {
+															"type": "string"
+														},
+														"time": {
+															"type": "number",
+															"minimum": 0
+														},
+														"fragments": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"type": "number",
+																"minimum": 0
+															}
+														},
+														"revealIds": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"format": "uuid",
+																		"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																	},
+																	{
+																		"type": "string",
+																		"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																	}
+																]
+															}
+														},
+														"notes": {
+															"type": "string",
+															"maxLength": 65536
+														}
+													},
+													"required": [
+														"id",
+														"title",
+														"html"
+													],
+													"additionalProperties": false
+												},
+												"after_id": {
+													"anyOf": [
+														{
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"kind",
+												"slide",
+												"after_id"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "update"
+												},
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"changes": {
+													"type": "object",
+													"properties": {
+														"title": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"sceneId": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 200
+														},
+														"html": {
+															"type": "string"
+														},
+														"time": {
+															"type": "number",
+															"minimum": 0
+														},
+														"fragments": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"type": "number",
+																"minimum": 0
+															}
+														},
+														"revealIds": {
+															"minItems": 1,
+															"maxItems": 100,
+															"type": "array",
+															"items": {
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"format": "uuid",
+																		"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																	},
+																	{
+																		"type": "string",
+																		"pattern": "^(?:[0-9]|[1-9][0-9])$"
+																	}
+																]
+															}
+														},
+														"notes": {
+															"type": "string",
+															"maxLength": 65536
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"kind",
+												"id",
+												"changes"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "remove"
+												},
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												}
+											},
+											"required": [
+												"kind",
+												"id"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "set-native-background"
+												},
+												"background": {
+													"type": "string",
+													"pattern": "^#[a-f0-9]{6}$"
+												}
+											},
+											"required": [
+												"kind",
+												"background"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"const": "move"
+												},
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"after_id": {
+													"anyOf": [
+														{
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"kind",
+												"id",
+												"after_id"
+											],
+											"additionalProperties": false
+										}
+									]
+								}
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"base_revision_id"
+						],
+						"additionalProperties": false,
+						"$defs": {
+							"__schema0": {
+								"anyOf": [
+									{
+										"type": "string"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "boolean"
+									},
+									{
+										"type": "null"
+									},
+									{
+										"type": "array",
+										"items": {
+											"$ref": "#/$defs/__schema0"
+										}
+									},
+									{
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {
+											"$ref": "#/$defs/__schema0"
+										}
+									}
+								]
+							}
+						}
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PresentationPatchInput = {\n\tfile_id: string\n\twrite_id: string\n\tbase_revision_id: string\n\tdata_sources?: Record<string, {\n\tfileId: string\n}>\n\tapprove_audience_data?: Record<string, unknown>\n\ttimeline_html?: string | null\n\ttimeline_file?: {\n\tfileId: string\n\trevisionId: string\n}\n\toperations?: Array<{\n\tkind: \"insert\"\n\tslide: {\n\tid: string\n\ttitle: string\n\tsceneId?: string\n\thtml: string\n\ttime?: number\n\tfragments?: Array<number>\n\trevealIds?: Array<string | string>\n\tnotes?: string\n}\n\tafter_id: string | null\n} | {\n\tkind: \"update\"\n\tid: string\n\tchanges: {\n\ttitle?: string\n\tsceneId?: string\n\thtml?: string\n\ttime?: number\n\tfragments?: Array<number>\n\trevealIds?: Array<string | string>\n\tnotes?: string\n}\n} | {\n\tkind: \"remove\"\n\tid: string\n} | {\n\tkind: \"set-native-background\"\n\tbackground: string\n} | {\n\tkind: \"move\"\n\tid: string\n\tafter_id: string | null\n}>\n}",
+					"outputTypeDefinition": "type PresentationPatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
+				},
+				{
+					"name": "workbookPatch",
+					"domain": "files",
+					"description": "Update workbook cell inputs, formulas, number formats, horizontal and vertical alignment, font size and family, text wrapping and overflow, text rotation, text and fill colors, borders, notes, links, bold, italic, underline, strikethrough, or checkboxes in one atomic batch. Set numberFormatCode on a cell for an Excel-style format such as 0000. Set it to null to clear the custom code. Use format for a standard format. Set rotation to an angle from -90 to 90 degrees, stacked for vertical text, or null to clear it. Pass rename_sheet with the sheet ID and new name to rename a tab and update direct formula references. Use delete_sheet with a sheet ID to remove a tab. The workbook must keep a visible sheet. Use add_sheet to create a blank tab. Optionally supply a name and after_sheet_id to insert after an existing tab. Otherwise the tab goes at the end. Use duplicate_sheet with a sheet ID and optional name to copy a tab immediately after its source. Use copy_sheet_from with the source file_id, revision_id, and sheet_id to append a copy of a tab from a readable workbook. Keep the source revision_id fixed on retry. Formulas that reference other tabs may need new references. Use move_sheet to move a tab before or after another tab by ID. Use randomize_range with the sheet ID and stable first and last row and column IDs to shuffle selected rows as a unit. Use replace_text with query and replacement to replace every match. Supply range endpoints, set scope to sheet with a sheet ID, or set scope to workbook to search all visible sheets. Optional flags are regex, match_case, match_entire_cell, and include_formulas. Formulas are skipped by default. Use clear_formatting with range endpoints to reset styles and number formats while keeping inputs, notes, links, and checkboxes. Use trim_whitespace with the same range endpoints to remove extra spaces from text while preserving formulas and nonbreaking spaces. Use remove_duplicates with the range endpoints and matching column IDs to keep the first row with each set of values. Set header to true to keep the first row out of the comparison. Use sort_range with the range endpoints and ordered rules containing a column ID and direction (ascending or descending). Set header to true to leave the first row in place. Use split_text with range endpoints to split text from the leftmost selected column into columns to its right. Omit separator to detect it or supply one character. Occupied destination cells are protected. Use fill_range with range endpoints and a direction (down, up, right, or left) to copy from the opposite edge of the range. Fill replaces destination cells, carries formatting, and adjusts relative formula references. Reuse write_id on retry. Use append_lines with a sheet ID, axis (rows or columns), and new UUIDs to add lines at the end. You may also edit the new cells in the same patch. Keep the same UUIDs on retry. Use insert_lines with a sheet ID, axis, before_id, and new UUIDs to insert lines before an existing row or column and update direct formula references. You can edit the inserted cells in the same patch. Use delete_lines with a sheet ID, axis, and stable line IDs to remove rows or columns and update surviving ranges and formulas. Use import_data with delimited text and a placement. Set new-sheet and sheet_name to create an imported tab. For cell, append, and replace placements supply a sheet ID. Cell writes at a row and column ID, append writes below existing data, and replace clears old values and writes from A1. The grid grows as needed within workbook limits. Set delimiter or custom_separator to choose a separator, and plain_text to keep values as text. Use sheet_visibility to hide or show a sheet without changing its contents. Use sheet_gridlines to show or hide the gridlines on a sheet. Use sheet_tab_color with the sheet ID and a hex color, or null to clear it. Use resize_column or resize_row with a stable sheet and line ID and a size in pixels, or null for the default. Use freeze with a sheet ID, axis, and count of leading rows or columns to pin. Pass zero to unfreeze. Use named_range with a name and stable range endpoints to add or retarget a name, or null as range to remove it. Use chart with a sheet ID, chart ID, and chart definition to add or update a chart, or null as chart to remove it. Use pivot with a sheet ID, pivot ID, and pivot definition to add or update a pivot table, or null as pivot to remove it. Use pivot_snapshot with a sheet ID, saved pivot ID, and optional name to copy current pivot results into a new tab. Formatted percentages remain numeric. Use pivot_details with the same IDs and optional row_labels and column_labels to put matching source rows in a new tab. Supply labels in grouping order, use a leading subset for subtotals, or omit labels for the grand total. Use conditional_format or dropdown with a sheet ID, rule ID, and rule definition, or null as rule to remove it. Use filter_view with a sheet ID, view ID, and named filter view to save scoped filters, or null as view to remove it. Use line_visibility with a sheet ID, axis, and stable line IDs to hide or show rows or columns. Use line_group with a sheet ID, group ID, and group endpoints to create or expand a group, set collapsed to true to collapse it, or pass null as group to remove it. Use merge_cells with stable range IDs to merge empty cells around the first cell or remove a merge with null. Omit fields to preserve them, use null to clear the number format, alignment, color, borders, note, or link, and use false to remove a text style, wrapping, or checkbox. Read fileGet for the workbook JSON and stable sheet, row, and column IDs. Supply headVersion or revisionId as base_revision_id and reuse write_id when retrying. A stale base cannot overwrite newer edits.",
+					"keywords": [
+						"files",
+						"documents",
+						"markdown",
+						"csv",
+						"html",
+						"assets"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "file:write",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "files-workspace",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"file_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"write_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"base_revision_id": {
+								"type": "string",
+								"format": "uuid",
+								"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+							},
+							"cells": {
+								"minItems": 1,
+								"maxItems": 256,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sheet_id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"row_id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"column_id": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										},
+										"input": {
+											"type": "string",
+											"maxLength": 65536
+										},
+										"format": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"number",
+														"currency",
+														"percent",
+														"scientific",
+														"text",
+														"date",
+														"time",
+														"datetime",
+														"duration"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"numberFormatCode": {
+											"anyOf": [
+												{
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 255
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"alignment": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"left",
+														"center",
+														"right"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"verticalAlignment": {
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": [
+														"top",
+														"center",
+														"bottom"
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"fontSize": {
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 1,
+													"maximum": 409
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"fontFamily": {
+											"anyOf": [
+												{
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[\\p{L}\\p{M}\\p{N} ._-]+$"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"wrap": {
+											"type": "boolean"
+										},
+										"overflow": {
+											"type": "boolean"
+										},
+										"rotation": {
+											"anyOf": [
+												{
+													"anyOf": [
+														{
+															"type": "integer",
+															"minimum": -90,
+															"maximum": 90
+														},
+														{
+															"type": "string",
+															"const": "stacked"
+														}
+													]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"textColor": {
+											"anyOf": [
+												{
+													"type": "string",
+													"pattern": "^#[0-9a-f]{6}$"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"fillColor": {
+											"anyOf": [
+												{
+													"type": "string",
+													"pattern": "^#[0-9a-f]{6}$"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"borders": {
+											"anyOf": [
+												{
+													"maxItems": 4,
+													"type": "array",
+													"items": {
+														"type": "string",
+														"enum": [
+															"top",
+															"right",
+															"bottom",
+															"left"
+														]
+													}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"note": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 10000
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"link": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 2048
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"bold": {
+											"type": "boolean"
+										},
+										"italic": {
+											"type": "boolean"
+										},
+										"underline": {
+											"type": "boolean"
+										},
+										"strikethrough": {
+											"type": "boolean"
+										},
+										"checkbox": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"sheet_id",
+										"row_id",
+										"column_id"
+									],
+									"additionalProperties": false
+								}
+							},
+							"randomize_range": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"replace_text": {
+								"anyOf": [
+									{
+										"type": "object",
+										"properties": {
+											"sheet_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"first_row_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"last_row_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"first_column_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"last_column_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"query": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 4096
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 65536
+											},
+											"regex": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_case": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_entire_cell": {
+												"default": false,
+												"type": "boolean"
+											},
+											"include_formulas": {
+												"default": false,
+												"type": "boolean"
+											},
+											"scope": {
+												"type": "string",
+												"const": "range"
+											}
+										},
+										"required": [
+											"sheet_id",
+											"first_row_id",
+											"last_row_id",
+											"first_column_id",
+											"last_column_id",
+											"query",
+											"replacement"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"query": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 4096
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 65536
+											},
+											"regex": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_case": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_entire_cell": {
+												"default": false,
+												"type": "boolean"
+											},
+											"include_formulas": {
+												"default": false,
+												"type": "boolean"
+											},
+											"scope": {
+												"type": "string",
+												"const": "sheet"
+											},
+											"sheet_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										"required": [
+											"query",
+											"replacement",
+											"scope",
+											"sheet_id"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"query": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 4096
+											},
+											"replacement": {
+												"type": "string",
+												"maxLength": 65536
+											},
+											"regex": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_case": {
+												"default": false,
+												"type": "boolean"
+											},
+											"match_entire_cell": {
+												"default": false,
+												"type": "boolean"
+											},
+											"include_formulas": {
+												"default": false,
+												"type": "boolean"
+											},
+											"scope": {
+												"type": "string",
+												"const": "workbook"
+											}
+										},
+										"required": [
+											"query",
+											"replacement",
+											"scope"
+										],
+										"additionalProperties": false
+									}
+								]
+							},
+							"trim_whitespace": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"clear_formatting": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"remove_duplicates": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"columns": {
+										"minItems": 1,
+										"maxItems": 256,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"header": {
+										"default": false,
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id",
+									"columns"
+								],
+								"additionalProperties": false
+							},
+							"sort_range": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rules": {
+										"minItems": 1,
+										"maxItems": 100,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"column": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"direction": {
+													"type": "string",
+													"enum": [
+														"ascending",
+														"descending"
+													]
+												}
+											},
+											"required": [
+												"column",
+												"direction"
+											],
+											"additionalProperties": false
+										}
+									},
+									"header": {
+										"default": false,
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id",
+									"rules"
+								],
+								"additionalProperties": false
+							},
+							"split_text": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"separator": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id"
+								],
+								"additionalProperties": false
+							},
+							"fill_range": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"first_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"last_column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"direction": {
+										"type": "string",
+										"enum": [
+											"down",
+											"right",
+											"up",
+											"left"
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"first_row_id",
+									"last_row_id",
+									"first_column_id",
+									"last_column_id",
+									"direction"
+								],
+								"additionalProperties": false
+							},
+							"add_sheet": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"after_sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"additionalProperties": false
+							},
+							"pivot_snapshot": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									}
+								},
+								"required": [
+									"sheet_id",
+									"pivot_id"
+								],
+								"additionalProperties": false
+							},
+							"pivot_details": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"row_labels": {
+										"maxItems": 100,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 65536
+										}
+									},
+									"column_labels": {
+										"maxItems": 100,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 65536
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"pivot_id"
+								],
+								"additionalProperties": false
+							},
+							"duplicate_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									}
+								},
+								"required": [
+									"sheet_id"
+								],
+								"additionalProperties": false
+							},
+							"copy_sheet_from": {
+								"type": "object",
+								"properties": {
+									"file_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"revision_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"file_id",
+									"revision_id",
+									"sheet_id"
+								],
+								"additionalProperties": false
+							},
+							"move_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"anchor_sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"position": {
+										"type": "string",
+										"enum": [
+											"before",
+											"after"
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"anchor_sheet_id",
+									"position"
+								],
+								"additionalProperties": false
+							},
+							"append_lines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"rows",
+											"columns"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids"
+								],
+								"additionalProperties": false
+							},
+							"insert_lines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"rows",
+											"columns"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"before_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids",
+									"before_id"
+								],
+								"additionalProperties": false
+							},
+							"delete_lines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"rows",
+											"columns"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids"
+								],
+								"additionalProperties": false
+							},
+							"import_data": {
+								"oneOf": [
+									{
+										"type": "object",
+										"properties": {
+											"text": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 65536
+											},
+											"delimiter": {
+												"type": "string",
+												"enum": [
+													"auto",
+													"comma",
+													"tab",
+													"semicolon"
+												]
+											},
+											"custom_separator": {
+												"type": "string"
+											},
+											"plain_text": {
+												"type": "boolean"
+											},
+											"placement": {
+												"type": "string",
+												"const": "new-sheet"
+											},
+											"sheet_name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 100
+											}
+										},
+										"required": [
+											"text",
+											"placement",
+											"sheet_name"
+										],
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"properties": {
+											"text": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 65536
+											},
+											"delimiter": {
+												"type": "string",
+												"enum": [
+													"auto",
+													"comma",
+													"tab",
+													"semicolon"
+												]
+											},
+											"custom_separator": {
+												"type": "string"
+											},
+											"plain_text": {
+												"type": "boolean"
+											},
+											"placement": {
+												"type": "string",
+												"enum": [
+													"cell",
+													"append",
+													"replace"
+												]
+											},
+											"sheet_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"row_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"column_id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										"required": [
+											"text",
+											"placement",
+											"sheet_id"
+										],
+										"additionalProperties": false
+									}
+								]
+							},
+							"resize_column": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"column_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"width": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 56,
+												"maximum": 720
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"column_id",
+									"width"
+								],
+								"additionalProperties": false
+							},
+							"resize_row": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"row_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"height": {
+										"anyOf": [
+											{
+												"type": "integer",
+												"minimum": 28,
+												"maximum": 360
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"row_id",
+									"height"
+								],
+								"additionalProperties": false
+							},
+							"freeze": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"row",
+											"column"
+										]
+									},
+									"count": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 1000
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"count"
+								],
+								"additionalProperties": false
+							},
+							"filter_view": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"view_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"view": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"name": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 100
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"header": {
+														"type": "boolean"
+													},
+													"conditions": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "object",
+															"properties": {
+																"mode": {
+																	"type": "string",
+																	"enum": [
+																		"contains",
+																		"notContains",
+																		"exact",
+																		"notExact",
+																		"startsWith",
+																		"endsWith",
+																		"blank",
+																		"nonblank",
+																		"numberEquals",
+																		"numberNotEquals",
+																		"greater",
+																		"greaterOrEqual",
+																		"less",
+																		"lessOrEqual",
+																		"between",
+																		"notBetween",
+																		"dateIs",
+																		"dateBefore",
+																		"dateAfter",
+																		"dateOnOrBefore",
+																		"dateOnOrAfter",
+																		"dateBetween",
+																		"dateNotBetween",
+																		"datePeriod",
+																		"fillColor",
+																		"textColor",
+																		"customFormula"
+																	]
+																},
+																"query": {
+																	"type": "string",
+																	"maxLength": 65536
+																},
+																"upperQuery": {
+																	"type": "string",
+																	"maxLength": 65536
+																},
+																"excludedValues": {
+																	"maxItems": 1000,
+																	"type": "array",
+																	"items": {
+																		"type": "string",
+																		"maxLength": 65536
+																	}
+																}
+															},
+															"required": [
+																"mode",
+																"query"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"header",
+													"conditions"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"view_id",
+									"view"
+								],
+								"additionalProperties": false
+							},
+							"named_range": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 250,
+										"pattern": "^[a-z_][a-z_0-9]*$"
+									},
+									"range": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"sheetId": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													}
+												},
+												"required": [
+													"sheetId",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"name",
+									"range"
+								],
+								"additionalProperties": false
+							},
+							"chart": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"chart_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"chart": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"column",
+															"grouped-column",
+															"bar",
+															"stacked-bar",
+															"percent-bar",
+															"percent-column",
+															"area",
+															"stacked-area",
+															"percent-area",
+															"line",
+															"combo",
+															"doughnut",
+															"pie",
+															"scatter",
+															"bubble",
+															"waterfall",
+															"annotated-timeline",
+															"stock",
+															"box-whisker",
+															"gauge",
+															"radar",
+															"treemap",
+															"org",
+															"table",
+															"histogram",
+															"scorecard"
+														]
+													},
+													"title": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 120
+													},
+													"xAxisTitle": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 120
+													},
+													"yAxisTitle": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 120
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"header": {
+														"type": "boolean"
+													},
+													"transpose": {
+														"type": "boolean",
+														"const": true
+													},
+													"firstFieldAsLabels": {
+														"type": "boolean"
+													},
+													"aggregation": {
+														"type": "string",
+														"enum": [
+															"sum",
+															"average",
+															"count",
+															"minimum",
+															"maximum"
+														]
+													},
+													"lineSeries": {
+														"maxItems": 1000,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														}
+													},
+													"markColors": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"pattern": "^#[0-9a-f]{6}$"
+														}
+													},
+													"hideLegend": {
+														"type": "boolean",
+														"const": true
+													},
+													"legendPosition": {
+														"type": "string",
+														"enum": [
+															"top",
+															"bottom",
+															"left",
+															"right"
+														]
+													},
+													"showTrendline": {
+														"type": "boolean",
+														"const": true
+													},
+													"trendlineModel": {
+														"type": "string",
+														"enum": [
+															"exponential",
+															"logarithmic",
+															"power",
+															"polynomial"
+														]
+													},
+													"polynomialDegree": {
+														"type": "integer",
+														"minimum": 2,
+														"maximum": 6
+													},
+													"movingAveragePeriod": {
+														"type": "integer",
+														"minimum": 2,
+														"maximum": 1000
+													},
+													"connectMissingValues": {
+														"type": "boolean",
+														"const": true
+													},
+													"smoothLines": {
+														"type": "boolean",
+														"const": true
+													},
+													"pointRadius": {
+														"anyOf": [
+															{
+																"type": "number",
+																"const": 0
+															},
+															{
+																"type": "number",
+																"const": 2
+															},
+															{
+																"type": "number",
+																"const": 4
+															},
+															{
+																"type": "number",
+																"const": 6
+															}
+														]
+													},
+													"showDataLabels": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideWaterfallTotal": {
+														"type": "boolean",
+														"const": true
+													},
+													"gaugeThresholds": {
+														"type": "array",
+														"prefixItems": [
+															{
+																"type": "number"
+															},
+															{
+																"type": "number"
+															}
+														],
+														"items": false,
+														"minItems": 2,
+														"maxItems": 2
+													},
+													"tablePageSize": {
+														"anyOf": [
+															{
+																"type": "number",
+																"const": 10
+															},
+															{
+																"type": "number",
+																"const": 25
+															},
+															{
+																"type": "number",
+																"const": 50
+															},
+															{
+																"type": "number",
+																"const": 100
+															}
+														]
+													},
+													"waterfallSubtotals": {
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"row": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"column": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"label": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 120
+																},
+																"useCellValue": {
+																	"type": "boolean",
+																	"const": true
+																}
+															},
+															"required": [
+																"row",
+																"column"
+															],
+															"additionalProperties": false
+														}
+													},
+													"sliceLabel": {
+														"type": "string",
+														"enum": [
+															"value",
+															"percentage"
+														]
+													},
+													"hideGridlines": {
+														"type": "boolean",
+														"const": true
+													},
+													"reverseDomain": {
+														"type": "boolean",
+														"const": true
+													},
+													"valueAxisRange": {
+														"type": "array",
+														"prefixItems": [
+															{
+																"type": "number"
+															},
+															{
+																"type": "number"
+															}
+														],
+														"items": false,
+														"minItems": 2,
+														"maxItems": 2
+													},
+													"xAxisRange": {
+														"type": "array",
+														"prefixItems": [
+															{
+																"type": "number"
+															},
+															{
+																"type": "number"
+															}
+														],
+														"items": false,
+														"minItems": 2,
+														"maxItems": 2
+													},
+													"logScatterX": {
+														"type": "boolean",
+														"const": true
+													},
+													"logScatterY": {
+														"type": "boolean",
+														"const": true
+													},
+													"scatterStyle": {
+														"type": "string",
+														"enum": [
+															"straight",
+															"straight-with-markers",
+															"smooth",
+															"smooth-with-markers"
+														]
+													},
+													"bucketSize": {
+														"type": "number",
+														"exclusiveMinimum": 0
+													},
+													"scorecardBaseline": {
+														"type": "object",
+														"properties": {
+															"row": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"column": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastRow": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastColumn": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"row",
+															"column"
+														],
+														"additionalProperties": false
+													},
+													"scorecardPercent": {
+														"type": "boolean",
+														"const": true
+													},
+													"placement": {
+														"type": "object",
+														"properties": {
+															"row": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"column": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"width": {
+																"type": "integer",
+																"minimum": 260,
+																"maximum": 960
+															},
+															"height": {
+																"type": "integer",
+																"minimum": 180,
+																"maximum": 680
+															}
+														},
+														"required": [
+															"row",
+															"column"
+														],
+														"additionalProperties": false
+													}
+												},
+												"required": [
+													"id",
+													"kind",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"header"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"chart_id",
+									"chart"
+								],
+								"additionalProperties": false
+							},
+							"pivot": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"pivot": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"groupColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"additionalGroupColumns": {
+														"minItems": 1,
+														"maxItems": 99,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														}
+													},
+													"rowDateGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"enum": [
+																"day",
+																"month",
+																"quarter",
+																"year",
+																"weekday",
+																"dayOfMonth",
+																"dayOfYear",
+																"monthDay",
+																"monthOfYear",
+																"quarterOfYear",
+																"hour",
+																"minute",
+																"second",
+																"hourMinute",
+																"hourMinuteAmPm"
+															]
+														},
+														"description": "Group dates for a pivot row field by calendar periods or recurring date parts. Keys are stable column IDs."
+													},
+													"columnDateGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"enum": [
+																"day",
+																"month",
+																"quarter",
+																"year",
+																"weekday",
+																"dayOfMonth",
+																"dayOfYear",
+																"monthDay",
+																"monthOfYear",
+																"quarterOfYear",
+																"hour",
+																"minute",
+																"second",
+																"hourMinute",
+																"hourMinuteAmPm"
+															]
+														},
+														"description": "Group dates for a pivot column field by calendar periods or recurring date parts. Keys are stable column IDs."
+													},
+													"rowHeadings": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 100
+														}
+													},
+													"rowNumberGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "object",
+															"properties": {
+																"interval": {
+																	"type": "number",
+																	"exclusiveMinimum": 0
+																},
+																"start": {
+																	"type": "number"
+																},
+																"end": {
+																	"type": "number"
+																}
+															},
+															"required": [
+																"interval"
+															],
+															"additionalProperties": false
+														}
+													},
+													"columnNumberGroups": {
+														"type": "object",
+														"propertyNames": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"additionalProperties": {
+															"type": "object",
+															"properties": {
+																"interval": {
+																	"type": "number",
+																	"exclusiveMinimum": 0
+																},
+																"start": {
+																	"type": "number"
+																},
+																"end": {
+																	"type": "number"
+																}
+															},
+															"required": [
+																"interval"
+															],
+															"additionalProperties": false
+														}
+													},
+													"columnGroupColumns": {
+														"minItems": 1,
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														}
+													},
+													"showSubtotals": {
+														"type": "boolean",
+														"const": true
+													},
+													"compactRows": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideRepeatedRowLabels": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideTotalsRow": {
+														"type": "boolean",
+														"const": true
+													},
+													"hideTotalsColumn": {
+														"type": "boolean",
+														"const": true
+													},
+													"rowOrder": {
+														"type": "string",
+														"enum": [
+															"label-asc",
+															"label-desc",
+															"value-asc",
+															"value-desc"
+														]
+													},
+													"columnOrder": {
+														"type": "string",
+														"enum": [
+															"label-asc",
+															"label-desc",
+															"value-asc",
+															"value-desc"
+														]
+													},
+													"rowLimit": {
+														"type": "integer",
+														"minimum": 1,
+														"maximum": 1000
+													},
+													"columnLimit": {
+														"type": "integer",
+														"minimum": 1,
+														"maximum": 1000
+													},
+													"rowSortValue": {
+														"type": "integer",
+														"minimum": 0,
+														"maximum": 99
+													},
+													"columnSortValue": {
+														"type": "integer",
+														"minimum": 0,
+														"maximum": 99
+													},
+													"valueColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"operation": {
+														"type": "string",
+														"enum": [
+															"sum",
+															"average",
+															"count",
+															"countNumbers",
+															"minimum",
+															"maximum",
+															"countUnique",
+															"median",
+															"product",
+															"variance",
+															"variancePopulation",
+															"standardDeviation",
+															"standardDeviationPopulation"
+														]
+													},
+													"valueHeading": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 100
+													},
+													"showAs": {
+														"type": "string",
+														"enum": [
+															"grand",
+															"row",
+															"column"
+														]
+													},
+													"additionalValues": {
+														"minItems": 1,
+														"maxItems": 99,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"valueColumn": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"operation": {
+																	"type": "string",
+																	"enum": [
+																		"sum",
+																		"average",
+																		"count",
+																		"countNumbers",
+																		"minimum",
+																		"maximum",
+																		"countUnique",
+																		"median",
+																		"product",
+																		"variance",
+																		"variancePopulation",
+																		"standardDeviation",
+																		"standardDeviationPopulation"
+																	]
+																},
+																"valueHeading": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																},
+																"showAs": {
+																	"type": "string",
+																	"enum": [
+																		"grand",
+																		"row",
+																		"column"
+																	]
+																}
+															},
+															"required": [
+																"valueColumn",
+																"operation"
+															],
+															"additionalProperties": false
+														}
+													},
+													"filters": {
+														"minItems": 1,
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"column": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"condition": {
+																	"type": "object",
+																	"properties": {
+																		"mode": {
+																			"type": "string",
+																			"enum": [
+																				"contains",
+																				"notContains",
+																				"exact",
+																				"notExact",
+																				"startsWith",
+																				"endsWith",
+																				"blank",
+																				"nonblank",
+																				"numberEquals",
+																				"numberNotEquals",
+																				"greater",
+																				"greaterOrEqual",
+																				"less",
+																				"lessOrEqual",
+																				"between",
+																				"notBetween",
+																				"dateIs",
+																				"dateBefore",
+																				"dateAfter",
+																				"dateOnOrBefore",
+																				"dateOnOrAfter",
+																				"dateBetween",
+																				"dateNotBetween",
+																				"datePeriod"
+																			]
+																		},
+																		"query": {
+																			"type": "string",
+																			"maxLength": 65536
+																		},
+																		"upperQuery": {
+																			"type": "string",
+																			"maxLength": 65536
+																		},
+																		"queryCell": {
+																			"type": "object",
+																			"properties": {
+																				"row": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				},
+																				"column": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				}
+																			},
+																			"required": [
+																				"row",
+																				"column"
+																			],
+																			"additionalProperties": false
+																		},
+																		"upperQueryCell": {
+																			"type": "object",
+																			"properties": {
+																				"row": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				},
+																				"column": {
+																					"type": "string",
+																					"format": "uuid",
+																					"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																				}
+																			},
+																			"required": [
+																				"row",
+																				"column"
+																			],
+																			"additionalProperties": false
+																		},
+																		"queryColumn": {
+																			"type": "string",
+																			"format": "uuid",
+																			"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																		},
+																		"upperQueryColumn": {
+																			"type": "string",
+																			"format": "uuid",
+																			"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																		}
+																	},
+																	"required": [
+																		"mode",
+																		"query"
+																	],
+																	"additionalProperties": false
+																},
+																"values": {
+																	"maxItems": 1000,
+																	"type": "array",
+																	"items": {
+																		"type": "string",
+																		"maxLength": 65536
+																	}
+																}
+															},
+															"required": [
+																"column"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"id",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"groupColumn",
+													"valueColumn",
+													"operation"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"pivot_id",
+									"pivot"
+								],
+								"additionalProperties": false
+							},
+							"conditional_format": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"bandedRows",
+															"scale",
+															"formula",
+															"blank",
+															"notBlank",
+															"contains",
+															"notContains",
+															"startsWith",
+															"endsWith",
+															"textEquals",
+															"dateIs",
+															"datePeriod",
+															"dateBefore",
+															"dateAfter",
+															"dateOnOrBefore",
+															"dateOnOrAfter",
+															"greater",
+															"greaterOrEqual",
+															"less",
+															"lessOrEqual",
+															"equal",
+															"notEqual",
+															"between",
+															"notBetween"
+														]
+													},
+													"value": {
+														"type": "string",
+														"maxLength": 250
+													},
+													"upper": {
+														"type": "string",
+														"maxLength": 250
+													},
+													"wildcards": {
+														"type": "boolean",
+														"const": true
+													},
+													"color": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"green",
+																	"amber",
+																	"red"
+																]
+															},
+															{
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														]
+													},
+													"hideFill": {
+														"type": "boolean",
+														"const": true
+													},
+													"textColor": {
+														"type": "string",
+														"pattern": "^#[0-9a-f]{6}$"
+													},
+													"bandColors": {
+														"type": "object",
+														"properties": {
+															"first": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															},
+															"second": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															},
+															"header": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															},
+															"footer": {
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														},
+														"required": [
+															"first",
+															"second"
+														],
+														"additionalProperties": false
+													},
+													"priority": {
+														"type": "integer",
+														"minimum": -9007199254740991,
+														"maximum": 9007199254740991
+													},
+													"bold": {
+														"type": "boolean",
+														"const": true
+													},
+													"italic": {
+														"type": "boolean",
+														"const": true
+													},
+													"underline": {
+														"type": "boolean",
+														"const": true
+													},
+													"strikethrough": {
+														"type": "boolean",
+														"const": true
+													},
+													"upperColor": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"green",
+																	"amber",
+																	"red"
+																]
+															},
+															{
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														]
+													},
+													"midpoint": {
+														"type": "string",
+														"maxLength": 250
+													},
+													"midpointColor": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"green",
+																	"amber",
+																	"red"
+																]
+															},
+															{
+																"type": "string",
+																"pattern": "^#[0-9a-f]{6}$"
+															}
+														]
+													},
+													"scaleTypes": {
+														"type": "object",
+														"properties": {
+															"minimum": {
+																"type": "string",
+																"enum": [
+																	"percent",
+																	"percentile"
+																]
+															},
+															"midpoint": {
+																"type": "string",
+																"enum": [
+																	"percent",
+																	"percentile"
+																]
+															},
+															"maximum": {
+																"type": "string",
+																"enum": [
+																	"percent",
+																	"percentile"
+																]
+															}
+														},
+														"additionalProperties": false
+													},
+													"createdAt": {
+														"type": "string",
+														"format": "date-time",
+														"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+													}
+												},
+												"required": [
+													"id",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"kind",
+													"value",
+													"color",
+													"createdAt"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"placement": {
+										"type": "string",
+										"enum": [
+											"current",
+											"top",
+											"bottom",
+											"up",
+											"down"
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"rule_id",
+									"rule"
+								],
+								"additionalProperties": false
+							},
+							"dropdown": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"rule": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"source": {
+														"type": "object",
+														"properties": {
+															"sheetId": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"firstRow": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastRow": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"firstColumn": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															},
+															"lastColumn": {
+																"type": "string",
+																"format": "uuid",
+																"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+															}
+														},
+														"required": [
+															"sheetId",
+															"firstRow",
+															"lastRow",
+															"firstColumn",
+															"lastColumn"
+														],
+														"additionalProperties": false
+													},
+													"allowInvalid": {
+														"type": "boolean",
+														"const": true
+													},
+													"validation": {
+														"anyOf": [
+															{
+																"type": "object",
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "validDate"
+																	}
+																},
+																"required": [
+																	"kind"
+																],
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"enum": [
+																			"number",
+																			"date",
+																			"textLength"
+																		]
+																	},
+																	"operator": {
+																		"type": "string",
+																		"enum": [
+																			"between",
+																			"notBetween",
+																			"greater",
+																			"greaterOrEqual",
+																			"less",
+																			"lessOrEqual",
+																			"equal",
+																			"notEqual"
+																		]
+																	},
+																	"wholeNumbers": {
+																		"type": "boolean",
+																		"const": true
+																	},
+																	"minimum": {
+																		"type": "number"
+																	},
+																	"maximum": {
+																		"type": "number"
+																	}
+																},
+																"required": [
+																	"kind",
+																	"minimum"
+																],
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "text"
+																	},
+																	"operator": {
+																		"type": "string",
+																		"enum": [
+																			"contains",
+																			"notContains",
+																			"equal",
+																			"email",
+																			"url"
+																		]
+																	},
+																	"value": {
+																		"type": "string",
+																		"minLength": 1,
+																		"maxLength": 250
+																	}
+																},
+																"required": [
+																	"kind",
+																	"operator"
+																],
+																"additionalProperties": false
+															}
+														]
+													},
+													"displayStyle": {
+														"type": "string",
+														"enum": [
+															"arrow",
+															"chip",
+															"plain"
+														]
+													},
+													"optionColors": {
+														"maxItems": 100,
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"option": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																},
+																"color": {
+																	"type": "string",
+																	"pattern": "^#[0-9a-f]{6}$"
+																}
+															},
+															"required": [
+																"option",
+																"color"
+															],
+															"additionalProperties": false
+														}
+													},
+													"firstRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastRow": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"firstColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"lastColumn": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"options": {
+														"maxItems": 30,
+														"type": "array",
+														"items": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 100
+														}
+													},
+													"createdAt": {
+														"type": "string",
+														"format": "date-time",
+														"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+													}
+												},
+												"required": [
+													"id",
+													"firstRow",
+													"lastRow",
+													"firstColumn",
+													"lastColumn",
+													"options",
+													"createdAt"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"rule_id",
+									"rule"
+								],
+								"additionalProperties": false
+							},
+							"line_visibility": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"axis": {
+										"type": "string",
+										"enum": [
+											"row",
+											"column"
+										]
+									},
+									"ids": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "string",
+											"format": "uuid",
+											"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+										}
+									},
+									"hidden": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"axis",
+									"ids",
+									"hidden"
+								],
+								"additionalProperties": false
+							},
+							"line_group": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"group_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"group": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"axis": {
+														"type": "string",
+														"enum": [
+															"row",
+															"column"
+														]
+													},
+													"first": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"last": {
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													"collapsed": {
+														"type": "boolean",
+														"const": true
+													}
+												},
+												"required": [
+													"id",
+													"axis",
+													"first",
+													"last"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"group_id",
+									"group"
+								],
+								"additionalProperties": false
+							},
+							"merge_cells": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"changes": {
+										"minItems": 1,
+										"maxItems": 1000,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"format": "uuid",
+													"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+												},
+												"merge": {
+													"anyOf": [
+														{
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"firstRow": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"lastRow": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"firstColumn": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																},
+																"lastColumn": {
+																	"type": "string",
+																	"format": "uuid",
+																	"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+																}
+															},
+															"required": [
+																"id",
+																"firstRow",
+																"lastRow",
+																"firstColumn",
+																"lastColumn"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": [
+												"id",
+												"merge"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"sheet_id",
+									"changes"
+								],
+								"additionalProperties": false
+							},
+							"sheet_tab_color": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"color": {
+										"anyOf": [
+											{
+												"type": "string",
+												"pattern": "^#[0-9a-f]{6}$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									}
+								},
+								"required": [
+									"sheet_id",
+									"color"
+								],
+								"additionalProperties": false
+							},
+							"sheet_visibility": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"hidden": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"hidden"
+								],
+								"additionalProperties": false
+							},
+							"sheet_gridlines": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"visible": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"sheet_id",
+									"visible"
+								],
+								"additionalProperties": false
+							},
+							"delete_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									}
+								},
+								"required": [
+									"sheet_id"
+								],
+								"additionalProperties": false
+							},
+							"rename_sheet": {
+								"type": "object",
+								"properties": {
+									"sheet_id": {
+										"type": "string",
+										"format": "uuid",
+										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+									},
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									}
+								},
+								"required": [
+									"sheet_id",
+									"name"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"file_id",
+							"write_id",
+							"base_revision_id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": true
+									},
+									"file": {
+										"type": "object",
+										"properties": {
+											"id": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"name": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200
+											},
+											"mediaType": {
+												"type": "string",
+												"maxLength": 127,
+												"pattern": "^[a-z0-9!#$&^_.+-]+\\/[a-z0-9!#$&^_.+-]+$"
+											},
+											"encoding": {
+												"type": "string",
+												"enum": [
+													"utf8",
+													"base64"
+												]
+											},
+											"parentId": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"metadataVersion": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"collaboration": {
+												"type": "boolean"
+											},
+											"headVersion": {
+												"description": "Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints.",
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											"headBytes": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"accessMode": {
+												"type": "string",
+												"enum": [
+													"inherit",
+													"restricted"
+												]
+											},
+											"trashedAt": {
+												"type": "string"
+											},
+											"revisionId": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"createdAt": {
+												"type": "string"
+											},
+											"updatedAt": {
+												"type": "string"
+											},
+											"revisions": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"storageId": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"collaborationBytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"collaborationSha256": {
+															"type": "string"
+														},
+														"id": {
+															"type": "string",
+															"format": "uuid",
+															"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+														},
+														"bytes": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"sha256": {
+															"type": "string"
+														},
+														"createdAt": {
+															"type": "string"
+														},
+														"author": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"id",
+														"bytes",
+														"sha256",
+														"createdAt",
+														"author"
+													],
+													"additionalProperties": false
+												}
+											},
+											"historyCursor": {
+												"anyOf": [
+													{
+														"type": "string",
+														"format": "uuid",
+														"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"revisionCount": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"content": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"id",
+											"name",
+											"mediaType",
+											"revisionId",
+											"createdAt",
+											"updatedAt",
+											"revisions",
+											"content"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"ok",
+									"file"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"ok": {
+										"type": "boolean",
+										"const": false
+									},
+									"code": {
+										"type": "string",
+										"const": "revision_conflict"
+									},
+									"current_revision_id": {
+										"anyOf": [
+											{
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											},
+											{
+												"type": "null"
+											}
+										]
+									},
+									"current": {
+										"type": "string"
+									},
+									"proposed": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"ok",
+									"code",
+									"current_revision_id",
+									"current",
+									"proposed"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type WorkbookPatchInput = {\n\tfile_id: string\n\twrite_id: string\n\tbase_revision_id: string\n\tcells?: Array<{\n\tsheet_id: string\n\trow_id: string\n\tcolumn_id: string\n\tinput?: string\n\tformat?: \"number\" | \"currency\" | \"percent\" | \"scientific\" | \"text\" | \"date\" | \"time\" | \"datetime\" | \"duration\" | null\n\tnumberFormatCode?: string | null\n\talignment?: \"left\" | \"center\" | \"right\" | null\n\tverticalAlignment?: \"top\" | \"center\" | \"bottom\" | null\n\tfontSize?: number | null\n\tfontFamily?: string | null\n\twrap?: boolean\n\toverflow?: boolean\n\trotation?: number | \"stacked\" | null\n\ttextColor?: string | null\n\tfillColor?: string | null\n\tborders?: Array<\"top\" | \"right\" | \"bottom\" | \"left\"> | null\n\tnote?: string | null\n\tlink?: string | null\n\tbold?: boolean\n\titalic?: boolean\n\tunderline?: boolean\n\tstrikethrough?: boolean\n\tcheckbox?: boolean\n}>\n\trandomize_range?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n}\n\treplace_text?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tquery: string\n\treplacement: string\n\tregex?: boolean\n\tmatch_case?: boolean\n\tmatch_entire_cell?: boolean\n\tinclude_formulas?: boolean\n\tscope?: \"range\"\n} | {\n\tquery: string\n\treplacement: string\n\tregex?: boolean\n\tmatch_case?: boolean\n\tmatch_entire_cell?: boolean\n\tinclude_formulas?: boolean\n\tscope: \"sheet\"\n\tsheet_id: string\n} | {\n\tquery: string\n\treplacement: string\n\tregex?: boolean\n\tmatch_case?: boolean\n\tmatch_entire_cell?: boolean\n\tinclude_formulas?: boolean\n\tscope: \"workbook\"\n}\n\ttrim_whitespace?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n}\n\tclear_formatting?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n}\n\tremove_duplicates?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tcolumns: Array<string>\n\theader?: boolean\n}\n\tsort_range?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\trules: Array<{\n\tcolumn: string\n\tdirection: \"ascending\" | \"descending\"\n}>\n\theader?: boolean\n}\n\tsplit_text?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tseparator?: string\n}\n\tfill_range?: {\n\tsheet_id: string\n\tfirst_row_id: string\n\tlast_row_id: string\n\tfirst_column_id: string\n\tlast_column_id: string\n\tdirection: \"down\" | \"right\" | \"up\" | \"left\"\n}\n\tadd_sheet?: {\n\tname?: string\n\tafter_sheet_id?: string\n}\n\tpivot_snapshot?: {\n\tsheet_id: string\n\tpivot_id: string\n\tname?: string\n}\n\tpivot_details?: {\n\tsheet_id: string\n\tpivot_id: string\n\tname?: string\n\trow_labels?: Array<string>\n\tcolumn_labels?: Array<string>\n}\n\tduplicate_sheet?: {\n\tsheet_id: string\n\tname?: string\n}\n\tcopy_sheet_from?: {\n\tfile_id: string\n\trevision_id: string\n\tsheet_id: string\n}\n\tmove_sheet?: {\n\tsheet_id: string\n\tanchor_sheet_id: string\n\tposition: \"before\" | \"after\"\n}\n\tappend_lines?: {\n\tsheet_id: string\n\taxis: \"rows\" | \"columns\"\n\tids: Array<string>\n}\n\tinsert_lines?: {\n\tsheet_id: string\n\taxis: \"rows\" | \"columns\"\n\tids: Array<string>\n\tbefore_id: string\n}\n\tdelete_lines?: {\n\tsheet_id: string\n\taxis: \"rows\" | \"columns\"\n\tids: Array<string>\n}\n\timport_data?: {\n\ttext: string\n\tdelimiter?: \"auto\" | \"comma\" | \"tab\" | \"semicolon\"\n\tcustom_separator?: string\n\tplain_text?: boolean\n\tplacement: \"new-sheet\"\n\tsheet_name: string\n} | {\n\ttext: string\n\tdelimiter?: \"auto\" | \"comma\" | \"tab\" | \"semicolon\"\n\tcustom_separator?: string\n\tplain_text?: boolean\n\tplacement: \"cell\" | \"append\" | \"replace\"\n\tsheet_id: string\n\trow_id?: string\n\tcolumn_id?: string\n}\n\tresize_column?: {\n\tsheet_id: string\n\tcolumn_id: string\n\twidth: number | null\n}\n\tresize_row?: {\n\tsheet_id: string\n\trow_id: string\n\theight: number | null\n}\n\tfreeze?: {\n\tsheet_id: string\n\taxis: \"row\" | \"column\"\n\tcount: number\n}\n\tfilter_view?: {\n\tsheet_id: string\n\tview_id: string\n\tview: {\n\tid: string\n\tname: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\theader: boolean\n\tconditions: Record<string, {\n\tmode: \"contains\" | \"notContains\" | \"exact\" | \"notExact\" | \"startsWith\" | \"endsWith\" | \"blank\" | \"nonblank\" | \"numberEquals\" | \"numberNotEquals\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"between\" | \"notBetween\" | \"dateIs\" | \"dateBefore\" | \"dateAfter\" | \"dateOnOrBefore\" | \"dateOnOrAfter\" | \"dateBetween\" | \"dateNotBetween\" | \"datePeriod\" | \"fillColor\" | \"textColor\" | \"customFormula\"\n\tquery: string\n\tupperQuery?: string\n\texcludedValues?: Array<string>\n}>\n} | null\n}\n\tnamed_range?: {\n\tname: string\n\trange: {\n\tsheetId: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n} | null\n}\n\tchart?: {\n\tsheet_id: string\n\tchart_id: string\n\tchart: {\n\tid: string\n\tkind: \"column\" | \"grouped-column\" | \"bar\" | \"stacked-bar\" | \"percent-bar\" | \"percent-column\" | \"area\" | \"stacked-area\" | \"percent-area\" | \"line\" | \"combo\" | \"doughnut\" | \"pie\" | \"scatter\" | \"bubble\" | \"waterfall\" | \"annotated-timeline\" | \"stock\" | \"box-whisker\" | \"gauge\" | \"radar\" | \"treemap\" | \"org\" | \"table\" | \"histogram\" | \"scorecard\"\n\ttitle?: string\n\txAxisTitle?: string\n\tyAxisTitle?: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\theader: boolean\n\ttranspose?: true\n\tfirstFieldAsLabels?: boolean\n\taggregation?: \"sum\" | \"average\" | \"count\" | \"minimum\" | \"maximum\"\n\tlineSeries?: Array<string>\n\tmarkColors?: Record<string, string>\n\thideLegend?: true\n\tlegendPosition?: \"top\" | \"bottom\" | \"left\" | \"right\"\n\tshowTrendline?: true\n\ttrendlineModel?: \"exponential\" | \"logarithmic\" | \"power\" | \"polynomial\"\n\tpolynomialDegree?: number\n\tmovingAveragePeriod?: number\n\tconnectMissingValues?: true\n\tsmoothLines?: true\n\tpointRadius?: 0 | 2 | 4 | 6\n\tshowDataLabels?: true\n\thideWaterfallTotal?: true\n\tgaugeThresholds?: Array<never>\n\ttablePageSize?: 10 | 25 | 50 | 100\n\twaterfallSubtotals?: Array<{\n\trow: string\n\tcolumn: string\n\tlabel?: string\n\tuseCellValue?: true\n}>\n\tsliceLabel?: \"value\" | \"percentage\"\n\thideGridlines?: true\n\treverseDomain?: true\n\tvalueAxisRange?: Array<never>\n\txAxisRange?: Array<never>\n\tlogScatterX?: true\n\tlogScatterY?: true\n\tscatterStyle?: \"straight\" | \"straight-with-markers\" | \"smooth\" | \"smooth-with-markers\"\n\tbucketSize?: number\n\tscorecardBaseline?: {\n\trow: string\n\tcolumn: string\n\tlastRow?: string\n\tlastColumn?: string\n}\n\tscorecardPercent?: true\n\tplacement?: {\n\trow: string\n\tcolumn: string\n\twidth?: number\n\theight?: number\n}\n} | null\n}\n\tpivot?: {\n\tsheet_id: string\n\tpivot_id: string\n\tpivot: {\n\tid: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\tgroupColumn: string\n\tadditionalGroupColumns?: Array<string>\n\t/** Group dates for a pivot row field by calendar periods or recurring date parts. Keys are stable column IDs. */\n\trowDateGroups?: Record<string, \"day\" | \"month\" | \"quarter\" | \"year\" | \"weekday\" | \"dayOfMonth\" | \"dayOfYear\" | \"monthDay\" | \"monthOfYear\" | \"quarterOfYear\" | \"hour\" | \"minute\" | \"second\" | \"hourMinute\" | \"hourMinuteAmPm\">\n\t/** Group dates for a pivot column field by calendar periods or recurring date parts. Keys are stable column IDs. */\n\tcolumnDateGroups?: Record<string, \"day\" | \"month\" | \"quarter\" | \"year\" | \"weekday\" | \"dayOfMonth\" | \"dayOfYear\" | \"monthDay\" | \"monthOfYear\" | \"quarterOfYear\" | \"hour\" | \"minute\" | \"second\" | \"hourMinute\" | \"hourMinuteAmPm\">\n\trowHeadings?: Record<string, string>\n\trowNumberGroups?: Record<string, {\n\tinterval: number\n\tstart?: number\n\tend?: number\n}>\n\tcolumnNumberGroups?: Record<string, {\n\tinterval: number\n\tstart?: number\n\tend?: number\n}>\n\tcolumnGroupColumns?: Array<string>\n\tshowSubtotals?: true\n\tcompactRows?: true\n\thideRepeatedRowLabels?: true\n\thideTotalsRow?: true\n\thideTotalsColumn?: true\n\trowOrder?: \"label-asc\" | \"label-desc\" | \"value-asc\" | \"value-desc\"\n\tcolumnOrder?: \"label-asc\" | \"label-desc\" | \"value-asc\" | \"value-desc\"\n\trowLimit?: number\n\tcolumnLimit?: number\n\trowSortValue?: number\n\tcolumnSortValue?: number\n\tvalueColumn: string\n\toperation: \"sum\" | \"average\" | \"count\" | \"countNumbers\" | \"minimum\" | \"maximum\" | \"countUnique\" | \"median\" | \"product\" | \"variance\" | \"variancePopulation\" | \"standardDeviation\" | \"standardDeviationPopulation\"\n\tvalueHeading?: string\n\tshowAs?: \"grand\" | \"row\" | \"column\"\n\tadditionalValues?: Array<{\n\tvalueColumn: string\n\toperation: \"sum\" | \"average\" | \"count\" | \"countNumbers\" | \"minimum\" | \"maximum\" | \"countUnique\" | \"median\" | \"product\" | \"variance\" | \"variancePopulation\" | \"standardDeviation\" | \"standardDeviationPopulation\"\n\tvalueHeading?: string\n\tshowAs?: \"grand\" | \"row\" | \"column\"\n}>\n\tfilters?: Array<{\n\tcolumn: string\n\tcondition?: {\n\tmode: \"contains\" | \"notContains\" | \"exact\" | \"notExact\" | \"startsWith\" | \"endsWith\" | \"blank\" | \"nonblank\" | \"numberEquals\" | \"numberNotEquals\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"between\" | \"notBetween\" | \"dateIs\" | \"dateBefore\" | \"dateAfter\" | \"dateOnOrBefore\" | \"dateOnOrAfter\" | \"dateBetween\" | \"dateNotBetween\" | \"datePeriod\"\n\tquery: string\n\tupperQuery?: string\n\tqueryCell?: {\n\trow: string\n\tcolumn: string\n}\n\tupperQueryCell?: {\n\trow: string\n\tcolumn: string\n}\n\tqueryColumn?: string\n\tupperQueryColumn?: string\n}\n\tvalues?: Array<string>\n}>\n} | null\n}\n\tconditional_format?: {\n\tsheet_id: string\n\trule_id: string\n\trule: {\n\tid: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\tkind: \"bandedRows\" | \"scale\" | \"formula\" | \"blank\" | \"notBlank\" | \"contains\" | \"notContains\" | \"startsWith\" | \"endsWith\" | \"textEquals\" | \"dateIs\" | \"datePeriod\" | \"dateBefore\" | \"dateAfter\" | \"dateOnOrBefore\" | \"dateOnOrAfter\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"equal\" | \"notEqual\" | \"between\" | \"notBetween\"\n\tvalue: string\n\tupper?: string\n\twildcards?: true\n\tcolor: \"green\" | \"amber\" | \"red\" | string\n\thideFill?: true\n\ttextColor?: string\n\tbandColors?: {\n\tfirst: string\n\tsecond: string\n\theader?: string\n\tfooter?: string\n}\n\tpriority?: number\n\tbold?: true\n\titalic?: true\n\tunderline?: true\n\tstrikethrough?: true\n\tupperColor?: \"green\" | \"amber\" | \"red\" | string\n\tmidpoint?: string\n\tmidpointColor?: \"green\" | \"amber\" | \"red\" | string\n\tscaleTypes?: {\n\tminimum?: \"percent\" | \"percentile\"\n\tmidpoint?: \"percent\" | \"percentile\"\n\tmaximum?: \"percent\" | \"percentile\"\n}\n\tcreatedAt: string\n} | null\n\tplacement?: \"current\" | \"top\" | \"bottom\" | \"up\" | \"down\"\n}\n\tdropdown?: {\n\tsheet_id: string\n\trule_id: string\n\trule: {\n\tid: string\n\tsource?: {\n\tsheetId: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n}\n\tallowInvalid?: true\n\tvalidation?: {\n\tkind: \"validDate\"\n} | {\n\tkind: \"number\" | \"date\" | \"textLength\"\n\toperator?: \"between\" | \"notBetween\" | \"greater\" | \"greaterOrEqual\" | \"less\" | \"lessOrEqual\" | \"equal\" | \"notEqual\"\n\twholeNumbers?: true\n\tminimum: number\n\tmaximum?: number\n} | {\n\tkind: \"text\"\n\toperator: \"contains\" | \"notContains\" | \"equal\" | \"email\" | \"url\"\n\tvalue?: string\n}\n\tdisplayStyle?: \"arrow\" | \"chip\" | \"plain\"\n\toptionColors?: Array<{\n\toption: string\n\tcolor: string\n}>\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n\toptions: Array<string>\n\tcreatedAt: string\n} | null\n}\n\tline_visibility?: {\n\tsheet_id: string\n\taxis: \"row\" | \"column\"\n\tids: Array<string>\n\thidden: boolean\n}\n\tline_group?: {\n\tsheet_id: string\n\tgroup_id: string\n\tgroup: {\n\tid: string\n\taxis: \"row\" | \"column\"\n\tfirst: string\n\tlast: string\n\tcollapsed?: true\n} | null\n}\n\tmerge_cells?: {\n\tsheet_id: string\n\tchanges: Array<{\n\tid: string\n\tmerge: {\n\tid: string\n\tfirstRow: string\n\tlastRow: string\n\tfirstColumn: string\n\tlastColumn: string\n} | null\n}>\n}\n\tsheet_tab_color?: {\n\tsheet_id: string\n\tcolor: string | null\n}\n\tsheet_visibility?: {\n\tsheet_id: string\n\thidden: boolean\n}\n\tsheet_gridlines?: {\n\tsheet_id: string\n\tvisible: boolean\n}\n\tdelete_sheet?: {\n\tsheet_id: string\n}\n\trename_sheet?: {\n\tsheet_id: string\n\tname: string\n}\n}",
+					"outputTypeDefinition": "type WorkbookPatchOutput = {\n\tok: true\n\tfile: {\n\tid: string\n\tname: string\n\tmediaType: string\n\tencoding?: \"utf8\" | \"base64\"\n\tparentId?: string\n\tmetadataVersion?: number\n\tcollaboration?: boolean\n\t/** Live collaboration version. Use this as base_revision_id when present. revisionId and revisions identify immutable checkpoints. */\n\theadVersion?: string\n\theadBytes?: number\n\taccessMode?: \"inherit\" | \"restricted\"\n\ttrashedAt?: string\n\trevisionId: string | null\n\tcreatedAt: string\n\tupdatedAt: string\n\trevisions: Array<{\n\tstorageId?: string\n\tcollaborationBytes?: number\n\tcollaborationSha256?: string\n\tid: string\n\tbytes: number\n\tsha256: string\n\tcreatedAt: string\n\tauthor: string\n}>\n\thistoryCursor?: string | null\n\trevisionCount?: number\n\tcontent: string\n}\n} | {\n\tok: false\n\tcode: \"revision_conflict\"\n\tcurrent_revision_id: string | null\n\tcurrent: string\n\tproposed: string\n}"
 				},
 				{
 					"name": "fileManage",
@@ -58343,7 +66450,7 @@ export const capabilityManifest = {
 				{
 					"name": "jobRunNow",
 					"domain": "jobs",
-					"description": "Run an existing scheduled job immediately by id using the normal job runtime, then return the updated job state and execution result for debugging. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`.",
+					"description": "Run an existing scheduled job immediately by id. By default, return an in_progress status and run_id as soon as the run starts. Poll runGet with that id. Pass wait: true to wait briefly for the updated job state and execution result; if the job is still running when the wait ends, return the same in_progress response. Recurring schedules belong on a package (`kody.jobs`); deferred one-shots use `workflows.create`.",
 					"keywords": [
 						"job",
 						"run",
@@ -58370,6 +66477,10 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"description": "Existing job id to execute immediately."
+							},
+							"wait": {
+								"description": "Wait briefly for the result. Defaults to false, which returns a run id as soon as the run starts.",
+								"type": "boolean"
 							}
 						},
 						"required": [
@@ -58379,280 +66490,311 @@ export const capabilityManifest = {
 					},
 					"outputSchema": {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"job": {
+						"oneOf": [
+							{
 								"type": "object",
 								"properties": {
-									"job_id": {
+									"status": {
+										"type": "string",
+										"const": "completed"
+									},
+									"run_id": {
 										"type": "string"
 									},
-									"name": {
-										"type": "string"
-									},
-									"source_id": {
-										"type": "string"
-									},
-									"published_commit": {
-										"type": [
-											"string",
-											"null"
-										]
-									},
-									"storage_id": {
-										"type": "string"
-									},
-									"params": {
+									"job": {
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"job_id": {
+												"type": "string"
+											},
+											"name": {
+												"type": "string"
+											},
+											"source_id": {
+												"type": "string"
+											},
+											"published_commit": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"storage_id": {
+												"type": "string"
+											},
+											"params": {
+												"type": "object",
+												"propertyNames": {
+													"type": "string"
+												},
+												"additionalProperties": {}
+											},
+											"schedule": {
+												"oneOf": [
+													{
+														"type": "object",
+														"properties": {
+															"type": {
+																"type": "string",
+																"const": "interval"
+															},
+															"every": {
+																"type": "string",
+																"minLength": 1,
+																"description": "Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units."
+															}
+														},
+														"required": [
+															"type",
+															"every"
+														],
+														"additionalProperties": false
+													},
+													{
+														"type": "object",
+														"properties": {
+															"type": {
+																"type": "string",
+																"const": "cron"
+															},
+															"expression": {
+																"type": "string",
+																"minLength": 1,
+																"description": "Standard 5-field cron expression: minute hour day-of-month month day-of-week."
+															}
+														},
+														"required": [
+															"type",
+															"expression"
+														],
+														"additionalProperties": false
+													}
+												],
+												"description": "Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...)."
+											},
+											"schedule_summary": {
+												"type": "string"
+											},
+											"timezone": {
+												"type": "string"
+											},
+											"enabled": {
+												"type": "boolean"
+											},
+											"disabled_reason": {
+												"description": "Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on.",
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"kill_switch_enabled": {
+												"type": "boolean"
+											},
+											"expires_at": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"expired": {
+												"type": "boolean"
+											},
+											"created_at": {
+												"type": "string"
+											},
+											"updated_at": {
+												"type": "string"
+											},
+											"last_run_at": {
+												"type": "string"
+											},
+											"last_run_status": {
+												"type": "string",
+												"enum": [
+													"success",
+													"error"
+												]
+											},
+											"last_run_error": {
+												"type": "string"
+											},
+											"last_duration_ms": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"next_run_at": {
+												"type": "string"
+											},
+											"run_count": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"success_count": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"error_count": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"run_history": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"id": {
+															"description": "Run record id for drill-down with runGet when available.",
+															"type": "string"
+														},
+														"started_at": {
+															"type": "string"
+														},
+														"finished_at": {
+															"type": "string"
+														},
+														"status": {
+															"type": "string",
+															"enum": [
+																"success",
+																"error"
+															]
+														},
+														"duration_ms": {
+															"type": "integer",
+															"minimum": 0,
+															"maximum": 9007199254740991
+														},
+														"error": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"started_at",
+														"finished_at",
+														"status",
+														"duration_ms"
+													],
+													"additionalProperties": false
+												}
+											},
+											"enablement_hint": {
+												"description": "When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement.",
+												"type": [
+													"string",
+													"null"
+												]
+											}
 										},
-										"additionalProperties": {}
+										"required": [
+											"job_id",
+											"name",
+											"source_id",
+											"published_commit",
+											"storage_id",
+											"schedule",
+											"schedule_summary",
+											"timezone",
+											"enabled",
+											"disabled_reason",
+											"kill_switch_enabled",
+											"expires_at",
+											"expired",
+											"created_at",
+											"updated_at",
+											"next_run_at",
+											"run_count",
+											"success_count",
+											"error_count",
+											"run_history",
+											"enablement_hint"
+										],
+										"additionalProperties": false
 									},
-									"schedule": {
+									"execution": {
 										"oneOf": [
 											{
 												"type": "object",
 												"properties": {
-													"type": {
-														"type": "string",
-														"const": "interval"
+													"ok": {
+														"type": "boolean",
+														"const": true
 													},
-													"every": {
-														"type": "string",
-														"minLength": 1,
-														"description": "Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units."
+													"result": {},
+													"logs": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													}
 												},
 												"required": [
-													"type",
-													"every"
+													"ok",
+													"logs"
 												],
 												"additionalProperties": false
 											},
 											{
 												"type": "object",
 												"properties": {
-													"type": {
-														"type": "string",
-														"const": "cron"
+													"ok": {
+														"type": "boolean",
+														"const": false
 													},
-													"expression": {
-														"type": "string",
-														"minLength": 1,
-														"description": "Standard 5-field cron expression: minute hour day-of-month month day-of-week."
+													"error": {
+														"type": "string"
+													},
+													"logs": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
 													}
 												},
 												"required": [
-													"type",
-													"expression"
+													"ok",
+													"error",
+													"logs"
 												],
 												"additionalProperties": false
 											}
-										],
-										"description": "Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...)."
-									},
-									"schedule_summary": {
-										"type": "string"
-									},
-									"timezone": {
-										"type": "string"
-									},
-									"enabled": {
-										"type": "boolean"
-									},
-									"disabled_reason": {
-										"description": "Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on.",
-										"type": [
-											"string",
-											"null"
-										]
-									},
-									"kill_switch_enabled": {
-										"type": "boolean"
-									},
-									"expires_at": {
-										"type": [
-											"string",
-											"null"
-										]
-									},
-									"expired": {
-										"type": "boolean"
-									},
-									"created_at": {
-										"type": "string"
-									},
-									"updated_at": {
-										"type": "string"
-									},
-									"last_run_at": {
-										"type": "string"
-									},
-									"last_run_status": {
-										"type": "string",
-										"enum": [
-											"success",
-											"error"
-										]
-									},
-									"last_run_error": {
-										"type": "string"
-									},
-									"last_duration_ms": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"next_run_at": {
-										"type": "string"
-									},
-									"run_count": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"success_count": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"error_count": {
-										"type": "integer",
-										"minimum": 0,
-										"maximum": 9007199254740991
-									},
-									"run_history": {
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"id": {
-													"description": "Run record id for drill-down with runGet when available.",
-													"type": "string"
-												},
-												"started_at": {
-													"type": "string"
-												},
-												"finished_at": {
-													"type": "string"
-												},
-												"status": {
-													"type": "string",
-													"enum": [
-														"success",
-														"error"
-													]
-												},
-												"duration_ms": {
-													"type": "integer",
-													"minimum": 0,
-													"maximum": 9007199254740991
-												},
-												"error": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"started_at",
-												"finished_at",
-												"status",
-												"duration_ms"
-											],
-											"additionalProperties": false
-										}
-									},
-									"enablement_hint": {
-										"description": "When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement.",
-										"type": [
-											"string",
-											"null"
 										]
 									}
 								},
 								"required": [
-									"job_id",
-									"name",
-									"source_id",
-									"published_commit",
-									"storage_id",
-									"schedule",
-									"schedule_summary",
-									"timezone",
-									"enabled",
-									"disabled_reason",
-									"kill_switch_enabled",
-									"expires_at",
-									"expired",
-									"created_at",
-									"updated_at",
-									"next_run_at",
-									"run_count",
-									"success_count",
-									"error_count",
-									"run_history",
-									"enablement_hint"
+									"status",
+									"run_id",
+									"job",
+									"execution"
 								],
 								"additionalProperties": false
 							},
-							"execution": {
-								"oneOf": [
-									{
-										"type": "object",
-										"properties": {
-											"ok": {
-												"type": "boolean",
-												"const": true
-											},
-											"result": {},
-											"logs": {
-												"type": "array",
-												"items": {
-													"type": "string"
-												}
-											}
-										},
-										"required": [
-											"ok",
-											"logs"
-										],
-										"additionalProperties": false
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "in_progress"
 									},
-									{
-										"type": "object",
-										"properties": {
-											"ok": {
-												"type": "boolean",
-												"const": false
-											},
-											"error": {
-												"type": "string"
-											},
-											"logs": {
-												"type": "array",
-												"items": {
-													"type": "string"
-												}
-											}
-										},
-										"required": [
-											"ok",
-											"error",
-											"logs"
-										],
-										"additionalProperties": false
+									"run_id": {
+										"type": "string",
+										"description": "Poll runGet with this run_id."
 									}
-								]
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
 							}
-						},
-						"required": [
-							"job",
-							"execution"
-						],
-						"additionalProperties": false
+						]
 					},
-					"inputTypeDefinition": "type JobRunNowInput = {\n\t/** Existing job id to execute immediately. */\n\tid: string\n}",
-					"outputTypeDefinition": "type JobRunNowOutput = {\n\tjob: {\n\tjob_id: string\n\tname: string\n\tsource_id: string\n\tpublished_commit: string | null\n\tstorage_id: string\n\tparams?: Record<string, unknown>\n\t/** Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...). */\n\tschedule: {\n\ttype: \"interval\"\n\t/** Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units. */\n\tevery: string\n} | {\n\ttype: \"cron\"\n\t/** Standard 5-field cron expression: minute hour day-of-month month day-of-week. */\n\texpression: string\n}\n\tschedule_summary: string\n\ttimezone: string\n\tenabled: boolean\n\t/** Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on. */\n\tdisabled_reason: string | null\n\tkill_switch_enabled: boolean\n\texpires_at: string | null\n\texpired: boolean\n\tcreated_at: string\n\tupdated_at: string\n\tlast_run_at?: string\n\tlast_run_status?: \"success\" | \"error\"\n\tlast_run_error?: string\n\tlast_duration_ms?: number\n\tnext_run_at: string\n\trun_count: number\n\tsuccess_count: number\n\terror_count: number\n\trun_history: Array<{\n\t/** Run record id for drill-down with runGet when available. */\n\tid?: string\n\tstarted_at: string\n\tfinished_at: string\n\tstatus: \"success\" | \"error\"\n\tduration_ms: number\n\terror?: string\n}>\n\t/** When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement. */\n\tenablement_hint: string | null\n}\n\texecution: {\n\tok: true\n\tresult?: unknown\n\tlogs: Array<string>\n} | {\n\tok: false\n\terror: string\n\tlogs: Array<string>\n}\n}"
+					"inputTypeDefinition": "type JobRunNowInput = {\n\t/** Existing job id to execute immediately. */\n\tid: string\n\t/** Wait briefly for the result. Defaults to false, which returns a run id as soon as the run starts. */\n\twait?: boolean\n}",
+					"outputTypeDefinition": "type JobRunNowOutput = {\n\tstatus: \"completed\"\n\trun_id: string\n\tjob: {\n\tjob_id: string\n\tname: string\n\tsource_id: string\n\tpublished_commit: string | null\n\tstorage_id: string\n\tparams?: Record<string, unknown>\n\t/** Recurring package schedule (cron or interval). One-shot delayed work uses workflows.create(...). */\n\tschedule: {\n\ttype: \"interval\"\n\t/** Recurring interval such as 15m, 1h, or 1d using ms, s, m, h, or d units. */\n\tevery: string\n} | {\n\ttype: \"cron\"\n\t/** Standard 5-field cron expression: minute hour day-of-month month day-of-week. */\n\texpression: string\n}\n\tschedule_summary: string\n\ttimezone: string\n\tenabled: boolean\n\t/** Why the job is off: the reason given when someone turned it off, or what Kody did (expiry or auto-disable). Null while the job is on. */\n\tdisabled_reason: string | null\n\tkill_switch_enabled: boolean\n\texpires_at: string | null\n\texpired: boolean\n\tcreated_at: string\n\tupdated_at: string\n\tlast_run_at?: string\n\tlast_run_status?: \"success\" | \"error\"\n\tlast_run_error?: string\n\tlast_duration_ms?: number\n\tnext_run_at: string\n\trun_count: number\n\tsuccess_count: number\n\terror_count: number\n\trun_history: Array<{\n\t/** Run record id for drill-down with runGet when available. */\n\tid?: string\n\tstarted_at: string\n\tfinished_at: string\n\tstatus: \"success\" | \"error\"\n\tduration_ms: number\n\terror?: string\n}>\n\t/** When the job is enabled but has no on enablement (or only paused ones), an agent-directed message that includes the exact enablementEnable call. Null when the job is off or already has an on enablement. */\n\tenablement_hint: string | null\n}\n\texecution: {\n\tok: true\n\tresult?: unknown\n\tlogs: Array<string>\n} | {\n\tok: false\n\terror: string\n\tlogs: Array<string>\n}\n} | {\n\tstatus: \"in_progress\"\n\t/** Poll runGet with this run_id. */\n\trun_id: string\n}"
 				},
 				{
 					"name": "workflowRunList",
@@ -61726,7 +69868,7 @@ export const capabilityManifest = {
 								"type": "string",
 								"minLength": 1,
 								"maxLength": 8000,
-								"description": "Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Do not include secrets or unrelated private content."
+								"description": "Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Details should use Markdown: bold labels for sections, numbered steps to reproduce, inline code for names and IDs, and block quotes for verbatim errors. Avoid raw HTML, images, and link syntax. Write URLs as plain text. Do not include secrets or unrelated private content."
 							},
 							"user_confirmed": {
 								"type": "boolean",
@@ -61765,7 +69907,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type MetaPlatformFeedbackSubmitInput = {\n\t/** Stable feedback category: \"bug\" for reproducible defects, \"friction\" for capability/guide/package text that caused a wrong turn, \"experience\" for a poor overall experience, \"suggestion\" for a problem-first improvement idea, \"cancellation\" for why the user is ending a paid subscription, \"other\" when nothing fits. */\n\tcategory: \"friction\" | \"bug\" | \"experience\" | \"suggestion\" | \"cancellation\" | \"other\"\n\t/** Specific, scannable summary naming the affected area and symptom or need (1–200 characters); admins triage from this line alone, so avoid vague summaries like \"search is broken\". */\n\tsummary: string\n\t/** Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Do not include secrets or unrelated private content. */\n\tdetails: string\n\t/** Must be true only after the agent shows the exact proposed summary and details and the user explicitly approves sending them, with the account user id, username, and email, immediately to deployment admins through admin-configured notifications, after being told that copies already delivered outside Kody may remain after Kody account deletion under the deployment operator’s retention and deletion controls. */\n\tuser_confirmed: true\n}",
+					"inputTypeDefinition": "type MetaPlatformFeedbackSubmitInput = {\n\t/** Stable feedback category: \"bug\" for reproducible defects, \"friction\" for capability/guide/package text that caused a wrong turn, \"experience\" for a poor overall experience, \"suggestion\" for a problem-first improvement idea, \"cancellation\" for why the user is ending a paid subscription, \"other\" when nothing fits. */\n\tcategory: \"friction\" | \"bug\" | \"experience\" | \"suggestion\" | \"cancellation\" | \"other\"\n\t/** Specific, scannable summary naming the affected area and symptom or need (1–200 characters); admins triage from this line alone, so avoid vague summaries like \"search is broken\". */\n\tsummary: string\n\t/** Feedback details (1–8000 characters), one issue per submission: goal context, exact capability or package names, minimal reproduction steps, expected vs actual behavior, verbatim error text, frequency, impact, and any workaround. Details should use Markdown: bold labels for sections, numbered steps to reproduce, inline code for names and IDs, and block quotes for verbatim errors. Avoid raw HTML, images, and link syntax. Write URLs as plain text. Do not include secrets or unrelated private content. */\n\tdetails: string\n\t/** Must be true only after the agent shows the exact proposed summary and details and the user explicitly approves sending them, with the account user id, username, and email, immediately to deployment admins through admin-configured notifications, after being told that copies already delivered outside Kody may remain after Kody account deletion under the deployment operator’s retention and deletion controls. */\n\tuser_confirmed: true\n}",
 					"outputTypeDefinition": "type MetaPlatformFeedbackSubmitOutput = {\n\t/** Submitted feedback id. Pass to metaPlatformFeedbackGet to check status later, or use metaPlatformFeedbackList to browse the signed-in user's submissions. */\n\tfeedback_id: string\n\tstatus: \"open\"\n\tcreated_at: string\n}"
 				},
 				{
@@ -62053,7 +70195,7 @@ export const capabilityManifest = {
 				{
 					"name": "cliCredentialBootstrap",
 					"domain": "meta",
-					"description": "On MCP, call the api tool with operationId cliCredentialBootstrap, then run the returned cli_command. Hosted and --local execute cannot call it. The one-use kody_bc_… redeems over HTTPS for the same stored kody_at_… token as kody login (never returned here; 14-day idle, 3-month max). Pass scopes or lifetime only to narrow it. No second OAuth or tokenCreate on MCP. Humans already signed in can skip; CI/headless may mint directly. Never paste tokens into chat. Tokens require an explicit lifetime: lifetime \"short\" (3600s idle / 86400s max) or \"long\" (1209600s idle / 7776000s max), or both idle_ttl_seconds (60-1209600) and max_lifetime_seconds (up to 7776000). Each successful request slides expires_at forward, never past max_expires_at. At most 500 active tokens per account; a new mint reclaims the active token(s) with the least remaining life (sooner of idle deadline and absolute expiry), never the caller's own token.",
+					"description": "On MCP, call the api tool with operationId cliCredentialBootstrap, then run the returned cli_command. Hosted and --local execute cannot call it. The one-use kody_bc_… redeems over HTTPS for the same stored kody_at_… token as kody login (never returned here; 14-day idle, 3-month max). Pass scopes or lifetime only to narrow it. No second OAuth or tokenCreate on MCP. Humans already signed in can skip; CI/headless may mint directly. Never paste tokens into chat. Tokens require an explicit lifetime: lifetime \"short\" (3600s idle / 86400s max) or \"long\" (1209600s idle / 7776000s max), or both idle_ttl_seconds (60-1209600) and max_lifetime_seconds (up to 7776000). Each successful request slides expires_at forward, never past max_expires_at. At most 500 active tokens per account in each token pool. A mint at the cap may reclaim the least recently active tokens only after more than 24 hours of inactivity, never the caller's own token. If too few qualify, the mint is refused.",
 					"keywords": [
 						"cli",
 						"local execute",
@@ -62539,7 +70681,9 @@ export const capabilityManifest = {
 				"profile token",
 				"scoped access",
 				"expiry",
-				"experiment"
+				"experiment",
+				"ci oidc",
+				"trusted publishing"
 			],
 			"capabilities": [
 				{
@@ -62815,6 +70959,612 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type ProfileRevokeInput = {\n\t/** Profile id (prf_...). */\n\tprofile_id: string\n}"
+				},
+				{
+					"name": "profileOidcIssuerList",
+					"domain": "profiles",
+					"description": "List the CI OIDC issuers trust rules in this org can use: built-in issuers (GitHub Actions) and custom issuers the org added (labeled custom, with their URL). Each lists its identity claims (a rule needs one) and suggested claims. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"list issuers"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "org:read",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerListInput = Record<string, never>"
+				},
+				{
+					"name": "profileOidcIssuerCreate",
+					"domain": "profiles",
+					"description": "Add a custom CI OIDC issuer to this org (owners and admins). Kody reads its OpenID discovery document and keys over HTTPS (public hosts only) before saving. A built-in issuer URL cannot be added as custom. At most 10 per org. Owners are emailed. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"add issuer",
+						"gitlab",
+						"circleci",
+						"buildkite"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "org:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"issuer_url": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 500,
+								"description": "Exact `iss` value the CI system puts in its tokens (https)."
+							},
+							"label": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 80,
+								"description": "Name shown to people."
+							},
+							"preset": {
+								"description": "Claim preset (gitlab, circleci, buildkite, or generic). Default generic.",
+								"type": "string",
+								"enum": [
+									"github-actions",
+									"gitlab",
+									"circleci",
+									"buildkite",
+									"generic"
+								]
+							},
+							"pinned_key_thumbprints": {
+								"anyOf": [
+									{
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin."
+							}
+						},
+						"required": [
+							"issuer_url",
+							"label"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerCreateInput = {\n\t/** Exact `iss` value the CI system puts in its tokens (https). */\n\tissuer_url: string\n\t/** Name shown to people. */\n\tlabel: string\n\t/** Claim preset (gitlab, circleci, buildkite, or generic). Default generic. */\n\tpreset?: \"github-actions\" | \"gitlab\" | \"circleci\" | \"buildkite\" | \"generic\"\n\t/** Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin. */\n\tpinned_key_thumbprints?: Array<string> | null\n}"
+				},
+				{
+					"name": "profileOidcIssuerUpdate",
+					"domain": "profiles",
+					"description": "Rename a custom CI OIDC issuer or set or clear its key pins. The issuer URL cannot change; add a new issuer instead. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"key pinning"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "org:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"issuer_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Custom issuer id (oidci_...)."
+							},
+							"label": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 80
+							},
+							"pinned_key_thumbprints": {
+								"anyOf": [
+									{
+										"maxItems": 20,
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									},
+									{
+										"type": "null"
+									}
+								],
+								"description": "Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin."
+							}
+						},
+						"required": [
+							"issuer_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerUpdateInput = {\n\t/** Custom issuer id (oidci_...). */\n\tissuer_id: string\n\tlabel?: string\n\t/** Optional key pins: RFC 7638 SHA-256 JWK thumbprints. When set, Kody accepts only tokens signed by these keys. null clears the pin. */\n\tpinned_key_thumbprints?: Array<string> | null\n}"
+				},
+				{
+					"name": "profileOidcIssuerDelete",
+					"domain": "profiles",
+					"description": "Delete a custom CI OIDC issuer. Refused while any trust rule uses it. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"issuer",
+						"delete issuer"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "org:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"issuer_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Custom issuer id (oidci_...)."
+							}
+						},
+						"required": [
+							"issuer_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcIssuerDeleteInput = {\n\t/** Custom issuer id (oidci_...). */\n\tissuer_id: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleList",
+					"domain": "profiles",
+					"description": "List the CI OIDC trust rules on one of your profiles: issuer, claim conditions, scopes, token lifetime, and last use. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"list trust rules"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "profile:manage",
+					"contextRuns": "allow",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"profile_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Profile id (prf_...)."
+							}
+						},
+						"required": [
+							"profile_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleListInput = {\n\t/** Profile id (prf_...). */\n\tprofile_id: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleCreate",
+					"domain": "profiles",
+					"description": "Let CI jobs act as one of your profiles: add a trust rule (issuer plus claim conditions). A job whose OIDC token matches can exchange it at POST /v1/oidc/token (or `kody auth oidc`) for a short-lived token bound to the profile. GitHub pull request runs are always refused. Owners are emailed. At most 20 rules per profile. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"add trust rule"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": false,
+					"orgPermission": "profile:manage",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"profile_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Profile id (prf_...)."
+							},
+							"issuer": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Issuer id from profileOidcIssuerList: a built-in id such as github-actions, or a custom issuer id (oidci_...)."
+							},
+							"conditions": {
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "equals"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "one_of"
+												},
+												"values": {
+													"minItems": 1,
+													"maxItems": 50,
+													"type": "array",
+													"items": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 500
+													}
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"values"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "glob"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										}
+									]
+								},
+								"description": "Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref."
+							},
+							"scopes": {
+								"minItems": 1,
+								"maxItems": 64,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								},
+								"description": "API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach."
+							},
+							"token_lifetime_seconds": {
+								"type": "integer",
+								"minimum": 60,
+								"maximum": 21600,
+								"description": "Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry."
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"profile_id",
+							"issuer",
+							"conditions",
+							"scopes"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleCreateInput = {\n\t/** Profile id (prf_...). */\n\tprofile_id: string\n\t/** Issuer id from profileOidcIssuerList: a built-in id such as github-actions, or a custom issuer id (oidci_...). */\n\tissuer: string\n\t/** Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref. */\n\tconditions: Array<{\n\tclaim: string\n\top: \"equals\"\n\tvalue: string\n} | {\n\tclaim: string\n\top: \"one_of\"\n\tvalues: Array<string>\n} | {\n\tclaim: string\n\top: \"glob\"\n\tvalue: string\n}>\n\t/** API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach. */\n\tscopes: Array<string>\n\t/** Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry. */\n\ttoken_lifetime_seconds?: number\n\tdescription?: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleUpdate",
+					"domain": "profiles",
+					"description": "Change a CI OIDC trust rule on one of your profiles. Omitted fields stay the same; conditions replace the whole list. Owners are emailed when the issuer, conditions, or scopes change. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"edit trust rule"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "profile:manage",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"rule_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Trust rule id (oidctr_...)."
+							},
+							"issuer": {
+								"type": "string",
+								"minLength": 1
+							},
+							"conditions": {
+								"description": "Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref.",
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"oneOf": [
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "equals"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "one_of"
+												},
+												"values": {
+													"minItems": 1,
+													"maxItems": 50,
+													"type": "array",
+													"items": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 500
+													}
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"values"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"claim": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100,
+													"pattern": "^[A-Za-z0-9_.:/-]+$"
+												},
+												"op": {
+													"type": "string",
+													"const": "glob"
+												},
+												"value": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 500
+												}
+											},
+											"required": [
+												"claim",
+												"op",
+												"value"
+											],
+											"additionalProperties": false
+										}
+									]
+								}
+							},
+							"scopes": {
+								"minItems": 1,
+								"maxItems": 64,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								},
+								"description": "API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach."
+							},
+							"token_lifetime_seconds": {
+								"type": "integer",
+								"minimum": 60,
+								"maximum": 21600,
+								"description": "Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry."
+							},
+							"description": {
+								"type": "string",
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"rule_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleUpdateInput = {\n\t/** Trust rule id (oidctr_...). */\n\trule_id: string\n\tissuer?: string\n\t/** Claim conditions that must all match: {claim, op: \"equals\", value}, {claim, op: \"one_of\", values}, or {claim, op: \"glob\", value} (* matches anything). One must be an exact match on an identity claim of the issuer (for GitHub Actions: repository_id, repository_owner_id, or sub); issuer-only rules are refused. Prefer numeric ids over names, and add ref, environment, or job_workflow_ref. */\n\tconditions?: Array<{\n\tclaim: string\n\top: \"equals\"\n\tvalue: string\n} | {\n\tclaim: string\n\top: \"one_of\"\n\tvalues: Array<string>\n} | {\n\tclaim: string\n\top: \"glob\"\n\tvalue: string\n}>\n\t/** API token scopes the exchanged token gets, such as org:execute. The profile grants still decide what it can reach. */\n\tscopes?: Array<string>\n\t/** Seconds the exchanged profile token lasts (default 900, at most 21600). The CLI exchanges again on expiry. */\n\ttoken_lifetime_seconds?: number\n\tdescription?: string\n}"
+				},
+				{
+					"name": "profileOidcTrustRuleDelete",
+					"domain": "profiles",
+					"description": "Delete a CI OIDC trust rule. Tokens already exchanged keep working until they expire; revoke them with tokenRevoke if needed. Guide: guide:ci_oidc.",
+					"keywords": [
+						"ci",
+						"oidc",
+						"trusted publishing",
+						"github actions",
+						"token exchange",
+						"workload identity",
+						"profile",
+						"trust rule",
+						"delete trust rule"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "profile:manage",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"featureFlag": "ci-oidc-exchange",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"rule_id": {
+								"type": "string",
+								"minLength": 1,
+								"description": "Trust rule id (oidctr_...)."
+							}
+						},
+						"required": [
+							"rule_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type ProfileOidcTrustRuleDeleteInput = {\n\t/** Trust rule id (oidctr_...). */\n\trule_id: string\n}"
 				}
 			]
 		},
@@ -64806,6 +73556,13 @@ export const capabilityManifest = {
 								],
 								"description": "Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret."
 							},
+							"app_access_approval_notice": {
+								"description": "Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential).",
+								"type": [
+									"string",
+									"null"
+								]
+							},
 							"status": {
 								"type": "string",
 								"enum": [
@@ -64861,7 +73618,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageSaveInput = {\n\t/** Optional saved package id to update in place. Omit to create a new saved package. */\n\tpackage_id?: string\n\t/** Full package file set to write. Must include package.json at the repo root. */\n\tfiles: Array<{\n\t/** Package-relative file path to write into the saved package repo. */\n\tpath: string\n\t/** Full file contents for this package file. Publish requires non-empty root README.md (human-focused, including a concise Intent section) and AGENTS.md (agent-focused: imports, smoke tests, edge cases). */\n\tcontent: string\n}>\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\t/** Set to true only when the user explicitly approved changing package.json `\"private\"`. This flag does not change repo visibility: catalog listing is `packageUpdate` `changes.visibility`. Leftover `\"private\"` in manifests is ignored for the catalog. */\n\tconfirm_private_visibility_change?: boolean\n}",
-					"outputTypeDefinition": "type PackageSaveOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Follow-up guidance for continuing package work, including the git clone-edit-push lane for coding agents and any pending package secret approvals. */\n\tnext_steps: string\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** published: the saved files are live. held_for_approval: The new commit is built but not live. This internet-visible app now asks for more capabilities than the approved version, so everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url. Approving moves everyone to held_commit. Test the new version with local dev or a dev check. Different from locked and approval_required, which pause a publish before it starts.. merge_request_opened: the protected package changes are ready for owner review. */\n\tstatus: \"published\" | \"held_for_approval\" | \"merge_request_opened\"\n\trequest_id?: string\n\tmerge_request_url?: string\n\t/** The approved commit everyone still runs. */\n\tserving_commit?: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit?: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url?: string\n\t/** Set with held_for_approval: what is held and how to approve. */\n\tmessage?: string\n}"
+					"outputTypeDefinition": "type PackageSaveOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Follow-up guidance for continuing package work, including the git clone-edit-push lane for coding agents and any pending package secret approvals. */\n\tnext_steps: string\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential). */\n\tapp_access_approval_notice?: string | null\n\t/** published: the saved files are live. held_for_approval: The new commit is built but not live. This internet-visible app now asks for more capabilities than the approved version, so everyone, members and the owner included, stays on serving_commit until the owner approves at approval_url. Approving moves everyone to held_commit. Test the new version with local dev or a dev check. Different from locked and approval_required, which pause a publish before it starts.. merge_request_opened: the protected package changes are ready for owner review. */\n\tstatus: \"published\" | \"held_for_approval\" | \"merge_request_opened\"\n\trequest_id?: string\n\tmerge_request_url?: string\n\t/** The approved commit everyone still runs. */\n\tserving_commit?: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit?: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url?: string\n\t/** Set with held_for_approval: what is held and how to approve. */\n\tmessage?: string\n}"
 				},
 				{
 					"name": "packageGet",
@@ -68219,6 +76976,26 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
+													"const": "profile_grant_entry"
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"kind",
+												"permissions"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
 													"const": "realtime_entry"
 												},
 												"anonymousRealtime": {
@@ -68413,7 +77190,694 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageUpdateInput = {\n\t/** Saved package id. */\n\tpackage_id: string\n\tchanges: {\n\t/** When true, hide the package from ranked search discovery by default. */\n\thidden?: boolean\n\t/** When true, protect the default branch and route changes through merge requests. Agents need package:publish to lock. Only the owner can unlock on the website. */\n\tlocked?: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Before setting public, review the package for overly personal content (package_authoring visibility). If anything looks personal, stop, tell the user, suggest generalizing, and wait for explicit go-ahead. Private is owner-only. Changing to private unlists the catalog entry; existing forks keep their copies. Independent of internet_visible. */\n\tvisibility?: \"public\" | \"private\"\n\t/** Internet-visible app serving. Independent of visibility/forkable. Setting true makes the package internet-visible right away when either (1) self-publish applies (the resolved capability set is empty, nothing in the dependency tree declares a credential or another capability, a security audit with verdict pass is recorded for the current published commit + fingerprint, and the caller may package:publish), or (2) the owner already approved the current capability set (matching pin) — then went_public is approved without another Approve click. An unpublished package is refused with an error: publish it first. Otherwise agents cannot approve the capability set: it returns an approval_url for the owner website and self_publish_blocker (or self_publish_error when applying a matching pin failed) says why. When the published version has no security audit, it also returns security_audit: run that audit and record it with packageSecurityAuditRecord using security_audit.args. Recording an audit whose computed verdict is pass re-evaluates the pending request and self-publishes when everything else allows it; otherwise hand the owner approval_url. Calling this again with internet_visible true also re-evaluates. Setting false turns off public app serving (requires confirm_name). */\n\tinternet_visible?: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app?: boolean\n}\n\t/** Required when changes.visibility is private or changes.internet_visible is false. Must equal the package slug (URL name). Confirm with the user first. */\n\tconfirm_name?: string\n}",
-					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n\t/** Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found. */\n\tprotected_main_migration?: {\n\toutcome: string\n\tdefault_branch?: string\n\tdefault_branch_head?: string | null\n\tpending_branch?: string\n\tpending_commit?: string\n\trequest_id?: string\n\trequest_url?: string\n\tbackup_key?: string\n\ttokens_checked?: number\n\ttokens_revoked?: number\n\ttokens_would_revoke?: number\n\terror?: string\n}\n}"
+					"outputTypeDefinition": "type PackageUpdateOutput = {\n\tok: true\n\tpackage: {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n}\n\t/** Present when internet_visible was requested and is waiting on owner Approve (went_public). One Approve on that page records the capability set and turns internet-visible on. */\n\tapproval_url?: string\n\t/** True when other package changes applied but internet-visible is waiting on owner Approve. */\n\tinternet_visible_pending?: boolean\n\t/** Present when internet-visible is pending and the published version has no security audit. Do this before handing the owner approval_url: audit, then record with packageSecurityAuditRecord. */\n\tsecurity_audit?: {\n\tnext_step: string\n\toperation: \"packageSecurityAuditRecord\"\n\thttp_route: string\n\t/** Exact values for packageSecurityAuditRecord. Add summary, criteria (a grade for every rubric criterion in audit_prompt), and optional metadata; the server computes the verdict. */\n\targs: {\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n}\n\t/** What to review and how to record it, as the owner would ask. */\n\taudit_prompt: string\n}\n\t/** Present when internet_visible was turned on without owner Approve because the package declares no credential or capability. The package cannot use any credential while public this way. */\n\tself_published?: true\n\t/** Why internet_visible waits on owner Approve instead of self-publishing: the capability set has credentials or storage to approve, a package in the tree is unpublished, a dependency republished since this package's publish (stale_dependencies: publish this package again), the tree declares credentials, the tree declares other capabilities, the current published commit + fingerprint has no security audit (not_audited) or one whose computed verdict is fix_first or do_not_approve (audit_not_passed), or the caller may not publish this package. For not_audited: audit, record graded criteria that compute verdict pass with packageSecurityAuditRecord; that re-evaluates the pending request. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker: which capability (storage, mounts, jobs, webhooks, credentials, etc.), and for text-detected storage which file and line matched. */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"profile_grant_entry\"\n\tpermissions: Array<string>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable one-or-two sentence explanation of self_publish_blocker, including the approval URL when present. */\n\tself_publish_blocker_message?: string\n\t/** Present when self-publish applied but its approval failed; internet_visible waits on owner Approve at approval_url instead. */\n\tself_publish_error?: string\n\t/** Present when this call locks the package. Reports the protected-main migration result and merge request when pending commits were found. */\n\tprotected_main_migration?: {\n\toutcome: string\n\tdefault_branch?: string\n\tdefault_branch_head?: string | null\n\tpending_branch?: string\n\tpending_commit?: string\n\trequest_id?: string\n\trequest_url?: string\n\tbackup_key?: string\n\ttokens_checked?: number\n\ttokens_revoked?: number\n\ttokens_would_revoke?: number\n\terror?: string\n}\n}"
+				},
+				{
+					"name": "packagePreviewStorageInspect",
+					"domain": "packages",
+					"description": "List buckets for one hosted package preview, or inspect one page of KV entries from a bucket it owns. Does not read live package storage.",
+					"keywords": [
+						"preview",
+						"storage",
+						"inspect",
+						"seed",
+						"kv"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"bucket": {
+								"type": "string",
+								"maxLength": 1024
+							},
+							"after": {
+								"type": "string",
+								"maxLength": 2048
+							}
+						},
+						"required": [
+							"id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"preview_id": {
+								"type": "string"
+							},
+							"artifact_digest": {
+								"type": "string"
+							},
+							"buckets": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"bucket": {
+								"type": "string"
+							},
+							"entries": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"key": {
+											"type": "string"
+										},
+										"value": {}
+									},
+									"required": [
+										"key",
+										"value"
+									],
+									"additionalProperties": false
+								}
+							},
+							"estimatedBytes": {
+								"type": "number"
+							},
+							"truncated": {
+								"type": "boolean"
+							},
+							"nextStartAfter": {
+								"type": [
+									"string",
+									"null"
+								]
+							},
+							"pageSize": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"preview_id",
+							"artifact_digest"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewStorageInspectInput = {\n\tid: string\n\tbucket?: string\n\tafter?: string\n}",
+					"outputTypeDefinition": "type PackagePreviewStorageInspectOutput = {\n\tpreview_id: string\n\tartifact_digest: string\n\tbuckets?: Array<string>\n\tbucket?: string\n\tentries?: Array<{\n\tkey: string\n\tvalue: unknown\n}>\n\testimatedBytes?: number\n\ttruncated?: boolean\n\tnextStartAfter?: string | null\n\tpageSize?: number\n}"
+				},
+				{
+					"name": "packagePreviewFetch",
+					"domain": "packages",
+					"description": "Make a request to the sealed app for one hosted preview. Returns redirects without following them.",
+					"keywords": [
+						"preview",
+						"fetch",
+						"http",
+						"test"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"path": {
+								"type": "string",
+								"maxLength": 4096
+							},
+							"method": {
+								"default": "GET",
+								"type": "string",
+								"enum": [
+									"GET",
+									"HEAD",
+									"POST",
+									"PUT",
+									"PATCH",
+									"DELETE",
+									"OPTIONS"
+								]
+							},
+							"body": {
+								"type": "string",
+								"maxLength": 102400
+							},
+							"headers": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "string"
+								}
+							}
+						},
+						"required": [
+							"id",
+							"path"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"status": {
+								"type": "integer",
+								"minimum": -9007199254740991,
+								"maximum": 9007199254740991
+							},
+							"headers": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "string"
+								}
+							},
+							"body": {
+								"type": "string"
+							},
+							"body_encoding": {
+								"type": "string",
+								"enum": [
+									"text",
+									"base64"
+								]
+							},
+							"truncated": {
+								"type": "boolean"
+							},
+							"url": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"status",
+							"headers",
+							"body",
+							"body_encoding",
+							"truncated",
+							"url"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewFetchInput = {\n\tid: string\n\tpath: string\n\tmethod?: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\" | \"OPTIONS\"\n\tbody?: string\n\theaders?: Record<string, string>\n}",
+					"outputTypeDefinition": "type PackagePreviewFetchOutput = {\n\tstatus: number\n\theaders: Record<string, string>\n\tbody: string\n\tbody_encoding: \"text\" | \"base64\"\n\ttruncated: boolean\n\turl: string\n}"
+				},
+				{
+					"name": "packagePreviewDispatch",
+					"domain": "packages",
+					"description": "Invoke a sealed preview export or manually dispatch a job, webhook, or event to isolated preview storage.",
+					"keywords": [
+						"preview",
+						"invoke",
+						"seed",
+						"job",
+						"webhook",
+						"emit"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"surface": {
+								"type": "string",
+								"enum": [
+									"invoke",
+									"job",
+									"webhook",
+									"emit"
+								]
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 512
+							},
+							"body": {
+								"type": "string",
+								"maxLength": 102400
+							},
+							"dryRun": {
+								"type": "boolean"
+							},
+							"noWait": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"id",
+							"surface",
+							"name"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "dry_run"
+									},
+									"handler": {
+										"type": "string"
+									},
+									"artifact_digest": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"status",
+									"handler",
+									"artifact_digest"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"const": "accepted"
+									},
+									"run_id": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"status": {
+										"type": "string",
+										"enum": [
+											"success",
+											"error"
+										]
+									},
+									"run_id": {
+										"type": "string"
+									},
+									"result": {}
+								},
+								"required": [
+									"status",
+									"run_id"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PackagePreviewDispatchInput = {\n\tid: string\n\tsurface: \"invoke\" | \"job\" | \"webhook\" | \"emit\"\n\tname: string\n\tbody?: string\n\tdryRun?: boolean\n\tnoWait?: boolean\n}",
+					"outputTypeDefinition": "type PackagePreviewDispatchOutput = {\n\tstatus: \"dry_run\"\n\thandler: string\n\tartifact_digest: string\n} | {\n\tstatus: \"accepted\"\n\trun_id: string\n} | {\n\tstatus: \"success\" | \"error\"\n\trun_id: string\n\tresult?: unknown\n}"
+				},
+				{
+					"name": "packagePreviewLogs",
+					"domain": "packages",
+					"description": "Read recent completed run logs for one hosted package preview.",
+					"keywords": [
+						"preview",
+						"logs",
+						"run"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"after": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"id"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"runs": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"sequence": {
+											"type": "integer",
+											"minimum": -9007199254740991,
+											"maximum": 9007199254740991
+										},
+										"run_id": {
+											"type": "string"
+										},
+										"artifact_digest": {
+											"type": "string"
+										},
+										"surface": {
+											"type": "string"
+										},
+										"status": {
+											"type": "string",
+											"enum": [
+												"success",
+												"error"
+											]
+										},
+										"finished_at": {
+											"type": "string"
+										},
+										"logs": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"level": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"level",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"sequence",
+										"run_id",
+										"artifact_digest",
+										"surface",
+										"status",
+										"finished_at",
+										"logs"
+									],
+									"additionalProperties": false
+								}
+							},
+							"next_after": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						},
+						"required": [
+							"runs",
+							"next_after"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewLogsInput = {\n\tid: string\n\tafter?: number\n}",
+					"outputTypeDefinition": "type PackagePreviewLogsOutput = {\n\truns: Array<{\n\tsequence: number\n\trun_id: string\n\tartifact_digest: string\n\tsurface: string\n\tstatus: \"success\" | \"error\"\n\tfinished_at: string\n\tlogs: Array<{\n\tlevel: string\n\tmessage: string\n}>\n}>\n\tnext_after: number\n}"
+				},
+				{
+					"name": "packagePreviewShare",
+					"domain": "packages",
+					"description": "Create, list, or revoke anonymous HTTP-only links to a sealed hosted preview revision. The bearer URL is returned only when created.",
+					"keywords": [
+						"preview",
+						"share",
+						"link",
+						"revoke"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "list"
+									}
+								},
+								"required": [
+									"id",
+									"operation"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"artifactDigest": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									},
+									"ttlSeconds": {
+										"default": 86400,
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 2592000
+									},
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "create"
+									}
+								},
+								"required": [
+									"artifactDigest",
+									"id",
+									"operation"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "revoke"
+									},
+									"shareId": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									}
+								},
+								"required": [
+									"id",
+									"operation",
+									"shareId"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"shares": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"pattern": "^[a-f0-9]{32}$"
+												},
+												"created_at": {
+													"type": "string"
+												},
+												"expires_at": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"created_at",
+												"expires_at"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"shares"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"created_at": {
+										"type": "string"
+									},
+									"expires_at": {
+										"type": "string"
+									},
+									"url": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"id",
+									"created_at",
+									"expires_at",
+									"url"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"revoked": {
+										"type": "boolean",
+										"const": true
+									}
+								},
+								"required": [
+									"id",
+									"revoked"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PackagePreviewShareInput = {\n\tid: string\n\toperation: \"list\"\n} | {\n\tartifactDigest: string\n\tttlSeconds?: number\n\tid: string\n\toperation: \"create\"\n} | {\n\tid: string\n\toperation: \"revoke\"\n\tshareId: string\n}",
+					"outputTypeDefinition": "type PackagePreviewShareOutput = {\n\tshares: Array<{\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n}>\n} | {\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n\turl: string\n} | {\n\tid: string\n\trevoked: true\n}"
+				},
+				{
+					"name": "packagePreviewPromote",
+					"domain": "packages",
+					"description": "Promote an exact hosted preview revision to main and production, or finish publishing the same candidate on retry.",
+					"keywords": [
+						"preview",
+						"promote",
+						"publish"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"artifactDigest": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$"
+							}
+						},
+						"required": [
+							"id",
+							"artifactDigest"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"status": {
+								"type": "string",
+								"enum": [
+									"published",
+									"finish_publishing"
+								]
+							},
+							"commit": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"status",
+							"commit"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewPromoteInput = {\n\tid: string\n\tartifactDigest: string\n}",
+					"outputTypeDefinition": "type PackagePreviewPromoteOutput = {\n\tstatus: \"published\" | \"finish_publishing\"\n\tcommit: string\n}"
 				},
 				{
 					"name": "packagePublishExternalPush",
@@ -68847,6 +78311,13 @@ export const capabilityManifest = {
 									"oidc_webhook_publish_notice": {
 										"description": "Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish.",
 										"type": "string"
+									},
+									"app_access_approval_notice": {
+										"description": "Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential).",
+										"type": [
+											"string",
+											"null"
+										]
 									},
 									"listing": {
 										"type": "object",
@@ -69660,6 +79131,13 @@ export const capabilityManifest = {
 										"description": "Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish.",
 										"type": "string"
 									},
+									"app_access_approval_notice": {
+										"description": "Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential).",
+										"type": [
+											"string",
+											"null"
+										]
+									},
 									"listing": {
 										"type": "object",
 										"properties": {
@@ -70125,6 +79603,13 @@ export const capabilityManifest = {
 										"description": "Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish.",
 										"type": "string"
 									},
+									"app_access_approval_notice": {
+										"description": "Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential).",
+										"type": [
+											"string",
+											"null"
+										]
+									},
 									"listing": {
 										"type": "object",
 										"properties": {
@@ -70421,7 +79906,7 @@ export const capabilityManifest = {
 						]
 					},
 					"inputTypeDefinition": "type PackagePublishExternalPushInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\tallow_force?: boolean\n\t/** Set to true only when the user explicitly approved destructive overwrite of existing package source history. Promoting publishes replace advertised history with a new root commit (and drop leftover session refs); promotePublished:false stays additive. Restorable backups retain prior content — secret scrub of backups still needs packageDelete or an explicit purge. */\n\tconfirm_destructive_overwrite?: boolean\n\tbaseline_published_commit?: string | null\n\texpected_head?: string\n\t/** Publish offload (publish-offload flag): the id of a publish build whose bundles were built by the Kody CLI or an execution context and uploaded for this exact commit. The server re-runs the cheap checks, verifies the uploaded tree and bundles, and only then serves the commit. Set by `kody package publish --build local|context`; agents should not set it by hand. */\n\tpublish_build_id?: string\n\t/** Execution context name or id to build this publish on, or \"cloud\" (execution-contexts and publish-offload flags). Overrides the package's kody.publish.execution.context binding and your chain, and never falls back. Without it, a bound package builds only on its bound context, and any other package follows your execution context chain like execute (contexts in order, Kody cloud last unless the chain is strict). */\n\tcontext?: string\n\tpublish_build_routing?: {\n\tvia: string\n\tfellBackToCloud: boolean\n\treason: string | null\n\tattempts: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n}",
-					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish. */\n\toidc_webhook_publish_notice?: string\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"protected\"\n\tprevious_commit: string | null\n\tpending_commit: string\n\tmerge_request_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish. */\n\toidc_webhook_publish_notice?: string\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"held_for_approval\"\n\tunmappable_credentials_notice?: string | null\n\t/** The package tip before this publish request. */\n\tprevious_commit: string | null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish. */\n\toidc_webhook_publish_notice?: string\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n}"
+					"outputTypeDefinition": "type PackagePublishExternalPushOutput = {\n\tstatus: \"already_published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tpublished_commit: string | null\n\t/** True when this already_published result still rebuilt one or more package bundle artifacts (true no-op tip that still repaired leftovers). False when every target was already current. Only present on already_published; a tip move relative to the pre-request tip always returns published. */\n\tartifacts_rebuilt: boolean\n\t/** True when tip already matched HEAD but publish checks were re-run because the stored check/stamp used an older checker version (or a prior attempt never sealed success). False/omitted on a true no-op (same commit, current checker, prior success). */\n\tchecks_rerun?: boolean\n\t/** When checks_rerun is true, explains that same-commit checks were re-validated and the stamp refreshed. Omitted on a true no-op. */\n\tmessage?: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish. */\n\toidc_webhook_publish_notice?: string\n\t/** Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential). */\n\tapp_access_approval_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"not_fast_forward\"\n\tprevious_commit: string\n\tpublished_commit: string\n\tmessage: string\n} | {\n\tstatus: \"protected\"\n\tprevious_commit: string | null\n\tpending_commit: string\n\tmerge_request_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tprevious_commit: string | null\n\t/** HEAD commit that passed checks. The previously published commit keeps serving until the owner approves this one. */\n\tpending_commit: string\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n} | {\n\tstatus: \"checks_failed\"\n\tfailed_checks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\t/** Parsed package.json when available; null when the manifest itself failed validation or was missing. */\n\tmanifest: unknown | null\n\t/** Deprecated and no longer returned: it was an internal check-attempt id that runGet cannot load. Use packageRunResult for a dispatched publish. */\n\trun_id?: string\n} | {\n\tstatus: \"published\"\n\t/** Set when the package has unmappable credentials: explains that changes and publishes are owner-only unless a grant allows them, and how to allow one collaborator. */\n\tunmappable_credentials_notice?: string | null\n\tprevious_commit: string | null\n\tpublished_commit: string\n\tmanifest: unknown\n\tchecks: Array<{\n\tkind: \"manifest\" | \"docs\" | \"skills\" | \"dependencies\" | \"bundle\" | \"typecheck\" | \"lint\" | \"credentials\" | \"capabilities\" | \"smoke\"\n\tok: boolean\n\tmessage: string\n\t/** platform when Kody infrastructure failed the check, not the package; retry instead of editing it. */\n\tfailureOrigin?: \"platform\" | \"author\"\n}>\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish. */\n\toidc_webhook_publish_notice?: string\n\t/** Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential). */\n\tapp_access_approval_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"held_for_approval\"\n\tunmappable_credentials_notice?: string | null\n\t/** The package tip before this publish request. */\n\tprevious_commit: string | null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\thosted_app_url: string | null\n\ttest_hints?: {\n\tapp?: string\n\tsubscriptions?: Array<{\n\ttopic: string\n\tsnippet: string\n}>\n\tenablements?: {\n\t/** Agent-directed message: ask the user whether to enable each listed trigger, with the exact enablementEnable call (or Approve for webhooks/email). */\n\tmessage: string\n\ttriggers: Array<{\n\tkind: \"cron\" | \"subscription\" | \"webhook\"\n\tname: string\n\treason: \"missing\" | \"paused\"\n\t/** Exact enablementEnable call when applicable; null for Approve-only triggers. */\n\tcall: string | null\n}>\n}\n}\n\t/** Bounded summary of saved packages whose published bundles statically captured this package through kody:@ imports. */\n\tstatic_dependents: {\n\t/** Total direct static dependent packages found. */\n\ttotal: number\n\t/** Count of direct static dependent packages with stale bundled snapshots. */\n\tstale: number\n\t/** True when more dependent packages exist than are returned in items. */\n\ttruncated: boolean\n\t/** Bounded direct static dependent package summaries. */\n\titems: Array<{\n\t/** Saved package id of the dependent package. */\n\tpackage_id: string\n\t/** Package name leaf of the dependent package. */\n\tkody_id: string\n\t/** Scoped package.json name of the dependent package. */\n\tname: string\n\t/** Repo-backed source id for the dependent package. */\n\tsource_id: string\n\t/** Current published commit of the dependent package. */\n\tpublished_commit: string | null\n\t/** True when at least one dependent bundle artifact captured a dependency commit that differs from the package's current published commit. */\n\tstale: boolean\n\t/** Number of published bundle artifacts that reference this dependency. */\n\tartifact_count: number\n\t/** Bounded list of dependent bundle entrypoints referencing this dependency. */\n\tentrypoints: Array<string>\n\t/** True when the dependent has more matching entrypoints than returned. */\n\tentrypoints_truncated: boolean\n\t/** Dependency commit captured in the dependent bundle, or null when matching artifacts have mixed or missing commits. */\n\tbundled_dependency_commit: string | null\n\t/** Current published commit for the referenced dependency package. */\n\tcurrent_dependency_commit: string\n\t/** Agent guidance for this dependent package. */\n\trecommended_action: string\n}>\n\t/** Agent guidance explaining whether to inspect or republish dependents. Kody does not republish dependents automatically. */\n\trecommended_next_action: string\n}\n\t/** Pending user-secret package approvals detected from secretMounts and secret placeholders. Null when none are pending. Do not treat the package as ready to run until the user approves these and a static-import smoke test from execute succeeds against a read-only export or dry-run input that actually uses the approved secret. */\n\tpending_secret_package_approvals: {\n\t/** Saved package id that needs approvals. */\n\tpackage_id: string\n\t/** Package name leaf that needs approvals (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf that needs approvals. */\n\tslug: string\n\t/** User secrets that still need package approval. */\n\tsecrets: Array<{\n\tsecret_name: string\n\t/** Per-secret package approval URL in the account UI. */\n\tapproval_url: string\n}>\n\t/** One-click bulk approval URL when two or more secrets still need package approval; prefer this over individual links. */\n\tbulk_approval_url: string | null\n} | null\n\t/** Warning when this package fills a user credential whose allowed-packages list excludes it. Kody denies those uses at runtime for every package, including self-authored and adopted ones. Null/omitted when there is nothing to warn about. Does not block publish. */\n\tallowed_packages_publish_notice?: string | null\n\t/** Warning for existing oidc-jwt webhooks without a sender pin. Does not block publish. */\n\toidc_webhook_publish_notice?: string\n\t/** Set when a private app's static scan was uncertain: the version is live, but the access it asks for beyond what it already has waits for an owner at the linked page. Until then, calls that need that access fail with an error (credential_denied for a credential). */\n\tapp_access_approval_notice?: string | null\n\t/** Present when this package has a public community listing whose pinned snapshot is still behind the published commit after promote auto-sync. Rare; a background backfill retries. No manual republish step is required. */\n\tlisting?: {\n\tpinnedVersion: string | null\n\tpromotedVersion: string | null\n\tbehind: true\n\tupdateHint: string\n\tupdateUrl: string\n}\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n} | {\n\tstatus: \"dispatched\"\n\tworkflow_id: string\n\tworkflow_name: string\n\tidempotency_key: string\n\trun_status: string | null\n\tmessage: string\n\t/** Coarse packagePublishExternalPush phase timings in milliseconds. Field names are stable. Omitted keys mean that phase did not run in this result. checks_bundle_ms and rebuild_ms stay separate. */\n\tphase_timings: {\n\t/** Milliseconds spent cloning Artifacts HEAD into the publish workspace. Omitted when this attempt did not clone. */\n\tclone_ms?: number\n\t/** Milliseconds spent in the publish typecheck phase. Omitted when typecheck did not run (for example already_published). */\n\tchecks_typecheck_ms?: number\n\t/** Milliseconds spent in the publish bundle-check phase. Distinct from rebuild_ms. Omitted when bundle check did not run, including when full esbuild validation is deferred to rebuild. */\n\tchecks_bundle_ms?: number\n\t/** Milliseconds spent rebuilding published package artifacts after checks, or confirming they match this commit. Distinct from checks_bundle_ms. */\n\trebuild_ms?: number\n\t/** Milliseconds spent indexing static dependents, hosted app URL, test hints, and pending secret approvals. */\n\tdependents_ms?: number\n\t/** Milliseconds from the start of this publish attempt until the result was ready. On status dispatched, this is time-to-dispatch. */\n\ttotal_ms?: number\n}\n\t/** Where this version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context or chain). Includes fell_back_to_cloud, fallback_reason, and attempts when chain routing fell back to cloud. */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n\tfell_back_to_cloud?: boolean\n\tfallback_reason?: string | null\n\tattempts?: Array<{\n\ttarget: string\n\tname?: string\n\toutcome: string\n\treason?: string\n}>\n}\n}"
 				},
 				{
 					"name": "packagePublishBuildCreate",
@@ -70536,6 +80021,10 @@ export const capabilityManifest = {
 							"builder_version": {
 								"type": "number"
 							},
+							"builder_digest": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$"
+							},
 							"chunk_bytes": {
 								"type": "number"
 							},
@@ -70574,7 +80063,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackagePublishBuildCreateInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id?: string\n\t/** Package name (`@owner/leaf` or the name leaf). Prefer this when you know the name. */\n\tname?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id?: string\n\t/** `cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload. */\n\torigin: \"cli\" | \"context\"\n\t/** Execution context name or id for `origin: context`. Omit to try eligible contexts in your execution chain. A context must take the build. */\n\tcontext?: string\n\t/** The commit the caller is about to build (the CLI sends its pushed HEAD). Refused unless it is the commit Kody sees at the head of the package repo. */\n\texpected_commit?: string\n}",
-					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
+					"outputTypeDefinition": "type PackagePublishBuildCreateOutput = {\n\tbuild_id: string\n\tpackage_id: string\n\tcommit: string\n\torigin: \"cli\" | \"context\"\n\tstatus: \"uploading\" | \"sealed\"\n\t/** `cli` only. Bearer token for this one build; it cannot publish. */\n\tupload_ticket?: string\n\t/** Upload API path; join it with the Open API host the caller uses. */\n\tupload_path: string\n\t/** Package source root in the repo; the builder applies its `.kodyignore` to the checked-out files after cloning. */\n\tsource_root: string\n\t/** Repo path of the package.json the builder reads. */\n\tmanifest_path: string\n\texpires_at: string\n\tbuilder_version: number\n\tbuilder_digest?: string\n\tchunk_bytes: number\n\tmax_source_bytes: number\n\tmax_target_bytes: number\n\tcontext_name?: string | null\n\tdocs_url: string\n}"
 				},
 				{
 					"name": "packageCheck",
@@ -70707,7 +80196,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageRunResult",
 					"domain": "packages",
-					"description": "Poll a packageCheck or packagePublishExternalPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.",
+					"description": "Poll a packageCheck, packagePublishExternalPush, or packagePublishReconciledPush workflow ID until available or status is complete, errored, terminated or cancelled. progress shows phase and chunk counts; result carries the check or publish answer, including publish refusals (errored). Infrastructure failures store no result: use last_error, retryable and retry_hint. Results expire after one day. Null status means no matching run for this account. For other workflows use workflowRunList.",
 					"keywords": [
 						"package",
 						"check",
@@ -70730,7 +80219,7 @@ export const capabilityManifest = {
 							"workflow_id": {
 								"type": "string",
 								"minLength": 1,
-								"description": "`workflow_id` from the dispatched packageCheck or publish."
+								"description": "`workflow_id` from a dispatched packageCheck or publish, or `winning_workflow_id` from a deduped publish."
 							}
 						},
 						"required": [
@@ -70751,7 +80240,8 @@ export const capabilityManifest = {
 										"type": "string",
 										"enum": [
 											"packageCheck",
-											"packagePublishExternalPush"
+											"packagePublishExternalPush",
+											"packagePublishReconciledPush"
 										]
 									},
 									{
@@ -70843,8 +80333,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from the dispatched packageCheck or publish. */\n\tworkflow_id: string\n}",
-					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
+					"inputTypeDefinition": "type PackageRunResultInput = {\n\t/** `workflow_id` from a dispatched packageCheck or publish, or `winning_workflow_id` from a deduped publish. */\n\tworkflow_id: string\n}",
+					"outputTypeDefinition": "type PackageRunResultOutput = {\n\tavailable: boolean\n\t/** Which operation the run executed; null when unavailable. */\n\tkind: \"packageCheck\" | \"packagePublishExternalPush\" | \"packagePublishReconciledPush\" | null\n\t/** The stored result; null when unavailable. */\n\tresult: Record<string, unknown> | null\n\t/** Workflow status of the run, such as queued, running, complete, or errored. Null when the account has no check or publish run with this id. */\n\tstatus: string | null\n\t/** Where a running run is; null before its first report. */\n\tprogress: {\n\tphase: string\n\tmessage: string\n\tdone?: number\n\ttotal?: number\n} | null\n\t/** Why the run errored, was terminated, or was cancelled; null otherwise. */\n\tlast_error: string | null\n\t/** True when the run failed in a way that starting it again fixes (a Kody infrastructure failure). */\n\tretryable: boolean\n\t/** How to retry when retryable is true; null otherwise. */\n\tretry_hint: string | null\n}"
 				},
 				{
 					"name": "packageDelete",
@@ -71414,6 +80904,26 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
+													"const": "profile_grant_entry"
+												},
+												"permissions": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												}
+											},
+											"required": [
+												"kind",
+												"permissions"
+											],
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
 													"const": "realtime_entry"
 												},
 												"anonymousRealtime": {
@@ -71560,7 +81070,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageSecurityAuditRecordInput = {\n\t/** Saved package id that was audited. */\n\tpackage_id: string\n\t/** Published commit SHA that was reviewed. Must match the package current published commit. */\n\tpublished_commit: string\n\t/** Capability-set fingerprint that was reviewed. Must match the package current capability fingerprint. */\n\tfingerprint: string\n\t/** Plain-language summary for the package owner: what was checked, what was found, and anything they should look at before approving. No secret values. */\n\tsummary: string\n\t/** One grade for every rubric criterion id (kody-package-audit-2026-11): credentials, secrets, exposure, capability-expansion, hosts, untrusted-input, inbound-auth, destructive, supply-chain, data-handling, resource-abuse, reviewability, prior-diff. */\n\tcriteria: Array<{\n\t/** Rubric criterion id. */\n\tid: \"credentials\" | \"secrets\" | \"exposure\" | \"capability-expansion\" | \"hosts\" | \"untrusted-input\" | \"inbound-auth\" | \"destructive\" | \"supply-chain\" | \"data-handling\" | \"resource-abuse\" | \"reviewability\" | \"prior-diff\"\n\t/** `pass`, `fail`, `not_applicable`, or `not_checked` (could not review it; never guess a pass). */\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\t/** Where: `file:line` or a short equivalent. Required for `fail`. */\n\tevidence?: string\n\t/** One concrete fix step. Required for `fail`. */\n\tfix?: string\n\t/** Optional short note. */\n\tnote?: string\n}>\n\t/** Optional self-reported audit metadata. Never guess. */\n\tmetadata?: {\n\t/** Model that performed the review. Omit or send \"unknown\" when you cannot say. */\n\tmodel?: string\n\t/** Agent harness (for example a CLI or IDE). Omit or send \"unknown\" when you cannot say. */\n\tharness_name?: string\n\t/** Harness version. Omit or send \"unknown\" when you cannot say. */\n\tharness_version?: string\n\t/** ISO time the review started (the server records the end time). Omit or send \"unknown\" when you cannot say. */\n\tstarted_at?: string\n\t/** How much source was reviewed: `full_source`, `partial`, `minified`, or `unknown` (default). */\n\tsource_coverage?: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n}\n}",
-					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\t/** Computed by the server from the grades. */\n\tverdict: \"pass\" | \"fix_first\" | \"do_not_approve\"\n\trubric_version: string\n\t/** Every rubric criterion in order, with its fixed severity. */\n\tcriteria: Array<{\n\tid: string\n\ttitle: string\n\tseverity: \"critical\" | \"high\" | \"medium\"\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\tevidence: string | null\n\tfix: string | null\n\tnote: string | null\n}>\n\tmetadata: {\n\trubric_version: string\n\tpublished_commit: string\n\tfingerprint: string\n\tpackage_version: string\n\tmodel: string\n\tharness_name: string\n\tharness_version: string\n\tsource_coverage: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n\treviewer_actor: \"user\" | \"agent\" | \"unknown\"\n\trequest_source: \"mcp\" | \"api\" | \"web\" | \"unknown\"\n\tstarted_at: string\n\trecorded_at: string\n}\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
+					"outputTypeDefinition": "type PackageSecurityAuditRecordOutput = {\n\tok: true\n\taudit_id: string\n\tpackage_id: string\n\tpublished_commit: string\n\tfingerprint: string\n\t/** Computed by the server from the grades. */\n\tverdict: \"pass\" | \"fix_first\" | \"do_not_approve\"\n\trubric_version: string\n\t/** Every rubric criterion in order, with its fixed severity. */\n\tcriteria: Array<{\n\tid: string\n\ttitle: string\n\tseverity: \"critical\" | \"high\" | \"medium\"\n\tgrade: \"pass\" | \"fail\" | \"not_applicable\" | \"not_checked\"\n\tevidence: string | null\n\tfix: string | null\n\tnote: string | null\n}>\n\tmetadata: {\n\trubric_version: string\n\tpublished_commit: string\n\tfingerprint: string\n\tpackage_version: string\n\tmodel: string\n\tharness_name: string\n\tharness_version: string\n\tsource_coverage: \"full_source\" | \"partial\" | \"minified\" | \"unknown\"\n\treviewer_actor: \"user\" | \"agent\" | \"unknown\"\n\trequest_source: \"mcp\" | \"api\" | \"web\" | \"unknown\"\n\tstarted_at: string\n\trecorded_at: string\n}\n\trecorded_at: string\n\taudit_url: string\n\t/** The package approval page to hand the owner next. */\n\tapproval_url: string\n\tnext_step: string\n\t/** Present when this pass made the package internet-visible through self-publish for a pending internet-visible request. */\n\tself_published?: true\n\t/** Present when an internet-visible request is pending and self-publish still does not apply; the owner approves at approval_url. Same values as packageUpdate self_publish_blocker. */\n\tself_publish_blocker?: \"unpublished\" | \"stale_dependencies\" | \"declares_credentials\" | \"declares_capabilities\" | \"not_audited\" | \"audit_not_passed\" | \"not_permitted\"\n\t/** Structured reasons for self_publish_blocker (same shape as packageUpdate). */\n\tself_publish_blocker_reasons?: Array<{\n\tkind: \"unpublished\"\n\tsourceId: string\n} | {\n\tkind: \"stale_dependencies\"\n\tsourceId: string\n\tpinnedCommit: string\n\tlivePublishedCommit: string | null\n} | {\n\tkind: \"credential_entry\"\n\tcredentialId?: string\n\tname?: string\n\tvia: Array<string>\n} | {\n\tkind: \"storage_entry\"\n\tstorageId: string\n\tvia: Array<string>\n\tassumed?: true\n\tmatches?: Array<{\n\tpath: string\n\tline: number\n\tcolumn: number\n\tpattern: \"packageStorage\" | \"readOnlyPackageStorage\" | \"storageQuery\" | \"storageExport\" | \"kodyBracket\" | \"bracketKey\"\n\taccess: \"read\" | \"write\"\n\tsnippet: string\n}>\n} | {\n\tkind: \"profile_grant_entry\"\n\tpermissions: Array<string>\n} | {\n\tkind: \"realtime_entry\"\n\tanonymousRealtime: \"receive\" | \"two-way\"\n} | {\n\tkind: \"manifest_field\"\n\tfield: \"secretMounts\" | \"secretProvider\" | \"subscriptions\" | \"emits\" | \"jobs\" | \"webhooks\"\n\tsourceId: string\n} | {\n\tkind: \"credential_needs\"\n\tsourceId: string\n\tneedCount: number\n\texecutorNeedCount?: number\n} | {\n\tkind: \"not_audited\"\n} | {\n\tkind: \"audit_not_passed\"\n\tverdict: \"fix_first\" | \"do_not_approve\"\n} | {\n\tkind: \"not_permitted\"\n}>\n\t/** Readable explanation of self_publish_blocker, including approval_url. */\n\tself_publish_blocker_message?: string\n}"
 				},
 				{
 					"name": "packageBranchList",
@@ -71585,7 +81095,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							}
 						},
 						"required": [
@@ -71593,7 +81104,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageBranchListInput = {\n\tpackage_id: string\n}"
+					"inputTypeDefinition": "type PackageBranchListInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n}"
 				},
 				{
 					"name": "packageMergeRequestOpen",
@@ -71618,7 +81129,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"branch": {
 								"type": "string",
@@ -71641,7 +81153,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestOpenInput = {\n\tpackage_id: string\n\tbranch: string\n\ttitle: string\n\tdescription?: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestOpenInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\tbranch: string\n\ttitle: string\n\tdescription?: string\n}"
 				},
 				{
 					"name": "packageMergeRequestList",
@@ -71665,7 +81177,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"status": {
 								"type": "string",
@@ -71682,7 +81195,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestListInput = {\n\tpackage_id: string\n\tstatus?: \"open\" | \"merged\" | \"rejected\" | \"closed\"\n}"
+					"inputTypeDefinition": "type PackageMergeRequestListInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\tstatus?: \"open\" | \"merged\" | \"rejected\" | \"closed\"\n}"
 				},
 				{
 					"name": "packageMergeRequestGet",
@@ -71706,7 +81219,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -71719,7 +81233,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestGetInput = {\n\tpackage_id: string\n\trequest_id: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestGetInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n}"
 				},
 				{
 					"name": "packageMergeRequestUpdate",
@@ -71743,7 +81257,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -71767,7 +81282,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestUpdateInput = {\n\tpackage_id: string\n\trequest_id: string\n\ttitle: string\n\tdescription: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestUpdateInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\ttitle: string\n\tdescription: string\n}"
 				},
 				{
 					"name": "packageMergeRequestMerge",
@@ -71792,7 +81307,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -71815,7 +81331,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestMergeInput = {\n\tpackage_id: string\n\trequest_id: string\n\texpected_head_commit: string\n\texpected_base_commit: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestMergeInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\texpected_head_commit: string\n\texpected_base_commit: string\n}"
 				},
 				{
 					"name": "packageMergeRequestReject",
@@ -71843,7 +81359,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -71860,7 +81377,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestRejectInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestRejectInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
 				},
 				{
 					"name": "packageMergeRequestClose",
@@ -71887,7 +81404,8 @@ export const capabilityManifest = {
 						"properties": {
 							"package_id": {
 								"type": "string",
-								"minLength": 1
+								"minLength": 1,
+								"description": "Saved package ID or scoped name (`@owner/leaf`)."
 							},
 							"request_id": {
 								"type": "string",
@@ -71904,7 +81422,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type PackageMergeRequestCloseInput = {\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
+					"inputTypeDefinition": "type PackageMergeRequestCloseInput = {\n\t/** Saved package ID or scoped name (`@owner/leaf`). */\n\tpackage_id: string\n\trequest_id: string\n\treason?: string\n}"
 				},
 				{
 					"name": "enablementList",
@@ -73050,7 +82568,7 @@ export const capabilityManifest = {
 				{
 					"name": "repoList",
 					"domain": "repo",
-					"description": "List plain repos owned by the org this connection is bound to, from D1 discovery metadata (no live Artifacts reads). Each repo includes icon_url when an indexed or published commit is available.",
+					"description": "List plain repos owned by the org this connection is bound to, from D1 discovery metadata (no live Artifacts reads). Private repos are listed only with org-wide package:read. Each repo includes icon_url when an indexed or published commit is available.",
 					"keywords": [
 						"repo",
 						"list",
@@ -73740,12 +83258,14 @@ export const capabilityManifest = {
 															"enum": [
 																"running",
 																"interrupted",
+																"finalizing",
+																"finalization_failed",
 																"published",
 																"pushed",
 																"not_published",
 																"failed"
 															],
-															"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
+															"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
 														},
 														"started_at": {
 															"type": "string"
@@ -73924,7 +83444,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RepoListSessionsInput = {\n\t/** Which repo session lifecycle status to include. Defaults to active sessions. */\n\tstatus?: \"active\" | \"published\" | \"discarded\" | \"all\"\n\t/** Optional repo-backed source id to narrow the session list. */\n\tsource_id?: string\n\t/** Maximum sessions to return. Capped at 100. */\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type RepoListSessionsOutput = {\n\tsessions: Array<{\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tstatus: \"active\" | \"published\" | \"discarded\"\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}>\n}"
+					"outputTypeDefinition": "type RepoListSessionsOutput = {\n\tsessions: Array<{\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"finalizing\" | \"finalization_failed\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tstatus: \"active\" | \"published\" | \"discarded\"\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}>\n}"
 				},
 				{
 					"name": "repoOpenSession",
@@ -74138,12 +83658,14 @@ export const capabilityManifest = {
 												"enum": [
 													"running",
 													"interrupted",
+													"finalizing",
+													"finalization_failed",
 													"published",
 													"pushed",
 													"not_published",
 													"failed"
 												],
-												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
+												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
 											},
 											"started_at": {
 												"type": "string"
@@ -74306,7 +83828,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RepoOpenSessionInput = {\n\t/** Shared source id to open a session for. Prefer `target` when you know the saved package identity instead of the internal source id. */\n\tsource_id?: string\n\t/** User-facing repo-backed package identity. Use this instead of `source_id` when opening a saved package session. */\n\ttarget?: {\n\tkind: \"package\"\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackage_id: string\n} | {\n\tkind: \"package\"\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkody_id: string\n} | {\n\tkind: \"repo\"\n\t/** Plain repo id to open or edit by stable identifier. */\n\trepo_id: string\n} | {\n\tkind: \"repo\"\n\t/** Plain repo name to open or edit by user-facing identity. */\n\tname: string\n}\n\t/** Optional conversation id to associate with this repo session for default resolution in later calls. */\n\tconversation_id?: string\n\t/** Optional repo subdirectory to treat as the working source root. */\n\tsource_root?: string\n\t/** Optional default branch name hint for session creation. */\n\tdefault_branch?: string\n}",
-					"outputTypeDefinition": "type RepoOpenSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}"
+					"outputTypeDefinition": "type RepoOpenSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"finalizing\" | \"finalization_failed\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n\tresolved_target: {\n\tkind: \"source\"\n\tsource_id: string\n\tentity_kind: \"package\" | \"repo\"\n\tentity_id: string\n} | {\n\tkind: \"package\"\n\tsource_id: string\n\tpackage_id: string\n\tkody_id: string\n\tname: string\n} | {\n\tkind: \"repo\"\n\tsource_id: string\n\trepo_id: string\n\tname: string\n}\n}"
 				},
 				{
 					"name": "repoEditFiles",
@@ -74945,7 +84467,7 @@ export const capabilityManifest = {
 				{
 					"name": "repoGetSession",
 					"domain": "repo",
-					"description": "Inspect one repo editing session by id so the model can resume work without reopening it. `last_publish` reports the latest repoPublishSession attempt (running, interrupted, published, not_published, failed), so after an error or dropped connection you can tell whether anything was published before retrying. `published` there means the commit was recorded; packageGet `serving_commit` and `held_commit` say whether it is live or held for approval.",
+					"description": "Inspect one repo editing session by id so the model can resume work without reopening it. `last_publish` reports source publish and artifact finalization, including finalizing after a dropped connection and finalization_failed with a reason. Check packageGet `serving_commit` and `held_commit` to tell what is live or held for approval.",
 					"keywords": [
 						"repo",
 						"session",
@@ -75058,12 +84580,14 @@ export const capabilityManifest = {
 												"enum": [
 													"running",
 													"interrupted",
+													"finalizing",
+													"finalization_failed",
 													"published",
 													"pushed",
 													"not_published",
 													"failed"
 												],
-												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
+												"description": "running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message)."
 											},
 											"started_at": {
 												"type": "string"
@@ -75138,7 +84662,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RepoGetSessionInput = {\n\t/** Active repo session id from repoOpenSession or repoListSessions. */\n\tsession_id: string\n}",
-					"outputTypeDefinition": "type RepoGetSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n}"
+					"outputTypeDefinition": "type RepoGetSessionOutput = {\n\tid: string\n\tsource_id: string\n\tsource_root: string\n\tbase_commit: string\n\tsession_branch: string\n\tsource_branch: string\n\tconversation_id: string | null\n\tlast_checkpoint_commit: string | null\n\tlast_check_run_id: string | null\n\tlast_check_tree_hash: string | null\n\texpires_at: string | null\n\tcreated_at: string\n\tupdated_at: string\n\tpublished_commit: string | null\n\tmanifest_path: string\n\tentity_type: \"package\" | \"repo\"\n\tlast_publish?: {\n\t/** running: in progress. interrupted: the server restarted mid-publish; for a package session retry repoPublishSession to resume (for a plain repo, check the source ref first). finalizing: the source commit was recorded and artifacts are being built; recovery continues without the caller. finalization_failed: artifact finalization stopped; see error_message. published: done. pushed: pushed without promotion (promotePublished: false); published_commit did not change. not_published: returned a non-ok status (see result_status). failed: the call errored. For a package session nothing was published unless published_commit moved; for a plain repo, check the source ref (an unknown push outcome says so in error_message). */\n\tstate: \"running\" | \"interrupted\" | \"finalizing\" | \"finalization_failed\" | \"published\" | \"pushed\" | \"not_published\" | \"failed\"\n\tstarted_at: string\n\tfinished_at: string | null\n\tpublished_commit: string | null\n\tresult_status: string | null\n\terror_name: string | null\n\terror_message: string | null\n} | null\n}"
 				},
 				{
 					"name": "repoTree",
@@ -76085,6 +85609,10 @@ export const capabilityManifest = {
 											"string",
 											"null"
 										]
+									},
+									"app_access_approval_notice": {
+										"description": "Set when this publish's private app asks for access an owner must approve.",
+										"type": "string"
 									}
 								},
 								"required": [
@@ -76451,7 +85979,7 @@ export const capabilityManifest = {
 						]
 					},
 					"inputTypeDefinition": "type RepoPublishSessionInput = {\n\t/** Active repo session id from repoOpenSession or repoListSessions. */\n\tsession_id: string\n\t/** Unused. Visibility is a repo setting via packageUpdate, not package.json#private. */\n\tconfirm_private_visibility_change?: boolean\n\t/** When publishing a community fork after porting (or skipping) origin updates, pass origin HEAD so the behind-upstream banner clears. Does not copy files. */\n\tabsorbed_upstream_commit?: string\n}",
-					"outputTypeDefinition": "type RepoPublishSessionOutput = {\n\tstatus: \"ok\"\n\tsession_id: string\n\tpublished_commit: string\n\tmessage: string\n\tpackage_shaped?: boolean\n\tnotice?: string | null\n} | {\n\tstatus: \"held_for_approval\"\n\tsession_id: string\n\tpublished_commit: null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\tnotice?: string | null\n} | {\n\tstatus: \"checks_outdated\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n} | {\n\tstatus: \"base_moved\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n\trepair_hint: \"repoRebaseSession\"\n\tsession_base_commit: string\n\tcurrent_published_commit: string | null\n} | {\n\tstatus: \"merge_request_opened\"\n\tsession_id: string\n\tpublished_commit: null\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\trequest_id: string\n\tmerge_request_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tsession_id: string\n\tpublished_commit: null\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n}"
+					"outputTypeDefinition": "type RepoPublishSessionOutput = {\n\tstatus: \"ok\"\n\tsession_id: string\n\tpublished_commit: string\n\tmessage: string\n\tpackage_shaped?: boolean\n\tnotice?: string | null\n\t/** Set when this publish's private app asks for access an owner must approve. */\n\tapp_access_approval_notice?: string\n} | {\n\tstatus: \"held_for_approval\"\n\tsession_id: string\n\tpublished_commit: null\n\t/** The approved commit everyone still runs. */\n\tserving_commit: string\n\t/** The commit this publish built. It serves nobody until the owner approves its capabilities. */\n\theld_commit: string\n\t/** Owner page that approves held_commit and makes it live. */\n\tapproval_url: string\n\tmessage: string\n\tnotice?: string | null\n} | {\n\tstatus: \"checks_outdated\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n} | {\n\tstatus: \"base_moved\"\n\tsession_id: string\n\tpublished_commit: null\n\tmessage: string\n\trepair_hint: \"repoRebaseSession\"\n\tsession_base_commit: string\n\tcurrent_published_commit: string | null\n} | {\n\tstatus: \"merge_request_opened\"\n\tsession_id: string\n\tpublished_commit: null\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\trequest_id: string\n\tmerge_request_url: string\n\tmessage: string\n} | {\n\tstatus: \"approval_required\"\n\tsession_id: string\n\tpublished_commit: null\n\tpending_commit: string\n\tcurrent_published_commit: string | null\n\tapproval_url: string\n\t/** Present when other paused publishes also wait on the owner: one page that approves them together. */\n\tapproval_bundle_url?: string\n\tcredential_need_changes: Array<{\n\tkey: string\n\tchange: \"added\"\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n} | {\n\tkey: string\n\tchange: \"changed\"\n\tbefore: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\tafter: {\n\t/** Omitted when the need accepts any fetch-capable credential for the provider. \"secret-provider\" means the need names a secret provider package. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\" | \"secret-provider\"\n\tprovider: string\n\t/** Kind \"secret-provider\" only: the provider package name. */\n\tpackage?: string\n\tmultiple: boolean\n}\n\t/** The dependency that declared an inherited need. */\n\tfrom?: string\n}>\n\tmessage: string\n}"
 				},
 				{
 					"name": "repoRebaseSession",
@@ -76605,7 +86133,7 @@ export const capabilityManifest = {
 				{
 					"name": "runList",
 					"domain": "runs",
-					"description": "List recent job, webhook, app, workflow and execute runs, including ad hoc successes/errors. Terminal runs may include bounded metadata.result. error_triage defaults open: pass all/ignored/resolved or triage with runUpdate/runUpdateBulk. For recent work use status success or error_triage all. Retained about 30 days; per-user cap prunes handled errors, then successes, then open errors.",
+					"description": "List recent job, subscription, webhook, app, workflow and execute runs, including ad hoc successes/errors. This lists the parent run, not its execution-context child record, so one automation fire is counted once. Use executionContextRunList for a machine's history or runGet with a known child run id. Child records have parent_run_id set and job_id null; use the parent for job logs. Terminal runs may include bounded metadata.result. error_triage defaults open: pass all/ignored/resolved or triage with runUpdate/runUpdateBulk. For recent work use status success or error_triage all. Retained about 30 days; per-user cap prunes handled errors, then successes, then open errors.",
 					"keywords": [
 						"run",
 						"runs",
@@ -76856,6 +86384,82 @@ export const capabilityManifest = {
 												"null"
 											]
 										},
+										"execution_failure": {
+											"anyOf": [
+												{
+													"type": "object",
+													"properties": {
+														"started": {
+															"type": "boolean",
+															"const": false
+														},
+														"safe_to_retry": {
+															"type": "boolean",
+															"const": true
+														},
+														"kind": {
+															"type": "string",
+															"enum": [
+																"d1_transient",
+																"durable_object_transient",
+																"artifact_preparation_failed"
+															]
+														},
+														"message": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"started",
+														"safe_to_retry",
+														"kind",
+														"message"
+													],
+													"additionalProperties": false
+												},
+												{
+													"type": "object",
+													"properties": {
+														"started": {
+															"type": [
+																"boolean",
+																"null"
+															]
+														},
+														"safe_to_retry": {
+															"type": "boolean",
+															"const": false
+														},
+														"kind": {
+															"anyOf": [
+																{
+																	"type": "string",
+																	"enum": [
+																		"d1_transient",
+																		"durable_object_transient",
+																		"artifact_preparation_failed"
+																	]
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"message": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"started",
+														"safe_to_retry",
+														"kind",
+														"message"
+													],
+													"additionalProperties": false
+												}
+											],
+											"description": "Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran."
+										},
 										"error_triage": {
 											"anyOf": [
 												{
@@ -77003,12 +86607,12 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RunListInput = {\n\t/** Optional runtime surface filter such as job, webhook, execute, app_fetch, or workflow. */\n\tsurface?: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\t/** Optional status filter: running, success, or error. */\n\tstatus?: \"running\" | \"success\" | \"error\"\n\t/** Optional saved package id to scope package-owned runs. */\n\tpackage_id?: string\n\t/** Optional job id to list runs for one scheduled job. */\n\tjob_id?: string\n\t/** Optional workflow run id (dynwf-… or pkgwf-…) from workflows.create. Returns that workflow's run, whose metadata.result holds the return value once it succeeds. */\n\tworkflow_id?: string\n\t/** Optional ISO 8601 lower bound on started_at (inclusive), for example 2026-07-01T00:00:00.000Z. */\n\tsince?: string\n\t/** Soft error-triage filter. Defaults to open (hides ignored/resolved noise). Use ignored, resolved, or all to inspect triaged runs. */\n\terror_triage?: \"open\" | \"ignored\" | \"resolved\" | \"all\"\n\t/** Optional exact match on the started-by person id (the actor who started the run or owns the enablement). */\n\tstarted_by?: string\n\t/** Optional exact match on the execution context (ec_...) a run ran on or tried before falling back. */\n\texecution_context_id?: string\n\t/** Page size (default 25, max 100). */\n\tlimit?: number\n\t/** Opaque pagination cursor from a previous next_cursor value. */\n\tcursor?: string\n}",
-					"outputTypeDefinition": "type RunListOutput = {\n\truns: Array<{\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
+					"outputTypeDefinition": "type RunListOutput = {\n\truns: Array<{\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran. */\n\texecution_failure?: {\n\tstarted: false\n\tsafe_to_retry: true\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\"\n\tmessage: string\n} | {\n\tstarted: boolean | null\n\tsafe_to_retry: false\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\" | null\n\tmessage: string\n}\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "runGet",
 					"domain": "runs",
-					"description": "Load one retained run with its captured log lines, error details, soft triage fields (error_triage / note / who / when), and (when available) the handler return value as `result` (a bounded snapshot, also at metadata.result) — useful for webhook deliveries, package exports, execute runs, and workflow runs. Works for ignored/resolved runs too. Records are retained about 30 days, capped per user, and pruned failure-last. Runs that started on an execution context stay findable from execution context history for 30 days (outcome, failure reason, error summary, no logs) after the full record is pruned.",
+					"description": "Load one retained run with its captured log lines, error details, soft triage fields (error_triage / note / who / when), and (when available) the handler return value as `result` (a bounded snapshot, also at metadata.result) — useful for webhook deliveries, package exports, execute runs, and workflow runs. Works for ignored/resolved runs too. A caller with job:execute but not job:read can load the manual runs they started (the run_id jobRunNow returns). Records are retained about 30 days, capped per user, and pruned failure-last. Runs that started on an execution context stay findable from execution context history for 30 days (outcome, failure reason, error summary, no logs) after the full record is pruned.",
 					"keywords": [
 						"run",
 						"logs",
@@ -77026,7 +86630,10 @@ export const capabilityManifest = {
 					"readOnly": true,
 					"idempotent": true,
 					"destructive": false,
-					"orgPermission": "job:read",
+					"orgPermission": [
+						"job:read",
+						"job:execute"
+					],
 					"contextRuns": "allow",
 					"requiresLivePerson": "never",
 					"source": "builtin",
@@ -77185,6 +86792,82 @@ export const capabilityManifest = {
 											"string",
 											"null"
 										]
+									},
+									"execution_failure": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": "boolean",
+														"const": false
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": true
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"d1_transient",
+															"durable_object_transient",
+															"artifact_preparation_failed"
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": [
+															"boolean",
+															"null"
+														]
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": false
+													},
+													"kind": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"d1_transient",
+																	"durable_object_transient",
+																	"artifact_preparation_failed"
+																]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										],
+										"description": "Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran."
 									},
 									"error_triage": {
 										"anyOf": [
@@ -77493,7 +87176,110 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RunGetInput = {\n\t/** Run id from runList, jobGet recent_runs, or another run reference. */\n\trun_id: string\n\t/** Load the full hop recording if this run has a retained artifact. */\n\tinclude_hop_samples?: boolean\n}",
-					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n\thop_samples?: Array<{\n\tatMs: number\n\tms: number\n\tconnectMs?: number\n\tserverMs?: number\n\tleaseMs?: number\n\tleaseSessionMs?: number\n\tleaseOutsideSessionMs?: number\n\taccessMs?: number\n\taccountStateMs?: number\n\twriteLeaseMs?: number\n\toperationMs?: number\n\tdispatchMs?: number\n\tstorageAuthorityMs?: number\n\tstorageLimitMs?: number\n\tstorageUsageMs?: number\n\tstorageUsageMeterMs?: number\n\tstorageUsageInventoryMs?: number\n\tstorageInventorySqlMs?: number\n\tstorageInventoryRowsRead?: number\n\tstorageInventoryRetryCount?: number\n\tstorageInventoryD1RetryCount?: number\n\tstorageInventoryBackoffMs?: number\n\tstorageUsageProbeMs?: number\n\tstorageSetRpcMs?: number\n\tstorageSetSetupMs?: number\n\tstorageSetToDoEntryMs?: number\n\tstorageSetSqliteMs?: number\n\tstorageSetPostWriteMs?: number\n\top: string\n\tstorageInventoryRegion?: string\n\tstorageInventoryPrimary?: boolean\n}> | null\n}"
+					"outputTypeDefinition": "type RunGetOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran. */\n\texecution_failure?: {\n\tstarted: false\n\tsafe_to_retry: true\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\"\n\tmessage: string\n} | {\n\tstarted: boolean | null\n\tsafe_to_retry: false\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\" | null\n\tmessage: string\n}\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n\t/** Return value of a finished run (same bounded snapshot as run.metadata.result, capped at 4 KiB). Omitted while running or when the run kept none. */\n\tresult?: unknown\n\tlogs: Array<{\n\trun_id: string\n\tsequence: number\n\tlevel: \"debug\" | \"info\" | \"log\" | \"warn\" | \"error\"\n\tmessage: string\n\tfields: Record<string, unknown> | null\n}>\n\thop_samples?: Array<{\n\tatMs: number\n\tms: number\n\tconnectMs?: number\n\tserverMs?: number\n\tleaseMs?: number\n\tleaseSessionMs?: number\n\tleaseOutsideSessionMs?: number\n\taccessMs?: number\n\taccountStateMs?: number\n\twriteLeaseMs?: number\n\toperationMs?: number\n\tdispatchMs?: number\n\tstorageAuthorityMs?: number\n\tstorageLimitMs?: number\n\tstorageUsageMs?: number\n\tstorageUsageMeterMs?: number\n\tstorageUsageInventoryMs?: number\n\tstorageInventorySqlMs?: number\n\tstorageInventoryRowsRead?: number\n\tstorageInventoryRetryCount?: number\n\tstorageInventoryD1RetryCount?: number\n\tstorageInventoryBackoffMs?: number\n\tstorageUsageProbeMs?: number\n\tstorageSetRpcMs?: number\n\tstorageSetSetupMs?: number\n\tstorageSetToDoEntryMs?: number\n\tstorageSetSqliteMs?: number\n\tstorageSetPostWriteMs?: number\n\top: string\n\tstorageInventoryRegion?: string\n\tstorageInventoryPrimary?: boolean\n}> | null\n}"
+				},
+				{
+					"name": "runWorkerLogsQuery",
+					"domain": "runs",
+					"description": "Read up to 100 Worker hop diagnostics from the last three hours for an execution-context run you started. Supply run_id, hop_id, or both. Returns fixed HTTP status and lease rejection codes, never raw log text.",
+					"keywords": [
+						"run",
+						"worker",
+						"logs",
+						"execution context",
+						"hop",
+						"diagnostics"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "always",
+					"featureFlag": "run-worker-logs",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"run_id": {
+								"description": "A run you started on an execution context. Required unless hop_id is supplied.",
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 128
+							},
+							"hop_id": {
+								"description": "A hop correlation ID from this capability or the Kody-ECP-Hop response header.",
+								"type": "string",
+								"maxLength": 208,
+								"pattern": "^[A-Za-z0-9_-]+\\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"status": {
+								"type": "string",
+								"enum": [
+									"ok",
+									"not_found",
+									"not_configured",
+									"query_failed"
+								]
+							},
+							"events": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"hop_id": {
+											"type": "string",
+											"maxLength": 208,
+											"pattern": "^[A-Za-z0-9_-]+\\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+										},
+										"at": {
+											"type": "string",
+											"format": "date-time",
+											"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+										},
+										"status_code": {
+											"type": "integer",
+											"minimum": 100,
+											"maximum": 599
+										},
+										"lease_rejection": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "lease_ended"
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"required": [
+										"hop_id",
+										"at",
+										"status_code",
+										"lease_rejection"
+									],
+									"additionalProperties": false
+								}
+							}
+						},
+						"required": [
+							"status",
+							"events"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type RunWorkerLogsQueryInput = {\n\t/** A run you started on an execution context. Required unless hop_id is supplied. */\n\trun_id?: string\n\t/** A hop correlation ID from this capability or the Kody-ECP-Hop response header. */\n\thop_id?: string\n}",
+					"outputTypeDefinition": "type RunWorkerLogsQueryOutput = {\n\tstatus: \"ok\" | \"not_found\" | \"not_configured\" | \"query_failed\"\n\tevents: Array<{\n\thop_id: string\n\tat: string\n\tstatus_code: number\n\tlease_rejection: \"lease_ended\" | null\n}>\n}"
 				},
 				{
 					"name": "runSummary",
@@ -77813,6 +87599,82 @@ export const capabilityManifest = {
 											"null"
 										]
 									},
+									"execution_failure": {
+										"anyOf": [
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": "boolean",
+														"const": false
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": true
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"d1_transient",
+															"durable_object_transient",
+															"artifact_preparation_failed"
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											},
+											{
+												"type": "object",
+												"properties": {
+													"started": {
+														"type": [
+															"boolean",
+															"null"
+														]
+													},
+													"safe_to_retry": {
+														"type": "boolean",
+														"const": false
+													},
+													"kind": {
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": [
+																	"d1_transient",
+																	"durable_object_transient",
+																	"artifact_preparation_failed"
+																]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"started",
+													"safe_to_retry",
+													"kind",
+													"message"
+												],
+												"additionalProperties": false
+											}
+										],
+										"description": "Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran."
+									},
 									"error_triage": {
 										"anyOf": [
 											{
@@ -77951,7 +87813,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type RunUpdateInput = {\n\t/** Run id from runList, runGet, jobGet recent_runs, or another run reference. */\n\trun_id: string\n\t/** Set soft triage on a retained error run: ignored (noise / soft-failure), resolved (already fixed), or open (clear triage and show it again in default listings). Does not delete the run or change error_name / error_message. */\n\ttriage: \"ignored\" | \"resolved\" | \"open\"\n\t/** Optional note (at most 2000 characters). Omit to preserve the current note when setting ignored/resolved; pass an empty string to clear it. Cleared automatically when triage is set to open. */\n\tnote?: string\n}",
-					"outputTypeDefinition": "type RunUpdateOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n}"
+					"outputTypeDefinition": "type RunUpdateOutput = {\n\trun: {\n\tid: string\n\tsurface: \"execute\" | \"export\" | \"subscription\" | \"app_fetch\" | \"app_realtime\" | \"job\" | \"workflow\" | \"webhook\"\n\tstatus: \"running\" | \"success\" | \"error\"\n\tname: string | null\n\tpackage_id: string | null\n\tkody_id: string | null\n\tsource_id: string | null\n\t/** Immutable commit SHA of the package source this run executed. Package workflow runs record it per attempt; see metadata.enqueued_commit for the commit resolved at enqueue. */\n\tpublished_commit: string | null\n\tstorage_id: string | null\n\tjob_id: string | null\n\tworkflow_id: string | null\n\tinvocation_id: string | null\n\tsession_id: string | null\n\tidempotency_key: string | null\n\tparent_run_id: string | null\n\tstarted_at: string\n\tfinished_at: string | null\n\tduration_ms: number | null\n\terror_name: string | null\n\terror_message: string | null\n\t/** Execution start evidence and retry guidance for a failed hosted execute. Null started means Kody could not verify whether module code ran. */\n\texecution_failure?: {\n\tstarted: false\n\tsafe_to_retry: true\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\"\n\tmessage: string\n} | {\n\tstarted: boolean | null\n\tsafe_to_retry: false\n\tkind: \"d1_transient\" | \"durable_object_transient\" | \"artifact_preparation_failed\" | null\n\tmessage: string\n}\n\t/** Soft triage for error runs: ignored, resolved, or null when open / not an error. */\n\terror_triage: \"ignored\" | \"resolved\" | null\n\ttriage_note: string | null\n\ttriaged_at: string | null\n\ttriaged_by: string | null\n\t/** Who started this run (person + client). Null for legacy rows recorded before started_by existed, or when begin had no request context. Background clients (schedule, webhook, inbound-email, platform-event) name the enablement owner, not an interactive click. */\n\tstarted_by: {\n\tuser_id: string | null\n\tusername: string | null\n\tclient: \"session\" | \"mcp\" | \"cli\" | \"api-token\" | \"package-app\" | \"schedule\" | \"webhook\" | \"inbound-email\" | \"platform-event\" | \"execution-context\"\n\t/** Optional display label such as an API token name. Never a secret. */\n\tlabel: string | null\n} | null\n\tmetadata: Record<string, unknown>\n\tlog_count: number\n}\n}"
 				},
 				{
 					"name": "runUpdateBulk",
@@ -78118,7 +87980,7 @@ export const capabilityManifest = {
 				{
 					"name": "secretList",
 					"domain": "secrets",
-					"description": "List secret metadata, never values. Use credential_id for accessGrant. Execute can list owned package-scoped metadata but needs package context to use it. Package code sees secrets allowlisted for it; self-authored/adopted packages also see empty allowlists, never nonempty lists that exclude them. Listing does not approve hosts for credential(key).fetch. Call kody.secretList({ scope }) inside execute. scope means storage (user/package/session), not owner scope as in credentialList or credential(key).scope. For user entry or rotation use `/@<org-slug>/-/credentials/new?kind=secret`.",
+					"description": "List secret metadata, never values. Use credential_id for accessGrant. Execute can list owned package-scoped metadata but needs package context to use it. Package code sees secrets allowlisted for it; self-authored/adopted packages also see empty allowlists, never nonempty lists that exclude them. Listing does not approve hosts for credential(key).fetch. Pass requested_hosts to get a scoped host_approval_url per secret. Share the returned URL unchanged and wait for approval. Call kody.secretList({ scope }) inside execute. scope means storage (user/package/session), not owner scope as in credentialList or credential(key).scope. For user entry or rotation use `/@<org-slug>/-/credentials/new?kind=secret`.",
 					"keywords": [
 						"secret",
 						"list",
@@ -78137,6 +87999,16 @@ export const capabilityManifest = {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
 						"type": "object",
 						"properties": {
+							"requested_hosts": {
+								"description": "Hosts to include in the owner review link. This does not grant access or change allowed_hosts.",
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
+							},
 							"scope": {
 								"description": "Optional scope filter. When omitted, list all accessible scopes. Package-scoped metadata is included for caller-owned secrets (with package_id) even without a package runtime; session secrets stay session-bound. Using a package secret still requires package context.",
 								"type": "string",
@@ -79096,6 +88968,14 @@ export const capabilityManifest = {
 										"credential_id": {
 											"type": "string",
 											"description": "Stable credential id. accessGrant uses it as resource_id."
+										},
+										"host_approval_url": {
+											"description": "Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval.",
+											"type": "string"
+										},
+										"host_approval_hint": {
+											"description": "Why Kody could not build a host-approval link and what the agent can do next.",
+											"type": "string"
 										}
 									},
 									"required": [
@@ -79123,13 +89003,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretListInput = {\n\t/** Optional scope filter. When omitted, list all accessible scopes. Package-scoped metadata is included for caller-owned secrets (with package_id) even without a package runtime; session secrets stay session-bound. Using a package secret still requires package context. */\n\tscope?: \"session\" | \"package\" | \"user\"\n}",
-					"outputTypeDefinition": "type SecretListOutput = {\n\tsecrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n\t/** Stable credential id. accessGrant uses it as resource_id. */\n\tcredential_id: string\n}>\n}"
+					"inputTypeDefinition": "type SecretListInput = {\n\t/** Hosts to include in the owner review link. This does not grant access or change allowed_hosts. */\n\trequested_hosts?: Array<string>\n\t/** Optional scope filter. When omitted, list all accessible scopes. Package-scoped metadata is included for caller-owned secrets (with package_id) even without a package runtime; session secrets stay session-bound. Using a package secret still requires package context. */\n\tscope?: \"session\" | \"package\" | \"user\"\n}",
+					"outputTypeDefinition": "type SecretListOutput = {\n\tsecrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n\t/** Stable credential id. accessGrant uses it as resource_id. */\n\tcredential_id: string\n\t/** Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval. */\n\thost_approval_url?: string\n\t/** Why Kody could not build a host-approval link and what the agent can do next. */\n\thost_approval_hint?: string\n}>\n}"
 				},
 				{
 					"name": "secretSet",
 					"domain": "secrets",
-					"description": "Save a static credential already available in trusted execution. Do not store connection access or refresh tokens here; use `/connect/oauth` or createAuthenticatedFetch / integrationTokenRefresh. For a sealed exchange token (e.g. Plaid /item/public_token/exchange), use sealed_token instead of value from execute; it stays bound to its minted hosts. Package code keeps refreshed tokens as login credentials via credential(key). expires_at accepts UTC ISO or YYYY-MM-DD; null clears it. Description/expiry-only updates may omit value. New credentials fill headers only; placement null means anywhere. The owner must opt in before query, path or body fill; widening placement or changing inject is website-only. If the user holds the value, never ask for it in chat or call secretSet. Send `/@<org-slug>/-/credentials/new?kind=secret&name=<name>` (guide:connect_secret) and wait for confirmation. Always set org; name is required, packageId is required for scope=package. Optional params: description, allowedHosts (comma-separated), expiresAt, scope (user/package), allowedPackages. Use the same link to rotate. For host approval use `/@<org-slug>/-/connect/secrets?name=<name>&hosts=<host>` in the owning org. Packages declare kody.credentials and use credential(key).fetch; only approved hosts receive values.",
+					"description": "Save a static credential already available in trusted execution. Do not store connection access or refresh tokens here; use `/connect/oauth` or createAuthenticatedFetch / integrationTokenRefresh. For a sealed exchange token (e.g. Plaid /item/public_token/exchange), use sealed_token instead of value from execute; it stays bound to its minted hosts. Package code keeps refreshed tokens as login credentials via credential(key). expires_at accepts UTC ISO or YYYY-MM-DD; null clears it. Description/expiry-only updates may omit value. New credentials fill headers only; placement null means anywhere. The owner must opt in before query, path or body fill; widening placement or changing inject is website-only. If the user holds the value, never ask for it in chat or call secretSet. Send `/@<org-slug>/-/credentials/new?kind=secret&name=<name>` (guide:connect_secret) and wait for confirmation. Always set org; name is required, packageId is required for scope=package. Optional params: description, allowedHosts (comma-separated), expiresAt, scope (user/package), allowedPackages. Use the same link to rotate. Pass requested_hosts to get a scoped host_approval_url for the user to review. It never changes allowed_hosts. Use the returned link, not a hand-built URL. Package links include scope=package and packageId; session links include scope=session and sessionId. Packages declare kody.credentials and use credential(key).fetch; only approved hosts receive values.",
 					"keywords": [
 						"secret",
 						"persist",
@@ -79196,6 +89076,16 @@ export const capabilityManifest = {
 								"description": "With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package.",
 								"type": "string",
 								"minLength": 1
+							},
+							"requested_hosts": {
+								"description": "Hosts to include in the owner review link. This does not grant access or change allowed_hosts.",
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								}
 							},
 							"kind": {
 								"description": "Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used through `credential(key).fetch`. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`.",
@@ -81126,6 +91016,14 @@ export const capabilityManifest = {
 							"disconnected": {
 								"type": "boolean",
 								"description": "True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row."
+							},
+							"host_approval_url": {
+								"description": "Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval.",
+								"type": "string"
+							},
+							"host_approval_hint": {
+								"description": "Why Kody could not build a host-approval link and what the agent can do next.",
+								"type": "string"
 							}
 						},
 						"required": [
@@ -81145,8 +91043,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the sealed access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package. */\n\tpackage_id?: string\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used through `credential(key).fetch`. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n\tsingleRequest?: {\n\tlogoutUrl: string\n\theaders?: Array<{\n\tname: string\n\tfield: string\n}>\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
-					"outputTypeDefinition": "type SecretSetOutput = {\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}"
+					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the sealed access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package. */\n\tpackage_id?: string\n\t/** Hosts to include in the owner review link. This does not grant access or change allowed_hosts. */\n\trequested_hosts?: Array<string>\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used through `credential(key).fetch`. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n\tsingleRequest?: {\n\tlogoutUrl: string\n\theaders?: Array<{\n\tname: string\n\tfield: string\n}>\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
+					"outputTypeDefinition": "type SecretSetOutput = {\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n\t/** Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval. */\n\thost_approval_url?: string\n\t/** Why Kody could not build a host-approval link and what the agent can do next. */\n\thost_approval_hint?: string\n}"
 				},
 				{
 					"name": "secretSetMany",
@@ -85100,10 +94998,7 @@ export const capabilityManifest = {
 											"properties": {
 												"kind": {
 													"type": "string",
-													"enum": [
-														"webhook-verification",
-														"secret-provider-door"
-													]
+													"const": "secret-provider-door"
 												},
 												"id": {
 													"type": "string"
@@ -85147,7 +95042,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references (legacy placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
-					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"webhook-verification\" | \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
+					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
 				},
 				{
 					"name": "credentialPlacementApprovalLink",
@@ -86281,15 +96176,11 @@ export const capabilityManifest = {
 							"org": {
 								"type": "object",
 								"properties": {
-									"id": {
-										"type": "string"
-									},
 									"slug": {
 										"type": "string"
 									}
 								},
 								"required": [
-									"id",
 									"slug"
 								],
 								"additionalProperties": false
@@ -86307,7 +96198,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type CredentialOrgRevokeInput = {\n\t/** Credential id of a secret, OAuth connection, or MCP server in your personal org (secretList or credentialList there). */\n\tcredential_id: string\n\t/** Slug of the org. Defaults to the org this request is bound to when that is not your personal org. */\n\torg?: string\n}",
-					"outputTypeDefinition": "type CredentialOrgRevokeOutput = {\n\tcredential_id: string\n\torg: {\n\tid: string\n\tslug: string\n}\n\t/** False when the credential was not granted to the org. */\n\trevoked: boolean\n}"
+					"outputTypeDefinition": "type CredentialOrgRevokeOutput = {\n\tcredential_id: string\n\torg: {\n\tslug: string\n}\n\t/** False when the credential was not granted to the org. */\n\trevoked: boolean\n}"
 				},
 				{
 					"name": "credentialOrgGrantList",
@@ -86652,7 +96543,7 @@ export const capabilityManifest = {
 				{
 					"name": "secretJwtSign",
 					"domain": "secrets",
-					"description": "Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS; from 2026-12-02 (America/Denver), neither is refused. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.",
+					"description": "Sign caller-provided JWT header and claims using a saved secret. Use sealed jwt in a fetch header/body to an HTTPS aud host or send_to_host; code sees neither JWT nor key. Set send_to_host if aud is not HTTPS. Without either, Kody infers the host only if the caller has a single historical destination domain, and otherwise refuses. Token endpoint access_token is sealed too. HS256, HS384 and HS512 use secret key material; RS*, PS*, ES*, EdDSA need PEM (PKCS#8, PKCS#1 RSA or SEC1 EC). Do OAuth exchange separately.",
 					"keywords": [
 						"jwt",
 						"sign",
@@ -86729,7 +96620,7 @@ export const capabilityManifest = {
 								]
 							},
 							"send_to_host": {
-								"description": "Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02.",
+								"description": "Host the sealed JWT will be sent to, for example \"api.github.com\". Its registrable domain is added to the allowed destinations. Pass this when the \"aud\" claim is not an HTTPS URL.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -86782,7 +96673,7 @@ export const capabilityManifest = {
 								]
 							},
 							"warning": {
-								"description": "Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead.",
+								"description": "Notice when Kody inferred the destination from the caller's historical fills. Pass send_to_host to make it explicit.",
 								"type": "string"
 							}
 						},
@@ -86792,8 +96683,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". The sealed JWT then fills only on that host's registrable domain. Required when the \"aud\" claim is not an https URL, starting 2026-12-02. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
-					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Deprecation notice when the sealed JWT may fill on any host. Pass send_to_host to bind it; starting 2026-12-02 the call is refused instead. */\n\twarning?: string\n}"
+					"inputTypeDefinition": "type SecretJwtSignInput = {\n\t/** Saved signing-key secret name, or a legacy opaque ref from packageSecrets.get. PEM private key (PKCS#8, PKCS#1 RSA, or SEC1 EC) for RS*, PS*, ES*, and EdDSA, or HMAC key material for HS*. */\n\tprivate_key_secret_name: string\n\t/** Optional secret scope. When omitted, Kody checks accessible scopes in precedence order. */\n\tprivate_key_secret_scope?: \"session\" | \"package\" | \"user\"\n\t/** Optional JSON object field containing the signing key, for example \"private_key\" for service-account JSON. */\n\tprivate_key_json_field?: string\n\talgorithm?: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** HMAC key encoding when algorithm is HS256, HS384, or HS512. Defaults to base64 (DoorDash Drive signing_secret). Not valid for RS*, PS*, ES*, or EdDSA. */\n\tkey_encoding?: \"base64\" | \"utf8\" | \"base64url\"\n\t/** Host the sealed JWT will be sent to, for example \"api.github.com\". Its registrable domain is added to the allowed destinations. Pass this when the \"aud\" claim is not an HTTPS URL. */\n\tsend_to_host?: string\n\t/** Optional JWT header fields. \"alg\" must match the requested algorithm when provided. */\n\theader?: Record<string, unknown>\n\t/** JWT claims to sign. */\n\tclaims: Record<string, unknown>\n}",
+					"outputTypeDefinition": "type SecretJwtSignOutput = {\n\tjwt: string\n\talgorithm: \"RS256\" | \"RS384\" | \"RS512\" | \"PS256\" | \"PS384\" | \"PS512\" | \"ES256\" | \"ES384\" | \"ES512\" | \"EdDSA\" | \"HS256\" | \"HS384\" | \"HS512\"\n\t/** Notice when Kody inferred the destination from the caller's historical fills. Pass send_to_host to make it explicit. */\n\twarning?: string\n}"
 				}
 			]
 		},
@@ -87577,7 +97468,7 @@ export const capabilityManifest = {
 													"type": "null"
 												}
 											],
-											"description": "Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared."
+											"description": "Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a credential need key, never a value). Null when not declared."
 										},
 										"minted": {
 											"type": "boolean",
@@ -87731,7 +97622,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\" | \"url.form-sorted\"\n\tformFields?: \"received\" | \"dedupe\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\tsub?: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\" | \"url.form-sorted\"\n\tformFields?: \"received\" | \"dedupe\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | {\n\ttype: \"oidc-jwt\"\n\tissuer: string\n\tjwksUrl: string\n\taudience: string\n\tsub?: string\n\temail?: string\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a credential need key, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",

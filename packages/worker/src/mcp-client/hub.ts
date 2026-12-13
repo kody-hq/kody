@@ -38,6 +38,7 @@ import {
 	parseStoredMcpServerLastError,
 	readAttemptIdFromSettleMessage,
 	readOAuthDiscoveryUrls,
+	sanitizeMcpErrorSnippet,
 	sanitizePublicUrl,
 } from './oauth-settle-error.ts'
 import {
@@ -166,7 +167,7 @@ function withMcpOAuthTransportFetch<T extends Record<string, unknown>>(
 	return { ...transport, fetch: coalesceFetch }
 }
 
-export function isRecoverableMcpOAuthStateError(error: string | null) {
+function isRecoverableMcpOAuthStateError(error: string | null) {
 	if (!error) return false
 	const normalized = error.toLowerCase()
 	return (
@@ -1885,6 +1886,19 @@ class McpClientHubBase extends DurableObject<Env> {
 				resource: outcome.lastError.resource,
 				authServer: outcome.lastError.authServer,
 			})
+		} else if (
+			!outcome.authSuccess &&
+			!outcome.authorizationNeeded &&
+			outcome.authError &&
+			input.serverId
+		) {
+			const live = this.manager.mcpConnections[input.serverId]
+			if (live) {
+				live.connectionError =
+					sanitizeMcpErrorSnippet(outcome.authError, 400) ??
+					'Authorization failed.'
+			}
+			this.lastDiscoverErrors.delete(input.serverId)
 		}
 		return outcome
 	}

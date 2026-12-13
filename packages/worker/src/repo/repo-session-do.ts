@@ -1,13 +1,24 @@
-import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	StagedCredentialEvidenceReadError,
+	storePublishedCredentialNeeds,
+} from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
+import type {
+	PreviewPromotionReply,
+	PreviewPromotionRequest,
+} from '#worker/package-previews/promote.ts'
 import {
 	runIsolatedModuleArtifactRebuild,
 	type IsolatedModuleArtifactRebuildOutcome,
 	type IsolatedModuleArtifactRebuildRequest,
 } from '#worker/package-invocations/module-artifacts.ts'
 import { repoSessionState } from './repo-session-state.ts'
+import {
+	SessionPublishFinalization,
+	type AdoptPackageFinalizationInput,
+} from './session-publish-finalization.ts'
 import {
 	deletePackageSourceBranch,
 	runPackageMergeEngine,
@@ -17,8 +28,11 @@ import type { PackageMergeRequestResult } from './package-merge-result.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import {
 	runIsolatedLocalExecutePackageGraphBuild,
+	runIsolatedLocalExecutePackageGraphServe,
 	type IsolatedLocalExecutePackageGraphOutcome,
 	type IsolatedLocalExecutePackageGraphRequest,
+	type IsolatedLocalExecutePackageGraphServeOutcome,
+	type IsolatedLocalExecutePackageGraphServeRequest,
 } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
 import {
 	runIsolatedExecuteBundleBuild,
@@ -72,7 +86,10 @@ import {
 	markEntitySourcePendingExternalReconcile,
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	normalizePackageWorkspacePath,
+	parseAuthoredPackageJson,
+} from '#worker/package-registry/manifest.ts'
 import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -95,15 +112,24 @@ import {
 	persistTargetFailure,
 } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
+	type BundleArtifactDependency,
 	deletePublishedSourceSnapshot,
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
+import {
+	loadStagedTransferPackages,
+	StagedTransferPackageUnavailable,
+} from '#worker/package-runtime/staged-transfer-packages.ts'
+import {
+	runWithStagedTransferPackages,
+	type StagedTransferPackage,
+} from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { planRepoSessionContentEdits } from './plan-repo-session-content-edits.ts'
 import { searchRepoWorkspace } from './repo-session-search.ts'
-import { repoSessionRpc as createRepoSessionRpc } from './repo-session-rpc.ts'
 // Keep serving reconciliation off the RepoSession startup graph.
 import type {
 	PackageServingUpdate,
@@ -299,6 +325,8 @@ type RepoSessionPublishInput = {
 	destructiveOverwriteConfirmed?: boolean
 	privateVisibilityChangeConfirmed?: boolean
 	rebuildPackageArtifacts?: boolean
+	trackPackageFinalization?: boolean
+	absorbedUpstreamCommit?: string
 	expectedPackageScope?: string
 	commitMessage?: string
 	credentialNeedsApproved?: boolean
@@ -327,11 +355,13 @@ type RepoExternalRefPublishInput = {
 	credentialNeedsApproved?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
+	enforceAppCapabilities?: boolean
 	requestedByUserId?: string | null
 	publisherRequest?: RequestContext | null
 	deferBundleCheckToRebuild?: boolean
 	uploadedBuildId?: string
 	resumeFinalize?: boolean
+	refuseCredentialNeedsApproval?: boolean
 	beforeFinalize?: () => Promise<void>
 }
 
@@ -373,7 +403,7 @@ function getCachedSessionStateStorageKey(sessionId: string) {
 // resorting to global throttling.
 const repoLookupRetryDelaysMs = [50, 100, 200, 400] as const
 
-export async function readWithRetry<T>(
+async function readWithRetry<T>(
 	read: () => Promise<T | null>,
 	delaysMs: ReadonlyArray<number> = repoLookupRetryDelaysMs,
 ): Promise<T | null> {
@@ -767,6 +797,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				? cachedState.source
 				: null)
 		if (!source) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 		}
 		await this.writeCachedSessionState({ sessionRow, source })
@@ -880,7 +911,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			resolveRepoWorkspacePath(manifestPath, repoSessionWorkspacePrefix),
 		)
 		if (manifestContent == null) {
-			throw new Error(`Manifest "${manifestPath}" was not found.`)
+			throw new McpCallerError(`Manifest "${manifestPath}" was not found.`)
 		}
 		return parseAuthoredPackageJson({
 			content: manifestContent,
@@ -1364,7 +1395,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		return source
 	}
@@ -1422,7 +1453,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				manifestPath: source.manifest_path,
 			})
 		}
-		throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+		throw new McpCallerError(
+			`Manifest "${source.manifest_path}" was not found.`,
+		)
 	}
 
 	private assertPublishedCommitUnchanged(input: {
@@ -1473,7 +1506,9 @@ class RepoSessionBase extends DurableObject<Env> {
 		if (typeof workspaceFiles[source.manifest_path] === 'string') {
 			return workspaceFiles
 		}
-		throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+		throw new McpCallerError(
+			`Manifest "${source.manifest_path}" was not found.`,
+		)
 	}
 
 	async initialize(input: {
@@ -1620,7 +1655,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				assertNoContentConflict(path)
 				const exists = await this.workspace.exists(workspacePath)
 				if (!exists) {
-					throw new Error(
+					throw new McpCallerError(
 						`repo session delete edit target "${path}" was not found.`,
 					)
 				}
@@ -1679,7 +1714,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			assertNoContentConflict(toPath)
 			const sourceExists = await this.workspace.exists(sourceWorkspacePath)
 			if (!sourceExists) {
-				throw new Error(
+				throw new McpCallerError(
 					`repo session move edit source "${fromPath}" was not found.`,
 				)
 			}
@@ -1956,10 +1991,10 @@ class RepoSessionBase extends DurableObject<Env> {
 		if (!sessionRow) {
 			const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 			if (!source) {
-				throw new Error(`Source "${input.sourceId}" was not found.`)
+				throw new McpCallerError(`Source "${input.sourceId}" was not found.`)
 			}
 			if (source.user_id !== input.userId) {
-				throw new Error(
+				throw new McpCallerError(
 					`Source "${input.sourceId}" was not found for this user.`,
 				)
 			}
@@ -2140,6 +2175,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				sessionRow.source_id,
 			)
 			if (!source) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 				throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 			}
 			const sourceRepo = await withDeadline(
@@ -2169,6 +2205,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			sessionRow.source_id,
 		)
 		if (!source) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Source "${sessionRow.source_id}" was not found.`)
 		}
 		await this.writeCachedSessionState({ sessionRow, source })
@@ -2232,10 +2269,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		const serverTiming: Array<ServerTimingEntry> = []
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source) {
-			throw new Error(`Source "${input.sourceId}" was not found.`)
+			throw new McpCallerError(`Source "${input.sourceId}" was not found.`)
 		}
 		if (source.user_id !== input.userId) {
-			throw new Error(`Source "${input.sourceId}" was not found for this user.`)
+			throw new McpCallerError(
+				`Source "${input.sourceId}" was not found for this user.`,
+			)
 		}
 		if (source.published_commit) {
 			throw new Error(
@@ -2574,6 +2613,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildRepoSessionNotFoundForUserMessage(input.sessionId),
 			)
 		}
+		this.sessionFinalization().stopForPurge()
 		await this.clearCachedSessionState(input.sessionId)
 		await this.resetWorkspace().catch(() => {
 			// deleteAll below clears the SQLite-backed workspace state even if the
@@ -2582,6 +2622,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		this.inMemorySessionState.delete(input.sessionId)
 		this.initializedSessionId = null
 		await this.ctx.storage.deleteAll()
+		await this.ctx.storage.deleteAlarm()
 		await this.purgeWorkspaceBlobs()
 		await this.deleteStorageInventory(input.sessionId, input.userId)
 		return {
@@ -3113,7 +3154,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const commit = input.commit ?? sessionRow.base_commit
 		if (!commit) {
-			throw new Error(
+			throw new McpCallerError(
 				`Path "${input.paths[0]?.trim() ?? ''}" was not found at the session base: this session opened on an empty repo. Pass commit with an oid from repoLog, or delete the file with repoEditFiles.`,
 			)
 		}
@@ -3146,7 +3187,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					bytes: result.blob,
 				})
 			} catch (error) {
-				throw new Error(
+				throw new McpCallerError(
 					`Path "${trimmedPath}" was not found at commit ${commit}.`,
 					{ cause: error },
 				)
@@ -3466,7 +3507,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	 */
 	private async cloneExternalRefFiles(request: ExternalRefCloneRequest) {
 		if (request.source.user_id !== request.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		const phaseTimings: PublishPhaseTimings = {}
 		const { publishClone } = await this.cloneExternalRefForPublish({
@@ -3964,6 +4005,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			packageId: source.entity_id,
 		})
 		if (!savedPackage) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Saved package "${source.entity_id}" was not found.`)
 		}
 		const { persistUploadedPublishBuildTargets } =
@@ -4044,6 +4086,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			packageId: source.entity_id,
 		})
 		if (!savedPackage) {
+			// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 			throw new Error(`Saved package "${source.entity_id}" was not found.`)
 		}
 		const sourceFiles =
@@ -4152,6 +4195,14 @@ class RepoSessionBase extends DurableObject<Env> {
 		sourceFiles: Record<string, string>
 		rootPackageId?: string
 		prepareCache: PreparedKodyGraphCache
+		onCredentialSourceFallback?: (
+			packageName: string,
+			entryPoint: string,
+		) => void
+		onResolvedDependencies?: (
+			dependencies: ReadonlyArray<BundleArtifactDependency>,
+			credentialImports: Array<StagedCredentialImport>,
+		) => void
 	}): Promise<PublishedPackageArtifactBuilders> {
 		const {
 			buildKodyAppBundle,
@@ -4166,6 +4217,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			sourceFiles: input.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: input.prepareCache,
+			onResolvedDependencies: input.onResolvedDependencies,
+			onCredentialSourceFallback: input.onCredentialSourceFallback,
+			recordCredentialImports: true as const,
 			sharedModules: new Map() as SharedNpmModuleCache,
 		}
 		return memoizePublishedPackageArtifactBuilders({
@@ -4185,14 +4239,19 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	/**
-	 * `POST /v1/local-execute/package-graph` build in this throwaway isolate,
-	 * so a large package can exceed the isolate limits without resetting the
-	 * API isolate (`#worker/package-runtime/isolated-local-execute-package-graph.ts`).
+	 * The platform Worker deploys before origin. Keep the build-only RPC for
+	 * the previous origin version during the fleet rollout.
 	 */
 	async buildIsolatedLocalExecutePackageGraph(
 		input: IsolatedLocalExecutePackageGraphRequest,
 	): Promise<IsolatedLocalExecutePackageGraphOutcome> {
 		return await runIsolatedLocalExecutePackageGraphBuild(this.env, input)
+	}
+
+	async serveIsolatedLocalExecutePackageGraph(
+		input: IsolatedLocalExecutePackageGraphServeRequest,
+	): Promise<IsolatedLocalExecutePackageGraphServeOutcome> {
+		return await runIsolatedLocalExecutePackageGraphServe(this.env, input)
 	}
 
 	/**
@@ -4251,6 +4310,24 @@ class RepoSessionBase extends DurableObject<Env> {
 				'Isolated artifact build check staging key does not belong to the requesting user.',
 			)
 		}
+		const { stagedPackages, ...request } = input
+		if (stagedPackages?.length) {
+			let packages: Array<StagedTransferPackage>
+			try {
+				packages = await loadStagedTransferPackages({
+					env: this.env,
+					toOwnerId: input.userId,
+					refs: stagedPackages,
+				})
+			} catch (error) {
+				if (error instanceof StagedTransferPackageUnavailable)
+					return failAll(error.message)
+				throw error
+			}
+			return await runWithStagedTransferPackages(input.userId, packages, () =>
+				this.runIsolatedArtifactBuildCheck(request),
+			)
+		}
 		const staged = await getStagedJson<{
 			sourceFiles?: Record<string, string>
 		}>({
@@ -4262,12 +4339,48 @@ class RepoSessionBase extends DurableObject<Env> {
 				'Isolated artifact build check staging data expired or is missing; run the check again.',
 			)
 		}
+		const dependencyPins: NonNullable<
+			IsolatedArtifactRebuildTargetResult['stagedBundle']
+		>['dependencyPins'] = []
+		const credentialImportGraphs: NonNullable<
+			NonNullable<
+				IsolatedArtifactRebuildTargetResult['stagedBundle']
+			>['credentialImportGraphs']
+		> = []
+		const credentialFallbacks = new Map<string, Set<string>>()
 		const builders = await this.publishedPackageArtifactBuilders({
 			userId: input.userId,
 			baseUrl: input.baseUrl,
 			sourceFiles: staged.sourceFiles,
 			...(input.rootPackageId ? { rootPackageId: input.rootPackageId } : {}),
 			prepareCache: new Map(),
+			...(input.verifyCredentialImports && {
+				onCredentialSourceFallback: (name: string, entryPoint: string) => {
+					let packages = credentialFallbacks.get(entryPoint)
+					if (!packages)
+						credentialFallbacks.set(entryPoint, (packages = new Set()))
+					packages.add(name)
+				},
+			}),
+			...((input.saveStagedBundles || input.verifyCredentialImports) && {
+				onResolvedDependencies(dependencies, credentialImports) {
+					if (!input.saveStagedBundles || credentialImports.length > 0)
+						credentialImportGraphs.push(credentialImports)
+					if (!input.saveStagedBundles) return
+					for (const {
+						sourceId,
+						publishedCommit,
+						packageName,
+						transitive,
+					} of dependencies)
+						dependencyPins.push({
+							sourceId,
+							publishedCommit,
+							packageName,
+							...(transitive && { transitive }),
+						})
+				},
+			}),
 		})
 		const results: Array<IsolatedArtifactRebuildTargetResult> = []
 		const stagedWrites = new Map<
@@ -4275,15 +4388,20 @@ class RepoSessionBase extends DurableObject<Env> {
 			ReturnType<typeof writeStagedCheckBundle>
 		>()
 		for (const target of input.targets) {
+			let saving = false
 			try {
 				const bundle = await buildPublishedPackageArtifactTargetBundle({
 					...builders,
 					target,
 				})
+				saving = input.saveStagedBundles === true
 				const stagedBundle = input.saveStagedBundles
 					? await writeStagedCheckBundle({
 							kv: this.env.BUNDLE_ARTIFACTS_KV,
-							stagingKey: input.stagingKey,
+							stagingKey: input.stagedBundleScope
+								? `${input.stagingKey}:${input.stagedBundleScope}`
+								: input.stagingKey,
+							stagingTtlSeconds: input.stagingTtlSeconds,
 							bundle,
 							writes: stagedWrites,
 						})
@@ -4292,10 +4410,35 @@ class RepoSessionBase extends DurableObject<Env> {
 					ok: true,
 					message: 'Built.',
 					target,
-					...(stagedBundle ? { stagedBundle } : {}),
+					...(!stagedBundle &&
+						input.verifyCredentialImports && {
+							credentialImportGraphs: credentialImportGraphs.splice(0),
+						}),
+					...(stagedBundle
+						? {
+								stagedBundle: {
+									...stagedBundle,
+									dependencyPins: dependencyPins.splice(0),
+									credentialImportGraphs: credentialImportGraphs.splice(0),
+								},
+							}
+						: {}),
 				})
 			} catch (error) {
-				results.push(artifactBuildCheckTargetFailure(target, error))
+				dependencyPins.length = 0
+				credentialImportGraphs.length = 0
+				if (error instanceof StagedCredentialEvidenceReadError) throw error
+				const fallbackPackages = credentialFallbacks.get(
+					normalizePackageWorkspacePath(target.entryPoint),
+				)
+				results.push({
+					...artifactBuildCheckTargetFailure(target, error),
+					...(!saving &&
+						fallbackPackages?.size && {
+							unverifiedCredentialPackages: [...fallbackPackages].sort(),
+						}),
+					...(saving && { retryableStagedWrite: true as const }),
+				})
 			}
 		}
 		const failed = results.filter((result) => !result.ok)
@@ -4454,7 +4597,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				}),
 		)
 		if (!fetchHead) {
-			throw new Error(
+			throw new McpCallerError(
 				`Source branch "${sessionRow.source_branch}" was not found on the session remote.`,
 			)
 		}
@@ -4648,24 +4791,38 @@ class RepoSessionBase extends DurableObject<Env> {
 	async publishSession(
 		input: RepoSessionPublishInput,
 	): Promise<RepoSessionPublishResult> {
+		if (
+			(input.trackPackageFinalization || this.trackedPublishInFlight) &&
+			this.publishesInFlight > 0
+		) {
+			throw new McpCallerError(
+				'This session already has a publish in progress. Check repoGetSession for its outcome.',
+			)
+		}
 		const startedAt = nowIso()
+		this.trackedPublishInFlight = input.trackPackageFinalization === true
 		this.publishesInFlight += 1
 		const attempt = ++this.publishAttempts
 		// An older overlapping publish must not overwrite the latest attempt.
 		const writeOutcome = async (value: RepoSessionLastPublish) => {
 			if (attempt === this.publishAttempts) await this.writeLastPublish(value)
 		}
-		await writeOutcome({
-			state: 'running',
-			started_at: startedAt,
-			finished_at: null,
-			published_commit: null,
-			result_status: null,
-			error_name: null,
-			error_message: null,
-		})
 		try {
-			const result = await this.runPublishSession(input)
+			if (await this.sessionFinalization().status()) {
+				throw new McpCallerError(
+					'This session already recorded a package publish. Check repoGetSession for its outcome and open a new session for further edits.',
+				)
+			}
+			await writeOutcome({
+				state: 'running',
+				started_at: startedAt,
+				finished_at: null,
+				published_commit: null,
+				result_status: null,
+				error_name: null,
+				error_message: null,
+			})
+			const result = await this.runPublishSession(input, startedAt)
 			await writeOutcome({
 				state:
 					result.status !== 'ok'
@@ -4703,11 +4860,64 @@ class RepoSessionBase extends DurableObject<Env> {
 			throw error
 		} finally {
 			this.publishesInFlight -= 1
+			if (input.trackPackageFinalization) this.trackedPublishInFlight = false
 		}
 	}
 
 	private publishesInFlight = 0
+	private trackedPublishInFlight = false
 	private publishAttempts = 0
+	private finalization?: SessionPublishFinalization
+
+	private sessionFinalization() {
+		return (this.finalization ??= new SessionPublishFinalization(
+			this.ctx.storage,
+			this.env,
+			(record) => this.closeTrackedPackageSession(record),
+		))
+	}
+
+	private async closeTrackedPackageSession(input: {
+		sessionId: string
+		userId: OwnerId
+		commit: string
+	}) {
+		const row = await getRepoSessionById(this.env, input)
+		if (row?.status === 'active') {
+			const closed = await updateRepoSession(this.env, {
+				id: row.id,
+				userId: input.userId,
+				status: 'published',
+				baseCommit: input.commit,
+				lastCheckpointCommit: input.commit,
+				lastCheckpointAt: nowIso(),
+				expiresAt: buildPublishedSessionExpiresAt(),
+			})
+			if (!closed)
+				throw new Error(
+					'The tracked package publish could not close its editing session.',
+				)
+		}
+		if (row?.status === 'active' || row?.status === 'published') {
+			await this.releasePublishedSessionScratch(row.id, input.userId)
+		}
+	}
+
+	async adoptPackageFinalization(input: AdoptPackageFinalizationInput) {
+		return await this.sessionFinalization().adopt(input)
+	}
+
+	async finishPackagePublish(input: {
+		sessionId: string
+		userId: OwnerId
+		publishedCommit: string
+	}) {
+		return await this.sessionFinalization().finish(input)
+	}
+
+	async alarm() {
+		await this.sessionFinalization().alarm()
+	}
 
 	private async writeLastPublish(value: RepoSessionLastPublish) {
 		try {
@@ -4723,6 +4933,8 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	/** A `running` record this instance is not running was cut off by a reset. */
 	private async readLastPublish(): Promise<RepoSessionLastPublish | null> {
+		const finalization = await this.sessionFinalization().status()
+		if (finalization) return finalization
 		const stored =
 			(await this.ctx.storage.get<RepoSessionLastPublish>(
 				lastPublishStorageKey,
@@ -4735,6 +4947,7 @@ class RepoSessionBase extends DurableObject<Env> {
 
 	private async runPublishSession(
 		input: RepoSessionPublishInput,
+		startedAt: string,
 	): Promise<RepoSessionPublishResult> {
 		const { sessionRow, source, sessionAccess } = await this.getSessionState(
 			input.sessionId,
@@ -4817,7 +5030,9 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		const manifestContent = workspaceSnapshot.tree.files[source.manifest_path]
 		if (typeof manifestContent !== 'string') {
-			throw new Error(`Manifest "${source.manifest_path}" was not found.`)
+			throw new McpCallerError(
+				`Manifest "${source.manifest_path}" was not found.`,
+			)
 		}
 		if (source.entity_kind === 'package') {
 			const beforeContent = await loadPriorPackageManifestContent({
@@ -5098,7 +5313,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				publishedCommit,
 				work,
 				baseUrl: getAppBaseUrl({ env: this.env }),
-				rebuildPackageArtifacts: input.rebuildPackageArtifacts ?? true,
+				rebuildPackageArtifacts: input.trackPackageFinalization
+					? false
+					: (input.rebuildPackageArtifacts ?? true),
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				// Omitted: a platform rewrite of code a person already published.
@@ -5141,31 +5358,44 @@ class RepoSessionBase extends DurableObject<Env> {
 					? 'published'
 					: sessionRow.status,
 			)
-			await updateRepoSession(this.env, {
-				id: sessionRow.id,
-				userId: sessionRow.user_id,
-				status: 'published',
-				baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
-				lastCheckpointCommit: sessionHeadCommit,
-				lastCheckpointAt: nowIso(),
-				expiresAt: buildPublishedSessionExpiresAt(),
-			})
-			await this.writeCachedSessionState({
-				sessionRow: {
-					...sessionRow,
+			if (input.trackPackageFinalization) {
+				await this.sessionFinalization().schedule({
+					sessionId: input.sessionId,
+					userId: input.userId,
+					sourceId: source.id,
+					packageId: source.entity_id,
+					commit: publishedCommit,
+					startedAt,
+					absorbedUpstreamCommit: input.absorbedUpstreamCommit,
+				})
+				await this.sessionFinalization().closeSession()
+			} else {
+				await updateRepoSession(this.env, {
+					id: sessionRow.id,
+					userId: sessionRow.user_id,
 					status: 'published',
-					base_commit: publishedCommit,
-					last_checkpoint_commit: sessionHeadCommit,
-				},
-				source: {
-					...source,
-					published_commit: publishedCommit,
-				},
-			})
-			await this.releasePublishedSessionScratch(
-				sessionRow.id,
-				sessionRow.user_id,
-			)
+					baseCommit: sessionHeadCommit ?? sessionRow.base_commit,
+					lastCheckpointCommit: sessionHeadCommit,
+					lastCheckpointAt: nowIso(),
+					expiresAt: buildPublishedSessionExpiresAt(),
+				})
+				await this.writeCachedSessionState({
+					sessionRow: {
+						...sessionRow,
+						status: 'published',
+						base_commit: publishedCommit,
+						last_checkpoint_commit: sessionHeadCommit,
+					},
+					source: {
+						...source,
+						published_commit: publishedCommit,
+					},
+				})
+				await this.releasePublishedSessionScratch(
+					sessionRow.id,
+					sessionRow.user_id,
+				)
+			}
 			return {
 				status: 'ok',
 				sessionId: sessionRow.id,
@@ -5285,7 +5515,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	}): Promise<RepoExternalRefCheckResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		if (source.entity_kind !== 'package') {
 			throw new Error('Publish checks run on packages only.')
@@ -5437,7 +5667,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	): Promise<RepoExternalPublishResult> {
 		const source = await getEntitySourceById(this.env.APP_DB, input.sourceId)
 		if (!source || source.user_id !== input.userId) {
-			throw new Error('Repo source was not found for this user.')
+			throw new McpCallerError('Repo source was not found for this user.')
 		}
 		await this.assertTransferWriteAllowed(source)
 		const phaseTimings: PublishPhaseTimings = {}
@@ -5487,8 +5717,10 @@ class RepoSessionBase extends DurableObject<Env> {
 				expectedPackageScope: input.expectedPackageScope,
 				protectedMainMerge: input.protectedMainMerge,
 				credentialNeedsApproved: input.credentialNeedsApproved,
+				refuseCredentialNeedsApproval: input.refuseCredentialNeedsApproval,
 				requirePackageDocs: input.requirePackageDocs,
 				enforceCredentialStamp: input.enforceCredentialStamp,
+				enforceAppCapabilities: input.enforceAppCapabilities,
 				requestedByUserId: input.requestedByUserId,
 				publisherRequest: input.publisherRequest ?? null,
 				phaseTimings,
@@ -5594,7 +5826,7 @@ class RepoSessionBase extends DurableObject<Env> {
 	}
 
 	async mergePackageRequest(
-		input: PackageMergeEngineInput,
+		input: PackageMergeEngineInput & { enforceAppCapabilities?: false },
 	): Promise<PackageMergeRequestResult> {
 		return await this.withPackageMergeLock(
 			async () =>
@@ -5611,11 +5843,45 @@ class RepoSessionBase extends DurableObject<Env> {
 							expectedHead: commit,
 							protectedMainMerge: input.protectedMainMerge,
 							credentialNeedsApproved: true,
+							enforceAppCapabilities: input.enforceAppCapabilities,
 							requestedByUserId: input.mergerUserId,
 							beforeFinalize,
 						}),
 				}),
 		)
+	}
+
+	async promotePackagePreview(
+		input: PreviewPromotionRequest,
+	): Promise<PreviewPromotionReply> {
+		const [{ runPreviewPromotion }, { ApiError }] = await Promise.all([
+			import('#worker/package-previews/promote.ts'),
+			import('#worker/open-api/errors.ts'),
+		])
+		return await this.withPackageMergeLock(async () => {
+			try {
+				return await runPreviewPromotion(
+					{ ...input, env: this.env },
+					async (publication) =>
+						await this.publishFromExternalRefUnlocked({
+							sessionId: input.sourceId,
+							sourceId: input.sourceId,
+							userId: input.orgId as OwnerId,
+							newCommit: publication.commit,
+							branch: publication.resume ? 'main' : publication.branch,
+							expectedHead: publication.commit,
+							requestedByUserId: input.actorId,
+							resumeFinalize: publication.resume,
+							refuseCredentialNeedsApproval: true,
+							beforeFinalize: publication.beforeFinalize,
+						}),
+				)
+			} catch (error) {
+				if (error instanceof ApiError)
+					return { status: 'refused', message: error.message }
+				throw error
+			}
+		})
 	}
 
 	async deleteMergeRequestBranch(input: {
@@ -5633,10 +5899,6 @@ export const RepoSession = Sentry.instrumentDurableObjectWithSentry(
 	(env: Env) => buildSentryOptions(env),
 	RepoSessionBase,
 )
-
-export function repoSessionRpc(env: Env, sessionId: string) {
-	return createRepoSessionRpc(env, sessionId)
-}
 
 function artifactBuildCheckTargetFailure(
 	target: IsolatedArtifactRebuildTargetResult['target'],

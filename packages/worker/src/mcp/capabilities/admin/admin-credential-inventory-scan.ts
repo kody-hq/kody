@@ -39,7 +39,7 @@ const placeholderCountsSchema = z.object({
 	computed: count,
 })
 
-export const credentialInventoryReportSchema = z.object({
+const credentialInventoryReportSchema = z.object({
 	packages: z.object({
 		scanned: count,
 		unpublished: count,

@@ -9,7 +9,7 @@ import {
 	type DrExportTickResult,
 } from '#worker/dr/exporter.ts'
 
-export const drExportMaintenanceMaxTicks = 10
+const drExportMaintenanceMaxTicks = 10
 const defaultTicksPerRequest = 5
 
 function parseDay(value: unknown): string {

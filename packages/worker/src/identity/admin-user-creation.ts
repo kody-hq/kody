@@ -53,7 +53,7 @@ export class AdminCreateUserError extends Error {
 	}
 }
 
-export type AdminCreatedUser = {
+type AdminCreatedUser = {
 	userId: number
 	stableUserId: string
 	email: string

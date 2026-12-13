@@ -9,9 +9,17 @@ import {
 } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
+	isPreExecutionPackageInvocationInfrastructureCode,
+	PreExecutionPackageInvocationInfrastructureError,
 	readPreExecutionPackageInvocationInfrastructureCode,
+	readPreExecutionPackageInvocationInfrastructureErrorCode,
 	readRetryablePackageInvocationInfrastructureCode,
 } from './infrastructure-codes.ts'
+import {
+	InvocationReclaimDeferred,
+	latestInvocationReclaimDeferral,
+	readInvocationReclaimDeferral,
+} from './queue-deferral.ts'
 import {
 	type LoadedManifestForSavedPackage,
 	loadManifestsForSavedPackages,
@@ -27,7 +35,6 @@ import {
 export {
 	readPreExecutionPackageInvocationInfrastructureCode,
 	readRetryablePackageInvocationInfrastructureCode,
-	mapSettledInChunks,
 }
 
 export type LoadedPackageSubscription = {
@@ -324,6 +331,7 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 	retryDiscoveryFailures?: boolean
 	retryInvocationInfrastructureFailures?: boolean
 	retryOnlyPreExecutionInfrastructureFailures?: boolean
+	deferInProgressInvocations?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const adminUserIds = await listAdminStableUserIds(input.env.APP_DB)
@@ -393,9 +401,14 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 						source: input.source,
 						actorTokenId: input.actorTokenId,
 						request: { kind: 'platform-event', sourceId: input.source },
+						deferInProgressInvocations: input.deferInProgressInvocations,
 						...(enablerIds ? { enablerIds } : {}),
 						waitUntil: input.waitUntil,
 					})
+					const deferral = input.deferInProgressInvocations
+						? readInvocationReclaimDeferral(response)
+						: null
+					if (deferral) throw deferral
 					if (response.status < 200 || response.status >= 400) {
 						console.warn('admin-package-subscription-handler-failed', {
 							topic: input.topic,
@@ -418,16 +431,24 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 			),
 	)
 	const invocationInfrastructureErrors: Array<unknown> = []
+	const reclaimDeferrals: Array<InvocationReclaimDeferred> = []
 	const responses = invoked.map((result, index) => {
 		if (result.status === 'fulfilled') {
 			if (result.value.retryableInfrastructureCode) {
+				const code = result.value.retryableInfrastructureCode
 				invocationInfrastructureErrors.push(
-					new Error(
-						`Retryable package invocation infrastructure response: ${result.value.retryableInfrastructureCode}.`,
-					),
+					isPreExecutionPackageInvocationInfrastructureCode(code)
+						? new PreExecutionPackageInvocationInfrastructureError(code)
+						: new Error(
+								`Retryable package invocation infrastructure response: ${code}.`,
+							),
 				)
 			}
 			return result.value.response
+		}
+		if (result.reason instanceof InvocationReclaimDeferred) {
+			reclaimDeferrals.push(result.reason)
+			return null
 		}
 		console.warn('admin-package-subscription-invocation-failed', {
 			topic: input.topic,
@@ -439,15 +460,21 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 		}
 		return null
 	})
+	const reclaimDeferral = latestInvocationReclaimDeferral(reclaimDeferrals)
+	if (reclaimDeferral) throw reclaimDeferral
 	if (input.retryDiscoveryFailures && discoveryErrors.length > 0) {
 		throw new Error('Admin package subscription discovery failed.', {
 			cause: discoveryErrors[0],
 		})
 	}
 	if (invocationInfrastructureErrors.length > 0) {
+		const nonPreExecutionError = invocationInfrastructureErrors.find(
+			(error) =>
+				!readPreExecutionPackageInvocationInfrastructureErrorCode(error),
+		)
 		throw new Error(
 			'Admin package subscription dispatch encountered retryable package invocation infrastructure errors.',
-			{ cause: invocationInfrastructureErrors[0] },
+			{ cause: nonPreExecutionError ?? invocationInfrastructureErrors[0] },
 		)
 	}
 	return responses

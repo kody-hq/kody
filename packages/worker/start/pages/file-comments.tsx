@@ -502,12 +502,80 @@ function CommentComposer({
 	)
 }
 
+const reviewGraphemes = new Intl.Segmenter(undefined, {
+	granularity: 'grapheme',
+})
+
+function SuggestionComparison({
+	original,
+	replacement,
+}: {
+	original: string
+	replacement: string
+}) {
+	const split = (text: string) =>
+		Array.from(reviewGraphemes.segment(text), ({ segment }) => segment)
+	const before = split(original)
+	const after = split(replacement)
+	const shared = Math.min(before.length, after.length)
+	let start = 0
+	let end = 0
+	while (start < shared && before[start] === after[start]) start++
+	while (end < shared - start && before.at(-end - 1) === after.at(-end - 1))
+		end++
+	const prefix = before.slice(0, start).join('')
+	const suffix = before.slice(before.length - end).join('')
+	const removed = before.slice(start, before.length - end).join('')
+	const added = after.slice(start, after.length - end).join('')
+	return (
+		<dl
+			aria-label="Suggested change"
+			css={{ display: 'grid', gap: spacing.sm, margin: 0 }}
+		>
+			<div>
+				<dt css={{ color: colors.textMuted, fontSize: 11 }}>Original</dt>
+				<dd
+					css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 }}
+				>
+					{prefix}
+					<del
+						css={{
+							background: `color-mix(in srgb, ${colors.danger} 12%, transparent)`,
+						}}
+					>
+						{removed}
+					</del>
+					{suffix}
+				</dd>
+			</div>
+			<div>
+				<dt css={{ color: colors.textMuted, fontSize: 11 }}>Proposed</dt>
+				<dd
+					css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 }}
+				>
+					{replacement ? (
+						<>
+							{prefix}
+							<ins css={{ background: colors.primarySoft }}>{added}</ins>
+							{suffix}
+						</>
+					) : (
+						'Delete selected text'
+					)}
+				</dd>
+			</div>
+		</dl>
+	)
+}
+
 export function FileComments({
 	threads,
 	comments,
 	actor,
 	actors,
 	canComment,
+	canDecideSuggestions = false,
+	showSuggestionFilter = false,
 	manage,
 	notifications,
 	activeId,
@@ -533,6 +601,8 @@ export function FileComments({
 	actor: CollaborationActor
 	actors: Array<CollaborationActor>
 	canComment: boolean
+	canDecideSuggestions?: boolean
+	showSuggestionFilter?: boolean
 	manage: boolean
 	notifications: Array<FileNotification>
 	activeId: string | null
@@ -562,6 +632,12 @@ export function FileComments({
 	const [offset, setOffset] = useState(0)
 	const [loading, setLoading] = useState(false)
 	const [resolving, setResolving] = useState(false)
+	const [reviewBatch, setReviewBatch] = useState<{
+		remaining: number
+		completed: number
+		failed: number
+		accept: boolean
+	}>()
 	const pending = useRef(false)
 	const focusCreated = useRef<string | null>(null)
 	const selected = threads.find((thread) => thread.id === activeId)
@@ -618,16 +694,13 @@ export function FileComments({
 			byThread.get(thread.id)?.at(-1)?.createdAt ?? thread.createdAt
 		return last(b).localeCompare(last(a)) || b.id.localeCompare(a.id)
 	})
-	const visible = ordered.filter(
-		(thread) =>
-			thread.id === activeId ||
-			filter === 'all' ||
-			(filter === 'resolved'
-				? !!thread.resolvedAt
-				: filter === 'unread'
-					? unread.has(thread.id) && !thread.resolvedAt
-					: !thread.resolvedAt),
-	)
+	const visible = ordered.filter((thread) => {
+		if (thread.id === activeId || filter === 'all') return true
+		if (filter === 'suggestions') return thread.suggestion?.status === 'pending'
+		if (filter === 'resolved') return !!thread.resolvedAt
+		if (filter === 'unread') return unread.has(thread.id) && !thread.resolvedAt
+		return !thread.resolvedAt
+	})
 	useHotkey(
 		appHotkeys['comments.close'],
 		(event) => {
@@ -654,6 +727,16 @@ export function FileComments({
 		const thread = visible[index + direction]
 		if (thread) onSelect(thread)
 	}
+	const [reviewedId, setReviewedId] = useState<string>()
+	useExternalInstanceSync(() => {
+		if (!reviewedId) return
+		setReviewedId(undefined)
+		if (filter !== 'suggestions' || activeId !== reviewedId) return
+		const next = visible[index + 1] ?? visible[index - 1]
+		if (next) onSelect(next)
+		else onBack()
+	}, [activeId, filter, index, onBack, onSelect, reviewedId, visible])
+
 	useHotkeys(
 		[
 			{ hotkey: appHotkeys['comments.next'], callback: () => step(1) },
@@ -713,6 +796,41 @@ export function FileComments({
 		if (!ok) setError('Could not save this change. Your draft is still here.')
 		return ok
 	}
+	async function decideVisibleSuggestions(accept: boolean) {
+		if (resolving) return
+		const suggestions = visible.filter(
+			(thread) =>
+				thread.suggestion?.status === 'pending' &&
+				(!accept || !thread.outdated),
+		)
+		setError('')
+		setResolving(true)
+		let completed = 0
+		let failed = 0
+		setReviewBatch({ remaining: suggestions.length, completed, failed, accept })
+		try {
+			for (const [index, thread] of suggestions.entries()) {
+				const result = await run({
+					kind: 'decide-suggestion',
+					operationId: crypto.randomUUID(),
+					threadId: thread.id,
+					expectedVersion: thread.version,
+					accept,
+				}).catch(() => false)
+				if (result) completed++
+				else failed++
+				setReviewBatch({
+					remaining: suggestions.length - index - 1,
+					completed,
+					failed,
+					accept,
+				})
+			}
+		} finally {
+			setResolving(false)
+		}
+	}
+
 	async function send(body: string) {
 		if (pending.current) return false
 		pending.current = true
@@ -861,6 +979,9 @@ export function FileComments({
 						options={[
 							{ id: 'open', label: 'Open' },
 							{ id: 'unread', label: 'Unread' },
+							...(showSuggestionFilter
+								? [{ id: 'suggestions', label: 'Suggestions' }]
+								: []),
 							{ id: 'resolved', label: 'Resolved' },
 							{ id: 'all', label: 'All' },
 						]}
@@ -1005,15 +1126,19 @@ export function FileComments({
 										overflow: 'hidden',
 									}}
 								>
-									{context.kind === 'video' || context.kind === 'audio'
-										? videoTime(context.timeMs, true)
-										: commentAnchorLabel(context)}
+									{selected?.suggestion
+										? 'Jump to original'
+										: context.kind === 'video' || context.kind === 'audio'
+											? videoTime(context.timeMs, true)
+											: commentAnchorLabel(context)}
 								</span>
 							</button>
 						)}
 						{selected && (
 							<>
-								{(selected.outdated || selected.resolvedAt) && (
+								{(selected.outdated ||
+									selected.resolvedAt ||
+									selected.suggestion) && (
 									<div
 										css={{
 											padding: `${spacing.sm} ${spacing.md} 0`,
@@ -1021,9 +1146,68 @@ export function FileComments({
 											fontSize: 11,
 										}}
 									>
-										{selected.outdated
-											? 'Original content removed'
-											: `Resolved by ${selected.resolvedBy?.name ?? 'a collaborator'}`}
+										{selected.suggestion
+											? selected.suggestion.status === 'pending'
+												? selected.outdated
+													? 'Original text changed'
+													: 'Suggested edit'
+												: selected.suggestion.status === 'accepted'
+													? 'Suggestion accepted'
+													: 'Suggestion rejected'
+											: selected.outdated
+												? 'Original content removed'
+												: `Resolved by ${selected.resolvedBy?.name ?? 'a collaborator'}`}
+									</div>
+								)}
+								{selected.suggestion && (
+									<div
+										css={{
+											display: 'grid',
+											gap: `calc(${spacing.xs} * 6 / 4)`,
+											padding: `${spacing.sm} calc(${spacing.xs} * 12 / 4)`,
+										}}
+									>
+										{selected.anchor.kind === 'text' && (
+											<SuggestionComparison
+												original={selected.anchor.quote}
+												replacement={selected.suggestion.replacement}
+											/>
+										)}
+										{canDecideSuggestions &&
+											selected.suggestion.status === 'pending' && (
+												<div css={{ display: 'flex', gap: spacing.sm }}>
+													{[true, false].map((accept) => (
+														<Button
+															variant="ghost"
+															key={String(accept)}
+															type="button"
+															css={commentButtonCss}
+															disabled={
+																resolving || (accept && selected.outdated)
+															}
+															onClick={async () => {
+																if (resolving) return
+																setResolving(true)
+																try {
+																	const saved = await execute({
+																		kind: 'decide-suggestion',
+																		operationId: crypto.randomUUID(),
+																		threadId: selected.id,
+																		expectedVersion: selected.version,
+																		accept,
+																	})
+																	if (saved && filter === 'suggestions')
+																		setReviewedId(selected.id)
+																} finally {
+																	setResolving(false)
+																}
+															}}
+														>
+															{accept ? 'Accept' : 'Reject'}
+														</Button>
+													))}
+												</div>
+											)}
 									</div>
 								)}
 								<ThreadComments
@@ -1034,7 +1218,7 @@ export function FileComments({
 									manage={manage}
 									run={execute}
 									draftScope={draftScope}
-									onResolve={resolve}
+									onResolve={selected.suggestion ? undefined : resolve}
 									resolving={resolving}
 									resolved={!!selected.resolvedAt}
 								/>
@@ -1090,7 +1274,68 @@ export function FileComments({
 					</div>
 				) : (
 					<Stack gap="md">
-						<div css={{ display: 'grid', gap: spacing.xs }}>
+						{filter === 'suggestions' &&
+							canDecideSuggestions &&
+							(visible.length > 1 || reviewBatch) && (
+								<div
+									css={{ display: 'grid', gap: `calc(${spacing.xs} * 6 / 4)` }}
+								>
+									{visible.length > 1 && (
+										<div
+											css={{
+												display: 'flex',
+												gap: `calc(${spacing.xs} * 6 / 4)`,
+												flexWrap: 'wrap',
+											}}
+										>
+											<Button
+												variant="ghost"
+												type="button"
+												css={commentButtonCss}
+												disabled={
+													resolving ||
+													!visible.some((thread) => !thread.outdated)
+												}
+												onClick={() => void decideVisibleSuggestions(true)}
+											>
+												Accept{' '}
+												{visible.filter((thread) => !thread.outdated).length}
+											</Button>
+											<Button
+												variant="ghost"
+												type="button"
+												css={commentButtonCss}
+												disabled={resolving}
+												onClick={() => void decideVisibleSuggestions(false)}
+											>
+												Reject {visible.length}
+											</Button>
+										</div>
+									)}
+									{reviewBatch && (
+										<p
+											role="status"
+											css={{ margin: 0, fontSize: 12, color: colors.textMuted }}
+										>
+											{reviewBatch.remaining > 0
+												? reviewBatch.accept
+													? 'Accepting suggestions…'
+													: 'Rejecting suggestions…'
+												: (reviewBatch.accept ? 'Accepted ' : 'Rejected ') +
+													reviewBatch.completed +
+													(reviewBatch.completed === 1
+														? ' suggestion.'
+														: ' suggestions.') +
+													(reviewBatch.failed
+														? ' Could not review ' +
+															reviewBatch.failed +
+															'. Check the remaining suggestions.'
+														: '')}
+										</p>
+									)}
+								</div>
+							)}
+						<div css={{ display: 'grid', gap: `calc(${spacing.xs} * 3 / 4)` }}>
 							{visible.map((thread) => {
 								const replies = byThread.get(thread.id) ?? [],
 									first = replies[0],
@@ -1223,13 +1468,15 @@ export function FileComments({
 							>
 								<CommentIcon />
 								<p role="status" css={{ fontSize: 12, margin: 0 }}>
-									{filter === 'unread'
-										? 'You’re all caught up'
-										: filter === 'resolved'
-											? 'No resolved discussions'
-											: filter === 'open' && threads.length
-												? 'No open discussions'
-												: 'No comments yet'}
+									{filter === 'suggestions'
+										? 'No pending suggestions'
+										: filter === 'unread'
+											? 'You’re all caught up'
+											: filter === 'resolved'
+												? 'No resolved discussions'
+												: filter === 'open' && threads.length
+													? 'No open discussions'
+													: 'No comments yet'}
 								</p>
 							</div>
 						)}
@@ -1292,7 +1539,7 @@ function ThreadComments({
 	manage: boolean
 	run: (command: CommentCommand) => Promise<boolean>
 	draftScope: string
-	onResolve: () => Promise<void>
+	onResolve?: () => Promise<void>
 	resolving: boolean
 	resolved: boolean
 }) {
@@ -1426,7 +1673,7 @@ function ThreadComments({
 											</span>
 										)}
 										<span css={{ flex: 1 }} />
-										{index === 0 && canComment && (
+										{index === 0 && canComment && onResolve && (
 											<Button
 												variant="ghost"
 												size="xs"

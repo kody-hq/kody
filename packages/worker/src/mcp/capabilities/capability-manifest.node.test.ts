@@ -109,6 +109,22 @@ test('the manifest registry matches the eager registry built from real definitio
 	expect(withoutHandlers(fromManifest)).toStrictEqual(withoutHandlers(eager))
 })
 
+test.each(['packageUpdate', 'packageSecurityAuditRecord'])(
+	'%s advertises profile grants as a self-publish blocker reason',
+	async (name) => {
+		const registry = buildCapabilityRegistry(await loadBuiltinDomains())
+		const capability = registry.capabilityList.find(
+			(entry) => entry.name === name,
+		)
+		expect(JSON.stringify(capability?.outputSchema)).toContain(
+			'"const":"profile_grant_entry"',
+		)
+		expect(capability?.outputTypeDefinition).toContain(
+			'kind: "profile_grant_entry"',
+		)
+	},
+)
+
 test('access filtering keeps the same capabilities for every caller shape', async () => {
 	const { eager, fromManifest } = await buildEagerAndManifestRegistries()
 	const flagKeys = [

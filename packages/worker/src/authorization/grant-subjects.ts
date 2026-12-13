@@ -5,7 +5,7 @@ import type { GrantSubjectType } from '#worker/orgs/access-writes.ts'
  * names every subject type, so a new type fails to compile until each lookup
  * decides; an exclusion carries the reason it is safe.
  */
-export type GrantSubjectChoice = 'include' | { exclude: string }
+type GrantSubjectChoice = 'include' | { exclude: string }
 
 /**
  * `profile` grants narrow a profile and never reach a person, so every
@@ -102,7 +102,7 @@ export function grantSubjectMatchSql(input: {
 }
 
 /** A grant row (`grantAlias`, default `g`) that has not expired at `now`. */
-export function unexpiredGrantSql(
+function unexpiredGrantSql(
 	input: { grantAlias?: string; now?: string } = {},
 ): GrantSubjectMatch {
 	const g = input.grantAlias ?? 'g'

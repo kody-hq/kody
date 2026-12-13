@@ -16,12 +16,10 @@ import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
  * PKCE `code_verifier` in any style, so providers like Canva that require both
  * S256 PKCE and a client secret on token exchange are supported.
  */
-export const tokenExchangeStyles = ['form', 'basic-json', 'basic-form'] as const
+const tokenExchangeStyles = ['form', 'basic-json', 'basic-form'] as const
 export type TokenExchangeStyle = (typeof tokenExchangeStyles)[number]
 
-export function isTokenExchangeStyle(
-	value: string,
-): value is TokenExchangeStyle {
+function isTokenExchangeStyle(value: string): value is TokenExchangeStyle {
 	return (tokenExchangeStyles as ReadonlyArray<string>).includes(value)
 }
 

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { routes } from '#universal/routes.ts'
 import {
@@ -28,7 +29,7 @@ export type UserOauthAppLogoSource = 'upload' | 'favicon'
  * public route as platform logos; the handler resolves the signed-in
  * user's app after a platform miss. `v` is the content hash.
  */
-export function buildUserOauthAppLogoPath(app: {
+function buildUserOauthAppLogoPath(app: {
 	slug: string
 	logoKey: string | null
 }): string | null {
@@ -100,7 +101,7 @@ export async function setUserOauthAppLogo(input: {
 		slug: input.slug,
 	})
 	if (!app) {
-		throw new Error(`OAuth app "${input.slug}" was not found.`)
+		throw new McpCallerError(`OAuth app "${input.slug}" was not found.`)
 	}
 	// Favicon fill is async; a user upload that lands while we are fetching
 	// must win. Re-read happens here so the write itself is the guard.
@@ -227,7 +228,7 @@ export async function deleteUserOauthAppLogoAsset(input: {
 	}
 }
 
-export async function getUserOauthAppLogoObject(input: {
+async function getUserOauthAppLogoObject(input: {
 	env: Pick<Env, 'COMMUNITY_ASSETS'>
 	logoKey: string
 }): Promise<R2ObjectBody | null> {

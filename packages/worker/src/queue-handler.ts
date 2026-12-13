@@ -28,10 +28,7 @@ const unknownQueueRetryDelaySeconds = 30
  * `<worker><suffix>` (`kody-pr-42-platform-feedback-dispatch`). The suffix
  * stays at the end even when the worker name is truncated.
  */
-export function deployedQueueMatches(
-	batchQueue: string,
-	productionQueueName: string,
-) {
+function deployedQueueMatches(batchQueue: string, productionQueueName: string) {
 	if (batchQueue === productionQueueName) return true
 	const suffix = productionQueueName.slice('kody'.length)
 	return suffix.startsWith('-') && batchQueue.endsWith(suffix)

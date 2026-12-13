@@ -32,6 +32,7 @@
 	// keeps a long-lived session and fans out into many D1 + Durable
 	// Object subrequests per invocation.
 	"limits": {
+		"cpu_ms": 300000,
 		"subrequests": 100000,
 	},
 	"main": "../worker/src/platform-worker.ts",
@@ -333,6 +334,10 @@
 			],
 			"queues": {
 				"producers": [
+					{
+						"binding": "ARTIFACTS_REPO_EVENTS_QUEUE",
+						"queue": "kody-artifacts-repo-events",
+					},
 					{
 						"binding": "PLATFORM_FEEDBACK_DISPATCH_QUEUE",
 						"queue": "kody-platform-feedback-dispatch",
@@ -670,6 +675,10 @@
 			// See tools/ci/preview-queue-plan.ts.
 			"queues": {
 				"producers": [
+					{
+						"binding": "ARTIFACTS_REPO_EVENTS_QUEUE",
+						"queue": "kody-preview-artifacts-repo-events",
+					},
 					{
 						"binding": "PLATFORM_FEEDBACK_DISPATCH_QUEUE",
 						"queue": "kody-preview-platform-feedback-dispatch",

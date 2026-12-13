@@ -39,7 +39,11 @@ async function handleMaintenance(
 	pathname: string,
 ): Promise<Response> {
 	if (pathname === packageCanaryVerifyPath) {
-		return verifyPackageCanary(request, env.STATUS_PACKAGE_CANARY_CREDENTIAL)
+		return verifyPackageCanary(
+			request,
+			env.STATUS_PACKAGE_CANARY_CREDENTIAL,
+			(nonce) => getStore(env).recordPackageCanaryVerification(nonce),
+		)
 	}
 	if (pathname === sentryAlertPath) {
 		return handleSentryAlert(

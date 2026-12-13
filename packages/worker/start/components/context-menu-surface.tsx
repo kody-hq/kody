@@ -63,9 +63,11 @@ export function ContextMenuSurface({
 	children,
 	resolve,
 	allowTextEditing = false,
+	label = 'Context actions',
 }: {
 	children: ReactNode
-	allowTextEditing?: boolean
+	allowTextEditing?: boolean | ((target: Element) => boolean)
+	label?: string | ((target: Element) => string)
 	resolve: (
 		target: Element,
 		point?: { x: number; y: number },
@@ -78,6 +80,7 @@ export function ContextMenuSurface({
 		anchor: { getBoundingClientRect: () => DOMRect }
 		container: HTMLElement | null
 		actions: Array<ContextAction>
+		label: string
 	} | null>(null)
 	const cancelHoldOnDetach = useCallback(
 		(node: HTMLDivElement | null) => (node ? hold.cancel : undefined),
@@ -90,11 +93,17 @@ export function ContextMenuSurface({
 	) {
 		if (
 			!(target instanceof Element) ||
-			target.closest('input, select, [role="menu"]')
+			target.closest(
+				'input:not([data-context-menu-input]), select, [role="menu"]',
+			)
 		)
 			return
+		const allowEditingContext =
+			typeof allowTextEditing === 'function'
+				? allowTextEditing(target)
+				: allowTextEditing
 		if (
-			!(fromContextMenu && allowTextEditing) &&
+			!(fromContextMenu && allowEditingContext) &&
 			target.closest('textarea, [contenteditable="true"]')
 		)
 			return
@@ -108,11 +117,14 @@ export function ContextMenuSurface({
 		actions: Array<ContextAction>,
 	) {
 		trigger.current =
-			target.closest<HTMLElement>('a, button, [tabindex]') ?? null
+			target.closest<HTMLElement>(
+				'a, button, input[data-context-menu-input], [tabindex]',
+			) ?? null
 		setOpen({
 			anchor: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) },
 			container: target.closest<HTMLElement>('dialog, [popover], :fullscreen'),
 			actions,
+			label: typeof label === 'function' ? label(target) : label,
 		})
 	}
 	return (
@@ -128,9 +140,10 @@ export function ContextMenuSurface({
 				ref={cancelHoldOnDetach}
 				css={{
 					display: 'contents',
-					'& [data-workspace-item], & [data-page-block-id]': {
-						WebkitTouchCallout: 'none',
-					},
+					'& [data-workspace-item], & [data-page-block-id], & input[data-context-menu-input]':
+						{
+							WebkitTouchCallout: 'none',
+						},
 					'& input, & textarea, & select, & [contenteditable="true"]': {
 						WebkitTouchCallout: 'default',
 					},
@@ -205,10 +218,11 @@ export function ContextMenuSurface({
 					}}
 				>
 					<MenuContent
+						scopeHotkeys
 						container={open?.container ?? undefined}
 						anchor={open?.anchor}
 						sideOffset={0}
-						aria-label="Context actions"
+						aria-label={open?.label ?? 'Context actions'}
 						finalFocus={(type) =>
 							type === 'keyboard' ? trigger.current : false
 						}

@@ -1,10 +1,19 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
-import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
-import { seedAccount } from '#worker/test-support/workers-seed.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { runWithCurrentSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import {
+	grantPackageAppProfile,
+	seedPackageAppPublisherProfile,
+} from '#worker/test-support/package-app-publisher-profile.ts'
+import {
+	ensurePackageSubscriptionTestSchema,
+	seedAccount,
+} from '#worker/test-support/workers-seed.ts'
 import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import {
 	packageRealtimeSessionRpc,
 	type PackageRealtimeSession,
@@ -16,8 +25,368 @@ import {
 	packageAppRunsAsUnavailableMessages,
 } from './package-app-authority.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { createPackageRunRealtimeTool } from './package-run-realtime.ts'
+import { signLocalExecutePackageBinding } from './local-execute-package-binding.ts'
+import { packageRunRealtimeToolName } from '@kody-internal/shared/package-realtime-runtime-source.ts'
+import {
+	createApiInvocationContext,
+	type ApiPrincipal,
+} from '#worker/open-api/context.ts'
+import { runCapabilityProxyCall } from '#worker/open-api/capability-proxy.ts'
+import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
+import { servePackageAppRequest } from './package-app-serve.ts'
+import { buildPackageAppWorker } from './package-app.ts'
+import { endPackageAppVisit } from './package-app-visit-ticket.ts'
+import { writePublishedCredentialNeeds } from './published-runtime-artifacts.ts'
 
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+
+async function seedRealtimePackage() {
+	const db = env.APP_DB
+	const id = crypto.randomUUID()
+	const email = `realtime-${id}@example.com`
+	const personId = testStableUserIdFromEmail(email)
+	await ensureUsersTestSchema({ db, columns: ['email_verified_at'] })
+	await seedAccount({
+		db,
+		email,
+		username: `realtime-${id}`,
+		stableUserId: personId,
+	})
+	await ensurePackageSubscriptionTestSchema(db)
+	await ensureSecretBucketsTestSchema(db)
+	const packageId = `package-${id}`
+	const packageName = `@realtime/${packageId}`
+	const now = new Date().toISOString()
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, 'Realtime test', ?, 1, ?, ?)`,
+		)
+		.bind(packageId, personId, packageName, packageId, `source-${id}`, now, now)
+		.run()
+	return { db, personId, email, packageId, packageName }
+}
+
+test.each(['inherited', 'secret-provider', 'empty', 'missing'])(
+	'anonymous HTTP and team-org realtime use the effective credential closure (%s)',
+	async (closure) => {
+		const app = await setupServedPackageApp({
+			teamOrg: true,
+			appSource: `export default {
+				fetch(request) {
+					return new Response((request.headers.get('X-Kody-Visit-Ticket') ?? '').slice(0, 5))
+				},
+			}`,
+		})
+		const {
+			id: packageId,
+			sourceId,
+			kodyId,
+			publishedCommit,
+		} = app.savedPackage
+		if (closure !== 'empty') {
+			await writePublishedCredentialNeeds({
+				env,
+				sourceId,
+				publishedCommit,
+				needs:
+					closure === 'missing'
+						? null
+						: [
+								closure === 'secret-provider'
+									? {
+											key: 'vault',
+											kind: 'secret-provider',
+											provider: 'vault',
+											package: '@example/vault',
+											description: 'Read from the vault',
+											multiple: false,
+										}
+									: {
+											key: 'calendar',
+											provider: 'google',
+											description: 'Read the calendar',
+											multiple: false,
+											from: '@example/dependency',
+										},
+							],
+			})
+		}
+		const userId = ownerIdFromStored(app.appOwnerId)
+		expect(
+			await isPackageCredentialSuppliersEnabled({
+				db: env.APP_DB,
+				orgId: userId,
+			}),
+		).toBe(false)
+		const response = await servePackageAppRequest({
+			env,
+			request: new Request(
+				`https://kody.dev/@${app.appSlug}/packages/${kodyId}`,
+			),
+			owner: {
+				userId,
+				username: app.appSlug,
+				email: 'owner@example.com',
+				displayName: 'Team app org',
+			},
+			visitor: null,
+			approvedPublishedCommit: publishedCommit,
+			packagePath: {
+				username: app.appSlug,
+				kodyId,
+				restPath: '/',
+				mount: 'username-path',
+			},
+		})
+		expect(response.status).toBe(200)
+		expect(await response.text()).toBe(closure === 'empty' ? '' : 'kva1.')
+
+		const buildInput = await resolvePackageAppWorkerBuildInput({
+			env,
+			binding: {
+				userId,
+				packageId,
+				kodyId,
+				sourceId,
+				baseUrl: 'https://kody.dev',
+			},
+		})
+		const { visit } = await buildPackageAppWorker({
+			env,
+			...buildInput,
+			surface: 'app_realtime',
+		})
+		try {
+			expect(visit.visitor).toBeNull()
+			if (closure !== 'empty') {
+				expect(visit.ticket).toMatch(/^kva1\./)
+				expect(visit.nonce).not.toBeNull()
+			} else {
+				expect(visit.ticket).toBeNull()
+				expect(visit.nonce).toBeNull()
+			}
+		} finally {
+			await endPackageAppVisit(env.APP_DB, visit.nonce)
+		}
+	},
+)
+
+test('package run realtime honors app grants and credential scopes', async () => {
+	const { db, personId, email, packageId } = await seedRealtimePackage()
+	const profileInput = { db, orgId: personId, packageId, publisherId: personId }
+	const profile = await seedPackageAppPublisherProfile(profileInput)
+	await grantPackageAppProfile({
+		...profileInput,
+		grants: [
+			{ resourceType: 'app', resourceId: packageId, permissions: ['app:read'] },
+			{
+				resourceType: 'app',
+				resourceId: 'other-package',
+				permissions: ['app:execute'],
+			},
+		],
+	})
+	const context = {
+		baseUrl: 'https://example.com',
+		user: {
+			userId: personIdFromStored(personId),
+			email,
+			displayName: 'Realtime test',
+		},
+		storageContext: {
+			appId: packageId,
+			packageId,
+			storageId: null,
+			sessionId: null,
+		},
+	}
+	const withProfile = createPackageRunRealtimeTool({
+		env,
+		packageId,
+		callerContext: createMcpCallerContext({
+			...context,
+			source: { kind: 'session' },
+			profileId: profile.profileId,
+		}),
+	})
+	const scoped = createPackageRunRealtimeTool({
+		env,
+		packageId,
+		callerContext: createMcpCallerContext({
+			...context,
+			source: { kind: 'api-token', tokenId: 'realtime-test' },
+			scopes: ['app:read'],
+		}),
+	})
+	const write = { operation: 'broadcast', data: 'hello' }
+	await runWithCurrentSecretAuthority(packageId, async () => {
+		await expect(withProfile(write)).rejects.toMatchObject({
+			code: 'profile_grant',
+			permission: 'app:execute',
+		})
+		await expect(scoped(write)).rejects.toMatchObject({
+			code: 'credential_scope',
+			permission: 'app:execute',
+		})
+		await expect(withProfile({ operation: 'listSessions' })).resolves.toEqual({
+			sessions: [],
+		})
+	})
+	await expect(withProfile(write)).rejects.toThrow(
+		/verified package app context/,
+	)
+})
+
+test('EC package job and workflow export can broadcast only as their verified entry package', async () => {
+	const { db, personId, email, packageId, packageName } =
+		await seedRealtimePackage()
+	const user = {
+		userId: personIdFromStored(personId),
+		email,
+		displayName: 'Realtime test',
+	}
+	const ecid = 'ec-realtime'
+	const runId = 'run-realtime'
+	const callerContext = createMcpCallerContext({
+		baseUrl: 'https://example.com',
+		user,
+		source: { kind: 'execution-context-run', ecid, runId, enablementId: null },
+		contextRunByOperator: true,
+	})
+	const dependencyId = `dep-${packageId}`
+	await db
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
+		 SELECT ?, user_id, ?, ?, description, ?, has_app, created_at, updated_at
+		 FROM saved_packages WHERE user_id = ? AND id = ?`,
+		)
+		.bind(
+			dependencyId,
+			`@realtime/${dependencyId}`,
+			dependencyId,
+			`source-${dependencyId}`,
+			personId,
+			packageId,
+		)
+		.run()
+	const principal: Extract<ApiPrincipal, { kind: 'execution-context-run' }> = {
+		kind: 'execution-context-run',
+		ecid,
+		runId,
+		deadline: Date.now() + 60_000,
+		scopes: null,
+		runtime: { mode: 'all' },
+		byOperator: true,
+		automationPackageName: packageName,
+		packages: { entries: [packageId], all: [packageId, dependencyId] },
+	}
+	const createBindingFor = (pkg: string, actor = personId, org = personId) =>
+		signLocalExecutePackageBinding({
+			env,
+			packageId: pkg,
+			subject: { org, actor },
+		})
+	const [binding, dependencyBinding, wrongActor, wrongOrg] = await Promise.all([
+		createBindingFor(packageId),
+		createBindingFor(dependencyId),
+		createBindingFor(packageId, 'another-person'),
+		createBindingFor(packageId, personId, 'another-org'),
+	])
+	const invoke = (
+		input: ApiPrincipal,
+		stamp: unknown,
+		operation = 'broadcast',
+		context = callerContext,
+	) =>
+		runCapabilityProxyCall({
+			ctx: createApiInvocationContext({
+				env,
+				callerContext: { ...context, user },
+				principal: input,
+			}),
+			call: {
+				path: ['kody', packageRunRealtimeToolName],
+				args: [
+					{ operation, data: { type: 'update' } },
+					...(stamp === undefined ? [] : [stamp]),
+				],
+			},
+		})
+
+	const jobPrincipal = {
+		...principal,
+		automationHandler: {
+			packageName,
+			kind: 'job' as const,
+			name: 'poll',
+			modulePath: './job.ts',
+			specifier: 'kody:job-handler',
+		},
+	}
+	await expect(invoke(jobPrincipal, binding)).resolves.toEqual({
+		result: { deliveredCount: 0, sessionIds: [] },
+	})
+	await expect(invoke(principal, binding)).resolves.toEqual({
+		result: { deliveredCount: 0, sessionIds: [] },
+	})
+	await expect(
+		invoke({ kind: 'mcp-oauth', expiresAtUnix: 0, grantScopes: [] }, binding),
+	).rejects.toThrow(/unavailable in local execute/)
+	await expect(invoke({ ...principal, deadline: 0 }, binding)).rejects.toThrow(
+		/requires an active saved-package automation/,
+	)
+	await expect(
+		invoke({ ...principal, automationPackageName: null }, binding),
+	).rejects.toThrow(/Ad hoc execute/)
+	await expect(
+		invoke({ ...principal, automationPackageName: '@realtime/other' }, binding),
+	).rejects.toThrow(/verified entry package/)
+	await expect(
+		invoke(
+			{
+				...principal,
+				packages: { entries: [dependencyId], all: [packageId, dependencyId] },
+			},
+			binding,
+		),
+	).rejects.toThrow(/verified entry package/)
+	await expect(invoke(jobPrincipal, dependencyBinding)).rejects.toThrow(
+		/verified entry package/,
+	)
+	for (const invalid of [
+		undefined,
+		packageId,
+		'kpb1.bad',
+		wrongActor,
+		wrongOrg,
+	]) {
+		await expect(invoke(jobPrincipal, invalid)).rejects.toThrow(
+			/execution: \{ context: "cloud" \}/,
+		)
+	}
+	const scoped = createMcpCallerContext({
+		baseUrl: callerContext.baseUrl,
+		user,
+		source: { kind: 'execution-context-run', ecid, runId, enablementId: null },
+		contextRunByOperator: true,
+		scopes: ['package:execute', 'app:read'],
+	})
+	await expect(
+		invoke(jobPrincipal, binding, 'listSessions', scoped),
+	).resolves.toEqual({
+		result: { sessions: [] },
+	})
+	await expect(
+		invoke(jobPrincipal, binding, 'broadcast', scoped),
+	).rejects.toMatchObject({
+		status: 403,
+	})
+})
 
 const memberConnect = {
 	visitSession: {
@@ -265,6 +634,7 @@ test('package realtime session closes open sockets without running hooks once th
 		}
 		loadSessionId: (ws: WebSocket) => string | null
 		getPackageAppWorker: () => Promise<never>
+		closeRevokedMembers: () => Promise<Set<string>>
 		closeAllSockets: (code: number, reason: string) => void
 		handleWebSocketMessage: (ws: WebSocket, message: string) => Promise<void>
 		fetch: (request: Request) => Promise<Response>
@@ -288,6 +658,9 @@ test('package realtime session closes open sockets without running hooks once th
 				},
 			}
 			anyInstance.loadSessionId = () => 'session-1'
+			// The fixture member has no membership row: keep it past the member
+			// recheck so the frame reaches the owner suspension check.
+			anyInstance.closeRevokedMembers = async () => new Set()
 			anyInstance.getPackageAppWorker = async () => {
 				hookWorkerRequested = true
 				throw new Error('Suspended accounts must not reach package hooks.')

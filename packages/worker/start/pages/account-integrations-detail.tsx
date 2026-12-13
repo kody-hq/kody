@@ -1,5 +1,4 @@
 /** @jsxImportSource @emotion/react */
-import { TextLink } from '../components/text-link.tsx'
 import { stackCss } from '../components/layout.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { Button } from '../components/button.tsx'
@@ -11,6 +10,7 @@ import type {
 import type { ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
 import { OrgAppMemberConnections } from './account-integrations-member-connections.tsx'
+import { RecordCloseAction } from './record-close-action.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { ProviderMark } from '../components/provider-icons.tsx'
 import { renderIcon } from '../components/icon.tsx'
@@ -51,6 +51,7 @@ import {
 import {
 	type IntegrationUsageDraft,
 	accountsConnectedCopy,
+	buildIntegrationHref,
 	connectActionLabel,
 	connectionLabel,
 	connectionStatusLabel,
@@ -210,7 +211,12 @@ const connectionCardCss: CSSObject = {
 	padding: spacing.md,
 }
 
-const highlightedConnectionCardCss: CSSObject = {
+const connectionNameCss: CSSObject = {
+	fontWeight: typography.fontWeight.semibold,
+	color: colors.text,
+}
+
+const managedConnectionCardCss: CSSObject = {
 	...connectionCardCss,
 	borderColor: colors.primary,
 	boxShadow: `inset 3px 0 0 ${colors.primary}`,
@@ -224,8 +230,8 @@ export type IntegrationRecordProps = {
 	selectedApp: AccountOauthAppListItem
 	integrations: ReadonlyArray<AccountIntegrationListItem>
 	apps: ReadonlyArray<AccountOauthAppListItem>
-	highlightedConnectionName: string | null
-	highlightedConnection: AccountIntegrationListItem | null
+	managedConnectionName: string | null
+	managedConnection: AccountIntegrationListItem | null
 	currentHref: string
 	currentSearch: string
 	deleteAppConfirmation: { armed: boolean; arm: () => void; reset: () => void }
@@ -260,8 +266,8 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 		selectedApp,
 		integrations,
 		apps,
-		highlightedConnectionName,
-		highlightedConnection,
+		managedConnectionName,
+		managedConnection,
 		currentHref,
 		currentSearch,
 		deleteAppConfirmation,
@@ -380,8 +386,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 								const connection = integrations.find(
 									(entry) => entry.name === connectionRef.name,
 								)
-								const highlighted =
-									connectionRef.name === highlightedConnectionName
+								const managed = connectionRef.name === managedConnectionName
 								const status = connection
 									? connectionStatusLabel(connection)
 									: 'Needs setup'
@@ -411,13 +416,10 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 								return (
 									<article
 										key={connectionRef.name}
+										aria-label={disconnectLabel}
 										data-testid="integration-connection"
-										data-highlighted={highlighted ? 'true' : undefined}
-										css={
-											highlighted
-												? highlightedConnectionCardCss
-												: connectionCardCss
-										}
+										data-managed={managed ? 'true' : undefined}
+										css={managed ? managedConnectionCardCss : connectionCardCss}
 									>
 										<div
 											css={{
@@ -425,18 +427,12 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 												gap: spacing.xs,
 											}}
 										>
-											<TextLink
-												href={integrationsRoute.buildDetailHref(
-													connectionRef.name,
-													currentSearch,
-												)}
-												resetScroll={false}
-											>
+											<span css={connectionNameCss}>
 												{connection
 													? integrationDisplayName(connection)
 													: connectionRef.accountLabel?.trim() ||
 														connectionRef.name}
-											</TextLink>
+											</span>
 											<p
 												css={{
 													...descriptionCss,
@@ -485,7 +481,7 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 												</p>
 											) : null}
 										</div>
-										{connection ? (
+										{managed && connection ? (
 											<ConnectionUsageForm
 												connection={connection}
 												draft={usageDraftFor(connection)}
@@ -503,54 +499,81 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 												gap: spacing.xs,
 											}}
 										>
-											{showReconnect ? (
+											{managed ? (
+												<>
+													{showReconnect ? (
+														<Button
+															href={connectHref}
+															variant="primary"
+															css={{
+																display: 'inline-flex',
+																textDecoration: 'none',
+															}}
+														>
+															{connectActionLabel(status)}
+														</Button>
+													) : null}
+													{orgSlug ? (
+														<Button
+															href={credentialsConnectionsHref(
+																orgSlug,
+																connectionRef.name,
+															)}
+															variant="secondary"
+														>
+															Open in Credentials
+														</Button>
+													) : null}
+													<Button
+														type="button"
+														data-testid="disconnect-connection"
+														aria-label={
+															confirmingDisconnect
+																? `Confirm disconnect ${disconnectLabel}`
+																: `Disconnect ${disconnectLabel}`
+														}
+														title={
+															confirmingDisconnect
+																? `Click again to disconnect ${disconnectLabel}`
+																: `Disconnect ${disconnectLabel}`
+														}
+														variant="danger"
+														onBlur={disconnectConfirmation.reset}
+														onClick={() => {
+															if (disconnectConfirmation.armed)
+																void startDisconnect(
+																	connection ?? connectionRef,
+																)
+															else disconnectConfirmation.arm()
+														}}
+													>
+														{confirmingDisconnect
+															? 'Confirm disconnect'
+															: 'Disconnect'}
+													</Button>
+													<RecordCloseAction
+														href={buildIntegrationHref(
+															selectedApp,
+															currentSearch,
+															currentHref,
+														)}
+														ariaLabel={`Close ${disconnectLabel}`}
+													/>
+												</>
+											) : (
 												<Button
-													href={connectHref}
-													variant="primary"
-													css={{
-														display: 'inline-flex',
-														textDecoration: 'none',
-													}}
-												>
-													{connectActionLabel(status)}
-												</Button>
-											) : null}
-											{orgSlug ? (
-												<Button
-													href={credentialsConnectionsHref(
-														orgSlug,
+													href={integrationsRoute.buildDetailHref(
 														connectionRef.name,
+														currentSearch,
+														currentHref,
 													)}
+													resetScroll={false}
+													aria-label={`Manage connection ${disconnectLabel}`}
 													variant="secondary"
 												>
-													Open in Credentials
+													Manage connection
 												</Button>
-											) : null}
-											<Button
-												type="button"
-												data-testid="disconnect-connection"
-												aria-label={
-													confirmingDisconnect
-														? `Confirm disconnect ${disconnectLabel}`
-														: `Disconnect ${disconnectLabel}`
-												}
-												title={
-													confirmingDisconnect
-														? `Click again to disconnect ${disconnectLabel}`
-														: `Disconnect ${disconnectLabel}`
-												}
-												variant="danger"
-												onBlur={disconnectConfirmation.reset}
-												onClick={() => {
-													if (disconnectConfirmation.armed)
-														void startDisconnect(connection ?? connectionRef)
-													else disconnectConfirmation.arm()
-												}}
-											>
-												{confirmingDisconnect
-													? 'Confirm disconnect'
-													: 'Disconnect'}
-											</Button>
+											)}
 										</div>
 									</article>
 								)
@@ -618,50 +641,48 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 								formatTimestamp(selectedApp.updatedAt),
 							)}
 						</section>
-						{highlightedConnection ? (
+						{managedConnection ? (
 							<section css={[insetCardCss, stackCss('sm')]}>
 								<h3 css={sectionTitleCss}>Selected connection</h3>
 								<div css={detailGridCss}>
 									{renderIntegrationDetail(
 										'Connection key',
-										highlightedConnection.name,
+										managedConnection.name,
 									)}
 									{renderIntegrationDetail(
 										'Requested scopes',
-										formatList(highlightedConnection.authorization?.scopes),
+										formatList(managedConnection.authorization?.scopes),
 									)}
 									{renderIntegrationDetail(
 										'Granted scopes',
-										formatGrantedScopesDetail(
-											highlightedConnection.grantedScopes,
-										),
+										formatGrantedScopesDetail(managedConnection.grantedScopes),
 									)}
-									{highlightedConnection.platformAllowedScopes &&
-									highlightedConnection.platformAllowedScopes.length > 0
+									{managedConnection.platformAllowedScopes &&
+									managedConnection.platformAllowedScopes.length > 0
 										? renderIntegrationDetail(
 												'Available scopes',
-												formatList(highlightedConnection.platformAllowedScopes),
+												formatList(managedConnection.platformAllowedScopes),
 											)
 										: null}
 									{renderIntegrationDetail(
 										'Required hosts',
-										formatList(highlightedConnection.requiredHosts),
+										formatList(managedConnection.requiredHosts),
 									)}
 								</div>
-								{highlightedConnection.grantedScopes &&
+								{managedConnection.grantedScopes &&
 								formatScopeGrantNotice({
-									granted: highlightedConnection.grantedScopes.scopes,
-									missing: highlightedConnection.grantedScopes.missing,
-									extra: highlightedConnection.grantedScopes.extra,
+									granted: managedConnection.grantedScopes.scopes,
+									missing: managedConnection.grantedScopes.missing,
+									extra: managedConnection.grantedScopes.extra,
 								}) ? (
 									<p
 										css={descriptionCss}
 										data-testid="integration-scope-grant-mismatch"
 									>
 										{formatScopeGrantNotice({
-											granted: highlightedConnection.grantedScopes.scopes,
-											missing: highlightedConnection.grantedScopes.missing,
-											extra: highlightedConnection.grantedScopes.extra,
+											granted: managedConnection.grantedScopes.scopes,
+											missing: managedConnection.grantedScopes.missing,
+											extra: managedConnection.grantedScopes.extra,
 										})}{' '}
 										Reconnect to request the current list again.
 									</p>
@@ -673,10 +694,10 @@ export function renderIntegrationRecord(props: IntegrationRecordProps) {
 								</p>
 								<CopyTextButton
 									value={buildChangeIntegrationScopesPrompt({
-										name: highlightedConnection.name,
-										platform: highlightedConnection.platform === true,
-										currentScopes: highlightedConnection.authorization?.scopes,
-										allowedScopes: highlightedConnection.platformAllowedScopes,
+										name: managedConnection.name,
+										platform: managedConnection.platform === true,
+										currentScopes: managedConnection.authorization?.scopes,
+										allowedScopes: managedConnection.platformAllowedScopes,
 										orgSlug,
 									})}
 									idleLabel="Copy scope prompt"

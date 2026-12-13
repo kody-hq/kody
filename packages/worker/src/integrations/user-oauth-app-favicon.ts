@@ -280,7 +280,7 @@ export function shouldFetchUserOauthAppFavicon(app: UserOauthApp): boolean {
 	return true
 }
 
-export async function fillUserOauthAppFavicon(input: {
+async function fillUserOauthAppFavicon(input: {
 	db: D1Database
 	env: Pick<Env, 'COMMUNITY_ASSETS' | 'IMAGES'>
 	userId: string

@@ -49,7 +49,7 @@ function hopBound(timing: ContextRunHopTiming) {
  * the fix when hops took the time; a workflow is offered only when they did
  * not, and never to a run that already is a workflow step.
  */
-export function contextRunTimedOutNextStep(input: {
+function contextRunTimedOutNextStep(input: {
 	timeoutMs?: number | null
 	/** The budget (ms) this surface gets on Kody cloud, when it differs from timeoutMs. */
 	surfaceTimeoutMs?: number | null

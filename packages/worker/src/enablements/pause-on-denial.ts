@@ -12,7 +12,7 @@ export const vaultPauseResourceType = 'secret-provider'
  * `credentialResourceType` is the credential door's kind for the denied
  * credential (`secret-provider` for a vault).
  */
-export function enablementPauseForDenial(
+function enablementPauseForDenial(
 	error: AuthorizationError,
 	credentialResourceType?: string,
 ): EnablementPauseInput {

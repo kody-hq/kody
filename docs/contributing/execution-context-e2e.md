@@ -38,11 +38,11 @@ Each cell:
 
 ## Run it
 
-The preview seed must have the experiment on: add the
-`preview-flag:execution-contexts` label to the PR. Every preview seeds the
-per-runner e2e accounts. 🔎 Preview then runs the `execution_context_e2e` job
-(this workflow, called after the deploy job) on every push. Previews sign
-session frames with the committed TEST key (`ECP_FRAME_SIGNING_KEYS` in
+Request a preview with the `preview` label and turn on the experiment with
+`preview-flag:execution-contexts`. Every preview seeds the per-runner e2e
+accounts. 🔎 Preview then runs the `execution_context_e2e` job (this workflow,
+called after the deploy job) on every push. Previews sign session frames with
+the committed TEST key (`ECP_FRAME_SIGNING_KEYS` in
 `packages/worker/.env.example`); without it daemons never get a welcome frame.
 That key set is signed by the public test root `root-test-1`, so `run.ts` sets
 `KODY_ECP_TRUST_TEST_ROOT=1` (TEST ONLY: the CLI honors it only for https

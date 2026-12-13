@@ -3,9 +3,9 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { upsertOutboundProviderIndexRow } from './outbound-provider-index.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 
-export const mailboxProviderIndexRepairInitialDelayMs = 60_000
-export const mailboxProviderIndexRepairMaxDelayMs = 60 * 60 * 1000
-export const mailboxProviderIndexRepairBatchSize = 10
+const mailboxProviderIndexRepairInitialDelayMs = 60_000
+const mailboxProviderIndexRepairMaxDelayMs = 60 * 60 * 1000
+const mailboxProviderIndexRepairBatchSize = 10
 
 export type MailboxProviderIndexRepairInput = {
 	provider: string

@@ -172,7 +172,7 @@ export async function verifyStandardWebhookSignature(input: {
 	return matches.includes(true)
 }
 
-export function extractStripeSignatureParts(header: string): {
+function extractStripeSignatureParts(header: string): {
 	timestampToken: string
 	v1Signatures: Array<string>
 } | null {

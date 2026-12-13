@@ -12,13 +12,13 @@ import {
 } from './usage-campaign-state.ts'
 import { describeSecondAgentStandardGift } from '#universal/second-agent-standard-gift.ts'
 
-export const usageCampaignStates = Object.freeze(
+const usageCampaignStates = Object.freeze(
 	usageCampaignState.values.map((phase) => usageCampaignTags[phase]),
 )
 
 export type { UsageCampaignState } from './usage-campaign-state.ts'
 
-export const usageCampaignMailTemplates = [
+const usageCampaignMailTemplates = [
 	'verified_no_mcp',
 	'connected_no_package',
 	'packaged_single_client',
@@ -29,7 +29,7 @@ export const usageCampaignMailTemplates = [
 export type UsageCampaignMailTemplate =
 	(typeof usageCampaignMailTemplates)[number]
 
-export const usageCampaignOrigins = ['seed', 'event'] as const
+const usageCampaignOrigins = ['seed', 'event'] as const
 
 export type UsageCampaignOrigin = (typeof usageCampaignOrigins)[number]
 
@@ -98,12 +98,6 @@ export function isUsageCampaignState(
 	value: string,
 ): value is UsageCampaignState {
 	return (usageCampaignStates as ReadonlyArray<string>).includes(value)
-}
-
-export function isUsageCampaignMailTemplate(
-	value: string,
-): value is UsageCampaignMailTemplate {
-	return (usageCampaignMailTemplates as ReadonlyArray<string>).includes(value)
 }
 
 export function isUsageCampaignOrigin(

@@ -11,9 +11,7 @@ import {
 	isSecureRequest,
 	readAuthSessionResult,
 } from '#app/auth-session.ts'
-import { requireUserWithRole } from '#app/permissions-server.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
-import type { RoleName } from '#universal/permissions.ts'
 
 export async function requirePageSession(
 	request: Request,
@@ -57,21 +55,4 @@ export async function requireAuthenticatedPageUser(
 	}
 
 	return redirectToLoginWhenUnauthenticated(request, env, options)
-}
-
-export async function requirePageUserWithRole(
-	request: Request,
-	env: Env,
-	role: RoleName,
-): Promise<AuthenticatedAppUser | Response> {
-	try {
-		return await requireUserWithRole(request, env, role, {
-			prefetchFeatureFlags: true,
-		})
-	} catch (error) {
-		if (error instanceof Response) {
-			return error
-		}
-		throw error
-	}
 }

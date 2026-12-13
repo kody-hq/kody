@@ -1,3 +1,5 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { ApiError } from '#worker/open-api/errors.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -458,8 +460,10 @@ export async function publishFromExternalRef(input: {
 	restoringLiveTree?: boolean
 	/** The owner approved this commit's credential needs (or a platform rewrite). */
 	credentialNeedsApproved?: boolean
+	refuseCredentialNeedsApproval?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
+	enforceAppCapabilities?: boolean
 	/** Run after checks and credential approval, before publishing the commit. */
 	beforeFinalize?: () => Promise<void>
 	requestedByUserId?: string | null
@@ -479,7 +483,7 @@ export async function publishFromExternalRef(input: {
 }): Promise<RepoExternalPublishResult> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
-		throw new Error('Repo source was not found for this user.')
+		throw new McpCallerError('Repo source was not found for this user.')
 	}
 	if (source.entity_kind === 'repo') {
 		throw new Error(
@@ -597,6 +601,7 @@ export async function publishFromExternalRef(input: {
 				...(input.enforceCredentialStamp === false
 					? { enforceCredentialStamp: false }
 					: {}),
+				enforceAppCapabilities: input.enforceAppCapabilities,
 				...(deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
@@ -611,6 +616,9 @@ export async function publishFromExternalRef(input: {
 				userId: input.userId,
 				sourceId: source.id,
 				expectedPackageScope: input.expectedPackageScope,
+				requirePackageDocs: input.requirePackageDocs,
+				enforceCredentialStamp: input.enforceCredentialStamp,
+				enforceAppCapabilities: input.enforceAppCapabilities,
 				phaseTimings: input.phaseTimings,
 				...(input.onCheckStep ? { onStep: input.onCheckStep } : {}),
 				...(deferBundleCheckToRebuild
@@ -729,8 +737,19 @@ export async function publishFromExternalRef(input: {
 			...publishNotices,
 		}
 	}
+	if (
+		input.refuseCredentialNeedsApproval &&
+		(await work.checkApproval({ source, pendingCommit: input.newCommit }))
+	)
+		throw new ApiError({
+			status: 409,
+			code: 'conflict',
+			message:
+				'This preview needs credential approval. Use the normal publish workflow to review and approve its credential needs.',
+		})
 	const approval =
-		input.credentialNeedsApproved === true
+		input.credentialNeedsApproved === true ||
+		input.refuseCredentialNeedsApproval
 			? null
 			: await work.requireApproval({
 					source,

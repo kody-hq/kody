@@ -232,7 +232,7 @@ export async function listCreditDebitCandidates(input: {
  * that never bought credits still need the row so later debit scans and
  * funded settles see them. Does not forgive usage — settle owns progress.
  */
-export async function backfillCreditWalletRow(input: {
+async function backfillCreditWalletRow(input: {
 	db: D1Database
 	userId: OwnerId
 	now: Date

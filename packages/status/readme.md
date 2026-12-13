@@ -17,8 +17,11 @@ deploys, code, or database are broken (see decision record 0004).
     binding (no public jobs hostname; JOBS_DB rides on the Jobs component)
   - **Package execution** imports a real package and uses a stored credential
     once per minute. The verifier expects the default scoped Key injection
-    (`Authorization: Bearer`) and checks the nonce sent by the package. See
-    [canary provisioning](./fixtures/canary/README.md).
+    (`Authorization: Bearer`) and records success against the nonce for the
+    active run. The execute client allows 30 seconds for a response. If that
+    response fails, a matching callback within 32 seconds of the request start
+    still counts as a successful check. A valid execute result also counts as
+    success on its own. See [canary provisioning](./fixtures/canary/README.md).
   -     MCP execute evidence: a successful authenticated execute completion in the
     previous minute (read cheaply from `/health/components`) skips a synthetic.
     Otherwise the worker runs at most one authenticated
@@ -42,10 +45,12 @@ deploys, code, or database are broken (see decision record 0004).
   and does not open incidents or send alert email.
 - A single `StatusStore` Durable Object (SQLite) stores per-minute samples (25
   h), daily uptime rollups (90 days), incidents, and sent notifications.
-- A component opens an incident after three consecutive probe failures (about
-  three minutes) and resolves it after two consecutive successes. The thresholds
-  are independent (`failureThreshold` and `recoveryThreshold` in
-  `incidents.ts`), and apply to every component.
+- A component opens and pages an incident only after three independent,
+  consecutive checks agree it failed (about three minutes). A failed probe
+  response with independent success evidence stays in the sample log without
+  counting toward an incident or downtime. Two consecutive successes resolve an
+  incident. The thresholds are independent (`failureThreshold` and
+  `recoveryThreshold` in `incidents.ts`), and apply to every component.
 - Day bars and the uptime percentage follow those opened incidents. Isolated
   probe failures below the threshold stay in the 25h sample log only. They do
   not increment daily failed counts or paint a day amber. A day turns amber when

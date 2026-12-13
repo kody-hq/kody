@@ -31,10 +31,7 @@ export {
 	type PublicCommunityListing,
 	type ViewerListingInstall,
 } from '#universal/community-public-types.ts'
-export {
-	buildUserAvatarUrl,
-	getOwnerUsernameFromListingName,
-} from '#worker/community/public-urls.ts'
+export { buildUserAvatarUrl } from '#worker/community/public-urls.ts'
 
 /**
  * Public payload mappers deliberately rebuild objects field-by-field so
@@ -128,14 +125,6 @@ export function toPublicCommunityActivityItem(
 	}
 }
 
-export function truncateCommunityText(text: string, maxLength: number) {
-	const trimmed = text.trim()
-	if (trimmed.length <= maxLength) return trimmed
-	return `${trimmed.slice(0, maxLength - 1)}…`
-}
-
-export { buildCommunityIconUrl } from '#universal/identity-icon-urls.ts'
-
 export function toPublicCommunityListing(
 	listing: CommunityListingWithAggregates,
 ): PublicCommunityListing {
@@ -190,11 +179,11 @@ export {
 	buildInstallSuccessPrompt,
 } from '#universal/community-install-prompts.ts'
 
-export function buildExistingInstallPrompt(input: { targetName: string }) {
+function buildExistingInstallPrompt(input: { targetName: string }) {
 	return `I have the public package "${input.targetName}" installed in my Kody account. Call packageGet for export and secret metadata (it does not return files). Then open a repo session with repoOpenSession({ target: { kind: "package", kody_id: ${JSON.stringify(input.targetName)} } }), repoReadFile README.md and AGENTS.md, and adapt it to my needs: update the README Intent section, change behavior if needed, and publish the result.`
 }
 
-export function buildExistingAdaptPrompt(input: {
+function buildExistingAdaptPrompt(input: {
 	targetName: string
 	sourceId: string
 }) {

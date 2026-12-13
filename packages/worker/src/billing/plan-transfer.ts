@@ -59,25 +59,6 @@ import {
 	selectRefundableInvoice,
 } from './unused-subscription-value.ts'
 
-/**
- * Moves a paid Pro subscription from one org to another org the same person
- * owns (ADR 0065 keeps every org its own billing boundary, so nothing is
- * pooled). The source subscription is canceled, its unused prepaid time is
- * recorded on the source invoice as an out-of-band credit note, and the same
- * value is credited to the target org's Stripe customer balance, which Stripe
- * applies to the target's next invoices. Only the plan moves: packages,
- * credentials, connections, memories, members, and prepaid usage credits stay
- * where they are.
- *
- * Every Stripe step is recorded on `org_plan_transfers` before the next one
- * runs, under a short lease, so a retry (button, page load, success redirect,
- * or webhook) resumes where the last attempt stopped. Issuing the credit note
- * is the point of no return: before it a transfer can be canceled, after it a
- * transfer can only be finished.
- */
-
-export type { PlanTransferStatus } from './plan-transfer-state.ts'
-
 export type PlanTransferRow = {
 	id: string
 	source_org_id: string
@@ -153,12 +134,6 @@ export function planTransferBlockMessage(reason: PlanTransferBlockReason) {
 	return blockMessages[reason]
 }
 
-export type {
-	PlanTransferFreeLimit,
-	PlanTransferOrgSummary,
-	PlanTransferPreview,
-} from '#universal/loader-data.ts'
-
 export type PlanTransferPreviewResult =
 	| { ok: true; preview: PlanTransferPreview }
 	| { ok: false; reason: PlanTransferBlockReason; message: string }
@@ -215,7 +190,7 @@ function blocked(reason: PlanTransferBlockReason): PlanTransferPreviewResult {
 	return { ok: false, reason, message: blockMessages[reason] }
 }
 
-export function freePlanLimitSummary(): Array<PlanTransferFreeLimit> {
+function freePlanLimitSummary(): Array<PlanTransferFreeLimit> {
 	const free = planLimits.free
 	const mb = Math.round(free.maxStorageBytes / (1024 * 1024))
 	return [
@@ -679,7 +654,7 @@ export async function readPlanTransfer(
 }
 
 /** The open (or most recent) transfer touching an org, for the billing UI. */
-export async function readLatestPlanTransferForOrg(
+async function readLatestPlanTransferForOrg(
 	db: D1Database,
 	orgId: string,
 ): Promise<PlanTransferRow | null> {

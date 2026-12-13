@@ -4,8 +4,7 @@
 
 Live reads must exclude soft-deleted rows:
 
-- Prefer `liveDeletedAtSql` / `andLiveDeletedAtSql` / `withLiveDeletedAt` in D1
-  SQL.
+- Prefer `liveDeletedAtSql` or `andLiveDeletedAtSql` in D1 SQL.
 - `tools/soft-delete-read-filter.ts` scans `packages/worker/src` and
   `packages/jobs-worker/src` for `prepare` / `exec` literals that touch those
   tables without a live filter.

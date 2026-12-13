@@ -20,6 +20,7 @@ import {
 	authorizeContextLan,
 } from './commands.ts'
 import { ensureShellCapability } from './machine-capabilities.ts'
+import type { ExecutionContextRunPackages } from './run-packages.ts'
 import {
 	type ExecutionContextCaller,
 	setSharing,
@@ -88,7 +89,8 @@ function setup(input: { commands?: boolean } = {}) {
 		)
 	sqlite.exec(`
 		INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
-			VALUES ('${orgId}', 'acme', 0, '${now}', '${now}');
+			VALUES ('${orgId}', 'acme', 0, '${now}', '${now}'),
+			       ('org_someone_else', 'other-org', 0, '${now}', '${now}');
 		INSERT INTO org_memberships (org_id, user_id, role, created_at)
 			VALUES ('${orgId}', '${operator}', 'owner', '${now}'),
 			       ('${orgId}', 'user_friend', 'member', '${now}'),
@@ -256,6 +258,8 @@ test('the operator may run commands on their own context and each start is audit
 test('command_started names the saved packages Kody served to the run, and nothing for ad hoc code', async () => {
 	const s = setup({ commands: true })
 	const entries = Array.from({ length: 10 }, (_, i) => `pkg_entry_${i}`)
+	for (const id of [...entries, 'pkg_dep_a', 'pkg_dep_b'])
+		savePackage(s, id, orgId)
 	await authorizeContextCommand(
 		s.runCtx(operator, 'execution-context-run', null, null, {
 			entries,
@@ -610,7 +614,7 @@ function orgRun(
 	userId: string,
 	input: {
 		scopes?: Array<string> | null
-		packages?: { entries: Array<string>; all: Array<string>; truncated?: true }
+		packages?: ExecutionContextRunPackages
 	} = {},
 ) {
 	const ctx = s.runCtx(
@@ -1066,23 +1070,6 @@ test('the operator limits the shell to listed packages, and only while host comm
 	).rejects.toMatchObject({ code: 'execution_context_commands_off' })
 })
 
-test('a shell command logs the packages a package rule would refuse, and still runs', async () => {
-	const s = setup({ commands: true })
-	savePackage(s, 'pkg_own', orgId)
-	await authorizeContextCommand(
-		orgRun(s, operator, {
-			packages: {
-				entries: ['pkg_own', 'pkg_other'],
-				all: ['pkg_own', 'pkg_other'],
-			},
-		}),
-		s.args,
-	)
-	expect(s.audits[0]?.detail).toMatchObject({
-		wouldBlockPackageIds: ['pkg_other'],
-	})
-})
-
 function defineLan(
 	s: ReturnType<typeof setup>,
 	input: { allowedPackages?: Array<string> } = {},
@@ -1219,8 +1206,8 @@ test('the whole local network is an entry: use is logged for anyone who can run,
 	).rejects.toMatchObject({ code: 'machine_capability_off' })
 
 	setEgress('public-and-lan')
-	// The first use adds the entry, with no package limit.
-	await expect(run(operator, ['pkg_other'])).resolves.toEqual({ ok: true })
+	// The first use adds the entry, with the default package rule.
+	await expect(run(operator)).resolves.toEqual({ ok: true })
 	expect(s.audits.at(-1)).toMatchObject({
 		event: 'lan_used',
 		detail: {
@@ -1228,7 +1215,6 @@ test('the whole local network is an entry: use is logged for anyone who can run,
 			wholeNetwork: true,
 			host: '192.168.1.10',
 			port: 5001,
-			wouldBlockPackageIds: ['pkg_other'],
 		},
 	})
 	expect((await listMachineAccess(owner, 'ec_mac')).capabilities).toEqual([
@@ -1289,6 +1275,18 @@ test('the whole local network is an entry: use is logged for anyone who can run,
 	setClient('kody-cli', '3.44.0')
 	await setList()
 	await expect(run(operator, ['pkg_listed'])).resolves.toEqual({ ok: true })
+	await expect(
+		authorizeContextLan(
+			orgRun(s, operator, {
+				packages: {
+					entries: ['pkg_listed'],
+					all: ['pkg_listed'],
+					firstBundleMissingDependencyIds: { id: 'pkg_listed', name: 'legacy' },
+				},
+			}),
+			where,
+		),
+	).resolves.toEqual({ ok: true })
 	await expect(run(operator, ['pkg_other'])).rejects.toMatchObject({
 		code: 'machine_capability_package_not_allowed',
 		message: expect.stringContaining('the whole local network on'),
@@ -1309,16 +1307,16 @@ test('the whole local network is an entry: use is logged for anyone who can run,
 	})
 })
 
-test('a host folder use is audited by name, and a package the default rule would refuse is logged, not refused', async () => {
+test('an allowed host folder use is audited by name', async () => {
 	const s = setup()
 	defineFolder(s)
-	savePackage(s, 'pkg_other', 'org_someone_else')
+	savePackage(s, 'pkg_own', orgId)
 	await expect(
 		authorizeContextFolder(
 			orgRun(s, operator, {
 				// A token that predates machine capabilities keeps its folders.
 				scopes: ['execution_context:command'],
-				packages: { entries: ['pkg_other'], all: ['pkg_other'] },
+				packages: { entries: ['pkg_own'], all: ['pkg_own'] },
 			}),
 			{ capability: 'kody-runner' },
 		),
@@ -1328,11 +1326,88 @@ test('a host folder use is audited by name, and a package the default rule would
 		detail: {
 			capability: 'kody-runner',
 			capabilityId: 'mcap_runner',
-			entryPackageIds: ['pkg_other'],
-			wouldBlockPackageIds: ['pkg_other'],
+			entryPackageIds: ['pkg_own'],
 		},
 	})
 })
+
+test.each(['fs', 'shell', 'lan', 'shell lifecycle'] as const)(
+	'%s enforces the default across the served graph and allows own forks and ad hoc code',
+	async (kind) => {
+		const s = setup({ commands: true })
+		defineFolder(s)
+		const grant = {
+			...ecpDefaultGrant,
+			commands: { enabled: true, enabledAt: now },
+			egress: { mode: 'public-and-lan' },
+		}
+		s.sqlite
+			.prepare(
+				"UPDATE execution_contexts SET grant_json = ? WHERE id = 'ec_mac'",
+			)
+			.run(JSON.stringify(grant))
+		savePackage(s, 'pkg_fork', orgId)
+		savePackage(s, 'pkg_other', 'org_someone_else')
+		s.sqlite.exec(`
+			UPDATE saved_packages SET name = '@other-org/external' WHERE id = 'pkg_other';
+			INSERT INTO community_forks (id, listing_id, forker_user_id, origin_commit,
+				forked_package_id, forked_source_id, target_kody_id, adopted_at)
+			VALUES ('fork', 'listing', '${orgId}', 'c1', 'pkg_fork', 'source-pkg_fork', 'pkg_fork', NULL);
+		`)
+		const run = (
+			packages?: NonNullable<Parameters<typeof orgRun>[2]>['packages'],
+		) => {
+			const ctx = orgRun(s, operator, packages ? { packages } : {})
+			switch (kind) {
+				case 'fs':
+					return authorizeContextFolder(ctx, { capability: 'kody-runner' })
+				case 'shell':
+					return authorizeContextCommand(ctx, s.args)
+				case 'lan':
+					return authorizeContextLan(ctx, { ...lanArgs, capability: '*' })
+				case 'shell lifecycle':
+					return authorizeContextCommand(ctx, { lifecycle: 'list' })
+			}
+		}
+		await expect(
+			run({ entries: ['pkg_other'], all: ['pkg_other'] }),
+		).rejects.toMatchObject({
+			code: 'machine_capability_package_not_allowed',
+			message: expect.stringContaining('@other-org/external (org @other-org)'),
+		})
+		await expect(
+			run({ entries: ['pkg_fork'], all: ['pkg_fork', 'pkg_other'] }),
+		).rejects.toMatchObject({
+			code: 'machine_capability_package_not_allowed',
+			message: expect.stringMatching(
+				/@other-org\/external \(org @other-org, transitive dependency\).*executionContextMachineAccessPackagesSet.*package_ids/,
+			),
+			details: { packageIds: ['pkg_other'] },
+		})
+		await expect(
+			run({ entries: ['pkg_fork'], all: ['pkg_fork'], truncated: true }),
+		).rejects.toMatchObject({
+			code: 'machine_capability_package_not_allowed',
+			message: expect.stringContaining('too many packages'),
+		})
+		expect(s.audits).toHaveLength(0)
+		await expect(
+			run({ entries: ['pkg_fork'], all: ['pkg_fork'] }),
+		).resolves.toMatchObject({ ok: true })
+		await expect(
+			run({
+				entries: ['pkg_fork'],
+				all: ['pkg_fork'],
+				firstBundleMissingDependencyIds: { id: 'pkg_fork', name: 'legacy' },
+			}),
+		).rejects.toMatchObject({
+			code: 'machine_capability_package_not_allowed',
+			message: expect.stringMatching(/pkg_fork.*org @.*Republish that package/),
+			details: { packageIds: ['pkg_fork'] },
+		})
+		await expect(run()).resolves.toMatchObject({ ok: true })
+	},
+)
 
 test('a host folder is refused when the machine does not allow it, for other people, and for packages off a list the operator set', async () => {
 	const missing = setup()

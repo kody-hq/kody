@@ -13,7 +13,7 @@ import {
 } from '#worker/oauth-device/device-grant.ts'
 
 /** Outer claim window: an unclaimed registration expires after a day. */
-export const agentRegistrationTtlSeconds = 24 * 60 * 60
+const agentRegistrationTtlSeconds = 24 * 60 * 60
 
 /** One claim attempt (user code plus verification URI) lasts ten minutes. */
 export const agentClaimAttemptTtlSeconds = 10 * 60
@@ -22,12 +22,10 @@ export const agentClaimAttemptTtlSeconds = 10 * 60
 export const agentClaimPollIntervalSeconds = 5
 
 /** Every `slow_down` adds five seconds to the interval (RFC 8628 3.5). */
-export const agentClaimSlowDownIncrementSeconds = 5
+const agentClaimSlowDownIncrementSeconds = 5
 
 /** Expired rows stay this long so a late poll still sees `expired_token`. */
-export const agentRegistrationRetentionSeconds = 24 * 60 * 60
-
-export type { AgentRegistrationStatus } from './agent-registration-state.ts'
+const agentRegistrationRetentionSeconds = 24 * 60 * 60
 
 export type AgentRegistrationRow = {
 	id: string

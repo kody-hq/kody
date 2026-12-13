@@ -90,7 +90,7 @@ export function validatePackageAppAssetsDirectory(input: {
 }
 
 /** Workspace paths of every file under the assets directory. */
-export function listPackageAppAssetFiles(input: {
+function listPackageAppAssetFiles(input: {
 	assetsDirectory: string | null
 	sourceFiles: Record<string, string>
 }) {

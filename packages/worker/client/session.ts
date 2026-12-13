@@ -32,7 +32,6 @@ export type SessionInfo = {
 
 type SessionGuestInfo = {
 	phase: 'active' | 'hold'
-	claimUrl: string
 	fullAccessUntil: string
 	deleteAt: string
 }
@@ -42,7 +41,6 @@ function readGuest(value: unknown): SessionGuestInfo | null {
 	const row = value as Record<string, unknown>
 	if (row.phase !== 'active' && row.phase !== 'hold') return null
 	if (
-		typeof row.claimUrl !== 'string' ||
 		typeof row.fullAccessUntil !== 'string' ||
 		typeof row.deleteAt !== 'string'
 	) {
@@ -50,7 +48,6 @@ function readGuest(value: unknown): SessionGuestInfo | null {
 	}
 	return {
 		phase: row.phase,
-		claimUrl: row.claimUrl,
 		fullAccessUntil: row.fullAccessUntil,
 		deleteAt: row.deleteAt,
 	}

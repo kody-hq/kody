@@ -6,9 +6,9 @@ import type {
 } from '#universal/session-analytics.ts'
 
 /** A session closes this long after its last linked call. */
-export const sessionIdleCloseMs = 30 * 60 * 1000
+const sessionIdleCloseMs = 30 * 60 * 1000
 /** A linked call this long after the session started begins a new session. */
-export const sessionMaxAgeMs = 4 * 60 * 60 * 1000
+const sessionMaxAgeMs = 4 * 60 * 60 * 1000
 /** Count rows older than this are deleted by the daily sweep. */
 export const sessionCountsRetentionDays = 400
 const maxSessionPackages = 5
@@ -519,15 +519,5 @@ export function deleteOrgSessionAnalyticsStatements(
 				)`,
 			)
 			.bind(orgId, orgId, state),
-	)
-}
-
-/** Everything session analytics stored for one person, in every org. */
-export function deleteUserSessionAnalyticsStatements(
-	db: D1Database,
-	userId: string,
-) {
-	return orgScopedTables.map((table) =>
-		db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId),
 	)
 }

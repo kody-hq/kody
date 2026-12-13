@@ -32,6 +32,8 @@ async function renderConnectSecrets(
 	secret: ReturnType<typeof userSecret>,
 	approval: {
 		requestedHosts: Array<string>
+		scope?: 'user' | 'package' | 'session'
+		storageBoundary?: { id: string; title: string | null }
 		rejectedHosts?: Array<{
 			host: string
 			reason: 'malformed' | 'unknown_suffix'
@@ -51,7 +53,8 @@ async function renderConnectSecrets(
 				approval: {
 					name: secret.name,
 					names: [secret.name],
-					scope: 'user',
+					scope: approval.scope ?? 'user',
+					storageBoundary: approval.storageBoundary,
 					requestedHost: approval.requestedHosts[0]!,
 					requestedHosts: approval.requestedHosts,
 					rejectedHosts: approval.rejectedHosts ?? [],
@@ -80,12 +83,34 @@ test('native Start renders the dedicated connect-secrets approval page', async (
 	expect(
 		missing(html, [
 			'data-testid="connect-secrets"',
+			'User-scoped secret',
 			'gmail.googleapis.com',
 			'oauth2.googleapis.com',
 			'Allow all 2 hosts',
 		]),
 	).toEqual([])
 	expect(html).not.toContain('New secret')
+})
+
+test('host approval names the owning package or session before allowing access', async () => {
+	for (const [scope, id, title, label] of [
+		['package', 'pkg-123', 'Example Tool', 'Package-scoped secret'],
+		['session', 'session-123', null, 'Session-scoped secret'],
+	] as const) {
+		const { html } = await renderConnectSecrets(
+			'name=token&hosts=api.example.com',
+			userSecret('token', []),
+			{
+				requestedHosts: ['api.example.com'],
+				scope,
+				storageBoundary: { id, title },
+			},
+		)
+		expect(html).toContain(label)
+		expect(html).toContain(id)
+		if (title) expect(html).toContain(title)
+		expect(html.indexOf(id)).toBeLessThan(html.indexOf('Allow access'))
+	}
 })
 
 test('native Start flags invalid connect-secrets hosts instead of offering Allow all', async () => {
@@ -261,6 +286,104 @@ async function renderOrgScoped(
 		sessionWithOrgs(),
 	)
 }
+
+test('a missing unscoped Key offers scoped review links without an approval form', async () => {
+	const html = await renderOrgScoped('name=exampleKey&hosts=api.example.com', {
+		secrets: [],
+		approval: null,
+		approvalError: 'None of the listed secrets were found.',
+		scopedHostApprovalLinks: [
+			{
+				name: 'exampleKey',
+				scope: 'package',
+				id: 'package-example',
+				title: 'Example package',
+				href: '/@test-team/-/connect/secrets?name=exampleKey&hosts=api.example.com&scope=package&packageId=package-example',
+			},
+			{
+				name: 'exampleKey',
+				scope: 'session',
+				id: 'session-example',
+				title: null,
+				href: '/@test-team/-/connect/secrets?name=exampleKey&hosts=api.example.com&scope=session&sessionId=session-example',
+			},
+		],
+	})
+	expect(html).toContain('Found in this organization')
+	expect(html).toContain('Example package')
+	expect(html).toContain('scope=package&amp;packageId=package-example')
+	expect(html).toContain('scope=session&amp;sessionId=session-example')
+	expect(html).not.toContain('None of the listed secrets were found.')
+	expect(html).not.toContain('data-testid="connect-secrets-card"')
+})
+
+test.each([
+	{ oauthHostApprovalUnmatchedNames: undefined },
+	{ oauthHostApprovalUnmatchedNames: ['missingKey'] },
+])(
+	'partial scoped recovery still reports the unresolved Key (OAuth misses: $oauthHostApprovalUnmatchedNames)',
+	async ({ oauthHostApprovalUnmatchedNames }) => {
+		const html = await renderOrgScoped(
+			'names=packageKey,missingKey&hosts=api.example.com',
+			{
+				secrets: [],
+				approval: null,
+				approvalError: 'None of the listed secrets were found.',
+				scopedHostApprovalLinks: [
+					{
+						name: 'packageKey',
+						scope: 'package',
+						id: 'package-example',
+						title: 'Example package',
+						href: '/@test-team/-/connect/secrets?name=packageKey&hosts=api.example.com&scope=package&packageId=package-example',
+					},
+				],
+				oauthHostApprovalUnmatchedNames,
+			},
+		)
+		expect(html).toContain('scope=package&amp;packageId=package-example')
+		expect(html).toContain('No Key was found for: missingKey.')
+		expect(html).not.toContain('None of the listed secrets were found.')
+	},
+)
+
+test('a missing Key that matches an OAuth connection links to its host settings', async () => {
+	const href = '/@test-team/-/credentials/test-credential#edit-hosts'
+	const html = await renderOrgScoped('names=google&hosts=api.example.com', {
+		secrets: [],
+		approvalError: 'None of the listed secrets were found.',
+		oauthHostApprovalTargets: [
+			{ id: 'test-credential', name: 'google', scope: 'personal', href },
+		],
+	})
+	expect(html).toContain('not OAuth connections')
+	expect(html).toContain(href)
+	expect(html).not.toContain('None of the listed secrets were found.')
+})
+
+test('a built-in OAuth match offers support and keeps the error for an unmatched name', async () => {
+	const html = await renderOrgScoped(
+		'names=google,MISSING&hosts=api.example.com',
+		{
+			secrets: [],
+			approvalError: 'None of the listed secrets were found.',
+			oauthHostApprovalTargets: [
+				{
+					id: 'test-credential',
+					name: 'google',
+					scope: 'personal',
+					href: null,
+				},
+			],
+			oauthHostApprovalUnmatchedNames: ['MISSING'],
+		},
+	)
+	expect(html).toContain('Ask support to add a host.')
+	expect(html).not.toMatch(/href="[^"]*#edit-hosts"/)
+	expect(html).toContain(
+		'No Key or OAuth connection was found in this org for: MISSING.',
+	)
+})
 
 test('a link that names its org disables the org chooser and says why', async () => {
 	const html = await renderOrgScoped(

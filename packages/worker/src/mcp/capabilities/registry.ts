@@ -32,8 +32,8 @@ export const getStaticRegistry: () => Promise<BuiltCapabilityRegistry> =
 		loadBuiltinDomains().then((domains) => buildCapabilityRegistry(domains)),
 	)
 
-export const capabilityRegistryCacheTtlMs = 30_000
-export const capabilityRegistryCacheLimit = 50
+const capabilityRegistryCacheTtlMs = 30_000
+const capabilityRegistryCacheLimit = 50
 
 function createCapabilityRegistryCache() {
 	return new PromiseLruCache<BuiltCapabilityRegistry>({

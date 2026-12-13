@@ -51,6 +51,7 @@ export async function syncActiveCommunityListingToPublishedCommit(input: {
 		userId: input.ownerUserId as OwnerId,
 		actorUserId: input.actorUserId,
 		packageId: input.packageId,
+		expectedListingId: listing.id,
 	})
 	return 'synced'
 }

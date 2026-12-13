@@ -91,13 +91,15 @@ test('resolveAccessibleOrgBySlug rejects unknown or inaccessible slugs', async (
 		resolveAccessibleOrgBySlug({ db, userId: ada, slug: 'missing' }),
 	).rejects.toSatisfy(
 		(error: unknown) =>
-			isOrgAuthorizeError(error) && error.message.includes('@missing'),
+			isOrgAuthorizeError(error) &&
+			error.message === 'Organization unavailable.',
 	)
 	await expect(
 		resolveAccessibleOrgBySlug({ db, userId: ada, slug: 'gus' }),
 	).rejects.toSatisfy(
 		(error: unknown) =>
-			isOrgAuthorizeError(error) && error.message.includes('@gus'),
+			isOrgAuthorizeError(error) &&
+			error.message === 'Organization unavailable.',
 	)
 	await expect(
 		resolveAccessibleOrgBySlug({ db, userId: ada, slug: 'ada' }),

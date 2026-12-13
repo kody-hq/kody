@@ -75,7 +75,7 @@ function buildSubscriptionIdempotencyKey(input: {
 	return `package-codemod:${input.itemId}:${input.topic}:${input.packageId}`
 }
 
-export async function loadMatchingCodemodSubscriptions(input: {
+async function loadMatchingCodemodSubscriptions(input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	userId: string

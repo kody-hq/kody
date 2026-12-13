@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -12,6 +13,7 @@ import {
 	buildLargeAccountBillingSql,
 	buildLargeAccountBundleArtifactsKvEntries,
 	largeAccountPackageSourceInfo,
+	wranglerSeedStdio,
 } from './seed-large-account.ts'
 
 test('large account seed emits matching entity_sources rows and published KV snapshots', () => {
@@ -135,4 +137,31 @@ test('large account billing seed applies to the schema with this month of attrib
 		)
 		.get(ownerId) as { count: number }
 	expect(packages.count).toBe(4 + 20 + 1)
+})
+
+test('late-month large-account billing SQL outgrows spawnSync maxBuffer of Wrangler JSON', () => {
+	const sql = buildLargeAccountBillingSql({
+		ownerId: 'owner-perf-buffer',
+		shape: { packages: 200, jobs: 70, runs: 0, ledger: 0, projections: 0 },
+		now: new Date('2026-12-31T12:00:00.000Z'),
+	})
+	const statements = sql.split(';').filter((part) => part.trim().length > 0)
+	const wranglerStatementJson = JSON.stringify({
+		results: [],
+		success: true,
+		meta: { duration: 0 },
+	})
+	// Compact JSON is a lower bound; Wrangler pretty-prints each statement.
+	const minWranglerJsonBytes = statements.length * wranglerStatementJson.length
+	expect(minWranglerJsonBytes).toBeGreaterThan(1024 * 1024)
+})
+
+test('wrangler seed stdio discards stdout larger than spawnSync maxBuffer', () => {
+	const result = spawnSync(
+		process.execPath,
+		['-e', 'process.stdout.write("x".repeat(2 * 1024 * 1024))'],
+		{ encoding: 'utf8', stdio: wranglerSeedStdio },
+	)
+	expect(result.status).toBe(0)
+	expect(result.signal).toBeNull()
 })

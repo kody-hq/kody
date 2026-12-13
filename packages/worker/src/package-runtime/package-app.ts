@@ -1,4 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
+import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	captureReportedCallerSource,
+	reportedCallerHeader,
+} from '#worker/credentials/reported-caller.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { assertWorkerModulesWasmAllowed } from './package-wasm-modules.ts'
 import type {
@@ -34,7 +41,6 @@ import { effectivePackageAppCapabilities } from './package-app-effective-capabil
 import {
 	hasPublishedRuntimeArtifacts,
 	type PublishedBundleArtifact,
-	readPackageAppWorkerTemplate,
 	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -46,7 +52,10 @@ import {
 } from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import { withRequestBilling } from './package-app-billing.ts'
-import { tracePackageAppPhase } from './package-app-tracing.ts'
+import {
+	tracePackageAppPhase,
+	tracePackageAppRequestPhase,
+} from './package-app-tracing.ts'
 import {
 	WorkerEntrypoint,
 	exports as workerExports,
@@ -89,17 +98,25 @@ import { listVisibleEnabledMcpServerRefsCached } from '#worker/mcp-client/settin
 import {
 	createAuthenticatedFetch,
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
+	resolveRelativeUrl,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
+import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import {
 	buildKodyAppBundle,
 	createPublishedPackageAppBundleCacheKey,
 	hydrateKodyRuntimeModules,
 } from './module-graph.ts'
+import type { HydratedKodyRuntimeModules } from './module-graph-hydration.ts'
 import { runtimeModulePath } from './module-graph-paths.ts'
+import { createRelativeImportSpecifier } from './module-graph-path-basics.ts'
+import { collectLiteralImportNodes } from './import-specifiers.ts'
+import { reportedCallerModulesForArtifact } from './module-graph-artifacts.ts'
+import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
 import {
 	isPublishedBundleArtifactCurrentForCommit,
 	loadPublishedBundleArtifactByIdentity,
+	loadPublishedPackageAppWorkerTemplate,
 	persistPublishedBundleArtifact,
 } from './published-bundle-artifacts.ts'
 import { createPublishedPackagePromiseCache } from '#worker/package-registry/published-package-cache.ts'
@@ -108,8 +125,23 @@ import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
 	type FetchGatewayProps,
 	outboundFetchTimeoutMs,
+	runKodyGatewayFetch,
 } from '#mcp/fetch-gateway.ts'
 import { buildPackageStorageId } from '#worker/storage-ids.ts'
+import {
+	getActivePackagePreview,
+	recordPreviewRun,
+	registerActivePreviewStorage,
+} from '#worker/package-previews/repo.ts'
+import {
+	type PackagePreviewRuntimeIdentity,
+	previewRuntimeStorageId,
+	previewStoragePrefix,
+} from '#worker/package-previews/runtime-identity.ts'
+import {
+	fetchPackagePreviewMock,
+	type SealedPackagePreviewMocks,
+} from '#worker/package-previews/mock-outbound.ts'
 import {
 	loadPackageAppProfileGrantNeeds,
 	readOnlyPackageStorageIdsOf,
@@ -133,6 +165,7 @@ import {
 } from '#worker/entitlements/service.ts'
 import {
 	pushServerTiming,
+	recordServerTimingPhase,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
@@ -162,6 +195,10 @@ import {
 	loadRunCredentialNeedEntries,
 } from '#worker/credentials/credential-client.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import {
+	savedCredentialNeeds,
+	type CredentialNeed,
+} from '#worker/credentials/credential-needs.ts'
 import {
 	createCredentialClientRuntimeSource,
 	credentialClientToolNames,
@@ -216,8 +253,10 @@ import {
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
 import {
 	createPackageAppRequestVisit,
+	endPackageAppVisit,
 	packageAppAnonymousVisitTicketPrefix,
 	packageAppVisitTicketHeaderName,
+	settlePackageAppVisitWork,
 	type PackageAppRequestVisit,
 	type PackageAppVisitAudience,
 	type PackageAppVerifiedVisit,
@@ -258,6 +297,7 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	buildPackageAppAssetBasePath,
 	buildPackageAppClientModuleUrl,
+	type PackageAppClientArtifact,
 	resolvePackageAppClientArtifact,
 } from './package-app-assets.ts'
 import {
@@ -272,7 +312,10 @@ import {
 	modulesContainUnboundPackagesInvokeAccess,
 } from './unbound-runtime-helpers.ts'
 import { modulesReferenceKodyMcp } from './package-app-mcp-preload.ts'
-import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
+import {
+	createGatewayResponseUnwrapSource,
+	gatewayErrorResponse,
+} from '#mcp/sandbox-rpc-outcome.ts'
 import {
 	createRandomPackageBindingToken,
 	packageAppBindingTokenFor,
@@ -298,6 +341,7 @@ export const packageAppSandboxBridgeMethods = [
 	'packageEventDispatch',
 	'packageRuntimeRunFinish',
 	'packageRuntimeRunStart',
+	'packageRuntimeVisitWork',
 	'packageSecretGet',
 	'packageSecretHas',
 	'packageStorageClear',
@@ -316,6 +360,7 @@ export const packageAppSandboxBridgeMethods = [
 	'storageGet',
 	'storageList',
 	'storageSet',
+	'storageSql',
 	'workflowCreate',
 ] as const satisfies ReadonlyArray<keyof PackageAppRuntimeBridge>
 
@@ -335,6 +380,19 @@ function isProfileDenial(error: unknown, profileBacked: boolean) {
 	return profileBacked && error.code === 'missing_permission'
 }
 
+/** A credential client result refused because the app's profile lacks it. */
+export function isProfileDeniedCredentialResult(result: unknown) {
+	if (!result || typeof result !== 'object' || !('ok' in result)) return false
+	if (result.ok !== false || !('error' in result)) return false
+	const error = result.error
+	return (
+		error !== null &&
+		typeof error === 'object' &&
+		'profileDenied' in error &&
+		error.profileDenied === true
+	)
+}
+
 function isPackageAppSandboxBridgeMethod(
 	name: unknown,
 ): name is PackageAppSandboxBridgeMethod {
@@ -347,6 +405,9 @@ const packageAppRuntimeBindingName = 'KODY_RUNTIME'
 
 function createPackageAppWorkerSource(input: {
 	mainModule: string
+	preview?: boolean
+	prodPreview?: boolean
+	previewDispatch?: boolean
 	rewriteNullPackagesInvoke: boolean
 	preloadMcpServerNames: boolean
 	/** Package ids that get a trusted per-package binding (the run grant set). */
@@ -384,6 +445,8 @@ import * as __kodyWorkers from 'cloudflare:workers';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { channel as __kodyDiagnosticsChannel } from 'node:diagnostics_channel';
 const __kodyTimingNow = Date.now.bind(Date);
+const __kodyModuleEvalStartedAt = __kodyTimingNow();
+const __kodyDispatchDiagnostics = new AsyncLocalStorage();
 ${kodyDevClockShimSource(input.clockOffsetMs ?? 0)}
 // CPU sampling for Activity: the first fetch on this isolate (cold) and about
 // ${packageAppWarmCpuSampleRate * 100}% of later ones publish a marker; the host tail stores only
@@ -436,10 +499,17 @@ const __kodyRuntimeStorage = (() => {
 // (before the user module) so optional exports see the bound store.
 const __kodyRuntimeModuleSpecifier = ${JSON.stringify(`./${runtimeModulePath}`)};
 let __kodyRunWithPackageBindingsFn = null;
-async function __kodyEnsureRuntimeLoaded() {
+function __kodyEnsureRuntimeLoaded(timing) {
 	if (typeof __kodyRunWithPackageBindingsFn === 'function') return;
-	const runtimeModule = await import(__kodyRuntimeModuleSpecifier);
-	__kodyRunWithPackageBindingsFn = runtimeModule.__kodyRunWithPackageBindings;
+	return __kodyTraceAppPhase('kody.app.runtime_module', async () => {
+		const startedAt = timing ? __kodyTimingNow() : 0;
+		try {
+			const runtimeModule = await import(__kodyRuntimeModuleSpecifier);
+			__kodyRunWithPackageBindingsFn = runtimeModule.__kodyRunWithPackageBindings;
+		} finally {
+			if (timing) timing.runtimeImport = __kodyTimingNow() - startedAt;
+		}
+	});
 }
 
 // Trusted per-package bindings (GHSA-5fv3). Package identity is never a
@@ -463,6 +533,11 @@ const __kodyVisitTicketHeaderName = ${JSON.stringify(packageAppVisitTicketHeader
 const __kodyAnonymousVisitTicketPrefix = ${JSON.stringify(packageAppAnonymousVisitTicketPrefix)};
 const __kodyStringStartsWithCaptured = String.prototype.startsWith;
 const __kodyVisitStorage = new AsyncLocalStorage();
+
+export function __kodyPackageAppWaitUntil(work) {
+	const waitUntil = __kodyVisitStorage.getStore()?.waitUntil ?? __kodyWorkers.waitUntil;
+	return waitUntil(work);
+}
 
 function __kodyCurrentVisitTicket() {
 	try {
@@ -509,37 +584,40 @@ function __kodyReadIdentityOnlyVisitor(request) {
 	}
 	if (!raw) return null;
 	try {
-		const parsed = __kodyJsonParseCaptured(raw);
-		if (
-			!parsed ||
-			typeof parsed.userId !== 'string' ||
-			!parsed.userId ||
-			typeof parsed.username !== 'string'
-		) {
-			return null;
-		}
-		return __kodyObjectFreezeCaptured({
-			user_id: parsed.userId,
-			username: parsed.username,
-			email: '',
-			display_name: parsed.username,
-			org: __kodyObjectFreezeCaptured({ slug: __kodyIdentityOnlyOrgSlug }),
-			profile:
-				parsed.profile &&
-				typeof parsed.profile.id === 'string' &&
-				typeof parsed.profile.name === 'string'
-					? __kodyObjectFreezeCaptured({
-							id: parsed.profile.id,
-							name: parsed.profile.name,
-						})
-					: null,
-			scopes: Array.isArray(parsed.scopes)
-				? parsed.scopes.filter((scope) => typeof scope === 'string')
-				: [],
-		});
+		return __kodyIdentityOnlyVisitor(__kodyJsonParseCaptured(raw));
 	} catch {
 		return null;
 	}
+}
+function __kodyIdentityOnlyVisitor(parsed) {
+	if (__kodyIdentityOnlyOrgSlug === null) return null;
+	if (
+		!parsed ||
+		typeof parsed.userId !== 'string' ||
+		!parsed.userId ||
+		typeof parsed.username !== 'string'
+	) {
+		return null;
+	}
+	return __kodyObjectFreezeCaptured({
+		user_id: parsed.userId,
+		username: parsed.username,
+		email: '',
+		display_name: parsed.username,
+		org: __kodyObjectFreezeCaptured({ slug: __kodyIdentityOnlyOrgSlug }),
+		profile:
+			parsed.profile &&
+			typeof parsed.profile.id === 'string' &&
+			typeof parsed.profile.name === 'string'
+				? __kodyObjectFreezeCaptured({
+						id: parsed.profile.id,
+						name: parsed.profile.name,
+					})
+				: null,
+		scopes: Array.isArray(parsed.scopes)
+			? parsed.scopes.filter((scope) => typeof scope === 'string')
+			: [],
+	});
 }
 function hasScope(request, scope) {
 	if (typeof scope !== 'string') return false;
@@ -590,14 +668,43 @@ const __kodyArrayIncludesCaptured = Array.prototype.includes;
 // rethrown here instead of crossing RPC as a workerd uncaught exception.
 function __kodySettledBridge(raw) {
 	if (raw == null) return raw;
+	const settle = raw.settle;
 	return new __kodyProxyCaptured({}, {
 		get(_target, name) {
 			if (typeof name !== 'string' || name === 'then') return undefined;
 			if (!__kodyReflectApplyCaptured(__kodyArrayIncludesCaptured, __kodySettledBridgeMethods, [name])) {
-				return raw[name];
+				return undefined;
 			}
 			return async (...args) => {
-				const outcome = await raw.settle(name, args);
+				const timing = __kodyDispatchDiagnostics.getStore();
+				const storageGet = name === 'packageStorageGet' || (
+					name === 'packageBoundCall' && args[0]?.op === 'packageStorage' &&
+					args[0]?.name === 'packageStorageGet'
+				);
+				const limiterCall = name === 'appRateLimit' || (
+					(name === 'packageBoundCall' && args[0]?.op === 'capability' || name === 'callCapability') &&
+					args[0]?.name === 'appRateLimit'
+				);
+				const timed = timing && storageGet && timing.storageRpc === undefined
+					? 'storageRpc'
+					: timing && limiterCall && timing.limiterRpc === undefined
+						? 'limiterRpc'
+						: null;
+				const call = () => __kodyReflectApplyCaptured(settle, raw,
+					timed === 'storageRpc' ? [name, args, true] :
+					timed === 'limiterRpc' ? [name, args, 'limiter'] : [name, args]);
+				let outcome;
+				if (timed) {
+					timing[timed] = null;
+					outcome = await __kodyTimeAppPhase(
+						timed === 'storageRpc' ? 'kody.app.storage.first_get' : 'kody.app.limiter.first_call',
+						timing, timed, call,
+					);
+					if (timed === 'storageRpc') timing.storage = outcome?.storageTiming;
+					if (timed === 'limiterRpc') timing.limiterLease = outcome?.limiterLease;
+				} else {
+					outcome = await call();
+				}
 				if (outcome?.ok === true) return outcome.value;
 				throw outcome?.error;
 			};
@@ -702,8 +809,8 @@ function __kodyCreateAppPackageBindings(bridge, identity) {
 	}
 	return map;
 }
-async function __kodyRunUserCode(env, callback, identity = null) {
-	await __kodyTraceAppPhase('kody.app.runtime_module', __kodyEnsureRuntimeLoaded);
+async function __kodyRunUserCode(env, callback, identity = null, timing = null) {
+	await __kodyEnsureRuntimeLoaded(timing);
 	const bindings = __kodyCreateAppPackageBindings(__kodyCaptureRuntimeBridge(env), identity);
 	if (typeof __kodyRunWithPackageBindingsFn !== 'function') {
 		return await callback();
@@ -712,6 +819,7 @@ async function __kodyRunUserCode(env, callback, identity = null) {
 }
 
 const __kodyEvaluateFetchPatchedSymbol = Symbol.for('kody.evaluateFetchPatched');
+${captureReportedCallerSource}
 if (!globalThis[__kodyEvaluateFetchPatchedSymbol]) {
 	const __kodyNativeFetch = globalThis.fetch.bind(globalThis);
 	globalThis.fetch = (input, init) => {
@@ -724,6 +832,9 @@ if (!globalThis[__kodyEvaluateFetchPatchedSymbol]) {
 		// Identity never rides on a header (GHSA-5fv3); strip any forgery.
 		headers.delete(${JSON.stringify(secretAuthorityHeaderName)});
 		headers.delete(__kodyVisitTicketHeaderName);
+		headers.delete(${JSON.stringify(reportedCallerHeader)});
+		const reportedCaller = __kodyCaptureReportedCaller();
+		if (reportedCaller) headers.set(${JSON.stringify(reportedCallerHeader)}, reportedCaller);
 		const visitTicket = __kodyCurrentVisitTicket();
 		if (visitTicket) headers.set(__kodyVisitTicketHeaderName, visitTicket);
 		// Leave x-kody-credential-client alone: globalOutbound KodyFetchGateway
@@ -1065,32 +1176,17 @@ function createEventsProxy(runtimeBridge) {
 
 function createAuthenticatedFetchHelper(runtimeBridge) {
 	return async function createAuthenticatedFetch(providerName) {
-		return async (input, init) =>
-			await runtimeBridge.authenticatedFetch({
+		return async (input, init) => {
+			const relativeUrl =
+				typeof input === 'string' && input.startsWith('/') ? input : undefined;
+			const request = new Request(relativeUrl ? 'https://preview.invalid' : input, init);
+			return await __kodyUnwrapGatewayResponse(await runtimeBridge.authenticatedFetch({
 				providerName,
 				visitTicket: __kodyCurrentVisitTicket(),
-				request: {
-					url:
-						typeof input === 'string'
-							? input
-							: input instanceof URL
-								? input.toString()
-								: input.url,
-					method:
-						input instanceof Request
-							? input.method
-							: init?.method ?? 'GET',
-					headers: Object.fromEntries(
-						new Headers(input instanceof Request ? input.headers : init?.headers).entries(),
-					),
-					body:
-						input instanceof Request
-							? await input.text()
-							: typeof init?.body === 'string'
-								? init.body
-								: undefined,
-				},
-			});
+				request,
+				relativeUrl,
+			}));
+		};
 	}
 }
 
@@ -1170,14 +1266,15 @@ function createDurableObjectNamespace(runtimeBridge, runtimeEnv, packageId, expo
 	};
 }
 
-function createPackageAppEnv(env, userModule) {
-	const runtimeBridge = __kodySettledBridge(env.${packageAppRuntimeBindingName});
+function createPackageAppEnv(env, userModule, runtimeBridge) {
 	const packageContext = env.__kodyPackageContext ?? null;
 	const packageId = packageContext?.packageId ?? '';
-	const runtimeEnv = Object.create(env);
-	// Package code reaching env.KODY_RUNTIME gets the same settled view, so a
-	// refused call still rejects here without a workerd uncaught exception.
-	runtimeEnv.${packageAppRuntimeBindingName} = runtimeBridge;
+	const runtimeEnv = {
+		__proto__: null,
+		__kodyPackageContext: packageContext,
+		__kodyPackageApps: env.__kodyPackageApps,
+		${packageAppRuntimeBindingName}: runtimeBridge,
+	};
 	for (const [exportName, exported] of Object.entries(userModule)) {
 		if (exportName !== 'default' && typeof exported === 'function') {
 			const namespace = createDurableObjectNamespace(
@@ -1304,6 +1401,7 @@ function createRuntime(runtimeBridge, packageContext, packageApps, mcpServerName
 				}),
 		}),
 		createAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),
+		${input.preview && !input.prodPreview ? '__kodyPreviewAuthenticatedFetch: createAuthenticatedFetchHelper(runtimeBridge),' : ''}
 		realtime: createRealtimeProxy(runtimeBridge),
 		packageSecrets,
 		credential: credentialRuntime.credential,
@@ -1357,13 +1455,31 @@ function formatConsoleLogArg(value) {
 	return String(value);
 }
 
+${
+	input.preview
+		? `
+const previewLogScope = new AsyncLocalStorage();
+const previewConsole = globalThis.console;
+globalThis.console = Object.create(previewConsole);
+for (const level of ['debug', 'info', 'log', 'warn', 'error']) {
+	globalThis.console[level] = (...args) => {
+		const capture = previewLogScope.getStore();
+		if (capture) capture(level, args);
+		else previewConsole[level](...args);
+	};
+}
+`
+		: ''
+}
+
 function createConsoleLogCapture() {
 	const logs = [];
 	const previousConsole = globalThis.console;
 	const push = (level, args) => {
+		${input.preview ? 'if (logs.length >= 16) return;' : ''}
 		logs.push({
 			level,
-			message: args.map(formatConsoleLogArg).join(' '),
+			message: args.map(formatConsoleLogArg).join(' ')${input.preview ? '.slice(0, 512)' : ''},
 		});
 	};
 	const captureConsole = {
@@ -1398,11 +1514,18 @@ function createConsoleLogCapture() {
 			push('error', args);
 		},
 		install() {
-			globalThis.console = captureConsole;
+			${input.preview ? '' : 'globalThis.console = captureConsole;'}
 		},
 		restore() {
-			globalThis.console = previousConsole;
-		},
+			${input.preview ? '' : 'globalThis.console = previousConsole;'}
+		},${
+			input.preview
+				? `
+		run(fn) {
+			return previewLogScope.run(push, fn);
+		},`
+				: ''
+		}
 	};
 }
 
@@ -1412,6 +1535,19 @@ function collectQueryParamNames(url) {
 
 function isSyntheticPackageAppRequest(request) {
 	return request.headers.get(${JSON.stringify(packageAppSyntheticHeaderName)}) === ${JSON.stringify(packageAppSyntheticHeaderValue)};
+}
+
+${
+	input.preview
+		? `
+function bindPreviewRunBridge(runtimeBridge) {
+	return {
+		packageRuntimeRunStart: (run) => runtimeBridge.packageRuntimeRunStart(run, __kodyPackageBindingToken),
+		packageRuntimeRunFinish: (run) => runtimeBridge.packageRuntimeRunFinish(run, __kodyPackageBindingToken),
+	};
+}
+`
+		: ''
 }
 
 async function startRuntimeRun(runtimeBridge, input) {
@@ -1436,6 +1572,110 @@ function finishRuntimeRun(runtimeBridge, executionCtx, input) {
 			});
 		})(),
 	);
+}
+
+function trackVisitWork(runtimeBridge, executionCtx, ticket, timing = null) {
+	const signal = async (state) =>
+		runtimeBridge.packageRuntimeVisitWork(__kodyPackageBindingToken, ticket, state);
+	let started;
+	let closed = false;
+	const pending = new Set();
+	const waitUntil = (work) => {
+		const promise = Promise.resolve(work);
+		if (!ticket || closed) {
+			void promise.catch(() => {});
+			throw new Error('Package app waitUntil requires an active visit.');
+		}
+		if (!started) {
+			const startedAt = timing ? __kodyTimingNow() : 0;
+			started = __kodyTraceAppPhase('kody.app.visit_start_rpc', () => signal('started')).then(
+				() => {
+					if (timing) timing.visitStartRpc = __kodyTimingNow() - startedAt;
+					return true;
+				},
+				(error) => {
+					if (timing) timing.visitStartRpc = __kodyTimingNow() - startedAt;
+					console.warn('package-app-visit-work-start-failed', error);
+					return false;
+				},
+			);
+		}
+		pending.add(promise);
+		const remove = () => pending.delete(promise);
+		promise.then(remove, remove);
+		executionCtx.waitUntil(started.then((live) => live ? promise : undefined));
+	};
+	const ctx = new Proxy(executionCtx, {
+		get(target, key) {
+			if (key === 'waitUntil') return waitUntil;
+			const value = Reflect.get(target, key, target);
+			return typeof value === 'function' ? value.bind(target) : value;
+		},
+	});
+	let finished = false;
+	const finish = () => {
+		if (finished) return started;
+		finished = true;
+		if (!started) {
+			closed = true;
+			return;
+		}
+		executionCtx.waitUntil((async () => {
+			const live = await started;
+			if (live) {
+				while (pending.size) await Promise.allSettled(pending);
+			}
+			closed = true;
+			if (live) await signal('settled');
+		})().catch((error) => console.warn('package-app-visit-work-cleanup-failed', error)));
+		return started;
+	};
+	const markResponseWait = () => {
+		if (!timing || !started) return;
+		const waitStartedAt = __kodyTimingNow();
+		return () => { timing.visitStartResponseWait = __kodyTimingNow() - waitStartedAt; };
+	};
+	return {
+		ctx,
+		waitUntil,
+		finish,
+		markResponseWait,
+		async withResponse(response) {
+			const markWaited = markResponseWait();
+			if (!ticket || !response.body || response.webSocket || response.status === 101) {
+				await finish();
+				markWaited?.();
+				return response;
+			}
+			// Register before the host can mark the response complete.
+			await started;
+			markWaited?.();
+			const reader = response.body.getReader();
+			return new Response(new ReadableStream({
+				async pull(controller) {
+					try {
+						const { done, value } = await reader.read();
+						if (done) {
+							await finish();
+							controller.close();
+						} else {
+							controller.enqueue(value);
+						}
+					} catch (error) {
+						await finish();
+						throw error;
+					}
+				},
+				async cancel(reason) {
+					try {
+						await reader.cancel(reason);
+					} finally {
+						await finish();
+					}
+				},
+			}), response);
+		},
+	};
 }
 
 // When the caller disconnects, the runtime cancels this invocation and only
@@ -1569,17 +1809,24 @@ function tagPackageAppRuntimeRun(response, runtimeRunId) {
 export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 	async fetch(request) {
 		const startedAt = __kodyTimingNow();
+		__kodyTraceAppPhase('kody.app.wrapper_entry', (span) => {
+			if (span?.isTraced) {
+				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
+				if (requestId) span.setAttribute('kody.request_id', requestId);
+			}
+		});
 		const cold = !__kodyIsolateServedFetch;
 		__kodyIsolateServedFetch = true;
 		__kodyMarkCpuSample(request, cold);
-		const timing = { userModule: null, handler: null };
+		const timing = { userModule: null, handler: null, wrapperToUserFetch: null };
+		const diagnostics = {};
 		const response = await __kodyTraceAppPhase('kody.app.request', (span) => {
 			if (span?.isTraced) {
 				span.setAttribute('kody.app.cold', cold);
 				const requestId = request.headers.get(${JSON.stringify(packageAppRequestIdHeader)});
 				if (requestId) span.setAttribute('kody.request_id', requestId);
 			}
-			return this.#serveAppRequest(request, timing);
+			return __kodyDispatchDiagnostics.run(diagnostics, () => this.#serveAppRequest(request, timing, startedAt));
 		});
 		if (!response || response.webSocket || response.status === 101) return response;
 		try {
@@ -1587,7 +1834,14 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			tagged.headers.set(
 				${JSON.stringify(packageAppDispatchTimingHeader)},
 				(cold ? '1,' : '0,') + startedAt + ',' +
-					(timing.userModule ?? '') + ',' + (timing.handler ?? ''),
+				(timing.userModule ?? '') + ',' + (timing.handler ?? '') + ';' +
+				(cold && __kodyModuleEvalStartedAt > 0 && startedAt >= __kodyModuleEvalStartedAt
+					? startedAt - __kodyModuleEvalStartedAt : '') + ',' +
+				(diagnostics.storageRpc ?? '') + ',' + (diagnostics.storage?.bridgeToDoMs ?? '') + ',' +
+				(diagnostics.storage?.doReadMs ?? '') + ',' + (diagnostics.limiterRpc ?? '') +
+				',' + (diagnostics.limiterLease ?? '') + ';' +
+				(timing.wrapperToUserFetch ?? '') + ';' +
+				[timing.runtimeImport, timing.visitStartRpc, timing.visitStartResponseWait].join(','),
 			);
 			return tagged;
 		} catch {
@@ -1595,7 +1849,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		}
 	}
 
-	async #serveAppRequest(request, timing) {
+	async #serveAppRequest(request, timing, startedAt) {
 		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
 		const requestUrl = new URL(request.url);
 		// Read before any package code runs. Ticket and visitor stay in ALS
@@ -1604,7 +1858,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const identityOnlyVisitor = __kodyTicketNamesVisitor(visitTicket)
 			? null
 			: __kodyReadIdentityOnlyVisitor(request);
-		const runtimeRun = startRuntimeRun(runtimeBridge, {
+		const runtimeRun = startRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, {
 			surface: 'app_fetch',
 			name: requestUrl.pathname,
 			visitTicket,
@@ -1626,7 +1880,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		const finishRun = (finish) => {
 			if (runFinished) return;
 			runFinished = true;
-			finishRuntimeRun(runtimeBridge, this.ctx, {
+			finishRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, this.ctx, {
 				run: runtimeRun,
 				...finish,
 				logs: consoleCapture.logs,
@@ -1654,11 +1908,13 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				});
 			},
 			handle: async () => {
+		let visitWork;
 		try {
+			visitWork = trackVisitWork(runtimeBridge, this.ctx, visitTicket, timing);
 			consoleCapture.install();
-			const response = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
+			const response = await ${input.preview ? 'consoleCapture.run(() => ' : ''}__kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await __kodyTimeAppPhase('kody.app.user_module', timing, 'userModule', () => import(${JSON.stringify(`./${input.mainModule}`)}));
-				const runtimeEnv = createPackageAppEnv(this.env, userModule);
+				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const candidate = userModule.default ?? userModule;
 				const fetchHandler =
 					typeof candidate === 'function'
@@ -1669,8 +1925,11 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (!fetchHandler) {
 					throw new Error('Package apps must default export a fetch handler or an object with fetch().');
 				}
-				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => fetchHandler(request, runtimeEnv, this.ctx));
-			}, identityOnlyVisitor)));
+				return await __kodyTimeAppPhase('kody.app.handler', timing, 'handler', () => {
+					timing.wrapperToUserFetch = Math.max(0, __kodyTimingNow() - startedAt);
+					return fetchHandler(request, runtimeEnv, visitWork.ctx);
+				});
+			}, identityOnlyVisitor, timing)))${input.preview ? ')' : ''};
 			// Authors (or proxied upstreams) must not set the internal throw
 			// marker; only the catch path below may attach it.
 			let outgoing = withoutAuthorRuntimeErrorHeader(response);
@@ -1711,13 +1970,22 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				outgoing = tagPackageAppRuntimeRun(outgoing, runtimeRunId);
 			}
 			finishRun({
-				status: 'success',
+				status: ${input.preview ? "response.status >= 500 ? 'error' : 'success'" : "'success'"},
 				metadata: {
 					httpStatus: response.status,
 				},
 			});
-			return outgoing;
+			if (request.method === 'HEAD') {
+				const markWaited = visitWork.markResponseWait();
+				await visitWork.finish();
+				markWaited?.();
+				return outgoing;
+			}
+			return await visitWork.withResponse(outgoing);
 		} catch (error) {
+			const markWaited = visitWork?.markResponseWait();
+			await visitWork?.finish();
+			markWaited?.();
 			const enrichedError = enrichUnboundPackagesInvokeError(error);
 			const runtimeRunId = await readRuntimeRunId(runtimeRun);
 			const serializedError = serializeRuntimeError(enrichedError);
@@ -1761,6 +2029,45 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 		});
 	}
 
+	${
+		input.previewDispatch
+			? `
+	async invokePreview(input) {
+		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
+		const runBridge = bindPreviewRunBridge(runtimeBridge);
+		const capture = createConsoleLogCapture();
+		const runtime = createRuntime(runtimeBridge, this.env.__kodyPackageContext ?? null, this.env.__kodyPackageApps ?? null, ${mcpServerNamesExpr});
+		let result;
+		let visitWork;
+		try {
+			const ticket = input.visitTicket ?? null;
+			visitWork = await trackVisitWork(runtimeBridge, this.ctx, ticket);
+			result = await capture.run(() => __kodyVisitStorage.run({ ticket, waitUntil: visitWork.waitUntil }, () => __kodyRuntimeStorage.run(runtime, () => __kodyRunUserCode(this.env, async () => {
+				const module = await import(${JSON.stringify(`./${input.mainModule}`)});
+				const value = await module.__kodyPreviewDispatch(input.path, input.params);
+				const json = JSON.stringify(value ?? null);
+				if (!json || new TextEncoder().encode(json).length > 102400)
+					throw new Error('Preview result must be JSON under the size limit.');
+				return json;
+			}))));
+		} catch (error) {
+			const serialized = serializeRuntimeError(error);
+			capture.recordError(serialized.name + ': ' + serialized.message);
+		} finally {
+			visitWork?.finish();
+		}
+		const status = result === undefined ? 'error' : 'success';
+		await runBridge.packageRuntimeRunFinish({
+			run: { id: input.runId, surface: input.surface },
+			status,
+			logs: capture.logs,
+		});
+		return { status, ...(result !== undefined && { result }) };
+	}
+	`
+			: ''
+	}
+
 	async handleRealtimeEvent(payload) {
 		const runtimeBridge = __kodySettledBridge(this.env.${packageAppRuntimeBindingName});
 		const visitTicket =
@@ -1768,7 +2075,8 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				? payload.__kodyVisitTicket
 				: null;
 		const { __kodyVisitTicket: _visitTicket, ...userPayload } = payload ?? {};
-		const runtimeRun = startRuntimeRun(runtimeBridge, {
+		const identityOnlyVisitor = ${input.preview ? '__kodyIdentityOnlyVisitor(userPayload.visitor)' : 'null'};
+		const runtimeRun = startRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, {
 			surface: 'app_realtime',
 			name: buildFacetName(payload?.facet),
 			visitTicket,
@@ -1784,21 +2092,24 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			this.env.__kodyPackageContext ?? null,
 			this.env.__kodyPackageApps ?? null,
 			${mcpServerNamesExpr},
+			identityOnlyVisitor,
 		);
+		let visitWork;
 		try {
+			visitWork = trackVisitWork(runtimeBridge, this.ctx, visitTicket);
 			consoleCapture.install();
-			const result = await __kodyVisitStorage.run({ ticket: visitTicket }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
+			const result = await ${input.preview ? 'consoleCapture.run(() => ' : ''}__kodyVisitStorage.run({ ticket: visitTicket, waitUntil: visitWork.waitUntil }, async () => await __kodyRuntimeStorage.run(runtime, async () => await __kodyRunUserCode(this.env, async () => {
 				const userModule = await import(${JSON.stringify(`./${input.mainModule}`)});
-				const runtimeEnv = createPackageAppEnv(this.env, userModule);
+				const runtimeEnv = createPackageAppEnv(this.env, userModule, runtimeBridge);
 				const resolved = resolveRealtimeHandler(userModule, userPayload?.facet);
 				if (!resolved) {
 					return { actions: [] };
 				}
 				if (resolved.kind === 'function') {
-					return await resolved.exported(userPayload, runtimeEnv, this.ctx);
+					return await resolved.exported(userPayload, runtimeEnv, visitWork.ctx);
 				}
 				if (resolved.kind === 'bound-method') {
-					return await resolved.exported.onRealtimeEvent(userPayload, runtimeEnv, this.ctx);
+					return await resolved.exported.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
 				}
 				const state = createInternalDurableObjectState(
 					runtimeBridge,
@@ -1810,9 +2121,9 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				if (typeof instance.onRealtimeEvent !== 'function') {
 					throw new Error(\`Package app facet "\${buildFacetName(userPayload?.facet)}" must implement onRealtimeEvent().\`);
 				}
-				return await instance.onRealtimeEvent(userPayload, runtimeEnv, this.ctx);
-			})));
-			finishRuntimeRun(runtimeBridge, this.ctx, {
+				return await instance.onRealtimeEvent(userPayload, runtimeEnv, visitWork.ctx);
+			}, identityOnlyVisitor)))${input.preview ? ')' : ''};
+			finishRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, this.ctx, {
 				run: runtimeRun,
 				status: 'success',
 				logs: consoleCapture.logs,
@@ -1825,7 +2136,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 				'package-app-runtime-threw',
 				serializedError.name + ': ' + serializedError.message,
 			);
-			finishRuntimeRun(runtimeBridge, this.ctx, {
+			finishRuntimeRun(${input.preview ? 'bindPreviewRunBridge(runtimeBridge)' : 'runtimeBridge'}, this.ctx, {
 				run: runtimeRun,
 				status: 'error',
 				error: serializedError,
@@ -1833,6 +2144,7 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 			});
 			throw enrichedError;
 		} finally {
+			await visitWork?.finish();
 			consoleCapture.restore();
 		}
 	}
@@ -1842,6 +2154,11 @@ export class ${packageAppEntrypointName} extends WorkerEntrypoint {
 
 type PackageAppRuntimeBridgeProps = {
 	baseUrl: string
+	anonymousPreviewShare?: boolean
+	preview?: PackagePreviewRuntimeIdentity
+	previewMocks?: SealedPackagePreviewMocks
+	previewMockIntegrationApiBaseUrls?: Readonly<Record<string, string>>
+	previewCredentialNeeds?: ReadonlyArray<CredentialNeed>
 	/** The org that owns the app. */
 	userId: OwnerId
 	orgSlug: string | null
@@ -1947,16 +2264,79 @@ export function buildKodyDevMockSecret(alias: string) {
 	return `kody-dev-mock-secret:${alias.trim()}`
 }
 
-export class PackageAppRuntimeBridge extends WorkerEntrypoint<
+type PackageAppStorageTiming = { bridgeToDoMs: number; doReadMs: number }
+const packageAppStorageTiming = new AsyncLocalStorage<{
+	timing?: PackageAppStorageTiming
+}>()
+const packageAppLimiterTiming = new AsyncLocalStorage<{
+	lease?: 'hit' | 'miss'
+}>()
+
+/** Keep the Worker RPC surface separate from the in-process implementation. */
+export class PackageAppRuntimeBridgeRpc extends WorkerEntrypoint<
 	Env,
 	PackageAppRuntimeBridgeProps
 > {
+	#bridge = new PackageAppRuntimeBridge(this.ctx, this.env)
+
+	settle(method: string, args: Array<unknown>, measure?: boolean | 'limiter') {
+		return this.#bridge.settle(method, args, measure)
+	}
+
+	fetch(request: Request) {
+		return this.#bridge.fetchPreviewMock(request)
+	}
+}
+
+export class PackageAppRuntimeBridge {
+	private readonly ctx: ExecutionContext<PackageAppRuntimeBridgeProps>
+	private readonly env: Env
+
+	constructor(ctx: ExecutionContext, env: Env) {
+		this.ctx = ctx as ExecutionContext<PackageAppRuntimeBridgeProps>
+		this.env = env
+	}
+
 	private readonly credentialClientTools = new Map<
 		string,
 		Promise<AdditionalKodyTools>
 	>()
 	private readonly secretRedactor: ExecutionSecretRedactor =
 		createExecutionSecretRedactor()
+
+	private assertPreviewActive(preview: PackagePreviewRuntimeIdentity) {
+		return requirePackageAppPreview({
+			env: this.env,
+			userId: this.ctx.props.userId,
+			preview,
+			savedPackage: {
+				id: this.ctx.props.packageId,
+				sourceId: this.ctx.props.sourceId,
+				publishedCommit: this.ctx.props.publishedCommit,
+			},
+		})
+	}
+
+	async fetchPreviewMock(request: Request) {
+		const { preview, previewMocks } = this.ctx.props
+		try {
+			if (
+				this.ctx.props.anonymousPreviewShare ||
+				!preview ||
+				preview.target === 'prod'
+			)
+				throw new Error('Mock preview runtime is unavailable.')
+			await this.assertPreviewActive(preview)
+			return await fetchPackagePreviewMock({
+				loader: this.env.APP_LOADER,
+				preview,
+				mocks: previewMocks,
+				request,
+			})
+		} catch (error) {
+			return gatewayErrorResponse(error)
+		}
+	}
 
 	/**
 	 * Sandbox entry for the allowlisted bridge methods. A rejection comes back
@@ -1967,7 +2347,16 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	async settle(
 		method: string,
 		args: Array<unknown>,
-	): Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }> {
+		measure?: boolean | 'limiter',
+	): Promise<
+		| {
+				ok: true
+				value: unknown
+				storageTiming?: PackageAppStorageTiming
+				limiterLease?: 'hit' | 'miss'
+		  }
+		| { ok: false; error: unknown }
+	> {
 		if (!isPackageAppSandboxBridgeMethod(method)) {
 			return {
 				ok: false,
@@ -1975,10 +2364,141 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			}
 		}
 		try {
+			const preview = this.ctx.props.preview
+			if (preview) {
+				await this.assertPreviewActive(preview)
+				args = Array.isArray(args) ? args : []
+				if (
+					method === 'packageRuntimeRunStart' ||
+					method === 'packageRuntimeRunFinish'
+				) {
+					if (
+						typeof args[1] !== 'string' ||
+						!(await timingSafeEqualString(
+							args[1],
+							this.ctx.props.packageBindingToken,
+						))
+					)
+						throw new Error('Package binding capability is invalid.')
+					const run = args[0] as {
+						surface?: string
+						run?: { id: string; surface: string }
+						status?: RunTerminalStatus
+						logs?: Array<{ level: string; message: string }>
+					}
+					if (method === 'packageRuntimeRunStart') {
+						return {
+							ok: true,
+							value: { id: crypto.randomUUID(), surface: run.surface },
+						}
+					}
+					if (run.run && run.status) {
+						await recordPreviewRun({
+							db: this.env.APP_DB,
+							id: preview.id,
+							artifactDigest: preview.artifactDigest,
+							runId: run.run.id,
+							surface: run.run.surface,
+							status: run.status,
+							logs: (run.logs ?? []).slice(0, 16).map(({ level, message }) => ({
+								level,
+								message: this.secretRedactor
+									.redactLogMessage(message)
+									.slice(0, 512),
+							})),
+						})
+					}
+					return { ok: true, value: { ok: true } }
+				}
+				if (this.ctx.props.anonymousPreviewShare)
+					throw new Error(
+						'This operation is unavailable on anonymous preview shares.',
+					)
+				if (preview.target === 'prod') {
+					if (
+						method === 'workflowCreate' ||
+						method === 'packageEventDispatch' ||
+						(method === 'packageBoundCall' &&
+							(args[0] as { op?: unknown } | undefined)?.op === 'packageEvent')
+					)
+						throw new Error('Production automation is unavailable in previews.')
+				} else {
+					if (method === 'packageSecretGet') {
+						const input = args[0] as { alias?: unknown } | undefined
+						return {
+							ok: true,
+							value: {
+								value: buildKodyDevMockSecret(String(input?.alias ?? '')),
+							},
+						}
+					}
+					if (method === 'packageSecretHas')
+						return { ok: true, value: { has: true } }
+					if (
+						!(
+							method.startsWith('storage') ||
+							method.startsWith('packageStorage') ||
+							method.startsWith('realtime') ||
+							method === 'packageRuntimeVisitWork' ||
+							method === 'authenticatedFetch' ||
+							method === 'packageBoundFetch'
+						) &&
+						method !== 'packageBoundCall'
+					) {
+						throw new Error('This operation is unavailable in mock previews.')
+					}
+					if (method === 'packageBoundCall') {
+						const input = args[0] as
+							| {
+									op?: unknown
+									alias?: unknown
+									token?: unknown
+									packageId?: unknown
+							  }
+							| undefined
+						if (input?.op !== 'packageStorage') {
+							await this.assertPackageBindingCapability(
+								input?.token,
+								input?.packageId,
+							)
+							if (input?.op === 'packageSecretGet') {
+								return {
+									ok: true,
+									value: {
+										value: buildKodyDevMockSecret(String(input.alias ?? '')),
+									},
+								}
+							}
+							if (input?.op === 'packageSecretHas')
+								return { ok: true, value: { has: true } }
+							throw new Error('This operation is unavailable in mock previews.')
+						}
+					}
+				}
+			}
 			const call = this[method] as (...input: Array<unknown>) => unknown
+			const invoke = () => call.apply(this, Array.isArray(args) ? args : [])
+			if (
+				measure === true &&
+				(method === 'packageStorageGet' || method === 'packageBoundCall')
+			) {
+				const measurement: { timing?: PackageAppStorageTiming } = {}
+				const value = await packageAppStorageTiming.run(measurement, invoke)
+				return { ok: true, value, storageTiming: measurement.timing }
+			}
+			if (
+				measure === 'limiter' &&
+				(method === 'appRateLimit' ||
+					method === 'callCapability' ||
+					method === 'packageBoundCall')
+			) {
+				const measurement: { lease?: 'hit' | 'miss' } = {}
+				const value = await packageAppLimiterTiming.run(measurement, invoke)
+				return { ok: true, value, limiterLease: measurement.lease }
+			}
 			return {
 				ok: true,
-				value: await call.apply(this, Array.isArray(args) ? args : []),
+				value: await invoke(),
 			}
 		} catch (error) {
 			return { ok: false, error }
@@ -1989,6 +2509,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		return {
 			orgId: this.ctx.props.userId,
 			packageId: this.ctx.props.packageId,
+			preview: this.ctx.props.preview,
 		}
 	}
 
@@ -2092,8 +2613,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		visitTicket: string | null | undefined
 		run: (callerContext: McpCallerContext) => Promise<T>
 	}): Promise<T> {
-		const runsAs = await this.requireRunsAs()
+		await this.requireProdPreviewVisit(input.visitTicket)
 		const billing = (await this.requireActingVisit(input.visitTicket))?.billing
+		const runsAs = await this.requireRunsAs()
 		try {
 			return await input.run(
 				this.createRunsAsCallerContext(runsAs, input.storageId, billing),
@@ -2114,7 +2636,10 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		}
 	}
 
-	private async requireVisit(ticket: string | null | undefined) {
+	private async requireVisit(
+		ticket: string | null | undefined,
+		startWork = false,
+	) {
 		if (typeof ticket !== 'string' || ticket === '') return null
 		const audience = this.ctx.props.visitAudience
 		if (!audience) {
@@ -2124,7 +2649,33 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			env: this.env,
 			ticket,
 			audience,
+			startWork,
+			authorize:
+				this.ctx.props.preview?.target === 'prod'
+					? (claims) => this.requireProdPreviewMember(claims)
+					: undefined,
 		})
+	}
+
+	private async requireProdPreviewMember(claims: PackageAppVerifiedVisit) {
+		if (
+			!claims.visitor ||
+			claims.executorOnly ||
+			!(await getLiveOrgMembership(
+				this.env.APP_DB,
+				this.ctx.props.userId,
+				claims.visitor.userId,
+			))
+		)
+			throw new Error('Prod preview authority requires an organization member.')
+	}
+
+	private async requireProdPreviewVisit(ticket: string | null | undefined) {
+		if (
+			this.ctx.props.preview?.target === 'prod' &&
+			!(await this.requireVisit(ticket))
+		)
+			throw new Error('Prod preview authority requires an organization member.')
 	}
 
 	/**
@@ -2221,6 +2772,25 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		return latencyMs > 0 ? withKodyDevStorageLatency(runner, latencyMs) : runner
 	}
 
+	private async resolveRuntimeStorageId(storageId: string) {
+		const { preview, userId } = this.ctx.props
+		if (!preview) return storageId
+		const scopedId = previewRuntimeStorageId(
+			preview.id,
+			storageId,
+			preview.storageGeneration,
+		)
+		const registered = await registerActivePreviewStorage({
+			db: this.env.APP_DB,
+			id: preview.id,
+			artifactDigest: preview.artifactDigest,
+			orgId: userId,
+			storageId: scopedId,
+		})
+		if (!registered) throw new Error('Preview runtime is unavailable.')
+		return scopedId
+	}
+
 	private readonly storageBytesEntitlementCache =
 		createStorageBytesEntitlementRunCache()
 
@@ -2255,7 +2825,10 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			throw new Error('Package app storage requires a non-empty storage id.')
 		}
 		const packageId = this.ctx.props.packageId
-		if (normalizedStorageId.startsWith(`${packageId}:`)) {
+		if (
+			!normalizedStorageId.startsWith(previewStoragePrefix) &&
+			normalizedStorageId.startsWith(`${packageId}:`)
+		) {
 			return normalizedStorageId
 		}
 		throw new Error(
@@ -2340,13 +2913,17 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	private getRealtimeSessionRpc() {
+		const { preview, visitAudience, baseUrl } = this.ctx.props
 		return packageRealtimeSessionRpc({
 			env: this.env,
 			userId: this.ctx.props.userId,
 			packageId: this.ctx.props.packageId,
 			kodyId: this.ctx.props.kodyId,
 			sourceId: this.ctx.props.sourceId,
-			baseUrl: this.ctx.props.baseUrl,
+			baseUrl,
+			...(preview && {
+				preview: { ...preview, origin: visitAudience?.host ?? baseUrl },
+			}),
 		})
 	}
 
@@ -2413,6 +2990,27 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			console.warn('package-app-run-record-finish-failed', finishError)
 		})
 		this.ctx.waitUntil(finishPromise)
+		return { ok: true }
+	}
+
+	async packageRuntimeVisitWork(
+		token: string,
+		ticket: string,
+		state: 'started' | 'settled',
+	) {
+		if (
+			typeof token !== 'string' ||
+			!(await timingSafeEqualString(token, this.ctx.props.packageBindingToken))
+		) {
+			throw new Error('Package binding capability is invalid.')
+		}
+		if (state !== 'started' && state !== 'settled') return
+		const visit = await this.requireVisit(ticket, state === 'started')
+		if (visit && state === 'settled') {
+			const update = settlePackageAppVisitWork(this.env.APP_DB, visit.nonce)
+			this.ctx.waitUntil(update)
+			await update
+		}
 		return { ok: true }
 	}
 
@@ -2524,8 +3122,12 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			token,
 			packageId,
 		)
+		if (this.ctx.props.preview && !this.ctx.props.preview.target)
+			return await this.fetchPreviewMock(request)
 		const gatewayProps = this.ctx.props.gatewayProps
 		if (!gatewayProps || !workerExports?.KodyFetchGateway) {
+			if (this.ctx.props.preview?.target === 'prod')
+				throw new Error('Prod preview fetch gateway is unavailable.')
 			return await withDeadline(
 				{ label: 'package_app.bound_fetch', timeoutMs: outboundFetchTimeoutMs },
 				(signal) =>
@@ -2537,20 +3139,22 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			typeof visitTicket === 'string'
 				? withPackageAppVisitTicket(request, visitTicket)
 				: request
-		return await workerExports
-			.KodyFetchGateway({
-				props: {
-					...gatewayProps,
-					boundPackageId,
-					request: visit
-						? ((await this.createCallerContext(null, visitTicket)).request ??
-							null)
-						: null,
-					credentialClientBinding: this.credentialBindingFor(visit),
-					changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
-				},
-			})
-			.fetch(forwarded)
+		return await runKodyGatewayFetch({
+			env: this.env,
+			props: {
+				...gatewayProps,
+				boundPackageId,
+				request: visit
+					? ((await this.createCallerContext(null, visitTicket)).request ??
+						null)
+					: null,
+				credentialClientBinding: this.credentialBindingFor(visit),
+				changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
+			},
+			request: forwarded,
+			waitUntil: (promise) => this.ctx.waitUntil(promise),
+			changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
+		})
 	}
 
 	private async assertPackageBindingCapability(
@@ -2697,6 +3301,23 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				new Error(`Package app capability "${input.name}" is not available.`)
 			)
 		}
+		if (
+			this.ctx.props.preview?.target === 'prod' &&
+			(capability.domain === 'storage' ||
+				(!capability.readOnly &&
+					(capability.contextRuns === 'deny' ||
+						[
+							'admin',
+							'apps',
+							'coding',
+							'community',
+							'jobs',
+							'packages',
+							'repo',
+							'webhooks',
+						].includes(capability.domain))))
+		)
+			throw new Error('This production operation is unavailable in previews.')
 		const invoke = () =>
 			capability.handler(input.args, { env: this.env, callerContext })
 		const grantedPackageIds = new Set(this.ctx.props.packageStorageGrantIds)
@@ -2895,7 +3516,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	async storageGet(input: AppStorageInput & { key: string }) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
+		const storageId = await this.resolveRuntimeStorageId(
+			this.assertAppOwnedStorageId(input.storageId),
+		)
 		return await this.getStorageRunner(
 			storageId,
 			undefined,
@@ -2912,7 +3535,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			startAfter?: string | null
 		},
 	) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
+		const storageId = await this.resolveRuntimeStorageId(
+			this.assertAppOwnedStorageId(input.storageId),
+		)
 		return await this.getStorageRunner(
 			storageId,
 			undefined,
@@ -3058,7 +3683,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			writable?: boolean
 		},
 	) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
+		const storageId = await this.resolveRuntimeStorageId(
+			this.assertAppOwnedStorageId(input.storageId),
+		)
 		return await this.sqlQueryWithEntitlement({
 			storageId,
 			query: input.query,
@@ -3069,7 +3696,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	async storageSet(input: AppStorageInput & { key: string; value: unknown }) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
+		const storageId = await this.resolveRuntimeStorageId(
+			this.assertAppOwnedStorageId(input.storageId),
+		)
 		return await this.setValueWithEntitlement({
 			storageId,
 			key: input.key,
@@ -3079,7 +3708,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	async storageDelete(input: AppStorageInput & { key: string }) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
+		const storageId = await this.resolveRuntimeStorageId(
+			this.assertAppOwnedStorageId(input.storageId),
+		)
 		return await this.getStorageRunner(
 			storageId,
 			undefined,
@@ -3090,7 +3721,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	async storageClear(input: AppStorageInput) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
+		const storageId = await this.resolveRuntimeStorageId(
+			this.assertAppOwnedStorageId(input.storageId),
+		)
 		return await this.getStorageRunner(
 			storageId,
 			undefined,
@@ -3103,12 +3736,18 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		limit?: unknown
 		windowSeconds?: unknown
 	}) {
+		const measurement = packageAppLimiterTiming.getStore()
 		return await checkPackageAppRateLimit({
 			buckets: this.env.PACKAGE_APP_RATE_LIMIT_BUCKET,
 			packageId: this.ctx.props.packageId,
 			key: input?.key,
 			limit: input?.limit,
 			windowSeconds: input?.windowSeconds,
+			onLease:
+				measurement &&
+				((lease) => {
+					measurement.lease = lease
+				}),
 		})
 	}
 
@@ -3254,14 +3893,27 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		)
 		// Provenance-granted package: buckets intentionally bypass the app
 		// namespace lock on raw storage* (assertAppOwnedStorageId).
-		return await this.getStorageRunner(
+		const storageId = await this.resolveRuntimeStorageId(
 			buildPackageStorageId(packageId),
+		)
+		const measurement = packageAppStorageTiming.getStore()
+		const doStartedAt = measurement ? Date.now() : 0
+		const { timing, ...result } = await this.getStorageRunner(
+			storageId,
 			input.packageAppVisitorUserId,
 			input.billedOrgId,
 			input.packageAppVisitorProfileId,
 		).getValue({
 			key: input.key,
+			...(measurement && { measureTiming: true }),
 		})
+		if (measurement && timing) {
+			measurement.timing = {
+				bridgeToDoMs: Math.max(0, timing.enteredAt - doStartedAt),
+				doReadMs: timing.doReadMs,
+			}
+		}
+		return result
 	}
 
 	private async packageStorageListAs(
@@ -3281,7 +3933,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			boundPackageId,
 		)
 		return await this.getStorageRunner(
-			buildPackageStorageId(packageId),
+			await this.resolveRuntimeStorageId(buildPackageStorageId(packageId)),
 			input.packageAppVisitorUserId,
 			input.billedOrgId,
 			input.packageAppVisitorProfileId,
@@ -3312,7 +3964,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		const readOnly = this.isPackageStorageReadOnly(packageId, input)
 		if (readOnly) assertPackageStorageReadOnlySql(input.query)
 		return await this.sqlQueryWithEntitlement({
-			storageId: buildPackageStorageId(packageId),
+			storageId: await this.resolveRuntimeStorageId(
+				buildPackageStorageId(packageId),
+			),
 			query: input.query,
 			params: input.params,
 			writable: readOnly ? false : (input.writable ?? false),
@@ -3338,7 +3992,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			boundPackageId,
 		)
 		this.assertPackageStorageWritable(packageId, input)
-		const storageId = buildPackageStorageId(packageId)
+		const storageId = await this.resolveRuntimeStorageId(
+			buildPackageStorageId(packageId),
+		)
 		return await writeStorageSqlBatchWithinEntitlement({
 			env: this.env,
 			userId: this.ctx.props.userId,
@@ -3373,7 +4029,9 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		)
 		this.assertPackageStorageWritable(packageId, input)
 		return await this.setValueWithEntitlement({
-			storageId: buildPackageStorageId(packageId),
+			storageId: await this.resolveRuntimeStorageId(
+				buildPackageStorageId(packageId),
+			),
 			key: input.key,
 			value: input.value,
 			packageAppVisitorUserId: input.packageAppVisitorUserId,
@@ -3392,7 +4050,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		)
 		this.assertPackageStorageWritable(packageId, input)
 		return await this.getStorageRunner(
-			buildPackageStorageId(packageId),
+			await this.resolveRuntimeStorageId(buildPackageStorageId(packageId)),
 		).deleteValue({
 			key: input.key,
 		})
@@ -3408,20 +4066,50 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		)
 		this.assertPackageStorageWritable(packageId, input)
 		return await this.getStorageRunner(
-			buildPackageStorageId(packageId),
+			await this.resolveRuntimeStorageId(buildPackageStorageId(packageId)),
 		).clearStorage()
 	}
 
 	async authenticatedFetch(input: {
 		providerName: string
 		visitTicket?: string | null
-		request: {
-			url: string
-			method?: string
-			headers?: Record<string, string>
-			body?: string
-		}
+		request:
+			| Request
+			| {
+					url: string
+					method?: string
+					headers?: Record<string, string>
+					body?: string
+			  }
+		relativeUrl?: string
 	}) {
+		const { request } = input
+		const relativeUrl =
+			input.relativeUrl ??
+			(request.url.startsWith('/') ? request.url : undefined)
+		const preview = this.ctx.props.preview
+		if (preview && !preview.target) {
+			let url = request.url
+			if (relativeUrl) {
+				try {
+					const bases = this.ctx.props.previewMockIntegrationApiBaseUrls
+					const name = normalizeProviderKey(input.providerName)
+					const apiBaseUrl =
+						bases && Object.hasOwn(bases, name) ? bases[name] : null
+					url = resolveRelativeUrl(relativeUrl, {
+						name: input.providerName,
+						apiBaseUrl,
+					}).href
+				} catch (error) {
+					return gatewayErrorResponse(error)
+				}
+			}
+			return await this.fetchPreviewMock(
+				request instanceof Request && !relativeUrl
+					? request
+					: new Request(url, request),
+			)
+		}
 		return await this.runWithAuthority({
 			callName: 'authenticatedFetch',
 			storageId: this.ctx.props.packageId,
@@ -3436,12 +4124,29 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						}).packageStamp,
 					}),
 					input.providerName,
+					preview?.target === 'prod'
+						? {
+								fetch: async (resource, init) => {
+									const gatewayProps = this.ctx.props.gatewayProps
+									if (!gatewayProps || !workerExports?.KodyFetchGateway)
+										throw new Error(
+											'Prod preview fetch gateway is unavailable.',
+										)
+									return await workerExports
+										.KodyFetchGateway({ props: gatewayProps })
+										.fetch(
+											withPackageAppVisitTicket(
+												new Request(resource, init),
+												input.visitTicket!,
+											),
+										)
+								},
+							}
+						: undefined,
 				)
-				return await authenticatedFetch(input.request.url, {
-					method: input.request.method,
-					headers: input.request.headers,
-					body: input.request.body,
-				})
+				return request instanceof Request && !relativeUrl
+					? await authenticatedFetch(request)
+					: await authenticatedFetch(relativeUrl ?? request.url, request)
 			},
 		})
 	}
@@ -3691,6 +4396,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	private grantScope(): PackageAppVisitorGrantScope | null {
+		if (this.ctx.props.preview) return null
 		const { orgSlug, kodyId } = this.ctx.props
 		return orgSlug ? { orgSlug, kodyId } : null
 	}
@@ -3717,6 +4423,13 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		// The full ticket: its binding scopes handles to this request, and only
 		// an executor need below reads an outside-org visitor from it.
 		const visit = await this.requireVisit(visitTicket)
+		if (!visit) {
+			throw new CredentialClientError({
+				code: 'credential_denied',
+				message: 'Package app credentials require an active visit.',
+				retryWith: [],
+			})
+		}
 		const owner = boundPackageId ?? this.ctx.props.packageId
 		const binding = this.credentialBindingFor(visit)
 		const cacheKey = JSON.stringify([
@@ -3751,12 +4464,25 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				typeof loadRunCredentialNeedEntries
 			> | null = null
 			const loadRunNeedEntries = () =>
-				(runNeedEntries ??= loadRunCredentialNeedEntries({
-					env: this.env,
-					orgId: this.ctx.props.userId,
-					packageIds: [this.ctx.props.packageId],
-					request: callerContext.request,
-				}))
+				(runNeedEntries ??= (async () => {
+					const { preview, previewCredentialNeeds, packageId, userId } =
+						this.ctx.props
+					if (!preview)
+						return await loadRunCredentialNeedEntries({
+							env: this.env,
+							orgId: userId,
+							packageIds: [packageId],
+							request: callerContext.request,
+						})
+					const needs = savedCredentialNeeds(previewCredentialNeeds ?? [])
+					return {
+						needs: new Map(needs.map((need) => [need.key, need])),
+						entries: {
+							packageIds: [packageId],
+							entryByKey: new Map(needs.map((need) => [need.key, packageId])),
+						},
+					}
+				})())
 			return createCredentialClientKodyTools({
 				env: this.env,
 				callerContext,
@@ -3809,6 +4535,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		input: { name: string; args?: unknown },
 		visitTicket?: string | null,
 	) {
+		await this.requireProdPreviewVisit(visitTicket)
 		const name = String(input.name ?? '').trim()
 		const allowed = new Set<string>(Object.values(credentialClientToolNames))
 		if (!allowed.has(name)) {
@@ -3876,7 +4603,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					// The runs-as person's credentials are capped to declared needs.
 					throw this.capabilityNotDeclared('credential.named', boundPackageId)
 				}
-				return await callTool(
+				const result = await callTool(
 					await this.getCredentialClientTools(
 						boundPackageId,
 						{ mode: 'runs-as', callerContext },
@@ -3884,6 +4611,18 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					),
 					args,
 				)
+				// Credential refusals come back as results, not throws, so the
+				// owner's app-call-denied item needs this (ADR 0104).
+				if (isProfileDeniedCredentialResult(result)) {
+					await this.noteHardRejection(
+						typeof args.key === 'string'
+							? `credential("${args.key.trim()}")`
+							: `credential:${name}`,
+						visitTicket,
+						'profile_denied',
+					)
+				}
+				return result
 			},
 		})
 	}
@@ -3959,6 +4698,12 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		credentialKey: string,
 		visitTicket: string | null | undefined,
 	): Promise<'publisher' | 'executor' | null> {
+		if (this.ctx.props.preview)
+			return (
+				this.ctx.props.previewCredentialNeeds?.find(
+					(need) => need.key === credentialKey,
+				)?.supplier ?? null
+			)
 		const callerContext = await this.createCallerContext(null, visitTicket)
 		const source = await getEntitySourceById(
 			this.env.APP_DB,
@@ -3998,6 +4743,8 @@ type PackageAppWorkerOptions = Parameters<Env['APP_LOADER']['load']>[0]
  * The loopback bindings themselves (`KODY_RUNTIME` and the `KodyFetchGateway`
  * globalOutbound) are request-bound I/O objects, so they are minted per
  * request by `materializePackageAppWorkerOptions` instead of being cached.
+ * The billing worker ID, when available, comes from the user modules before
+ * the generated waitUntil shim is added.
  * Permanent: a platform compatibility setting, not a legacy path.
  */
 type PackageAppWorkerTemplate = {
@@ -4006,11 +4753,11 @@ type PackageAppWorkerTemplate = {
 	}
 	bridgeProps: PackageAppRuntimeBridgeProps
 	gatewayProps: FetchGatewayProps
+	billingWorkerId: string | null
 }
 
 type PackageAppWorkerBuild = {
 	workerId: string | null
-	billingWorkerId: string | null
 	template: PackageAppWorkerTemplate
 }
 
@@ -4058,17 +4805,20 @@ export function materializePackageAppWorkerOptions(
 		gatewayProps,
 		visitTicket: requestVisit?.ticket ?? null,
 	}
+	const bridge = requireLocalPackageAppRuntimeBridge()({ props: bridgeProps })
 	return {
 		...template.options,
 		env: {
 			...template.options.env,
-			[packageAppRuntimeBindingName]: requireLocalPackageAppRuntimeBridge()({
-				props: bridgeProps,
-			}),
+			[packageAppRuntimeBindingName]: bridge,
 		},
-		globalOutbound: workerExports?.KodyFetchGateway
-			? workerExports.KodyFetchGateway({ props: gatewayProps })
-			: null,
+		globalOutbound: template.bridgeProps.anonymousPreviewShare
+			? null
+			: template.bridgeProps.preview && !template.bridgeProps.preview.target
+				? template.bridgeProps.previewMocks
+					? bridge
+					: null
+				: (workerExports?.KodyFetchGateway?.({ props: gatewayProps }) ?? null),
 		...(tails && tails.length > 0 ? { tails } : {}),
 	} as PackageAppWorkerOptions
 }
@@ -4168,6 +4918,8 @@ export function createPackageAppWorkerCacheKey(input: {
 	baseUrl: string
 	appBasePath: string
 	hostedUrl: string
+	preview?: PackagePreviewRuntimeIdentity
+	anonymousPreviewShare?: boolean
 }) {
 	if (!input.publishedCommit) {
 		return null
@@ -4182,6 +4934,8 @@ export function createPackageAppWorkerCacheKey(input: {
 		input.baseUrl,
 		input.appBasePath,
 		input.hostedUrl,
+		...(input.preview ? [input.preview.id, input.preview.artifactDigest] : []),
+		...(input.anonymousPreviewShare ? ['anonymous-preview-share'] : []),
 	])
 }
 
@@ -4245,8 +4999,14 @@ function packageAppVisitorOf(
  * `metaGetCurrentUser` from the platform visitor header when there is no
  * visit ticket (identity-only or anonymous). A ticket skips that shortcut.
  */
-function identityOnlyOrgSlugOf(runtime: { servingUsername?: string }): string {
-	return runtime.servingUsername ?? ''
+function identityOnlyOrgSlugOf(input: {
+	runtime: { servingUsername?: string }
+	savedPackage: { name: string }
+	preview?: PackagePreviewRuntimeIdentity
+}): string {
+	return input.preview
+		? getUsernameFromPackageName(input.savedPackage.name)
+		: (input.runtime.servingUsername ?? '')
 }
 
 function getUsernameFromPackageName(packageName: string) {
@@ -4287,13 +5047,14 @@ async function buildPackageAppPublicContext(input: {
 	env: Env
 	baseUrl: string
 	savedPackage: { id: string; kodyId: string; name: string }
+	preview?: PackagePreviewRuntimeIdentity
 	runtime: {
 		servingUsername?: string
 		hostedOrigin?: string
 		mount?: PackageAppMount
 	}
 }) {
-	const cookiePrefix = await packageAppCookiePrefix(input.savedPackage.id)
+	const cookiePrefix = await packageAppCookiePrefix(packageAppRuntimeId(input))
 	const hosted = hostedPackageAppPublicLocation(input)
 	if (hosted) return { ...hosted, cookiePrefix }
 	// Background/synthetic callers get the canonical hosted URL, the same one
@@ -4304,6 +5065,60 @@ async function buildPackageAppPublicContext(input: {
 		packageName: input.savedPackage.name,
 	})
 	return { ...canonical, cookiePrefix }
+}
+
+function packageAppRuntimeId(input: {
+	savedPackage: { id: string }
+	preview?: PackagePreviewRuntimeIdentity
+}) {
+	return input.preview ? `preview:${input.preview.id}` : input.savedPackage.id
+}
+
+function packageAppVisitRuntimeId(
+	input: Parameters<typeof packageAppRuntimeId>[0],
+) {
+	const id = packageAppRuntimeId(input)
+	return input.preview?.target === 'prod'
+		? `${id}:${input.preview.artifactDigest}`
+		: id
+}
+
+export type SealedPackageAppPreview = PackagePreviewRuntimeIdentity & {
+	bundle: RuntimeBundle & { hydrated: HydratedKodyRuntimeModules }
+	client: PackageAppClientArtifact | null
+	manifest: AuthoredPackageJson
+	mocks?: SealedPackagePreviewMocks
+	mockIntegrationApiBaseUrls: Readonly<Record<string, string>>
+	dispatch?: boolean
+	credentialNeeds?: ReadonlyArray<CredentialNeed>
+}
+
+async function requirePackageAppPreview(input: {
+	env: Env
+	userId: OwnerId
+	savedPackage: {
+		id: string
+		sourceId: string
+		publishedCommit: string | null
+	}
+	preview: PackagePreviewRuntimeIdentity
+}) {
+	const row = await getActivePackagePreview({
+		db: input.env.APP_DB,
+		id: input.preview.id,
+	})
+	if (
+		!row ||
+		row.target !== (input.preview.target ?? 'mock') ||
+		row.org_id !== input.userId ||
+		row.source_package_id !== input.savedPackage.id ||
+		row.source_id !== input.savedPackage.sourceId ||
+		row.source_commit !== input.savedPackage.publishedCommit ||
+		row.artifact_digest !== input.preview.artifactDigest ||
+		!(await isPackagePreviewRunnable(input.env, row))
+	) {
+		throw new Error('Preview runtime is unavailable.')
+	}
 }
 
 function hostedPackageAppPublicLocation(input: {
@@ -4372,6 +5187,7 @@ async function resolvePersistablePackageSource(input: {
 	}
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Saved package source "${input.sourceId}" was not found.`)
 	}
 	return toServingSourceView(source)
@@ -4395,7 +5211,7 @@ async function resolvePackageAppBundledArtifact(input: {
 	/** The commit `loadSourceFiles` reads when it trails the serving commit. */
 	pinnedCommit?: string | null
 	baseUrl: string
-}) {
+}): Promise<RuntimeBundle> {
 	const appEntry = getPackageAppEntryPath(input.manifest)
 	if (!appEntry) {
 		throw new Error(
@@ -4447,19 +5263,13 @@ async function resolvePackageAppBundledArtifact(input: {
 		})
 			? loadedArtifact.artifact
 			: null
-	const servePublishedArtifact = (artifact: PublishedBundleArtifact) => ({
-		mainModule: artifact.mainModule,
-		modules: artifact.modules,
-		dependencies: artifact.dependencies,
-		dynamicDependencies: artifact.dynamicDependencies,
-	})
 	// A pre-fix bundle that inlines other packages may need one rebuild so
 	// each package's fetch acts as that package (GHSA-5fv3-qv7j-rqf5).
 	if (
 		currentArtifact &&
 		!(await isUnrepairablePreBindingArtifact(currentArtifact))
 	) {
-		return servePublishedArtifact(currentArtifact)
+		return servePublishedAppArtifact(currentArtifact)
 	}
 	// Only a caller that passes no source at all keeps serving the published
 	// bundle (logged so the unbound bundle is visible). A source load that
@@ -4472,7 +5282,7 @@ async function resolvePackageAppBundledArtifact(input: {
 				surface: 'app',
 			}),
 		)
-		return servePublishedArtifact(currentArtifact)
+		return servePublishedAppArtifact(currentArtifact)
 	}
 	const sourceFiles = await resolvePackageAppSourceFiles(input)
 	if (
@@ -4482,7 +5292,7 @@ async function resolvePackageAppBundledArtifact(input: {
 			sourceFiles,
 		}))
 	) {
-		return servePublishedArtifact(currentArtifact)
+		return servePublishedAppArtifact(currentArtifact)
 	}
 	assertPublishedSourceCanRebuildWithoutInstallingDeps({
 		sourceFiles,
@@ -4505,6 +5315,7 @@ async function resolvePackageAppBundledArtifact(input: {
 		entryPoint: rebuildAppEntry,
 		rootPackageId: input.savedPackage.id,
 		cacheKey: inMemoryCacheKey,
+		recordCredentialImports: true,
 	})
 	const persistableSource = await resolvePersistablePackageSource({
 		env: input.env,
@@ -4530,6 +5341,7 @@ async function resolvePackageAppBundledArtifact(input: {
 		modules: compiled.modules,
 		dependencies: compiled.dependencies,
 		dynamicDependencies: compiled.dynamicDependencies,
+		credentialImports: compiled.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
@@ -4711,6 +5523,8 @@ async function buildPackageAppWorkerOptionsUncached(
 		}
 		serverTiming?: Array<ServerTimingEntry>
 		buildRead?: PackageAppBuildRead
+		preview?: SealedPackageAppPreview
+		anonymousPreviewShare?: boolean
 	},
 	/**
 	 * The build cache key when this build is cached under a stable worker id;
@@ -4720,14 +5534,19 @@ async function buildPackageAppWorkerOptionsUncached(
 ): Promise<PackageAppWorkerTemplate> {
 	const publicContext = await buildPackageAppPublicContext(input)
 	const manifest = resolvePackageAppManifest({
-		manifest: input.manifest,
+		manifest: input.preview?.manifest ?? input.manifest,
 		source: input.source,
 		sourceFiles: input.sourceFiles,
 		savedPackage: input.savedPackage,
 	})
 	const prefetch =
 		input.buildRead?.cacheKey === bindingCacheKey ? input.buildRead : undefined
-	const reads = prefetch?.reads ?? startPackageAppBuildReads(input)
+	const reads = input.preview
+		? {
+				capabilityAllowance: Promise.resolve([]),
+				readOnlyStorageIds: Promise.resolve([]),
+			}
+		: (prefetch?.reads ?? startPackageAppBuildReads(input))
 	const capabilityAllowancePending = reads.capabilityAllowance.catch(
 		(error: unknown) => {
 			if (!/no such table/i.test(String(error))) {
@@ -4737,32 +5556,34 @@ async function buildPackageAppWorkerOptionsUncached(
 		},
 	)
 	const readOnlyStorageIdsPending = reads.readOnlyStorageIds
-	const rootLocation = input.runtime.hostedOrigin
-		? resolvePackageAppRunLocation({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				savedPackage: { name: input.savedPackage.name, hasApp: true },
-			})
-		: Promise.resolve({
-				hostedUrl: publicContext.hostedUrl,
-				appBasePath: publicContext.appBasePath,
-			})
-	rootLocation.catch(() => {}) // Awaited after hydration to preserve error order.
-	const published = await pushServerTiming(
-		input.serverTiming,
-		'appTemplate',
-		() =>
-			tracePackageAppPhase('kody.app.published_template', () =>
-				readPublishedPackageAppWorkerTemplate({
+	const rootLocation =
+		input.runtime.hostedOrigin && !input.preview
+			? resolvePackageAppRunLocation({
 					env: input.env,
-					manifest,
-					savedPackage: input.savedPackage,
-					...(prefetch?.rawTemplate && { rawApp: prefetch.rawTemplate }),
-				}),
-			),
-	)
+					baseUrl: input.baseUrl,
+					savedPackage: { name: input.savedPackage.name, hasApp: true },
+				})
+			: Promise.resolve({
+					hostedUrl: publicContext.hostedUrl,
+					appBasePath: publicContext.appBasePath,
+				})
+	rootLocation.catch(() => {}) // Awaited after hydration to preserve error order.
+	const published = input.preview
+		? null
+		: await pushServerTiming(input.serverTiming, 'appTemplate', () =>
+				tracePackageAppPhase('kody.app.published_template', () =>
+					readPublishedPackageAppWorkerTemplate({
+						env: input.env,
+						userId: input.userId,
+						manifest,
+						savedPackage: input.savedPackage,
+						...(prefetch?.rawTemplate && { rawApp: prefetch.rawTemplate }),
+					}),
+				),
+			)
 	const [bundled, clientArtifact, capabilityAllowance] = await Promise.all([
-		published?.bundled ??
+		input.preview?.bundle ??
+			published?.bundled ??
 			tracePackageAppPhase('kody.app.bundle_artifacts', () =>
 				resolvePackageAppBundledArtifact({
 					env: input.env,
@@ -4776,16 +5597,18 @@ async function buildPackageAppWorkerOptionsUncached(
 					pinnedCommit: input.pinnedCommit,
 				}),
 			),
-		published && published.client !== undefined
-			? published.client
-			: resolvePackageAppClientArtifact({
-					env: input.env,
-					userId: input.userId,
-					manifest,
-					savedPackage: input.savedPackage,
-					loadSourceFiles: input.loadSourceFiles,
-					sourceFiles: input.sourceFiles,
-				}),
+		input.preview
+			? input.preview.client
+			: published && published.client !== undefined
+				? published.client
+				: resolvePackageAppClientArtifact({
+						env: input.env,
+						userId: input.userId,
+						manifest,
+						savedPackage: input.savedPackage,
+						loadSourceFiles: input.loadSourceFiles,
+						sourceFiles: input.sourceFiles,
+					}),
 		capabilityAllowancePending,
 	])
 	// Platform-served static surface. The client module URL carries the
@@ -4805,12 +5628,14 @@ async function buildPackageAppWorkerOptionsUncached(
 		modules: hydratedModules,
 		dynamicDependencyPackageIds,
 		dynamicDependencyPackageNames,
-	} = await hydrateKodyRuntimeModules({
+		reportedCallerModules,
+	} = input.preview?.bundle.hydrated ??
+	(await hydrateKodyRuntimeModules({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		modules: bundled.modules,
-	})
+	}))
 	const packageStorageGrantIds = [
 		...collectPackageStorageGrantIds({
 			packageContext: {
@@ -4822,12 +5647,14 @@ async function buildPackageAppWorkerOptionsUncached(
 			dynamicDependencyPackageIds,
 		}),
 	]
-	const packageApps = await resolvePackageAppRunLocations({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		packageIds: packageStorageGrantIds,
-		root: { packageId: input.savedPackage.id, location: rootLocation },
-	})
+	const packageApps = input.preview
+		? { [input.savedPackage.id]: await rootLocation }
+		: await resolvePackageAppRunLocations({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				packageIds: packageStorageGrantIds,
+				root: { packageId: input.savedPackage.id, location: rootLocation },
+			})
 	// Per-build capability for the trusted per-package bindings (GHSA-5fv3).
 	// Embedded only in the wrapper's module scope and the bridge props. A
 	// cached build derives it from its cache key so a rebuild after cache
@@ -4839,16 +5666,36 @@ async function buildPackageAppWorkerOptionsUncached(
 				cacheKey: bindingCacheKey,
 			})
 		: createRandomPackageBindingToken()
+	let billingWorkerId: string | null = null
+	if (!input.preview && bindingCacheKey && input.savedPackage.publishedCommit) {
+		const { [mainModule]: _mainModule, ...userModules } =
+			stripKodyRuntimeModules(hydratedModules)
+		billingWorkerId = await createPackageAppBillingId({
+			userId: input.userId,
+			storageContext: {
+				sessionId: null,
+				appId: packageAppRuntimeId(input),
+				packageId: input.savedPackage.id,
+				storageId: null,
+			},
+			packageId: packageAppRuntimeId(input),
+			publishedCommit: input.savedPackage.publishedCommit,
+			userModules,
+		})
+	}
 	const modules = {
-		...hydratedModules,
+		...(await withPackageAppWaitUntilModule(hydratedModules, mainModule)),
 		[mainModule]: createPackageAppWorkerSource({
+			preview: Boolean(input.preview),
+			prodPreview: input.preview?.target === 'prod',
+			previewDispatch: input.preview?.dispatch,
 			mainModule: bundled.mainModule,
 			packageBindingIds: packageStorageGrantIds,
 			packageBindingToken,
 			rewriteNullPackagesInvoke:
 				await modulesContainUnboundPackagesInvokeAccess(hydratedModules),
 			preloadMcpServerNames: modulesReferenceKodyMcp(bundled.modules),
-			identityOnlyOrgSlug: identityOnlyOrgSlugOf(input.runtime),
+			identityOnlyOrgSlug: identityOnlyOrgSlugOf(input),
 			packageAppApexHostnames: listPackageAppOrigins({
 				env: input.env,
 			}).map((origin) => origin.hostname),
@@ -4863,7 +5710,7 @@ async function buildPackageAppWorkerOptionsUncached(
 	const packageSecretRefKey = createPackageSecretRefKey()
 	const visitAudience: PackageAppVisitAudience = {
 		host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
-		packageId: input.savedPackage.id,
+		packageId: packageAppVisitRuntimeId(input),
 		kodyId: input.savedPackage.kodyId,
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.savedPackage.publishedCommit,
@@ -4880,6 +5727,10 @@ async function buildPackageAppWorkerOptionsUncached(
 		userId: input.userId,
 		email: null,
 		request: null,
+		reportedCallerModules: {
+			...bundled.reportedCallerModules,
+			...reportedCallerModules,
+		},
 		storageContext: {
 			sessionId: null,
 			appId: input.savedPackage.id,
@@ -4890,8 +5741,18 @@ async function buildPackageAppWorkerOptionsUncached(
 		packageSecretRefKey,
 		visitAudience,
 		packageAppAuthority: {
-			scope: { orgId: input.userId, packageId: input.savedPackage.id },
-			grantScope: visitorGrantScope,
+			scope: {
+				orgId: input.userId,
+				packageId: input.savedPackage.id,
+				...(input.preview?.target === 'prod' && {
+					preview: {
+						id: input.preview.id,
+						artifactDigest: input.preview.artifactDigest,
+						target: input.preview.target,
+					},
+				}),
+			},
+			grantScope: input.preview ? null : visitorGrantScope,
 		},
 	}
 	// Fail the build (host-setup) when this script cannot mint the bridge,
@@ -4916,6 +5777,19 @@ async function buildPackageAppWorkerOptionsUncached(
 		},
 		bridgeProps: {
 			baseUrl: input.baseUrl,
+			anonymousPreviewShare: input.anonymousPreviewShare,
+			...(input.preview && {
+				preview: {
+					id: input.preview.id,
+					artifactDigest: input.preview.artifactDigest,
+					target: input.preview.target,
+					storageGeneration: input.preview.storageGeneration,
+				},
+				previewMocks: input.preview.mocks,
+				previewMockIntegrationApiBaseUrls:
+					input.preview.mockIntegrationApiBaseUrls,
+				previewCredentialNeeds: input.preview.credentialNeeds,
+			}),
 			userId: input.userId,
 			orgSlug: packageAppVisitorOf(
 				input.runtime.callerContext,
@@ -4951,7 +5825,49 @@ async function buildPackageAppWorkerOptionsUncached(
 			visitorNeeds: { ...manifest.kody.app?.visitorNeeds },
 		},
 		gatewayProps,
+		billingWorkerId,
 	}
+}
+
+/** Route literal cloudflare:workers imports through the visit-aware waitUntil shim. */
+async function withPackageAppWaitUntilModule(
+	modules: WorkerLoaderModules,
+	mainModule: string,
+): Promise<WorkerLoaderModules> {
+	let shimPath = '.__kody_virtual__/package-app-workers.js'
+	while (Object.hasOwn(modules, shimPath)) shimPath = `_${shimPath}`
+	const out = { ...modules }
+	let usesShim = false
+	await Promise.all(
+		Object.entries(modules).map(async ([path, module]) => {
+			const source = typeof module === 'string' ? module : module.js
+			if (!source?.includes('cloudflare:workers')) return
+			const imports = (await collectLiteralImportNodes(source))
+				.filter(({ specifier }) => specifier === 'cloudflare:workers')
+				.sort((a, b) => b.start - a.start)
+			if (imports.length === 0) return
+			const specifier = JSON.stringify(
+				path.includes('/')
+					? createRelativeImportSpecifier(path, shimPath)
+					: `./${shimPath}`,
+			)
+			let rewritten = source
+			for (const { start, end } of imports) {
+				rewritten = rewritten.slice(0, start) + specifier + rewritten.slice(end)
+			}
+			out[path] =
+				typeof module === 'string' ? rewritten : { ...module, js: rewritten }
+			usesShim = true
+		}),
+	)
+	if (usesShim) {
+		const entry = JSON.stringify(
+			createRelativeImportSpecifier(shimPath, mainModule),
+		)
+		out[shimPath] =
+			`export * from 'cloudflare:workers'; export { __kodyPackageAppWaitUntil as waitUntil } from ${entry};`
+	}
+	return out
 }
 
 /**
@@ -4962,6 +5878,7 @@ async function buildPackageAppWorkerOptionsUncached(
  */
 async function readPublishedPackageAppWorkerTemplate(input: {
 	env: Env
+	userId: OwnerId
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
 	rawApp?: Promise<unknown>
@@ -4974,8 +5891,9 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	if (!publishedCommit || !appEntry) return null
 	if (!hasPublishedRuntimeArtifacts(input.env)) return null
 	try {
-		const parts = await readPackageAppWorkerTemplate({
+		const parts = await loadPublishedPackageAppWorkerTemplate({
 			env: input.env,
+			userId: input.userId,
 			sourceId: input.savedPackage.sourceId,
 			publishedCommit,
 			appEntry,
@@ -5000,6 +5918,7 @@ function servePublishedAppArtifact(artifact: PublishedBundleArtifact) {
 	return {
 		mainModule: artifact.mainModule,
 		modules: artifact.modules,
+		reportedCallerModules: reportedCallerModulesForArtifact(artifact),
 		dependencies: artifact.dependencies,
 		dynamicDependencies: artifact.dynamicDependencies,
 	}
@@ -5058,6 +5977,8 @@ export async function buildPackageAppWorker(input: {
 	pinnedCommit?: string | null
 	usageRead?: PackageAppUsageRead
 	buildRead?: PackageAppBuildRead
+	preview?: SealedPackageAppPreview
+	anonymousPreviewShare?: boolean
 	runtime: {
 		callerContext: ReturnType<typeof createMcpCallerContext>
 		servingUsername?: string
@@ -5073,9 +5994,12 @@ export async function buildPackageAppWorker(input: {
 			grantId: string
 			scopes: ReadonlyArray<string>
 		} | null
+		openedCredentialClientCount?: number
+		needsAnonymousCredentialVisit?: boolean
 	}
 	/** LOADER mint surface. HTTP serve is `app_fetch`; realtime passes `app_realtime`. */
 	surface?: 'app_fetch' | 'app_realtime'
+	requestId?: string | null
 	/**
 	 * Offload the unique-worker-day claim from the HTTP/realtime critical
 	 * path. Defaults to the invocation `waitUntil` from `cloudflare:workers`.
@@ -5095,37 +6019,44 @@ export async function buildPackageAppWorker(input: {
 	// org's usage, since that org pays for its metered work (ADR 0095).
 	const billing = request?.billing ?? null
 	const billedOrgId = billedOrgIdOf(request, input.userId)
-	await pushServerTiming(input.serverTiming, 'usageGate', async () => {
-		await gatePackageAppUsage({
-			env: input.env,
-			ownerId: billedOrgId,
-			actorId: request?.actor?.userId ?? null,
-			...(input.usageRead && { prefetched: input.usageRead }),
-			waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
-			check: () =>
-				assertWithinComputeInclude({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: billedOrgId,
-					orgBudget: request
-						? {
-								orgId: billing ? billedOrgId : request.org.id,
-								orgSlug: billing ? null : request.org.slug,
-								actorUserId: request.actor?.userId ?? null,
-								actorUsername: request.actor?.username ?? null,
-							}
-						: undefined,
-				}),
+	if (input.preview) {
+		await requirePackageAppPreview({ ...input, preview: input.preview })
+	} else
+		await pushServerTiming(input.serverTiming, 'usageGate', async () => {
+			await gatePackageAppUsage({
+				env: input.env,
+				ownerId: billedOrgId,
+				actorId: request?.actor?.userId ?? null,
+				...(input.usageRead && { prefetched: input.usageRead }),
+				waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
+				check: () =>
+					assertWithinComputeInclude({
+						db: input.env.APP_DB,
+						env: input.env,
+						userId: billedOrgId,
+						orgBudget: request
+							? {
+									orgId: billing ? billedOrgId : request.org.id,
+									orgSlug: billing ? null : request.org.slug,
+									actorUserId: request.actor?.userId ?? null,
+									actorUsername: request.actor?.username ?? null,
+								}
+							: undefined,
+					}),
+			})
 		})
-	})
 	return await pushServerTiming(input.serverTiming, 'appLoader', async () => {
-		const publicContext = await buildPackageAppPublicContext(input)
+		const publicContext = await pushServerTiming(
+			input.serverTiming,
+			'appLoaderContext',
+			() => buildPackageAppPublicContext(input),
+		)
 		const { orgSlug, visitor } = packageAppVisitorOf(
 			input.runtime.callerContext,
 			input.runtime.servingUsername,
 		)
 		const visitorGrant =
-			visitor && orgSlug
+			!input.preview && visitor && orgSlug
 				? await pushServerTiming(input.serverTiming, 'visitorGrant', () =>
 						findLivePackageAppOauthGrant({
 							db: input.env.APP_DB,
@@ -5138,103 +6069,126 @@ export async function buildPackageAppWorker(input: {
 						}),
 					)
 				: null
+		const waitUntil = input.waitUntil ?? scheduleWorkerWaitUntil
 		if (visitorGrant) {
-			await notePackageAppOauthGrantUse({
-				db: input.env.APP_DB,
-				grant: visitorGrant,
-			})
+			waitUntil(
+				notePackageAppOauthGrantUse({
+					db: input.env.APP_DB,
+					grant: visitorGrant,
+				}).catch((error: unknown) => {
+					console.warn('package-app-grant-last-used-failed', error)
+				}),
+			)
 		}
-		const requestVisit = await createPackageAppRequestVisit({
-			env: input.env,
-			visitor,
-			owner: {
-				userId: input.userId,
-				orgSlug,
-				email: input.runtime.callerContext.user?.email ?? '',
-				displayName:
-					input.runtime.callerContext.user?.displayName ??
-					`package:${input.savedPackage.id}`,
-			},
-			audience: {
-				host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
-				packageId: input.savedPackage.id,
-				kodyId: input.savedPackage.kodyId,
-				sourceId: input.savedPackage.sourceId,
-				publishedCommit: input.savedPackage.publishedCommit,
-			},
-			request: input.runtime.callerContext.request ?? null,
-			grantId: visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
-			scopes: visitorGrant?.scopes ??
-				input.runtime.executorVisit?.scopes ?? ['profile'],
-			executorVisitor: input.runtime.executorVisit?.visitor ?? null,
-		})
+		const visitPending = pushServerTiming(
+			input.serverTiming,
+			'appLoaderVisit',
+			() =>
+				createPackageAppRequestVisit({
+					env: input.env,
+					visitor: input.preview && !input.preview.target ? null : visitor,
+					owner: {
+						userId: input.userId,
+						orgSlug:
+							input.preview?.target === 'prod'
+								? identityOnlyOrgSlugOf(input)
+								: orgSlug,
+						email: input.runtime.callerContext.user?.email ?? '',
+						displayName:
+							input.runtime.callerContext.user?.displayName ??
+							`package:${input.savedPackage.id}`,
+					},
+					audience: {
+						host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
+						packageId: packageAppVisitRuntimeId(input),
+						kodyId: input.savedPackage.kodyId,
+						sourceId: input.savedPackage.sourceId,
+						publishedCommit: input.savedPackage.publishedCommit,
+					},
+					request:
+						input.preview && !input.preview.target
+							? null
+							: (input.runtime.callerContext.request ?? null),
+					grantId:
+						visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
+					scopes: visitorGrant?.scopes ??
+						input.runtime.executorVisit?.scopes ?? ['profile'],
+					executorVisitor: input.preview
+						? null
+						: (input.runtime.executorVisit?.visitor ?? null),
+					requireAnonymousTicket:
+						Boolean(input.preview) ||
+						input.runtime.needsAnonymousCredentialVisit === true ||
+						(input.runtime.openedCredentialClientCount ?? 0) > 0,
+				}),
+		)
+		const buildWithVisit = async <Build>(build: Promise<Build>) => {
+			try {
+				return await Promise.all([build, visitPending])
+			} catch (error) {
+				waitUntil(
+					visitPending.then(
+						(visit) => endPackageAppVisit(input.env.APP_DB, visit.nonce),
+						// A failed mint has no nonce to clean up; Promise.all reports it.
+						() => {},
+					),
+				)
+				throw error
+			}
+		}
 		const cacheKey = createPackageAppWorkerCacheKey({
 			userId: input.userId,
-			orgSlug: input.runtime.servingUsername ?? null,
+			orgSlug: input.preview
+				? identityOnlyOrgSlugOf(input)
+				: (input.runtime.servingUsername ?? null),
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
 			sourceId: input.savedPackage.sourceId,
 			publishedCommit: input.savedPackage.publishedCommit,
 			baseUrl: input.baseUrl,
+			preview: input.preview,
+			anonymousPreviewShare: input.anonymousPreviewShare,
 			...publicContext,
 		})
 		const surface = input.surface ?? 'app_fetch'
 		if (!cacheKey) {
+			const [template, requestVisit] = await buildWithVisit(
+				buildPackageAppWorkerOptionsUncached(input, null),
+			)
 			return {
 				stub: input.env.APP_LOADER.load(
-					materializePackageAppWorkerOptions(
-						await buildPackageAppWorkerOptionsUncached(input, null),
-						requestVisit,
-					),
+					materializePackageAppWorkerOptions(template, requestVisit),
 				),
 				entrypointName: packageAppEntrypointName,
 				visit: requestVisit,
 			}
 		}
 		let builtHere = false
-		const build = await packageAppWorkerOptionsCache.getOrCreate({
-			cacheKey,
-			create: async () => {
-				builtHere = true
-				const template = await buildPackageAppWorkerOptionsUncached(
-					input,
+		const [build, requestVisit] = await buildWithVisit(
+			pushServerTiming(input.serverTiming, 'appLoaderTemplate', () =>
+				packageAppWorkerOptionsCache.getOrCreate({
 					cacheKey,
-				)
-				const { [template.options.mainModule]: _mainModule, ...userModules } =
-					stripKodyRuntimeModules(
-						(template.options.modules ?? {}) as WorkerLoaderModules,
-					)
-				const [workerId, billingWorkerId] = await Promise.all([
-					createPackageAppWorkerId({
-						cacheKey,
-						workerOptions: template.options,
-						packageBindingToken: template.bridgeProps.packageBindingToken,
-					}),
-					input.savedPackage.publishedCommit
-						? createPackageAppBillingId({
-								userId: input.userId,
-								storageContext: {
-									sessionId: null,
-									appId: input.savedPackage.id,
-									packageId: input.savedPackage.id,
-									storageId: null,
-								},
-								packageId: input.savedPackage.id,
-								publishedCommit: input.savedPackage.publishedCommit,
-								userModules,
-							})
-						: Promise.resolve(null),
-				])
-				return {
-					workerId,
-					billingWorkerId,
-					template,
-				}
-			},
-		})
-		await assertWorkerModulesWasmAllowed(
-			input.env,
-			build.template.options.modules,
+					create: async () => {
+						builtHere = true
+						const template = await buildPackageAppWorkerOptionsUncached(
+							input,
+							cacheKey,
+						)
+						const workerId = await createPackageAppWorkerId({
+							cacheKey,
+							workerOptions: template.options,
+							packageBindingToken: template.bridgeProps.packageBindingToken,
+						})
+						return {
+							workerId,
+							template,
+						}
+					},
+				}),
+			),
+		)
+		await pushServerTiming(input.serverTiming, 'appLoaderWasmPolicy', () =>
+			assertWorkerModulesWasmAllowed(input.env, build.template.options.modules),
 		)
 		// Acquire the request-bound stub before claiming the day. A failed
 		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
@@ -5250,11 +6204,13 @@ export async function buildPackageAppWorker(input: {
 		// Sampled CPU for Activity rides a tail on the isolate. Gated like the
 		// execute tail: local workerd reports zero CPU. The tail changes the
 		// WorkerCode, so it gets its own loader id; billing keeps build.workerId.
-		const usageTailProps = packageAppUsageTailProps({
-			userId: input.userId,
-			workerId: build.workerId,
-			savedPackage: input.savedPackage,
-		})
+		const usageTailProps = input.preview
+			? null
+			: packageAppUsageTailProps({
+					userId: input.userId,
+					workerId: build.workerId,
+					savedPackage: input.savedPackage,
+				})
 		const warmLoaderId =
 			build.workerId && usageTailProps
 				? `${build.workerId}${packageAppUsageTailLoaderIdSuffix}`
@@ -5264,21 +6220,76 @@ export async function buildPackageAppWorker(input: {
 			warmLoaderId && kodyDevColdIsolates(input.env)
 				? `${warmLoaderId}-cold-${crypto.randomUUID()}`
 				: warmLoaderId
-		prewarmPackageAppRunsAs({
-			env: input.env,
-			scope: {
-				orgId: input.userId,
-				packageId: input.savedPackage.id,
-			},
-		})
+		if (!input.preview)
+			prewarmPackageAppRunsAs({
+				env: input.env,
+				scope: {
+					orgId: input.userId,
+					packageId: input.savedPackage.id,
+				},
+			})
+		const loaderCallback: { start?: number; end?: number } = {}
+		const loadOptions = () =>
+			tracePackageAppRequestPhase(
+				'kody.app.loader.callback',
+				input.requestId,
+				(span) => {
+					const timings = input.serverTiming
+					if (timings) loaderCallback.start = Date.now()
+					try {
+						const tails = usageTailProps
+							? [createPackageAppUsageTail(usageTailProps)]
+							: null
+						const startedAt = timings ? Date.now() : 0
+						try {
+							const options = materializePackageAppWorkerOptions(
+								build.template,
+								requestVisit,
+								tails,
+							)
+							if (span?.isTraced) {
+								span.setAttribute('kody.app.loader.bridge', true)
+								span.setAttribute(
+									'kody.app.loader.global_outbound',
+									options.globalOutbound != null,
+								)
+								span.setAttribute('kody.app.loader.tail', tails != null)
+								span.setAttribute(
+									'kody.app.loader.module_count',
+									Object.keys(options.modules ?? {}).length,
+								)
+								span.setAttribute(
+									'kody.app.loader.compatibility_flags',
+									options.compatibilityFlags ?? [],
+								)
+							}
+							return options
+						} finally {
+							if (timings)
+								recordServerTimingPhase(timings, {
+									name: 'appLoaderBindingFactory',
+									startedAt,
+									endedAt: Date.now(),
+								})
+						}
+					} finally {
+						if (timings && loaderCallback.start !== undefined) {
+							loaderCallback.end = Date.now()
+							recordServerTimingPhase(timings, {
+								name: 'appLoaderCallback',
+								startedAt: loaderCallback.start,
+								endedAt: loaderCallback.end,
+							})
+						}
+					}
+				},
+			)
 		const stub = loaderId
-			? input.env.APP_LOADER.get(loaderId, () => {
-					return materializePackageAppWorkerOptions(
-						build.template,
-						requestVisit,
-						usageTailProps ? [createPackageAppUsageTail(usageTailProps)] : null,
-					)
-				})
+			? tracePackageAppRequestPhase(
+					'kody.app.loader.get',
+					input.requestId,
+					() => input.env.APP_LOADER.get(loaderId, loadOptions),
+				)
 			: loadPackageAppWithoutWorkerId({
 					env: input.env,
 					packageId: input.savedPackage.id,
@@ -5287,8 +6298,8 @@ export async function buildPackageAppWorker(input: {
 						requestVisit,
 					),
 				})
-		const billedWorkerId = build.billingWorkerId ?? build.workerId
-		if (billedWorkerId) {
+		const billedWorkerId = build.template.billingWorkerId ?? build.workerId
+		if (!input.preview && billedWorkerId) {
 			schedulePackageAppUniqueWorkerDay({
 				env: input.env,
 				userId: input.userId,
@@ -5309,6 +6320,7 @@ export async function buildPackageAppWorker(input: {
 			stub,
 			entrypointName: packageAppEntrypointName,
 			visit: requestVisit,
+			loaderCallback,
 		}
 	})
 }

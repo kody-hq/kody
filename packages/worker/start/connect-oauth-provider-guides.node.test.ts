@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
 	mergeConnectOauthConfig,
+	parseSessionConnectOauthConfig,
 	toStoredIntegrationConfig,
 } from '#client/routes/connect-oauth-config.ts'
 import { readConnectOauthQueryConfig } from './pages/connect-oauth-shared.ts'
@@ -111,4 +112,29 @@ test('reconnecting an api-only Dropbox connection with the preset adds the missi
 		'notify.dropboxapi.com',
 	])
 	expect(config?.clientId).toBe('dropbox-app-key')
+})
+
+test('a new confidential connection keeps its selected OAuth app through the callback', () => {
+	const stored = toStoredIntegrationConfig({
+		name: 'dropbox-secondary',
+		appSlug: 'dropbox',
+		provider: 'dropbox',
+		appLabel: null,
+		accountLabel: null,
+		createdAt: '2026-10-14T00:00:00.000Z',
+		updatedAt: '2026-10-14T00:00:00.000Z',
+		tokenUrl: 'https://api.dropboxapi.com/oauth2/token',
+		flow: 'confidential',
+		clientId: 'dropbox-app-key',
+		hasClientSecret: true,
+	})
+	const config = mergeConnectOauthConfig({
+		queryConfig: readDropboxPreset(),
+		storedIntegration: stored,
+	})
+	expect(parseSessionConnectOauthConfig(JSON.stringify(config))).toMatchObject({
+		provider: 'dropbox-secondary',
+		appSlug: 'dropbox',
+		hasClientSecret: true,
+	})
 })

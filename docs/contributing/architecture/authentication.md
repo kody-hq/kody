@@ -1,29 +1,67 @@
 # Authentication
 
-`kody` is multi-user. Each signed-in user has a fully isolated assistant: their
-own packages, jobs, secrets, memories, MCP servers, email inboxes, and durable
-storage. The auth layer is the boundary that establishes which user a request
-belongs to before any handler reads or writes data.
+Kody authenticates browser users with session cookies and MCP clients with OAuth
+bearer tokens. In production,
+[hosted package apps](../../../packages/worker/src/app/package-app-origin.ts)
+use their own origin and handoff credential. Authentication identifies the
+caller; [authorization](./authorization.md) covers what the caller may access.
 
-`kody` uses two related authentication models:
-
-1. Cookie-based app sessions for browser users
-2. OAuth bearer tokens for MCP access
-
-Hosted package apps are served from a separate origin in production and use a
-third, deliberately narrow credential — see
-[Package app origin handoff](#package-app-origin-handoff).
-
-Authorization (roles and permissions) is layered on top of authentication. See
-[Authorization](./authorization.md) for the RBAC model, admin routes, and the
-`any`-access exception for account administration.
+- **Browser identity:** [session cookies](#browser-app-sessions),
+  [login and signup](#login-and-signup),
+  [social login](#social-login-github--google--x--discord), and
+  [two-factor authentication and passkeys](#two-factor-authentication-and-passkeys).
+- **MCP and hosted apps:** [OAuth for MCP](#oauth-for-mcp) and
+  [package app origin handoff](#package-app-origin-handoff).
+- **Account operations:** [password reset](#password-reset),
+  [password change](#password-change), [secret reveal](#account-secret-reveal),
+  and [account deletion](#account-deletion).
+- **Changing auth?** Start with the
+  [implementation map](#what-to-read-when-changing-auth).
 
 ## Browser app sessions
+
+### Account-targeted web links
+
+Main-origin document links can use `authuser` with a stable user ID or a current
+public username. Kody-generated machine notice emails and browser notifications
+use stable IDs. The
+[switch handler](../../../packages/worker/src/app/browser-account-switch.ts)
+compares the hint with the active session and looks for targets only in the
+[signed browser roster](../../../packages/worker/src/app/account-switch-cookies.ts).
+A missing or unusable match opens the clean destination normally, including the
+usual login redirect when required.
+
+The switch handler evaluates `browser-account-switching` and `authuser-links`
+for the current actor, or without an actor if there is no active user. With both
+flags enabled, an eligible top-level GET can promote a ready roster account
+before opening the destination. The
+[navigation resolver](../../../packages/worker/src/app/authuser-navigation.ts)
+attempts automatic switching under `/account` and `/@<slug>`, excluding `.git`
+paths and `approve` or `authorize` segments (including hyphenated variants). The
+new active account applies to the whole browser, not just the linked tab. The
+[navigation eligibility checks](../../../packages/worker/src/app/authuser-navigation.node.test.ts)
+exclude frames and requests marked as prefetch or prerender. The same checks
+require `Sec-Fetch-User: ?1` for `same-site`, `cross-site`, and `none` and
+reject an absent or unrecognized site value. A misleading link someone clicks
+can still switch between accounts already signed in on that browser. Fetch
+Metadata is not an authorization credential.
+
+Hinted requests bypass the anonymous document cache. The redirect removes the
+hint before rendering and sets `Referrer-Policy: no-referrer`. Kody omits the
+hint from application logging and redacts it in Sentry. Cloudflare's
+account-internal invocation logs retain the raw incoming URL by design. Anyone
+who sees a username link can see the username.
+
+### Session cookie
 
 Session cookie behavior is implemented in
 `packages/worker/src/app/auth-session.ts`.
 
-- Cookie name: `kody_session`
+- Cookie name: `__Host-kody_session` on HTTPS (Secure, `Path=/`, no `Domain`),
+  so a sibling subdomain cannot plant a `Domain=` session cookie that shadows
+  the real one. HTTPS reads ignore the unprefixed `kody_session`; plain-HTTP
+  local dev keeps the unprefixed name because browsers refuse `__Host-` cookies
+  there.
 - `httpOnly: true`
 - `sameSite: 'Lax'`
 - signed with `COOKIE_SECRET`
@@ -31,10 +69,17 @@ Session cookie behavior is implemented in
 - `remember me` login max age: 30 days
 - remembered sessions are renewed with a fresh 30-day cookie after 14 days of
   age
-- the browser `Max-Age` and `resolveRequestAuth` both enforce that absolute
-  lifetime: a cookie whose `issuedAt` plus TTL is in the past is treated as
-  signed out and the cookie is cleared. A cookie that omits `issuedAt` is
-  rejected the same way.
+- The browser uses `Max-Age`.
+  [`resolveRequestAuth`](../../../packages/worker/src/app/request-auth-cache.ts)
+  also checks `issuedAt` on the server and clears missing or expired sessions,
+  even if a client still sends the cookie.
+- sign-out (`signOut` in `start/server/security-mutations.ts` and
+  `/oauth/logout`) records the cookie's session id in D1 `revoked_auth_sessions`
+  (`app/auth-session-revocation.ts`) as well as clearing it, and
+  [request auth checks the id on the primary](../../../packages/worker/src/app/request-auth-cache.ts).
+  The [cookie renewal code](../../../packages/worker/src/app/auth-session.ts)
+  preserves that id, so renewal does not create a new session family. Revocation
+  rows are pruned after 30 days.
 
 Referral share links set a separate last-wins `kody_ref` cookie (one week, not
 `httpOnly`) so a later `?ref=` on any page (for example `/?ref=<username>`)
@@ -56,6 +101,8 @@ The cookie payload stores:
 - `email`
 - `issuedAt` (epoch ms when the cookie was issued or last renewed)
 - `rememberMe` when the login used remember-me
+- `sid` (random session id, kept across renewal; cookies with `issuedAt` but no
+  `sid` use `legacy-<issuedAt>` as their revocation key)
 
 Password reset confirmation and signed-in password change revoke every MCP OAuth
 grant for that user, write `users.password_changed_at`, then revoke again so a
@@ -66,13 +113,12 @@ methods.
 
 Session resolution rejects cookies whose `issuedAt` is missing or at/before that
 timestamp, so a reset invalidates every existing browser and package-app
-session. It also rejects cookies past the absolute lifetime (`issuedAt` plus 7
-or 30 days) and cookies that omit `issuedAt`, clearing the cookie. A signed-in
-change re-issues the current `kody_session` cookie with a later `issuedAt` so
-that browser stays signed in and leaves second factors and linked providers in
-place. `/mcp` rejects access tokens whose `createdAt` is at or before that
-timestamp (`invalid_token`), so already-issued bearers die immediately; hosts
-that refresh then hit the revoked grant and must start a new OAuth flow.
+session. A signed-in change re-issues the current `kody_session` cookie with a
+later `issuedAt` so that browser stays signed in and leaves second factors and
+linked providers in place. `/mcp` rejects access tokens whose `createdAt` is at
+or before that timestamp (`invalid_token`), so already-issued bearers die
+immediately; hosts that refresh then hit the revoked grant and must start a new
+OAuth flow.
 
 `users.id` never crosses the cookie boundary. Session resolution looks up the
 stable id and only then uses the numeric primary key for internal D1 joins.
@@ -99,6 +145,16 @@ See [Explicit state machines](../state-machines.md#loginform).
 - Hashes passwords with `@kody-internal/shared/password-hash.ts`
 - Returns signed session cookie via `Set-Cookie` on success
 - Emits structured audit events through `packages/worker/src/audit-log.ts`
+
+### Desktop sign-in with the CLI
+
+The CLI can use an existing interactive login to start a desktop session.
+[`POST /desktop/cli-grant`](../../../packages/worker/src/app/desktop-cli-grant.ts)
+checks the CLI credential and binds a short-lived grant to the desktop
+challenge.
+[Desktop session exchange](../../../packages/worker/start/server/desktop-session.ts)
+checks the verifier and source token status and consumes the grant before
+issuing a browser cookie.
 
 ### Signup posture
 
@@ -432,7 +488,11 @@ Both are opt-in and adapted from the Epic Stack.
 - Registration and authentication ceremonies live in
   `packages/worker/src/identity/webauthn-operations.ts` using
   `@simplewebauthn/server`; challenges ride in the short-lived signed
-  `kody_webauthn_challenge` cookie, so no server-side ceremony state exists.
+  `kody_webauthn_challenge` cookie. The server
+  [rejects expired and replayed challenges](../../../packages/worker/src/app/webauthn.node.test.ts):
+  it checks the signed `issuedAt` against a ten-minute window and consumes the
+  D1 nonce before verifying the WebAuthn response. Clearing the browser cookie
+  does not itself consume the nonce.
 - The relying party id/origin derive from the request host. WebAuthn requires a
   registrable domain, so Playwright passkey tests navigate via `localhost`
   rather than `127.0.0.1`.
@@ -447,10 +507,9 @@ Both are opt-in and adapted from the Epic Stack.
 - Re-enrolling a new authenticator while two-factor is active is rejected; users
   must disable first (which requires a current code), so a hijacked session
   cannot silently swap the second factor.
-- Known limitation: sessions are stateless signed cookies, so enabling
-  two-factor (like changing a password) cannot revoke session cookies issued
-  earlier; they stay valid until they expire. Starting a new login does clear
-  that browser's session cookie while the second factor is pending.
+- Enabling TOTP does not itself revoke earlier sessions. Password changes and
+  sign-out have separate revocation checks; see
+  [Browser app sessions](#browser-app-sessions).
 
 ## Account deletion
 
@@ -727,34 +786,44 @@ configuration is missing or unsafe.
 
 ## Account secret reveal
 
-The account secrets page (`packages/worker/src/app/handlers/account-secrets.ts`,
-loaded by `loadSecretsPage`) returns a decrypted secret value to the **owner**
-only, and only for the selected secret:
+Only org Owners and Admins can reveal a secret's value on the website, and there
+is no password step. Everyone else sees metadata only.
 
-- Selecting a secret resolves the value into the `selectedSecret.value` field of
-  the page payload
-- Requires an active `kody_session` cookie; the value is scoped to the
-  authenticated user's `mcpUser.userId`, so a session can only ever read its own
-  secrets
-- All responses set `Cache-Control: no-store`
+The account secrets page (`loadSecretsPage`) lists secret metadata only. The
+`revealAccountSecret` server function
+(`packages/worker/start/server/account-collections.ts`) calls
+`readAccountSecretValue` (`packages/worker/src/app/account-secrets-data.ts`),
+which returns one decrypted value:
+
+- Requires an active `kody_session` cookie and a secret in the current org's
+  list
+- Requires `secret:read` on that credential (`authorizeSecret`).
+  `isGrantablePermission` (`packages/shared/src/grant-presets.ts`) never stores
+  it on a grant, so only the Owner and Admin role presets
+  (`packages/worker/src/authorization/access-compile.ts`) hold it. A Member who
+  can see or even write the secret gets `notFound`
+  ([test](../../../packages/worker/src/app/account-secrets-approval-write.node.test.ts),
+  "a member who can see an org credential cannot reveal its value")
+- All responses set `Cache-Control: private, no-store` (`loadScopedCollection`)
 - There is **no** separate `/@<slug>/-/secrets/reveal` endpoint and **no**
-  password reauthentication step — revealing a secret is inside the owner's own
-  trust boundary (same-origin, session-authenticated)
+  password reauthentication step — revealing a secret is inside the Owner's or
+  Admin's own trust boundary (same-origin, session-authenticated)
 
 This is an intentional design decision, not an oversight. The exfiltration
-concern (XSS or a stolen session reading the owner's secrets) is mitigated by:
+concern (XSS or a stolen session reading the org's secrets) is mitigated by:
 
 - the strict first-party `Content-Security-Policy` (`script-src 'self'`, no
   `'unsafe-inline'`) plus `HttpOnly` + `SameSite=Lax` session cookies (see
   `docs/contributing/security.md`), which make script-injection theft hard
-- decryption at rest and per-user scoping on every read
+- encryption at rest and the org-scoped `secret:read` check on every reveal
 
-Residual risk: a stolen session cookie can read the owning user's own secrets
-until it expires (sessions are stateless — see the "Accepted residual risks"
-section of `docs/contributing/security.md`). If a future change needs a stronger
-control, the recommended approach is a password-reauthenticated reveal endpoint
-combined with server-side session invalidation. Do not silently reintroduce
-plaintext reveal without also considering that hardening.
+Residual risk: a stolen Owner or Admin session cookie can reveal that org's
+secrets until it expires or the password changes (sessions are stateless — see
+the "Accepted residual risks" section of `docs/contributing/security.md`). If a
+future change needs a stronger control, the recommended approach is a
+password-reauthenticated reveal endpoint combined with server-side session
+invalidation. Do not silently reintroduce plaintext reveal without also
+considering that hardening.
 
 ## Social login (GitHub / Google / X / Discord)
 
@@ -769,7 +838,8 @@ token. The member role is assigned on connect; Standard and Pro roles follow
 `orgs.stripe_plan`.
 
 - `startWebsiteOAuth` starts the flow (CSRF state + PKCE verifier in the signed
-  `kody_oauth_login` cookie); `GET /auth/:provider/callback` completes it and
+  `kody_oauth_login` cookie, with `issuedAt` and a single-use
+  `auth_ceremony_nonces` nonce); `GET /auth/:provider/callback` consumes it and
   issues the normal `kody_session` cookie. The first-party UI calls that Start
   function and navigates to the returned authorize URL itself, because the CSP
   locks `form-action` and `connect-src` to `'self'`
@@ -824,12 +894,20 @@ plaintext shown once, metadata in `user_mcp_oauth_clients`, scoped to the owning
 `user_id`). CIMD fetches rely on the `global_fetch_strictly_public`
 compatibility flag for SSRF safety.
 
+**Authorization-code exchange.** The
+[`/oauth/token` exchange guard](../../../packages/worker/src/oauth-authorization-code-claim.ts)
+claims codes that match a stored grant in D1 before letting the provider redeem
+them. See the [lease and replay details](#authorization-code-claims).
+
 **Account, Agents** (`/@<slug>/-/agents`) lists inbound grants from
 `listUserGrants` joined with `lookupClient`, grouped by display name. Last used
 comes from UserMeter `inbound_mcp_connection_last_used` (stamped on successful
 `/mcp` validation, 5-minute DO debounce, `waitUntil`); "never" is the revoke
-signal. Revoke deletes that row with the grant. Onboarding step 3 counts two
-known agent ecosystems, not grants or client ids.
+signal. Revoke deletes that row with the grant. The same page lists active
+`kody-agent` API tokens minted by auth.md agent claims
+(`created_via = agent-registration`) for that org under Agent API tokens; the
+claim consent page links there, and revoke sets `revoked_at` on the token.
+Onboarding step 3 counts two known agent ecosystems, not grants or client ids.
 
 **CIMD resilience** (the patch adds three options):
 
@@ -883,20 +961,43 @@ because OpenAI surfaces share one `client_id`; the default would 401 the
 sibling. `pruneUserClientOAuthGrants` keeps the newest 10 grants per user and
 client (`connection_pruned` audit), never pruning by age.
 
+**Single-use authorization codes** (`oauth-authorization-code-claim.ts`): the
+provider redeems a code with a KV read, unused check and write back, so
+`/oauth/token` first claims the code's SHA-256 in D1
+(`oauth_authorization_code_claims`, INSERT wins) when it matches a stored grant.
+Only the claim holder reaches the provider; requests that lose to a pending
+claim get `invalid_grant`. A provider 4xx releases the claim; success, 5xx or a
+throw marks it consumed for 1 hour. A replay of a consumed code goes to the
+provider, which authenticates the client and revokes the grant; tokens a stale
+KV read lets it mint are revoked, not returned. A pending claim expires after 60
+seconds. The holder's grant write goes through a fenced `OAUTH_KV` that renews
+the lease before the write starts, so a holder whose lease already expired never
+commits and a request that took over redeems the code alone. A holder that loses
+its lease after committing does not return its tokens and deletes only its own
+access token, leaving the replacement's tokens working. KV has no conditional
+write, so one window remains: a grant write that stalls past the renewed
+60-second lease can still land after a takeover and replace the replacement's
+grant. The replacement's refresh token can then stop working; no code is
+redeemed twice and no stale token is returned.
+
 **Refresh families** (`oauth-refresh-family.ts` intercepts refresh grants):
 
 - Reusing the previous refresh token returns the stored current tokens without
-  rotating; only the current token rotates.
-- A one-hour replay record keyed by the consumed hash returns the current family
-  while it still matches the grant; after the next rotation it is
-  `invalid_grant`.
+  rotating, but only for the client that rotated it (same `client_id` and client
+  secret hash, form or Basic) and only within 2 minutes of the rotation; only
+  the current token rotates. A replay record keyed by the consumed hash follows
+  the same rules while it still matches the grant.
+- Any other presentation of a consumed token (another client, no client, after
+  the window, or after the next rotation) is `invalid_grant` from Kody and never
+  reaches the provider, so a leaked dead token cannot recover or remint the live
+  family.
 - Any other token mints nothing, so a stolen token cannot walk the family.
 - Rotation is serialized per grant in the handling isolate only (not across
   isolates). Revoke forgets the grant immediately and waits for in-flight
   persists.
 - Encrypted snapshots live in `BUNDLE_ARTIFACTS_KV`
-  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 h and 1
-  h); account deletion prefix-deletes them. Writes are best-effort.
+  (`derived-cache:v1:mcp-oauth-refresh-family:` and `-replay:`, TTL 2 min);
+  account deletion prefix-deletes them. Writes are best-effort.
 
 **OAuth helpers off the provider path.** `env.OAUTH_PROVIDER` exists only inside
 the provider's `fetch` wrapper. Token, UserInfo, logout, soft delete, purge
@@ -914,6 +1015,24 @@ module so it stays off platform and runtime startup).
   refresh without a new login.
 - Then email verification (`403 email_verification_required`), suspension
   (`403 account_suspended`) and password-change gates.
+
+### Authorization-code claims
+
+The
+[exchange guard](../../../packages/worker/src/oauth-authorization-code-claim.ts)
+arbitrates redemption in D1 because the provider stores its grants in eventually
+consistent KV. A competing request gets `invalid_grant` while the claim is
+pending. A provider 4xx releases the claim for retry; success, 5xx, or an
+exception mark it consumed when the request still owns the claim. Replays of
+consumed codes go through the provider; if stale KV allows another success, the
+guard revokes the grant and returns `invalid_grant` instead of the tokens.
+
+The
+[lease tests](../../../packages/worker/src/oauth-authorization-code-claim.workers.test.ts)
+cover renewing the lease before the provider writes the grant and rejecting the
+response of a holder that loses its claim. KV does not support conditional
+writes: a stalled write can still land after takeover and overwrite the
+replacement's refresh state.
 
 ## What to read when changing auth
 

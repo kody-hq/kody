@@ -97,7 +97,7 @@ function resolveRepoRoot() {
  * the snapshot, so planting these files is what makes the e2e publish resolve
  * remix from the package instead of the registry.
  */
-export async function loadPackageSuppliedRemixFiles(): Promise<
+async function loadPackageSuppliedRemixFiles(): Promise<
 	Record<string, string>
 > {
 	packageSuppliedRemixFilesPromise ??= (async () => {

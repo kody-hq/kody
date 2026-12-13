@@ -10,7 +10,7 @@ import {
 import { buildPlatformEmailAddress } from './platform-address.ts'
 import type { EmailInboxAddressRecord, EmailInboxRecord } from './types.ts'
 
-export const defaultEmailInboxName = 'default'
+const defaultEmailInboxName = 'default'
 
 export type ProvisionedDefaultInbox = {
 	inbox: EmailInboxRecord

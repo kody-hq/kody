@@ -338,7 +338,10 @@ export function buildSeedSql(
 	} = {},
 ) {
 	const accountSql = accounts
-		.flatMap((account) => {
+		.flatMap((account, index) => {
+			const enableFlags = (options.enableFlags ?? []).filter(
+				(key) => key !== 'mcp-tasks' || index === 0,
+			)
 			const parts = [
 				buildSeedUserSql(account),
 				buildSeedIntegrationSql(account.email),
@@ -346,7 +349,7 @@ export function buildSeedSql(
 			if (options.reconcilePreviewFlags) {
 				const clearSql = buildClearUnrequestedPreviewSeedFlagsSql({
 					email: account.email,
-					enableFlags: options.enableFlags ?? [],
+					enableFlags,
 				})
 				if (clearSql) parts.push(clearSql)
 			}
@@ -358,7 +361,7 @@ export function buildSeedSql(
 					}),
 				)
 			}
-			for (const flagKey of options.enableFlags ?? []) {
+			for (const flagKey of enableFlags) {
 				parts.push(
 					buildSeedFeatureFlagOverrideSql({
 						email: account.email,
@@ -379,13 +382,15 @@ export function buildSeedSql(
 	return [
 		accountSql,
 		buildSeedTeamOrgSql(teamOrg),
-		...(options.enableFlags ?? []).map((flagKey) =>
-			buildSeedFeatureFlagOrgOverrideSql({
-				ownerEmail: teamOrg.ownerEmail,
-				flagKey,
-				orgId,
-			}),
-		),
+		...(options.enableFlags ?? [])
+			.filter((key) => key !== 'mcp-tasks')
+			.map((flagKey) =>
+				buildSeedFeatureFlagOrgOverrideSql({
+					ownerEmail: teamOrg.ownerEmail,
+					flagKey,
+					orgId,
+				}),
+			),
 	].join('\n')
 }
 

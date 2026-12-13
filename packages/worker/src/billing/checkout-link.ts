@@ -1,10 +1,8 @@
 /**
  * The agent checkout link: an agent asks for a kody.codes link
  * (`billingCheckoutLink`), and the person who opens it starts Stripe
- * Checkout themselves. This is the one set of checks behind both, run when
- * the link is issued and again when it is opened, so a forwarded or stale
- * link cannot start checkout for the wrong person or organization. No
- * Stripe Checkout Session exists until the person confirms on the link page.
+ * Checkout themselves. These checks run at issue, open, and confirmation.
+ * The website checkout operation also checks Stripe at confirmation.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { GiftTrialCheckout } from '#universal/loader-data.ts'
@@ -27,7 +25,7 @@ import {
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 
-export const checkoutLinkPlan = 'pro'
+const checkoutLinkPlan = 'pro'
 
 export const checkoutLinkReasons = {
 	plan: 'Pro is the only plan sold at checkout. Ask for plan "pro".',
@@ -69,9 +67,8 @@ export function orgBillingPageUrl(orgSlug: string, baseUrl: string) {
 }
 
 /**
- * A promo code is letters and digits in capitals, usually with a dash
- * (`SAVE20`, `SPRING-SALE`). Tells a code passed as `interval` apart from a
- * mistyped interval such as "weekly".
+ * Recognize promo codes passed as `interval`, without treating lowercase
+ * interval typos such as "weekly" as codes.
  */
 function looksLikePromoCode(value: string) {
 	return (

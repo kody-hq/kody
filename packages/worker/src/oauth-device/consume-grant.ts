@@ -30,7 +30,7 @@ type GrantHelpers = {
 	revokeGrant: (...args: Array<never>) => Promise<unknown>
 }
 
-export class DeviceGrantMintError extends Error {}
+class DeviceGrantMintError extends Error {}
 
 /**
  * Turns a consumed device approval into the same provider grant a browser

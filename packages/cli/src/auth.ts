@@ -47,11 +47,15 @@ import { OpenApiError, openApiGet, openApiRequest } from './open-api-client.js'
 import { openUrl } from './open-url.js'
 import { redactError } from './redact.js'
 import {
+	legacyCredentialAccount,
 	loadCredentialStore,
 	loadCredentials,
 	loadPendingCredentials,
 	promotePendingOrg,
 	saveCredentials,
+	saveInteractiveLogin,
+	withCredentialAccount,
+	withOwningCredentialAccount,
 	type SecretBackend,
 	type StoreResolution,
 	type StoredCredentials,
@@ -90,6 +94,7 @@ export type LoginOptions = {
 	apiUrl?: string
 	/** Device token lifetime. Defaults to long (interactive login). */
 	lifetime?: 'short' | 'long'
+	addAccount?: boolean
 	discoverIdentity?: (input: {
 		mcpUrl: string
 		accessToken: string
@@ -175,6 +180,7 @@ function deviceCredentials(input: {
 		tokenType: 'bearer',
 		expiresAt: input.expiresAt,
 		scope: input.scopes.join(' '),
+		apiUrl: new URL(input.apiUrl).origin,
 		...(orgBinding ? { orgBinding } : {}),
 	}
 }
@@ -241,7 +247,15 @@ async function mintDeviceToken(input: {
 	}
 }
 
-export async function refreshStoredCredentials(input: {
+export function refreshStoredCredentials(
+	input: Parameters<typeof refreshCredentialsForAccount>[0],
+): Promise<StoredCredentials> {
+	return withOwningCredentialAccount(input.credentials, () =>
+		refreshCredentialsForAccount(input),
+	)
+}
+
+async function refreshCredentialsForAccount(input: {
 	credentials: StoredCredentials
 	org?: string
 	backend?: SecretBackend
@@ -253,6 +267,22 @@ export async function refreshStoredCredentials(input: {
 	const { credentials } = input
 	if (isScopedApiToken(credentials.accessToken)) {
 		if (!isAccessTokenExpired(credentials, input.now)) return credentials
+		if (credentials.oidc) {
+			const { reexchangeOidcCredentials } = await import('./oidc-exchange.js')
+			const exchanged = await reexchangeOidcCredentials({
+				credentials,
+				...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
+				...(input.backend ? { backend: input.backend } : {}),
+				...(input.resolution ? { resolution: input.resolution } : {}),
+			})
+			if (exchanged) return exchanged
+			// A manual exchange cannot renew, so use it until it actually expires.
+			const now = input.now ?? Date.now()
+			if (credentials.expiresAt && now < credentials.expiresAt) {
+				return credentials
+			}
+			throw new SavedCredentialExpiredError(credentials)
+		}
 		const slid = await adoptSlidingDeviceExpiry(input)
 		if (slid) return slid
 		throw new SavedCredentialExpiredError(credentials)
@@ -266,7 +296,7 @@ export async function refreshStoredCredentials(input: {
 		refreshToken: credentials.refreshToken,
 		fetchFn: input.fetchFn,
 	})
-	const apiUrl = input.apiUrl ?? defaultApiUrl
+	const apiUrl = input.apiUrl ?? credentials.apiUrl ?? defaultApiUrl
 	const device = await mintDeviceToken({
 		apiUrl,
 		oauthAccessToken: refreshed.accessToken,
@@ -284,7 +314,10 @@ export async function refreshStoredCredentials(input: {
 		org: credentials.org ?? device.loginOrg,
 		orgBinding: device.orgBinding,
 	})
-	saveCredentials(next, input.backend, input.resolution, { activate: false })
+	saveCredentials(next, input.backend, input.resolution, {
+		activate: false,
+		apiUrl,
+	})
 	return next
 }
 
@@ -306,10 +339,22 @@ export async function resolvePendingOrgSlug(input: {
 	}) => Promise<string>
 }): Promise<string | null> {
 	const mcpUrl = input.mcpUrl ?? defaultMcpUrl
-	const snapshot = loadCredentialStore(mcpUrl, input.backend, input.resolution)
+	const storeOptions = input.apiUrl ? { apiUrl: input.apiUrl } : undefined
+	const snapshot = loadCredentialStore(
+		mcpUrl,
+		input.backend,
+		input.resolution,
+		storeOptions,
+	)
 	if (!snapshot?.pending) return snapshot?.activeOrg ?? null
-	let pending = loadPendingCredentials(mcpUrl, input.backend, input.resolution)
+	let pending = loadPendingCredentials(
+		mcpUrl,
+		input.backend,
+		input.resolution,
+		storeOptions,
+	)
 	if (!pending) return snapshot.activeOrg ?? null
+	const original = pending
 	if (isAccessTokenExpired(pending, input.now)) {
 		if (!pending.refreshToken) return null
 		try {
@@ -332,7 +377,15 @@ export async function resolvePendingOrgSlug(input: {
 			accessToken: pending.accessToken,
 			fetchFn: input.fetchFn,
 		})
-		promotePendingOrg(mcpUrl, slug, input.backend, input.resolution)
+		withOwningCredentialAccount(original, () =>
+			promotePendingOrg(
+				mcpUrl,
+				slug,
+				input.backend,
+				input.resolution,
+				storeOptions,
+			),
+		)
 		return slug
 	} catch {
 		return null
@@ -369,6 +422,7 @@ export async function ensureFreshCredentials(input: {
 		allowUserOwnedFallback:
 			input.allowUserOwnedFallback ??
 			process.env.KODY_CREDENTIAL_SOURCE !== 'login',
+		...(input.apiUrl ? { apiUrl: input.apiUrl } : {}),
 	})
 	if (!credentials) {
 		if (input.org) {
@@ -429,12 +483,13 @@ async function adoptSlidingDeviceExpiry(input: {
 		probeOrgs.push(credentials.org)
 	}
 	if (probeOrgs.length === 0) probeOrgs.push(undefined)
+	const apiUrl = input.apiUrl ?? credentials.apiUrl ?? defaultApiUrl
 	for (let i = 0; i < probeOrgs.length; i += 1) {
 		const probeOrg = probeOrgs[i]
 		try {
 			const current = await openApiGet({
 				token: credentials.accessToken,
-				apiUrl: input.apiUrl ?? defaultApiUrl,
+				apiUrl,
 				path: 'v1/tokens/current',
 				fetchFn: input.fetchFn,
 				...(probeOrg ? { org: probeOrg } : {}),
@@ -449,9 +504,10 @@ async function adoptSlidingDeviceExpiry(input: {
 			)
 			const now = input.now ?? Date.now()
 			if (!Number.isFinite(expiresAt) || expiresAt <= now) return null
-			const next = { ...credentials, expiresAt }
+			const next = { ...credentials, apiUrl: new URL(apiUrl).origin, expiresAt }
 			saveCredentials(next, input.backend, input.resolution, {
 				activate: false,
+				apiUrl,
 			})
 			return next
 		} catch (error) {
@@ -626,6 +682,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 
 	let org = device.loginOrg ?? orgHint
 	let account: LoginCallbackAccount | undefined
+	let personId: string | undefined
 	const discover = options.discoverIdentity ?? discoverLoginIdentity
 	try {
 		const boundOrg = org
@@ -644,6 +701,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 		}
 		org = identity.org
 		account = identity.account
+		personId = identity.personId
 	} catch (error) {
 		// Org mismatch always fails. Soft-fail other discovery errors only
 		// when we can still name the login (--org) or park a sole pending
@@ -660,6 +718,7 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 				mcpUrl,
 				options.backend,
 				options.resolution,
+				{ apiUrl },
 			)
 			if (existing && Object.keys(existing.orgs).length > 0) {
 				input.fail('failed')
@@ -682,12 +741,45 @@ async function finishLoginWithOAuthTokens(input: FinishLoginInput) {
 	})
 	let saved: ReturnType<typeof saveCredentials>
 	try {
-		saved = saveCredentials(credentials, options.backend, options.resolution)
+		const legacy =
+			personId &&
+			withCredentialAccount(legacyCredentialAccount, () =>
+				loadCredentials(mcpUrl, options.backend, options.resolution, {
+					apiUrl,
+				}),
+			)
+		const legacyIdentity = legacy
+			? await discover({
+					mcpUrl,
+					apiUrl,
+					accessToken: legacy.accessToken,
+					...(legacy.org ? { org: legacy.org } : {}),
+					fetchFn: options.fetchFn,
+				}).catch(() => undefined)
+			: undefined
+		saved = saveInteractiveLogin(credentials, {
+			apiUrl,
+			backend: options.backend,
+			resolution: options.resolution,
+			requireNewAccount: options.addAccount,
+			...(personId
+				? { identity: { id: personId, username: account?.username } }
+				: {}),
+			...(legacyIdentity?.personId
+				? {
+						legacyIdentity: {
+							id: legacyIdentity.personId,
+							username: legacyIdentity.account.username,
+						},
+					}
+				: {}),
+		})
 	} catch (error) {
 		input.fail('save_failed')
 		if (isCredentialFolderError(error)) {
 			throw new CredentialDirError({
-				dir: credentialDir ?? credentialDirFor(mcpUrl, options.resolution),
+				dir:
+					credentialDir ?? credentialDirFor(mcpUrl, options.resolution, apiUrl),
 				cause: redactError(error),
 				phase: 'save',
 				...(options.platform ? { platform: options.platform } : {}),
@@ -743,6 +835,7 @@ export async function login(options: LoginOptions = {}): Promise<{
 		redirectUri,
 		state: expectedState,
 		codeChallenge: pkce.challenge,
+		forceLogin: options.addAccount,
 		...(orgHint ? { org: orgHint } : {}),
 	})
 	const server = await startCallbackServer(redirectUri)

@@ -10,6 +10,7 @@
  */
 
 import { expect, test } from 'vitest'
+import type { GuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import { apiToolOutputSchema } from './api.ts'
 import { executeToolOutputSchema } from './execute.ts'
 import {
@@ -18,6 +19,27 @@ import {
 } from '#worker/test-support/mcp-tool-output-validation.ts'
 import { mcpToolOutputJsonSchema } from './mcp-tool-output.ts'
 import { searchToolOutputSchema } from './search-tool-definition.ts'
+
+const activeGuest: GuestResultBlock = {
+	status: 'active',
+	full_access_until: '2026-08-06T00:00:00.000Z',
+	time_left: '23 hours 59 minutes',
+	delete_at: '2026-08-13T00:00:00.000Z',
+	claim_url: 'https://kody.codes/claim/test-code',
+	claim_capability: 'guestClaimStart',
+	remind_now: false,
+	guidance:
+		'This person is using a guest account. Show them the claim link once at the start.',
+}
+
+const readOnlyGuest: GuestResultBlock = {
+	...activeGuest,
+	status: 'read_only',
+	time_left: '0 minutes',
+	remind_now: true,
+}
+
+const guestVariants = [undefined, activeGuest, readOnlyGuest] as const
 
 const timing = {
 	startedAt: '2026-08-05T00:00:00.000Z',
@@ -113,7 +135,12 @@ test('search structured content passes strict client validation for all return p
 		},
 	]
 	for (const payload of payloads) {
-		expectMcpToolStructuredContent(searchToolOutputSchema, payload)
+		for (const guest of guestVariants) {
+			expectMcpToolStructuredContent(
+				searchToolOutputSchema,
+				guest ? { ...payload, guest } : payload,
+			)
+		}
 	}
 })
 
@@ -179,8 +206,69 @@ test('execute structured content passes strict client validation for all return 
 			conversationId: 'c1',
 			timing,
 			runId: 'run-1',
+			idempotencyKey: 'execute:key-1',
 			inProgress: true,
 			status: 'running',
+			ranOn: {
+				kind: 'cloud',
+				id: 'cloud',
+				name: 'Kody cloud',
+				attempts: [],
+				fellBackToCloud: false,
+			},
+			usage,
+		},
+		{
+			conversationId: 'c1',
+			timing,
+			runId: 'run-2',
+			idempotencyKey: 'execute:key-2',
+			replayed: true,
+			returnedBytes: 0,
+			error: 'Sandbox failed.',
+			errorName: 'TypeError',
+			errorDetails: { phase: 'sandbox' },
+			logs: [],
+			usage,
+		},
+		{
+			conversationId: 'c1',
+			timing,
+			error: 'No execution context available (no_execution_context_available)',
+			errorCode: 'no_execution_context_available',
+			attempts: [{ target: 'ec_1', name: 'laptop', outcome: 'offline' }],
+			usage,
+		},
+		{
+			conversationId: 'c1',
+			timing,
+			runId: 'run-3',
+			result: { ok: true },
+			ranOn: {
+				kind: 'context',
+				id: 'ec_1',
+				name: 'laptop',
+				attempts: [{ target: 'ec_1', name: 'laptop', outcome: 'ran' }],
+				fellBackToCloud: false,
+				workerUnits: 0,
+			},
+			executionContext: {
+				id: 'ec_1',
+				name: 'laptop',
+				attempts: [{ target: 'ec_1', name: 'laptop', outcome: 'ran' }],
+				fellBackToCloud: false,
+			},
+			notices: [
+				{
+					kind: 'context-elevation',
+					contextId: 'ec_1',
+					contextName: 'laptop',
+					fingerprint: 'fp-1',
+					summary: 'Elevated context',
+					href: '/contexts/ec_1',
+					dismissible: true,
+				},
+			],
 			usage,
 		},
 		{
@@ -195,9 +283,28 @@ test('execute structured content passes strict client validation for all return 
 			logs: [],
 			usage,
 		},
+		{
+			conversationId: 'c1',
+			timing,
+			error: 'Safety ceiling exceeded.',
+			rateLimit: {
+				limitKey: 'execute_calls',
+				scope: 'user',
+				window: 'minute',
+				limit: 60,
+				retryAfterSeconds: 30,
+				support: 'support@kody.codes',
+			},
+			usage,
+		},
 	]
 	for (const payload of payloads) {
-		expectMcpToolStructuredContent(executeToolOutputSchema, payload)
+		for (const guest of guestVariants) {
+			expectMcpToolStructuredContent(
+				executeToolOutputSchema,
+				guest ? { ...payload, guest } : payload,
+			)
+		}
 	}
 })
 
@@ -275,4 +382,41 @@ test('stale execute schema without usage rejects modern usage responses', () => 
 	expect(result.valid).toBe(false)
 	if (result.valid) throw new Error('expected invalid')
 	expect(result.errorMessage).toContain('must NOT have additional properties')
+})
+
+test('strict validation enforces guest schema and rejects stale or extra guest keys', () => {
+	const { guest: _guest, ...staleWithoutGuest } = executeToolOutputSchema
+	void _guest
+	const guestFollowResponse = {
+		conversationId: 'c1',
+		timing,
+		runId: 'run-1',
+		idempotencyKey: 'execute:key-1',
+		inProgress: true,
+		status: 'running',
+		usage,
+		guest: activeGuest,
+	}
+	const staleResult = validateMcpToolStructuredContent(
+		staleWithoutGuest,
+		guestFollowResponse,
+	)
+	expect(staleResult.valid).toBe(false)
+	if (staleResult.valid) throw new Error('expected invalid')
+	expect(staleResult.errorMessage).toContain(
+		'must NOT have additional properties',
+	)
+
+	const extraGuestKeyResult = validateMcpToolStructuredContent(
+		executeToolOutputSchema,
+		{
+			...guestFollowResponse,
+			guest: { ...activeGuest, undeclaredField: true },
+		},
+	)
+	expect(extraGuestKeyResult.valid).toBe(false)
+	if (extraGuestKeyResult.valid) throw new Error('expected invalid')
+	expect(extraGuestKeyResult.errorMessage).toContain(
+		'must NOT have additional properties',
+	)
 })

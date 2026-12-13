@@ -41,11 +41,9 @@ Use `package.json` as the canonical source of truth for saved package metadata.
   `packages/worker/src/credentials/secret-provider-slots.ts`) and are left out
   of mapping consumers through `savedCredentialNeeds`
   (`packages/worker/src/credentials/credential-needs.ts`). Declaring slots does
-  not change placeholder resolution. Publish stores the needs closure (own slots
-  plus static dependencies' closures) under the `credential-needs` KV key for
-  the source and commit
-  (`packages/worker/src/credentials/credential-needs-closure.ts`); a publish
-  that stored none reads as the package's own slots
+  not change placeholder resolution. Publish stores the package's own and
+  inherited slots together; see
+  [Published credential needs](#published-credential-needs).
 - `kody.secretMounts` — optional package-scoped secret mount declarations
 - `kody.secretProvider` — optional `{ id }` declaring this package can serve
   that external secret provider. Metadata alone does not bind the provider; see
@@ -62,6 +60,35 @@ The validation schema (`authoredPackageJsonSchema` in
 and the code disagree.
 
 The package manifest is `package.json`.
+
+## Published credential needs
+
+The
+[closure reader and writer](../../packages/worker/src/credentials/credential-needs-closure.ts)
+store the package's own needs and its static dependencies' needs under
+`credential-needs` for each source and published commit. A read adds implicit
+webhook needs from the published manifest when available. A missing closure for
+an existing publish is an error, not a fallback to its own slots.
+
+For retained versions with missing closures, page through
+`adminCredentialNeedsBackfill` in `dryRun` first. Its
+[backfill](../../packages/worker/src/credentials/credential-needs-backfill.ts)
+counts a version with a source snapshot as backfillable; apply can still fail if
+the snapshot or dependency declarations cannot produce a closure. Start `apply`
+without a cursor and follow that mode's `nextCursor` until null. Use
+`adminCredentialNeedsBackfillIdentify` to distinguish current, serving, held,
+retained-artifact, and pinned versions and inspect their evidence.
+
+For obsolete mappings, preview a page of one org with
+[`adminStaleCredentialMappingsCleanup`](../../packages/worker/src/mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts).
+Apply the same org and cursor with `apply: true` and the reviewed
+`expectedFingerprint`; a mismatch refuses the page. Follow `next_cursor` for
+more packages. The
+[prune reader](../../packages/worker/src/package-transfer/credential-needs-for-scan.ts)
+checks the stored needs and manifest of the current version and the recorded,
+serving, published, and held versions of dependencies. The
+[cleanup test](../../packages/worker/src/package-transfer/legacy-credential-needs.node.test.ts)
+covers preserving mappings when that evidence is unreadable.
 
 ## Required package docs
 
@@ -202,7 +229,8 @@ A saved package is a repo with the package extension activated. Four concepts:
   re-exports are skipped. When a TypeScript import has only a matching
   declaration file, the preflight still reports it if esbuild retains the import
   at runtime or the probe fails. Literal Wasm specifiers go to the
-  [separate Wasm gate](../../packages/worker/src/repo/checks.ts).
+  [separate Wasm checks](../../packages/worker/src/repo/checks.ts) (provenance,
+  `kody.wasm`, denylist and size caps), which accept `.wasm` for every org.
 - `kody:runtime` is a reserved host-external virtual module. The bundler may add
   a placeholder so author code can keep `import { kody } from "kody:runtime"`,
   but published bundle artifacts must not persist the host runtime
@@ -225,6 +253,12 @@ A saved package is a repo with the package extension activated. Four concepts:
   graph collapses into one module. Hydration regenerates per-package runtime
   modules from the id encoded in the path, exactly like the shared runtime
   module.
+- The
+  [bundle dependency walk](../../packages/worker/src/package-runtime/module-graph-workspace.ts)
+  starts at the bundle entry point and follows each statically imported export
+  through the loaded package sources. An unrelated export does not add its
+  dependencies to the bundle's metadata. A package reached both directly and
+  transitively is recorded as direct.
 - The stamp routes identity but is not the security boundary. At execution,
   `packageStorage()` bucket access and stamp-aligned secret authority are
   granted only from host-controlled provenance metadata: the run's own package
@@ -563,6 +597,14 @@ unless the caller passes `allow_force: true`. When `saved_packages.locked_at` is
 set, checks still run and the result is `locked` with an approval URL;
 `published_commit` does not move until the owner promotes that commit on the
 website.
+
+When a publish sealed and noted `published_commit` but stopped before
+`serving_commit` advanced, an admin can hand it to durable finalization with
+[`adminAdoptPackageFinalization`](../../packages/worker/src/mcp/capabilities/admin/admin-publish-finalize-resume.ts).
+It takes the exact sealed and prior serving commits, defaults to a dry run
+(`would_schedule`), and refuses when either pointer moved, the seal is not
+current, the note is missing, or a different handoff is already recorded. Repeat
+with the same inputs to read the `tracked` status.
 
 Cloud rebuilds and offloaded uploads use different paths through the
 [isolated artifact runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts).

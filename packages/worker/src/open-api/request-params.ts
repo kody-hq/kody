@@ -54,7 +54,7 @@ function coerceScalar(value: string, schema: JsonSchema | undefined): unknown {
  * Reserved query keys consumed by API authentication, not operation inputs.
  * User-owned tokens select the request org with `?org=<slug>` (ADR 0069).
  */
-export const apiAuthReservedQueryKeys = new Set(['org'])
+const apiAuthReservedQueryKeys = new Set(['org'])
 
 /**
  * Turn query parameters into capability input using the input JSON Schema:

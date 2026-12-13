@@ -11,7 +11,7 @@
  */
 export type ExecuteEntry = 'invoke' | 'code'
 
-export const executeEntryMetadataKey = 'entry'
+const executeEntryMetadataKey = 'entry'
 export const executeWorkerIdMetadataKey = 'workerId'
 
 export function buildExecuteAttributionMetadata(): Record<string, string> {

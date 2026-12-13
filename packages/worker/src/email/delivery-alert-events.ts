@@ -1,4 +1,4 @@
-export const emailDeliveryAlertEventRetentionDays = 7
+const emailDeliveryAlertEventRetentionDays = 7
 
 export async function recordDeliveryAlertEvent(input: {
 	db: D1Database

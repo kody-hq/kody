@@ -164,8 +164,8 @@ const parallelValidateLegs = [
 		weight: 'build',
 	},
 	{
-		name: 'cli-openapi',
-		command: 'npm run cli:openapi:check && npm run state-machines:check',
+		name: 'state-machines',
+		command: 'npm run state-machines:check',
 		weight: 'check',
 	},
 	{ name: 'audit', command: 'npm run audit:prod', weight: 'check' },

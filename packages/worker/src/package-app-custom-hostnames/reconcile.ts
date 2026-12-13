@@ -35,7 +35,7 @@ export type ReconcilePackageAppCustomHostnamesResult = {
 }
 
 const defaultBatchSize = 50
-export const reconcilePackageAppCustomHostnamesBudgetMs = 60_000
+const reconcilePackageAppCustomHostnamesBudgetMs = 60_000
 
 function createClient(env: Env & { fetcher?: Fetcher }) {
 	if (

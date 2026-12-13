@@ -1,0 +1,49 @@
+name: Migration prefix check
+
+# Fast pull-request check for migration ledger and open-PR prefix collisions.
+# Runs only on PRs that touch migrations so prefix collisions surface at PR
+# open/synchronize time instead of waiting behind the full Validate queue.
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+    paths:
+      - 'packages/worker/migrations/**'
+      - 'tools/migration-ledger/**'
+      - 'tools/migration-repairs.json'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group:
+    migration-prefix-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migration-prefix-check:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    name: Migration prefix check
+    timeout-minutes: 5
+    steps:
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          # Migration immutability validation compares against the PR merge
+          # base and must never silently fall back to an editable ledger.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 🟢 Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+
+      - name: 🗄️ Check migration prefixes
+        run: node tools/check-migrations.ts
+        env:
+          GH_TOKEN: ${{ github.token }}

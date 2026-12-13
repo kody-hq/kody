@@ -1,6 +1,5 @@
 import {
 	buildDiscoveryPrompt,
-	buildFirstWinPrompt,
 	buildMcpServerUrl,
 	buildOnboardingSetupPrompt,
 	buildPersistFirstPackagePrompt,
@@ -21,13 +20,6 @@ import { describeSecondAgentStandardGift } from '#universal/second-agent-standar
 import { loadInboundMcpConnectionState } from '#worker/connected-mcp-agents.ts'
 import { loadSecondAgentStandardGift } from '#worker/entitlements/second-agent-standard-gift.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
-export {
-	buildDiscoveryPrompt,
-	buildFirstWinPrompt,
-	buildMcpServerUrl,
-	buildOnboardingSetupPrompt,
-	buildPersistFirstPackagePrompt,
-}
 
 type OnboardingEnv = {
 	APP_BASE_URL?: string | null
@@ -40,7 +32,7 @@ type OnboardingEnv = {
  * count as one host. Listing failures treat the user as still needing
  * onboarding so the banner stays available.
  */
-export async function countUniqueMcpOAuthClients(
+async function countUniqueMcpOAuthClients(
 	env: OnboardingEnv,
 	stableUserId: OwnerId,
 ) {
@@ -52,10 +44,7 @@ export async function countUniqueMcpOAuthClients(
 }
 
 /** Unique inbound MCP OAuth clients. Same as `countUniqueMcpOAuthClients`. */
-export async function countMcpOAuthGrants(
-	env: OnboardingEnv,
-	stableUserId: OwnerId,
-) {
+async function countMcpOAuthGrants(env: OnboardingEnv, stableUserId: OwnerId) {
 	return countUniqueMcpOAuthClients(env, stableUserId)
 }
 

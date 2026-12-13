@@ -22,7 +22,13 @@ const schema = new Schema({
 		workspaceFile: {
 			group: 'block',
 			atom: true,
-			attrs: { id: { default: null }, fileId: { default: null } },
+			attrs: {
+				id: { default: null },
+				fileId: { default: null },
+				workbookRange: { default: null },
+				workbookFilterView: { default: null },
+				sourceBlockId: { default: null },
+			},
 		},
 		text: { group: 'inline' },
 		hardBreak: { inline: true, group: 'inline' },
@@ -35,6 +41,26 @@ test('the editor preserves block identities, kinds, line breaks, tasks, and file
 		),
 		{ id: crypto.randomUUID(), kind: 'task', text: 'Check', checked: true },
 		{ id: crypto.randomUUID(), kind: 'file', fileId: crypto.randomUUID() },
+		{
+			id: crypto.randomUUID(),
+			kind: 'file',
+			fileId: crypto.randomUUID(),
+			workbookRange: Array.from({ length: 5 }, () => crypto.randomUUID()).join(
+				':',
+			),
+		},
+		{
+			id: crypto.randomUUID(),
+			kind: 'file',
+			fileId: crypto.randomUUID(),
+			sourceBlockId: crypto.randomUUID(),
+		},
+		{
+			id: crypto.randomUUID(),
+			kind: 'file',
+			fileId: crypto.randomUUID(),
+			workbookFilterView: crypto.randomUUID(),
+		},
 	]
 	expect(
 		documentToBlocks(schema.nodeFromJSON(blocksToDocument(blocks))),

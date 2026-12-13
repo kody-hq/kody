@@ -2,7 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, test } from 'vitest'
-import { legacyCredentialPatternMessages } from '../packages/worker/src/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
+import {
+	detectLegacyCredentialPatternsCodemod,
+	legacyCredentialPatternFromMessage,
+	type LegacyCredentialPattern,
+} from '../packages/worker/src/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
 import {
 	buildCredentialPatternReport,
 	collectScanItems,
@@ -10,7 +14,31 @@ import {
 	readScanItems,
 } from './credential-pattern-report.ts'
 
-const message = legacyCredentialPatternMessages
+const findings = await detectLegacyCredentialPatternsCodemod.detect(
+	{
+		'index.ts': "export default () => '{{secret:example|scope=package}}'",
+		'package.json': JSON.stringify({
+			kody: {
+				webhooks: [
+					{
+						name: 'demo',
+						export: '.',
+						verification: { secretName: 'example' },
+					},
+				],
+			},
+		}),
+	},
+	{ packageName: '@acme/demo' },
+)
+
+function message(pattern: LegacyCredentialPattern) {
+	const finding = findings.find(
+		({ message }) => legacyCredentialPatternFromMessage(message) === pattern,
+	)
+	if (!finding) throw new Error(`Expected a finding for ${pattern}`)
+	return finding.message
+}
 
 const steps = [
 	{
@@ -22,9 +50,9 @@ const steps = [
 				kodyId: 'calendar',
 				status: 'detected',
 				findings: [
-					{ path: 'index.ts', message: message['literal secret'] },
-					{ path: 'lib.ts', message: message['literal secret'] },
-					{ path: 'index.ts', message: message['|scope='] },
+					{ path: 'index.ts', message: message('literal secret') },
+					{ path: 'lib.ts', message: message('literal secret') },
+					{ path: 'index.ts', message: message('|scope=') },
 				],
 			},
 			{
@@ -45,7 +73,7 @@ const steps = [
 				kodyId: 'hooks',
 				status: 'detected',
 				findings: [
-					{ path: 'package.json', message: message['webhook secretName'] },
+					{ path: 'package.json', message: message('webhook secretName') },
 					{ path: 'index.ts', message: 'something else' },
 				],
 			},

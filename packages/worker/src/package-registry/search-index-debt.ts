@@ -36,7 +36,7 @@ const inFlightReconciles = new PromiseLruCache<void>({
 	inFlightWaitMs: Number.POSITIVE_INFINITY,
 })
 
-export async function markSavedPackageSearchIndexDebt(input: {
+async function markSavedPackageSearchIndexDebt(input: {
 	db: D1Database
 	packageId: string
 	userId: OwnerId
@@ -143,25 +143,6 @@ async function recordSavedPackageSearchIndexDebtFailure(input: {
 		)
 		.bind(input.lastError, now, input.packageId, input.generation)
 		.run()
-}
-
-export async function listSavedPackageSearchIndexDebt(input: {
-	db: D1Database
-	limit: number
-}): Promise<Array<{ packageId: string; userId: OwnerId }>> {
-	const rows = await input.db
-		.prepare(
-			`SELECT package_id, user_id
-			FROM saved_package_search_index_debt
-			ORDER BY updated_at ASC
-			LIMIT ?`,
-		)
-		.bind(input.limit)
-		.all<{ package_id: string; user_id: OwnerId }>()
-	return (rows.results ?? []).map((row) => ({
-		packageId: row.package_id,
-		userId: row.user_id,
-	}))
 }
 
 function logSavedPackageSearchIndexError(input: {

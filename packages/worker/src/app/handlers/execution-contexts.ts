@@ -46,7 +46,7 @@ type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
  * The capabilities the website calls. If any name is missing from the
  * registry, the page renders its feature-off view.
  */
-export const executionContextCapabilityNames = {
+const executionContextCapabilityNames = {
 	list: 'executionContextList',
 	get: 'executionContextGet',
 	optIn: 'executionContextOptIn',
@@ -131,7 +131,7 @@ export async function loadExecutionContextsScope(input: {
 	}
 }
 
-export async function executionContextsCapabilitiesAvailable() {
+async function executionContextsCapabilitiesAvailable() {
 	const registry = await getStaticRegistry()
 	return Object.values(executionContextCapabilityNames).every(
 		(name) => name in registry.capabilityMap,
@@ -621,7 +621,7 @@ export type ExecutionContextDaemonAction =
 	| 'logs'
 	| 'problems'
 
-export type ExecutionContextDaemonProblem = {
+type ExecutionContextDaemonProblem = {
 	code: string
 	message: string
 	fix: string | null

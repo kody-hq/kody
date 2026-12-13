@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { allStorageRows } from './storage-pages.ts'
 import type {
 	FileNotification,
@@ -7,6 +8,7 @@ import type {
 	FileThread,
 	FileComment,
 	CollaborationAccess,
+	PageSuggestionAnchor,
 } from '#universal/file-collaboration.ts'
 
 type Storage = Pick<
@@ -49,7 +51,7 @@ export class CommentLedger {
 	async listComments(threadId: string, cursor?: string) {
 		await this.ensureIndexes()
 		if (!(await this.storage.get(`thread:${threadId}`)))
-			throw new Error('Discussion not found.')
+			throw new McpCallerError('Discussion not found.')
 		const prefix = `comment-order:${threadId}:`
 		if (cursor && !cursor.startsWith(prefix))
 			throw new Error('Invalid discussion cursor.')
@@ -164,11 +166,14 @@ export class CommentLedger {
 		}
 	}
 
-	async refreshAnchors(exists: (anchor: CommentAnchor) => boolean | undefined) {
+	async refreshAnchors(
+		exists: (anchor: CommentAnchor, thread: FileThread) => boolean | undefined,
+	) {
 		const rows = await allStorageRows<FileThread>(this.storage, 'thread:')
 		const changed: Record<string, FileThread> = {}
 		for (const [key, thread] of rows) {
-			const present = exists(thread.anchor)
+			if (thread.suggestion && thread.suggestion.status !== 'pending') continue
+			const present = exists(thread.anchor, thread)
 			if (present === undefined) continue
 			const outdated = !present
 			if (outdated !== thread.outdated) changed[key] = { ...thread, outdated }
@@ -187,10 +192,20 @@ export class CommentLedger {
 		revisionId: string
 		sequence: number
 		validateAnchor?: () => void
+		resolveSuggestionAnchor?: () => PageSuggestionAnchor
+		commitSuggestion?: (
+			tx: DurableObjectTransaction,
+			sequence: number,
+		) => Promise<void>
 	}) {
 		await this.ensureIndexes()
 		const { command: c, actor, access, fileId, revisionId, sequence } = input
-		if (!access.read || (!access.comment && c.kind !== 'read'))
+		if (c.kind === 'decide-suggestion' && !access.write)
+			throw new Error('Write access is required to decide a suggested edit.')
+		if (
+			!access.read ||
+			(!access.comment && c.kind !== 'read' && c.kind !== 'decide-suggestion')
+		)
 			throw new Error('Comment access is required.')
 		const fingerprint = JSON.stringify({ actorId: actor.id, command: c })
 		return this.storage.transaction(async (tx) => {
@@ -219,8 +234,12 @@ export class CommentLedger {
 			const nextSequence =
 				Math.max(sequence, (await tx.get<number>('sequence')) ?? 0) + 1
 			const now = new Date().toISOString()
-			if (c.kind === 'create') {
-				input.validateAnchor?.()
+			if (c.kind === 'create' || c.kind === 'suggest') {
+				const anchor =
+					c.kind === 'suggest' ? input.resolveSuggestionAnchor?.() : c.anchor
+				if (!anchor)
+					throw new Error('The suggested selection is not available.')
+				if (c.kind === 'create') input.validateAnchor?.()
 				if (await tx.get(`comment-index:${c.commentId}`))
 					throw new Error('Comment already exists.')
 				if (await tx.get(`thread:${c.threadId}`))
@@ -228,7 +247,13 @@ export class CommentLedger {
 				const thread: FileThread = {
 					id: c.threadId,
 					fileId,
-					anchor: c.anchor,
+					anchor,
+					...(c.kind === 'suggest' && {
+						suggestion: {
+							replacement: c.replacement,
+							status: 'pending' as const,
+						},
+					}),
 					anchorVersion: 1,
 					revisionId,
 					createdAt: now,
@@ -260,10 +285,11 @@ export class CommentLedger {
 			} else if (
 				c.kind === 'reply' ||
 				c.kind === 'resolve' ||
+				c.kind === 'decide-suggestion' ||
 				c.kind === 'read'
 			) {
 				const thread = await tx.get<FileThread>(`thread:${c.threadId}`)
-				if (!thread) throw new Error('Discussion not found.')
+				if (!thread) throw new McpCallerError('Discussion not found.')
 				if (c.kind === 'reply') {
 					if (await tx.get(`comment-index:${c.commentId}`))
 						throw new Error('Comment already exists.')
@@ -284,7 +310,30 @@ export class CommentLedger {
 							comment.id,
 						[`participant:${thread.id}:${actor.id}`]: true,
 					})
+				} else if (c.kind === 'decide-suggestion') {
+					if (
+						thread.version !== c.expectedVersion ||
+						thread.suggestion?.status !== 'pending'
+					)
+						throw new Error('The suggested edit has already changed.')
+					if (c.accept) {
+						if (!input.commitSuggestion)
+							throw new Error('The suggested edit could not be applied.')
+						await input.commitSuggestion(tx, nextSequence)
+					}
+					await tx.put(`thread:${thread.id}`, {
+						...thread,
+						suggestion: {
+							...thread.suggestion,
+							status: c.accept ? 'accepted' : 'rejected',
+						},
+						resolvedAt: now,
+						resolvedBy: actor,
+						version: thread.version + 1,
+					} satisfies FileThread)
 				} else if (c.kind === 'resolve') {
+					if (thread.suggestion)
+						throw new Error('Use Accept or Reject to decide a suggested edit.')
 					if (thread.version !== c.expectedVersion)
 						throw new Error('Discussion changed. Refresh and try again.')
 					await tx.put(`thread:${thread.id}`, {
@@ -307,7 +356,7 @@ export class CommentLedger {
 				const comment = threadId
 					? await tx.get<FileComment>(`comment:${threadId}:${c.commentId}`)
 					: undefined
-				if (!comment) throw new Error('Comment not found.')
+				if (!comment) throw new McpCallerError('Comment not found.')
 				if (comment.deletedAt) throw new Error('Comment was removed.')
 				if (
 					comment.author.id !== actor.id &&

@@ -61,7 +61,7 @@ function buildPackageInvokeCheckWarnings(input: {
  * Host invoke passes these straight into the invocation so one logical
  * call resolves its package exactly once.
  */
-export type PackageInvokeCheckPreloads = {
+type PackageInvokeCheckPreloads = {
 	savedPackage: NonNullable<
 		Awaited<ReturnType<typeof resolveSavedPackageBySpecifier>>
 	>

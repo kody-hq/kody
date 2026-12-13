@@ -36,7 +36,7 @@ function requiresProductionBootGuards(env: Env) {
 function validateEnv(env: Env) {
 	if (requiresProductionBootGuards(env) && !env.AUTH_RATE_LIMITER) {
 		throw new Error(
-			'Missing AUTH_RATE_LIMITER binding: production auth rate limiting must use the Cloudflare rate-limit binding, not the D1 fallback. Check the ratelimits block in packages/worker/wrangler.jsonc.',
+			'Missing AUTH_RATE_LIMITER binding: production auth rate limiting layers the Cloudflare rate-limit binding over the D1 limiter. Check the ratelimits block in packages/worker/wrangler.jsonc.',
 		)
 	}
 

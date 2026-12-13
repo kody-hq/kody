@@ -20,15 +20,13 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 export {
 	readOfficialDiscordGuildMembership,
 	readOfficialDiscordMembershipForUser,
-	type DiscordGuildMembershipResult,
-	type DiscordGuildMembershipSkipReason,
 } from './guild-membership.ts'
 
-export const DISCORD_MEMBER_ROLE_REQUEST_TIMEOUT_MS = 8_000
+const DISCORD_MEMBER_ROLE_REQUEST_TIMEOUT_MS = 8_000
 
-export const discordPlanRoles = ['standard', 'pro'] as const
+const discordPlanRoles = ['standard', 'pro'] as const
 
-export type DiscordPlanRole = (typeof discordPlanRoles)[number]
+type DiscordPlanRole = (typeof discordPlanRoles)[number]
 
 export type DiscordGuildRoleEnv = {
 	DISCORD_BOT_TOKEN?: string | undefined
@@ -40,9 +38,9 @@ export type DiscordGuildRoleEnv = {
 
 export type DiscordMemberRoleEnv = DiscordGuildRoleEnv
 
-export type DiscordMemberRoleSkipReason = 'not-configured' | 'invalid-user-id'
+type DiscordMemberRoleSkipReason = 'not-configured' | 'invalid-user-id'
 
-export type DiscordGuildJoinSkipReason =
+type DiscordGuildJoinSkipReason =
 	| 'not-configured'
 	| 'invalid-user-id'
 	| 'missing-access-token'
@@ -88,7 +86,7 @@ export function isDiscordSnowflake(value: string) {
 	return discordSnowflakePattern.test(value)
 }
 
-export function getDiscordGuildBotConfig(env: DiscordGuildRoleEnv) {
+function getDiscordGuildBotConfig(env: DiscordGuildRoleEnv) {
 	const botToken = readTrimmedEnv(env, 'DISCORD_BOT_TOKEN')
 	const guildId = readTrimmedEnv(env, 'DISCORD_GUILD_ID')
 	if (!botToken || !guildId || !isDiscordSnowflake(guildId)) return null
@@ -406,7 +404,7 @@ export async function maybeSyncDiscordPlanRoles(input: {
 	return result
 }
 
-export async function maybeSyncDiscordGuildRoles(input: {
+async function maybeSyncDiscordGuildRoles(input: {
 	env: DiscordGuildRoleEnv
 	discordUserId: string
 	stripePlan: PlanName | null | undefined

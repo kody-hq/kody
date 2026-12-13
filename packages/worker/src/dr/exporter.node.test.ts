@@ -50,8 +50,8 @@ import {
 import {
 	DrBackupPreconditionFailedError,
 	type DrBackupS3Client,
-	type DrBackupS3PutOptions,
 } from '#worker/dr/backup-s3.ts'
+import { createMemoryS3, encode } from './exporter.test-support.ts'
 
 const storageMocks = vi.hoisted(() => ({
 	exportStorage: vi.fn(),
@@ -115,62 +115,9 @@ Object.assign(crypto as object, { DigestStream: NodeDigestStream })
 
 const day = '2026-07-23'
 const progressKey = `staging/${day}/exporter/progress.json`
-const encode = (text: string) => new TextEncoder().encode(text)
 const byteLength = (text: string) => encode(text).byteLength
 const isStorageDump = (key: string) =>
 	key.includes('/storage/') && key.endsWith('.ndjson')
-
-function etagFor(bytes: Uint8Array) {
-	let hash = 0
-	for (const value of bytes) hash = (hash * 31 + value) >>> 0
-	return `"${hash.toString(16)}"`
-}
-
-function createMemoryS3() {
-	const objects = new Map<string, { bytes: Uint8Array; etag: string }>()
-	const client: DrBackupS3Client = {
-		async head(key) {
-			const entry = objects.get(key)
-			return entry
-				? { exists: true, status: 200, etag: entry.etag }
-				: { exists: false, status: 404, etag: null }
-		},
-		async getText(key) {
-			const entry = objects.get(key)
-			if (!entry) return null
-			return {
-				text: new TextDecoder().decode(entry.bytes),
-				etag: entry.etag,
-			}
-		},
-		async getBytes(key) {
-			return objects.get(key)?.bytes ?? null
-		},
-		async put(key, body, options: DrBackupS3PutOptions = {}) {
-			const existing = objects.get(key)
-			if (options.ifNoneMatch === '*' && existing) {
-				throw new DrBackupPreconditionFailedError(key)
-			}
-			if (options.ifMatch) {
-				if (!existing || existing.etag !== options.ifMatch) {
-					throw new DrBackupPreconditionFailedError(key)
-				}
-			}
-			const bytes = typeof body === 'string' ? encode(body) : body
-			const etag = etagFor(bytes)
-			objects.set(key, { bytes, etag })
-			return { etag }
-		},
-	}
-	const readText = async (key: string) => (await client.getText(key))!.text
-	const readNdjson = async <Row = Record<string, unknown>>(key: string) =>
-		(await readText(key))
-			.trim()
-			.split('\n')
-			.filter(Boolean)
-			.map((line) => JSON.parse(line) as Row)
-	return { client, objects, readText, readNdjson }
-}
 
 /**
  * Fakes `Date.now` and burns 50s of tick budget after any put matching
@@ -179,13 +126,14 @@ function createMemoryS3() {
 function useBudgetClock(
 	client: DrBackupS3Client,
 	exhaustAfter: (key: string, body: string | Uint8Array) => boolean,
+	putDurationMs = 50_000,
 ) {
 	const clock = { nowMs: 1_000_000 }
 	const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => clock.nowMs)
 	const originalPut = client.put.bind(client)
 	client.put = async (key, body, options) => {
 		const result = await originalPut(key, body, options)
-		if (exhaustAfter(key, body)) clock.nowMs += 50_000
+		if (exhaustAfter(key, body)) clock.nowMs += putDurationMs
 		return result
 	}
 	return {
@@ -662,6 +610,66 @@ test('daytime catch-up resumes a stranded previous day until its summary is writ
 		skipped: true,
 		reason: 'no-stranded-day',
 	})
+})
+
+test('nightly storage gets a longer slice and daytime catch-up resumes the same dump', async () => {
+	storageMocks.exportStorage.mockImplementation(
+		async ({ startAfter }: { startAfter: string | null }) => {
+			const page = Number(startAfter) + 1
+			return {
+				entries: page < 6 ? [{ key: String(page), value: page }] : [],
+				truncated: page < 6,
+				nextStartAfter: page < 6 ? String(page) : null,
+			}
+		},
+	)
+	const { client, readNdjson } = createMemoryS3()
+	using budget = useBudgetClock(
+		client,
+		(key) => key.includes('/chunks/storage-dump/'),
+		49_000,
+	)
+	const ownerId = ownerIdFromStored('user-a')
+	const storageId = 'job:1'
+	const env = createEnv({
+		APP_DB: createDb({ jobs: [{ userId: ownerId, storageId }] }),
+	})
+	const tick = (time: string) =>
+		runDrExportTick({ env, now: at(time), s3: client })
+
+	expect(await tick('06:10')).toMatchObject({
+		mode: 'nightly',
+		phase: 'storage',
+		timeBudgetExhausted: true,
+		storagePagesProcessed: 4,
+		storageDumpsCompleted: 0,
+		summaryWritten: false,
+	})
+	expect(await client.getText(stagingSummaryKey(day))).toBeNull()
+	budget.clock.nowMs += 300_000
+	expect(await tick('06:15')).toMatchObject({
+		mode: 'catch-up',
+		phase: 'storage',
+		timeBudgetExhausted: true,
+		storagePagesProcessed: 1,
+		storageDumpsCompleted: 0,
+		summaryWritten: false,
+	})
+	budget.clock.nowMs += 300_000
+	expect(await tick('06:20')).toMatchObject({
+		mode: 'catch-up',
+		phase: 'done',
+		storagePagesProcessed: 1,
+		storageDumpsCompleted: 1,
+		summaryWritten: true,
+	})
+	expect(
+		storageMocks.exportStorage.mock.calls.map(([input]) => input.startAfter),
+	).toEqual([null, '1', '2', '3', '4', '5'])
+	const dump = await readNdjson<{ key: string }>(
+		stagingStorageDumpKey(day, encodeStorageIdentity(ownerId, storageId)),
+	)
+	expect(dump.map(({ key }) => key)).toEqual(['1', '2', '3', '4', '5'])
 })
 
 test('catch-up prefers the oldest stranded day in the lookback', async () => {

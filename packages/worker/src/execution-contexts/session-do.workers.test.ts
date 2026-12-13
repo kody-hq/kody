@@ -19,6 +19,7 @@ import {
 	decodeEnvelopePayload,
 	sha256Base64Url,
 	signDetached,
+	signEcpHttpRequest,
 	signFrame,
 	type EcpFramePayload,
 	ecpHopRecordingChunkSize,
@@ -77,12 +78,16 @@ function snapshot(ecid: string): ExecutionContextSnapshot {
 	}
 }
 
-async function connect(ecid: string, hello: Record<string, unknown> = {}) {
+async function connect(
+	ecid: string,
+	hello: Record<string, unknown> = {},
+	context = snapshot(ecid),
+) {
 	const stub = env.EXECUTION_CONTEXT_SESSION.get(
 		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
 	)
 	const issued = await stub.issueConnectTicket({
-		snapshot: snapshot(ecid),
+		snapshot: context,
 		nonce: crypto.randomUUID(),
 	})
 	if (!issued.ok) throw new Error(issued.code)
@@ -395,7 +400,23 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		pathAndQuery: '/v1/capability-proxy',
 		bodySha256,
 	}
+	const firstBundleMissingDependencyIds = { id: 'legacy', name: '@test/legacy' }
+	await stub.recordRunPackages({
+		runId: 'run_a',
+		entryPackageIds: ['legacy'],
+		packageIds: ['legacy'],
+		firstBundleMissingDependencyIds,
+	})
+	await stub.recordRunPackages({
+		runId: 'run_a',
+		entryPackageIds: ['modern'],
+		packageIds: ['modern'],
+	})
 	const authorized = await stub.authorizeRunCall(call)
+	expect(authorized).toMatchObject({
+		ok: true,
+		lease: { packages: { firstBundleMissingDependencyIds } },
+	})
 	expect(authorized.ok && authorized.lease.requester.userId).toBe(
 		'user_requester',
 	)
@@ -439,7 +460,16 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 			...call,
 			signature: { ec: ecid, ts, n: n2, s: s2 },
 		}),
-	).toEqual({ ok: false, code: 'lease_ended' })
+	).toEqual({
+		ok: false,
+		code: 'lease_ended',
+		normalCompletion: true,
+		owner: {
+			runId: 'run_a',
+			requesterId: 'user_requester',
+			orgId: lease(ecid, 'run_a').orgId,
+		},
+	})
 	await stub.revoke({ reason: 'test' })
 	const n3 = crypto.randomUUID().replaceAll('-', '')
 	const s3 = await signDetached({
@@ -780,6 +810,87 @@ test('a queued run waits for reconnect and expires on the alarm', async () => {
 		await instance.alarm()
 	})
 	expect(await stub.listQueued()).toEqual([])
+})
+
+test.each(['3.43.9', undefined, '9.unknown.0'])(
+	'whole LAN refuses immediate dispatch when the current hello reports %s',
+	async (version) => {
+		const ecid = 'ec_whole_lan_old'
+		const { stub, ws, next } = await connect(ecid, {
+			client: { name: 'kody-cli', version },
+		})
+		const context = snapshot(ecid)
+		await stub.updateGrant({
+			snapshot: {
+				...context,
+				grant: { ...context.grant, egress: { mode: 'public-and-lan' } },
+				grantVersion: 2,
+			},
+		})
+		// A run offered right before a grant update must not gain whole LAN.
+		expect((await next('grant.update')).body).toMatchObject({
+			grant: { egress: { mode: 'public' } },
+		})
+		expect(
+			await stub.dispatch({
+				request: runRequest('run_old_lan'),
+				lease: lease(ecid, 'run_old_lan'),
+				runRecord: null,
+				position: 1,
+			}),
+		).toEqual({ outcome: 'rejected', code: 'whole_lan_daemon_outdated' })
+		ws.close()
+	},
+)
+
+test('whole LAN refuses a queued run when the current hello no longer reports a supported CLI', async () => {
+	const ecid = 'ec_whole_lan_queue'
+	const context = { ...snapshot(ecid), name: 'whole-lan-queue' }
+	context.grant = { ...context.grant, egress: { mode: 'public-and-lan' } }
+	await seedRunnableContext(ecid, context.name)
+	await env.APP_DB.prepare(
+		"UPDATE execution_contexts SET grant_json = ?, client_name = 'kody-cli', client_version = '3.44.0' WHERE id = ?",
+	)
+		.bind(JSON.stringify(context.grant), ecid)
+		.run()
+	const stub = env.EXECUTION_CONTEXT_SESSION.get(
+		env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+	)
+	await stub.enqueue({
+		request: runRequest('run_queued_lan'),
+		lease: lease(ecid, 'run_queued_lan'),
+		runRecord: null,
+		requires: [],
+		position: 1,
+		expiresAt: Date.now() + 60_000,
+	})
+	const { ws } = await connect(ecid, {}, context)
+	await expect.poll(() => stub.listQueued()).toEqual([])
+	expect((await stub.listHistory({})).rows).toEqual([
+		expect.objectContaining({ runId: 'run_queued_lan', outcome: 'rejected' }),
+	])
+	ws.close()
+})
+
+test('whole LAN admits a run when the connected daemon reports CLI 3.44.0', async () => {
+	const ecid = 'ec_whole_lan_current'
+	const context = snapshot(ecid)
+	context.grant = { ...context.grant, egress: { mode: 'public-and-lan' } }
+	const { stub, ws, next, send } = await connect(
+		ecid,
+		{ client: { name: 'kody-cli', version: '3.44.0' } },
+		context,
+	)
+	const dispatch = stub.dispatch({
+		request: runRequest('run_current_lan'),
+		lease: lease(ecid, 'run_current_lan'),
+		runRecord: null,
+		position: 1,
+	})
+	const offer = await next('run.request')
+	await send('run.accept', { runId: 'run_current_lan' }, { re: offer.seq })
+	expect(await dispatch).toEqual({ outcome: 'committed' })
+	ws.close()
 })
 
 test('a malformed ECP_FRAME_SIGNING_KEYS closes the socket loudly, then heals once the keys parse', async () => {
@@ -1223,7 +1334,7 @@ test('hop timing does not consume the run outcome budget', async () => {
 
 test('history keeps a failure reason and error summary for failed, cancelled and lost runs', async () => {
 	const ecid = 'ec_failures'
-	const { stub, next, send, ws } = await connect(ecid)
+	const { stub, next, send, ws, key } = await connect(ecid)
 	const commit = async (runId: string) => {
 		const dispatching = stub.dispatch({
 			request: runRequest(runId),
@@ -1250,6 +1361,7 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 	await next('run.result.ack')
 	await commit('run_cancelled')
 	await stub.cancel({ runId: 'run_cancelled', reason: 'caller_cancelled' })
+	await commit('run_expired')
 	await commit('run_lost')
 	// With the daemon still connected a late alarm cancels; gone, it is lost.
 	ws.close()
@@ -1260,7 +1372,53 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 			Date.now() - 60_000,
 		)
 		await instance.alarm()
+		state.storage.sql.exec(
+			`UPDATE runs SET deadline = ? WHERE run_id = 'run_expired'`,
+			Date.now() - 1,
+		)
 	})
+
+	const body = '{"path":"kody.search"}'
+	const method = 'POST'
+	const pathAndQuery = '/v1/capability-proxy'
+	const bodySha256 = await sha256Base64Url(body)
+	for (const [runId, normalCompletion] of [
+		['run_failed', true],
+		['run_cancelled', false],
+		['run_expired', false],
+		['run_lost', false],
+		['run_missing', false],
+	] as const) {
+		const signature = await signEcpHttpRequest({
+			ec: ecid,
+			method,
+			pathAndQuery,
+			body,
+			privateKey: key,
+		})
+		expect(
+			await stub.authorizeRunCall({
+				runId,
+				signature,
+				method,
+				pathAndQuery,
+				bodySha256,
+			}),
+		).toEqual({
+			ok: false,
+			code: 'lease_ended',
+			normalCompletion,
+			...(runId === 'run_missing'
+				? {}
+				: {
+						owner: {
+							runId,
+							orgId: lease(ecid, runId).orgId,
+							requesterId: 'user_requester',
+						},
+					}),
+		})
+	}
 
 	const rows = new Map(
 		(await stub.listHistory({})).rows.map((row) => [row.runId, row]),
@@ -1300,6 +1458,13 @@ test('history keeps a failure reason and error summary for failed, cancelled and
 			runId: 'run_failed',
 			requesterUserId: 'user_someone_else',
 			orgId: 'org_test',
+		}),
+	).toBeNull()
+	expect(
+		await stub.getStartedRun({
+			runId: 'run_failed',
+			requesterUserId: 'user_requester',
+			orgId: 'org_other',
 		}),
 	).toBeNull()
 }, 60_000)

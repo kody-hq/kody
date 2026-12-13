@@ -286,10 +286,14 @@ keep a **flat connection-shaped** config (`clientId`, endpoints,
 
 ## Account UI
 
-`/@<slug>/-/integrations` lists integrations; a row shows its connections. Deep
-links `/@<slug>/-/integrations/:name` open the parent and highlight the
-connection; user apps also have `/@<slug>/-/integrations/apps/:appSlug` (a
-connection named `apps` resolves at `/@<slug>/-/integrations/apps`).
+`/@<slug>/-/integrations` lists integrations; a row opens its app view,
+`/@<slug>/-/integrations/apps/:appSlug` for user apps or
+`/@<slug>/-/integrations/built-in/:appSlug` for built-ins, where every
+connection is read-only. **Manage connection** links to
+`/@<slug>/-/integrations/:name`, the only route that shows that one connection's
+usage, reconnect, and disconnect controls; **Close** returns to the app view. A
+connection named `apps` or `built-in` resolves at `/@<slug>/-/integrations/apps`
+or `/@<slug>/-/integrations/built-in`.
 
 - **Requested scopes** (next reconnect's request; built-in scopes no longer on
   the menu are dropped) vs **Granted scopes** (provider grant, with missing and

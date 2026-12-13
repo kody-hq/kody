@@ -15,7 +15,7 @@ import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import type { PackageStamp } from './package-stamp.ts'
 import { reportOrgAuditWriteFailure } from './report-org-audit-write-failure.ts'
 
-export const mcpCallAuditAction = 'mcp.call'
+const mcpCallAuditAction = 'mcp.call'
 
 /** Tool result with `isError: true`. The flag is read; the body is not. */
 const mcpToolResultErrorClass = 'McpToolResult'

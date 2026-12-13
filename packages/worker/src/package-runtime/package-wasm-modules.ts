@@ -13,9 +13,9 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /** Inline Wasm bytes ride in the artifact KV value up to this size. */
-export const packageWasmInlineModuleMaxBytes = 4 * 1024 * 1024
+const packageWasmInlineModuleMaxBytes = 4 * 1024 * 1024
 /** Inline Wasm across one artifact; past it, modules go to R2. */
-export const packageWasmInlinePackageMaxBytes = 8 * 1024 * 1024
+const packageWasmInlinePackageMaxBytes = 8 * 1024 * 1024
 
 /** Throws for a sha256 on the admin Wasm denylist (`adminPackageWasmDeny`). */
 export function assertPackageWasmSha256Allowed(
@@ -53,7 +53,7 @@ export async function assertWorkerModulesWasmAllowed(
  * template copies: the bytes stay in the artifact value the template names,
  * so a template never stores a second copy.
  */
-export type WasmModuleStorage =
+type WasmModuleStorage =
 	| { kind: 'inline'; base64: string }
 	| { kind: 'r2'; key: string }
 	| { kind: 'artifact'; kvKey: string }
@@ -119,6 +119,7 @@ export async function writeWasmModuleRecord(input: {
 	env: Env
 	bytes: ArrayBuffer
 	records: WasmModuleRecords
+	forceR2?: boolean
 }): Promise<SerializedWasmModuleRef> {
 	const sha256 = await sha256Hex(input.bytes)
 	if (input.records[sha256]) return { sha256 }
@@ -134,6 +135,7 @@ export async function writeWasmModuleRecord(input: {
 		0,
 	)
 	if (
+		!input.forceR2 &&
 		byteSize <= packageWasmInlineModuleMaxBytes &&
 		inlineBytes + byteSize <= packageWasmInlinePackageMaxBytes
 	) {

@@ -6,9 +6,7 @@ export type MailboxEnv = {
 	MAILBOX?: DurableObjectNamespace
 }
 
-export function mailboxNamespace(
-	env: MailboxEnv,
-): DurableObjectNamespace | null {
+function mailboxNamespace(env: MailboxEnv): DurableObjectNamespace | null {
 	return env.MAILBOX ?? null
 }
 

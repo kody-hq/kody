@@ -15,10 +15,10 @@ import { codemodParentFixAt } from './kody-commit.ts'
 import {
 	createPackageCodemodRun,
 	insertPackageCodemodRunItem,
+	packageHistoryRepairId,
 	updatePackageCodemodRunStatus,
 } from './ledger.ts'
 
-export const packageHistoryRepairId = 'history-repair'
 const historyRepairBranch = `kody/codemod-${packageHistoryRepairId}`
 
 const historyRepairCommitMessage = [
@@ -29,7 +29,7 @@ const historyRepairCommitMessage = [
 	'them back as parents. The files are unchanged and no commit is rewritten.',
 ].join('\n')
 
-export type PackageHistoryRepairStatus =
+type PackageHistoryRepairStatus =
 	| 'repaired'
 	| 'would_repair'
 	| 'proposed'

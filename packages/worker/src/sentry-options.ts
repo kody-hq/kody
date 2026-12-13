@@ -1,7 +1,11 @@
 import type { CloudflareOptions } from '@sentry/cloudflare'
 import type { ErrorEvent, EventHint } from '@sentry/core'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
-import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
+import { redactGuestClaimLinks } from '#universal/guest-claim-link.ts'
+import {
+	errorCauseChainIncludes,
+	getErrorCauseChain,
+} from '@kody-internal/shared/error-message.ts'
 import { isRetryableD1LockSentryEvent } from './d1-retry.ts'
 import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platform-error.ts'
 import { isCloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
@@ -21,14 +25,10 @@ import {
 	isArtifactsOpaqueInternalRetryMessage,
 	isArtifactsRepoLookupTimeoutMessage,
 	isSourceRecoveryOpaqueInternalErrorMessage,
-} from './repo/source-safety-policy.ts'
+} from './repo/source-retry-messages.ts'
 import { isUserCodeError } from './user-code-error.ts'
 
-export {
-	cloudflareArtifactsOpaqueInternalErrorMessage,
-	cloudflareOpaqueInternalErrorMessage,
-	isCloudflareOpaqueInternalErrorMessage,
-} from './cloudflare-opaque-internal-error.ts'
+export { cloudflareOpaqueInternalErrorMessage } from './cloudflare-opaque-internal-error.ts'
 
 function sentryEventMessages(event: ErrorEvent) {
 	return [
@@ -61,6 +61,7 @@ const sensitiveFieldNames = new Set([
 
 /** Query-param names only; do not merge into `sensitiveFieldNames` (would over-redact status/error `code`). */
 const sensitiveQueryParamNames = new Set([
+	'authuser',
 	'ticket',
 	'token',
 	'access_token',
@@ -115,9 +116,9 @@ function redactSensitiveQueryParams(value: string, depth = 0): string {
 }
 
 /** Redact Kody credentials, auth schemes, and secret query params in text. */
-export function redactSentryString(value: string) {
+function redactSentryString(value: string) {
 	return redactSensitiveQueryParams(
-		redactKodyCredentials(value).replace(
+		redactKodyCredentials(redactGuestClaimLinks(value)).replace(
 			credentialSchemePattern,
 			`$1 ${redactedValue}`,
 		),
@@ -335,10 +336,7 @@ export function redactConnectTicket(value: string) {
  * Shared Sentry options for the Cloudflare Worker and Durable Objects.
  * `dsn` may be undefined when Sentry is not configured (local dev / opt-out).
  */
-export function filterRetryableD1LockSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
+function filterRetryableD1LockSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	if (!isRetryableD1LockSentryEvent(event, hint)) return event
 	return null
 }
@@ -362,7 +360,7 @@ export function filterUserCodeErrorSentryEvent(
  * `isCallerFailure`; this `beforeSend` gate is the backstop for any other
  * capture path that still forwards the typed error.
  */
-export function isEntitlementLimitErrorSentryEvent(
+function isEntitlementLimitErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -383,7 +381,7 @@ export function isEntitlementLimitErrorSentryEvent(
 	)
 }
 
-export function filterEntitlementLimitErrorSentryEvent(
+function filterEntitlementLimitErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -398,10 +396,7 @@ export function filterEntitlementLimitErrorSentryEvent(
  * `withSentry` WorkerEntrypoints (e.g. `JobsHost.runJobNow` on a missing job)
  * from capturing them as unhandled.
  */
-export function isMcpCallerErrorSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
+function isMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	if (getErrorCauseChain(hint?.originalException).some(isMcpCallerError)) {
 		return true
 	}
@@ -411,10 +406,7 @@ export function isMcpCallerErrorSentryEvent(
 	)
 }
 
-export function filterMcpCallerErrorSentryEvent(
-	event: ErrorEvent,
-	hint?: EventHint,
-) {
+function filterMcpCallerErrorSentryEvent(event: ErrorEvent, hint?: EventHint) {
 	if (!isMcpCallerErrorSentryEvent(event, hint)) return event
 	return null
 }
@@ -429,7 +421,7 @@ export function filterMcpCallerErrorSentryEvent(
  * Backstop for paths that cannot throw `UserCodeError` (e.g. bundler failures
  * that escape before a marked wrap). Prefer marking at the boundary.
  */
-export function isUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
+function isUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
 	return sentryEventMessages(event).some(
 		(message) =>
 			typeof message === 'string' &&
@@ -438,7 +430,7 @@ export function isUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
+function filterUserModuleBundlerFailureSentryEvent(event: ErrorEvent) {
 	if (!isUserModuleBundlerFailureSentryEvent(event)) return event
 	return null
 }
@@ -493,11 +485,11 @@ export function isExecutorSandboxTimeoutMessage(message: string | undefined) {
 	)
 }
 
-export function isExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
+function isExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
 	return sentryEventMessages(event).some(isExecutorSandboxTimeoutMessage)
 }
 
-export function filterExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
+function filterExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
 	if (!isExecutorSandboxTimeoutSentryEvent(event)) return event
 	return null
 }
@@ -508,7 +500,7 @@ export function filterExecutorSandboxTimeoutSentryEvent(event: ErrorEvent) {
  * already skips them via `isCallerFailure`; this `beforeSend` gate is the
  * backstop for any other capture path that still forwards the plain Error.
  */
-export function isIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
+function isIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
 	return sentryEventMessages(event).some(
 		(message) =>
 			typeof message === 'string' &&
@@ -516,9 +508,7 @@ export function isIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterIntegrationTokenRefreshCallerSentryEvent(
-	event: ErrorEvent,
-) {
+function filterIntegrationTokenRefreshCallerSentryEvent(event: ErrorEvent) {
 	if (!isIntegrationTokenRefreshCallerSentryEvent(event)) return event
 	return null
 }
@@ -576,7 +566,7 @@ export const agentsSdkSqlErrorMessagePrefix = 'SQL query failed:'
 export const durableObjectCodeUpdatedResetMessage =
 	'Durable Object reset because its code was updated.'
 
-export const durableObjectBlockConcurrencyWhileTimeoutResetMessage =
+const durableObjectBlockConcurrencyWhileTimeoutResetMessage =
 	'A call to blockConcurrencyWhile() in a Durable Object waited for too long. The call was canceled and the Durable Object was reset.'
 
 /**
@@ -584,7 +574,7 @@ export const durableObjectBlockConcurrencyWhileTimeoutResetMessage =
  * object (KODY-CLOUDFLARE-3M). Same platform-reset class as memory/CPU /
  * blockConcurrencyWhile timeouts — not an application defect.
  */
-export const durableObjectStorageOperationTimeoutResetMessage =
+const durableObjectStorageOperationTimeoutResetMessage =
 	'Durable Object storage operation exceeded timeout which caused object to be reset.'
 
 /**
@@ -650,7 +640,7 @@ function normalizeDurableObjectStorageObjectResetMessage(message: string) {
 		.replace(/^D1_ERROR:\s*/i, '')
 }
 
-export function isDurableObjectStorageObjectResetMessage(message: string) {
+function isDurableObjectStorageObjectResetMessage(message: string) {
 	return durableObjectStorageObjectResetPattern.test(
 		normalizeDurableObjectStorageObjectResetMessage(message),
 	)
@@ -673,6 +663,18 @@ export function isDurableObjectIsolateResourceLimitResetMessage(
 	)
 }
 
+/** Use at throwaway isolate RPC boundaries, not to filter host-side errors. */
+export function isThrowawayIsolateResourceLimitError(error: unknown) {
+	return errorCauseChainIncludes(
+		error,
+		(message) =>
+			isDurableObjectIsolateResourceLimitResetMessage(message) ||
+			/^(?:Error:\s*)?Worker has exceeded memory limit\.?$/.test(
+				message.trim(),
+			),
+	)
+}
+
 export function isDurableObjectIsolateResetMessage(message: string) {
 	const normalized = normalizeDurableObjectIsolateResetMessage(message)
 	return (
@@ -685,7 +687,7 @@ export function isDurableObjectIsolateResetMessage(message: string) {
 	)
 }
 
-export function isDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
+function isDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -698,7 +700,7 @@ export function isDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
+function filterDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 	if (!isDurableObjectIsolateResetSentryEvent(event)) return event
 	return null
 }
@@ -715,13 +717,13 @@ export function filterDurableObjectIsolateResetSentryEvent(event: ErrorEvent) {
 export const durableObjectOverloadedRequestsQueuedTooLongMessage =
 	'Durable Object is overloaded. Requests queued for too long.'
 
-export const durableObjectOverloadedTooManyRequestsQueuedMessage =
+const durableObjectOverloadedTooManyRequestsQueuedMessage =
 	'Durable Object is overloaded. Too many requests queued.'
 
-export const durableObjectOverloadedTooMuchDataQueuedMessage =
+const durableObjectOverloadedTooMuchDataQueuedMessage =
 	'Durable Object is overloaded. Too much data queued.'
 
-export const durableObjectOverloadedTooManyRequestsTenSecondWindowMessage =
+const durableObjectOverloadedTooManyRequestsTenSecondWindowMessage =
 	'Durable Object is overloaded. Too many requests for the same object within a 10 second window.'
 
 const durableObjectOverloadedMessages = [
@@ -745,7 +747,7 @@ export function isDurableObjectOverloadedMessage(message: string) {
 	)
 }
 
-export function isDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
+function isDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -756,7 +758,7 @@ export function isDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
+function filterDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
 	if (!isDurableObjectOverloadedSentryEvent(event)) return event
 	return null
 }
@@ -777,9 +779,7 @@ export function filterDurableObjectOverloadedSentryEvent(event: ErrorEvent) {
  * Real recovery wraps (missing snapshot, HEAD mismatch, repo not found, …)
  * stay Sentry-visible.
  */
-export function isDroppableCloudflareOpaqueInternalErrorMessage(
-	message: string,
-) {
+function isDroppableCloudflareOpaqueInternalErrorMessage(message: string) {
 	return (
 		isCloudflareOpaqueInternalErrorMessage(message) ||
 		isArtifactsOpaqueInternalRetryMessage(message) ||
@@ -787,7 +787,7 @@ export function isDroppableCloudflareOpaqueInternalErrorMessage(
 	)
 }
 
-export function isCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
+function isCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -800,9 +800,7 @@ export function isCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterCloudflareOpaqueInternalErrorSentryEvent(
-	event: ErrorEvent,
-) {
+function filterCloudflareOpaqueInternalErrorSentryEvent(event: ErrorEvent) {
 	if (!isCloudflareOpaqueInternalErrorSentryEvent(event)) return event
 	return null
 }
@@ -827,7 +825,7 @@ export function filterCloudflareOpaqueInternalErrorSentryEvent(
  * (KODY-8P). Match `hint.originalException` through the cause chain so those
  * remapped events stay filtered the same way as the raw wrapper.
  */
-export function isArtifactsGitTransientHttpErrorSentryEvent(
+function isArtifactsGitTransientHttpErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -841,7 +839,7 @@ export function isArtifactsGitTransientHttpErrorSentryEvent(
 	)
 }
 
-export function filterArtifactsGitTransientHttpErrorSentryEvent(
+function filterArtifactsGitTransientHttpErrorSentryEvent(
 	event: ErrorEvent,
 	hint?: EventHint,
 ) {
@@ -859,7 +857,7 @@ export function filterArtifactsGitTransientHttpErrorSentryEvent(
  * prefix / trailing period) so wrapped forms such as "stream was destroyed"
  * or "Cannot call write after a stream was destroyed" stay Sentry-visible.
  */
-export const mcpAgentSessionDestroyedAbortMessage = 'destroyed'
+const mcpAgentSessionDestroyedAbortMessage = 'destroyed'
 
 function normalizeMcpAgentSessionDestroyedAbortMessage(message: string) {
 	const withoutErrorPrefix = message.trim().replace(/^Error:\s*/i, '')
@@ -868,14 +866,14 @@ function normalizeMcpAgentSessionDestroyedAbortMessage(message: string) {
 		: withoutErrorPrefix
 }
 
-export function isMcpAgentSessionDestroyedAbortMessage(message: string) {
+function isMcpAgentSessionDestroyedAbortMessage(message: string) {
 	return (
 		normalizeMcpAgentSessionDestroyedAbortMessage(message) ===
 		mcpAgentSessionDestroyedAbortMessage
 	)
 }
 
-export function isMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
+function isMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -886,9 +884,7 @@ export function isMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterMcpAgentSessionDestroyedAbortSentryEvent(
-	event: ErrorEvent,
-) {
+function filterMcpAgentSessionDestroyedAbortSentryEvent(event: ErrorEvent) {
 	if (!isMcpAgentSessionDestroyedAbortSentryEvent(event)) return event
 	return null
 }
@@ -900,7 +896,7 @@ export function filterMcpAgentSessionDestroyedAbortSentryEvent(
  * defects. Match only the bare prefixes emitted by `onError` and
  * `CimdFetchError` so wrapped recovery messages stay visible.
  */
-export function isCimdUnknownClientSentryEvent(event: ErrorEvent) {
+function isCimdUnknownClientSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -911,7 +907,7 @@ export function isCimdUnknownClientSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterCimdUnknownClientSentryEvent(event: ErrorEvent) {
+function filterCimdUnknownClientSentryEvent(event: ErrorEvent) {
 	if (!isCimdUnknownClientSentryEvent(event)) return event
 	return null
 }
@@ -928,7 +924,7 @@ export function filterCimdUnknownClientSentryEvent(event: ErrorEvent) {
  * a 500 after the grant write would rotate again). Match only the bare
  * binding sentence so wrapped recovery stays visible.
  */
-export function isCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
+function isCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 	const messages = sentryEventMessages(event).filter(
 		(message): message is string =>
 			typeof message === 'string' && message.trim().length > 0,
@@ -941,9 +937,7 @@ export function isCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 	)
 }
 
-export function filterCloudflareKvTransientHttpErrorSentryEvent(
-	event: ErrorEvent,
-) {
+function filterCloudflareKvTransientHttpErrorSentryEvent(event: ErrorEvent) {
 	if (!isCloudflareKvTransientHttpErrorSentryEvent(event)) return event
 	return null
 }

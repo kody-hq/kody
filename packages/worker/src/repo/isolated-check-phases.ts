@@ -1,6 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
-import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import { isThrowawayIsolateResourceLimitError } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
 import {
 	type CredentialTreeChunk,
@@ -202,14 +201,6 @@ export type IsolatedCheckPhaseRunner = {
 	discard(stagingKey: string): Promise<void>
 }
 
-function isDurableObjectResourceLimitResetError(error: unknown) {
-	// Remap only memory/CPU limits. Deploy resets must keep propagating.
-	return errorCauseChainIncludes(
-		error,
-		isDurableObjectIsolateResourceLimitResetMessage,
-	)
-}
-
 function phaseStep(request: IsolatedCheckPhaseRequest): RepoCheckStep {
 	switch (request.phase) {
 		case 'bundle-chunk':
@@ -294,7 +285,7 @@ export function createIsolatedCheckPhaseRunner(
 					() => stub.runIsolatedCheckPhase(request),
 				)
 			} catch (error) {
-				if (isDurableObjectResourceLimitResetError(error)) {
+				if (isThrowawayIsolateResourceLimitError(error)) {
 					const splitAdvice =
 						request.phase === 'credentials-chunk' &&
 						request.chunk.visit.length === 1

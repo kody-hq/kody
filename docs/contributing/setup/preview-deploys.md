@@ -4,6 +4,20 @@ The GitHub Actions preview workflow creates per-preview Cloudflare resources so
 each PR preview is isolated. See the [setup index](./index.md) for the other
 setup pages.
 
+## Request a PR preview
+
+PR previews are opt-in. For a ready-for-review PR from this repository targeting
+`main`, add the `preview` label or dispatch `preview.yml` with `action=deploy`,
+`target=pr`, and the PR number. Later pushes update a requested preview. A
+`preview-flag:*`, `preview-plan:*`, `preview-seed:*` or
+`preview-vectorize-split` label configures a requested preview but does not
+request one on its own. Advice appears in one PR comment and is not a merge
+requirement. The [workflow routing job](../../../.github/workflows/preview.yml)
+excludes forks, and [request routing](../../../tools/ci/preview-request.ts)
+skips deploys for drafts.
+
+## Preview resources
+
 - App worker: `<preview-worker-name>` (for kody: `kody-pr-<n>`). Generated
   preview config sets `workers_dev: true` so secret-bulk reapply cannot drop the
   `<name>.<subdomain>.workers.dev` trigger (Cloudflare error 1042).
@@ -46,13 +60,19 @@ setup pages.
   `tools/ci/preview-queue-plan.ts` is that rule. Adding a production producer
   without an inline fallback provisions it on the next preview.
 
-When a PR is closed, the cleanup job deletes the preview
-app/platform/runtime/jobs Workers, mock Workers, Queues, per-preview app, audit,
-and jobs D1, KV, R2, the Vectorize index, the per-PR Artifacts namespace (repos
-emptied, then namespace deleted when the API allows), and these per-PR
-resources. It does not delete the committed `kody-preview*` placeholder names,
-the shared Artifacts namespaces `production` / `preview`, or any production
-name.
+When a PR is closed or its `preview` label is removed, the cleanup job deletes
+the preview app/platform/runtime/jobs Workers, mock Workers, Queues, per-preview
+app, audit, and jobs D1, KV, R2, the Vectorize index, the per-PR Artifacts
+namespace (repos emptied, then namespace deleted when the API allows), and these
+per-PR resources. It does not delete the committed `kody-preview*` placeholder
+names, the shared Artifacts namespaces `production` / `preview`, or any
+production name.
+
+The hourly sweep also dispatches cleanup for requested PR previews after seven
+days without a deploy attempt, if the PR head still matches the recorded
+request. It rechecks activity in the same concurrency group as the PR's deploys.
+A subsequent push redeploys if the preview is still requested. Existing open PR
+previews without the opt-in marker are not eligible for idle cleanup.
 
 Leftover preview Workers keep their Durable Object namespaces, and the account
 allows 500. When that cap is hit, every preview deploy fails (Cloudflare code
@@ -139,13 +159,10 @@ and fail the job if any expected worker is missing the deployed commit:
 - jobs: `/health` on the jobs workers.dev URL → `{ ok: true, commit }` (jobs has
   no public hostname; the workflow uses the deploy output URL)
 
-Preview deploys also run `node tools/seed-test-data.ts --remote` after deploy,
-seeding `me@kentcdodds.com` / `ilikecode` (a non-admin account; the `jane`
-companion account is only seeded locally). A `preview-flag:<key>` label on the
-PR adds `--enable-flag <key>` for keys on
-`tools/preview-seed-flag-allowlist.ts`. See `.github/workflows/preview.yml` for
-the exact invocation and
-[Manual preview testing](../preview-manual-testing.md#feature-flags-on-the-preview-seed).
+The [preview workflow](../../../.github/workflows/preview.yml) seeds test data
+after deploy. For accounts and label-driven fixtures, see manual preview
+testing's [seed login](../preview-manual-testing.md#seed-login) and
+[feature flags](../preview-manual-testing.md#feature-flags-on-the-preview-seed).
 
 Preview deploys do **not** set a GitHub Actions `environment:` on the deploy
 job. The preview URL is posted as a PR comment instead.

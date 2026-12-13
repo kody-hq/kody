@@ -284,6 +284,30 @@ test(
 )
 
 test(
+	'variant app: only public bridge methods are exposed to the handler',
+	{ timeout: 120_000 },
+	async () => {
+		const { userId } = await setupAppVariant()
+		const { seen, status, text } = await serveApp(
+			userId,
+			appSource(`		const bridge = appEnv.KODY_RUNTIME
+		out.envHasNoPrototype = Object.getPrototypeOf(appEnv) === null
+		out.storageGet = typeof bridge.packageStorageGet
+		out.storageGetAs = typeof bridge.packageStorageGetAs
+		out.settle = typeof bridge.settle`),
+		)
+		expect({ status, text: text.slice(0, 600) }).toMatchObject({ status: 200 })
+		expect(JSON.parse(text)).toMatchObject({
+			envHasNoPrototype: true,
+			storageGet: 'function',
+			storageGetAs: 'undefined',
+			settle: 'undefined',
+		})
+		expectAOnlyOnOwnRequest(seen)
+	},
+)
+
+test(
 	'variant app: package code cannot use the per-package bridge entry points without the wrapper capability',
 	{ timeout: 120_000 },
 	async () => {

@@ -104,6 +104,15 @@ export function isRetryableDeployFailure(logText: string) {
 	return retryableDeployFailurePatterns.some((pattern) => pattern.test(text))
 }
 
+export function isRetryableSecretSyncFailure(output: string) {
+	const text = stripLogAnsi(output)
+	return (
+		isRetryableDeployFailure(text) ||
+		(!isPermanentCloudflareAuthFailure(text) &&
+			/An unknown error has occurred\.[^\r\n]*\[code:\s*10002\]/i.test(text))
+	)
+}
+
 /**
  * Playwright prints this when `webServer.command` exits before `/health`
  * is reachable. No tests ran. Safe to retry once — a real config bug
@@ -234,6 +243,15 @@ export function isRetryableWranglerDeployFailure(output: string) {
 	)
 }
 
+export function isRetryableD1MigrationFailure(output: string) {
+	const text = stripLogAnsi(output)
+	return (
+		isRetryableWranglerDeployFailure(text) ||
+		(!isPermanentCloudflareAuthFailure(text) &&
+			/D1 DB is overloaded\b|\[code:\s*7429\]/i.test(text))
+	)
+}
+
 export function isWranglerD1MigrationsApply(args: ReadonlyArray<string>) {
 	return args[0] === 'd1' && args[1] === 'migrations' && args[2] === 'apply'
 }
@@ -313,12 +331,14 @@ export async function runWranglerDeployWithRetry(input: {
 	env?: NodeJS.ProcessEnv
 	maxAttempts?: number
 	baseDelayMs?: number
+	isRetryable?: (output: string) => boolean
 	sleep?: (ms: number) => Promise<void>
 	run?: WranglerDeployRun
 	log?: (line: string) => void
 }) {
 	const maxAttempts = input.maxAttempts ?? wranglerDeployRetryMaxAttempts
 	const baseDelayMs = input.baseDelayMs ?? wranglerDeployRetryBaseDelayMs
+	const isRetryable = input.isRetryable ?? isRetryableWranglerDeployFailure
 	const wait =
 		input.sleep ??
 		((ms: number) =>
@@ -341,7 +361,7 @@ export async function runWranglerDeployWithRetry(input: {
 		const crashAfterRace =
 			sawSubdomainRace && isWranglerCrashAfterSubdomainRace(combined)
 		sawSubdomainRace ||= subdomainRace
-		if (!crashAfterRace && !isRetryableWranglerDeployFailure(combined)) {
+		if (!crashAfterRace && !isRetryable(combined)) {
 			return last
 		}
 		// The 10007 race heals over tens of seconds, not the 1-4s base backoff.

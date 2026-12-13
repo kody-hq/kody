@@ -5,11 +5,7 @@ import {
 } from './dispatch-queue-producer.ts'
 import { parseWebhookJsonBody } from './params.ts'
 
-export {
-	webhookDispatchPayloadKvKey,
-	webhookDispatchPayloadKvPrefix,
-	webhookDispatchPayloadTtlSeconds,
-} from './dispatch-queue-producer.ts'
+export { webhookDispatchPayloadTtlSeconds } from './dispatch-queue-producer.ts'
 
 export async function storeWebhookDispatchPayload(input: {
 	kv: Pick<KVNamespace, 'put'>
@@ -24,7 +20,7 @@ export async function storeWebhookDispatchPayload(input: {
 	return key
 }
 
-export async function loadWebhookDispatchPayload(input: {
+async function loadWebhookDispatchPayload(input: {
 	kv: Pick<KVNamespace, 'get'>
 	key: string
 	expectedUserId: string
@@ -43,7 +39,7 @@ export async function loadWebhookDispatchPayload(input: {
  * to be triaged, instead of the queue-lifetime TTL. Returns false when the
  * body is already gone.
  */
-export const webhookDispatchParkedPayloadTtlSeconds = 14 * 24 * 60 * 60
+const webhookDispatchParkedPayloadTtlSeconds = 14 * 24 * 60 * 60
 
 export async function retainParkedWebhookDispatchPayload(input: {
 	kv: Pick<KVNamespace, 'get' | 'put'>

@@ -66,7 +66,7 @@ export const defaultNewCredentialFillPlacement: CredentialFillPlacement = {
 }
 
 /** Human-readable parts for errors and UI (`headers`, `query`, `path`, `body`). */
-export function fillPlacementPartLabels(
+function fillPlacementPartLabels(
 	placement: CredentialFillPlacement | null,
 ): Array<string> {
 	if (placement === null) return ['headers', 'query', 'path', 'body']
@@ -163,7 +163,7 @@ export function fillPlacementAllowsUnderResolution(
 }
 
 /** One label for logs and refusal messages (`header Authorization`, `body`, …). */
-export function fillPlacementSiteLabel(site: CredentialFillSite): string {
+function fillPlacementSiteLabel(site: CredentialFillSite): string {
 	switch (site.part) {
 		case 'header':
 			return `header ${site.name}`

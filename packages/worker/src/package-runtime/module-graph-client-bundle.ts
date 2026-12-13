@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	getPackageAppClientExternals,
@@ -45,6 +46,8 @@ import {
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import { iterateModuleSourceTexts } from './runtime-source-modules.ts'
 import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
+import { readClientBundleFromRpc } from './client-bundle-rpc.ts'
+import { streamBundleSnapshot } from './bundle-rpc-stream.ts'
 
 /**
  * Browser-side bundle for `package.json#kody.app.client`.
@@ -209,7 +212,7 @@ type EsbuildPluginBuild = {
  * inline it. This plugin applies the same rule as `isDeclaredClientExternal`,
  * so what stays external is exactly what the import map is expected to map.
  */
-export function createClientExternalsPlugin(externals: ReadonlyArray<string>) {
+function createClientExternalsPlugin(externals: ReadonlyArray<string>) {
 	return {
 		name: 'kody-package-app-client-externals',
 		setup(build: EsbuildPluginBuild) {
@@ -301,7 +304,26 @@ function createClientWasmExternalReader(input: {
 	}
 }
 
-export async function buildKodyAppClientBundle(input: {
+export async function buildKodyAppClientBundle(
+	input: Parameters<typeof buildKodyAppClientBundleLocal>[0],
+): ReturnType<typeof buildKodyAppClientBundleLocal> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		const { env, sourceFiles, ...options } = input
+		return readClientBundleFromRpc(
+			env,
+			await appCompute().client(
+				options,
+				streamBundleSnapshot({ sourceFiles }),
+				Boolean(env),
+			),
+		)
+	} else {
+		return buildKodyAppClientBundleLocal(input)
+	}
+}
+
+async function buildKodyAppClientBundleLocal(input: {
 	sourceFiles: Record<string, string>
 	entryPoint: string
 	rootManifest?: AuthoredPackageJson
@@ -316,7 +338,7 @@ export async function buildKodyAppClientBundle(input: {
 		path: input.entryPoint,
 	})
 	if (!entryPoint) {
-		throw new Error(
+		throw new McpCallerError(
 			`${bundleLabel} entry was not found in the package source. Point package.json#kody.app.client at a .ts, .tsx, .js, or .jsx file in the repo.`,
 		)
 	}

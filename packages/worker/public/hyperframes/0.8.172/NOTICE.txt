@@ -1,0 +1,6 @@
+HyperFrames 0.8.172
+https://github.com/heygen-com/hyperframes
+Apache License, Version 2.0 (see LICENSE.txt).
+
+The three JavaScript bundles are unmodified distributions from hyperframes@0.8.172.
+Kody serves them as text and runs them inside the isolated presenter frame.

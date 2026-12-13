@@ -15,7 +15,7 @@ import {
 	UserDeleteBlockedSoleOwnerError,
 } from '#worker/orgs/soft-delete.ts'
 
-export const guestPurgeBatchSize = 10
+const guestPurgeBatchSize = 10
 
 export type GuestPurgeResult = {
 	scanned: number

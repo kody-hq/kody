@@ -167,7 +167,7 @@ async function seedOwnerPackageApp(
 		.run()
 }
 
-async function seedOwnerSessionCookie() {
+async function seedOwnerSessionCookie(secure = true) {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)
@@ -204,7 +204,7 @@ async function seedOwnerSessionCookie() {
 			email: ownerEmail,
 			rememberMe: false,
 		},
-		true,
+		secure,
 	)
 	return setCookie.split(';')[0] ?? ''
 }
@@ -263,7 +263,7 @@ test.each(['app', 'org'] as const)(
 	'package-app OAuth accepts every live verified %s hostname for the client',
 	async (bindingKind) => {
 		configureOrigins()
-		await seedOwnerSessionCookie()
+		const cookie = await seedOwnerSessionCookie()
 		const ownerId = testStableUserIdFromEmail(ownerEmail)
 		const foreignEmail = 'pkg-oauth-foreign@example.com'
 		if (bindingKind === 'app') {
@@ -319,7 +319,7 @@ test.each(['app', 'org'] as const)(
 		await addHostname('taken-down')
 		await addHostname('foreign', 'active', 'active', true)
 
-		const authorizeFor = async (label: string) => {
+		const authorizeFor = async (label: string, init?: RequestInit) => {
 			const url = new URL(packageAppOauthPaths.authorize, appOrigin)
 			url.searchParams.set('response_type', 'code')
 			url.searchParams.set('client_id', `${ownerUsername}/demo`)
@@ -329,7 +329,7 @@ test.each(['app', 'org'] as const)(
 			)
 			url.searchParams.set('code_challenge', 'a'.repeat(43))
 			url.searchParams.set('code_challenge_method', 'S256')
-			return workerFetch(url)
+			return workerFetch(url, init)
 		}
 
 		for (const label of ['a-first', 'z-second']) {
@@ -378,7 +378,9 @@ test.each(['app', 'org'] as const)(
 			'taken-down',
 			'foreign',
 		]) {
-			const response = await authorizeFor(label)
+			const response = await authorizeFor(label, {
+				headers: { Cookie: cookie },
+			})
 			if (!(response instanceof Response))
 				throw new Error('Expected redirect refusal')
 			expect(response.status).toBe(400)
@@ -764,7 +766,7 @@ test('package-app OAuth login on a real owner subdomain redirects to authorize w
 
 test('local inline package-app OAuth keeps its request origin through consent', async () => {
 	configureOrigins()
-	const sessionCookie = await seedOwnerSessionCookie()
+	const sessionCookie = await seedOwnerSessionCookie(false)
 	const mutableEnv = env as unknown as Record<string, string | undefined>
 	const previousLocalDev = mutableEnv.WRANGLER_IS_LOCAL_DEV
 	mutableEnv.WRANGLER_IS_LOCAL_DEV = 'true'
@@ -911,19 +913,7 @@ async function buildDemoAuthorizeUrl() {
 	return authorizeUrl
 }
 
-function expectDemoRetryLink(html: string) {
-	const href = /href="([^"]+)"/.exec(html)?.[1]?.replaceAll('&amp;', '&')
-	const retry = new URL(href ?? '')
-	// Retry restarts sign-in on the redirect host and returns to the app's
-	// path address there.
-	expect(retry.origin).toBe(`https://${ownerUsername}.packages.isolated.test`)
-	expect(retry.pathname).toBe(packageAppOauthPaths.login)
-	expect(retry.searchParams.get('org')).toBe(ownerUsername)
-	expect(retry.searchParams.get('app')).toBe('demo')
-	expect(retry.searchParams.get('return_to')).toBe('/demo')
-}
-
-test('signed-out authorize sends to /login once, then renders a retry page instead of looping', async () => {
+test('signed-out authorize handles existing and missing clients uniformly', async () => {
 	configureOrigins()
 	await seedOwnerSessionCookie()
 	const authorizeUrl = await buildDemoAuthorizeUrl()
@@ -946,7 +936,24 @@ test('signed-out authorize sends to /login once, then renders a retry page inste
 	expect(second.status).toBe(400)
 	expect(second.headers.get('Location')).toBeNull()
 	expect(second.headers.get('Content-Type')).toContain('text/html')
-	expectDemoRetryLink(await second.text())
+	const errorPage = await second.text()
+	expect(errorPage).toContain('Sign in again from the app to continue.')
+	const unknown = new URL(authorizeUrl)
+	unknown.searchParams.set('client_id', `${ownerUsername}/missing`)
+	const unknownFirst = await workerFetch(unknown)
+	if (!(unknownFirst instanceof Response))
+		throw new Error('Expected login redirect')
+	expect(unknownFirst.status).toBe(first.status)
+	const unknownLogin = new URL(unknownFirst.headers.get('Location') ?? '')
+	expect(unknownLogin.pathname).toBe(login.pathname)
+	const unknownSecond = await workerFetch(
+		new URL(unknownLogin.searchParams.get('redirectTo') ?? '', appOrigin),
+	)
+	if (!(unknownSecond instanceof Response))
+		throw new Error('Expected error page')
+	expect(unknownSecond.status).toBe(second.status)
+	expect(unknownSecond.headers.get('Location')).toBeNull()
+	await expect(unknownSecond.text()).resolves.toBe(errorPage)
 })
 
 test('authorize clears a live session the app gate refuses instead of bouncing through /login', async () => {
@@ -967,7 +974,9 @@ test('authorize clears a live session the app gate refuses instead of bouncing t
 		const setCookie = response.headers.get('Set-Cookie') ?? ''
 		expect(setCookie).toContain('kody_session=')
 		expect(setCookie).toContain('Max-Age=0')
-		expectDemoRetryLink(await response.text())
+		expect(await response.text()).toContain(
+			'Sign in again from the app to continue.',
+		)
 	} finally {
 		await env.APP_DB.prepare(
 			`UPDATE users SET suspended_at = NULL WHERE email = ?`,

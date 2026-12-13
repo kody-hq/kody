@@ -36,14 +36,15 @@ test.describe('shared form controls', () => {
 	test('Checkbox shows mixed state for a partly selected group', async ({
 		page,
 	}) => {
-		const all = page.getByRole('checkbox', { name: 'Select all' })
+		const choice = page.locator('[data-ui-gallery-section="choice"]')
+		const all = choice.getByRole('checkbox', { name: 'Select all' })
 		await expect(all).toHaveJSProperty('indeterminate', true)
 		await all.focus()
 		await page.keyboard.press('Space')
 		await expect(all).toBeChecked()
 		await expect(all).toHaveJSProperty('indeterminate', false)
-		await expect(page.getByRole('checkbox', { name: 'Item 2' })).toBeChecked()
-		await page.getByRole('checkbox', { name: 'Item 1' }).click()
+		await expect(choice.getByRole('checkbox', { name: 'Item 2' })).toBeChecked()
+		await choice.getByRole('checkbox', { name: 'Item 1' }).click()
 		await expect(all).toHaveJSProperty('indeterminate', true)
 	})
 
@@ -74,6 +75,22 @@ test.describe('shared form controls', () => {
 		await expect(disabled).toBeDisabled()
 		await expect(disabled).toHaveAttribute('aria-checked', 'true')
 	})
+})
+
+test('gallery account menus open the sample picker', async ({ page }) => {
+	await page.goto('/dev/ui#account-switcher')
+	await waitForClientHydration(page)
+	const phone = page.getByTestId('site-menu-account')
+	await phone.getByTestId('switch-account').click()
+	await expect(
+		phone.getByRole('button', { name: /Sign in again/ }),
+	).toBeVisible()
+	await page.getByTestId('account-menu').click()
+	const avatar = page.getByTestId('account-menu-panel')
+	await avatar.getByTestId('switch-account').click()
+	await expect(
+		avatar.getByRole('menuitem', { name: /Sign in again/ }),
+	).toBeVisible()
 })
 
 test.describe('Dialog', () => {

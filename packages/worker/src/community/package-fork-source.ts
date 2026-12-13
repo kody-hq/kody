@@ -21,7 +21,11 @@ export async function resolvePackageForkSource(
 		username: identity.handle,
 		kodyId: input.kodyId,
 	})
-	if (page?.kind !== 'package' || !page.savedPackage) return null
+	if (!page) return null
+	if (page.kind === 'redirect') {
+		return { ownerId: page.userId, packageId: page.packageId }
+	}
+	if (!page.savedPackage) return null
 	return {
 		ownerId: page.userId as OwnerId,
 		packageId: page.savedPackage.id,

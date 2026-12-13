@@ -14,7 +14,7 @@ export const inboundInlinePngContentId = 'chart@inbound.test'
  * inline PNG. Callers pick `minRawBytes` (the large-inbound test uses
  * ~575 KiB, under the 768 KiB platform cap). Not a real customer MIME.
  */
-export function createMultipartRelatedInlinePngRawMime(input: {
+function createMultipartRelatedInlinePngRawMime(input: {
 	from: string
 	to: string
 	subject: string

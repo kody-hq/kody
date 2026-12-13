@@ -1,4 +1,5 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { sessionGuestClaimPath } from '#universal/guest-claim-link.ts'
 import {
 	guestClaimCapabilityName,
 	guestClaimFinishCapabilityName,
@@ -20,7 +21,7 @@ const invitePeople = 'invite people'
 const publishPublic = 'publish public or internet-visible packages'
 
 /** Capabilities a guest can never call, with the plain-words reason. */
-export const guestBlockedCapabilities: Readonly<Record<string, string>> = {
+const guestBlockedCapabilities: Readonly<Record<string, string>> = {
 	secretSet: storeCredentials,
 	secretSetMany: storeCredentials,
 	secretProviderBind: storeCredentials,
@@ -31,10 +32,14 @@ export const guestBlockedCapabilities: Readonly<Record<string, string>> = {
 	integrationSave: connectIntegrations,
 	integrationDeviceConnectStart: connectIntegrations,
 	integrationDeviceConnectPoll: connectIntegrations,
+	mcpServerAdd: connectIntegrations,
+	mcpServerReconnect: connectIntegrations,
+	mcpServerRefresh: connectIntegrations,
 	orgCreate: joinOrgs,
 	inviteAccept: joinOrgs,
 	inviteLinkAccept: joinOrgs,
 	inviteCreate: invitePeople,
+	accessGrant: invitePeople,
 	inviteLinkCreate: invitePeople,
 	teamMemberAdd: invitePeople,
 	packageCollaboratorSet: invitePeople,
@@ -68,10 +73,6 @@ export function guestBlockedReason(
 		}
 	}
 	return null
-}
-
-export function isGuestCaller(callerContext: McpCallerContext) {
-	return Boolean(callerContext.user?.guestExpiresAt)
 }
 
 export async function guestRestrictionError(input: {
@@ -128,23 +129,27 @@ export async function assertGuestCapabilityAllowed(input: {
 	})
 }
 
-/** guest_claim_required for a website write by a guest in the read-only hold. */
-export async function guestHoldWriteError(input: {
+export async function guestWebsiteWriteError(input: {
 	env: GuestSecretEnv
 	baseUrl: string
 	email: string
 	personId: string
+	capability?: { name: string; args?: unknown }
 }) {
 	if (!isGuestEmail(input.email)) return null
 	const guest = await readGuestAccountByPerson(input.env.APP_DB, input.personId)
-	if (!guest || guest.claimedAt || guestPhase(guest.expiresAt) !== 'hold') {
-		return null
-	}
-	return await guestRestrictionError({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		personId: input.personId,
-		blocked: 'saving changes',
-		code: 'guest_claim_required',
-	})
+	if (!guest || guest.claimedAt) return null
+	const hold = guestPhase(guest.expiresAt) === 'hold'
+	const blocked = hold
+		? 'saving changes'
+		: input.capability &&
+			guestBlockedReason(input.capability.name, input.capability.args)
+	if (!blocked) return null
+	return new GuestRestrictionError(
+		guestErrorPayload({
+			blocked,
+			code: hold ? 'guest_claim_required' : 'guest_not_allowed',
+			claimUrl: new URL(sessionGuestClaimPath, input.baseUrl).href,
+		}),
+	)
 }

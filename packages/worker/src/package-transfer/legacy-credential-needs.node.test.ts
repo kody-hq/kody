@@ -14,10 +14,12 @@ import { openCredentialClient } from '#worker/credentials/credential-client.ts'
 import { verifyCredentialClientHandle } from '#worker/credentials/credential-client-handle.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
+	buildPublishedBundleArtifactKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { scanCredentialSourceUsage } from '#worker/package-transfer/credentials.ts'
+import { readCredentialNeedsForPrune } from '#worker/package-transfer/credential-needs-for-scan.ts'
 import { resolveSavedPackageImport } from '#worker/package-runtime/package-import-resolution.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -867,6 +869,30 @@ test('publish prunes only undeclared mappings, at the serving commit, and audits
 	])
 })
 
+function retainFixtureBundles(
+	identity: { sourceId: string; publishedCommit: string },
+	dependencies: Array<unknown>,
+) {
+	for (const kind of ['module', 'importable-module'] as const) {
+		const target = {
+			...identity,
+			kind,
+			entryPoint: 'index.ts',
+			artifactName: '.',
+		}
+		kvValues.set(
+			buildPublishedBundleArtifactKvKey(target),
+			JSON.stringify({
+				...target,
+				version: 1,
+				mainModule: 'index.js',
+				modules: { 'index.js': 'export default 1' },
+				dependencies,
+			}),
+		)
+	}
+}
+
 test('pruning keeps mappings declared by nested pinned or pending dependencies', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareExampleNeed(sqlite, 'alpha')
@@ -887,6 +913,8 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 		FROM published_bundle_artifacts WHERE source_id = 'src-gamma';
 	`)
 	const pending = { sourceId: 'src-gamma', publishedCommit: 'commit-2' }
+	const gammaPins = [{ sourceId: 'src-alpha', publishedCommit: 'commit-1' }]
+	retainFixtureBundles({ ...pending, publishedCommit: 'commit-1' }, gammaPins)
 	kvValues.set(
 		buildPublishedCredentialNeedsKvKey(pending),
 		JSON.stringify([
@@ -978,6 +1006,7 @@ test('pruning keeps mappings declared by nested pinned or pending dependencies',
 		FROM published_bundle_artifacts WHERE id = 'pending-gamma';
 	`)
 	const next = { sourceId: 'src-gamma', publishedCommit: 'commit-3' }
+	retainFixtureBundles(next, gammaPins)
 	const manifest = kvValues.get(
 		buildPublishedSourceManifestSnapshotKvKey(pending),
 	)!
@@ -1096,7 +1125,95 @@ test('an older stored closure does not hide a live webhook mapping from transfer
 	).toEqual({ stale: 0, deleted: 0, unreadable: true })
 })
 
-test('stale mapping cleanup preserves an unreadable importer and returns the next page', async () => {
+test('cleanup names the missing revision and does not trust a newer bundle row', async () => {
+	const { sqlite, db } = await seedCredential()
+	const identity = { sourceId: 'src-beta', publishedCommit: 'commit-1' }
+	const scan = () =>
+		readCredentialNeedsForPrune({
+			env: testEnv(db),
+			ownerId: src,
+			...identity,
+		})
+	sqlite
+		.prepare(
+			"UPDATE published_bundle_artifacts SET published_commit = 'commit-2' WHERE source_id = 'src-beta'",
+		)
+		.run()
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey(identity),
+		JSON.stringify({
+			version: 1,
+			...identity,
+			manifestContent: JSON.stringify({
+				name: '@bradhave/beta',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Example package.' },
+			}),
+		}),
+	)
+	expect(await scan()).toEqual({
+		unreadableReason:
+			'No published_bundle_artifacts rows with dependencies_json for @bradhave/beta at commit commit-1 (source src-beta). Republish this package to regenerate its bundle dependency metadata.',
+	})
+	retainFixtureBundles(identity, [gammaDependency])
+	const largeKey = buildPublishedBundleArtifactKvKey({
+		...identity,
+		kind: 'importable-module',
+		entryPoint: 'index.ts',
+		artifactName: '.',
+	})
+	kvValues.set(
+		largeKey,
+		JSON.stringify({
+			...JSON.parse(kvValues.get(largeKey)!),
+			modules: { 'index.js': 'x'.repeat(17 * 1024 * 1024) },
+		}),
+	)
+	kvValues.set(
+		buildPublishedSourceManifestSnapshotKvKey({
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-1',
+		}),
+		JSON.stringify({
+			version: 1,
+			sourceId: 'src-gamma',
+			publishedCommit: 'commit-1',
+			manifestContent: JSON.stringify({
+				name: '@bradhave/gamma',
+				exports: { '.': './index.ts' },
+				kody: { description: 'Fixture' },
+			}),
+		}),
+	)
+	expect(await scan()).toMatchObject({
+		checkedVersions: [
+			['src-beta', 'commit-1'],
+			['src-gamma', 'commit-1'],
+		],
+	})
+	const largeBundle = kvValues.get(largeKey)!
+	kvValues.set(largeKey, largeBundle.slice(0, -1))
+	expect(await scan()).toEqual({
+		unreadableReason: expect.stringContaining(
+			'Retained bundle dependencies could not be read for @bradhave/beta',
+		),
+	})
+	kvValues.set(largeKey, largeBundle)
+	sqlite.exec(`
+		UPDATE entity_sources SET published_commit = 'commit-2' WHERE id = 'src-beta';
+		UPDATE published_bundle_artifacts
+		SET published_commit = 'commit-1', artifact_name = '.', dependencies_json = '[]'
+		WHERE source_id = 'src-beta';
+	`)
+	expect(await scan()).toMatchObject({
+		checkedVersions: [
+			['src-beta', 'commit-1'],
+			['src-gamma', 'commit-1'],
+		],
+	})
+})
+
+test('stale mapping cleanup refuses an incomplete page and paginates after repair', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const putManifest = (kodyId: string, imports?: string) => {
 		const identity = { sourceId: `src-${kodyId}`, publishedCommit: 'commit-1' }
@@ -1137,17 +1254,34 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 	)
 	const map =
 		sqlite.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
-		VALUES (?, ?, ?, 'removed', 'org', ?, ?, ?)`)
-	map.run('map-beta', src, pkgB, JSON.stringify([credentialId]), now, now)
-	for (let index = 0; index < 20; index += 1) {
+		VALUES (?, ?, ?, ?, 'org', ?, ?, ?)`)
+	map.run(
+		'map-beta',
+		src,
+		pkgB,
+		'example',
+		JSON.stringify([credentialId]),
+		now,
+		now,
+	)
+	const addCleanupCandidate = (index: number) => {
 		const kodyId = `cleanup-${index}`
 		const id = addPackage(sqlite, kodyId, 'export default () => 1')
 		sqlite
 			.prepare('UPDATE entity_sources SET entity_id = ? WHERE id = ?')
 			.run(id, `src-${kodyId}`)
 		putManifest(kodyId)
-		map.run(`map-${kodyId}`, src, id, JSON.stringify([credentialId]), now, now)
+		map.run(
+			`map-${kodyId}`,
+			src,
+			id,
+			'removed',
+			JSON.stringify([credentialId]),
+			now,
+			now,
+		)
 	}
+	for (let index = 0; index < 19; index += 1) addCleanupCandidate(index)
 	const ctx = {
 		env: { ...testEnv(db), AUDIT_DB: createAuditTestDb() },
 		callerContext: createMcpCallerContext({
@@ -1163,6 +1297,17 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 		}),
 	}
 	const cleanup = adminStaleCredentialMappingsCleanupCapability.handler
+	await expect(cleanup({ org_id: src }, ctx)).rejects.toThrow(
+		'Credential cleanup refused: the scan is incomplete for @bradhave/beta. Stored credential needs are missing for src-beta@commit-1. No mappings were returned or deleted.',
+	)
+	await expect(cleanup({ org_id: src, apply: true }, ctx)).rejects.toThrow(
+		'Credential cleanup refused: the scan is incomplete',
+	)
+	expect(
+		sqlite.prepare('SELECT COUNT(*) AS count FROM credential_mappings').get(),
+	).toEqual({ count: 20 })
+	declareExampleNeed(sqlite, 'beta')
+	addCleanupCandidate(19)
 	const preview = await cleanup({ org_id: src, apply: false }, ctx)
 	expect(preview).toMatchObject({ applied: false, deleted_count: 0 })
 	expect(preview.fingerprint).toMatch(/^[a-f0-9]{64}$/)
@@ -1174,8 +1319,9 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 		credentials: [{ id: credentialId, name: 'API_KEY' }],
 		mapping_id: expect.stringMatching(/^map-cleanup-\d+$/),
 		target: 'org',
-		reason:
-			'The need is no longer declared by the published package or its dependencies.',
+		reason: expect.stringMatching(
+			/^No checked package version declares or resolves this need\. Checked stored credential needs and manifests for: src-cleanup-\d+@commit-1\.$/,
+		),
 	})
 	const changedId = preview.stale_mappings[0]!.mapping_id
 	sqlite
@@ -1214,15 +1360,9 @@ test('stale mapping cleanup preserves an unreadable importer and returns the nex
 	expect(first.next_cursor).not.toBeNull()
 	const second = await apply(first.next_cursor!)
 	expect(second.next_cursor).toBeNull()
-	expect(first.packages_unreadable + second.packages_unreadable).toBe(1)
+	expect(first.packages_unreadable + second.packages_unreadable).toBe(0)
 	expect([...first.unreadable_packages, ...second.unreadable_packages]).toEqual(
-		[
-			{
-				package: expect.stringMatching(/\/beta$/),
-				reason:
-					'Published credential needs or dependency needs could not be fully determined.',
-			},
-		],
+		[],
 	)
 	expect(first.deleted_count + second.deleted_count).toBe(20)
 	expect(first.stale_mappings.length + second.stale_mappings.length).toBe(20)

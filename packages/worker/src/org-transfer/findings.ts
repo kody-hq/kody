@@ -15,7 +15,13 @@ export const orgTransferFindingCodes = [
 	'package_app_host_label_too_long',
 	// Selected-package transfer (adminPackageTransfer) blockers.
 	'package_not_in_source',
+	'enablements_left_live_in_source',
+	'webhook_enablement_left_in_source',
 	'old_org_importer',
+	'pinned_dependency_stays_in_source',
+	'transfer_dependency_cycle',
+	'dependency_rewrite_invalid',
+	'dependency_rewrite_target_unavailable',
 	'old_org_source_reference',
 	'event_edge_broken',
 	'webhook_signing_secret_missing',
@@ -29,6 +35,7 @@ export const orgTransferFindingCodes = [
 	// Refusals raised by apply itself.
 	'orphans_present',
 	'plan_drifted',
+	'job_running',
 	'actor_not_authorized',
 	// Warnings: the move proceeds but needs attention.
 	'package_source_missing',
@@ -52,7 +59,16 @@ export const orgTransferFindingCodes = [
 	'post_commit_step_failed',
 ] as const
 
-export type OrgTransferFindingCode = (typeof orgTransferFindingCodes)[number]
+export function runningTransferJobFinding(jobId: string): OrgTransferFinding {
+	return {
+		code: 'job_running',
+		message: `Job ${jobId} is running; retry.`,
+		table: 'jobs',
+		subject: jobId,
+	}
+}
+
+type OrgTransferFindingCode = (typeof orgTransferFindingCodes)[number]
 
 /**
  * One machine-readable issue. `table` and `subject` name what it is about

@@ -58,7 +58,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		name: 'login',
 		summary: 'Sign in to Kody in the browser (or with a device code)',
 		usage: [
-			'kody login [--mcp-url <url>] [--org <slug>] [--no-browser | --device]',
+			'kody login [--mcp-url <url>] [--api-url <url>] [--org <slug>] [--no-browser | --device | --desktop]',
 		],
 		flags: [
 			[
@@ -67,12 +67,52 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			],
 			['--no-browser', 'Print the sign-in URL instead of opening a browser'],
 			['--device', 'Sign in with a device code (headless machines)'],
+			['--desktop', 'Approve sign-in using the Kody desktop app'],
+			[
+				'--account <account>',
+				'Require the browser login to match this saved account',
+			],
 			mcpUrlFlag,
+			apiUrlFlag,
+		],
+	},
+	{
+		name: 'account',
+		summary: 'List, switch or add saved Kody accounts',
+		usage: ['kody account <command> [flags]'],
+		subcommands: [
+			{
+				name: 'list',
+				summary: 'Show saved accounts and mark the active one',
+				usage: ['kody account list [--json]'],
+				flags: [jsonFlag, mcpUrlFlag, apiUrlFlag],
+			},
+			{
+				name: 'use',
+				summary: 'Switch the default saved account',
+				usage: ['kody account use <account>'],
+				flags: [mcpUrlFlag, apiUrlFlag],
+			},
+			{
+				name: 'add',
+				summary: 'Sign in to another account without removing saved accounts',
+				usage: ['kody account add [--org <slug>] [--no-browser]'],
+				flags: [
+					['--org <slug>', 'Bind the login to this org'],
+					[
+						'--no-browser',
+						'Print the sign-in URL instead of opening a browser',
+					],
+					mcpUrlFlag,
+					apiUrlFlag,
+				],
+			},
 		],
 	},
 	{
 		name: 'logout',
-		summary: 'Remove the active org login (or one org with --org)',
+		summary:
+			'Remove the active org login for the selected API host (or one org with --org)',
 		usage: ['kody logout [--org <slug>] [--mcp-url <url>] [--api-url <url>]'],
 		flags: [
 			['--org <slug>', 'Remove only this org login'],
@@ -82,21 +122,22 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 	},
 	{
 		name: 'org',
-		summary: 'List logged-in orgs or switch the active org',
+		summary: 'List logged-in orgs or switch the active org (per API host)',
 		usage: ['kody org <command> [flags]'],
 		subcommands: [
 			{
 				name: 'list',
-				summary: 'Show logged-in orgs and mark the active one',
-				usage: ['kody org list [--json] [--mcp-url <url>]'],
-				flags: [jsonFlag, mcpUrlFlag],
+				summary:
+					'Show logged-in orgs and mark the active one for the selected API host',
+				usage: ['kody org list [--json] [--mcp-url <url>] [--api-url <url>]'],
+				flags: [jsonFlag, mcpUrlFlag, apiUrlFlag],
 			},
 			{
 				name: 'use',
 				summary:
-					'Switch the active org (interactive chooser without a slug on a TTY)',
-				usage: ['kody org use [<slug>] [--mcp-url <url>]'],
-				flags: [mcpUrlFlag],
+					'Switch the active org for the selected API host (interactive chooser without a slug on a TTY)',
+				usage: ['kody org use [<slug>] [--mcp-url <url>] [--api-url <url>]'],
+				flags: [mcpUrlFlag, apiUrlFlag],
 			},
 		],
 	},
@@ -114,7 +155,7 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 			{
 				name: 'bootstrap',
 				summary:
-					'Redeem a kody_bc_… code (or mint a narrower one with --scopes) into the saved CLI credential',
+					'Redeem a kody_bc_… code (or mint a narrower one with --scopes) into the per-API-host CLI credential',
 				usage: [
 					'kody auth bootstrap (--code <kody_bc_…> | --scopes <list>) [--lifetime short|long | --idle-ttl-seconds <n> --max-lifetime-seconds <n>]',
 					'                    [--token <token>] [--mcp-url <url>] [--api-url <url>]',
@@ -143,6 +184,30 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 					tokenFlag,
 					mcpUrlFlag,
 					apiUrlFlag,
+				],
+			},
+			{
+				name: 'oidc',
+				summary:
+					'Exchange a CI OIDC token for a short-lived agent profile token',
+				usage: [
+					'kody auth oidc --org <slug> --profile <name|prf_id> [--token-env <VAR> | --token-file <path>] [--audience <aud>]',
+				],
+				flags: [
+					orgFlag,
+					['--profile <name|prf_id>', 'Agent profile with a trust rule'],
+					[
+						'--token-env <VAR>',
+						'Read the CI OIDC token from this env var (default: GitHub Actions ID token)',
+					],
+					['--token-file <path>', 'Read the CI OIDC token from this file'],
+					['--audience <aud>', 'Token audience (default: <origin>/@<org>)'],
+					mcpUrlFlag,
+					apiUrlFlag,
+					jsonFlag,
+				],
+				notes: [
+					'In GitHub Actions, grant `permissions: id-token: write`; the CLI exchanges again on expiry.',
 				],
 			},
 			{
@@ -425,6 +490,47 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 		],
 	},
 	{
+		name: 'preview',
+		summary: 'Create and manage hosted package app previews',
+		usage: [
+			'kody preview create <package-id> [--target mock|prod]',
+			'kody preview list',
+			'kody preview status <preview-id>',
+			'kody preview approve <preview-id> <source-commit> <artifact-digest>',
+			'kody preview reject <preview-id> <source-commit> <artifact-digest>',
+			'kody preview storage <preview-id> inspect [bucket] [after]',
+			'kody preview fetch <preview-id> <path> [--method GET] [--body file.json]',
+			'kody preview logs <preview-id> [--follow]',
+			'kody preview share <preview-id> create <artifact-digest>',
+			'kody preview share <preview-id> list',
+			'kody preview share <preview-id> revoke <share-id>',
+			'kody preview promote <preview-id> <artifact-digest>',
+			'kody preview invoke <preview-id> <export> [--body file.json] [--dry-run] [--no-wait]',
+			'kody preview seed <preview-id> <export> [--body file.json]',
+			'kody preview job <preview-id> <job> [--body file.json] [--dry-run] [--no-wait]',
+			'kody preview webhook <preview-id> <webhook> --body file.json [--dry-run] [--no-wait]',
+			'kody preview emit <preview-id> <event> --body file.json [--dry-run] [--no-wait]',
+			'kody preview update <preview-id> [--reset-storage] [--yes]',
+			'kody preview delete <preview-id> [--yes]',
+		],
+		notes: [
+			'Run create from the local package checkout. The default is mock. For prod, review the grant needs in preview status, then an org owner can approve or reject that exact revision.',
+		],
+		flags: [
+			['--target <mock|prod>', 'Select the preview target (default: mock)'],
+			['--method <method>', 'HTTP method for preview fetch (default: GET)'],
+			['--body <file>', 'Read the preview fetch or dispatch body from a file'],
+			['--dry-run', 'Resolve the sealed handler without executing it'],
+			['--no-wait', 'Return the run ID without waiting for dispatch to finish'],
+			['--follow', 'Poll for newly completed preview runs'],
+			[
+				'--reset-storage',
+				'Replace preview storage with an empty generation on update',
+			],
+			['--yes', 'Confirm deletion or storage reset without prompting'],
+		],
+	},
+	{
 		name: 'dev',
 		summary: 'Serve and test an unpublished package locally',
 		usage: ['kody dev [serve] [flags]', 'kody dev <command> [flags]'],
@@ -522,9 +628,17 @@ export const commandHelpTree: Array<CommandHelpNode> = [
 				name: 'job',
 				summary: 'Run a job once (never schedules locally)',
 				usage: [
-					'kody dev job <name> [--target prod|mock] [--dry-run] [--json]',
+					'kody dev job <name> [--target prod|mock] [--dry-run] [--no-wait] [--json]',
 				],
-				flags: [devTargetFlag, dryRunFlag, jsonFlag],
+				flags: [
+					devTargetFlag,
+					dryRunFlag,
+					[
+						'--no-wait',
+						'Return the run ID as soon as the run starts (attached mock dev only)',
+					],
+					jsonFlag,
+				],
 			},
 			{
 				name: 'webhook',

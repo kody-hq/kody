@@ -6,8 +6,7 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 
-export const ownerScopeFollowsRegistryCodemodId =
-	'0011-owner-scope-follows-registry'
+const ownerScopeFollowsRegistryCodemodId = '0011-owner-scope-follows-registry'
 
 const scopePattern = /^(@[^/\s]+)\/[^/\s]+$/
 

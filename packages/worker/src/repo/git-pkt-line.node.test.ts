@@ -32,6 +32,7 @@ test('buildUploadPackAdvertisement advertises only the published snapshot on HEA
 	expect(body).toContain(`${commit} HEAD\0`)
 	expect(body).toContain(`symref=HEAD:refs/heads/main`)
 	expect(body).toContain('allow-reachable-sha1-in-want')
+	expect(body).not.toContain('deepen-not')
 	expect(body).toContain(`${commit} refs/heads/main\n`)
 	expect(body.endsWith('0000')).toBe(true)
 })
@@ -43,7 +44,7 @@ test('rewriteUploadPackAdvertisement keeps upstream capabilities and pins refs t
 		encodeGitPktLine('# service=git-upload-pack\n') +
 		encodeGitFlushPkt() +
 		encodeGitPktLine(
-			`${live} HEAD\0multi_ack thin-pack side-band-64k ofs-delta symref=HEAD:refs/heads/main agent=git/artifacts\n`,
+			`${live} HEAD\0multi_ack thin-pack side-band-64k ofs-delta deepen-not symref=HEAD:refs/heads/main agent=git/artifacts\n`,
 		) +
 		encodeGitPktLine(`${live} refs/heads/main\n`) +
 		encodeGitPktLine(`${live} refs/heads/feature\n`) +
@@ -65,6 +66,7 @@ test('rewriteUploadPackAdvertisement keeps upstream capabilities and pins refs t
 	expect(rewritten).toContain('allow-reachable-sha1-in-want')
 	expect(rewritten).toContain('allow-tip-sha1-in-want')
 	expect(rewritten).toContain('agent=kody-public-git')
+	expect(rewritten).not.toContain('deepen-not')
 	expect(rewritten).toContain(`${published} refs/heads/main\n`)
 	expect(rewritten).not.toContain(live)
 	expect(rewritten).not.toContain('refs/heads/feature')
@@ -148,6 +150,21 @@ test('uploadPackWantsOnlySnapshot fails closed on empty wants, bad framing, and 
 		}),
 	).toBe(false)
 	expect(extractUploadPackWantOids(truncated)).toEqual({ ok: false })
+})
+
+test('snapshot negotiation permits numeric depth but rejects unsupported directives', () => {
+	const snapshotCommit = '0123456789abcdef0123456789abcdef01234567'
+	const request = (directive: string) => ({
+		snapshotCommit,
+		body: new TextEncoder().encode(
+			encodeGitPktLine(`want ${snapshotCommit}\n`) +
+				encodeGitPktLine(directive) +
+				encodeGitFlushPkt(),
+		),
+	})
+	expect(uploadPackWantsOnlySnapshot(request('deepen 1\n'))).toBe(true)
+	expect(uploadPackWantsOnlySnapshot(request('deepen-not\n'))).toBe(false)
+	expect(uploadPackWantsOnlySnapshot(request('unknown\n'))).toBe(false)
 })
 
 const commonOid = '7708b8a3db843a5f7a69edd1117c2892fa8c6dd6'

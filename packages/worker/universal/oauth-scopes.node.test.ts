@@ -51,6 +51,22 @@ test('oauth scope helpers normalize menus and sanitize hostile providers', () =>
 	expect(hostile).not.toContain('&scopes=')
 })
 
+test('a member scope prompt names the exact connection and stays in personal mode', () => {
+	const prompt = buildChangeIntegrationScopesPrompt({
+		name: 'google-example-team',
+		platform: false,
+		currentScopes: ['openid'],
+		orgSlug: 'example-team',
+		memberAppSlug: 'google',
+	})
+	expect(prompt).toContain('my connection "google-example-team"')
+	expect(prompt).toContain(
+		'/connect/oauth?provider=google&app=google&org=example-team&mode=personal',
+	)
+	expect(prompt).toContain('Do not call integrationSave')
+	expect(prompt).toContain('additional scopes')
+})
+
 test('platform scope prompt changes one built-in connection without BYO', () => {
 	const prompt = buildChangeIntegrationScopesPrompt({
 		name: 'github-platform',

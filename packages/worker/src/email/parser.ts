@@ -29,7 +29,7 @@ import type {
  * `maxSurvivableInboundRawBytes` and reduced to this size.
  */
 export const maxRawMimeBytes = maxKeptInboundRawBytes
-export { maxKeptInboundRawBytes, maxSurvivableInboundRawBytes }
+export { maxSurvivableInboundRawBytes }
 
 export class InboundRawMimeTooLargeError extends Error {
 	override name = 'InboundRawMimeTooLargeError'

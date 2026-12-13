@@ -167,6 +167,7 @@ test('platform-lane refresh uses the decrypted shared client secret and persists
 			RequestInit,
 		]
 		expect(tokenUrl).toBe('https://github.com/login/oauth/access_token')
+		expect(init.redirect).toBe('manual')
 		const body = String(init.body)
 		for (const part of [
 			'grant_type=refresh_token',
@@ -347,6 +348,34 @@ test('provider HTTP status classifies refresh failures as caller errors or Sentr
 		expect(failedEvents).toHaveBeenCalledWith(
 			expect.objectContaining({ reason: 'provider_rejected' }),
 		)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+test('a token endpoint redirect fails the refresh without following it', async () => {
+	const { env } = createHarness()
+	const userId = ownerIdFromStored('user-google-redirect')
+	await seedPlatformConnection(env, userId, 'google')
+	const fetchMock = vi.fn(
+		async (_url: string, _init?: RequestInit) =>
+			new Response(null, {
+				status: 308,
+				headers: { Location: 'https://attacker.example/token' },
+			}),
+	)
+	vi.stubGlobal('fetch', fetchMock)
+	try {
+		await expect(
+			refreshIntegrationTokens({ env, userId, name: 'google' }),
+		).rejects.toThrow('do not follow redirects')
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+		expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe('manual')
+		expect(await readAuthFailure(env, userId, 'google')).toMatchObject({
+			auth_failed_reason: 'provider_unavailable',
+			auth_failed_reconnectable: 0,
+			auth_failed_http_status: 308,
+		})
 	} finally {
 		vi.unstubAllGlobals()
 	}

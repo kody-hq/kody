@@ -11,6 +11,7 @@ import {
 import type { EntitySourceRow } from './types.ts'
 import { createFakeImagesBinding } from '#worker/test-support/images-binding.ts'
 import type * as EntitySources from './entity-sources.ts'
+import { serveIdentityIcon } from '#app/handlers/identity-icon-response.ts'
 
 const mocks = vi.hoisted(() => ({
 	readFirstArtifactFileAtCommit: vi.fn(),
@@ -175,6 +176,19 @@ test('getIdentityIconObject prefers .kody/icon and skips package-app icons unles
 			]),
 		}),
 	)
+
+	const response = await serveIdentityIcon({
+		env,
+		repoId: 'repo-1',
+		iconCommit: 'commit-1',
+		ownerUserId: ownerIdFromStored('user-1'),
+		leafName: 'notes',
+		includePackageAppIcon: true,
+		isServableCommit: async () => true,
+		logLabel: 'test-identity-icon',
+	})
+	expect(response.status).toBe(200)
+	expect(response.headers.get('Cache-Control')).toBe('public, max-age=60')
 
 	mocks.readFirstArtifactFileAtCommit.mockClear()
 	mocks.readFirstArtifactFileAtCommit.mockResolvedValue(null)

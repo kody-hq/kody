@@ -7,7 +7,9 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	statSync,
+	writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -100,6 +102,28 @@ test('ensureWorkerdBinary prefers KODY_WORKERD_PATH without downloading', async 
 		fetchFn,
 	})
 	assert.equal(path, '/opt/workerd')
+	assert.equal(urls.length, 0)
+})
+
+test('ensureWorkerdBinary does not attempt a download offline', async (t) => {
+	const cacheDir = mkdtempSync(join(tmpdir(), 'kody-workerd-offline-'))
+	const { fetchFn, urls } = serve(Buffer.from('unused'))
+	t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
+	const options = {
+		env: {},
+		cacheDir,
+		target: 'linux-64' as const,
+		offline: true,
+		fetchFn,
+	}
+	await assert.rejects(
+		ensureWorkerdBinary(options),
+		/cannot be downloaded offline/,
+	)
+	const cached = cachedWorkerdPath(cacheDir, options.target)
+	mkdirSync(dirname(cached), { recursive: true })
+	writeFileSync(cached, '')
+	assert.equal(await ensureWorkerdBinary(options), cached)
 	assert.equal(urls.length, 0)
 })
 

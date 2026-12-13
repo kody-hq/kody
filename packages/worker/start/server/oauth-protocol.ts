@@ -40,22 +40,21 @@ export async function handleOAuthAuthorizePost(
 	bindings: Env,
 ) {
 	try {
-		if (
-			request.headers
-				.get('Content-Type')
-				?.includes('application/x-www-form-urlencoded')
-		) {
-			const formData = await request.clone().formData()
-			if (formData.has('email') || formData.has('password')) {
-				const protection = await verifyPublicFormProtection({
-					env: bindings,
-					request,
-					body: Object.fromEntries(formData),
-				})
-				if (!protection.ok) {
-					await discardUnreadRequestBody(request)
-					return protection.response
-				}
+		// Screen every encoding the authorize handler parses (URL-encoded and
+		// multipart alike), so credentials cannot skip Turnstile by encoding.
+		const formData = await request
+			.clone()
+			.formData()
+			.catch(() => null)
+		if (formData && (formData.has('email') || formData.has('password'))) {
+			const protection = await verifyPublicFormProtection({
+				env: bindings,
+				request,
+				body: Object.fromEntries(formData),
+			})
+			if (!protection.ok) {
+				await discardUnreadRequestBody(request)
+				return protection.response
 			}
 		}
 		return await handleAuthorizeRequest(request, bindings)

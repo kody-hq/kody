@@ -305,9 +305,10 @@ test(
 		const originalKv = env.BUNDLE_ARTIFACTS_KV
 		Object.assign(env, {
 			BUNDLE_ARTIFACTS_KV: {
-				async get(key: string, type?: string) {
+				async get(key: string, options?: string | { type?: string }) {
 					const value = bundleKv.get(key) ?? null
 					if (value == null) return null
+					const type = typeof options === 'string' ? options : options?.type
 					if (type === 'json') return JSON.parse(value) as unknown
 					return value
 				},

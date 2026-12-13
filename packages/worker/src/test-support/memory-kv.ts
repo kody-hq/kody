@@ -22,18 +22,23 @@ export function createMemoryKvNamespace(initial?: Record<string, string>) {
 			const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
 			return type === 'json' ? JSON.parse(text) : text
 		},
-		async put(key: string, value: string | ArrayBuffer | ArrayBufferView) {
+		async put(
+			key: string,
+			value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+		) {
 			store.set(
 				key,
 				typeof value === 'string'
 					? value
-					: ArrayBuffer.isView(value)
-						? new Uint8Array(
-								value.buffer,
-								value.byteOffset,
-								value.byteLength,
-							).slice()
-						: new Uint8Array(value).slice(),
+					: value instanceof ReadableStream
+						? new Uint8Array(await new Response(value).arrayBuffer())
+						: ArrayBuffer.isView(value)
+							? new Uint8Array(
+									value.buffer,
+									value.byteOffset,
+									value.byteLength,
+								).slice()
+							: new Uint8Array(value).slice(),
 			)
 		},
 		async delete(key: string) {

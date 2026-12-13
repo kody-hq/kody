@@ -1,6 +1,57 @@
 import { expect, test, vi } from 'vitest'
-import { createLocalExecuteRuntimeShimSource } from './local-execute-runtime-support.ts'
+import { packageRunRealtimeToolName } from '@kody-internal/shared/package-realtime-runtime-source.ts'
+import {
+	createLocalExecutePackageRuntimeModuleSource,
+	createLocalExecuteRuntimeShimSource,
+} from './local-execute-runtime-support.ts'
 import { runtimeModulePath } from './module-graph-paths.ts'
+
+test('the local package realtime facade forwards its own signed binding', async () => {
+	for (const packageId of ['pkg-entry', 'pkg-dependency']) {
+		expect(createLocalExecutePackageRuntimeModuleSource(packageId)).toContain(
+			`realtime: __kodyCreatePackageBoundRealtime("${packageId}")(),`,
+		)
+	}
+	const shim = createLocalExecuteRuntimeShimSource(runtimeModulePath, {
+		packageBindings: {
+			'pkg-entry': 'kpb1.entry',
+			'pkg-dependency': 'kpb1.dependency',
+		},
+	})
+	const proxy = vi.fn().mockResolvedValue({ deliveredCount: 1 })
+	const { createRealtime, unbound } = new Function(
+		'kody',
+		`${shim.slice(shim.indexOf('const __kodyPackageBindings'), shim.indexOf('// Pure placeholder builders'))}
+${shim.slice(shim.indexOf('const __kodyUnavailableRealtime'), shim.indexOf('const __kodyLocalRuntimeDefault')).replace(/^export /m, '')}
+return { createRealtime: __kodyCreatePackageBoundRealtime, unbound: __kodyUnavailableRealtime };`,
+	)({ [packageRunRealtimeToolName]: proxy }) as {
+		createRealtime: (
+			packageId: string,
+		) => () => { broadcast(input: { data: unknown }): Promise<unknown> }
+		unbound: { broadcast(input: { data: unknown }): Promise<unknown> }
+	}
+	const data = { type: 'changed' }
+	await expect(
+		createRealtime('pkg-entry')().broadcast({ data }),
+	).resolves.toEqual({
+		deliveredCount: 1,
+	})
+	await createRealtime('pkg-dependency')().broadcast({ data })
+	expect(proxy.mock.calls).toEqual([
+		[
+			{ operation: 'broadcast', data, topic: undefined, facet: undefined },
+			'kpb1.entry',
+		],
+		[
+			{ operation: 'broadcast', data, topic: undefined, facet: undefined },
+			'kpb1.dependency',
+		],
+	])
+	await expect(unbound.broadcast({ data })).rejects.toThrow(
+		/verified package app context/,
+	)
+	expect(proxy).toHaveBeenCalledTimes(2)
+})
 
 test('local bound package storage proxies a batch once with its signed binding', async () => {
 	const shim = createLocalExecuteRuntimeShimSource(runtimeModulePath, {

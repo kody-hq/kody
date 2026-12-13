@@ -111,7 +111,7 @@ async function resolveListingDefaultTreeRef(
 	}
 }
 
-export function treeHrefFromPackageHome(
+function treeHrefFromPackageHome(
 	packageHref: string,
 	input: { ref?: string; relativePath?: string },
 ) {
@@ -167,12 +167,9 @@ async function resolveOwnerPackageFilesTarget(input: {
 	}
 	const requestedRef = requestedTreeRef(input.ref)
 	if (page.kind === 'redirect') {
-		const ref = isPublicTreeDefaultRefAlias(requestedRef)
-			? fallbackDefaultBranchName
-			: requestedRef
 		return filesPathRedirect(
 			treeHrefFromPackageHome(page.to, {
-				ref,
+				ref: requestedRef,
 				relativePath: input.selectedPath,
 			}),
 			page.shared,
@@ -360,28 +357,5 @@ export async function resolveCommunityFilesRoute(input: {
 		ref: treeMatch.ref,
 		pathname: input.pathname,
 		installOrg: input.installOrg,
-	})
-}
-
-export async function resolveCanonicalFilesPath(input: {
-	env: Env
-	listingId: string
-	ownerUsername: string
-	kodyId: string
-	selectedPath: string
-	ref?: string
-}): Promise<string | null> {
-	const target = await resolveCommunityPackageUrl({
-		db: input.env.APP_DB,
-		username: input.ownerUsername,
-		kodyId: input.kodyId,
-	})
-	if (target?.listingId !== input.listingId) return null
-	return getCommunityPackageFilesHref({
-		listingId: input.listingId,
-		ownerUsername: target.username,
-		kodyId: target.kodyId,
-		relativePath: input.selectedPath,
-		ref: input.ref,
 	})
 }

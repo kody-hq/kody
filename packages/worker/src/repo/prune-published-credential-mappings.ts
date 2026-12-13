@@ -50,7 +50,7 @@ export async function planPublishedCredentialMappingPrune(input: PruneScope) {
 	)
 		.bind(ownerId, packageId, sourceId, ownerId, packageId, publishedCommit)
 		.all<PruneRow>()
-	const empty = { rows: [], dependencyVersions: [] }
+	const empty = { rows: [], dependencyVersions: [], checkedVersions: [] }
 	if (mappings.length === 0) return { ...empty, unreadableReason: null }
 
 	try {
@@ -60,11 +60,10 @@ export async function planPublishedCredentialMappingPrune(input: PruneScope) {
 			sourceId,
 			publishedCommit,
 		})
-		if (!closure)
+		if ('unreadableReason' in closure)
 			return {
 				...empty,
-				unreadableReason:
-					'Published credential needs or dependency needs could not be fully determined.',
+				unreadableReason: closure.unreadableReason,
 			}
 		const keys = new Set(
 			savedCredentialNeeds(closure.needs).map((need) => need.key),
@@ -72,13 +71,14 @@ export async function planPublishedCredentialMappingPrune(input: PruneScope) {
 		return {
 			rows: mappings.filter((row) => !keys.has(row.need_key)),
 			dependencyVersions: closure.dependencyVersions,
+			checkedVersions: closure.checkedVersions,
 			unreadableReason: null,
 		}
 	} catch (error: unknown) {
 		reportHandledError('prune-published-credential-mapping-needs', error)
 		return {
 			...empty,
-			unreadableReason: 'Reading published credential needs failed.',
+			unreadableReason: `Reading dependency records failed for ${sourceId}@${publishedCommit}.`,
 		}
 	}
 }

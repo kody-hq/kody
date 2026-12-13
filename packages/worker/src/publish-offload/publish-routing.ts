@@ -60,7 +60,7 @@ export type PublishRoute =
 
 export type PublishRouteVia = 'requested' | 'bound' | 'chain' | 'flags_off'
 
-export type PublishRouteBuildResult =
+type PublishRouteBuildResult =
 	| { kind: 'cloud'; metadata?: ExecutionContextRunMetadata | null }
 	| { kind: 'context'; buildId: string; contextName: string }
 
@@ -80,7 +80,7 @@ export type PublishRouteDeps = {
 export const publishContextFlagsOffMessage =
 	'Publishing on an execution context needs the execution-contexts and publish-offload feature flags, which are off for this account. Publish without `context` (or with `context: "cloud"`) to build on Kody cloud.'
 
-export const publishBindingConfigPath = 'kody.publish.execution.context'
+const publishBindingConfigPath = 'kody.publish.execution.context'
 
 /** The error a bound package's publish fails with (no fallback). */
 export function publishBindingUnavailableMessage(input: {
@@ -98,11 +98,11 @@ export function publishBindingUnavailableMessage(input: {
 }
 
 /** Why a publish cannot be routed; mapped once by {@link decidePublishRoute}. */
-export type PublishRouteFailure =
+type PublishRouteFailure =
 	| { kind: 'context_flags_off' }
 	| { kind: 'binding_unavailable'; context: string; reason: string }
 
-export function mapPublishRouteFailure(
+function mapPublishRouteFailure(
 	failure: PublishRouteFailure,
 	packageRef: string,
 ): ExecutionContextError {

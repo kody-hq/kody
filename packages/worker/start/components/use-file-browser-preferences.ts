@@ -111,14 +111,33 @@ function update(patch: Partial<Preferences>) {
 	saveSidebarPreferences({ files: snapshot })
 	for (const listener of listeners) listener()
 }
-export function useFileBrowserPreferences() {
-	const initial = useSidebarPreferences()
+export function workspaceBrowserSelection(
+	view: Preferences['view'],
+	directoryId: string | undefined,
+	finderActive: string | undefined,
+) {
+	const galleryActiveId = finderActive === 'root' ? undefined : finderActive
+	const columnRootId =
+		finderActive === 'root' ? undefined : (finderActive ?? directoryId)
+	return {
+		columnRootId,
+		galleryActiveId,
+		selectedId:
+			view === 'columns'
+				? columnRootId
+				: view === 'gallery'
+					? (galleryActiveId ?? directoryId)
+					: directoryId,
+	}
+}
+export function useFileBrowserPreferences(initial?: SidebarPreferences) {
+	const sidebar = useSidebarPreferences()
 	// No cookie means an older local-storage preference may still need migration.
 	// Render a neutral pending state rather than briefly showing the wrong view.
 	const preferences = useSyncExternalStore(
 		subscribe,
 		read,
-		() => initial.files ?? null,
+		() => (initial ?? sidebar).files ?? null,
 	)
 	return {
 		ready: preferences !== null,

@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -5,8 +6,8 @@ import {
 	nextState,
 } from '@kody-internal/shared/state-machine.ts'
 /**
- * Writes that change org access (memberships, teams, grants, invites) and bump
- * access_epoch in the same D1 batch so the next request recompiles.
+ * Org access writes and planners for memberships, teams, grants, and invites.
+ * Access mutations and their epoch bumps commit in the same D1 batch.
  */
 import {
 	grantPresets,
@@ -57,12 +58,15 @@ async function runAccessBatchWithAudit(input: {
 	audit: OrgAuditWriter
 	statements: Array<{ run(): Promise<unknown> }>
 	event: OrgAuditOutboxEvent
+	/** Audit and report `changed` only when the last statement changed a row. */
+	onlyIfChanged?: boolean
 }) {
-	await runAppDbBatchWithOrgAudit({
+	return runAppDbBatchWithOrgAudit({
 		appDb: input.db,
 		audit: input.audit,
 		statements: input.statements,
 		event: input.event,
+		onlyIfChanged: input.onlyIfChanged,
 	})
 }
 
@@ -84,7 +88,7 @@ export const grantSubjectTypes = [
 	'org',
 ] as const satisfies ReadonlyArray<GrantSubjectType>
 
-export function isGrantSubjectType(value: string): value is GrantSubjectType {
+function isGrantSubjectType(value: string): value is GrantSubjectType {
 	return (grantSubjectTypes as ReadonlyArray<string>).includes(value)
 }
 
@@ -95,7 +99,7 @@ export function isGrantSubjectType(value: string): value is GrantSubjectType {
  */
 export class GrantSubjectScopeError extends Error {}
 
-export function assertGrantSubjectInOrg(input: {
+function assertGrantSubjectInOrg(input: {
 	orgId: string
 	resourceType: string
 	subject: GrantSubject
@@ -152,7 +156,7 @@ function changesOf(result: unknown) {
  * Where a grant came from. `created` is the creator's own grant on a
  * resource they made; org transfer re-points or drops it.
  */
-export const grantOrigins = ['manual', 'created'] as const
+const grantOrigins = ['manual', 'created'] as const
 
 export type GrantOrigin = (typeof grantOrigins)[number]
 
@@ -264,7 +268,7 @@ export async function addTeamMember(input: {
 		)
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
+	if (!team) throw new McpCallerError('Team was not found in this org.')
 	const alreadyLive = await input.db
 		.prepare(
 			`SELECT 1 AS ok FROM team_members
@@ -318,7 +322,7 @@ export async function removeTeamMember(input: {
 		)
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
+	if (!team) throw new McpCallerError('Team was not found in this org.')
 	const liveMember = await input.db
 		.prepare(
 			`SELECT 1 AS ok FROM team_members
@@ -369,7 +373,7 @@ export async function deleteTeam(input: {
 		)
 		.bind(input.teamId, input.orgId)
 		.first<{ id: string; slug: string }>()
-	if (!team) throw new Error('Team was not found in this org.')
+	if (!team) throw new McpCallerError('Team was not found in this org.')
 	const seats = await input.db
 		.prepare(
 			`SELECT user_id FROM team_members
@@ -412,7 +416,8 @@ function grantFamilyOf(
 	return resourceType
 }
 
-export async function upsertGrant(input: {
+/** Prepare the grant and epoch writes, audit event, and resulting grant without committing them. */
+export async function planGrantUpsert(input: {
 	db: D1Database
 	orgId: string
 	resourceType: GrantResourceType
@@ -445,7 +450,6 @@ export async function upsertGrant(input: {
 	 * has unmappable credentials. Omitted keeps an existing grant's choice.
 	 */
 	allowUnmappableCredentialChanges?: boolean
-	audit: OrgAuditWriter
 }) {
 	assertGrantSubjectInOrg(input)
 	const origin = input.origin ?? 'manual'
@@ -492,7 +496,7 @@ export async function upsertGrant(input: {
 			? existing.expires_at
 			: null
 	const expiresAt = input.expiresAt === undefined ? keptExpiry : input.expiresAt
-	const statements: Array<{ run(): Promise<unknown> }> = []
+	const statements: Array<D1PreparedStatement> = []
 	if (existing) {
 		statements.push(
 			input.db
@@ -564,34 +568,42 @@ export async function upsertGrant(input: {
 		)
 	}
 	statements.push(bumpAccessEpochStatement(input.db, input.orgId))
+	const event: OrgAuditOutboxEvent = {
+		orgId: input.orgId,
+		action: existing ? 'grant.updated' : 'grant.created',
+		resourceType: input.resourceType,
+		resourceId: input.resourceId,
+		targetUserId: input.subject.type === 'user' ? input.subject.id : null,
+		details: {
+			grantId,
+			subjectType: input.subject.type,
+			subjectId: input.subject.id,
+			preset: input.preset,
+			permissions,
+			origin,
+			expiresAt,
+			...(input.allowUnmappableCredentialChanges === undefined
+				? {}
+				: {
+						allowUnmappableCredentialChanges:
+							input.allowUnmappableCredentialChanges,
+					}),
+		},
+	}
+	return { statements, event, grant: { id: grantId, permissions, expiresAt } }
+}
+
+export async function upsertGrant(
+	input: Parameters<typeof planGrantUpsert>[0] & { audit: OrgAuditWriter },
+) {
+	const { statements, event, grant } = await planGrantUpsert(input)
 	await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
 		statements,
-		event: {
-			orgId: input.orgId,
-			action: existing ? 'grant.updated' : 'grant.created',
-			resourceType: input.resourceType,
-			resourceId: input.resourceId,
-			targetUserId: input.subject.type === 'user' ? input.subject.id : null,
-			details: {
-				grantId,
-				subjectType: input.subject.type,
-				subjectId: input.subject.id,
-				preset: input.preset,
-				permissions,
-				origin,
-				expiresAt,
-				...(input.allowUnmappableCredentialChanges === undefined
-					? {}
-					: {
-							allowUnmappableCredentialChanges:
-								input.allowUnmappableCredentialChanges,
-						}),
-			},
-		},
+		event,
 	})
-	return { id: grantId, permissions, expiresAt }
+	return grant
 }
 
 export async function softDeleteGrant(input: {
@@ -615,11 +627,15 @@ export async function softDeleteGrant(input: {
 			subject_type: string
 			subject_id: string
 		}>()
-	if (!existing) throw new Error('Grant was not found in this org.')
-	await runAccessBatchWithAudit({
+	if (!existing) throw new McpCallerError('Grant was not found in this org.')
+	// The guarded UPDATE runs last so a concurrent revoke that already deleted
+	// the grant changes zero rows here and neither reports success nor audits.
+	const { changed } = await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		onlyIfChanged: true,
 		statements: [
+			bumpAccessEpochStatement(input.db, input.orgId),
 			input.db
 				.prepare(
 					`UPDATE grants
@@ -627,7 +643,6 @@ export async function softDeleteGrant(input: {
 				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
 				)
 				.bind(now, now, input.grantId, input.orgId),
-			bumpAccessEpochStatement(input.db, input.orgId),
 		],
 		event: {
 			orgId: input.orgId,
@@ -643,6 +658,7 @@ export async function softDeleteGrant(input: {
 			},
 		},
 	})
+	if (!changed) throw new McpCallerError('Grant was not found in this org.')
 }
 
 export async function updateOrgMemberRole(input: {
@@ -1324,9 +1340,10 @@ export async function markInviteRevoked(input: {
 		.bind(input.inviteId)
 		.first<{ ok: number }>()
 	if (!pending) throw new Error('Only a pending invite can be revoked.')
-	await runAccessBatchWithAudit({
+	const { changed } = await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		onlyIfChanged: true,
 		statements: [
 			input.db
 				.prepare(
@@ -1343,6 +1360,7 @@ export async function markInviteRevoked(input: {
 			resourceId: input.inviteId,
 		},
 	})
+	if (!changed) throw new Error('Only a pending invite can be revoked.')
 }
 
 /**
@@ -1361,9 +1379,10 @@ export async function markInviteDeclined(input: {
 		.bind(input.inviteId)
 		.first<{ ok: number }>()
 	if (!pending) throw new Error('Only a pending invite can be declined.')
-	await runAccessBatchWithAudit({
+	const { changed } = await runAccessBatchWithAudit({
 		db: input.db,
 		audit: input.audit,
+		onlyIfChanged: true,
 		statements: [
 			input.db
 				.prepare(
@@ -1381,6 +1400,7 @@ export async function markInviteDeclined(input: {
 			targetUserId: input.declinedByUserId,
 		},
 	})
+	if (!changed) throw new Error('Only a pending invite can be declined.')
 }
 
 export async function markInviteExpired(input: {

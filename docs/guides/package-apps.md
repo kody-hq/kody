@@ -2,36 +2,35 @@
 id: package_apps
 title: Package apps
 summary:
-  Give a package a hosted Worker app on `*.kody.run`. Covers the fetch-handler
-  contract, mount-stripped URLs, `packageContext` / `kody:runtime`, the
-  platform-built browser client (`kody.app.client`) and static assets directory
-  (`kody.app.assets`), session handoff, optional CLI local testing with `kody
-  dev` when available, MCP-only validate via `repoRunChecks`, smoke tests with
-  appFetch, a Remix recipe (Example A), the same-origin proxy, lean forks,
-  compiled clients, and listing verification.
+  Build a hosted Worker app on `*.kody.run`. Find the fetch-handler and browser
+  contracts, app identity and approvals, realtime, and local and hosted testing.
 category: platform
 ---
 
 # Package apps
 
-A package app is a hosted **Worker entry**: `kody.app.entry` default-exports a
-fetch handler (a function, `{ fetch }`, or a named `fetch` export). The host
-strips the mount, so the entry sees `/notes` for `/<package-name>/notes`.
+A package app is a Worker app hosted on `*.kody.run`. For a new app,
+[fork a starter](./making-great-apps.md#fork-a-recommended-starter) or point
+`kody.app.entry` at a [fetch handler](#fetch-handlers). Test with
+[`kody dev`](#local-testing-with-kody-dev), then publish and open the hosted
+URL.
 
-1. New app: start with [Making a great app](./making-great-apps.md) and fork a
-   starter.
-2. Build: [Fetch handlers](#fetch-handlers), or the
-   [Remix recipe](#remix-recipe) (Example A, a recipe, not a host mode).
-3. Test locally: [Local testing with `kody dev`](#local-testing-with-kody-dev);
-   after publish, [Smoke with appFetch](#smoke-with-appfetch).
-4. Browser code and files:
-   [Browser client and static assets](#browser-client-and-static-assets).
-5. Defaults (404s, head tags, limits): [Platform defaults](#platform-defaults).
+- **Build:** [Fetch handlers](#fetch-handlers),
+  [browser client and static assets](#browser-client-and-static-assets), or the
+  [Remix recipe](#remix-recipe).
+- **Test:** [Local testing with `kody dev`](#local-testing-with-kody-dev) or
+  [smoke a published app with `appFetch`](#smoke-with-appfetch).
+- **Access:** [Session handoff](#session-handoff) or
+  [app identity and approvals](#who-the-app-runs-as).
+- **Realtime:** [Send from a package run](#realtime-from-package-runs),
+  [connect a browser socket](#connect-a-browser-socket), or
+  [configure public sockets](#anonymous-realtime).
+- **Related guides:** [Package authoring](./package-authoring.md),
+  [integration bootstrap](./integration-bootstrap.md), and
+  [custom domains](./package-app-custom-domains.md).
 
-Package shape and docs: [Package authoring](./package-authoring.md). Prove the
-integration first: [Integration bootstrap](./integration-bootstrap.md). Own
-domain: [Custom domains](./package-app-custom-domains.md). Open one recipe with
-`search({ entity: "guide:package_apps#remix-recipe" })`.
+Open just one section in search, for example
+`search({ entity: "guide:package_apps#fetch-handlers" })`.
 
 ## Browse apps in the workspace
 
@@ -222,13 +221,25 @@ export default {
   credential they picked at consent. Usage is still attributed to their user id.
 - Signed out: the call throws "Authenticated MCP user is required".
 
-The same identity arrives in the unforgeable `X-Kody-Visitor` header (JSON
-`userId`, `username`, `role`; absent for anonymous). The OAuth helper's
+The same identity arrives in the
+[platform-set `X-Kody-Visitor` header](../../packages/worker/src/package-runtime/package-app-visitor-header.ts)
+(JSON `userId`, `username`, `role`; absent for anonymous). The OAuth helper's
 `getUser`, `requireUser` and `resolveUser` read it; `/-/auth/me` adds avatar and
-consented email. Visitors share one isolate per commit per mount; identity and
-authority travel per request (visitor header plus a short-lived host-signed
-visit ticket on every bridge and gateway call), never in the cached worker.
-Responses to a request naming a visitor are forced `private`.
+consented email. Visitors share one isolate per commit per mount; the
+[host binds identity and authority per request](../../packages/worker/src/package-runtime/package-app.ts)
+using a visitor header and a signed visit ticket rather than putting visitor
+identity in the cached build. The
+[ticket verifier](../../packages/worker/src/package-runtime/package-app-visit-ticket.ts)
+requires a matching app audience and a live nonce on the D1 primary. For
+signed-in HTTP responses, the
+[response rewriter](../../packages/worker/src/package-runtime/package-app-response-rewrite.ts)
+removes shared-cache directives and sets `private` unless `no-store` is set.
+
+For hosted apps, the runtime tracks background work registered via the handler's
+`ctx.waitUntil()` or `waitUntil()` imported from `cloudflare:workers`. The
+[response and work lifecycle](../../packages/worker/src/package-runtime/package-app-visit-ticket.ts)
+keeps the nonce live until both the response and tracked work finish, subject to
+the fixed visit lifetime cap.
 
 Default claims: user id, name, avatar, access level; email only when requested
 and consented. Consent is skipped for apps the user or their org can execute,
@@ -251,17 +262,26 @@ an app acts as: publish again as that person. Contracts:
 
 - A literal `kody.mcp.<server>.<tool>(input)` counts as `mcp:<server>:<tool>`.
   Run-time server or tool names, unresolved package imports and computed
-  `import()` make the scan uncertain (`kody dev check` counts each). For
-  internet-visible apps or uncertain scans, new profile grants join that
-  publish's capability approval.
-- A denied call gives Owners an `app-call-denied` waiting item.
+  `import()` make the scan uncertain (`kody dev check` counts each).
+  Internet-visible apps use the publish's capability approval. An
+  [uncertain private publish](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+  asks for review when it needs access its profile lacks. People with
+  `package:publish` see an
+  [`app-access-approval` waiting item](../../packages/worker/src/mcp/waiting/derive-waiting.ts)
+  and can open the approval item.
+  [Denying the review](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+  leaves the profile's existing grants in place.
+- A call the profile does not cover gives Owners an `app-call-denied` waiting
+  item and fails with a profile denial error. A `credential(key)` the profile
+  lacks fails with `credential_denied`.
 - The owning org pays (exceptions: [Who pays for visits](#who-pays-for-visits)).
   `packageGet` returns `app_runs_as_warning` when authority is unavailable.
 - The
   [runs-as resolver](../../packages/worker/src/package-runtime/package-app-authority.ts)
-  checks a live account and org role (five-second cache). A reconciled Git
-  publish uses the pusher or write-token attribution; a publish with no known
-  person clears the publisher.
+  requires a live publisher account, a role in the owning org, and a ready
+  publisher profile. Hosted requests prewarm its five-second cache. A reconciled
+  Git publish uses the pusher or write-token attribution; a publish with no
+  known person clears the publisher.
 
 `kody.appPublisherGet({})` (no capability entry needed) returns
 `{ user_id, username, email, display_name, org: { slug }, source: "publisher" }`
@@ -378,12 +398,13 @@ npx @kodycodes/cli@latest dev fetch /health    # agent-friendly probe
 npx @kodycodes/cli@latest dev --target prod    # local app, real Kody
 ```
 
-**`--target mock` runs a real Kody locally.** The first run installs
-`@kodycodes/dev-runtime` (same version as the CLI): the hosted origin, platform,
-runtime, jobs and highlight workers under local wrangler with local D1, Durable
-Objects, KV, R2, queues, workflows and worker loaders. Each rebuild syncs the
-working tree over loopback Git (no 5 MiB `POST /v1/packages` limit). Nothing is
-proxied to, or touches, your hosted account. Hosted code runs for:
+**`--target mock` runs Kody workers locally.** The published CLI installs
+`@kodycodes/dev-runtime` using the `cli-v1` compatibility tag: the origin,
+platform, runtime, jobs and highlight workers under Wrangler with local D1,
+Durable Objects, KV, R2, queues, workflows and worker loaders. Each rebuild
+syncs the working tree over loopback Git (no 5 MiB `POST /v1/packages` limit).
+[Worker bindings use local state](../../packages/dev-runtime/src/index.ts). The
+local runtime runs the hosted handlers for:
 
 - `kody:runtime` and every bridge method: `packageStorage` (real StorageRunner
   SQLite Durable Object), `events`, `email`, `workflows`, `packages`,
@@ -500,8 +521,7 @@ being listed as an open gap or a won't-do (none are open).
 The CI guard covers `kody:runtime` exports and bridge methods. The light
 bridge's mock server (`execute --local --target mock`) answers only the `kody.*`
 calls in `mock-supported.ts`; others return `not_implemented_in_mock`. Use
-`kody dev`, which runs the whole registry. Share previews of unpublished apps
-are out of scope.
+`kody dev`, which runs the whole registry.
 
 **Addresses.** `kody dev` serves
 `http://<package-name>--<scope>.localhost:<port>/` (`<scope>` is `dev` when
@@ -534,8 +554,11 @@ accepted on mock).
 
 **`package.json#kody.dev`** (ignored by publish): `prebuild` runs from the
 package root before each serve rebuild with `KODY_DEV=1`, never for
-`kody dev check` or publish, so commit generated files exports import. `ignore`
-lists path prefixes the watcher skips.
+`kody dev check` or publish, so commit generated files exports import. Hosted
+builds for a declared build step are planned
+([ADR 0098](../contributing/decisions/0098-kody-hosted-build-boxes.md)) and not
+available yet, so commit generated files for now. `ignore` lists path prefixes
+the watcher skips.
 
 ```json
 {
@@ -1003,6 +1026,131 @@ Handle close code `1008` with reason `session-expired`, `signed-out` or
 `access-revoked` by reconnecting
 ([timing](../contributing/security.md#member-realtime-re-authorization)).
 
+### Realtime from package runs
+
+Use `runtime.realtime.broadcast()` to notify open app tabs after a saved-package
+run changes data. This example targets the `records` topic; see how to
+[subscribe from the browser](#connect-a-browser-socket) and
+[choose a runtime](#realtime-runtimes-and-permissions).
+
+```ts
+import runtime from 'kody:runtime'
+
+await runtime.realtime.broadcast({
+	topic: 'records',
+	data: { type: 'records-changed' },
+})
+```
+
+Omit `topic` to broadcast without
+[filtering sockets by topic](../../packages/worker/src/package-runtime/realtime-session.ts).
+
+The same helper supports `broadcast({ data, topic?, facet? })`,
+`emit(sessionId, data)`, `listSessions({ topic?, facet? })`, and
+`disconnect(sessionId, { code?, reason? })`. There is no package ID argument.
+
+### Realtime runtimes and permissions
+
+Use a hosted saved-package export, declared job, subscription or webhook
+handler, or the local Workers runtime in `kody dev`. On
+[execution contexts](./execution-contexts.md#what-changes-on-a-machine), jobs,
+handlers, and workflow-invoked exports send through Kody cloud.
+
+The
+[hosted runtime binds the helper to the saved package's app](../../packages/worker/src/mcp/package-app-realtime.mcp-e2e.test.ts).
+The
+[host requires a declared app and authorizes each operation](../../packages/worker/src/package-runtime/package-run-realtime.ts):
+`app:read` for listing and `app:execute` for sending or disconnecting. The
+[run's profile and credential scopes still apply](../../packages/worker/src/package-runtime/realtime-session.workers.test.ts).
+
+For machine runs, see the
+[realtime binding checks](../use/execution-contexts.md#realtime-from-automations).
+If verification fails on an execution context, pin the automation with
+`execution: { context: "cloud" }`.
+
+### Realtime hooks and topics
+
+For member sockets on `/ws` (facet `main`) and `/ws/{facet}`, the app entry's
+`handleRealtimeEvent` export or `onRealtimeEvent` method handles socket events.
+Both receive `(payload, env, ctx)`. Kody looks for a facet class first, then the
+named function, then a method on the default export (or module if there is no
+default). Use a facet to select a handler or group at connection time, and
+topics for subscriptions a socket can add or remove without reconnecting.
+
+Every payload includes `facet`, `visitor`, `session`, `userId`, `packageId`,
+`kodyId`, and `baseUrl`. The session is
+`{ id, facet, topics, connectedAt, lastSeenAt, anonymous, visitor }`. `topics`
+is an array of strings, the timestamps are ISO strings, and `anonymous` is a
+boolean. `visitor` is `{ userId, username, role, profile? }` or `null` if not
+signed in. `role` is `null` for signed-in visitors outside the owning org;
+`profile`, if present, is `{ id, name }` or `null`.
+
+The payload's `event` identifies the additional field:
+
+- `'connect'`:
+  `request: { url: string, method: string, headers: Record<string, string> }`
+  describes the upgrade request.
+- `'message'`:
+  `message: { kind: 'text' | 'binary', text: string | null, json: unknown }`.
+  Binary frames are decoded as UTF-8 (`text` is `null` if decoding fails), and
+  `json` is `null` if parsing fails. Kody answers `kody:ping` with `kody:pong`
+  without calling the hook.
+- `'disconnect'`: `close: { code: number, reason: string, wasClean: boolean }`.
+
+Return an array of actions, `{ actions: [...] }`, or nothing. Kody applies the
+actions in order:
+
+- `{ type: 'subscribe', topic }` or `{ type: 'unsubscribe', topic }` adds or
+  removes that topic on the current socket. New sockets start with no topics.
+- `{ type: 'send', data }` sends to the current socket;
+  `{ type: 'emit', sessionId, data }` sends to a socket by ID.
+- `{ type: 'broadcast', data, topic?, facet? }` sends to sockets matching the
+  supplied filters, like `runtime.realtime.broadcast()`.
+- `{ type: 'close', code?, reason? }` closes the current socket (defaults to
+  `1000`, `'closed'`).
+
+The session is removed before the disconnect hook runs, so there is no need to
+unsubscribe on disconnect.
+
+In `kody.app.entry`, handle the
+[browser's subscription message](#connect-a-browser-socket) and subscribe the
+socket to the topic used by the [broadcast above](#realtime-from-package-runs):
+
+```ts
+export function handleRealtimeEvent(payload: {
+	event: 'connect' | 'message' | 'disconnect'
+	message?: { text: string | null }
+}) {
+	if (
+		payload.event === 'message' &&
+		payload.message?.text === 'watch-records'
+	) {
+		return [{ type: 'subscribe', topic: 'records' }]
+	}
+}
+```
+
+### Connect a browser socket
+
+Open a WebSocket at the page origin plus `packageContext.appBasePath` and `/ws`
+(or `/ws/{facet}`). Send a message when the socket opens if the
+[app's hook](#realtime-hooks-and-topics) expects one to subscribe:
+
+```ts
+const appBasePath = document.documentElement.dataset.appBase ?? ''
+const socketUrl = new URL(`${appBasePath}/ws`, location.origin)
+socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+const socket = new WebSocket(socketUrl)
+socket.addEventListener('open', () => socket.send('watch-records'))
+socket.addEventListener('message', () => refreshRecords())
+```
+
+Each delivered broadcast, `send`, or `emit` is one text frame. Objects arrive as
+JSON, and strings arrive unchanged. Send an opening message from your connect
+hook if the browser needs one. Reconnect after a close when the page still needs
+the socket; for `1008`, see
+[Realtime access ends with the visit](#realtime-access-ends-with-the-visit).
+
 ### Anonymous realtime
 
 By default only owning-org members get `/ws` and `/ws/{facet}`; others get `403`
@@ -1024,8 +1172,8 @@ that owns it." An internet-visible app can open sockets to them:
   the URL. Inbound frames close with `1008` except text `kody:ping` (answered
   `kody:pong` without waking the app). For tallies and presence pushed from HTTP
   handlers (a vote POST then `realtime.broadcast`).
-- `"two-way"`: visitor messages also reach `handleRealtimeEvent` /
-  `onRealtimeEvent`.
+- `"two-way"`: visitor sockets run the same
+  [realtime hooks](#realtime-hooks-and-topics) as member sockets.
 
 Rules:
 
@@ -1033,8 +1181,7 @@ Rules:
 - Part of the approved capability set: any change needs owner approval.
 - Serves only the owner-approved public commit (ADR 0069), else `403`. Open
   public sockets close with `1012` when the app stops serving that commit.
-- Hooks get `visitor` (`{ userId, username, role }` or `null`), as does
-  `listSessions()` with `anonymous`.
+- `listSessions()` includes `visitor` and `anonymous`.
 - Runs with anonymous HTTP's publisher authority, billed to the owning org (ADR
   0095); one `realtime_session` usage event per closed socket, no extra credits.
 
@@ -1162,6 +1309,38 @@ if (appBase && 'serviceWorker' in navigator) {
 `sw.js` finds the current module through `<assetBasePath>/__version.json`
 ([Service worker precache](#service-worker-precache)); `data-app-base` and the
 version endpoint are the same for router apps and fetch handlers.
+
+## Hosted previews and share links
+
+From a checkout of a saved package app, run `kody preview create <package-id>`
+to seal the current working tree and get a hosted preview. The default target
+uses your mocks. A preview created with `--target prod` requires an owner to
+approve that exact revision before it can run. Neither target shares storage or
+realtime with the live app.
+
+Run `kody preview status <preview-id>` to get the artifact digest, then run
+`kody preview share <preview-id> create <artifact-digest>` to make an anonymous
+link. Copy the URL when you create it. It is not returned by
+`kody preview share <preview-id> list`, which lists share IDs and expiry times.
+By default a link lasts one day or until the preview expires, whichever comes
+first. Updating or deleting the preview invalidates its old links. To revoke one
+link without deleting the preview, run
+`kody preview share <preview-id> revoke <share-id>`.
+
+Anyone with the link can open the app's public HTTP surface without signing in.
+The link grants no identity, capability or live credentials, including on a
+`prod` preview. It cannot open realtime connections or run preview agent
+operations. Treat it as a private link and revoke it if it reaches someone you
+did not intend to share it with.
+
+On the package page, open **Previews** to see expiry times, create or revoke
+links, promote a reviewed revision, or delete a preview. From the CLI, run
+`kody preview promote <preview-id> <artifact-digest>` to promote that exact
+revision. Promotion runs the normal publish checks and refuses if Git `main`
+moved or an internet-visible app needs a new serving approval. Use the normal
+publish workflow if serving approval is required. If you see **Finishing
+publish**, retry the same promotion; it resumes the saved commit rather than
+building or publishing another revision.
 
 ## Scaffolder contract
 
@@ -1451,8 +1630,11 @@ if (!result.allowed) {
 }
 ```
 
-`kody.appSpendGet({})` returns this package's current UTC-month credits (total
-and daily, by meter; no visitor or IP data), recomputed hourly.
+`kody.appSpendGet({})` returns the owning org's current UTC-month
+[credit-cost estimate for this package](../../packages/worker/src/package-runtime/package-app-spend.node.test.ts):
+total and daily costs for worker days and Durable Object rows read, without
+visitor or IP data. It reads hourly attribution rollups and caches the result
+for up to 60 seconds; use it as a delayed signal, not a live wallet balance.
 
 ```ts
 const monthlyCutoffMicroUsd = 2_000_000
@@ -1606,9 +1788,8 @@ look back.
 
 ## WebAssembly
 
-Server `.wasm` imports are early access per org. The Worker graph (entry,
-exports, jobs) imports a package `.wasm` file as a compiled
-`WebAssembly.Module`:
+Packages in every org can import WebAssembly. The Worker graph (entry, exports,
+jobs) imports a package `.wasm` file as a compiled `WebAssembly.Module`:
 
 ```ts
 import engine from './engine.wasm'
@@ -1635,8 +1816,6 @@ Types:
   [block a hash](../../packages/worker/src/mcp/capabilities/admin/admin-package-wasm-denylist.node.test.ts):
   publish and checks fail, and within about a minute loads fail with
   `Package Wasm module <sha256> is blocked.` (apps show an error page).
-- Without the flag:
-  `Cannot import "./x.wasm": A server .wasm import needs WebAssembly support, which is in early access ...`.
 
 The browser client imports Wasm as a URL:
 

@@ -14,7 +14,7 @@ import { oauthGrantCreatedAtIso } from '#universal/connected-mcp-agents.ts'
 import { readOrgIdFromGrantMetadata } from '#worker/orgs/oauth-grant.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export type AdminUserOauthGrant = {
+type AdminUserOauthGrant = {
 	grantId: string
 	clientId: string
 	/** Org id stamped on the grant (metadata.orgId), or null if missing. */

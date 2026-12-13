@@ -50,7 +50,7 @@ export type UsageCampaignPersisted = {
 	advocateSentAt: string | null
 }
 
-export type UsageCampaignAction = 'send' | 'silence' | 'persist'
+type UsageCampaignAction = 'send' | 'silence' | 'persist'
 
 export type UsageCampaignDecision = {
 	state: UsageCampaignState
@@ -102,7 +102,7 @@ export function resolveUsageCampaignState(
 	return 'VerifiedNoMcp'
 }
 
-export function isUsageCampaignQuiet(snapshot: UsageCampaignSnapshot) {
+function isUsageCampaignQuiet(snapshot: UsageCampaignSnapshot) {
 	if (snapshot.hasEnabledScheduledJob) return false
 	if (snapshot.lastActiveAt != null || snapshot.lastJobActivityAt != null) {
 		return (
@@ -129,7 +129,7 @@ function latestActivationStamp(snapshot: UsageCampaignSnapshot) {
 	return latest
 }
 
-export function isActivatedUsage(snapshot: UsageCampaignSnapshot) {
+function isActivatedUsage(snapshot: UsageCampaignSnapshot) {
 	return (
 		snapshot.hasEnabledScheduledJob ||
 		snapshot.distinctInboundClientCount >= 2 ||

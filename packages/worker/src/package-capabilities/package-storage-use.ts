@@ -266,7 +266,7 @@ export async function findPackageStorageMatchesInSource(
 	return matches
 }
 
-export async function findPackageStorageMatchesInFiles(
+async function findPackageStorageMatchesInFiles(
 	files: Record<string, string>,
 ): Promise<Array<PackageStorageMatch>> {
 	const matches: Array<PackageStorageMatch> = []
@@ -283,7 +283,7 @@ export async function findPackageStorageMatchesInFiles(
  * storage, `read` only when every match is a proven read-only use, else
  * `write`.
  */
-export function packageStorageAccessOf(
+function packageStorageAccessOf(
 	matches: ReadonlyArray<PackageStorageMatch>,
 ): PackageStorageAccess | null {
 	if (matches.length === 0) return null

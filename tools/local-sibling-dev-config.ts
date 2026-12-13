@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { writeGeneratedConfig } from './write-generated-config.ts'
 import path from 'node:path'
 import { parseJsonc } from './ci/resource-utils.ts'
+import { parseDotenv } from './ci/sync-worker-secrets.ts'
 import { localizeMigrations } from './local-dev-migrations.ts'
 import { collectLocalOriginDevVars } from './local-origin-dev-config.ts'
 
@@ -13,6 +14,22 @@ const localSiblingForwardedKeys = [
 	'ECP_FRAME_SIGNING_KEYS',
 	'PACKAGE_APP_BASE_URL',
 ] as const
+
+async function readOriginDotenvFallback(originEnvPath: string) {
+	try {
+		return parseDotenv(await readFile(originEnvPath, 'utf8'))
+	} catch (error) {
+		if (
+			error &&
+			typeof error === 'object' &&
+			'code' in error &&
+			error.code === 'ENOENT'
+		) {
+			return new Map<string, string>()
+		}
+		throw error
+	}
+}
 
 /**
  * Builds a local-dev variant of a sibling worker config (platform or runtime)
@@ -33,6 +50,7 @@ export async function writeLocalSiblingDevConfig({
 	port,
 	generatedBasename = 'wrangler-local-dev.generated.json',
 	dropAlwaysRemoteBindings = ['ai'],
+	originEnvPath = path.resolve(path.dirname(configPath), '../worker/.env'),
 }: {
 	configPath: string
 	envName: string
@@ -40,6 +58,7 @@ export async function writeLocalSiblingDevConfig({
 	port: string | undefined
 	generatedBasename?: string
 	dropAlwaysRemoteBindings?: ReadonlyArray<string>
+	originEnvPath?: string
 }) {
 	const sourceText = await readFile(configPath, 'utf8')
 	const config = parseJsonc<JsonRecord>(sourceText)
@@ -102,8 +121,14 @@ export async function writeLocalSiblingDevConfig({
 	// platform sibling and signs daemon frames with it. PACKAGE_APP_BASE_URL:
 	// the runtime sibling owns package-app host routing, so a local
 	// `packages.localhost` origin must replace its committed production value.
+	// Fall back to `packages/worker/.env` when Vite is launched directly
+	// without `--env-file=packages/worker/.env`.
+	const missingKeys = localSiblingForwardedKeys.some((key) => !process.env[key])
+	const originDotenv = missingKeys
+		? await readOriginDotenvFallback(originEnvPath)
+		: new Map<string, string>()
 	for (const key of localSiblingForwardedKeys) {
-		const value = process.env[key]
+		const value = process.env[key] || originDotenv.get(key)
 		if (value) vars[key] = value
 	}
 

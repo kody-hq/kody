@@ -28,13 +28,13 @@ import {
 } from './recap-rollups.ts'
 
 /** Months of billing `usage_rollups` history (its retention) to backfill. */
-export const recapBackfillMonths = 24
+const recapBackfillMonths = 24
 
 /** Older months one run fills. */
-export const recapBackfillMonthsPerRun = 4
+const recapBackfillMonthsPerRun = 4
 
 /** Days into a month the previous month is still rebuilt from events. */
-export const recapPreviousMonthRebuildDays = 7
+const recapPreviousMonthRebuildDays = 7
 
 const backfillMarkerPrefix = `${recapStatePrefix}backfill/`
 

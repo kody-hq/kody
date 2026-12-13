@@ -43,7 +43,7 @@ export function buildPackageAppIconDataUrl(appName: string) {
 	return `data:image/svg+xml,${encodeURIComponent(buildCommunityIconFallbackSvg(appName))}`
 }
 
-export function buildPackageAppNotFoundPage(input: {
+function buildPackageAppNotFoundPage(input: {
 	appName: string
 	appHomePath: string
 	method: string

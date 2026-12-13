@@ -445,9 +445,10 @@ export function PrivacyRoute() {
 					<li>Fathom — privacy-focused website traffic analytics</li>
 				</ul>
 				<p css={descriptionCss}>
-					The only cookies are the session cookie (<code>kody_session</code>),
-					the one-week last-wins referral cookie (<code>kody_ref</code>) set by
-					share links that add <code>?ref=</code> to any page (for example{' '}
+					The only cookies are the session cookie (
+					<code>__Host-kody_session</code>), the one-week last-wins referral
+					cookie (<code>kody_ref</code>) set by share links that add{' '}
+					<code>?ref=</code> to any page (for example{' '}
 					<code>/?ref=&lt;username&gt;</code>), the one-week first-party
 					first-touch cookie (<code>kody_first_touch</code>) that keeps the
 					UTMs, landing path, and referrer of your first visit until signup

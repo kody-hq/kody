@@ -1,8 +1,13 @@
+import type { StagedCredentialImport } from './module-graph-workspace.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
+import {
+	createPromiseLruCacheByBinding,
+	packageArtifactCacheBudget,
+} from '#worker/package-registry/published-package-cache.ts'
 import {
 	hydrateWasmModuleRecords,
 	wasmModuleRecordsForTemplate,
@@ -35,11 +40,17 @@ const sourceManifestSnapshotPrefix = 'source-manifest-snapshot'
 const bundleArtifactPrefix = 'bundle-artifact'
 const credentialNeedsVersion = 1
 const credentialNeedsPrefix = 'credential-needs'
+const packageAppCredentialNeedsCache = createPromiseLruCacheByBinding<unknown>({
+	ttlMs: 15_000,
+	byteBudget: packageArtifactCacheBudget,
+})
 const credentialStampVersion = 1
 const credentialStampPrefix = 'credential-stamp'
 const packageAppTemplateVersion = 1
 const packageAppTemplatePrefix = 'package-app-template'
 const packageAppClientPointerPrefix = 'package-app-client'
+// KV also caches misses; keep backfills and same-commit repairs from trailing for a day.
+const publishedCommitCacheTtlSeconds = 120
 // Bump when the credential-use scanner changes so stale answers are recomputed.
 /**
  * Authoring publish check / stamp-scanner semantics version. Bump when a
@@ -171,6 +182,7 @@ export type PublishedBundleArtifact = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+	credentialImports?: Array<StagedCredentialImport>
 	packageContext: {
 		packageId: string
 		kodyId: string
@@ -359,11 +371,10 @@ export async function writePublishedCredentialNeeds(input: {
 	publishedCommit: string
 	needs: unknown
 }) {
-	await putPublishedPayload(
-		getBundleArtifactsKv(input.env),
-		buildPublishedCredentialNeedsKvKey(input),
-		JSON.stringify(input.needs),
-	)
+	const kv = getBundleArtifactsKv(input.env)
+	const key = buildPublishedCredentialNeedsKvKey(input)
+	await putPublishedPayload(kv, key, JSON.stringify(input.needs))
+	packageAppCredentialNeedsCache.for(kv).delete(key)
 }
 
 /** The stored closure as written, or null when that publish stored none. */
@@ -371,11 +382,21 @@ export async function readPublishedCredentialNeeds(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
+	packageAppCache?: boolean
 }): Promise<unknown> {
-	return await readPublishedPayloadJson(
-		getBundleArtifactsKv(input.env),
-		buildPublishedCredentialNeedsKvKey(input),
-	)
+	const kv = getBundleArtifactsKv(input.env)
+	const key = buildPublishedCredentialNeedsKvKey(input)
+	if (!input.packageAppCache) return await readPublishedPayloadJson(kv, key)
+	const cache = packageAppCredentialNeedsCache.for(kv)
+	const needs = await cache.getOrCreate({
+		cacheKey: key,
+		create: () =>
+			readPublishedPayloadJson(kv, key, {
+				cacheTtl: publishedCommitCacheTtlSeconds,
+			}),
+	})
+	if (needs === null) cache.delete(key)
+	return needs
 }
 
 /** A package's sealed credential stamp at one publish (issue #3836). */
@@ -418,7 +439,7 @@ export function buildPublishedPublishChecksKvKey(input: {
 	return `${publishChecksPrefix}:v1:${input.sourceId}:${input.publishedCommit}`
 }
 
-export type StoredPublishChecksRecord = {
+type StoredPublishChecksRecord = {
 	version: number
 }
 
@@ -681,6 +702,7 @@ export async function readPublishedSourceSnapshot(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
+	maxBytes?: number
 }) {
 	if (!input.publishedCommit) return null
 	const key = buildPublishedSourceSnapshotKvKey({
@@ -690,6 +712,7 @@ export async function readPublishedSourceSnapshot(input: {
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		key,
+		{ maxBytes: input.maxBytes },
 	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot
@@ -1013,6 +1036,7 @@ export async function readRawPackageAppWorkerTemplate(input: {
 	return await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		buildPackageAppWorkerTemplateKvKey(input),
+		{ cacheTtl: publishedCommitCacheTtlSeconds },
 	)
 }
 
@@ -1023,6 +1047,7 @@ export async function readPackageAppWorkerTemplate(input: {
 	appEntry: string
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
+	verify?: VerifyStoredBundleArtifact
 }): Promise<PackageAppWorkerTemplateParts> {
 	const kv = getBundleArtifactsKv(input.env)
 	const identity = {
@@ -1037,10 +1062,15 @@ export async function readPackageAppWorkerTemplate(input: {
 			? readPublishedPayloadJson(
 					kv,
 					buildPackageAppClientPointerKvKey(identity),
+					{ cacheTtl: publishedCommitCacheTtlSeconds },
 				)
 			: null,
 	])
-	const app = await parseStoredPublishedBundleArtifact(input.env, storedApp)
+	const app = await parseStoredPublishedBundleArtifact(
+		input.env,
+		storedApp,
+		input.verify,
+	)
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
@@ -1066,6 +1096,7 @@ export async function readPackageAppWorkerTemplate(input: {
 export async function readPublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
+	verify?: VerifyStoredBundleArtifact
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	return await parseStoredPublishedBundleArtifact(
@@ -1074,12 +1105,18 @@ export async function readPublishedBundleArtifact(input: {
 			kv,
 			stored: await readPublishedPayloadJson(kv, input.kvKey),
 		}),
+		input.verify,
 	)
 }
+
+type VerifyStoredBundleArtifact = (
+	artifact: PublishedBundleArtifact,
+) => Promise<boolean>
 
 async function parseStoredPublishedBundleArtifact(
 	env: Env,
 	stored: unknown,
+	verify?: VerifyStoredBundleArtifact,
 ): Promise<PublishedBundleArtifact | null> {
 	if (!stored || typeof stored !== 'object') return null
 	const artifact = stored as StoredPublishedBundleArtifact
@@ -1096,6 +1133,9 @@ async function parseStoredPublishedBundleArtifact(
 		mainModule: artifact.mainModule,
 		dynamicDependencies: artifact.dynamicDependencies ?? [],
 		dependencies: artifact.dependencies,
+		...(Array.isArray(artifact.credentialImports) && {
+			credentialImports: artifact.credentialImports,
+		}),
 		packageContext: artifact.packageContext
 			? {
 					...artifact.packageContext,
@@ -1112,6 +1152,7 @@ async function parseStoredPublishedBundleArtifact(
 			? {}
 			: { packageBindingRewrite: artifact.packageBindingRewrite }),
 	}
+	if (verify && !(await verify(loaded))) return null
 	// Browser bundles (`app-client`) are served byte-identical: the pre-binding
 	// repair imports the shared runtime module, which only resolves inside a
 	// Worker isolate. Only isolate-loaded kinds get the read-time repair.

@@ -55,7 +55,7 @@ export function readSecretMountAliases(
 	return Object.keys(mounts).sort()
 }
 
-export function scopePackageSourceFiles(
+function scopePackageSourceFiles(
 	files: Record<string, string>,
 	sourceRoot = '',
 ) {

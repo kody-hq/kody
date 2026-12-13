@@ -17,7 +17,7 @@ import { reportOAuthProviderError } from '#worker/oauth-provider-error-log.ts'
  * to be the canonical `resourceMetadata.resource` path or a descendant, so
  * this must stay `/mcp` (not `/api/`).
  */
-export const mcpOAuthApiRoute = '/mcp'
+const mcpOAuthApiRoute = '/mcp'
 
 export type SharedOAuthProviderOptions = Omit<
 	WorkersOAuthProvider.OAuthProviderOptions<Env>,

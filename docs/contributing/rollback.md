@@ -3,21 +3,16 @@
 Runbook for a bad production deploy. Wrong D1 or Durable Object **data** is
 [disaster recovery](./disaster-recovery.md) instead.
 
-- Five interdependent scripts: `kody-production`, `kody-platform`,
-  `kody-runtime`, `kody-jobs`, `kody-highlight`. Origin owns **zero** Durable
-  Object classes
-  ([ADR 0034](./decisions/0034-origin-owns-no-durable-objects.md)) and binds
-  platform and runtime classes cross-script. D1 migrations are forward-only.
-  "Revert the commit and let deploy.yml run" is not the fast path.
-- `deploy.yml` runs jobs, highlight, `APP_DB` / `AUDIT_DB` migrations, the
-  candidate gate, then promotes platform, runtime, and origin, followed by
-  health checks and origin-only execute smoke inside one 60-minute `deploy` job.
-  Group `deploy-production` queues with `cancel-in-progress: false` and
-  `queue: max`, serializing pending runs without replacing them.
-- **Never cancel a Deploy run**, queued or running: a mid-sequence cancel leaves
-  new schema with old code or mismatched DO bindings. Wait, then roll back from
-  the resulting live versions, after you
-  [freeze the deploy queue](#freeze-the-deploy-queue).
+1. [Identify the bad SHA and affected Workers](#1-decide-fast). If Deploy
+   attempted [automatic recovery](#ci-only-production-deploys), check whether it
+   restored service before rolling back manually.
+2. Use
+   [Path A: version rollback](#2-path-a--cloudflare-version-rollback-minutes) if
+   the live schema, bindings, and secrets are compatible with the rollback
+   versions. [Freeze the deploy queue](#freeze-the-deploy-queue) and wait for
+   queued or running Deploy runs; do not cancel them.
+3. If [Path A is unsafe](#3-when-path-a-is-not-safe), use
+   [Path B: forward fix](#4-path-b--forward-fix-via-main).
 
 ## 1. Decide fast
 
@@ -111,11 +106,9 @@ export default async function main() {
 [Rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
 deploys a stored version (one of the last 100) at 100%. Production deploys are
 single-version:
-`wrangler versions upload --tag gh-<run_id>-<attempt> --message <message>`,
+`wrangler versions upload --tag gh-<run_id>-<attempt> --message <sha>`,
 `wrangler versions deploy <version-id>@100%`, then `wrangler triggers deploy`
-([split deploy](#ci-only-production-deploys)). For `kody-platform`,
-`kody-runtime`, and `kody-production`, `--message` is `release-sha256:<digest>`
-(`tools/ci/worker-release-bundles.ts`); for `kody-jobs`, `--message` is `<sha>`.
+([split deploy](#ci-only-production-deploys)).
 
 ### Freeze the deploy queue
 
@@ -125,10 +118,10 @@ live), and after a rollback every later `main` commit is ahead, so any finishing
 `main` Validate would promote over the rollback. Waiting is the only supported
 handling for queued or running Deploy and `main` Validate runs.
 
-1. [Set the repository merge freeze](./merge-queue.md#merge-freeze). Do not land
-   Path B or manually dispatch Deploy until Path A is verified or you switch to
-   Path B. Run `gh workflow disable main-validate-watchdog.yml` (it
-   re-dispatches Validate, which deploys); re-enable after.
+1. [Set the repository production freeze](#production-freeze). Do not land Path
+   B or manually dispatch Deploy until Path A is verified or you switch to Path
+   B. Run `gh workflow disable main-validate-watchdog.yml` (it re-dispatches
+   Validate, which deploys); re-enable after.
 2. Inspect:
 
 ```sh
@@ -276,8 +269,8 @@ tighter CHECK or NOT NULL without default are not: ship a forward-fix migration
 (Path B). Time Travel (30-day in-place restore,
 [docs](https://developers.cloudflare.com/d1/reference/time-travel/)) is the
 [disaster path](./disaster-recovery.md), never a routine rollback. `APP_DB` /
-`AUDIT_DB` apply before origin, platform and runtime upload; `JOBS_DB` applies
-earlier in the `deploy` job before `kody-jobs`.
+`AUDIT_DB` apply before origin, platform and runtime upload; `JOBS_DB` in
+`deploy-jobs-worker` before jobs.
 
 ### (c) Secrets rotated in the same window
 
@@ -331,11 +324,9 @@ The origin uses the tested tree as its browser build ID. Keep the
 bundle, including direct bootstrap and local development. Remove it only after
 all origin launch paths supply `APP_BUILD_SHA`.
 
-Timeouts: `deploy` job 60 minutes (covering jobs, highlight, migrations,
-candidate gate, and the product trio); optional worker jobs (status, API, API
-docs, backup control plane) 8 minutes each. Wall time is one Validate plus one
-Deploy. To put a known-good commit live, make it `main` HEAD (revert or fix),
-wait for Validate, then let Deploy run or dispatch it.
+Timeouts: production job 20 minutes, jobs and highlight 8 each; wall time is one
+Validate plus one Deploy. To put a known-good commit live, make it `main` HEAD
+(revert or fix), wait for Validate, then let Deploy run or dispatch it.
 
 ## 5. After any rollback
 
@@ -346,8 +337,9 @@ wait for Validate, then let Deploy run or dispatch it.
 2. Check `/admin/insights` error and delivery charts.
 3. Sentry events should attach to the restored `APP_COMMIT_SHA` (source maps
    upload under it; equals `/health` `commitSha`).
-4. Post a **manual** Discord note (`kody:@kentcdodds/discord/send-shipped-pr` is
-   for merged PRs; no rollback equivalent).
+4. Post a **manual** Discord note about the rollback. For a merged rollback PR,
+   post its ship summary to the factory card as described in the
+   [ship-pr skill](../../.agents/skills/ship-pr/SKILL.md).
 5. Leftovers (shim, dual-write, later `deleted_classes`, extra column) get a
    `Cleanup:` issue ([cleanup](./cleanup-after-migrations.md)).
 6. Data incidents (D1 apply, Time Travel, DO storage, Mailbox) get a row in the
@@ -380,27 +372,17 @@ npx wrangler versions list --name kody-highlight
 - [ ] The last deploy is Path A safe: no DO migration, non-additive D1 migration
       or secret rotation.
 
-## Approved production Worker operations
+## Production deploy operations
 
-Deploy gates promotion of `kody-platform`, `kody-runtime`, and `kody-production`
-on verified Validate bundles (`tools/ci/worker-release-bundles.ts`) and live
-package probes. On two consecutive live probe failures, Deploy sets
-`refs/heads/deploy-state/merge-freeze` and re-promotes changed workers to the
-versions read at the start of the run. For an operator-triggered tuple rollback
-from `refs/heads/deploy-state/production`, dispatch **Approved production Worker
-operation** (`.github/workflows/production-worker-operations.yml`) on `main`
-with both `operation` and `confirmation` set to `rollback`.
+The [production deploy operations runbook](./production-deploy-operations.md)
+covers the candidate gate, release rehearsal, production freeze and ledger,
+reconciliation, and approved Worker operations.
 
-Detailed procedures live in
-[Production deploy operations](./production-deploy-operations.md):
+### Production freeze
 
-- [Candidate gate and release rehearsal](./production-deploy-operations.md#candidate-gate-and-release-rehearsal)
-- [Provisioning deploy probe credentials](./production-deploy-operations.md#provisioning-deploy-probe-credentials)
-  (`tools/ci/provision-deploy-probe-oauth.ts`)
-- [Production reconciliation and drift audit](./production-deploy-operations.md#production-reconciliation-and-drift-audit)
-  (`tools/ci/reconcile-inputs.ts`)
-- [Approved Worker operations and release ledger](./production-deploy-operations.md#approved-worker-operations-and-release-ledger)
-  (`rollback`, `bootstrap`, `migrate-platform`, `migrate-runtime`)
+See
+[Production freeze and release ledger](./production-deploy-operations.md#production-freeze-and-release-ledger)
+for the freeze ref, recovery criteria, and operator commands.
 
 ## CI-only production deploys
 
@@ -411,13 +393,25 @@ and local shells never run `wrangler deploy`, `wrangler versions upload`,
 `versions view` and `deployments status` are fine; the rollback commands above
 are an incident-only exception for a human operator.
 
+The [production Worker fleet](./architecture/index.md#production-worker-fleet)
+shares cross-script bindings. [Deploy](../../.github/workflows/deploy.yml)
+orders jobs and highlight (parallel), then `APP_DB` / `AUDIT_DB` migrations,
+platform, runtime, origin, health checks, and the origin-only execute smoke. The
+production deploy concurrency group uses `cancel-in-progress: false` and
+`queue: max` to queue pending runs without replacing them with newer ones. D1
+migrations are forward-only.
+
 **Multi-region check:** after origin health, `tools/ci/regional-health-check.ts`
 GETs `/health` from Globalping probes in Paris, London, Amsterdam, Frankfurt,
 Madrid, Chicago and Ashburn for ~150 s, failing when two or more probes get a
-Cloudflare 503 or `error code: 1105`, or any serves another commit (Globalping
-outages only warn). It does not remediate: **re-run the failed deploy job**; the
-new attempt's tag uploads a fresh version of the same build (this cleared the
-2026-11-20 Western Europe 1105 outage). If that fails too, choose Path A or B.
+Cloudflare 503 or `error code: 1105`, or any serves another commit. An
+inconclusive Globalping result only warns if no regional failure was detected.
+After a failure, every affected probe location must report the expected commit.
+If a retry cannot confirm recovery, Deploy attempts to freeze production merges
+and restore the starting Worker versions. Verify that those versions are live
+and healthy before following the manual rollback procedure. Roll back manually
+only if automatic recovery did not restore service or a further rollback is
+needed.
 
 **Split deploy** (`tools/ci/split-worker-deploy.ts`,
 `tools/ci/worker-orphan-check.ts`) exists because an uploaded but undeployed
@@ -425,15 +419,13 @@ newest version makes classic `wrangler secret bulk` fail with 10215 on every
 later deploy.
 
 - `KODY_SPLIT_DEPLOY_TAG=gh-<run_id>-<attempt>`; upload with
-  `wrangler versions upload --tag <tag> --message <message>`, then deploy that
-  id `@100%` (`release-sha256:<digest>` for the release trio via
-  `tools/ci/worker-release-bundles.ts`; `<sha>` for `kody-jobs` via
-  `KODY_SPLIT_DEPLOY_MESSAGE`). Transient failures
-  (`tools/ci/retry-classifiers.ts`, such as 10013) retry the same id, never a
-  second upload; outer retries reuse the tagged version.
+  `wrangler versions upload --tag <tag> --message <message>`, deploy that id
+  `@100%`. The release trio uses `release-sha256:<digest>`; the jobs Worker uses
+  the deploy SHA. Transient failures (`tools/ci/retry-classifiers.ts`, such
+  as 10013) retry the same id, never a second upload; outer retries reuse the
+  tagged version.
 - `wrangler triggers deploy` applies routes, custom domains, crons, queue
-  consumers and workflows (`promoteWorkerVersion` skips it when restoring an
-  already-live version on rollback).
+  consumers and workflows.
 - Automatic deploy stops for a pending Durable Object migration or fresh script.
   An operator must approve a separate bootstrap or migration operation. Do not
   retry without the split tag; classic `wrangler deploy` can apply a migration
@@ -446,7 +438,6 @@ later deploy.
 
 ## Related
 
-- [Production deploy operations](./production-deploy-operations.md)
 - [Architecture — production worker fleet](./architecture/index.md#production-worker-fleet)
 - [Platform worker migration runbook](./architecture/platform-worker-migration-runbook.md)
 - [Runtime worker migration runbook](./architecture/runtime-worker-migration-runbook.md)

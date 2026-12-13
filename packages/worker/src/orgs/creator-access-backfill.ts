@@ -29,7 +29,7 @@ export const creatorAccessBackfillOutcomes = [
 	'resource_gone',
 ] as const
 
-export type CreatorAccessBackfillOutcome =
+type CreatorAccessBackfillOutcome =
 	(typeof creatorAccessBackfillOutcomes)[number]
 
 export type CreatorAccessBackfillDetail = {

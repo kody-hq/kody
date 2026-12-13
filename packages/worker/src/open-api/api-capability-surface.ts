@@ -19,6 +19,7 @@ export const openApiExcludedCapabilities = new Set([
 	'orgDelete',
 	'orgRestore',
 	'resourceRestore',
+	'runWorkerLogsQuery',
 ])
 
 /**

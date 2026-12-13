@@ -5,7 +5,7 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 
-export const detectForkUpstreamUpdatedSubscriptionCodemodId =
+const detectForkUpstreamUpdatedSubscriptionCodemodId =
 	'0021-detect-fork-upstream-updated-subscription'
 
 const packageManifestPath = 'package.json'

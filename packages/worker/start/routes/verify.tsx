@@ -14,5 +14,11 @@ export const Route = createFileRoute('/verify')({
 			data: location.searchStr,
 		}),
 	head: () => ({ meta: [{ title: 'Two-factor authentication' }] }),
-	component: VerifyRoute,
+	component: VerifyPage,
 })
+
+function VerifyPage() {
+	return (
+		<VerifyRoute addExpectedActor={Route.useLoaderData().addExpectedActor} />
+	)
+}

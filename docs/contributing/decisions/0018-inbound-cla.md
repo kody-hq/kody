@@ -6,6 +6,8 @@
   [Kody License](../../../LICENSE), a modified FSL-1.1-ALv2. The CLA's
   relicensing grant covers signed contributions; the Context below describes the
   license at the time of this decision.
+- **Update (2026-12-09):** bot-opened pull requests from branches in
+  `kody-hq/kody` are exempt from the CLA requirement.
 
 ## Context
 
@@ -43,7 +45,10 @@ Alternatives considered:
 
 Require a signed **inbound Contributor License Agreement** (not assignment)
 before merging a pull request that includes commits from anyone other than the
-Licensor or an allowlisted bot.
+Licensor or an allowlisted bot, except when a bot opened the pull request and
+its head branch is in `kody-hq/kody`. That exception still applies if a person
+later pushes commits to the pull request. Person-opened pull requests and all
+fork pull requests still go through the CLA check.
 
 The contributor keeps copyright. They grant Kent C. Dodds a perpetual,
 worldwide, irrevocable, sublicensable copyright and patent license, including
@@ -56,10 +61,10 @@ How it works:
 
 - **Scope.** This git repository only. User packages, catalog listings, and
   unsubmitted forks are out of scope.
-- **Who signs.** Every GitHub identity that authors a commit on the pull
-  request, unless that identity is `kentcdodds`, `kody-bot`, `cursoragent`, a
-  `*[bot]` or `app/*` account, or an email listed as Licensor-owned in
-  `cla-signers.json` on the
+- **Who signs.** On pull requests that require a CLA, every GitHub identity that
+  authors a commit must sign unless that identity is `kentcdodds`, `kody-bot`,
+  `cursoragent`, a `*[bot]` or `app/*` account, or an email listed as
+  Licensor-owned in `cla-signers.json` on the
   [`cla-signatures` branch](https://github.com/kody-hq/kody/blob/cla-signatures/cla-signers.json).
 - **Which form.** [Individual CLA](../../legal/individual-cla.md) by default.
   [Entity CLA](../../legal/entity-cla.md) when the work is owned by an employer
@@ -76,7 +81,10 @@ How it works:
   `GITHUB_TOKEN` can post the signing-instructions comment on fork pull requests
   (plain `pull_request` is read-only for forks). It still checks out only the
   base branch tip, treats PR metadata as untrusted input, and never executes
-  pull request head code. The workflow reads signers from the `cla-signatures`
+  pull request head code. The job skips the exempt pull requests from the event
+  payload before making API calls. It uses the pull request author's GitHub
+  account type (`Bot`) or login suffix (`[bot]`) and the head repository, not
+  commit authors. When the job runs, it reads signers from the `cla-signatures`
   branch (never from the pull request head), accepts exact signing comments on
   the pull request, fails closed on unsigned identities, and comments with the
   signing steps. The post-merge recorder checks out `main` and the
@@ -84,8 +92,8 @@ How it works:
   Maintainers do not merge a red `CLA` check. There is no trivial-contribution
   exception.
 - **Existing commits.** History is not rewritten. People who already contributed
-  are asked to sign before the next merge; the CLA text covers prior
-  contributions once signed.
+  are asked to sign before their next merge that requires a CLA; the CLA text
+  covers prior contributions once signed.
 
 ## Consequences
 

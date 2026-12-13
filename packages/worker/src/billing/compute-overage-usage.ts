@@ -1,10 +1,3 @@
-import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
-
-export const computeOverageUsageMetrics = [
-	'dynamic_worker_day',
-	'durable_object_rows_read',
-] as const
-
 export type MonthlyComputeUsage = {
 	uniqueWorkerDays: number
 	durableObjectRowsRead: number
@@ -42,8 +35,4 @@ export async function readMonthlyComputeUsage(input: {
 		}
 	}
 	return { uniqueWorkerDays, durableObjectRowsRead }
-}
-
-export function currentUtcMonthKey(now: Date): string {
-	return utcMonthKey(now)
 }

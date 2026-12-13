@@ -7,8 +7,21 @@ they stay with their owning user and are never moved to another org, including
 when the source is a personal org. Use it when an owner approves consolidating a
 personal org into a team org, or the reverse.
 
-It is an admin capability. It is destructive, audited on both orgs, and runs
-only through `execute`; never call it from package or user code.
+Choose the operation by what should happen to the source:
+
+| Goal                                                      | Procedure                                                                                                                                                               |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Consolidate two orgs by moving the source org's resources | [Review a transfer dry-run](#dry-run), then [apply the transfer](#apply).                                                                                               |
+| Copy selected credentials to another org                  | [Review a credential copy](#copy-credentials-without-transferring-them). For OAuth, [stage and verify the copy before finalizing](#stage-and-finalize-oauth-transfers). |
+| Make a new draft from one published package               | [Copy a package](#copy-a-package-without-transferring-it). To move selected packages instead, use [package transfer](./package-transfer.md).                            |
+
+## Transfer an org's resources
+
+The transfer is a destructive
+[site-admin capability](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.node.test.ts)
+with an
+[audit record in both orgs](../../packages/worker/src/org-transfer/apply.node.test.ts).
+Run it through `execute` as an operator, not from package or user code.
 
 ```ts
 await kody.adminOrgResourceTransfer({
@@ -23,11 +36,90 @@ await kody.adminOrgResourceTransfer({
 
 The engine lives in `packages/worker/src/org-transfer/`.
 
+## Copy credentials without transferring them
+
+Run `adminCredentialCopy` through `execute` with a signed-in session or a
+[user-owned device token from `kody login`](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
+The
+[copy permission checks](../../packages/worker/src/org-copy/credential-copy.ts)
+require an active site admin who is also an owner or admin of the source org,
+without a delegated profile. The caller needs Create on secrets or integrations
+in the target, depending on what they copy.
+[Only the vault owner can copy from their private vault](../../packages/worker/src/org-copy/credential-copy.node.test.ts).
+
+```ts
+const selection = {
+	fromOrgId: 'org_source',
+	toOrgId: 'org_target',
+	credentialIds: ['credential_example'],
+}
+const plan = await kody.adminCredentialCopy({ ...selection, mode: 'dry-run' })
+await kody.adminCredentialCopy({
+	...selection,
+	mode: 'apply',
+	expectedFingerprint: plan.fingerprint,
+})
+```
+
+Review the plan before applying. Each copy has a new identity, with an audit
+entry in both orgs. Kind, provider, allowed hosts, and fill placement carry
+over. Allowed package IDs carry over only if the same ID belongs to a live
+package in the target. The plan lists each omitted ID. If none of a locked
+credential's allowed packages exist in the target, the plan reports
+`allowed_packages_unavailable` and apply is refused. Source grants do not carry
+over, and values are never returned.
+
+### Stage and finalize OAuth transfers
+
+Applying an OAuth copy creates a pending transfer, with the original still
+usable. Platform OAuth copies reference the same global app. Bring-your-own
+OAuth copies use a new target-owned app with its own sealed client secret and
+the same provider configuration. A target app with the same slug blocks the
+copy. External OAuth stays pinned to the app owner and requires a delegation
+decision; the dry run lists it for reconnect rather than bypassing that pin.
+
+The dry run reports the app configuration strategy, account label, requested and
+granted scopes, refresh policy, and known source dependents. During the overlap,
+only the original sends refresh requests. The target uses a separate sealed copy
+of the access token and picks up the original's current access token when it
+needs refresh. It does not store a refresh token until finalize. Deleting the
+pending copy does not delete or revoke the original. Reconnecting the copy
+replaces its grant and ends the pending transfer. If the original is deleted or
+reconnected, the pending copy cannot pick up a replacement grant.
+
+Wire up and verify the target before finalizing. Use the same org and source
+credential IDs for `finalize-dry-run`, then pass that fingerprint to
+`finalize-apply`. The
+[`reviewCredentialRemoval` check](../../packages/worker/src/package-transfer/credentials.ts)
+treats the original as a source removal, not a move: a personal grant to the
+target org counts as a dependency, just like a grant to any other org. Source
+usage does not block staging a copy. The
+[finalization check](../../packages/worker/src/org-copy/credential-copy.ts)
+refuses known use with `credential_used_in_source` and also refuses an
+incomplete usage scan. Successful finalization seals the original's latest
+tokens for the target, hands over refresh, and deletes the original locally
+without revoking the upstream grant. It records an audit event in both orgs. The
+source bring-your-own app stays in place.
+
+MCP servers, vault-backed credentials, package-scoped keys, rotating
+refresh-token logins, and compositions still require separate setup.
+
 ## Copy a package without transferring it
 
-`adminPackageCopy` is execute-only. It needs Read on the source package and
-permission to create packages in the destination. Use a session or a device
-token from `kody login`, not an organization-bound or delegated credential.
+`adminPackageCopy` makes an independent draft from a published package. Use
+transfer instead to move the original. See
+[what the draft contains](#what-the-draft-contains) before applying.
+
+### Plan and apply the copy
+
+`adminPackageCopy` is execute-only. The caller must be a site admin (the
+capability is hidden from everyone else). The
+[copy permission checks](../../packages/worker/src/org-copy/package-copy.node.test.ts)
+also require Read on the source package and Create on the destination. Use a
+session or a device token from `kody login`, not an organization-bound or
+delegated credential. PR preview seed accounts are not site admins, so they
+cannot reach the copy handler; verify a change on a branch preview's `rh-admin`
+instead ([admin on previews](./preview-manual-testing.md)).
 
 ```ts
 const selection = {
@@ -46,15 +138,20 @@ await kody.adminPackageCopy({
 
 Review the findings and skipped resources before applying. A changed plan or a
 target name collision refuses apply. Publish an unpublished source first;
-approve a held published revision before copying it. The copy never uses an
-unpublished branch or an older serving revision.
+approve a held published revision before copying it. The
+[revision selection test](../../packages/worker/src/org-copy/package-copy.node.test.ts)
+covers refusing a missing or held publish instead of using another revision.
+
+### What the draft contains
 
 Apply copies the published file tree and retargets its manifest name. The new
-package has its own identity and repository, without fork history or lineage.
-Both organizations record the copy in their audit trails. The copy is private,
-unlisted, and non-serving. Nothing is activated or carried over from the
-source's grants, credential and secret bindings, OAuth connections, KV, jobs,
-triggers, or webhooks. The target owner can review it in Files and then run
+package has its own identity and repository, with an
+[independent Git root commit](../../packages/worker/src/repo/published-source-sync.node.test.ts)
+rather than fork history. Both orgs record the copy in their audit trails. The
+[copy implementation](../../packages/worker/src/org-copy/package-copy.ts)
+creates a private, unlisted, non-serving draft without copying the source's
+grants, credential and secret bindings, OAuth connections, KV, jobs, triggers,
+or webhooks. The target owner can review it in Files and then run
 `packagePublishExternalPush`. A later publish can create jobs and triggers
 declared in the manifest.
 
@@ -84,6 +181,13 @@ reset. A package that cannot be staged still moves and needs a source update.
 
 ## Dry-run
 
+The [transfer snapshot](../../packages/worker/src/org-transfer/snapshot.ts)
+reads live and soft-deleted rows for the resource tables in scope. Deleted
+target rows can still hold unique keys; deleted source rows stay behind. The
+snapshot also loads source jobs, both hubs' server IDs, target member roles,
+source credential IDs with personal grants, and a live memory count rather than
+memory rows.
+
 Dry-run reads both orgs and returns a summary of counts and names only: package
 renames, repos, secret and value names with their scope, integrations, OAuth
 apps, MCP servers (`{id, name}`), webhooks, enablements, jobs, storages to copy,
@@ -94,8 +198,8 @@ orphans, clashes, blockers, and warnings. It never returns row values.
   (`/@<slug>/webhooks/<kody id>/<name>/<url secret>`), and the URL secret moves
   with the endpoint, so the new URL is the old URL with the old prefix swapped
   for the new one. The URL secret segment is never in the output.
-- `enablements`: package, `trigger_kind`, `trigger_name`, `state`,
-  `enabler_user_id`, and `enabler_is_target_member`.
+- `enablements`: rows planned to move, with package, `trigger_kind`,
+  `trigger_name`, `state`, `enabler_user_id`, and `enabler_is_target_member`.
 - `jobs`: id, name, package, and the schedule summary.
 - `clashes`, `blockers`, and `warnings` are findings:
   `{ code, message, table?, subject? }`. `subject` names the row (a package,
@@ -107,11 +211,11 @@ orphans, clashes, blockers, and warnings. It never returns row values.
   suppressions, memory vectors, and memory embed fingerprints are left
   untouched. `skipOrphans` does not delete them.
 - `refusals`: the findings apply would refuse on (see the list that follows).
-- `fingerprint`: SHA-256 of the summary, with keys and list entries sorted. The
-  same plan always has the same fingerprint. It covers what an operator can
-  review (names, counts, destinations, findings), not values: secrets, tokens,
-  and storage contents move as they are when apply runs. Integration tokens
-  refresh on their own, so a fingerprint over values would drift constantly.
+- `fingerprint`: SHA-256 of the normalized summary, with keys and list entries
+  sorted. It covers names, planned counts, destinations, and findings. It
+  excludes secret and token values, storage contents, the user storage bucket
+  inventory count, and transient staging details (see
+  [release and approval review](./package-transfer.md#release-and-approval-review)).
 
 Apply refuses when the plan has any of these:
 
@@ -119,13 +223,13 @@ Apply refuses when the plan has any of these:
   OAuth app, MCP server, or webhook with the same identity. Clashes also cover a
   server id already registered in the target's McpClientHub, and a target
   StorageRunner that already holds data.
-- Blockers: resource grants naming source-org subjects, trigger enablements by
-  someone outside the target org, an integration whose OAuth app is not live, or
-  an MCP server with no connection in the source hub.
+- Blockers: resource grants naming source-org subjects, on or paused trigger
+  enablements whose enabler is not a target-org member, an integration whose
+  OAuth app is not live, or an MCP server with no connection in the source hub.
 - Orphans, unless `skipOrphans: true` (`orphans_present`).
-- A fingerprint other than `expectedFingerprint`, when it is passed
-  (`plan_drifted`). Pass the fingerprint of the dry-run you reviewed, so apply
-  never moves something nobody reviewed.
+- A missing or mismatched `expectedFingerprint` on
+  [apply through the admin capability](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.ts)
+  (`plan_drifted`). Pass the fingerprint of the dry-run you reviewed.
 
 A refusal is returned, not thrown: `outcome: 'refused'` with `refusals`. Input
 errors (the same org twice, an org that is not live or is suspended) still
@@ -153,6 +257,15 @@ source org instead:
 
 ## Apply
 
+The
+[admin capability](../../packages/worker/src/mcp/capabilities/admin/admin-org-resource-transfer.ts)
+returns `outcome: 'started'` after accepting the reviewed plan. Poll
+`adminOrgTransferApplyStatus({ instanceId })` with `workflow.instance_id` for
+the result. The
+[workflow](../../packages/worker/src/package-transfer/apply-workflow.ts)
+rechecks site-admin status under the write leases and reconciles staged branches
+after the move; it does not run the selective credential scan.
+
 Apply holds the account write lease on both orgs (taken in id order) for the
 whole run, re-plans under the lease, and refuses on anything the dry-run would
 refuse. Then, in order:
@@ -176,25 +289,12 @@ refuse. Then, in order:
    `org.resources_transferred_out` / `org.resources_transferred_in` audit event
    on each org and an `access_epoch` bump on both.
 
-If any step before the batch commits fails, completed steps are undone in
-reverse order and the result is `outcome: 'failed'` with:
-
-```ts
-failure: {
-	committed: false,
-	failed_step: 'reseal' | 'backup' | 'logo_copy' | 'storage_copy' | 'mcp_import' | 'jobs_transfer' | 'commit',
-	failed_undo?: Array<string>, // undo steps that also failed; finish them by hand
-	backup_key: string | null, // null before the backup step; may not exist if the backup step failed
-	message: string,
-}
-```
-
-The top-level `backup_key` carries the same key. A refused or failed apply is
-audited as a failure, with the step, failed undos, and backup key in the audit
-reason.
-
-Nothing in APP_DB moved. With `failed_undo`, the target may hold stray copies
-(storage, logos, a staged MCP server) that the named steps did not remove.
+If a step fails before commit, the
+[engine](../../packages/worker/src/org-transfer/apply.ts) attempts to undo
+completed steps in reverse order. The workflow reports `outcome: 'failed'`, the
+failed step and message in `failure`, and the `backup_key` if available. It does
+not list failed undo steps; check the target for stray copies of storage, logos,
+or staged MCP servers before retrying.
 
 After commit, best-effort cleanup runs: source storage is cleared, each moved
 MCP server is removed from the source hub with all its keys (without first
@@ -204,12 +304,9 @@ old logos are deleted, orphans cleaned, repo sessions on moved sources
 discarded, package and job vectors reindexed under the target, and the skills,
 subscription, invoke-contract, and community caches refreshed. Failures there
 come back as `post_commit_warnings` (code `post_commit_step_failed`, `subject`
-naming the step), and `leftovers` counts any rows still pointing at the source.
-
-The result has `outcome` (`planned`, `refused`, `failed`, or `applied`),
-`fingerprint`, the dry-run summary (including `kept.memories`), `refusals`,
-`failure`, `backup_key`, `storage_copies`, `leftovers`, `post_commit_warnings`,
-and `mcp_connections`.
+naming the step). The workflow status reports the final `outcome` (`refused`,
+`failed`, or `applied`) in `result`. The dry-run response, not the workflow
+result, contains the plan summary.
 
 `mcp_connections` has one entry per moved MCP server after the target hub dialed
 it: `{ id, name, source_removed, state, needs_authorization, authorize_url }`.
@@ -258,8 +355,9 @@ that server needs reconnecting.
 1. Confirm the owner's approval and both org ids.
 2. Dry-run. Resolve clashes and blockers with the owner; decide on orphans.
 3. Apply with `expectedFingerprint` set to the reviewed dry-run's fingerprint.
-   Check `outcome`, and record `backup_key` in the operator log.
-4. Check `leftovers` is empty and review `post_commit_warnings`.
+   Poll the workflow status, check its final `outcome`, and record `backup_key`
+   in the operator log.
+4. Review `post_commit_warnings` and investigate any failed cleanup steps.
 5. Send the owner the follow-ups: `mcp_connections` that need authorization and
    the changed webhook URLs.
 6. Check for parked source branches in the apply status. For packages the dry

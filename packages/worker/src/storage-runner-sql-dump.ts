@@ -8,7 +8,7 @@
 
 export type StorageSqlValue = string | number | null | ArrayBuffer
 
-export type StorageSqlCursorLike = {
+type StorageSqlCursorLike = {
 	toArray(): Array<Record<string, StorageSqlValue>>
 	readonly columnNames: Array<string>
 }

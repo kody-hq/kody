@@ -1,5 +1,6 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
+import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -48,6 +49,11 @@ export const emailSenderRuleSetCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			const user = await requireVerifiedEmailAccountUser(ctx)
+			// Sender rules apply to every inbox in the org: an inbox grant is not enough.
+			await authorizeOrgWide(
+				{ env: ctx.env, request: ctx.callerContext.request },
+				'email:write',
+			)
 			try {
 				const rule = await upsertEmailSenderRule({
 					db: ctx.env.APP_DB,

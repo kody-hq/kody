@@ -5,6 +5,7 @@ import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.t
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
+	diffCredentialNeedsForPublish,
 	requireCredentialNeedsApproval,
 	type CredentialNeedsApprovalRequired,
 	type PausedExternalPublish,
@@ -26,7 +27,6 @@ import type {
 	PackageCredentialSlot,
 } from '#worker/package-registry/types.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
-import { deleteStagedValue, getStagedJson } from './chunked-kv-staging.ts'
 import {
 	runRepoChecks,
 	scanPublishedCredentialStampInIsolation,
@@ -199,39 +199,29 @@ export async function loadStagedPublishWorkFiles(input: {
 		input.kv,
 		input.stagingKey,
 	)
-	if (manifest) {
-		const files: Record<string, string> = Object.create(null)
-		let parts: Array<string> = []
-		for (let index = 0; index < manifest.chunkCount; index++) {
-			const chunk = await input.kv.get<Array<[string, string, boolean]>>(
-				publishWorkChunkKey(input.stagingKey, index),
-				'json',
-			)
-			if (!chunk) return null
-			for (const [path, part, last] of chunk) {
-				parts.push(part)
-				if (last) {
-					files[path] = parts.join('')
-					parts = []
-				}
+	if (!manifest) return null
+	const files: Record<string, string> = Object.create(null)
+	let parts: Array<string> = []
+	for (let index = 0; index < manifest.chunkCount; index++) {
+		const chunk = await input.kv.get<Array<[string, string, boolean]>>(
+			publishWorkChunkKey(input.stagingKey, index),
+			'json',
+		)
+		if (!chunk) return null
+		for (const [path, part, last] of chunk) {
+			parts.push(part)
+			if (last) {
+				files[path] = parts.join('')
+				parts = []
 			}
 		}
-		return parts.length
-			? null
-			: {
-					files,
-					kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles,
-				}
 	}
-	const tree = await getStagedJson<Partial<PublishWorkTree>>({
-		kv: input.kv,
-		key: input.stagingKey,
-	})
-	if (!tree?.files) return null
-	return {
-		files: tree.files,
-		kodyIgnoredDeclarationFiles: tree.kodyIgnoredDeclarationFiles ?? [],
-	}
+	return parts.length
+		? null
+		: {
+				files,
+				kodyIgnoredDeclarationFiles: manifest.kodyIgnoredDeclarationFiles,
+			}
 }
 
 async function discardStagedPublishWorkFiles(input: {
@@ -243,10 +233,7 @@ async function discardStagedPublishWorkFiles(input: {
 			input.kv,
 			input.stagingKey,
 		)
-		if (!manifest) {
-			await deleteStagedValue({ kv: input.kv, key: input.stagingKey })
-			return
-		}
+		if (!manifest) return
 		await input.kv.delete(input.stagingKey)
 		for (let index = 0; index < manifest.chunkCount; index++) {
 			await input.kv.delete(publishWorkChunkKey(input.stagingKey, index))
@@ -318,6 +305,7 @@ export type PublishWorkChecksInput = {
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
 	enforceCredentialStamp?: boolean
+	enforceAppCapabilities?: boolean
 }
 
 export type PublishWorkChecksResult = {
@@ -367,6 +355,10 @@ type PublishWorkOps = {
 	approval: {
 		input: PublishWorkApprovalInput
 		result: CredentialNeedsApprovalRequired | null
+	}
+	'check-approval': {
+		input: Pick<PublishWorkApprovalInput, 'source' | 'pendingCommit'>
+		result: boolean
 	}
 	'write-snapshot': {
 		input: { source: EntitySourceRow; publishedCommit: string }
@@ -460,6 +452,9 @@ export type PublishHeavyWork = {
 	requireApproval(
 		input: PublishWorkApprovalInput,
 	): Promise<CredentialNeedsApprovalRequired | null>
+	checkApproval(
+		input: PublishWorkOps['check-approval']['input'],
+	): Promise<boolean>
 	writeSnapshot(input: {
 		source: EntitySourceRow
 		publishedCommit: string
@@ -532,6 +527,9 @@ export function createInlinePublishHeavyWork(input: {
 				checksInput.mode === 'authoring'
 					? await runAuthoringPublishChecks({
 							...common,
+							requirePackageDocs: checksInput.requirePackageDocs,
+							enforceCredentialStamp: checksInput.enforceCredentialStamp,
+							enforceAppCapabilities: checksInput.enforceAppCapabilities,
 							...(checksInput.deferBundleCheckToRebuild === true
 								? { deferBundleCheckToRebuild: true }
 								: {}),
@@ -607,6 +605,15 @@ export function createInlinePublishHeavyWork(input: {
 					? { pausedExternalPublish: approvalInput.pausedExternalPublish }
 					: {}),
 			})
+		},
+		async checkApproval(approvalInput) {
+			return Boolean(
+				await diffCredentialNeedsForPublish({
+					env,
+					...approvalInput,
+					files: publishedFiles,
+				}),
+			)
 		},
 		async writeSnapshot(snapshotInput) {
 			if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
@@ -721,6 +728,7 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	checks: null,
 	notices: 'credentials',
 	approval: 'package-checks',
+	'check-approval': 'package-checks',
 	'write-snapshot': 'source-snapshot',
 	'store-credential-needs': 'package-checks',
 	'store-credential-stamp': 'credentials',
@@ -759,6 +767,8 @@ export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 				return await work.loadNotices(typed.input)
 			case 'approval':
 				return await work.requireApproval(typed.input)
+			case 'check-approval':
+				return await work.checkApproval(typed.input)
 			case 'write-snapshot':
 				return await work.writeSnapshot(typed.input)
 			case 'store-credential-needs':
@@ -1096,6 +1106,13 @@ export function bindPublishHeavyWork(input: {
 		requireApproval: async (approvalInput) =>
 			await runner.run({
 				op: 'approval',
+				stagingKey,
+				userId,
+				input: approvalInput,
+			}),
+		checkApproval: async (approvalInput) =>
+			await runner.run({
+				op: 'check-approval',
 				stagingKey,
 				userId,
 				input: approvalInput,

@@ -34,7 +34,7 @@ export function bumpsAccessEpoch(sql: string) {
 	return bumpPattern.test(sql)
 }
 
-export class AccessEpochWriteGuardError extends Error {
+class AccessEpochWriteGuardError extends Error {
 	constructor(table: string, sql: string) {
 		super(
 			`Write to ${table} without an access_epoch bump in the same D1 batch:\n${sql.replace(/\s+/g, ' ').trim()}`,

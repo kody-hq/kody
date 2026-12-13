@@ -87,8 +87,10 @@ export function previewSeedFlagKeysFromLabels(
 
 /**
  * Plan for the preview seed user's personal org from a `preview-plan:<plan>`
- * label, or `free` without one, so removing the label resets the plan on the
- * next seed. Unknown plans and conflicting labels fail closed.
+ * label, or `pro` when `preview-seed:first-party-packages` is set (since the
+ * `free` plan caps saved packages at 10), or `free` otherwise, so removing the
+ * label resets the plan on the next seed. Unknown plans and conflicting labels
+ * fail closed.
  */
 export function previewSeedPlanFromLabels(
 	labels: ReadonlyArray<string>,
@@ -111,7 +113,10 @@ export function previewSeedPlanFromLabels(
 			`Only one ${previewPlanLabelPrefix} label is allowed; found ${[...plans].join(', ')}.`,
 		)
 	}
-	return [...plans][0] ?? 'free'
+	return (
+		[...plans][0] ??
+		(previewSeedFirstPartyPackagesFromLabels(labels) ? 'pro' : 'free')
+	)
 }
 
 export function readPreviewSeedFlagLabels(labelsJson: string): Array<string> {

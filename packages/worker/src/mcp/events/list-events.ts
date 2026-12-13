@@ -21,7 +21,7 @@ export const mcpEventInputSchema = {
 
 const genericPayloadSchema = { type: 'object' } as const
 
-export type McpEventDefinition = {
+type McpEventDefinition = {
 	name: string
 	description: string
 	delivery: Array<'webhook'>

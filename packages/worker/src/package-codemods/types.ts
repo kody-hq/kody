@@ -38,11 +38,11 @@ export type PackageAppCapabilityHostFacts = {
 		/** Observed `credential.named` refusals; no capability entry covers them. */
 		credentialNamedCalls: number
 	}
-	/** Builtin capability names; only these are ever added to a manifest. */
+	/** Builtin capability names eligible for addition from runtime evidence. */
 	platformCapabilityNames: Array<string>
 }
 
-export type PackageCodemodHostFactKind = 'package-app-capabilities'
+type PackageCodemodHostFactKind = 'package-app-capabilities'
 
 /** Host facts about the package being repaired, never read from its files. */
 export type PackageCodemodContext = {

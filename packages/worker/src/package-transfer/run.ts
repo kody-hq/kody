@@ -1,8 +1,11 @@
 import { readPublishedPayloadStream } from '#worker/package-runtime/published-payload-kv.ts'
 import {
+	type DeadlineClock,
+	DeadlineExceededError,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import {
 	runOrgResourceTransfer,
@@ -10,17 +13,34 @@ import {
 	type OrgTransferScope,
 } from '#worker/org-transfer/apply.ts'
 import { defaultOrgTransferEffects } from '#worker/org-transfer/effects.ts'
+import { logOrgTransferPhase } from '#worker/org-transfer/diagnostics.ts'
+import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
+import {
+	reviewSubscriptionRepoints,
+	type SubscriptionRepoint,
+} from './subscription-repoints.ts'
 import type {
 	OrgTransferRow,
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { storageRunnerTransferStub } from '#worker/storage-runner.ts'
+import { createIsolatedArtifactRebuildRunner } from '#worker/repo/isolated-artifact-rebuild.ts'
+import {
+	guardDependencyRewrite,
+	reviewDependencyRewrites,
+	type DependencyRewrite,
+} from './dependency-rewrites.ts'
 import { narrowOrgTransferSnapshotToPackages } from './narrow.ts'
 import { loadPackageTransferSnapshot } from './snapshot.ts'
+import {
+	createPackageTransferTimings,
+	type PackageTransferTimings,
+} from './timings.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import {
@@ -28,9 +48,18 @@ import {
 	bumpUsableCredentialsGeneration,
 } from '#worker/credentials/credential-read-generation.ts'
 import {
+	callerScopesDeferredReason,
+	isCallerScopesDeferral,
 	packageTransferCredentialUseBudget,
 	scanPackagesCredentialUse,
+	workflowCredentialUseBudget,
+	workflowCredentialUsePageSize,
 } from './credential-use.ts'
+import {
+	withCallerScopePages,
+	type CallerScopeEvidence,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import {
 	filterTransferMappings,
 	type ScanMappingRow,
@@ -40,6 +69,7 @@ import {
 	credentialSourceUsagePage,
 	movedCredentialRows,
 	canReadCredentialTransferSource,
+	credentialScopeStallPackage,
 	driveCredentialSourceUsageScan,
 	reviewCredentialTransfer,
 	scanCredentialSourceUsage,
@@ -66,6 +96,83 @@ async function selectedIdRows<T>(
 	return results ?? []
 }
 
+async function identifySourceEmitters(input: {
+	env: Env
+	baseUrl: string
+	snapshot: OrgTransferSnapshot
+	packageIds: ReadonlySet<string>
+	emittedTopics: ReadonlyMap<string, ReadonlyArray<string>>
+}) {
+	const { env, snapshot, packageIds } = input
+	const scope = `@${snapshot.from.slug}/`
+	const movedTopics = new Set([...input.emittedTopics.values()].flat())
+	const topicsByCandidate = new Map<string, Set<string>>()
+	for (const row of snapshot.source.enablements) {
+		const topic = String(row['trigger_name'])
+		if (
+			row['trigger_kind'] !== 'subscription' ||
+			row['state'] === 'off' ||
+			!packageIds.has(String(row['package_id'])) ||
+			!topic.startsWith(scope) ||
+			movedTopics.has(topic)
+		) {
+			continue
+		}
+		// A topic can include the emitter's package name, but only its
+		// serving manifest can confirm that it emits the topic.
+		const parts = topic.slice(scope.length).split('.')
+		for (let end = 1; end <= parts.length; end++) {
+			const candidate = scope + parts.slice(0, end).join('.')
+			const topics = topicsByCandidate.get(candidate) ?? new Set<string>()
+			topics.add(topic)
+			topicsByCandidate.set(candidate, topics)
+		}
+	}
+	const sourceEmitters = new Map<string, Array<string>>()
+	if (!topicsByCandidate.size) return sourceEmitters
+	const candidates = await selectedIdRows<{
+		id: string
+		name: string
+		source_id: string
+	}>(
+		env.APP_DB,
+		`SELECT id, name, source_id FROM saved_packages
+		 WHERE user_id = ? AND name IN (SELECT value FROM json_each(?))
+		   AND deleted_at IS NULL
+		 ORDER BY name`,
+		snapshot.from.id,
+		[...topicsByCandidate.keys()],
+	)
+	const verified = await mapWithConcurrency(
+		candidates.filter((row) => !packageIds.has(row.id)),
+		8,
+		async (row) => {
+			try {
+				const { manifest } = await loadServingPackageManifestBySourceId({
+					env,
+					baseUrl: input.baseUrl,
+					userId: snapshot.from.id,
+					sourceId: row.source_id,
+				})
+				return { name: row.name, topics: listPackageEmittedEvents(manifest) }
+			} catch (error) {
+				reportHandledError('package-transfer-source-emitter', error)
+				return null
+			}
+		},
+	)
+	for (const candidate of verified) {
+		if (!candidate) continue
+		for (const { topic } of candidate.topics) {
+			if (!topicsByCandidate.get(candidate.name)?.has(topic)) continue
+			const emitters = sourceEmitters.get(topic) ?? []
+			emitters.push(candidate.name)
+			sourceEmitters.set(topic, emitters)
+		}
+	}
+	return sourceEmitters
+}
+
 export function buildPackageTransferStatements(input: {
 	db: D1Database
 	transferId: string
@@ -79,6 +186,32 @@ export function buildPackageTransferStatements(input: {
 }): Array<D1PreparedStatement> {
 	const { db, details, now } = input
 	const statements: Array<D1PreparedStatement> = []
+	for (const rewrite of details.dependency_rewrites ?? []) {
+		statements.push(guardDependencyRewrite(db, input.toOrgId, rewrite))
+	}
+	for (const row of details.subscription_repoints ?? []) {
+		statements.push(
+			db
+				.prepare(
+					`SELECT CASE WHEN NOT EXISTS (
+						SELECT 1 FROM saved_packages AS p
+						JOIN entity_sources AS s ON s.id = p.source_id AND s.user_id = p.user_id
+						WHERE p.id = ? AND p.user_id = ? AND p.deleted_at IS NULL
+						  AND COALESCE(s.serving_commit, s.published_commit) = ? AND s.deleted_at IS NULL
+					) THEN json('destination emitter changed during transfer') END`,
+				)
+				.bind(row.emitterPackageId, input.toOrgId, row.emitterCommit),
+		)
+		if (details.enablements_mode === 'leave') continue
+		statements.push(
+			db
+				.prepare(
+					`UPDATE enablements SET trigger_name = ?, updated_at = ?
+				 WHERE org_id = ? AND package_id = ? AND trigger_kind = 'subscription' AND trigger_name = ?`,
+				)
+				.bind(row.toTopic, now, input.toOrgId, row.packageId, row.fromTopic),
+		)
+	}
 	for (const redirect of [
 		...details.redirects_restored,
 		...details.redirects_ended,
@@ -146,21 +279,86 @@ export function buildPackageTransferStatements(input: {
 	return statements
 }
 
+type StayingPackageSourceFence = {
+	sources: Array<{
+		r: number
+		id: string
+		p: string | null
+		s: string | null
+	}>
+	stayingPackageCount: number
+}
+
+const stayingSourceFenceChunkSize = 500
+
+function buildStayingPackageSourceFenceStatements(input: {
+	db: D1Database
+	fromOrgId: string
+	fence: StayingPackageSourceFence
+}): Array<D1PreparedStatement> {
+	const statements: Array<D1PreparedStatement> = []
+	for (
+		let offset = 0;
+		offset < input.fence.sources.length;
+		offset += stayingSourceFenceChunkSize
+	) {
+		const chunk = input.fence.sources.slice(
+			offset,
+			offset + stayingSourceFenceChunkSize,
+		)
+		statements.push(
+			input.db
+				.prepare(
+					`SELECT CASE WHEN EXISTS (
+						SELECT 1 FROM json_each(?1) AS expected
+						WHERE NOT EXISTS (
+							SELECT 1 FROM entity_sources es
+							WHERE es.rowid = json_extract(expected.value, '$.r')
+								AND es.user_id = ?2
+								AND es.id = json_extract(expected.value, '$.id')
+								AND es.deleted_at IS NULL
+								AND es.published_commit IS json_extract(expected.value, '$.p')
+								AND es.serving_commit IS json_extract(expected.value, '$.s')
+						)
+					) THEN json('staying package source changed during credential transfer') END`,
+				)
+				.bind(JSON.stringify(chunk), input.fromOrgId),
+		)
+	}
+	statements.push(
+		input.db
+			.prepare(
+				`SELECT CASE WHEN (
+					SELECT COUNT(*) FROM saved_packages
+					WHERE user_id = ?1 AND deleted_at IS NULL
+				) != ?2 THEN json('staying package set changed during credential transfer') END`,
+			)
+			.bind(input.fromOrgId, input.fence.stayingPackageCount),
+	)
+	return statements
+}
+
 export function packageTransferScope(input: {
 	env: Env
 	baseUrl: string
 	packageIds: Array<string>
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
+	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<DependencyRewrite>
+	enablements?: EnablementTransferMode
 	transferId: string
 	nowMs?: () => number
 	/** Replaces the whole-source credential-use gate (the apply workflow's recheck). */
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: OrgTransferScope['beforeCommit']
 }): OrgTransferScope {
 	const { env } = input
 	const packageIds = new Set(input.packageIds)
 	const credentialIds = new Set(input.credentialIds ?? [])
+	let stayingSourceFence: StayingPackageSourceFence | null = null
 	return {
+		enablementMode: input.enablements,
 		loadSnapshot: ({ from, to, actorUserId }) =>
 			loadPackageTransferSnapshot({
 				env,
@@ -177,7 +375,7 @@ export function packageTransferScope(input: {
 			const [credentialMappings, ownerRedirects, follows] = await Promise.all([
 				selectedIdRows<Record<string, unknown> & ScanMappingRow>(
 					env.APP_DB,
-					`SELECT m.package_id, m.need_key, m.credential_ids_json,
+					`SELECT m.package_id, m.need_key, m.credential_ids_json, m.enablement_id,
 					    s.id AS source_id, COALESCE(s.serving_commit, s.published_commit) AS needs_commit
 					 FROM credential_mappings m
 					 LEFT JOIN saved_packages p ON p.id = m.package_id AND p.user_id = m.org_id
@@ -218,27 +416,35 @@ export function packageTransferScope(input: {
 				),
 			])
 			const emittedTopics = new Map(
-				await Promise.all(
-					plan.moves.saved_packages
-						.filter(
-							(row) => typeof row['source_id'] === 'string' && row['source_id'],
-						)
-						.map(async (row) => {
-							const loaded = await loadServingPackageManifestBySourceId({
-								env,
-								baseUrl: input.baseUrl,
-								userId: plan.from.id,
-								sourceId: String(row['source_id']),
-							})
-							return [
-								String(row['id']),
-								listPackageEmittedEvents(loaded.manifest).map(
-									(event) => event.topic,
-								),
-							] as const
-						}),
+				await mapWithConcurrency(
+					plan.moves.saved_packages.filter(
+						(row) => typeof row['source_id'] === 'string' && row['source_id'],
+					),
+					2,
+					async (row) => {
+						const loaded = await loadServingPackageManifestBySourceId({
+							env,
+							baseUrl: input.baseUrl,
+							userId: plan.from.id,
+							sourceId: String(row['source_id']),
+						})
+						return [
+							String(row['id']),
+							listPackageEmittedEvents(loaded.manifest).map(
+								(event) => event.topic,
+							),
+						] as const
+					},
 				),
 			)
+			const repoints = input.subscriptionRepoints?.length
+				? await reviewSubscriptionRepoints({
+						env,
+						baseUrl: input.baseUrl,
+						plan,
+						repoints: input.subscriptionRepoints,
+					})
+				: null
 			const firstParty = new Set(firstPartyOrgIds(env))
 			const movedCredentialIds = new Set(
 				movedCredentialRows(plan).map((row) => String(row['id'] ?? '')),
@@ -253,6 +459,17 @@ export function packageTransferScope(input: {
 				plan,
 				packageIds,
 				emittedTopics,
+				subscriptionRepoints: repoints?.verified,
+				sourceEmitters:
+					plan.enablementMode === 'move'
+						? await identifySourceEmitters({
+								env,
+								baseUrl: input.baseUrl,
+								snapshot,
+								packageIds,
+								emittedTopics,
+							})
+						: undefined,
 				firstParty: {
 					from: firstParty.has(plan.from.id),
 					to: firstParty.has(plan.to.id),
@@ -271,8 +488,35 @@ export function packageTransferScope(input: {
 			})
 			const clashes = [...reviewed.clashes]
 			const blockers = [...reviewed.blockers]
+			if (repoints) blockers.push(...repoints.blockers)
+			if (
+				repoints?.verified.length &&
+				!createIsolatedArtifactRebuildRunner(env)
+			) {
+				blockers.push({
+					code: 'event_edge_broken',
+					message:
+						'Repointing subscriptions requires a staged release, but the artifact build runner is unavailable.',
+					table: 'enablements',
+				})
+			}
 			const warnings = [...reviewed.warnings]
 			const details: PackageTransferDetails = { ...reviewed.details }
+			if (input.dependencyRewrites?.length) {
+				const rewrites = await reviewDependencyRewrites(
+					env.APP_DB,
+					plan,
+					input.dependencyRewrites,
+				)
+				details.dependency_rewrites = rewrites.verified
+				blockers.push(...rewrites.blockers)
+				if (!createIsolatedArtifactRebuildRunner(env)) {
+					blockers.push({
+						code: 'dependency_rewrite_invalid',
+						message: 'Dependency rewrites require the artifact build runner.',
+					})
+				}
+			}
 			if (credentialIds.size > 0) {
 				const credentialReview = await reviewCredentialTransfer({
 					env,
@@ -307,6 +551,56 @@ export function packageTransferScope(input: {
 								subject: String(row['name']),
 							}))
 						}
+						const excludedSourceIds = [
+							...new Set([
+								...plan.moves.entity_sources.map((row) => String(row['id'])),
+								...plan.orphans
+									.filter((orphan) => orphan.table === 'entity_sources')
+									.map((orphan) => String(orphan.row['id'])),
+							]),
+						]
+						const excludedPackageIds = [
+							...new Set([
+								...packageIds,
+								...plan.orphans
+									.filter((orphan) => orphan.table === 'saved_packages')
+									.map((orphan) => String(orphan.row['id'])),
+							]),
+						]
+						const fenceStarted = Date.now()
+						logOrgTransferPhase('under-lease scope fence start')
+						const [stayingSources, stayingPackages] = await Promise.all([
+							env.APP_DB.prepare(
+								`SELECT rowid AS r, id, published_commit AS p, serving_commit AS s
+								 FROM entity_sources
+								 WHERE user_id = ?1 AND deleted_at IS NULL AND entity_kind = 'package'
+								   AND id NOT IN (SELECT value FROM json_each(?2))
+								 ORDER BY id`,
+							)
+								.bind(plan.from.id, JSON.stringify(excludedSourceIds))
+								.all<{
+									r: number
+									id: string
+									p: string | null
+									s: string | null
+								}>(),
+							env.APP_DB.prepare(
+								`SELECT COUNT(*) AS count FROM saved_packages
+								 WHERE user_id = ?1 AND deleted_at IS NULL
+								   AND id NOT IN (SELECT value FROM json_each(?2))`,
+							)
+								.bind(plan.from.id, JSON.stringify(excludedPackageIds))
+								.first<{ count: number }>(),
+						])
+						stayingSourceFence = {
+							sources: stayingSources.results,
+							stayingPackageCount: Number(stayingPackages?.count ?? 0),
+						}
+						logOrgTransferPhase('under-lease scope fence complete', {
+							durationMs: Date.now() - fenceStarted,
+							stayingSources: stayingSourceFence.sources.length,
+							stayingPackages: stayingSourceFence.stayingPackageCount,
+						})
 						return (
 							input.applyGate?.() ??
 							credentialSourceUsageGate({
@@ -319,6 +613,7 @@ export function packageTransferScope(input: {
 						)
 					},
 		fenceIntegrationRefresh: credentialIds.size > 0,
+		beforeCommit: input.beforeCommit,
 		cleanupOrphans: true,
 		keepInternetVisibility: false,
 		statements: ({
@@ -361,6 +656,13 @@ export function packageTransferScope(input: {
 							plan,
 							details: credentialDetails,
 							now,
+						})
+					: []),
+				...(stayingSourceFence
+					? buildStayingPackageSourceFenceStatements({
+							db,
+							fromOrgId: plan.from.id,
+							fence: stayingSourceFence,
 						})
 					: []),
 			]
@@ -470,8 +772,11 @@ export async function withSubscriberEdges(input: {
 	}
 }
 
-/** Move selected packages between orgs (adminPackageTransfer). */
-export async function runPackageTransfer(input: {
+type TransferCheckpoint = NonNullable<
+	Parameters<typeof defaultOrgTransferEffects>[0]['stageCheckpoint']
+>
+
+type PackageTransferInput = {
 	env: Env
 	baseUrl: string
 	actor: { userId: string; username: string | null }
@@ -480,18 +785,68 @@ export async function runPackageTransfer(input: {
 	packageIds: Array<string>
 	/** Credentials to move in the same batch (adminCredentialTransfer). */
 	credentialIds?: Array<string>
+	subscriptionRepoints?: ReadonlyArray<SubscriptionRepoint>
+	dependencyRewrites?: ReadonlyArray<DependencyRewrite>
+	enablements?: EnablementTransferMode
 	mode: OrgTransferMode
 	expectedFingerprint?: string
+	dryRunJobId?: string
+	stagingTtlSeconds?: number
 	/** `next_cursor` from an earlier dry run's source reference scan. */
 	sourceReferenceCursor?: string
 	/** `next_cursor` from an earlier dry run's credential source-usage scan. */
 	credentialUseCursor?: string
 	/** Plan and fingerprint only: skip the advisory dry-run scans. */
 	skipScans?: boolean
+	deferStorageCheck?: boolean
+	/** The dry-run workflow runs the source reference scan in durable pages. */
+	deferSourceReferenceScan?: boolean
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: OrgTransferScope['beforeCommit']
+	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
-}) {
+	background?: {
+		checkpoint: TransferCheckpoint | undefined
+		credentialUseCheckpoint?: TransferCheckpoint
+		deadline: number
+		clock?: DeadlineClock
+		timings?: PackageTransferTimings
+	}
+}
+
+export class PackageTransferPlanningDeadline extends McpCallerError {}
+
+/** Move selected packages between orgs (adminPackageTransfer). */
+export async function runPackageTransfer(input: PackageTransferInput) {
+	if (input.mode !== 'dry-run')
+		return { ...(await runPackageTransferPlan(input)), timings: null }
+	const timings = input.background?.timings ?? createPackageTransferTimings()
+	const label = 'package_transfer.dry_run'
+	try {
+		const timeoutMs = input.background
+			? input.background.deadline - Date.now()
+			: packageTransferDryRunBudgetMs
+		const result = await withDeadline(
+			{ label, timeoutMs, clock: input.background?.clock },
+			(signal) => runPackageTransferPlan(input, signal, timings),
+		)
+		return { ...result, timings: timings.report() }
+	} catch (error) {
+		if (!(error instanceof DeadlineExceededError) || error.label !== label)
+			throw error
+		timings.markPlanningDeadlineExceeded()
+		throw new PackageTransferPlanningDeadline(
+			`Transfer refused: the dry run did not complete within the ${input.background ? 'background' : `${packageTransferDryRunBudgetMs / 1000}s`} planning budget. No fingerprint was issued. Phase timings: ${JSON.stringify(timings.report())}`,
+		)
+	}
+}
+
+async function runPackageTransferPlan(
+	input: PackageTransferInput,
+	signal?: AbortSignal,
+	timings?: PackageTransferTimings,
+) {
 	const transferId = input.transferId ?? crypto.randomUUID()
 	const startedAt = Date.now()
 	const result = await runOrgResourceTransfer({
@@ -500,6 +855,11 @@ export async function runPackageTransfer(input: {
 			env: input.env,
 			baseUrl: input.baseUrl,
 			actor: input.actor,
+			planningSignal: signal,
+			stageCheckpoint: input.background?.checkpoint,
+			dryRunJobId: input.dryRunJobId,
+			stagingTtlSeconds: input.stagingTtlSeconds,
+			timings,
 		}),
 		actorUserId: input.actor.userId,
 		fromOrgId: input.fromOrgId,
@@ -508,85 +868,154 @@ export async function runPackageTransfer(input: {
 		skipOrphans: false,
 		expectedFingerprint: input.expectedFingerprint,
 		transferId,
+		addCutoverStatements: input.addCutoverStatements,
+		planningSignal: signal,
+		timings,
+		deferStorageCheck: input.deferStorageCheck,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			packageIds: input.packageIds,
 			credentialIds: input.credentialIds,
+			subscriptionRepoints: input.subscriptionRepoints,
+			dependencyRewrites: input.dependencyRewrites,
+			enablements: input.enablements,
 			transferId,
 			applyGate: input.applyGate,
+			beforeCommit: input.beforeCommit,
 		}),
 	})
+	signal?.throwIfAborted()
 	if (result.applied) {
 		bumpUsableCredentialsGeneration(input.env.APP_DB)
 		bumpCredentialMappingGeneration(input.env.APP_DB)
 	}
 	const remainingMs = () =>
-		Math.max(0, packageTransferDryRunBudgetMs - (Date.now() - startedAt))
+		Math.max(
+			0,
+			(input.background?.deadline ??
+				startedAt + packageTransferDryRunBudgetMs) - Date.now(),
+		)
 	const dryRun = input.mode === 'dry-run' && !input.skipScans
 	const scope = result.summary.scope as PackageTransferDetails | undefined
 	const movedIds = new Set(
 		scope?.credential_transfer?.credentials.map(({ id }) => id),
 	)
+	const measure = <T>(phase: string, call: () => Promise<T>) =>
+		timings ? timings.measure(phase, call) : call()
+	const checkpoint = input.background?.credentialUseCheckpoint
 	const credentialUse =
 		dryRun && input.packageIds.length > 0
-			? await movedPackagesCredentialUse({
-					env: input.env,
-					fromOrgId: result.summary.from.id,
-					actorUserId: input.actor.userId,
-					fromSlug: result.summary.from.slug,
-					toSlug: result.summary.to.slug,
-					baseUrl: input.baseUrl,
-					packageIds: new Set(input.packageIds),
-					movedCredentialIds: movedIds,
-					budgetMs: Math.min(
-						packageTransferCredentialUseBudget.budgetMs,
-						remainingMs() / 3,
-					),
-				})
-			: null
-	const credentialUseScan =
-		dryRun && (input.credentialIds?.length ?? 0) > 0
-			? await scanCredentialSourceUsage({
-					env: input.env,
-					from: result.summary.from,
-					credentialIds: movedIds,
-					packageIds: new Set(input.packageIds),
-					cursor: input.credentialUseCursor ?? null,
-					budget: {
-						...packageTransferCredentialUseBudget,
+			? await measure('moved_package_credentials', () =>
+					movedPackagesCredentialUse({
+						env: input.env,
+						fromOrgId: result.summary.from.id,
+						actorUserId: input.actor.userId,
+						fromSlug: result.summary.from.slug,
+						toSlug: result.summary.to.slug,
+						baseUrl: input.baseUrl,
+						packageIds: new Set(input.packageIds),
+						movedCredentialIds: movedIds,
+						checkpoint,
 						budgetMs: Math.min(
 							packageTransferCredentialUseBudget.budgetMs,
-							remainingMs() / 2,
+							remainingMs() / 3,
 						),
-						// The page's first package may run on past that, leaving
-						// the source reference scan room inside the route limit.
-						leadBudgetMs: Math.min(
-							packageTransferCredentialUseBudget.leadBudgetMs,
-							remainingMs() - 20_000,
+						callerScopesBudgetMs: Math.min(
+							packageTransferCredentialUseBudget.callerScopesBudgetMs,
+							remainingMs() / 3,
 						),
-					},
+						retryUntil: input.background && (() => input.background!.deadline),
+					}),
+				)
+			: null
+	signal?.throwIfAborted()
+	const credentialUseScan =
+		dryRun && (input.credentialIds?.length ?? 0) > 0
+			? await measure('source_credential_scan', () => {
+					const work = (callerScopePaging?: CallerScopePaging) =>
+						scanCredentialSourceUsage({
+							env: input.env,
+							from: result.summary.from,
+							credentialIds: movedIds,
+							packageIds: new Set(input.packageIds),
+							cursor: input.credentialUseCursor ?? null,
+							callerScopePaging,
+							maxPackages: checkpoint
+								? workflowCredentialUsePageSize
+								: undefined,
+							budget: checkpoint
+								? workflowCredentialUseBudget
+								: {
+										...packageTransferCredentialUseBudget,
+										callerScopesBudgetMs: Math.min(
+											packageTransferCredentialUseBudget.callerScopesBudgetMs,
+											remainingMs() / 3,
+										),
+										budgetMs: Math.min(
+											packageTransferCredentialUseBudget.budgetMs,
+											remainingMs() / 2,
+										),
+										// The page's first package may run on past that, leaving
+										// the source reference scan room inside the route limit.
+										leadBudgetMs: Math.min(
+											packageTransferCredentialUseBudget.leadBudgetMs,
+											remainingMs() - 20_000,
+										),
+									},
+						})
+					return checkpoint
+						? withCallerScopePages({
+								env: input.env,
+								name: 'initial credential use page',
+								checkpoint,
+								retryUntil: () => input.background!.deadline,
+								work,
+							}).catch(async (error: unknown) => {
+								if (
+									!(error instanceof Error) ||
+									!isCallerScopesDeferral(error.message)
+								)
+									throw error
+								const packageAtCursor = await credentialScopeStallPackage(
+									input.env,
+									result.summary.from.id,
+									input.credentialUseCursor ?? '',
+									input.packageIds,
+								)
+								const names =
+									scope?.credential_transfer?.credentials.map(
+										({ name }) => name,
+									) ?? []
+								throw new Error(
+									`${callerScopesDeferredReason}: ${packageAtCursor ?? 'remaining source packages'}; credentials under review: ${names.join(', ') || 'undetermined'}.`,
+								)
+							})
+						: work()
 				})
 			: null
+	signal?.throwIfAborted()
 	const sourceReferenceScan =
-		dryRun && input.packageIds.length > 0
-			? await scanPackageTransferSourceReferences({
-					env: input.env,
-					fromOrgId: result.summary.from.id,
-					fromSlug: result.summary.from.slug,
-					packageIds: input.packageIds,
-					cursor: input.sourceReferenceCursor ?? null,
-					budget: {
-						...packageTransferSourceScanBudget,
-						budgetMs: Math.max(
-							0,
-							Math.min(
-								packageTransferSourceScanBudget.budgetMs,
-								packageTransferDryRunBudgetMs - (Date.now() - startedAt),
+		dryRun && !input.deferSourceReferenceScan && input.packageIds.length > 0
+			? await measure('source_reference_scan', () =>
+					scanPackageTransferSourceReferences({
+						env: input.env,
+						fromOrgId: result.summary.from.id,
+						fromSlug: result.summary.from.slug,
+						packageIds: input.packageIds,
+						cursor: input.sourceReferenceCursor ?? null,
+						budget: {
+							...packageTransferSourceScanBudget,
+							budgetMs: Math.max(
+								0,
+								Math.min(
+									packageTransferSourceScanBudget.budgetMs,
+									remainingMs() - 1_000,
+								),
 							),
-						),
-					},
-				})
+						},
+					}),
+				)
 			: null
 	return { ...result, sourceReferenceScan, credentialUse, credentialUseScan }
 }
@@ -644,6 +1073,7 @@ async function credentialSourceUsageGate(input: {
 							left,
 						),
 						leadBudgetMs: Math.max(left, 1),
+						callerScopesBudgetMs: Math.max(left, 1),
 					},
 					nowMs,
 				}),
@@ -667,6 +1097,9 @@ export async function movedPackagesCredentialUse(input: {
 	packageIds: ReadonlySet<string>
 	movedCredentialIds: ReadonlySet<string>
 	budgetMs: number
+	callerScopesBudgetMs: number
+	checkpoint?: TransferCheckpoint
+	retryUntil?: () => number
 }) {
 	const packages = await input.env.APP_DB.prepare(
 		`SELECT id, name, source_id FROM saved_packages
@@ -685,41 +1118,86 @@ export async function movedPackagesCredentialUse(input: {
 		input.fromOrgId,
 		input.actorUserId,
 	)
-	const privateIds = new Set(
+	const visibleIds = new Set(
 		credentials
-			.filter((row) => !canReadSource || row.scope === 'personal')
+			.filter((row) => canReadSource && row.scope !== 'personal')
 			.map((row) => row.id),
 	)
-	const scanned = await scanPackagesCredentialUse({
-		env: input.env,
-		ownerId: input.fromOrgId,
-		packages: packages.results.map((row) => ({
-			id: row.id,
-			name: row.name,
-			sourceId: row.source_id ?? '',
-		})),
-		credentials,
-		budget: {
-			...packageTransferCredentialUseBudget,
-			budgetMs: input.budgetMs,
-			leadBudgetMs: input.budgetMs,
-		},
-	})
-	const uses = scanned.map((usage) => ({
-		...usage,
-		uses: usage.uses.map((use) =>
-			privateIds.has(use.credential_id)
-				? {
-						...use,
-						credential: 'a private credential',
-						ref:
-							use.how === 'name' || use.how === 'literal'
-								? '(private)'
-								: use.ref,
-					}
-				: use,
-		),
+	const candidates = packages.results.map((row) => ({
+		id: row.id,
+		name: row.name,
+		sourceId: row.source_id ?? '',
 	}))
+	const callerScopePackageIds = candidates.map(({ id }) => id)
+	const scanPage = async (
+		page: typeof candidates,
+		callerScopePaging?: CallerScopePaging,
+	) => {
+		const scanned = await scanPackagesCredentialUse({
+			env: input.env,
+			ownerId: input.fromOrgId,
+			packages: page,
+			callerScopePackageIds,
+			callerScopePaging,
+			credentials,
+			budget: input.checkpoint
+				? workflowCredentialUseBudget
+				: {
+						...packageTransferCredentialUseBudget,
+						budgetMs: input.budgetMs,
+						leadBudgetMs: input.budgetMs,
+						callerScopesBudgetMs: input.callerScopesBudgetMs,
+					},
+		})
+		return scanned.map((usage) => ({
+			...usage,
+			uses: usage.uses.map((use) =>
+				!visibleIds.has(use.credential_id)
+					? {
+							...use,
+							credential: 'a private credential',
+							ref:
+								use.how === 'name' || use.how === 'literal'
+									? '(private)'
+									: use.ref,
+						}
+					: use,
+			),
+		}))
+	}
+	const uses: Awaited<ReturnType<typeof scanPage>> = []
+	if (input.checkpoint) {
+		let evidence: CallerScopeEvidence | undefined
+		for (const [index, candidate] of candidates.entries()) {
+			uses.push(
+				...(await withCallerScopePages({
+					env: input.env,
+					name: `moved credential use page ${index + 1}`,
+					checkpoint: input.checkpoint,
+					retryUntil: input.retryUntil,
+					evidence,
+					onEvidence: (value) => {
+						evidence = value
+					},
+					work: (paging) => scanPage([candidate], paging),
+				}).catch((error: unknown) => {
+					if (
+						!(error instanceof Error) ||
+						!isCallerScopesDeferral(error.message)
+					)
+						throw error
+					const names = new Set(
+						credentials.map(({ id, name }) =>
+							visibleIds.has(id) ? name : 'a private credential',
+						),
+					)
+					throw new Error(
+						`${callerScopesDeferredReason}: ${candidate.name}; candidate credentials: ${[...names].join(', ') || 'undetermined'}.`,
+					)
+				})),
+			)
+		}
+	} else uses.push(...(await scanPage(candidates)))
 	const connectUrl = `${input.baseUrl}/@${input.toSlug}/settings/connections`
 	const warnings: Array<OrgTransferFinding> = []
 	for (const usage of uses) {
@@ -728,7 +1206,7 @@ export async function movedPackagesCredentialUse(input: {
 			if (use.how === 'mapping' || use.how === 'literal') continue
 			if (input.movedCredentialIds.has(use.credential_id)) continue
 			const via = use.via ? ` through ${use.via}` : ''
-			if (privateIds.has(use.credential_id)) {
+			if (!visibleIds.has(use.credential_id)) {
 				warnings.push({
 					code: 'credential_stays_behind',
 					message: `${usage.package} uses a private credential${via}; its owner should set up access in @${input.toSlug}: ${connectUrl}`,
@@ -771,7 +1249,7 @@ function escapeRegExp(value: string) {
  * inside this, well under the 90s request limit; the scan gets what the plan
  * left. The large-org test holds the plan to it.
  */
-export const packageTransferDryRunBudgetMs = 45_000
+export const packageTransferDryRunBudgetMs = 60_000
 
 export const packageTransferSourceScanBudget = {
 	pageSize: 100,
@@ -779,8 +1257,9 @@ export const packageTransferSourceScanBudget = {
 	maxArtifacts: 600,
 	budgetMs: 30_000,
 } as const
+const startSourceScanCursor = ':start'
 
-export type PackageTransferSourceReference = {
+type PackageTransferSourceReference = {
 	importer_id: string
 	importer: string
 	package_id: string
@@ -800,15 +1279,21 @@ async function matchSourceReferences<T extends { pattern: RegExp }>(
 	stream: ReadableStream<Uint8Array> | null,
 	patterns: ReadonlyArray<T>,
 	overlap: number,
+	signal: AbortSignal,
 ) {
 	if (!stream) return []
 	const reader = stream.getReader()
+	// A failed read has already rejected the scan; cancellation is best effort.
+	const cancel = () => reader.cancel().catch(() => {})
+	signal.addEventListener('abort', cancel, { once: true })
 	const decoder = new TextDecoder()
 	const hits = new Set<T>()
 	let tail = ''
 	try {
 		while (true) {
+			signal.throwIfAborted()
 			const part = await reader.read()
+			signal.throwIfAborted()
 			const text =
 				tail +
 				(part.done
@@ -824,6 +1309,8 @@ async function matchSourceReferences<T extends { pattern: RegExp }>(
 			tail = text.slice(-overlap)
 		}
 	} finally {
+		signal.removeEventListener('abort', cancel)
+		await cancel()
 		reader.releaseLock()
 	}
 	return [...hits]
@@ -855,39 +1342,44 @@ export async function scanPackageTransferSourceReferences(input: {
 	const startedAt = nowMs()
 	const db = input.env.APP_DB
 	const packageIdsJson = JSON.stringify([...new Set(input.packageIds)])
-	const { results: moved } = await db
-		.prepare(
-			`SELECT id, name FROM saved_packages
+	const label = 'package_transfer.source_reference_scan'
+	const references = new Map<string, PackageTransferSourceReference>()
+	let cursor =
+		input.cursor === startSourceScanCursor ? '' : (input.cursor ?? '')
+	let scanned = 0
+	let done = false
+	try {
+		await withDeadline(
+			{ label, timeoutMs: budget.budgetMs },
+			async (signal) => {
+				const { results: moved } = await db
+					.prepare(
+						`SELECT id, name FROM saved_packages
 			 WHERE user_id = ?1 AND deleted_at IS NULL
 			   AND id IN (SELECT value FROM json_each(?2))
 			 ORDER BY id`,
-		)
-		.bind(input.fromOrgId, packageIdsJson)
-		.all<{ id: string; name: string }>()
-	const patterns = (moved ?? []).map((row) => ({
-		row,
-		pattern: new RegExp(`kody:${escapeRegExp(row.name)}(?![\\w-])`, 'i'),
-	}))
-	const overlap = patterns.reduce(
-		(max, { row }) => Math.max(max, 'kody:'.length + row.name.length),
-		0,
-	)
-	const references = new Map<string, PackageTransferSourceReference>()
-	let cursor = input.cursor ?? ''
-	let scanned = 0
-	let done = patterns.length === 0
-	// The first page always runs, so every call makes progress.
-	let pages = 0
-	while (
-		!done &&
-		scanned < budget.maxArtifacts &&
-		(pages === 0 || nowMs() - startedAt < budget.budgetMs)
-	) {
-		pages += 1
-		const limit = Math.min(budget.pageSize, budget.maxArtifacts - scanned)
-		const { results } = await db
-			.prepare(
-				`SELECT a.id, a.kv_key, p.id AS importer_id, p.name AS importer_name
+					)
+					.bind(input.fromOrgId, packageIdsJson)
+					.all<{ id: string; name: string }>()
+				signal.throwIfAborted()
+				const patterns = (moved ?? []).map((row) => ({
+					row,
+					pattern: new RegExp(`kody:${escapeRegExp(row.name)}(?![\\w-])`, 'i'),
+				}))
+				const overlap = patterns.reduce(
+					(max, { row }) => Math.max(max, 'kody:'.length + row.name.length),
+					0,
+				)
+				done = patterns.length === 0
+				while (
+					!done &&
+					scanned < budget.maxArtifacts &&
+					(scanned === 0 || nowMs() - startedAt < budget.budgetMs)
+				) {
+					const limit = Math.min(budget.pageSize, budget.maxArtifacts - scanned)
+					const { results } = await db
+						.prepare(
+							`SELECT a.id, a.kv_key, p.id AS importer_id, p.name AS importer_name
 				 FROM published_bundle_artifacts a
 				 JOIN entity_sources s ON s.id = a.source_id AND s.user_id = a.user_id
 				 JOIN saved_packages p ON p.id = s.entity_id AND p.user_id = a.user_id
@@ -898,47 +1390,83 @@ export async function scanPackageTransferSourceReferences(input: {
 				   AND a.id > ?3
 				 ORDER BY a.id
 				 LIMIT ?4`,
-			)
-			.bind(input.fromOrgId, packageIdsJson, cursor, limit)
-			.all<{
-				id: string
-				kv_key: string
-				importer_id: string
-				importer_name: string
-			}>()
-		const page = results ?? []
-		const hits = await mapWithConcurrency(
-			page,
-			budget.concurrency,
-			(artifact) =>
-				withDeadline(
-					{ label: 'bundle_artifacts.get', timeoutMs: outboundTimeoutMs.kv },
-					async () =>
-						matchSourceReferences(
-							await readPublishedPayloadStream(
-								input.env.BUNDLE_ARTIFACTS_KV,
-								artifact.kv_key,
-							),
-							patterns,
-							overlap,
-						),
-				),
+						)
+						.bind(input.fromOrgId, packageIdsJson, cursor, limit)
+						.all<{
+							id: string
+							kv_key: string
+							importer_id: string
+							importer_name: string
+						}>()
+					signal.throwIfAborted()
+					const page = results ?? []
+					for (
+						let offset = 0;
+						offset < page.length;
+						offset += budget.concurrency
+					) {
+						if (scanned > 0 && nowMs() - startedAt >= budget.budgetMs) return
+						const wave = page.slice(offset, offset + budget.concurrency)
+						const hits = new Map<number, Array<(typeof patterns)[number]>>()
+						let next = 0
+						let timedOut = false
+						await Promise.all(
+							wave.map(async (artifact, index) => {
+								const readLabel = 'bundle_artifacts.get'
+								const found = await withDeadline(
+									{
+										label: readLabel,
+										timeoutMs: outboundTimeoutMs.kv,
+									},
+									async (readSignal) =>
+										matchSourceReferences(
+											await readPublishedPayloadStream(
+												input.env.BUNDLE_ARTIFACTS_KV,
+												artifact.kv_key,
+											),
+											patterns,
+											overlap,
+											AbortSignal.any([signal, readSignal]),
+										),
+								).catch((error: unknown) => {
+									if (
+										!(error instanceof DeadlineExceededError) ||
+										error.label !== readLabel
+									)
+										throw error
+									timedOut = true
+									return null
+								})
+								if (!found) return
+								signal.throwIfAborted()
+								hits.set(index, found)
+								while (hits.has(next)) {
+									const finished = wave[next]!
+									for (const { row } of hits.get(next)!) {
+										const key = `${finished.importer_id}\u0000${row.id}`
+										if (references.has(key)) continue
+										references.set(key, {
+											importer_id: finished.importer_id,
+											importer: finished.importer_name,
+											package_id: row.id,
+											package: row.name,
+										})
+									}
+									cursor = finished.id
+									scanned += 1
+									next += 1
+								}
+							}),
+						)
+						if (timedOut) return
+					}
+					if (page.length < limit) done = true
+				}
+			},
 		)
-		page.forEach((artifact, index) => {
-			for (const { row } of hits[index] ?? []) {
-				const key = `${artifact.importer_id}\u0000${row.id}`
-				if (references.has(key)) continue
-				references.set(key, {
-					importer_id: artifact.importer_id,
-					importer: artifact.importer_name,
-					package_id: row.id,
-					package: row.name,
-				})
-			}
-		})
-		scanned += page.length
-		if (page.length > 0) cursor = page.at(-1)!.id
-		if (page.length < limit) done = true
+	} catch (error) {
+		if (!(error instanceof DeadlineExceededError) || error.label !== label)
+			throw error
 	}
 	const sorted = [...references.values()].toSorted(
 		(a, b) =>
@@ -947,7 +1475,7 @@ export async function scanPackageTransferSourceReferences(input: {
 	)
 	return {
 		scanned,
-		next_cursor: done ? null : cursor,
+		next_cursor: done ? null : cursor || startSourceScanCursor,
 		references: sorted,
 		warnings: sorted.map((reference) => ({
 			code: 'old_org_source_reference',

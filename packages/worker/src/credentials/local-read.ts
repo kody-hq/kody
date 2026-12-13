@@ -39,17 +39,17 @@ import {
 	type NewLocalReadEvent,
 } from './local-read-store.ts'
 
-export const localReadPermission: OrgPermission = 'secret:read_local'
+const localReadPermission: OrgPermission = 'secret:read_local'
 
 /** Starting limits; tune here. Per person per org, per minute. */
-export const localReadRateLimits = {
+const localReadRateLimits = {
 	allowedPerMinute: 300,
 	refusedPerMinute: 60,
 } as const
 
 export const maxLocalReadNames = 50
 
-export type LocalReadRefusal = {
+type LocalReadRefusal = {
 	name: string
 	reason: LocalReadRefusalReason
 	message: string
@@ -68,7 +68,7 @@ type ParsedName =
 const providerNamePattern = /^secret\/([^:]+):(.+)$/
 
 /** `databaseUrl`, or `secret/<provider>:<ref>` for a provider-backed secret. */
-export function parseLocalReadName(raw: string): ParsedName {
+function parseLocalReadName(raw: string): ParsedName {
 	const name = raw.trim()
 	const provider = providerNamePattern.exec(name)
 	if (provider) {
@@ -128,7 +128,7 @@ function approvalUrl(input: {
 }
 
 /** Interactive `kody login` tokens read toggled secrets without the scope. */
-export function tokenAllowsLocalReads(token: ApiTokenRecord) {
+function tokenAllowsLocalReads(token: ApiTokenRecord) {
 	return (
 		token.created_via === 'cli-login' ||
 		token.scopes.includes(localReadPermission)

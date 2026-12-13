@@ -1,10 +1,14 @@
+import { pagePatchSchema } from '#universal/workspace-page.ts'
+import { powerPointImportSchema } from '#universal/workspace-presentation.ts'
 import { fileStorageUsageSchema } from '#universal/file-storage.ts'
+import { fileDocumentHead } from '#universal/document-head.ts'
 import type { websiteCapabilityContext as WebsiteCapabilityContext } from '../../src/app/website-capability.ts'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
 	fileAccessSchema,
+	fileContentSchema,
 	fileManageSchema,
 	fileCreateSchema,
 	fileDocumentSchema,
@@ -87,10 +91,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		}),
 	)
 	.handler(async ({ data }) => {
-		const [{ loadScopedCollection }, { loadDocumentHead }] = await Promise.all([
-			import('./collection-context.ts'),
-			import('./document-head.ts'),
-		])
+		const { loadScopedCollection } = await import('./collection-context.ts')
 		const path = `/@${data.orgSlug}/-/files`
 		const {
 			bindings: env,
@@ -128,8 +129,34 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 			embeds: embeds.filter((file) => file !== null),
 			selected,
 			orgSlug: data.orgSlug,
-			head: loadDocumentHead('orgFiles', path),
+			head: fileDocumentHead(selected?.file.name, 'Files'),
 		}
+	})
+
+export const importWorkspacePowerPoint = createServerFn({ method: 'POST' })
+	.validator(z.object({ orgSlug, input: powerPointImportSchema }))
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			async (context) =>
+				fileWriteOutputSchema.parse(
+					await call(context, 'presentationImportPowerPoint', data.input),
+				),
+		)
+	})
+
+export const patchWorkspacePageBlocks = createServerFn({ method: 'POST' })
+	.validator(z.object({ orgSlug, input: pagePatchSchema }))
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			async (context) =>
+				fileWriteOutputSchema.parse(
+					await call(context, 'pagePatch', data.input),
+				),
+		)
 	})
 
 export const saveFile = createServerFn({ method: 'POST' })
@@ -181,6 +208,55 @@ export const saveFile = createServerFn({ method: 'POST' })
 								: 'Could not save. Your draft is still here.',
 					}
 				}
+			},
+		)
+	})
+
+export const appendWorkbookSheet = createServerFn({ method: 'POST' })
+	.validator(
+		z.object({ orgSlug, fileId: fileIdSchema, content: fileContentSchema }),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		return withWebsiteMutation(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			async (context) => {
+				const { file, access } = getSchema.parse(
+					await call(context, 'fileGet', { file_id: data.fileId }),
+				)
+				const {
+					readWorkspaceWorkbook,
+					workspaceWorkbookMediaType,
+					appendCopiedWorkbookSheet,
+				} = await import('#universal/workspace-workbook.ts')
+				const revision = file.headVersion ?? file.revisionId
+				if (
+					!access.write ||
+					!revision ||
+					file.mediaType !== workspaceWorkbookMediaType
+				)
+					throw new Error('Choose a workbook you can edit.')
+				const source = readWorkspaceWorkbook(data.content)
+				if (source.sheets.length !== 1)
+					throw new Error('Choose one sheet to copy.')
+				const { content, sheetId } = await appendCopiedWorkbookSheet(
+					readWorkspaceWorkbook(file.content),
+					source,
+					source.sheets[0]!.id,
+				)
+				const result = fileWriteOutputSchema.parse(
+					await call(context, 'fileWrite', {
+						file_id: file.id,
+						write_id: crypto.randomUUID(),
+						base_revision_id: revision,
+						content,
+					}),
+				)
+				if (!result.ok)
+					throw new Error(
+						'The destination changed. Try copying the sheet again.',
+					)
+				return { fileId: file.id, sheetId }
 			},
 		)
 	})
@@ -289,6 +365,33 @@ export const readFileHistory = createServerFn({ method: 'GET' })
 					})
 					.parse(
 						await call(context, 'fileHistoryGet', {
+							file_id: data.fileId,
+							cursor: data.cursor,
+						}),
+					),
+		)
+	})
+
+export const readPageBacklinks = createServerFn({ method: 'GET' })
+	.validator(
+		z.object({
+			orgSlug,
+			fileId: fileIdSchema,
+			cursor: fileIdSchema.optional(),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { withWebsiteRead } = await import('./mutation-context.ts')
+		return withWebsiteRead(
+			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },
+			async (context) =>
+				z
+					.object({
+						pages: z.array(fileMetadataSchema.pick({ id: true, name: true })),
+						nextCursor: fileIdSchema.nullable(),
+					})
+					.parse(
+						await call(context, 'filePageBacklinks', {
 							file_id: data.fileId,
 							cursor: data.cursor,
 						}),

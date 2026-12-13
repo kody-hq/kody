@@ -10,7 +10,8 @@ const resourceActions = {
 	package: ['read', 'execute', 'write', 'delete', 'publish', 'manage_access'],
 	app: ['read', 'execute', 'write', 'delete', 'manage_access'],
 	job: ['read', 'execute', 'write', 'manage_access'],
-	// `secret:read` (reveal a value) is reserved: no surface checks it yet.
+	// `secret:read` reveals a value on the website secrets page. It is never
+	// grantable, so only Owners and Admins hold it.
 	// `secret:read_local` lets a CLI token or profile read a secret's value
 	// on the person's own machine, only while that secret allows local reads
 	// (ADR 0096).

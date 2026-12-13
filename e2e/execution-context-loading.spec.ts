@@ -18,6 +18,10 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 		SELECT '${contextId}', COALESCE(NULLIF(personal_org_id, ''), stable_user_id),
 			stable_user_id, 'Audit machine', '{}', '${contextId}', CURRENT_TIMESTAMP
 		FROM users WHERE stable_user_id = '${personId}';
+		INSERT INTO execution_context_notices
+			(context_id, org_id, kind, subject_user_id, fingerprint, detail_json, raised_at, updated_at)
+		SELECT id, org_id, 'open_shell', operator_user_id, 'open-shell', '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+		FROM execution_contexts WHERE id = '${contextId}';
 	`)
 	await login({ ...user, mode: 'login' })
 	await page.setViewportSize({ width: 1280, height: 300 })
@@ -41,6 +45,9 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 	await expect(
 		page.getByRole('heading', { name: 'Audit machine' }),
 	).toBeVisible()
+	await expect(page.getByTestId('context-open-shell')).toContainText(
+		"every saved package it loads belongs to the context's org. This applies to ad hoc code and includes transitive dependencies.",
+	)
 	expect(auditReads).toBe(0)
 	expect(runReads).toBe(0)
 	expect(accessReads).toBe(0)

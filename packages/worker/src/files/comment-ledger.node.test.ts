@@ -226,3 +226,100 @@ test('legacy discussions rebuild the chronological index across storage pages', 
 		f.commentId,
 	)
 })
+
+test('suggestion acceptance shares its transaction with the document write', async () => {
+	const f = fixture()
+	const fileId = crypto.randomUUID()
+	const revisionId = crypto.randomUUID()
+	const blockId = crypto.randomUUID()
+	const target = {
+		kind: 'text' as const,
+		blockId,
+		start: '{}',
+		end: '{}',
+		quote: 'Friday',
+		revisionId,
+	}
+	const input = {
+		fileId,
+		revisionId,
+		actor: f.actor,
+		access: f.access,
+		sequence: 0,
+	}
+	await f.ledger.command({
+		...input,
+		command: {
+			kind: 'suggest',
+			operationId: crypto.randomUUID(),
+			threadId: f.threadId,
+			commentId: f.commentId,
+			target,
+			replacement: 'Monday',
+			body: '',
+		},
+		resolveSuggestionAnchor: () => target,
+	})
+	const command = {
+		kind: 'decide-suggestion' as const,
+		operationId: crypto.randomUUID(),
+		threadId: f.threadId,
+		expectedVersion: 0,
+		accept: true,
+	}
+	await expect(f.ledger.command({ ...input, command })).rejects.toThrow(
+		'Write access',
+	)
+	const reviewer = { ...input, access: { ...input.access, write: true } }
+	await expect(
+		f.ledger.command({
+			...reviewer,
+			command,
+			commitSuggestion: async (tx) => {
+				await tx.put('room', 'Monday')
+				throw new Error('Simulated write failure')
+			},
+		}),
+	).rejects.toThrow('Simulated write failure')
+	expect(await f.storage.get('room')).toBeUndefined()
+	expect((await f.ledger.list()).threads[0]?.suggestion?.status).toBe('pending')
+	const accepted = await f.ledger.command({
+		...reviewer,
+		command,
+		commitSuggestion: (tx) => tx.put('room', 'Monday'),
+	})
+	expect(accepted.thread?.suggestion?.status).toBe('accepted')
+	expect(await f.storage.get('room')).toBe('Monday')
+	expect(await f.ledger.command({ ...reviewer, command })).toMatchObject({
+		replayed: true,
+	})
+
+	const another = crypto.randomUUID()
+	await f.ledger.command({
+		...input,
+		command: {
+			kind: 'suggest',
+			operationId: crypto.randomUUID(),
+			threadId: another,
+			commentId: crypto.randomUUID(),
+			target,
+			replacement: 'Tuesday',
+			body: '',
+		},
+		resolveSuggestionAnchor: () => target,
+	})
+	const rejected = await f.ledger.command({
+		...reviewer,
+		command: {
+			...command,
+			threadId: another,
+			operationId: crypto.randomUUID(),
+			accept: false,
+		},
+		commitSuggestion: async () => {
+			throw new Error('Reject must leave the document alone')
+		},
+	})
+	expect(rejected.thread?.suggestion?.status).toBe('rejected')
+	expect(await f.storage.get('room')).toBe('Monday')
+})

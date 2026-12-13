@@ -62,6 +62,7 @@ export const waitingSummaryCapability = defineDomainCapability(
 				personId: user.userId,
 				orgId: ctx.callerContext.request?.org.id ?? null,
 				email: user.email,
+				request: ctx.callerContext.request ?? null,
 				waitUntil: ctx.waitUntil,
 			})
 			const orgSlug =

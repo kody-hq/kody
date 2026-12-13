@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { workbookRevisionOrigin } from '#universal/collaborative-document.ts'
 import {
 	agentEditRanges,
 	agentSelectionMs,
@@ -123,6 +124,7 @@ export class FileRoomClient {
 		snapshot: null,
 	}
 	private pending = new Map<string, string>()
+	private trackedWorkbookRevisions = new Set<string>()
 	private pendingComments: Array<CommentCommand> = []
 	private awaiting = new Map<
 		string,
@@ -133,27 +135,46 @@ export class FileRoomClient {
 	private disposed = false
 	private reconnect: ReturnType<typeof setTimeout> | undefined
 	private heartbeat: ReturnType<typeof setInterval> | undefined
+	private presentingSlideId: string | undefined
+	private presentingFragment: number | undefined
 	private presenceTimer: ReturnType<typeof setTimeout> | undefined
 	private persistTimer: ReturnType<typeof setTimeout> | undefined
+	private headTimer: ReturnType<typeof setTimeout> | undefined
+	private savedTimer: ReturnType<typeof setTimeout> | undefined
+	private head: { revisionId: string; sequence: number } | undefined
 	private failedConnections = 0
 	private retryMs = 500
 	readonly sessionId = crypto.randomUUID()
 	readonly orgSlug: string
 	readonly fileId: string
 	private key: string
+	trackWorkbookRevision(revisionId: string) {
+		this.trackedWorkbookRevisions.add(revisionId)
+		return () => this.trackedWorkbookRevisions.delete(revisionId)
+	}
+
 	constructor(orgSlug: string, fileId: string, personId: string) {
 		this.orgSlug = orgSlug
 		this.fileId = fileId
 		this.key = `${personId}:${orgSlug}:${fileId}`
 		this.doc.on('update', (update: Uint8Array, origin: unknown) => {
-			if (origin === 'remote' || origin === 'cache') return
+			if (
+				origin === 'remote' ||
+				origin === 'cache' ||
+				origin === workbookRevisionOrigin
+			)
+				return
+			// Send each edit once as it happens. Reconnects resend whatever is
+			// still unacknowledged (see flush), and the local cache catches up on
+			// a short debounce instead of re-encoding the document per keystroke.
 			const id = crypto.randomUUID()
-			this.pending.set(id, encodeCollaborationBytes(update))
-			this.set({
-				status:
-					this.socket?.readyState === WebSocket.OPEN ? 'pending' : 'offline',
-			})
-			void this.persist().then(() => this.flush())
+			const encoded = encodeCollaborationBytes(update)
+			this.pending.set(id, encoded)
+			const open = this.socket?.readyState === WebSocket.OPEN
+			if (open && this.canSendUpdates())
+				this.send({ type: 'update', operationId: id, update: encoded })
+			this.setStatus(open ? 'pending' : 'offline')
+			this.schedulePersist()
 		})
 		this.awareness.on(
 			'update',
@@ -187,6 +208,59 @@ export class FileRoomClient {
 	private set(patch: Partial<RoomConnection>) {
 		this.value = { ...this.value, ...patch }
 		for (const listener of this.listeners) listener()
+	}
+	private setStatus(status: RoomConnection['status']) {
+		if (this.savedTimer) clearTimeout(this.savedTimer)
+		this.savedTimer = undefined
+		if (this.value.status !== status) this.set({ status })
+	}
+	/** Shows "saved" once edits pause, instead of flipping on every ack. */
+	private settleStatus() {
+		if (this.pending.size || this.pendingComments.length) return
+		if (this.value.status !== 'pending') return
+		if (this.savedTimer) return
+		this.savedTimer = setTimeout(() => {
+			this.savedTimer = undefined
+			if (
+				!this.pending.size &&
+				!this.pendingComments.length &&
+				this.value.status === 'pending'
+			)
+				this.set({ status: 'saved' })
+		}, 300)
+	}
+	/**
+	 * Records the room head from acks and remote edits and publishes it to
+	 * subscribers at most every 100ms, so typing does not re-render the view
+	 * once per keystroke.
+	 */
+	private advanceHead(revisionId: string, sequence: number) {
+		if (this.head && sequence < this.head.sequence) return
+		this.head = { revisionId, sequence }
+		if (this.headTimer) return
+		this.headTimer = setTimeout(() => this.publishHead(), 100)
+	}
+	private publishHead() {
+		if (this.headTimer) clearTimeout(this.headTimer)
+		this.headTimer = undefined
+		const head = this.head,
+			snapshot = this.value.snapshot
+		if (
+			!head ||
+			!snapshot ||
+			(snapshot.revisionId === head.revisionId &&
+				snapshot.sequence === head.sequence)
+		)
+			return
+		this.set({ snapshot: { ...snapshot, ...head } })
+	}
+	private canSendUpdates() {
+		return (
+			this.value.ready &&
+			!!this.value.snapshot?.access.write &&
+			this.value.status !== 'error' &&
+			this.value.status !== 'forbidden'
+		)
 	}
 	async start() {
 		try {
@@ -313,6 +387,12 @@ export class FileRoomClient {
 			)
 			this.retryMs = 500
 			this.failedConnections = 0
+			if (this.headTimer) clearTimeout(this.headTimer)
+			this.headTimer = undefined
+			this.head = {
+				revisionId: message.snapshot.revisionId,
+				sequence: message.snapshot.sequence,
+			}
 			this.set({
 				snapshot: message.snapshot,
 				ready: true,
@@ -334,14 +414,7 @@ export class FileRoomClient {
 			this.heartbeat = setInterval(() => this.sendPresence(), 15_000)
 			this.sendPresence()
 		} else if (message.type === 'file') {
-			if (this.value.snapshot)
-				this.set({
-					snapshot: {
-						...this.value.snapshot,
-						revisionId: message.revisionId,
-						sequence: message.sequence,
-					},
-				})
+			this.advanceHead(message.revisionId, message.sequence)
 		} else if (message.type === 'update') {
 			const update = decodeCollaborationBytes(message.update)
 			const edit =
@@ -349,18 +422,14 @@ export class FileRoomClient {
 					? { agent: message.agent, ...agentEditRanges(this.doc, update) }
 					: undefined
 			const apply = () => {
-				Y.applyUpdate(this.doc, update, 'remote')
-				if (this.value.snapshot)
-					this.set({
-						snapshot: {
-							...this.value.snapshot,
-							revisionId: message.revisionId,
-							sequence: Math.max(
-								this.value.snapshot.sequence,
-								message.sequence,
-							),
-						},
-					})
+				Y.applyUpdate(
+					this.doc,
+					update,
+					this.trackedWorkbookRevisions.delete(message.revisionId)
+						? workbookRevisionOrigin
+						: 'remote',
+				)
+				this.advanceHead(message.revisionId, message.sequence)
 				if (edit)
 					for (const listener of this.editListeners) listener(edit, 'after')
 			}
@@ -383,22 +452,14 @@ export class FileRoomClient {
 			this.awaiting.get(message.operationId)?.resolve()
 			this.awaiting.delete(message.operationId)
 			this.pending.delete(message.operationId)
+			const before = this.pendingComments.length
 			this.pendingComments = this.pendingComments.filter(
 				(c) => c.operationId !== message.operationId,
 			)
-			this.set({
-				status:
-					this.pending.size || this.pendingComments.length
-						? 'pending'
-						: 'saved',
-				snapshot: this.value.snapshot
-					? {
-							...this.value.snapshot,
-							revisionId: message.revisionId,
-							sequence: message.sequence,
-						}
-					: null,
-			})
+			this.advanceHead(message.revisionId, message.sequence)
+			// Comment acks publish right away so their UI sees the new revision.
+			if (this.pendingComments.length !== before) this.publishHead()
+			this.settleStatus()
 		} else if (message.type === 'notifications') {
 			if (this.value.snapshot)
 				this.set({
@@ -408,6 +469,7 @@ export class FileRoomClient {
 					},
 				})
 		} else if (message.type === 'comments') {
+			this.publishHead()
 			this.mergeComments(message.threads, message.comments)
 			if (this.value.snapshot)
 				this.set({
@@ -429,16 +491,42 @@ export class FileRoomClient {
 					?.reject(new Error(message.message))
 				this.awaiting.delete(message.operationId)
 			}
-			this.set({
-				status: message.code === 'forbidden' ? 'forbidden' : 'error',
-				message: message.message,
-			})
+			const rejectedDecision = this.pendingComments.some(
+				(command) =>
+					command.operationId === message.operationId &&
+					command.kind === 'decide-suggestion',
+			)
+			if (rejectedDecision) {
+				this.pendingComments = this.pendingComments.filter(
+					(command) => command.operationId !== message.operationId,
+				)
+				this.set({
+					status:
+						this.pending.size || this.pendingComments.length
+							? 'pending'
+							: 'saved',
+					message: '',
+				})
+			} else {
+				this.set({
+					status: message.code === 'forbidden' ? 'forbidden' : 'error',
+					message: message.message,
+				})
+			}
 		}
-		this.schedulePersist()
+		if (message.type !== 'presence' && message.type !== 'notifications')
+			this.schedulePersist()
 	}
+	/**
+	 * Encoding the whole document for the local cache is O(document), so it
+	 * runs once edits pause (or at least every second while they continue).
+	 */
 	private schedulePersist() {
-		if (this.persistTimer) clearTimeout(this.persistTimer)
-		this.persistTimer = setTimeout(() => void this.persist(), 100)
+		if (this.persistTimer) return
+		this.persistTimer = setTimeout(() => {
+			this.persistTimer = undefined
+			void this.persist()
+		}, 1000)
 	}
 	private presence(
 		participants: Array<FilePresence>,
@@ -496,10 +584,22 @@ export class FileRoomClient {
 			this.publishPresence()
 		}, 80)
 	}
+	setPresentingSlide(slideId: string | undefined, fragment?: number) {
+		if (
+			this.presentingSlideId === slideId &&
+			this.presentingFragment === fragment
+		)
+			return
+		this.presentingSlideId = slideId
+		this.presentingFragment = fragment
+		this.sendPresence()
+	}
 	private publishPresence() {
 		const cursor = this.awareness.getLocalState()?.cursor
 		this.send({
 			type: 'presence',
+			presentingSlideId: this.presentingSlideId,
+			presentingFragment: this.presentingFragment,
 			state: document.hidden ? 'idle' : cursor ? 'editing' : 'viewing',
 			selection: cursor
 				? {
@@ -516,11 +616,28 @@ export class FileRoomClient {
 	private flush() {
 		if (this.value.status === 'error' || this.value.status === 'forbidden')
 			return
-		if (this.value.snapshot?.access.write)
+		if (this.value.snapshot?.access.write && this.pending.size) {
+			// Resend unacknowledged edits as one update. Yjs ignores parts the
+			// room already applied, so a merged retry is safe.
+			if (this.pending.size > 1)
+				this.pending = new Map([
+					[
+						crypto.randomUUID(),
+						encodeCollaborationBytes(
+							Y.mergeUpdates(
+								Array.from(this.pending.values(), decodeCollaborationBytes),
+							),
+						),
+					],
+				])
 			for (const [operationId, update] of this.pending)
 				this.send({ type: 'update', operationId, update })
-		if (this.value.snapshot?.access.comment)
-			for (const command of this.pendingComments)
+		}
+		const access = this.value.snapshot?.access
+		for (const command of this.pendingComments)
+			if (
+				command.kind === 'decide-suggestion' ? access?.write : access?.comment
+			)
 				this.send({ type: 'comment', command })
 	}
 	async loadMoreThreads() {
@@ -584,8 +701,18 @@ export class FileRoomClient {
 	}
 
 	async comment(command: CommentCommand) {
-		if (command.kind !== 'read' && !this.value.snapshot?.access.comment)
+		const access = this.value.snapshot?.access
+		if (command.kind === 'decide-suggestion') {
+			if (!access?.write) throw new Error('File edit access is required.')
+			if (
+				this.socket?.readyState !== WebSocket.OPEN ||
+				this.value.status === 'error' ||
+				this.value.status === 'forbidden'
+			)
+				throw new Error('Reconnect to review suggested edits.')
+		} else if (command.kind !== 'read' && !access?.comment) {
 			throw new Error('Comment access is required.')
+		}
 		this.pendingComments.push(command)
 		this.set({
 			status:
@@ -647,6 +774,8 @@ export class FileRoomClient {
 		if (this.heartbeat) clearInterval(this.heartbeat)
 		if (this.presenceTimer) clearTimeout(this.presenceTimer)
 		if (this.persistTimer) clearTimeout(this.persistTimer)
+		if (this.headTimer) clearTimeout(this.headTimer)
+		if (this.savedTimer) clearTimeout(this.savedTimer)
 		void this.persist().finally(() => this.cache?.close())
 		this.socket?.close(1000)
 		this.awareness.destroy()

@@ -11,18 +11,13 @@ export const repoBackedModuleEntrypointExportErrorMessage =
 const repoCapabilitiesSourceReadConcurrency = 8
 const repoCapabilitiesSourceMaxFiles = 250
 const repoCapabilitiesSourceMaxBytes = 2 * 1024 * 1024
-const repoCapabilitiesImportExtensionPattern = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
 function stripTrailingSlashes(value: string) {
 	return value.replace(/\/+$/, '')
 }
 
 function createRelativeImportSpecifier(path: string) {
-	const normalizedPath = normalizeRepoWorkspacePath(path).replace(
-		repoCapabilitiesImportExtensionPattern,
-		'',
-	)
-	return JSON.stringify(`./${normalizedPath}`)
+	return JSON.stringify(`./${normalizeRepoWorkspacePath(path)}`)
 }
 
 function toRelativeSourcePath(path: string, sourceRoot: string) {

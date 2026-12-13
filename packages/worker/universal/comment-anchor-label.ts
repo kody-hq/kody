@@ -13,6 +13,13 @@ export function commentAnchorLabel(anchor: CommentAnchor): string {
 			return anchor.row === 0
 				? `Header, column ${anchor.column + 1}`
 				: `Row ${anchor.row + 1}, column ${anchor.column + 1}`
+		case 'presentation':
+			return (
+				(anchor.title ?? 'Slide') +
+				(anchor.revealId === undefined ? '' : ' · Reveal')
+			)
+		case 'workbook-cell':
+			return anchor.address ? 'Cell ' + anchor.address : 'Workbook cell'
 		case 'block':
 		case 'text':
 			return anchor.quote || 'Selected block'

@@ -23,8 +23,7 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	authenticateApiToken,
 	getApiTokenIssuedAtMs,
-	slideApiTokenExpiry,
-	touchApiToken,
+	recordApiTokenUse,
 	type ApiTokenAuthenticationFailure,
 	type ApiTokenRecord,
 } from '#worker/api-tokens/service.ts'
@@ -47,7 +46,10 @@ import {
 	type ApiInvocationContext,
 } from './context.ts'
 import { ApiError } from './errors.ts'
-import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
+import {
+	parseClientVersion,
+	recordClientVersion,
+} from '#worker/usage/client-version-telemetry.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
 import {
 	ecpRunHeader,
@@ -56,6 +58,7 @@ import {
 	sha256Base64Url,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { sessionStub } from '#worker/execution-contexts/store.ts'
+import type { HopDiagnosticBinding } from '#worker/execution-contexts/hop-diagnostic.ts'
 import { isOperatorContextRun } from '#worker/execution-contexts/credential-grant.ts'
 import { readClaimedGuestOrgForSlug } from '#worker/guest/guest-accounts.ts'
 import { credentialCallMapFromJson } from '#worker/credentials/credential-call-map.ts'
@@ -197,6 +200,7 @@ async function resolveOrgBindingForApiTokenRecord(input: {
 
 async function authenticateWithApiToken(input: {
 	token: string
+	request: Request
 	env: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
@@ -271,17 +275,6 @@ async function authenticateWithApiToken(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
-	const slid = slideApiTokenExpiry(record, now)
-	if (slid) {
-		input.waitUntil(
-			touchApiToken({ db: input.env.APP_DB, record: slid }).catch(
-				(error: unknown) => {
-					// The request still succeeds; the token keeps its previous idle expiry.
-					reportHandledError('api_token.touch', error)
-				},
-			),
-		)
-	}
 	const orgBinding = await resolveOrgBindingForApiTokenRecord({
 		db: input.env.APP_DB,
 		userId: authContext.user.userId,
@@ -303,29 +296,46 @@ async function authenticateWithApiToken(input: {
 			personalOrgIdForPerson(authContext.user),
 		)
 	}
+	const profileChain = record.profile_id
+		? (
+				await loadProfileChain(input.env.APP_DB, {
+					orgId: orgBinding.org.id,
+					profileId: record.profile_id,
+				})
+			).map((row) => row.id)
+		: null
+	const used = await recordApiTokenUse({
+		db: input.env.APP_DB,
+		record,
+		waitUntil: input.waitUntil,
+		deferredErrorLabel: 'api_token.touch',
+	})
+	if (!used)
+		throw unauthorized(
+			'API token is no longer active.',
+			true,
+			personalOrgIdForPerson(authContext.user),
+		)
 	return createApiInvocationContext({
 		env: input.env,
 		callerContext: {
 			...createMcpCallerContext({
 				baseUrl: input.appOrigin,
 				source: { kind: 'api-token', tokenId: record.id },
+				...(parseClientVersion(input.request.headers, 'api', now)?.client ===
+				'cli'
+					? { clientKind: 'kody-cli' }
+					: {}),
 				executionOrigin: 'interactive',
 				user: authContext.user,
 				profileId: record.profile_id ?? null,
-				profileChain: record.profile_id
-					? (
-							await loadProfileChain(input.env.APP_DB, {
-								orgId: orgBinding.org.id,
-								profileId: record.profile_id,
-							})
-						).map((row) => row.id)
-					: null,
+				profileChain,
 				orgBinding,
 				scopes: record.scopes,
 			}),
 			user: authContext.user,
 		},
-		principal: { kind: 'token', token: slid ?? record },
+		principal: { kind: 'token', token: used },
 		waitUntil: input.waitUntil,
 	})
 }
@@ -588,6 +598,7 @@ async function authenticateWithExecutionContextLease(input: {
 	waitUntil: (promise: Promise<unknown>) => void
 	runId: string
 	serverTiming?: Array<ServerTimingEntry>
+	onHopDiagnostic?: (binding: HopDiagnosticBinding) => void
 }): Promise<ApiInvocationContext> {
 	const url = new URL(input.request.url)
 	const signature = parseEcpSignatureHeader(
@@ -650,17 +661,37 @@ async function authenticateWithExecutionContextLease(input: {
 		})
 	}
 	if (!verdict.ok) {
+		if (
+			verdict.code === 'lease_ended' &&
+			verdict.owner?.runId === input.runId
+		) {
+			input.onHopDiagnostic?.({
+				owner: verdict.owner,
+				leaseRejection: verdict.code,
+			})
+		}
 		const message = leaseRejectionMessage(verdict.code)
-		reportExecutionContextHopLeaseRejection({
-			reason: verdict.code,
-			message,
-			runId: input.runId,
-			ecid: signature.ec,
-			path: url.pathname,
-		})
+		if (verdict.code !== 'lease_ended' || !verdict.normalCompletion) {
+			reportExecutionContextHopLeaseRejection({
+				reason: verdict.code,
+				message,
+				runId: input.runId,
+				ecid: signature.ec,
+				path: url.pathname,
+			})
+		}
 		throw leaseDenied(message)
 	}
 	const { lease } = verdict
+	if (lease.runId === input.runId) {
+		input.onHopDiagnostic?.({
+			owner: {
+				runId: lease.runId,
+				orgId: lease.orgId,
+				requesterId: lease.requester.userId,
+			},
+		})
+	}
 	input.serverTiming?.push({
 		name: 'lease_session',
 		durationMs: verdict.sessionMs,
@@ -818,6 +849,7 @@ async function authenticateApiRequestInternal(input: {
 	 * graph only.
 	 */
 	allowExecutionContextLease?: boolean
+	onHopDiagnostic?: (binding: HopDiagnosticBinding) => void
 	/** Optional request-scoped Server-Timing collector for auth phases. */
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<ApiInvocationContext> {
@@ -841,6 +873,7 @@ async function authenticateApiRequestInternal(input: {
 		const orgHint = new URL(input.request.url).searchParams.get('org')
 		return authenticateWithApiToken({
 			token,
+			request: input.request,
 			env: input.env,
 			appOrigin: input.appOrigin,
 			waitUntil: input.waitUntil,

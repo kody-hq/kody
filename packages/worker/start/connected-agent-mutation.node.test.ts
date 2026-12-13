@@ -48,6 +48,7 @@ const listedAgents: AccountConnectedAgentsLoaderData = {
 	ok: true,
 	mcpServerUrl: 'https://kody.example/mcp',
 	agents: allAgents,
+	agentTokens: [],
 }
 
 const clientIds = (agents: Array<AccountConnectedAgentListItem>) =>

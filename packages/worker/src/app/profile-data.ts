@@ -10,6 +10,7 @@ import {
 } from '#app/community-public.ts'
 import type { ProfileLoaderData } from '#universal/loader-data.ts'
 import {
+	canReadPrivatePlainRepos,
 	canSeeResource,
 	checkPermission,
 	computeEffectivePermissions,
@@ -27,7 +28,7 @@ import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts
 import { getUsernameFormatValidationError } from '#worker/identity/username.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { buildOrgAvatarUrl } from '#worker/orgs/org-avatar.ts'
-import { loadOrgBindingForOrg, type OrgBinding } from '#worker/orgs/repo.ts'
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 
 const defaultProfileActivityLimit = 20
@@ -85,26 +86,17 @@ function isPublicProfileRepository(pkg: PublicProfilePackage) {
 /**
  * Same `canSeeResource` gate as {@link loadOrgRepositoriesData}. Public
  * (non-hidden) packages stay visible on a public profile without a grant.
- * Plain repos have no grant surface: members/owners see private ones; grant-only
- * collaborators and guests do not.
+ * Plain repos have no grant surface: private ones need org-wide
+ * `package:read` ({@link canReadPrivatePlainRepos}).
  */
 function filterProfileRepositoriesForViewer(input: {
 	repositories: Array<PublicProfilePackage>
 	ownerOrgId: string
-	binding: OrgBinding
 	access: EffectivePermissions
 }) {
+	const canReadPlainRepos = canReadPrivatePlainRepos(input.access)
 	return input.repositories.filter((pkg) => {
-		if (!pkg.hasPackage) {
-			// Plain repos have no grant surface. Owners and members see private
-			// ones; billing and grant-only collaborators do not.
-			return (
-				!pkg.isPrivate ||
-				input.binding.role === 'owner' ||
-				input.binding.role === 'admin' ||
-				input.binding.role === 'member'
-			)
-		}
+		if (!pkg.hasPackage) return !pkg.isPrivate || canReadPlainRepos
 		if (isPublicProfileRepository(pkg)) return true
 		return canSeeResource(
 			input.access,
@@ -280,7 +272,6 @@ async function loadProfileDataUncached(
 			? filterProfileRepositoriesForViewer({
 					repositories,
 					ownerOrgId,
-					binding,
 					access,
 				})
 			: repositories

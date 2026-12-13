@@ -7,6 +7,7 @@ import type * as FlagModule from './flag.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { ecpPackageRuntimeStoreFeature } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -14,6 +15,7 @@ import {
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { resolvePackageAutomationRouting } from '#worker/package-invocations/automation-routing.ts'
 import {
 	type AutomationRouting,
 	routeAutomationRun,
@@ -23,6 +25,12 @@ import type { ExecutionContextLease } from './session-do.ts'
 vi.mock('./flag.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof FlagModule>()),
 	isExecutionContextsEnabledFor: async () => true,
+}))
+
+vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
+	loadInvokeManifestBySourceId: async () => ({
+		manifest: { name: '@test/package' },
+	}),
 }))
 
 const orgId = 'org_acme'
@@ -35,14 +43,17 @@ function setup() {
 		enableForeignKeyConstraints: false,
 	})
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const capabilities = JSON.stringify({
+		features: [ecpPackageRuntimeStoreFeature],
+	})
 	sqlite.exec(`
 		INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
 			VALUES ('${orgId}', 'acme', 0, '${now}', '${now}');
 		INSERT INTO org_memberships (org_id, user_id, role, created_at)
 			VALUES ('${orgId}', '${operator}', 'member', '${now}');
 		INSERT INTO execution_contexts (id, org_id, operator_user_id, all_members, name,
-			public_key_jwk, thumbprint, created_at)
-			VALUES ('ec_a', '${orgId}', '${operator}', 0, 'ec_a', '{}', 'thumb_ec_a', '${now}');
+			public_key_jwk, thumbprint, created_at, capabilities_json)
+			VALUES ('ec_a', '${orgId}', '${operator}', 0, 'ec_a', '{}', 'thumb_ec_a', '${now}', '${capabilities}');
 		INSERT INTO execution_context_chains (org_id, user_id, strict, version, updated_at, updated_by_kind)
 			VALUES ('${orgId}', '${operator}', 0, 1, '${now}', 'user');
 		INSERT INTO execution_context_chain_entries (org_id, user_id, position, context_id)
@@ -50,11 +61,16 @@ function setup() {
 			       ('${orgId}', '${operator}', 1, NULL);
 	`)
 	const leases: Array<ExecutionContextLease> = []
+	const requests: Array<Record<string, unknown>> = []
 	const sessions = {
 		idFromName: (ecid: string) => ecid,
 		get: () => ({
-			dispatch: async (input: { lease: ExecutionContextLease }) => {
+			dispatch: async (input: {
+				lease: ExecutionContextLease
+				request: Record<string, unknown>
+			}) => {
 				leases.push(input.lease)
+				requests.push(input.request)
 				return { outcome: 'offline' }
 			},
 		}),
@@ -63,7 +79,7 @@ function setup() {
 		APP_DB: createD1FromSqlite(sqlite),
 		EXECUTION_CONTEXT_SESSION: sessions,
 	} as unknown as Env
-	return { env, leases }
+	return { env, leases, requests }
 }
 
 const orgBinding = {
@@ -153,6 +169,52 @@ test('a run with no enablement leases none', async () => {
 	expect(leases[0]).not.toHaveProperty('enablementId')
 })
 
+test('the workflow-invoked export carries its manifest package name on the EC lease', async () => {
+	const { env, leases, requests } = setup()
+	const routing = await resolvePackageAutomationRouting({
+		env,
+		orgId,
+		packageId: 'pkg-workflow',
+		sourceId: 'src-workflow',
+		target: {
+			kind: 'workflow',
+			exportName: 'notify',
+			execution: { context: 'ec_a' },
+		},
+	})
+	if (!routing) throw new Error('Expected a routed workflow export.')
+	const request = deriveRequestContext({
+		user: { userId: operatorId },
+		source: { kind: 'session' },
+		orgBinding,
+	})
+	await expect(
+		routeAutomationRun({
+			env,
+			callerContext: {
+				baseUrl: 'https://kody.test',
+				request,
+			} as McpCallerContext,
+			routing,
+			runRecord: { id: 'workflow-export', context: { metadata: {} } } as never,
+			params: null,
+			waitMs: 1,
+		}),
+	).rejects.toThrow(/offline/)
+	expect(leases).toEqual([
+		expect.objectContaining({
+			automationPackageName: '@test/package',
+			workflowStep: true,
+		}),
+	])
+	expect(requests[0]).toMatchObject({
+		source: {
+			kind: 'code',
+			code: expect.stringContaining('kody:@test/package/notify'),
+		},
+	})
+})
+
 test('a context run gets the budget its surface gets on Kody cloud', async () => {
 	const cases = [
 		// Jobs, async webhooks, subscriptions: the background budget.
@@ -175,4 +237,29 @@ test('a context run gets the budget its surface gets on Kody cloud', async () =>
 		await route(env, request, null, surface)
 		expect(leases[0]?.timeoutMs, JSON.stringify(surface)).toBe(timeoutMs)
 	}
+})
+
+test('an automation routed with undefined params omits params instead of sending {}', async () => {
+	const { env, requests } = setup()
+	const request = deriveRequestContext({
+		user: { userId: operatorId },
+		source: triggerSources[1],
+		orgBinding,
+	})
+	await routeAutomationRun({
+		env,
+		callerContext: {
+			baseUrl: 'https://kody.test',
+			request,
+		} as unknown as McpCallerContext,
+		routing: {
+			setting: null,
+			contextCode: 'export default async (params) => params === undefined',
+		},
+		runRecord: { id: 'run_1', context: { metadata: {} } } as never,
+		params: undefined,
+		waitMs: 0,
+	})
+	expect(requests).toHaveLength(1)
+	expect('params' in requests[0]!).toBe(false)
 })

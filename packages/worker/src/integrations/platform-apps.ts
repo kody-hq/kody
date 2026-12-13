@@ -37,7 +37,7 @@ export const platformOauthAppVisibilityValues = ['draft', 'published'] as const
  * integrations, and the /connect/oauth chooser, and accepted for new
  * connects. Draft apps stay hidden but keep serving existing connections.
  */
-export type PlatformOauthAppVisibility =
+type PlatformOauthAppVisibility =
 	(typeof platformOauthAppVisibilityValues)[number]
 
 /**

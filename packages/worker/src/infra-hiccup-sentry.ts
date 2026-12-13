@@ -10,7 +10,7 @@ import * as Sentry from '@sentry/cloudflare'
  * the retryable D1 "briefly unavailable" remap and the fail-closed storage
  * estimate read. Caller errors, bad SQL, and limits never reach this module.
  */
-export type InfraHiccupKind = 'd1_transient' | 'storage_estimate_unavailable'
+type InfraHiccupKind = 'd1_transient' | 'storage_estimate_unavailable'
 
 export type InfraHiccupReport = {
 	kind: InfraHiccupKind
@@ -25,7 +25,7 @@ export type InfraHiccupReport = {
 }
 
 export const infraHiccupPerFingerprintIntervalMs = 60_000
-export const infraHiccupGlobalWindowMs = 60_000
+const infraHiccupGlobalWindowMs = 60_000
 export const infraHiccupGlobalMaxPerWindow = 10
 
 const lastSentAtByFingerprint = isolateCollection(new Map<string, number>())

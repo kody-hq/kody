@@ -35,7 +35,7 @@ export type SealedProviderResolveResult = {
 	canonicalRef?: string
 }
 
-export type SecretProviderInvokeAction = 'canonicalize' | 'resolve'
+type SecretProviderInvokeAction = 'canonicalize' | 'resolve'
 
 export type SecretProviderInvokeInput = {
 	action: SecretProviderInvokeAction

@@ -44,6 +44,12 @@ export async function setAccountJobKillSwitch(input: {
 	if (typeof killSwitchEnabled !== 'boolean') {
 		throw new Error('killSwitchEnabled must be a boolean.')
 	}
+	const request = input.user.request
+	await authorize(
+		{ env: input.env, request },
+		'job:write',
+		orgResource(request, 'job', id),
+	)
 	await updateJob({
 		env: input.env,
 		callerContext: buildCallerContext(input),

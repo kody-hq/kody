@@ -50,9 +50,7 @@ export type RunStartedBy = {
 	profileChain?: ReadonlyArray<string> | null
 }
 
-export function isRunStartedByClient(
-	value: string,
-): value is RunStartedByClient {
+function isRunStartedByClient(value: string): value is RunStartedByClient {
 	return (runStartedByClientValues as ReadonlyArray<string>).includes(value)
 }
 

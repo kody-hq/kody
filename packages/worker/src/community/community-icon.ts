@@ -18,7 +18,6 @@ import {
 	fitIconRaster,
 	iconFitCustomMetadata,
 	iconFitMaxDimension,
-	publicFittedIconCacheControl,
 } from './icon-fit.ts'
 import {
 	findIdentityIconPath,
@@ -46,9 +45,9 @@ const maxCommunityIconDimension = 4096
 const maxCommunityIconPixels = 16_777_216
 const maxCommunityIconRenderedBytes = 2 * 1024 * 1024
 const communityIconDescriptorTtlMs = 30 * 24 * 60 * 60 * 1000
-export const communityIconCacheControl = publicFittedIconCacheControl
+export const communityIconCacheControl = 'public, max-age=60'
 
-export const communityIconPaths = identityIconSourcePaths
+const communityIconPaths = identityIconSourcePaths
 
 type CommunityIconContentType = 'image/png' | 'image/webp' | 'image/jpeg'
 
@@ -472,7 +471,17 @@ function assertSafeCommunitySvg(source: string) {
 	}
 }
 
-async function renderCommunitySvgIcon(source: string) {
+export async function renderCommunitySvgIcon(
+	source: string,
+): Promise<Uint8Array> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		return appCompute().renderIcon(source)
+	} else {
+		return renderLocalCommunitySvgIcon(source)
+	}
+}
+async function renderLocalCommunitySvgIcon(source: string) {
 	// SVG icons are uncommon. Keep Resvg's WASM glue and module-scope setup
 	// outside the startup path of every Worker that imports the community
 	// capability graph.

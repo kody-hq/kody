@@ -68,7 +68,7 @@ export function parseUnboundRuntimeHelperMessage(message: string) {
  * hosts append the packages entry into the thrown / run-record message
  * because that path has no structured nextStep channel.
  */
-export const unboundRuntimeHelperNextSteps: Readonly<Record<string, string>> = {
+const unboundRuntimeHelperNextSteps: Readonly<Record<string, string>> = {
 	packages:
 		'`packages` is always unbound. Use a static `kody:@scope/package/export` import when the name is known, or `import(specifier)` when the name is data. Exactly-once work uses workflows.',
 	events:
@@ -231,7 +231,11 @@ export async function findUnboundRuntimeHelperAccess(input: {
 		? null
 		: (notAFunctionErrorPattern.exec(input.errorMessage)?.[1] ?? null)
 	if (propertyName == null && calledExpression == null) return null
+	const propertyAccess = propertyName
+		? new RegExp(`\\.\\s*${escapeRegExp(propertyName)}(?![\\w$])`)
+		: null
 	for (const source of iterateModuleSourceTexts(input.modules)) {
+		if (propertyAccess && !propertyAccess.test(source)) continue
 		const bindings = await collectRuntimeImportBindings(source)
 		if (bindings.length === 0) continue
 		const match = propertyName

@@ -17,10 +17,7 @@ import type { IntegrationAuthFailedReason } from './token-refresh.ts'
 export const integrationAuthFailedTopic = 'integration.auth.failed'
 export const integrationAuthSucceededTopic = 'integration.auth.succeeded'
 
-export const integrationAuthSucceededSources = [
-	'refresh',
-	'oauth_connect',
-] as const
+const integrationAuthSucceededSources = ['refresh', 'oauth_connect'] as const
 
 export type IntegrationAuthSucceededSource =
 	(typeof integrationAuthSucceededSources)[number]
@@ -77,7 +74,7 @@ export function buildIntegrationAuthFailedReconnectUrl(input: {
 	})
 }
 
-export function buildIntegrationAuthAccountUrl(input: {
+function buildIntegrationAuthAccountUrl(input: {
 	baseUrl: string
 	orgSlug: string
 	integrationName: string

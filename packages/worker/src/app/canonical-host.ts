@@ -67,7 +67,7 @@ export function isAllowedRequestHost(input: {
 	return parsePackageAppRequestHost({ env: input.env, url }) !== null
 }
 
-export function createNonCanonicalHostResponse(): Response {
+function createNonCanonicalHostResponse(): Response {
 	return Response.json(
 		{ error: 'not_found' },
 		{

@@ -24,7 +24,7 @@ export function addDeviceGrantType(grantTypes: unknown) {
 }
 
 /** auth.md `agent_auth` block (ADR 0091): `service_auth` registration only. */
-export function agentAuthDiscoveryFields(appOrigin: string) {
+function agentAuthDiscoveryFields(appOrigin: string) {
 	return {
 		agent_auth: {
 			skill: new URL('/auth.md', appOrigin).href,

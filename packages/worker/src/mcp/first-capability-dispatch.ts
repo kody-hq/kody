@@ -1,4 +1,4 @@
-export const firstCapabilityDispatchWarnMs = 250
+const firstCapabilityDispatchWarnMs = 250
 export const firstCapabilityDispatchWarnTag =
 	'kody-first-capability-dispatch-slow'
 

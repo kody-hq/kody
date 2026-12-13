@@ -296,6 +296,7 @@ test('a personal connection granted to the run org resolves and fetches', async 
 		integration: {
 			name: 'svc',
 			apiBaseUrl: 'https://ann.example.com',
+			editHostsHref: `https://example.com/@ann/-/credentials/${ann.credentialId}#edit-hosts`,
 			requiredHosts: ['ann.example.com', 'auth.example.com'],
 		},
 	})
@@ -305,12 +306,97 @@ test('a personal connection granted to the run org resolves and fetches', async 
 	})
 })
 
+test('a link lookup failure preserves a personal credential client host denial', async () => {
+	const t = await setup()
+	const ann = await t.savePersonalConnection('ann')
+	await ann.grant()
+	const prepare = t.db.prepare.bind(t.db)
+	const lookupFailure = new Error('Host edit route lookup failed')
+	const lookup = vi.fn(() => {
+		throw lookupFailure
+	})
+	vi.spyOn(t.db, 'prepare').mockImplementation((sql) =>
+		sql.includes('SELECT app_owner_id FROM user_integrations')
+			? lookup()
+			: prepare(sql),
+	)
+	await expect(
+		resolveCredential({
+			env: t.env,
+			orgId: t.acmeId,
+			actor: t.callerAs('ann', 'member').request,
+			baseUrl: 'https://example.com',
+			credential: {
+				use: 'client-oauth',
+				credentialId: ann.credentialId,
+				requestUrl: new URL('https://other.example.com/me'),
+			},
+		}),
+	).rejects.toMatchObject({
+		code: 'host_not_allowed',
+		message: expect.stringContaining('not sent to other.example.com'),
+	})
+	expect(lookup).toHaveBeenCalledOnce()
+})
+
+test('built-in connections recommend support without an Edit hosts link', async () => {
+	const t = await setup()
+	await t.db
+		.prepare(`
+		INSERT INTO platform_oauth_apps (
+			slug, provider, client_id, token_url, authorize_url, api_base_url, flow
+		) VALUES ('built-in', 'builtin', 'fixture-client-id',
+			'https://auth.example.com/token', 'https://auth.example.com/authorize',
+			'https://api.example.com', 'pkce')
+	`)
+		.run()
+	const credentialId = 'built-in-credential'
+	await t.db
+		.prepare(`
+		INSERT INTO user_integrations (id, user_id, name, platform_app_slug, connected_at)
+		VALUES (?, ?, 'built-in', 'built-in', ?)
+	`)
+		.bind(credentialId, t.acmeId, now)
+		.run()
+	const caller = t.callerAs('bea', 'owner')
+	await expect(t.readConfig(caller, 'built-in')).resolves.toMatchObject({
+		integration: { editHostsHref: null },
+	})
+	for (const credential of [
+		{
+			use: 'client-oauth',
+			credentialId,
+			requestUrl: new URL('https://other.example.com/me'),
+		},
+		{
+			use: 'integration-token',
+			name: 'built-in',
+			requestHost: 'other.example.com',
+		},
+	] as const) {
+		const result = await settle(
+			resolveCredential({
+				env: t.env,
+				orgId: t.acmeId,
+				actor: caller.request,
+				baseUrl: 'https://example.com',
+				credential,
+			}),
+		)
+		expect(result).toEqual({
+			error: expect.stringContaining('Ask support to add a host.'),
+		})
+		expect(result).toEqual({ error: expect.not.stringContaining('Edit hosts') })
+	}
+})
+
 test('only non-secret config reaches the sandbox', async () => {
 	const t = await setup()
 	await (await t.savePersonalConnection('ann')).grant()
 	const result = await t.readConfig(t.callerAs('ann', 'member'))
 	expect(Object.keys(result.integration ?? {}).sort()).toEqual([
 		'apiBaseUrl',
+		'editHostsHref',
 		'name',
 		'requiredHosts',
 	])
@@ -444,7 +530,7 @@ test("the package allowlist on the owner's personal org still applies", async ()
 test('an org connection of the same name wins over a personal one', async () => {
 	const t = await setup()
 	await (await t.savePersonalConnection('ann')).grant()
-	await t.saveConnection({
+	const credentialId = await t.saveConnection({
 		ownerId: t.acmeId,
 		apiBaseUrl: 'https://org.example.com',
 		accessToken: 'org-token',
@@ -454,6 +540,7 @@ test('an org connection of the same name wins over a personal one', async () => 
 		integration: {
 			name: 'svc',
 			apiBaseUrl: 'https://org.example.com',
+			editHostsHref: `https://example.com/@acme-fetch/-/credentials/${credentialId}#edit-hosts`,
 			requiredHosts: ['auth.example.com', 'org.example.com'],
 		},
 	})

@@ -72,8 +72,7 @@ function templateUsesLiveDeletedAtHelper(node: ts.TemplateExpression): boolean {
 			if (
 				name === 'liveDeletedAtSql' ||
 				name === 'andLiveDeletedAtSql' ||
-				name === 'andActiveOrgSql' ||
-				name === 'withLiveDeletedAt'
+				name === 'andActiveOrgSql'
 			) {
 				return true
 			}

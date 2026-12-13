@@ -3,8 +3,8 @@
  * artifact bundler. The upload keeps linked package imports as placeholders;
  * Kody resolves them when it commits the upload.
  *
- * The CLI bundles this as `dist/publish-builder.js`. It needs no registry
- * bindings and can emit server Wasm modules for Kody to validate on upload.
+ * The served builder needs no registry bindings and can emit server Wasm
+ * modules for Kody to validate on upload.
  */
 import {
 	buildPublishedPackageArtifactTargetBundle,
@@ -26,8 +26,6 @@ import {
 } from './module-hashes.ts'
 import { preparePublishBuildSourceTree } from './source-tree.ts'
 import { publishBuilderVersion } from './types.ts'
-
-export { publishBuilderVersion, sha256Hex, workerLoaderModuleBytes }
 
 const offWorkerRegistryMessage =
 	'The publish builder tried to read the Kody registry, which builds made outside Kody cloud never do. Update the Kody CLI and try again.'

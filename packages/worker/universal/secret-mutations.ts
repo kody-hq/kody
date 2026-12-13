@@ -39,9 +39,10 @@ const oauthFields = {
 	/** "Save as a new connection": refuse a name that already exists. */
 	newConnection: z.boolean().optional(),
 }
-export const saveOAuthAppSchema = z.object(oauthFields)
+export const saveOAuthAppSchema = z.object({ ...oauthFields, appSlug: text })
 export const connectOAuthSchema = z.object({
 	...oauthFields,
+	appSlug: text,
 	platformAppSlug: text,
 	/** Personal connection through the scoped org's OAuth app (ADR 0068). */
 	pinnedAppSlug: text,
@@ -51,6 +52,7 @@ export const connectOAuthSchema = z.object({
 })
 export const exchangeOAuthTokenSchema = z.object({
 	params: z.string(),
+	appSlug: text,
 	platformAppSlug: text,
 	/** Personal connection through the scoped org's OAuth app (ADR 0068). */
 	pinnedAppSlug: text,

@@ -102,7 +102,7 @@ function readStringField(
  * Records a successfully processed event. UNIQUE conflict means another
  * delivery already finished the same event — treat as duplicate success.
  */
-export async function recordStripeWebhookEvent(input: {
+async function recordStripeWebhookEvent(input: {
 	env: Env
 	eventId: string
 	eventType: string
@@ -492,7 +492,7 @@ async function handleInvoicePaid(input: {
 	}
 }
 
-export async function processStripeWebhookEvent(input: {
+async function processStripeWebhookEvent(input: {
 	env: Env
 	eventType: string
 	object: Record<string, unknown>

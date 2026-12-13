@@ -32,8 +32,6 @@ export type BoxAccess = {
 	profileInactive: boolean
 }
 
-export const boxExcessDisplayCap = 50
-
 export function boxPrincipal(row: ExecutionContextRow): BoxPrincipal {
 	if (row.login_kind === 'profile' && row.login_profile_id) {
 		return {
@@ -54,9 +52,7 @@ function entryKey(entry: BoxAccessEntry) {
 }
 
 /** Every permission a compile holds, org-wide and per resource. */
-export function compiledEntries(
-	compiled: CompiledAccess,
-): Array<BoxAccessEntry> {
+function compiledEntries(compiled: CompiledAccess): Array<BoxAccessEntry> {
 	if (compiled.isOwner) return [{ permission: 'owner', resource: null }]
 	const entries: Array<BoxAccessEntry> = []
 	for (const permission of compiled.orgPermissions) {
@@ -116,7 +112,7 @@ export function narrowByProfile(
 }
 
 /** Whether a compile holds an entry (an Owner holds everything). */
-export function holds(compiled: CompiledAccess, entry: BoxAccessEntry) {
+function holds(compiled: CompiledAccess, entry: BoxAccessEntry) {
 	if (compiled.isOwner) return true
 	if (entry.permission === 'owner') return false
 	if (compiled.orgPermissions.has(entry.permission)) return true
@@ -162,7 +158,7 @@ export function addsEntries(
 	return next.some((entry) => !before.has(entryKey(entry)))
 }
 
-export async function liveRole(
+async function liveRole(
 	db: D1Database,
 	orgId: string,
 	userId: string,

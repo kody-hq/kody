@@ -22,8 +22,6 @@ export const secretAuthorityHeaderName = 'x-kody-secret-authority'
  */
 export const secretAuthorityArgName = '__kodySecretAuthorityPackageId'
 
-export const runtimeStorageSymbol = Symbol.for('kody.runtimeStorage')
-
 type SecretAuthorityScope = {
 	grantedPackageIds: ReadonlySet<string>
 	currentPackageId: string | null

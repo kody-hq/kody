@@ -145,6 +145,20 @@ test('private asset envelopes preserve streaming ranges while keeping SVG script
 	expect(response.headers.get('X-Frame-Options')).toBe('SAMEORIGIN')
 })
 
+test('README SVG responses retain an isolated policy instead of the app document policy', () => {
+	const response = secureNativeResponse(
+		new Request('https://kody.test/@team/example/assets/diagram.svg'),
+		new Response('<svg/>', {
+			headers: { 'Content-Type': 'image/svg+xml; charset=utf-8' },
+		}),
+		env,
+		'nonce',
+	)
+	expect(response.headers.get('Content-Security-Policy')).toBe(
+		"default-src 'none'; sandbox",
+	)
+})
+
 test('WebSocket upgrades retain the original connection response', () => {
 	const upgrade = { status: 101 } as Response
 	expect(
@@ -155,4 +169,32 @@ test('WebSocket upgrades retain the original connection response', () => {
 			'nonce',
 		),
 	).toBe(upgrade)
+})
+
+test('the HyperFrames presenter wrapper can embed its opaque host without broadening app CSP', () => {
+	for (const path of [
+		'/html-preview/jane?mode=hyperframes-presenter',
+		'/html-preview/jane',
+		'/account?mode=hyperframes-presenter',
+	]) {
+		const response = secureNativeResponse(
+			new Request(`https://kody.test${path}`),
+			new Response('wrapper', {
+				headers: {
+					'Content-Type': 'text/html',
+					'X-Kody-Isolated-Preview': 'hyperframes-presenter',
+				},
+			}),
+			env,
+			'nonce',
+		)
+		const allowed = path === '/html-preview/jane?mode=hyperframes-presenter'
+		const policy = response.headers.get('Content-Security-Policy')!
+		expect(policy.includes('frame-src about: blob: data:')).toBe(allowed)
+		if (allowed) {
+			expect(policy).toContain("frame-ancestors 'self'")
+			expect(policy).toContain("default-src 'none'")
+			expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+		}
+	}
 })

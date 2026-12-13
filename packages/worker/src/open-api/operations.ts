@@ -1,17 +1,11 @@
 import { apiRoutePathSegments } from '@kody-internal/shared/api-route-path.ts'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 
-export const apiOperationMethods = [
-	'GET',
-	'POST',
-	'PUT',
-	'PATCH',
-	'DELETE',
-] as const
+const apiOperationMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
 export type ApiOperationMethod = (typeof apiOperationMethods)[number]
 
-export const apiOperationTags = [
+const apiOperationTags = [
 	'account',
 	'search',
 	'execution-contexts',
@@ -35,7 +29,7 @@ export const apiOperationTags = [
 	'execute',
 ] as const
 
-export type ApiOperationTag = (typeof apiOperationTags)[number]
+type ApiOperationTag = (typeof apiOperationTags)[number]
 
 type ApiOperationBase = {
 	operationId: string
@@ -80,7 +74,7 @@ export type CapabilityApiOperation = ApiOperationBase & {
 	}
 }
 
-export const nativeApiOperationIds = [
+const nativeApiOperationIds = [
 	'tokenList',
 	'tokenCreate',
 	'tokenGetCurrent',
@@ -91,6 +85,7 @@ export const nativeApiOperationIds = [
 	'tokenRevoke',
 	'profileHandoff',
 	'cliCredentialBootstrapRedeem',
+	'oidcTokenExchange',
 	'capabilityProxySession',
 	'capabilityProxyCall',
 	'capabilityProxyGatewayFetch',
@@ -106,7 +101,7 @@ export const nativeApiOperationIds = [
 export type NativeApiOperationId = (typeof nativeApiOperationIds)[number]
 
 /** An operation implemented directly by the Open API (not a capability). */
-export type NativeApiOperation = ApiOperationBase & {
+type NativeApiOperation = ApiOperationBase & {
 	kind: 'native'
 	operationId: NativeApiOperationId
 	/** Org permission, published as `x-kody-permission`. */
@@ -323,10 +318,15 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/files', 'fileList'],
 		['POST', '/v1/files', 'fileCreate'],
 		['GET', '/v1/files/{file_id}', 'fileGet'],
+		['GET', '/v1/files/{file_id}/backlinks', 'filePageBacklinks'],
 		['PUT', '/v1/files/{file_id}', 'fileWrite'],
 		['DELETE', '/v1/files/{file_id}', 'fileDelete'],
 		['POST', '/v1/files/{file_id}/manage', 'fileManage'],
 		['POST', '/v1/files/{file_id}/blocks', 'pagePatch'],
+		['POST', '/v1/files/{file_id}/slides', 'presentationPatch'],
+		['POST', '/v1/files/{file_id}/cells', 'workbookPatch'],
+		['POST', '/v1/files/hyperframes/import', 'presentationImportHyperFrames'],
+		['POST', '/v1/files/powerpoint/import', 'presentationImportPowerPoint'],
 		['GET', '/v1/files/{file_id}/collaboration', 'fileCollaborationGet'],
 		['POST', '/v1/files/{file_id}/comments', 'fileComment'],
 		[
@@ -356,11 +356,37 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['GET', '/v1/profiles/{profile_id}', 'profileGet'],
 		['PATCH', '/v1/profiles/{profile_id}', 'profileUpdate'],
 		['DELETE', '/v1/profiles/{profile_id}', 'profileRevoke'],
+		['GET', '/v1/oidc/issuers', 'profileOidcIssuerList'],
+		['POST', '/v1/oidc/issuers', 'profileOidcIssuerCreate'],
+		['PATCH', '/v1/oidc/issuers/{issuer_id}', 'profileOidcIssuerUpdate'],
+		['DELETE', '/v1/oidc/issuers/{issuer_id}', 'profileOidcIssuerDelete'],
+		[
+			'GET',
+			'/v1/profiles/{profile_id}/oidc-trust-rules',
+			'profileOidcTrustRuleList',
+		],
+		[
+			'POST',
+			'/v1/profiles/{profile_id}/oidc-trust-rules',
+			'profileOidcTrustRuleCreate',
+		],
+		['PATCH', '/v1/oidc/trust-rules/{rule_id}', 'profileOidcTrustRuleUpdate'],
+		['DELETE', '/v1/oidc/trust-rules/{rule_id}', 'profileOidcTrustRuleDelete'],
 	]),
 	...capabilityRoutes('packages', [
 		['GET', '/v1/apps', 'appList'],
 		['POST', '/v1/apps/fetch', 'appFetch'],
 		['POST', '/v1/apps/open-link', 'appOpenLink'],
+		[
+			'GET',
+			'/v1/package-previews/{id}/storage',
+			'packagePreviewStorageInspect',
+		],
+		['POST', '/v1/package-previews/{id}/fetch', 'packagePreviewFetch'],
+		['POST', '/v1/package-previews/{id}/dispatch', 'packagePreviewDispatch'],
+		['GET', '/v1/package-previews/{id}/logs', 'packagePreviewLogs'],
+		['POST', '/v1/package-previews/share', 'packagePreviewShare'],
+		['POST', '/v1/package-previews/{id}/promote', 'packagePreviewPromote'],
 		['GET', '/v1/packages', 'packageList'],
 		['POST', '/v1/packages', 'packageSave'],
 		['POST', '/v1/packages/check', 'packageCheck'],
@@ -742,7 +768,9 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 	]),
 	// Own-token create needs no org permission (spec §5.3). List/get/revoke of
 	// account tokens require token:read / token:delete so authorize step 4
-	// still narrows API-token callers (replaces pre-P4 x-kody-scope).
+	// still narrows API-token callers (replaces pre-P4 x-kody-scope). Without
+	// the org permission, list/get/revoke still reach tokens bound to the
+	// caller's own profiles in the org, which they could mint.
 	nativeRoute('GET', '/v1/tokens', 'tokenList', 'token:read'),
 	nativeRoute('POST', '/v1/tokens', 'tokenCreate', 'none'),
 	...capabilityRoutes('tokens', [
@@ -754,6 +782,8 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		'cliCredentialBootstrapRedeem',
 		'none',
 	),
+	// CI OIDC exchange is JWT-authenticated (no Bearer); the trust rule decides.
+	nativeRoute('POST', '/v1/oidc/token', 'oidcTokenExchange', 'none'),
 	nativeRoute('GET', '/v1/tokens/current', 'tokenGetCurrent', 'none'),
 	// Profile creation runs its own chain and grant checks (ADR 0092).
 	nativeRoute('POST', '/v1/profiles/handoff', 'profileHandoff', 'none'),

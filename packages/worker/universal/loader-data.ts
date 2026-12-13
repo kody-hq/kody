@@ -1904,9 +1904,19 @@ export type AccountConnectedAgentListItem = ConnectedMcpAgent & {
 	grantIds: Array<string>
 }
 
+/** An active `kody-agent` API token an auth.md agent claim minted for this org. */
+export type AccountAgentApiTokenListItem = {
+	id: string
+	name: string
+	createdAt: string
+	lastUsedAt: string | null
+	expiresAt: string
+}
+
 export type AccountConnectedAgentsLoaderData = {
 	ok: true
 	agents: Array<AccountConnectedAgentListItem>
+	agentTokens: Array<AccountAgentApiTokenListItem>
 	/**
 	 * This deployment's MCP URL for connecting another host. Empty until the
 	 * account email is verified, matching the onboarding payload, so the page
@@ -2125,6 +2135,7 @@ export type PendingVerificationLoaderData = {
 export type AccountIntegrationListItem = {
 	/** Org OAuth app a member connects their own account through (ADR 0068). */
 	pinnedAppSlug?: string | null
+	memberConnectionName?: string
 	name: string
 	appSlug: string
 	provider: string
@@ -2296,6 +2307,7 @@ export type ConnectOauthLoaderData = {
 		orgSlug: string
 		appSlug: string
 		appLabel: string | null
+		connectionName: string
 		existing: { credentialId: string; accountLabel: string | null } | null
 	}
 	/** Why `mode=personal` cannot connect here (not a member, no app, ...). */
@@ -2742,6 +2754,14 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 	publishedCommit: string | null
 	fingerprint: string
 	approvalFingerprint?: string
+	/**
+	 * A private app whose publish scan was uncertain: the access it asks for
+	 * beyond what it holds waits for an owner (ADR 0104). Null otherwise.
+	 */
+	appAccessReview?: {
+		status: 'pending' | 'denied'
+		reasons: Array<string>
+	} | null
 	entries: Array<{
 		kind: 'credential' | 'storage' | 'realtime' | 'profile-grant'
 		credentialId?: string
@@ -2819,6 +2839,7 @@ export type AccountPackageApproveCapabilitiesLoaderData = {
 			pinnedCommit?: string
 			livePublishedCommit?: string | null
 			anonymousRealtime?: 'receive' | 'two-way'
+			permissions?: Array<string>
 			matches?: Array<{
 				path: string
 				line: number
@@ -2947,6 +2968,7 @@ export type AccountSecretsLoaderData = {
 		name: string
 		names: Array<string>
 		scope: 'package' | 'session' | 'user'
+		storageBoundary?: { id: string; title: string | null }
 		requestedHost: string
 		requestedHosts: Array<string>
 		rejectedHosts: Array<{
@@ -2959,6 +2981,13 @@ export type AccountSecretsLoaderData = {
 		currentAllowedPackages: Array<string>
 	} | null
 	approvalError: string | null
+	scopedHostApprovalLinks?: Array<{
+		name: string
+		scope: 'package' | 'session'
+		id: string
+		title: string | null
+		href: string
+	}>
 	/**
 	 * `/connect/secrets`: the org this approval reads and writes. `fromLink`
 	 * means the link named it with `org`, so the page does not offer a switch.
@@ -2970,6 +2999,13 @@ export type AccountSecretsLoaderData = {
 		displayName: string | null
 		names: Array<string>
 	}>
+	oauthHostApprovalTargets?: Array<{
+		id: string
+		name: string
+		scope: 'org' | 'personal'
+		href: string | null
+	}>
+	oauthHostApprovalUnmatchedNames?: Array<string>
 	/** `/connect/secrets?placement=`: the fill placement the owner is asked to allow. */
 	placementApproval?: CredentialPlacementApprovalView | null
 	placementApprovalError?: string | null
@@ -3412,14 +3448,28 @@ export type OAuthAuthorizeConsentOrg = {
 	role: string | null
 }
 
+/**
+ * `kody`: Kody's own CLI. `domain`: a Client ID Metadata Document client whose
+ * host served its metadata. `unverified`: dynamically registered, so its name
+ * is self-asserted.
+ */
+export type OAuthAuthorizeClientVerification = 'kody' | 'domain' | 'unverified'
+
 export type OAuthAuthorizeLoaderData =
 	| {
 			ok: true
-			client: { id: string; name: string }
+			client: {
+				id: string
+				name: string
+				verification: OAuthAuthorizeClientVerification
+				/** Host that served the client's metadata document, when it has one. */
+				host: string | null
+			}
 			scopes: Array<string>
 			emailVerified: boolean | null
 			/** When true, authorize UI must collect credentials (prompt=login / max_age). */
 			requireCredentials: boolean
+			expectedActor?: string
 			orgs: Array<OAuthAuthorizeConsentOrg>
 			/** From `?org=`, the sole accessible org, or null when multi and unspecified. */
 			selectedOrgSlug: string | null
@@ -3433,7 +3483,10 @@ export type OAuthAuthorizeLoaderData =
 			ok: false
 			error: string
 			allowClientReset: boolean
-			code?: 'email_verification_required'
+			expectedActor?: string
+			code?: 'email_verification_required' | 'rate_limited'
+			/** Set with `code: 'rate_limited'`. */
+			retryAfterSeconds?: number
 			/** Set when the OAuth client itself did not resolve. */
 			clientFailure?: OAuthAuthorizeClientFailure
 	  }
@@ -3497,7 +3550,6 @@ export type DiscordPageLoaderData = {
 	discordProviderAvailable: boolean
 	canSyncDiscordRoles: boolean
 	inviteUrl: string
-	turnstileSiteKey: string | null
 }
 
 export type AppLoaderData = {

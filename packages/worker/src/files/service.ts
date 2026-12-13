@@ -1,3 +1,15 @@
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { base64ToBytes } from '@kody-internal/shared/base64.ts'
+import {
+	patchWorkspacePresentation,
+	readWorkspacePresentation,
+	workspacePresentationMediaType,
+	type presentationPatchSchema,
+} from '#universal/workspace-presentation.ts'
+import {
+	workspaceWorkbookMediaType,
+	type workbookPatchSchema,
+} from '#universal/workspace-workbook.ts'
 import { fileObjectReader } from './object-storage.ts'
 import {
 	fileCollaborationEnabled,
@@ -54,7 +66,7 @@ async function fileOperation<T>(run: () => Promise<T>): Promise<T> {
 	} catch (error) {
 		if (
 			error instanceof Error &&
-			/^(This (workspace|file|write)|Too many incomplete uploads|Files may contain|File (contents must|not found|revision not found)|Invalid workspace page|Invalid directory|Parent page)/.test(
+			/^(This (workspace|file|write)|Too many incomplete uploads|Files may contain|File (contents must|not found|revision not found)|Invalid workspace page|Invalid directory|Parent page|Reordering existing blocks in a shared Page)/.test(
 				error.message,
 			)
 		)
@@ -157,6 +169,49 @@ export async function listFiles(ctx: CapabilityContext, includeTrash = false) {
 		},
 	}
 }
+/** Lists readable Pages that link to a readable target. */
+export async function listPageBacklinks(
+	ctx: CapabilityContext,
+	fileId: string,
+	cursor?: string,
+) {
+	const s = await scope(ctx)
+	s.require('file:read', fileId)
+	const target = s.files.get(fileId)
+	if (!target || target.trashedAt) throw new McpCallerError('File not found.')
+	const readablePages = [...s.files.values()].filter(
+		(file) =>
+			file.mediaType === workspacePageMediaType &&
+			!file.trashedAt &&
+			s.holds('file:read', file.id),
+	)
+	const path = '/@' + s.request.org.slug + '/-/files'
+	const { sourceIds, nextCursor } = await s.store.pageBacklinks(
+		s.request.org.id,
+		fileId,
+		[new URL(path, getAppBaseUrl(ctx)).href],
+		readablePages.map(({ id }) => id),
+		cursor,
+	)
+
+	// Permanent: a source can move or lose access while the store indexes Pages.
+	const current = await scope(ctx)
+	current.require('file:read', fileId)
+	if (!current.files.has(fileId) || current.files.get(fileId)?.trashedAt)
+		throw new McpCallerError('File not found.')
+	const canSee = (id: string) => {
+		const file = current.files.get(id)
+		return !!file && !file.trashedAt && current.holds('file:read', id)
+	}
+	return {
+		pages: sourceIds
+			.filter(canSee)
+			.map((id) => ({ id, name: current.files.get(id)!.name }))
+			.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+		nextCursor: nextCursor && canSee(nextCursor) ? nextCursor : null,
+	}
+}
+
 async function describeFile(
 	s: Awaited<ReturnType<typeof scope>>,
 	fileId: string,
@@ -324,19 +379,21 @@ export async function writeFile(
 				stableUserId: s.request.org.id,
 				holder: 'file-collaboration',
 				write: () =>
-					withDeadline(
-						{
-							label: 'file_room.write',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							fileRoomRpc(ctx.env, s.request.org.id, input.file_id).write(
-								s.request,
-								input.file_id,
-								input.write_id,
-								input.base_revision_id,
-								input.content,
-							),
+					fileOperation(() =>
+						withDeadline(
+							{
+								label: 'file_room.write',
+								timeoutMs: outboundTimeoutMs.durableObject,
+							},
+							() =>
+								fileRoomRpc(ctx.env, s.request.org.id, input.file_id).write(
+									s.request,
+									input.file_id,
+									input.write_id,
+									input.base_revision_id,
+									input.content,
+								),
+						),
 					),
 			})
 	}
@@ -576,6 +633,193 @@ export async function manageFile(
 	})
 }
 
+/** Applies presentation edits against the supplied base revision. */
+export async function patchPresentation(
+	ctx: CapabilityContext,
+	input: z.infer<typeof presentationPatchSchema>,
+) {
+	const s = await scope(ctx, input.file_id)
+	s.require('file:read', input.file_id)
+	s.require('file:write', input.file_id)
+	if (
+		input.approve_audience_data !== undefined &&
+		!s.accessFor(input.file_id).manage_access
+	)
+		throw new McpCallerError(
+			'Management access is required to approve audience data.',
+		)
+	const { file } = await getFile(ctx, input.file_id, input.base_revision_id)
+	if (file.mediaType !== workspacePresentationMediaType)
+		throw new McpCallerError('This item is not a workspace presentation.')
+	let content: string
+	try {
+		content = patchWorkspacePresentation(
+			file.content,
+			input.operations,
+			input.timeline_html,
+		)
+		if (input.timeline_file || typeof input.timeline_html === 'string') {
+			const deck = readWorkspacePresentation(content)
+			let source = input.timeline_html ?? ''
+			if (input.timeline_file) {
+				const { file: timeline } = await getFile(
+					ctx,
+					input.timeline_file.fileId,
+					input.timeline_file.revisionId,
+				)
+				if (timeline.mediaType !== 'text/html')
+					throw new Error('The timeline file must be HTML.')
+				source =
+					timeline.encoding === 'base64'
+						? new TextDecoder().decode(base64ToBytes(timeline.content))
+						: timeline.content
+			}
+			const { importHyperFramesPresentation } =
+				await import('./hyperframes-import.ts')
+			const validated = await importHyperFramesPresentation(
+				input.file_id,
+				source,
+				deck.slides.map((slide) => slide.sceneId ?? slide.title),
+			)
+			deck.importDiagnostics = validated.presentation.importDiagnostics
+			if (input.timeline_file) {
+				if (validated.hasPrivateNotes)
+					throw new Error(
+						'Import the timeline asset with private speaker notes removed before attaching it.',
+					)
+				deck.timelineFile = input.timeline_file
+				deck.timelineHtml = undefined
+			} else deck.timelineHtml = validated.timelineHtml
+			content = JSON.stringify(deck)
+		}
+		if (input.data_sources !== undefined) {
+			for (const { fileId } of Object.values(input.data_sources)) {
+				const source = await scope(ctx, fileId)
+				source.require('file:read', fileId)
+			}
+			content = JSON.stringify({
+				...readWorkspacePresentation(content),
+				dataSources: input.data_sources,
+				audienceData: undefined,
+			})
+		}
+	} catch (error) {
+		throw new McpCallerError(
+			error instanceof Error ? error.message : 'Invalid presentation changes.',
+		)
+	}
+	const audienceData = input.approve_audience_data
+	if (audienceData) {
+		const deck = readWorkspacePresentation(content)
+		if (
+			Object.keys(audienceData).some(
+				(key) => !Object.hasOwn(deck.dataSources ?? {}, key),
+			)
+		)
+			throw new McpCallerError(
+				'An audience snapshot references an undeclared data source.',
+			)
+	}
+	if (audienceData !== undefined && content === file.content) {
+		await withDeadline(
+			{
+				label: 'service.approvePresentationAudienceData',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				fileRoomRpc(
+					ctx.env,
+					s.request.org.id,
+					input.file_id,
+				).approvePresentationAudienceData(
+					s.request,
+					input.file_id,
+					input.base_revision_id,
+					audienceData,
+				),
+		)
+		return { ok: true as const, file }
+	}
+	const result = await writeFile(ctx, {
+		file_id: input.file_id,
+		write_id: input.write_id,
+		base_revision_id: input.base_revision_id,
+		content,
+	})
+	const revisionId = result.ok
+		? (result.file.headVersion ?? result.file.revisionId)
+		: undefined
+	if (revisionId && audienceData !== undefined) {
+		await withDeadline(
+			{
+				label: 'service.approvePresentationAudienceData',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				fileRoomRpc(
+					ctx.env,
+					s.request.org.id,
+					input.file_id,
+				).approvePresentationAudienceData(
+					s.request,
+					input.file_id,
+					revisionId,
+					audienceData,
+				),
+		)
+	}
+	return result
+}
+
+/** Applies workbook edits against the supplied base revision. */
+export async function patchWorkbook(
+	ctx: CapabilityContext,
+	input: z.infer<typeof workbookPatchSchema>,
+) {
+	const s = await scope(ctx, input.file_id)
+	s.require('file:read', input.file_id)
+	s.require('file:write', input.file_id)
+	const { file } = await getFile(ctx, input.file_id, input.base_revision_id)
+	if (file.mediaType !== workspaceWorkbookMediaType)
+		throw new McpCallerError('This item is not a workspace workbook.')
+	const copy = input.copy_sheet_from
+	const source = copy
+		? (await getFile(ctx, copy.file_id, copy.revision_id)).file
+		: null
+	if (source && source.mediaType !== workspaceWorkbookMediaType)
+		throw new McpCallerError('The source item is not a workspace workbook.')
+	let content: string
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		const result = await appCompute().patch(
+			file.content,
+			input,
+			source?.content ?? null,
+		)
+		if (!result.ok) throw new McpCallerError(result.message)
+		content = result.value
+	} else {
+		try {
+			const { applyWorkbookPatch } = await import('./workbook-patch.ts')
+			content = await applyWorkbookPatch(
+				file.content,
+				input,
+				source?.content ?? null,
+			)
+		} catch (error) {
+			throw new McpCallerError(
+				error instanceof Error ? error.message : 'Invalid workbook changes.',
+			)
+		}
+	}
+	return writeFile(ctx, {
+		file_id: input.file_id,
+		write_id: input.write_id,
+		base_revision_id: input.base_revision_id,
+		content,
+	})
+}
+
 export async function patchPage(
 	ctx: CapabilityContext,
 	input: z.infer<typeof pagePatchSchema>,
@@ -713,6 +957,7 @@ export async function connectFileCollaboration(
 	fileId: string,
 	sessionId: string,
 	session: FileSessionProof,
+	observe = false,
 ) {
 	const s = await scope(ctx, fileId)
 	s.require('file:read', fileId)
@@ -729,6 +974,7 @@ export async function connectFileCollaboration(
 				fileId,
 				sessionId,
 				session,
+				observe,
 			),
 	)
 }

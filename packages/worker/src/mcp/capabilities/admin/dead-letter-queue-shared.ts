@@ -48,7 +48,7 @@ export function requireDeadLetterQueue(
 	return queue
 }
 
-export function isDeadLetterMessageReplayable(
+function isDeadLetterMessageReplayable(
 	queue: DeadLetterQueueDefinition,
 	message: Pick<ParkedDeadLetterMessage, 'bodyJson'>,
 ) {

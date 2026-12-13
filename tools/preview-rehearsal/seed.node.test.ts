@@ -2,6 +2,7 @@ import { chromium, type Browser } from 'playwright'
 import { expect, test, vi } from 'vitest'
 import { buildCredentialPatternCheck } from '#worker/repo/credential-pattern-check.ts'
 import type { RehearsalSession } from './kody-session.ts'
+import { rehearsalUser } from './rehearsal-env.ts'
 import { personalPackageFiles } from './rehearsal-packages.ts'
 import {
 	approveSecretHost,
@@ -11,6 +12,7 @@ import {
 	connectMockIntegration,
 	rehearsalSeedEmails,
 	rehearsalSeedStatus,
+	seedRehearsalBilling,
 } from './seed.ts'
 
 function fakeSeedStatusApi(input: {
@@ -65,6 +67,44 @@ function fakeSeedStatusApi(input: {
 }
 
 const worker = 'kody-branch-teams-rehearsal'
+
+test('seedRehearsalBilling targets personal org slugs for plan and credit grants', async () => {
+	const execute = vi.fn<RehearsalSession['execute']>().mockResolvedValue({})
+	await seedRehearsalBilling({
+		email: 'admin@example.com',
+		cookieHeader: '',
+		execute,
+		api: async () => ({}),
+		request: async () => ({ status: 200, body: null, location: null }),
+		close: async () => {},
+	})
+	const reason = 'Preview migration rehearsal seed'
+	const alice = rehearsalUser('alice').username
+	const bob = rehearsalUser('bob').username
+	const carol = rehearsalUser('carol').username
+	expect(execute.mock.calls.map(([, params]) => params)).toEqual([
+		{
+			capability: 'adminOrgPlanSet',
+			input: { org: alice, plan: 'pro', reason },
+		},
+		{
+			capability: 'adminOrgPlanSet',
+			input: { org: carol, plan: 'pro', reason },
+		},
+		{
+			capability: 'adminOrgCreditGrant',
+			input: { org: alice, amountCents: 2500, reason },
+		},
+		{
+			capability: 'adminOrgCreditGrant',
+			input: { org: bob, amountCents: 500, reason },
+		},
+		{
+			capability: 'adminOrgCreditGrant',
+			input: { org: carol, amountCents: 1500, reason },
+		},
+	])
+})
 
 test('completePasswordSetup submits the website form and waits for confirmation', async () => {
 	const fill = vi.fn()

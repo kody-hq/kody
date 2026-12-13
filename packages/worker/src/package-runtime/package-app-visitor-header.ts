@@ -16,7 +16,7 @@ import type {
  */
 export const packageAppVisitorHeaderName = 'X-Kody-Visitor'
 
-export type PackageAppVisitorHeaderValue = {
+type PackageAppVisitorHeaderValue = {
 	userId: string
 	username: string
 	role: string | null

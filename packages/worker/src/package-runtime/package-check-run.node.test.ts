@@ -68,7 +68,10 @@ function packageFiles(): Record<string, string> {
 }
 
 /** In-memory R2 and KV, and a REPO_SESSION whose stubs run the real RPC bodies. */
-function createEnv(upload: unknown | null) {
+function createEnv(
+	upload: unknown | null,
+	runIsolatedArtifactBuildCheck?: () => Promise<never>,
+) {
 	const objects = new Map<string, string>()
 	if (upload !== null) {
 		objects.set(packageCheckUploadKey(userId, uploadId), JSON.stringify(upload))
@@ -109,6 +112,7 @@ function createEnv(upload: unknown | null) {
 				return { name }
 			},
 			get: () => ({
+				runIsolatedArtifactBuildCheck,
 				runIsolatedPackageCheckPrepare: (request: PackageCheckPrepareRequest) =>
 					prepareStagedPackageCheckUpload({ env, request }),
 				// Inside the isolate, checks run in place (no nested isolates).
@@ -230,6 +234,49 @@ test('a check run refuses a package scope publish would refuse', async () => {
 	expect(outcome.result?.checks[0]).toMatchObject({
 		kind: 'manifest',
 		ok: false,
+	})
+})
+
+test('a build isolate memory limit is stored as a failed package check', async () => {
+	mockModule.resolveOwnedPackageSource.mockRejectedValueOnce(
+		new Error('Package not found.'),
+	)
+	const { runPackageCheckArtifactBuild } = await vi.importActual<
+		typeof import('#worker/repo/package-check-artifact-build.ts')
+	>('#worker/repo/package-check-artifact-build.ts')
+	mockModule.runPackageCheckArtifactBuild.mockImplementationOnce(
+		runPackageCheckArtifactBuild,
+	)
+	const files = packageFiles()
+	const manifest = JSON.parse(files['package.json']!)
+	delete manifest.kody.credentials
+	files['package.json'] = JSON.stringify(manifest)
+	files['src/index.ts'] = 'export default async function poll() {}\n'
+	const { env, objects } = createEnv({ files }, async () => {
+		throw new Error('Worker has exceeded memory limit.')
+	})
+
+	await expect(
+		runPackageCheckWorkflow({
+			env,
+			userId,
+			workflowId,
+			params,
+			request: null,
+			step: async (_name, callback) => await callback(),
+			reportProgress: async () => {},
+		}),
+	).resolves.toMatchObject({ ok: false, failed_checks: 1 })
+	const stored = objects.get(packageRunResultKey(userId, workflowId))
+	expect(JSON.parse(stored!)).toMatchObject({
+		ok: false,
+		checks: expect.arrayContaining([
+			expect.objectContaining({
+				kind: 'bundle',
+				ok: false,
+				message: expect.stringContaining('kody dev check --build local'),
+			}),
+		]),
 	})
 })
 

@@ -2,7 +2,6 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { WebhookEndpointIdRaceError } from './errors.ts'
 import {
 	type WebhookEndpointRecord,
-	type WebhookLegacyHmacPin,
 	webhookUrlRotationGraceExpiresAt,
 } from './types.ts'
 
@@ -33,7 +32,6 @@ type WebhookEndpointRow = {
 	hmac_secret_encrypted?: string | null
 	hmac_secret_name?: string | null
 	hmac_credential_id?: string | null
-	legacy_hmac_pin_json?: string | null
 	hmac_verification_secret_encrypted?: string | null
 	previous_url_secret_hash?: string | null
 	previous_url_secret_expires_at?: string | null
@@ -57,7 +55,6 @@ function mapEndpointRow(row: WebhookEndpointRow): WebhookEndpointRecord {
 		hmacSecretEncrypted: row.hmac_secret_encrypted ?? null,
 		hmacSecretName: row.hmac_secret_name ?? null,
 		hmacCredentialId: row.hmac_credential_id ?? null,
-		legacyHmacPin: readWebhookLegacyHmacPin(row.legacy_hmac_pin_json),
 		hmacVerificationSecretEncrypted:
 			row.hmac_verification_secret_encrypted ?? null,
 		previousUrlSecretHash: row.previous_url_secret_hash ?? null,
@@ -72,22 +69,6 @@ function mapEndpointRow(row: WebhookEndpointRow): WebhookEndpointRecord {
 			? row.instance_label.trim()
 			: null,
 	}
-}
-
-export function readWebhookLegacyHmacPin(
-	raw: string | null | undefined,
-): WebhookLegacyHmacPin | null {
-	if (raw == null) return null
-	try {
-		const pair: unknown = JSON.parse(raw)
-		if (Array.isArray(pair)) {
-			return {
-				name: typeof pair[0] === 'string' ? pair[0] : null,
-				credentialId: typeof pair[1] === 'string' ? pair[1] : null,
-			}
-		}
-	} catch {}
-	return { name: null, credentialId: null }
 }
 
 export const webhookLegacyHmacNameSql =
@@ -245,45 +226,6 @@ export function buildSetWebhookEndpointHmacSecretStatement(input: {
 		.bind(input.hmacSecretEncrypted, input.userId, input.endpointId)
 }
 
-/** Persist package-owned HMAC without rotating the URL secret. */
-export async function setWebhookEndpointHmacSecret(input: {
-	db: D1Database
-	userId: string
-	endpointId: string
-	hmacSecretEncrypted: string
-	/** When replacing, keep the outgoing ciphertext live for the grace window. */
-	previousHmacSecretEncrypted?: string | null
-	previousHmacSecretExpiresAt?: string | null
-}): Promise<WebhookEndpointRecord | null> {
-	const writePrevious = input.previousHmacSecretEncrypted !== undefined
-	const result = writePrevious
-		? await input.db
-				.prepare(
-					`UPDATE webhook_endpoints
-					SET hmac_secret_encrypted = ?,
-						previous_hmac_secret_name = NULL,
-						previous_hmac_credential_id = NULL,
-						previous_hmac_secret_encrypted = ?,
-						previous_hmac_secret_expires_at = ?
-					WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(
-					input.hmacSecretEncrypted,
-					input.previousHmacSecretEncrypted ?? null,
-					input.previousHmacSecretExpiresAt ?? null,
-					input.userId,
-					input.endpointId,
-				)
-				.run()
-		: await buildSetWebhookEndpointHmacSecretStatement(input).run()
-	if ((result.meta.changes ?? 0) === 0) return null
-	return getWebhookEndpointByIdForUser({
-		db: input.db,
-		userId: input.userId,
-		endpointId: input.endpointId,
-	})
-}
-
 /**
  * Persist last-seen declared signing identity / snapshot and optional
  * previous_* grace columns. Does not touch apply's hmac_secret_encrypted.
@@ -294,7 +236,6 @@ export async function setWebhookEndpointHmacVerificationState(input: {
 	endpointId: string
 	hmacSecretName: string | null
 	hmacCredentialId?: string | null
-	snapshotSource?: 'mapped' | 'legacy'
 	hmacVerificationSecretEncrypted: string | null
 	previousHmacSecretName?: string | null
 	previousHmacCredentialId?: string | null
@@ -302,19 +243,12 @@ export async function setWebhookEndpointHmacVerificationState(input: {
 	previousHmacSecretExpiresAt?: string | null
 }): Promise<WebhookEndpointRecord | null> {
 	const writePrevious = input.previousHmacSecretEncrypted !== undefined
-	const legacyPinUpdate =
-		input.snapshotSource === 'mapped'
-			? 'COALESCE(legacy_hmac_pin_json, json_array(hmac_secret_name, hmac_credential_id))'
-			: input.snapshotSource === 'legacy'
-				? 'NULL'
-				: 'legacy_hmac_pin_json'
 	const result = writePrevious
 		? await input.db
 				.prepare(
 					`UPDATE webhook_endpoints
 					SET hmac_secret_name = ?,
 						hmac_credential_id = ?,
-						legacy_hmac_pin_json = ${legacyPinUpdate},
 						hmac_verification_secret_encrypted = ?,
 						previous_hmac_secret_name = ?,
 						previous_hmac_credential_id = ?,
@@ -339,7 +273,6 @@ export async function setWebhookEndpointHmacVerificationState(input: {
 					`UPDATE webhook_endpoints
 					SET hmac_secret_name = ?,
 						hmac_credential_id = ?,
-						legacy_hmac_pin_json = ${legacyPinUpdate},
 						hmac_verification_secret_encrypted = ?
 					WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 				)

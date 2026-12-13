@@ -11,8 +11,8 @@ import type { RunRecord, RunRecordHandle } from '#worker/run-records/types.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { JobExecutionOutcome, PersistedJobCallerContext } from './types.ts'
 
-export const jobRetryBaseDelayMs = 5_000
-export const jobRetryMaximumDelayMs = 5 * 60 * 1_000
+const jobRetryBaseDelayMs = 5_000
+const jobRetryMaximumDelayMs = 5 * 60 * 1_000
 /**
  * How long after a publish a run keeps retrying while that publish's job
  * bundle is still being built and no earlier bundle exists to serve.
@@ -65,7 +65,7 @@ export function computeJobRetryAt(input: { now: Date; retryCount: number }) {
 	return new Date(input.now.valueOf() + delayMs).toISOString()
 }
 
-export function replayScheduledJobRun(run: RunRecord): JobExecutionOutcome {
+function replayScheduledJobRun(run: RunRecord): JobExecutionOutcome {
 	const finishedAt = run.finishedAt ?? run.startedAt
 	switch (run.status) {
 		case 'success':

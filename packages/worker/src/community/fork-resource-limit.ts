@@ -14,10 +14,7 @@ import {
 	communityForkResourceLimitMessage,
 } from './errors.ts'
 
-export {
-	CommunityForkResourceLimitError,
-	communityForkResourceLimitMessage,
-} from './errors.ts'
+export { CommunityForkResourceLimitError } from './errors.ts'
 
 function isArtifactsMemoryLimitError(error: unknown) {
 	if (

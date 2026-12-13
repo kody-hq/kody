@@ -94,6 +94,7 @@ export type DevRuntimeModule = {
 		port?: number
 		username: string
 		packageAppPort?: number
+		waitForJobCompletion?: boolean
 		simulation?: {
 			storageLatencyMs?: number
 			coldIsolates?: boolean
@@ -357,6 +358,7 @@ export async function startLocalKody(input: {
 	manifest: KodyPackageManifest
 	/** Port package apps are reached on (the `kody dev` proxy port). */
 	packageAppPort: number
+	waitForJobCompletion?: boolean
 	env?: NodeJS.ProcessEnv
 	simulation?: Parameters<DevRuntimeModule['startDevRuntime']>[0]['simulation']
 	passthroughHosts?: ReadonlyArray<string>
@@ -402,6 +404,7 @@ export async function startLocalKody(input: {
 			stateDir,
 			username: localUsernameFor(input.manifest),
 			packageAppPort: input.packageAppPort,
+			waitForJobCompletion: input.waitForJobCompletion,
 			...(input.simulation ? { simulation: input.simulation } : {}),
 			...(outbound ? { outboundUrl: outbound.url } : {}),
 			onStatus: input.onStatus,

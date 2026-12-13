@@ -18,9 +18,15 @@ import {
 } from '#worker/test-support/jobs-service.ts'
 import {
 	loadPublishedBundleArtifactByIdentity,
+	loadPublishedPackageAppWorkerTemplate,
+	persistPublishedBundleArtifact,
 	rebuildPublishedPackageArtifacts,
 } from './published-bundle-artifacts.ts'
-import { writePublishedSourceSnapshot } from './published-runtime-artifacts.ts'
+import {
+	readPublishedBundleArtifact,
+	writePublishedBundleArtifact,
+	writePublishedSourceSnapshot,
+} from './published-runtime-artifacts.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 
@@ -161,6 +167,109 @@ const servingCommit1 = {
 	job: expect.stringContaining('bundle-commit-1'),
 }
 
+test('a delayed D1 write cannot replace an indexed D2 app bundle or its template', async () => {
+	const { env, source } = await setUp()
+	const identity = {
+		env,
+		userId,
+		sourceId,
+		kind: 'app' as const,
+		entryPoint: 'src/app.ts',
+	}
+	const dependencies = (publishedCommit: string) => [
+		{ sourceId: 'dependency', kodyId: 'dependency', publishedCommit },
+	]
+	const compiled = await bundleFor('same-root')()
+	await persistPublishedBundleArtifact({
+		...identity,
+		...compiled,
+		source: await source(),
+		dependencies: dependencies('D2'),
+		packageContext: null,
+	})
+	const read = () => loadPublishedBundleArtifactByIdentity(identity)
+	const template = () =>
+		loadPublishedPackageAppWorkerTemplate({
+			env,
+			userId,
+			sourceId,
+			publishedCommit: 'commit-1',
+			appEntry: identity.entryPoint,
+			clientEntry: null,
+		})
+	const current = await read()
+	expect(current?.artifact?.dependencies).toEqual(dependencies('D2'))
+	expect((await template()).app?.dependencies).toEqual(dependencies('D2'))
+	if (!current?.artifact) throw new Error('Expected the D2 artifact.')
+
+	// The late write changes the pin without changing the module digest.
+	await writePublishedBundleArtifact({
+		env,
+		kvKey: current.row.kvKey,
+		artifact: { ...current.artifact, dependencies: dependencies('D1') },
+	})
+	expect((await read())?.artifact).toBeNull()
+	expect((await template()).app).toBeNull()
+
+	// An overwrite of module bytes alone is also rejected.
+	await writePublishedBundleArtifact({
+		env,
+		kvKey: current.row.kvKey,
+		artifact: {
+			...current.artifact,
+			...(await bundleFor('late-D1')()),
+			dependencies: dependencies('D2'),
+		},
+	})
+	expect((await read())?.artifact).toBeNull()
+	expect((await template()).app).toBeNull()
+})
+
+test('indexed app readers verify the stored digest before repairing legacy modules', async () => {
+	const { env, source } = await setUp()
+	const identity = {
+		env,
+		userId,
+		sourceId,
+		kind: 'app' as const,
+		entryPoint: 'src/app.ts',
+	}
+	const mainModule = 'dist/entry.js'
+	const kvKey = await persistPublishedBundleArtifact({
+		...identity,
+		source: await source(),
+		mainModule,
+		modules: {
+			[mainModule]:
+				'export const run = () => globalThis.fetch("https://example.com");',
+		},
+		dependencies: [],
+		packageContext: { packageId, sourceId, kodyId },
+	})
+	if (!kvKey) throw new Error('Expected an indexed artifact key.')
+	const stored = await readPublishedBundleArtifact({ env, kvKey })
+	if (!stored) throw new Error('Expected an indexed artifact.')
+	await writePublishedBundleArtifact({
+		env,
+		kvKey,
+		artifact: { ...stored, packageBindingRewrite: 1 },
+	})
+	const indexed = await loadPublishedBundleArtifactByIdentity(identity)
+	const template = await loadPublishedPackageAppWorkerTemplate({
+		env,
+		userId,
+		sourceId,
+		publishedCommit: 'commit-1',
+		appEntry: identity.entryPoint,
+		clientEntry: null,
+	})
+	for (const artifact of [indexed?.artifact, template.app]) {
+		expect(artifact?.modules[mainModule]).toContain(
+			'export const run = () => __kodyPreBindingGlobalReadFetch(',
+		)
+	}
+})
+
 test('a complete rebuild sets the serving pointer', async () => {
 	const { source, served } = await setUp()
 
@@ -259,4 +368,61 @@ test('a source without a serving pointer keeps importing its newest saved build'
 	expect(await importable(servingArtifactCommitForSource(row))).toContain(
 		'bundle-commit-1',
 	)
+})
+
+test('a cold app and its client share one owner-scoped index read and retain digest checks', async () => {
+	const { env, source } = await setUp()
+	for (const kind of ['app', 'app-client'] as const) {
+		await persistPublishedBundleArtifact({
+			env,
+			userId,
+			source: await source(),
+			kind,
+			entryPoint: kind + '.ts',
+			packageContext: null,
+			...(await bundleFor(kind)()),
+		})
+	}
+	const template = (owner: string) =>
+		loadPublishedPackageAppWorkerTemplate({
+			env,
+			userId: owner,
+			sourceId,
+			publishedCommit: 'commit-1',
+			appEntry: 'app.ts',
+			clientEntry: 'app-client.ts',
+		})
+	const prepare = vi.spyOn(env.APP_DB, 'prepare')
+	try {
+		const parts = await template(userId)
+		expect(parts.app?.mainModule).toBe('dist/entry.js')
+		expect(parts.client?.mainModule).toBe('dist/entry.js')
+		expect(
+			prepare.mock.calls.filter(([sql]) =>
+				sql.includes('FROM published_bundle_artifacts'),
+			),
+		).toHaveLength(1)
+		expect(await template('other-owner')).toMatchObject({
+			app: null,
+			client: undefined,
+		})
+		const current = await loadPublishedBundleArtifactByIdentity({
+			env,
+			userId,
+			sourceId,
+			kind: 'app-client',
+			entryPoint: 'app-client.ts',
+		})
+		if (!current?.artifact) throw new Error('Missing client artifact')
+		await writePublishedBundleArtifact({
+			env,
+			kvKey: current.row.kvKey,
+			artifact: { ...current.artifact, ...(await bundleFor('overwritten')()) },
+		})
+		const stale = await template(userId)
+		expect(stale.client).toBeUndefined()
+		expect(stale.app?.mainModule).toBe('dist/entry.js')
+	} finally {
+		prepare.mockRestore()
+	}
 })

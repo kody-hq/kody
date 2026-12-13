@@ -218,7 +218,7 @@ export async function resolvePinnedConnectClientSecret(input: {
 	return resolveUserOauthAppClientSecret({
 		env: input.env,
 		userId: input.target.orgId,
-		slug: input.target.app.slug,
+		app: input.target.app,
 	})
 }
 

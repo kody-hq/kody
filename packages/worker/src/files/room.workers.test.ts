@@ -1,7 +1,9 @@
+import { isMcpCallerError } from '#mcp/caller-error.ts'
 import {
 	env,
 	applyD1Migrations,
 	runInDurableObject,
+	runDurableObjectAlarm,
 	type D1Migration,
 } from 'cloudflare:test'
 import { beforeAll, expect, test, vi } from 'vitest'
@@ -10,6 +12,11 @@ import {
 	sealFileShareValue,
 	userSecretContext,
 } from '#mcp/secrets/crypto.ts'
+import {
+	workspacePageMediaType,
+	writeWorkspacePage,
+} from '#universal/workspace-page.ts'
+import { readPresentationLiveData } from './presentation-live-data.ts'
 import type { FileStore } from './store.ts'
 import { fileStoreName, fileStoreRpc } from './client.ts'
 import { fileObjectReader, storageEndpoint } from './object-storage.ts'
@@ -27,6 +34,7 @@ import {
 	collaborationLimits,
 	decodeCollaborationBytes,
 	encodeCollaborationBytes,
+	type RoomServerMessage,
 } from '#universal/file-collaboration.ts'
 beforeAll(async () => {
 	await applyD1Migrations(
@@ -34,7 +42,11 @@ beforeAll(async () => {
 		(env as Env & { TEST_MIGRATIONS: Array<D1Migration> }).TEST_MIGRATIONS,
 	)
 })
-async function fixture() {
+async function fixture(initial?: {
+	content: string
+	mediaType: string
+	name: string
+}) {
 	const personId = personIdFromStored(`user_${crypto.randomUUID()}`),
 		ownerId = ownerIdFromStored(String(personId)),
 		name = `collab-${crypto.randomUUID().slice(0, 8)}`
@@ -60,12 +72,14 @@ async function fixture() {
 		fileId,
 		writeId: revisionId,
 		baseRevisionId: null,
-		content: 'Hello team',
+		content: initial?.content ?? 'Hello team',
 		actorId: personId,
 		profileId: null,
 		author: name,
 		maxBytes: 1_000_000,
-		create: { name: 'Notes.md', mediaType: 'text/markdown' },
+		create: initial
+			? { name: initial.name, mediaType: initial.mediaType }
+			: { name: 'Notes.md', mediaType: 'text/markdown' },
 	})
 	const stub = env.FILE_ROOM.get(
 		env.FILE_ROOM.idFromName(`${ownerId}:file:${fileId}:v1`),
@@ -87,6 +101,110 @@ async function fixture() {
 		store,
 	}
 }
+
+test('persists a Page reorder through the live write API', async () => {
+	const first = {
+		id: crypto.randomUUID(),
+		kind: 'paragraph' as const,
+		text: 'First',
+	}
+	const second = {
+		id: crypto.randomUUID(),
+		kind: 'paragraph' as const,
+		text: 'Second',
+	}
+	const content = writeWorkspacePage([first, second])
+	const f = await fixture({
+		content,
+		mediaType: workspacePageMediaType,
+		name: 'Page',
+	})
+	const snapshot = await f.room.snapshot(f.request, f.fileId)
+	const doc = new Y.Doc()
+	try {
+		Y.applyUpdate(doc, decodeCollaborationBytes(snapshot.state))
+		expect(doc.getMap<number>('page-block-ranks').toJSON()).toEqual({
+			[first.id]: 0,
+			[second.id]: 1,
+		})
+		expect(snapshot.revisionId).toBe(f.revisionId)
+	} finally {
+		doc.destroy()
+	}
+	const reordered = writeWorkspacePage([second, first])
+	const result = await f.room.write(
+		f.request,
+		f.fileId,
+		crypto.randomUUID(),
+		f.revisionId,
+		reordered,
+	)
+	expect(result.ok).toBe(true)
+	if (result.ok) expect(result.file.content).toBe(reordered)
+})
+test('does not report a trashed write as saved and checkpoints it after restore', async () => {
+	const f = await fixture()
+	const writeId = crypto.randomUUID()
+	const manage = async (action: 'trash' | 'restore') => {
+		const store = fileStoreRpc(env, f.ownerId)
+		const file = await store.metadata(f.ownerId, f.fileId)
+		return store.manage({
+			ownerId: f.ownerId,
+			fileId: f.fileId,
+			operationId: crypto.randomUUID(),
+			expectedVersion: file!.metadataVersion ?? 0,
+			action,
+			allowedIds: [f.fileId],
+			writableParents: [],
+			canCreate: true,
+		})
+	}
+	await runInDurableObject(f.stub, async (instance: FileRoom, { storage }) => {
+		const checkpoint = instance.checkpoint.bind(instance)
+		const intercept = vi
+			.spyOn(instance, 'checkpoint')
+			.mockImplementationOnce(async () => {
+				expect(await storage.get('must-checkpoint')).toBe(writeId)
+				await manage('trash')
+				await checkpoint()
+			})
+		try {
+			await expect(
+				instance.write(
+					f.request,
+					f.fileId,
+					writeId,
+					f.revisionId,
+					'Pending edit',
+				),
+			).rejects.toThrow('This file is in trash. Restore it before editing.')
+		} finally {
+			intercept.mockRestore()
+		}
+	})
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect(await storage.get('must-checkpoint')).toBe(writeId)
+		expect(await storage.get('checkpoint-outbox')).toEqual({
+			revisionId: writeId,
+		})
+		expect(await storage.getAlarm()).not.toBeNull()
+	})
+	expect((await f.store.metadata(f.ownerId, f.fileId))?.revisionId).toBe(
+		f.revisionId,
+	)
+	await manage('restore')
+	expect(await runDurableObjectAlarm(f.stub)).toBe(true)
+	expect(await f.store.read(f.ownerId, f.fileId)).toMatchObject({
+		revisionId: writeId,
+		content: 'Pending edit',
+	})
+	await runInDurableObject(f.stub, async (_instance, { storage }) => {
+		expect(await storage.get('must-checkpoint')).toBeUndefined()
+		expect(await storage.get('checkpoint-outbox')).toBeUndefined()
+	})
+})
+
 test('an open human session stays present without heartbeat messages', async () => {
 	const f = await fixture()
 	const sessionId = crypto.randomUUID()
@@ -107,6 +225,60 @@ test('an open human session stays present without heartbeat messages', async () 
 		expect(
 			(await f.room.snapshot(f.request, f.fileId)).presence,
 		).toContainEqual(expect.objectContaining({ sessionId, state: 'idle' }))
+	} finally {
+		socket.close()
+	}
+})
+
+test('a revision observer receives changes without joining file presence', async () => {
+	const f = await fixture()
+	const session = { issuedAt: Date.now(), expiresAt: Date.now() + 60_000 }
+	const connection = await f.room.openSession(
+		f.request,
+		f.fileId,
+		crypto.randomUUID(),
+		session,
+		true,
+	)
+	const socket = connection.webSocket!
+	const messages: Array<unknown> = []
+	socket.addEventListener('message', (event) => {
+		messages.push(JSON.parse(event.data))
+	})
+	socket.accept()
+	try {
+		await expect
+			.poll(() => messages)
+			.toEqual([{ type: 'revision', revisionId: f.revisionId }])
+		expect((await f.room.snapshot(f.request, f.fileId)).presence).toEqual([])
+		const nextRevision = crypto.randomUUID()
+		await f.room.write(
+			f.request,
+			f.fileId,
+			nextRevision,
+			f.revisionId,
+			'Updated',
+		)
+		await expect
+			.poll(() => messages)
+			.toEqual([
+				{ type: 'revision', revisionId: f.revisionId },
+				{ type: 'revision', revisionId: nextRevision },
+			])
+		const closed = new Promise<number>((resolve) => {
+			socket.addEventListener('close', (event) => resolve(event.code), {
+				once: true,
+			})
+		})
+		await env.APP_DB.prepare(
+			'UPDATE users SET suspended_at = CURRENT_TIMESTAMP WHERE stable_user_id = ?',
+		)
+			.bind(f.personId)
+			.run()
+		await runInDurableObject(f.stub, async (instance: FileRoom) => {
+			await instance.alarm()
+		})
+		expect(await closed).toBe(4003)
 	} finally {
 		socket.close()
 	}
@@ -178,6 +350,22 @@ test('comment commands persist independently from content revisions and an inval
 			}),
 		).rejects.toThrow('changed')
 	})
+	const unknownThread = await f.room
+		.comment(f.request, f.fileId, {
+			kind: 'resolve',
+			operationId: crypto.randomUUID(),
+			threadId: crypto.randomUUID(),
+			expectedVersion: 1,
+			resolved: true,
+		})
+		.catch((error: unknown) => error)
+	expect(isMcpCallerError(unknownThread)).toBe(true)
+	expect((unknownThread as Error).message).toBe('Discussion not found.')
+	await expect(
+		(
+			f.stub as unknown as Pick<FileRoom, 'threadCommentsResult'>
+		).threadCommentsResult(f.request, f.fileId, crypto.randomUUID()),
+	).resolves.toEqual({ ok: false, message: 'Discussion not found.' })
 	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
 })
 test('room bindings cannot be reused for another file or org', async () => {
@@ -767,6 +955,332 @@ test('agent presence appears in the live room and clears on request', async () =
 	expect((await f.room.snapshot(f.request, f.fileId)).presence).toEqual([])
 })
 
+test('an OAuth client can clear live presence when its client metadata lookup fails', async () => {
+	const f = await fixture()
+	const agent = deriveRequestContext({
+		user: {
+			userId: f.personId,
+			username: f.request.org.slug!,
+			personalOrgId: f.ownerId,
+		},
+		source: { kind: 'mcp-oauth' },
+		oauthClientId: 'generic-client-registration',
+		orgBinding: { org: f.request.org, role: 'owner' },
+	})
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		const bindings = (
+			instance as unknown as {
+				env: {
+					OAUTH_PROVIDER?: { lookupClient(): Promise<{ clientName: string }> }
+				}
+			}
+		).env
+		const original = bindings.OAUTH_PROVIDER
+		bindings.OAUTH_PROVIDER = {
+			lookupClient: async () => ({ clientName: 'Claude Code' }),
+		}
+		try {
+			await instance.setAgentPresence(agent, f.fileId, { state: 'working' })
+			await instance.setAgentPresence(
+				{ ...agent, clientKind: 'grok-bot' },
+				f.fileId,
+				{ state: 'working' },
+			)
+			const before = await instance.snapshot(f.request, f.fileId)
+			expect(before.presence).toMatchObject([
+				{ actor: { clientKind: 'claude' } },
+				{ actor: { clientKind: 'grok-bot' } },
+			])
+			bindings.OAUTH_PROVIDER = {
+				lookupClient: async () => {
+					throw new Error('OAuth metadata unavailable')
+				},
+			}
+			await instance.setAgentPresence(agent, f.fileId, null)
+			const after = await instance.snapshot(f.request, f.fileId)
+			expect(after.presence).toMatchObject([
+				{ actor: { clientKind: 'grok-bot' } },
+			])
+		} finally {
+			bindings.OAUTH_PROVIDER = original
+		}
+	})
+})
+
+test('an edit from a Kody CLI connection retains its client kind in recent presence', async () => {
+	const f = await fixture()
+	const cli = deriveRequestContext({
+		user: {
+			userId: f.personId,
+			username: f.request.org.slug!,
+			personalOrgId: f.ownerId,
+		},
+		source: { kind: 'cli' },
+		orgBinding: { org: f.request.org, role: 'owner' },
+	})
+	const id = `${f.personId}:agent:cli`
+	await runInDurableObject(f.stub, async (_instance, ctx) => {
+		await ctx.storage.put(`recent:${id}`, {
+			id,
+			actor: {
+				id,
+				personId: f.personId,
+				name: 'Agent',
+				kind: 'agent',
+				profileId: null,
+				runId: null,
+			},
+			lastAction: 'edited',
+			lastSeen: Date.now() - 6000,
+		})
+	})
+	await f.room.noteActivity(cli, f.fileId, 'edited')
+	expect((await f.room.snapshot(f.request, f.fileId)).recent).toMatchObject([
+		{ actor: { clientKind: 'kody-cli' }, lastAction: 'edited' },
+	])
+})
+
+test('live links isolate sessions and keep the presenter and audience on the starting revision', async () => {
+	const slide = {
+		id: crypto.randomUUID(),
+		title: 'Opening',
+		html: '<h1>Original</h1>',
+		fragments: [0, 1],
+		notes: 'Private cue',
+	}
+	const sources = { sales: { fileId: crypto.randomUUID() } }
+	const content = JSON.stringify({
+		version: 1,
+		dataSources: sources,
+		slides: [slide],
+	})
+	const approved = { sales: { count: 12 } }
+	const f = await fixture({
+		content,
+		mediaType: 'application/vnd.kody.presentation+json',
+		name: 'Talk',
+	})
+	const first = crypto.randomUUID()
+	const second = crypto.randomUUID()
+	await f.room.approvePresentationAudienceData(
+		f.request,
+		f.fileId,
+		f.revisionId,
+		approved,
+	)
+	const initial = await f.room.setPresentationSession(
+		f.request,
+		f.fileId,
+		first,
+		'start',
+		{ slideId: slide.id, fragment: 0 },
+	)
+	const revision = crypto.randomUUID()
+	await f.room.write(
+		f.request,
+		f.fileId,
+		revision,
+		initial.session.revisionId,
+		JSON.stringify({
+			version: 1,
+			slides: [{ ...slide, html: '<h1>Draft change</h1>' }],
+		}),
+	)
+	await f.room.setPresentationSession(f.request, f.fileId, second, 'start', {
+		slideId: slide.id,
+		fragment: 0,
+	})
+	await f.room.setPresentationSession(f.request, f.fileId, first, 'advance', {
+		slideId: slide.id,
+		fragment: 1,
+		media: [{ key: 'audio:cue', time: 1.75, paused: false, rate: 1 }],
+	})
+	const original = await f.room.publicPresentationSession(
+		f.ownerId,
+		f.fileId,
+		first,
+	)
+	const updated = await f.room.publicPresentationSession(
+		f.ownerId,
+		f.fileId,
+		second,
+	)
+	expect(original?.position).toMatchObject({
+		fragment: 1,
+		revisionId: initial.session.revisionId,
+		media: [{ key: 'audio:cue', time: 1.75, paused: false, rate: 1 }],
+	})
+	expect(original?.deck?.content).toContain('Original')
+	expect(original?.deck?.content).not.toContain('Private cue')
+	expect(JSON.parse(original!.deck!.content).audienceData).toEqual(approved)
+	expect(JSON.parse(original!.deck!.content).dataSources).toBeUndefined()
+	expect(JSON.parse(updated!.deck!.content).audienceData).toBeUndefined()
+	expect(updated?.position).toMatchObject({
+		fragment: 0,
+		revisionId: revision,
+	})
+	expect(updated?.deck?.content).toContain('Draft change')
+	expect(
+		(await f.room.setPresentationSession(f.request, f.fileId, first, 'resume'))
+			.content,
+	).toBe(content)
+	await f.room.setPresentationSession(f.request, f.fileId, first, 'end')
+	expect(
+		(await f.room.publicPresentationSession(f.ownerId, f.fileId, first))
+			?.status,
+	).toBe('ended')
+	expect(
+		(await f.room.publicPresentationSession(f.ownerId, f.fileId, second))
+			?.status,
+	).toBe('live')
+})
+
+test('a live invitation cannot expose a pinned timeline with speaker notes', async () => {
+	const fileId = crypto.randomUUID()
+	const revisionId = crypto.randomUUID()
+	const slideId = crypto.randomUUID()
+	const f = await fixture({
+		content: JSON.stringify({
+			version: 1,
+			slides: [{ id: slideId, title: 'Opening', sceneId: 'opening', html: '' }],
+			timelineFile: { fileId, revisionId },
+		}),
+		mediaType: 'application/vnd.kody.presentation+json',
+		name: 'Report',
+	})
+	await f.store.write({
+		ownerId: f.ownerId,
+		fileId,
+		writeId: revisionId,
+		baseRevisionId: null,
+		content:
+			'<div data-composition-id="opening"></div><script type="application/hyperframes-slideshow+json">{"slides":[{"sceneId":"opening","fragments":[0],"notes":"Keep private"}]}</script>',
+		actorId: f.personId,
+		profileId: null,
+		author: 'Owner',
+		maxBytes: 1_000_000,
+		create: { name: 'Timeline.html', mediaType: 'text/html' },
+	})
+	const sessionId = crypto.randomUUID()
+	await f.room.setPresentationSession(f.request, f.fileId, sessionId, 'start', {
+		slideId,
+		fragment: 0,
+	})
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		await expect(
+			instance.setPresentationSession(
+				f.request,
+				f.fileId,
+				sessionId,
+				'invite',
+				undefined,
+				'a'.repeat(64),
+			),
+		).rejects.toThrow('Fix the linked timeline before sharing this deck.')
+	})
+})
+
+test('viewers use an approved snapshot until granted access to the live JSON source', async () => {
+	const source = crypto.randomUUID()
+	const slide = {
+		id: crypto.randomUUID(),
+		title: 'Opening',
+		html: '<h1>Report</h1>',
+	}
+	const f = await fixture({
+		content: JSON.stringify({
+			version: 1,
+			slides: [slide],
+			dataSources: { sales: { fileId: source } },
+		}),
+		mediaType: 'application/vnd.kody.presentation+json',
+		name: 'Report',
+	})
+	await f.store.write({
+		ownerId: f.ownerId,
+		fileId: source,
+		writeId: crypto.randomUUID(),
+		baseRevisionId: null,
+		content: '{"total":91}',
+		actorId: f.personId,
+		profileId: null,
+		author: 'Owner',
+		maxBytes: 1_000_000,
+		create: { name: 'Sales.json', mediaType: 'application/json' },
+	})
+	const viewer = personIdFromStored(`user_${crypto.randomUUID()}`)
+	const username = `viewer-${crypto.randomUUID().slice(0, 8)}`
+	await env.APP_DB.prepare(
+		"INSERT INTO users (stable_user_id,username,email,password_hash,email_verified_at) VALUES (?,?,?,'test',CURRENT_TIMESTAMP)",
+	)
+		.bind(viewer, username, `${username}@example.com`)
+		.run()
+	await provisionPersonalOrg(env.APP_DB, { stableUserId: viewer, username })
+	const request = deriveRequestContext({
+		user: {
+			userId: viewer,
+			username,
+			personalOrgId: ownerIdFromStored(String(viewer)),
+		},
+		source: { kind: 'session' },
+		orgBinding: { org: f.request.org, role: null },
+	})
+	async function grant(fileId: string) {
+		const id = crypto.randomUUID()
+		await env.APP_DB.batch([
+			env.APP_DB.prepare(
+				"INSERT INTO grants (id,org_id,resource_type,resource_id,subject_type,subject_id,created_by_user_id,created_at,updated_at) VALUES (?,?,'file',?,'user',?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+			).bind(id, f.ownerId, fileId, viewer, f.personId),
+			env.APP_DB.prepare(
+				"INSERT INTO grant_permissions (grant_id,permission) VALUES (?,'file:read')",
+			).bind(id),
+			env.APP_DB.prepare(
+				'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
+			).bind(f.ownerId),
+		])
+		return id
+	}
+	await grant(f.fileId)
+	await f.room.approvePresentationAudienceData(
+		f.request,
+		f.fileId,
+		f.revisionId,
+		{ sales: { total: 8 } },
+	)
+	const id = crypto.randomUUID()
+	await f.room.setPresentationSession(f.request, f.fileId, id, 'start', {
+		slideId: slide.id,
+		fragment: 0,
+	})
+	const listener = await f.room.publicPresentationSession(
+		f.ownerId,
+		f.fileId,
+		id,
+	)
+	expect(JSON.parse(listener!.deck!.content).audienceData).toEqual({
+		sales: { total: 8 },
+	})
+	expect(
+		await readPresentationLiveData(env, request, f.fileId, f.revisionId),
+	).toEqual({})
+	expect(
+		await readPresentationLiveData(env, f.request, f.fileId, f.revisionId),
+	).toEqual({ sales: { total: 91 } })
+	const sourceGrant = await grant(source)
+	expect(
+		await readPresentationLiveData(env, request, f.fileId, f.revisionId),
+	).toEqual({ sales: { total: 91 } })
+	await env.APP_DB.batch([
+		env.APP_DB.prepare('DELETE FROM grants WHERE id = ?').bind(sourceGrant),
+		env.APP_DB.prepare(
+			'UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?',
+		).bind(f.ownerId),
+	])
+	expect(
+		await readPresentationLiveData(env, request, f.fileId, f.revisionId),
+	).toEqual({})
+})
+
 type RoomInternals = {
 	resolveAccess: (...args: Array<unknown>) => Promise<unknown>
 	broadcastPresence: () => Promise<void>
@@ -940,4 +1454,158 @@ test('a shared session lookup still closes an expired socket with 4000', async (
 		expired!.socket.close()
 		live!.socket.close()
 	}
+})
+
+async function liveSocket(f: Awaited<ReturnType<typeof fixture>>) {
+	const socket = (
+		await f.room.openSession(f.request, f.fileId, crypto.randomUUID())
+	).webSocket!
+	socket.accept()
+	const messages: Array<RoomServerMessage> = []
+	const waiters: Array<() => void> = []
+	socket.addEventListener('message', (event) => {
+		messages.push(JSON.parse(event.data as string) as RoomServerMessage)
+		for (const wake of waiters.splice(0)) wake()
+	})
+	async function next<T extends RoomServerMessage['type']>(type: T) {
+		for (;;) {
+			const index = messages.findIndex((m) => m.type === type)
+			if (index >= 0)
+				return messages.splice(index, 1)[0] as Extract<
+					RoomServerMessage,
+					{ type: T }
+				>
+			await new Promise<void>((resolve) => waiters.push(resolve))
+		}
+	}
+	const { snapshot } = await next('snapshot')
+	const doc = new Y.Doc()
+	Y.applyUpdate(doc, decodeCollaborationBytes(snapshot.state))
+	return { socket, next, messages, doc }
+}
+
+test('live socket edits relay without per-keystroke D1 or RPC round trips and survive losing the live document', async () => {
+	const f = await fixture()
+	const typist = await liveSocket(f),
+		reader = await liveSocket(f)
+	const outgoing: Array<Uint8Array> = []
+	typist.doc.on('update', (update: Uint8Array) => outgoing.push(update))
+	const type = async (text: string, operationId = crypto.randomUUID()) => {
+		const content = typist.doc.getText('content')
+		content.insert(content.length, text)
+		const update = encodeCollaborationBytes(outgoing.shift()!)
+		typist.socket.send(JSON.stringify({ type: 'update', operationId, update }))
+		typist.socket.send(JSON.stringify({ type: 'presence', state: 'editing' }))
+		const [relayed, ack] = await Promise.all([
+			reader.next('update'),
+			typist.next('ack'),
+		])
+		Y.applyUpdate(reader.doc, decodeCollaborationBytes(relayed.update))
+		return { operationId, update, ack }
+	}
+	await type(' ')
+	const counts = { d1: 0, rpc: 0 }
+	const restore: Array<() => void> = []
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		const bindings = (instance as unknown as { env: Env }).env
+		const prepare = bindings.APP_DB.prepare.bind(bindings.APP_DB)
+		const spy = vi
+			.spyOn(bindings.APP_DB, 'prepare')
+			.mockImplementation((query: string) => {
+				counts.d1++
+				return prepare(query)
+			})
+		restore.push(() => spy.mockRestore())
+		for (const name of ['FILE_STORE', 'USER_METER'] as const) {
+			const namespace = bindings[name] as DurableObjectNamespace
+			const get = namespace.get.bind(namespace)
+			const spy = vi
+				.spyOn(namespace, 'get')
+				.mockImplementation((id: DurableObjectId) => {
+					counts.rpc++
+					return get(id)
+				})
+			restore.push(() => spy.mockRestore())
+		}
+	})
+	const keystrokes = 40
+	let last: Awaited<ReturnType<typeof type>> | undefined
+	for (let i = 0; i < keystrokes; i++) last = await type('x')
+	for (const undo of restore) undo()
+	// The exact path made 15 D1 queries and 10 RPCs per keystroke. The live
+	// path reuses access and the write lease; only the debounced commit and
+	// lease renewal touch D1 or other objects.
+	expect(counts.d1).toBeLessThan(keystrokes / 4)
+	expect(counts.rpc).toBeLessThan(keystrokes / 4)
+	const expected = 'Hello team ' + 'x'.repeat(keystrokes)
+	expect(reader.doc.getText('content').toString()).toBe(expected)
+
+	// Live edits were appended to the log, not rewritten into the room record.
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		const storage = (instance as unknown as { ctx: DurableObjectState }).ctx
+			.storage
+		expect((await storage.list({ prefix: 'room-log:' })).size).toBeGreaterThan(
+			0,
+		)
+	})
+
+	// A retried operation is acknowledged once and not applied again; a reused
+	// operation id with different content is refused.
+	typist.socket.send(
+		JSON.stringify({
+			type: 'update',
+			operationId: last!.operationId,
+			update: last!.update,
+		}),
+	)
+	expect((await typist.next('ack')).sequence).toBe(last!.ack.sequence)
+	typist.socket.send(
+		JSON.stringify({
+			type: 'update',
+			operationId: last!.operationId,
+			update: encodeCollaborationBytes(Y.encodeStateAsUpdate(typist.doc)),
+		}),
+	)
+	expect((await typist.next('error')).message).toBe(
+		'Operation id was already used.',
+	)
+
+	// Simulate eviction: the next reader must rebuild from storage alone.
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		;(instance as unknown as { invalidateLive(): void }).invalidateLive()
+	})
+	const late = await liveSocket(f)
+	expect(late.doc.getText('content').toString()).toBe(expected)
+	expect((await f.room.read(f.request, f.fileId)).content).toBe(expected)
+	await runInDurableObject(f.stub, async (instance: FileRoom) => {
+		await instance.checkpoint()
+		const storage = (instance as unknown as { ctx: DurableObjectState }).ctx
+			.storage
+		expect((await storage.list({ prefix: 'room-log:' })).size).toBe(0)
+	})
+	expect((await f.store.read(f.ownerId, f.fileId)).content).toBe(expected)
+	for (const s of [typist, reader, late]) s.socket.close()
+})
+
+test('a live socket edit that breaks room limits is refused by the exact path', async () => {
+	const f = await fixture()
+	const typist = await liveSocket(f),
+		reader = await liveSocket(f)
+	const big = new Y.Doc()
+	Y.applyUpdate(big, Y.encodeStateAsUpdate(typist.doc))
+	const before = Y.encodeStateVector(big)
+	big.getText('content').insert(0, 'y'.repeat(70_000))
+	typist.socket.send(
+		JSON.stringify({
+			type: 'update',
+			operationId: crypto.randomUUID(),
+			update: encodeCollaborationBytes(Y.encodeStateAsUpdate(big, before)),
+		}),
+	)
+	expect((await typist.next('error')).message).toBe(
+		'This shared document is too large.',
+	)
+	expect(reader.messages.some((m) => m.type === 'update')).toBe(false)
+	expect((await f.room.read(f.request, f.fileId)).content).toBe('Hello team')
+	for (const s of [typist, reader]) s.socket.close()
 })

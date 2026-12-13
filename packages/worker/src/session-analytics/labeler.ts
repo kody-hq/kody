@@ -6,12 +6,12 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  */
 export const sessionCategoryModel = '@cf/cloudflare/clairic-flash'
 export const sessionCategoryJudgeModel = '@cf/cloudflare/clef-flash'
-export const maxCategoryNameAttempts = 3
+const maxCategoryNameAttempts = 3
 const judgeRejectAbove = 0.35
 const maxActiveCategories = 60
 const newCategoryChoice = 'none of these'
 
-export const seedSessionCategories = [
+const seedSessionCategories = [
 	'connect service',
 	'build package',
 	'debug error',
@@ -57,7 +57,7 @@ function emptyStats(): LabelStats {
 	}
 }
 
-export type SessionCategory = { id: string; name: string }
+type SessionCategory = { id: string; name: string }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null
@@ -69,7 +69,7 @@ function readAnswers(raw: unknown): Record<string, unknown> | null {
 	return isRecord(result) && isRecord(result.answers) ? result.answers : null
 }
 
-export function normalizeCategoryName(value: string) {
+function normalizeCategoryName(value: string) {
 	return value.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 

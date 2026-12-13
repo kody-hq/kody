@@ -390,6 +390,27 @@ test('the MCP Servers page only reads the package named by an approval link', as
 	expect(listSavedPackagesByUserId).not.toHaveBeenCalled()
 })
 
+test('MCP approval links trim the package ID before looking it up', async () => {
+	const { loadAccountMcpServersData } =
+		await import('#app/account-mcp-servers-data.ts')
+	const { getSavedPackageById } =
+		await import('#worker/package-registry/repo.ts')
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request(apiUrl),
+		env,
+	)
+	if (!user) throw new Error('Missing test user')
+	await loadAccountMcpServersData({
+		env,
+		user,
+		packageOptions: { approvalPackageId: ' pkg-drafts ' },
+	})
+	expect(getSavedPackageById).toHaveBeenLastCalledWith(env.APP_DB, {
+		userId: userScope.userId,
+		packageId: 'pkg-drafts',
+	})
+})
+
 test('MCP servers API lists, adds, reconnects, disables, and deletes with user scope', async () => {
 	const { get, post } = createApiClient()
 
@@ -587,7 +608,7 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 	expect(failure.response.status).toBe(303)
 	expect(failure.location.pathname).toBe('/@test-user/-/mcp-servers')
 	expect(failure.location.searchParams.get('auth')).toBe('error')
-	expect(failure.location.searchParams.get('reason')).toBe('Invalid state.')
+	expect(failure.location.searchParams.has('reason')).toBe(false)
 
 	mockModule.handleOAuthCallback.mockResolvedValueOnce({
 		serverId: 'server-1',
@@ -600,9 +621,41 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 	const originFailure = await callback('error=invalid_origin')
 	expect(originFailure.response.status).toBe(303)
 	expect(originFailure.location.searchParams.get('auth')).toBe('error')
-	expect(originFailure.location.searchParams.get('reason')).toContain(
-		'https://example.com/oauth/client-metadata.json',
+	expect(originFailure.location.searchParams.has('reason')).toBe(false)
+	expect(mockModule.setMcpServerLastError).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			lastError: expect.objectContaining({
+				message: expect.stringContaining(
+					'https://example.com/oauth/client-metadata.json',
+				),
+			}),
+		}),
 	)
+
+	mockModule.handleOAuthCallback.mockResolvedValueOnce({
+		serverId: 'server-1',
+		authSuccess: false,
+		authError:
+			'access_token=FAKE_AT_123 refresh_token=FAKE_RT_456 client_secret=FAKE_CS_789 Bearer FAKE_BEARER_000',
+		serverName: 'linear',
+		authorizationNeeded: false,
+		lastError: discoveryFailure('attempt-secret').lastError,
+	})
+	const secretFailure = await callback('error=access_denied')
+	expect(secretFailure.location.searchParams.get('auth')).toBe('error')
+	expect(secretFailure.location.searchParams.has('reason')).toBe(false)
+	expect(secretFailure.location.href).not.toMatch(/FAKE_(AT|RT|CS|BEARER)/)
+	expect(mockModule.setMcpServerLastError).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			lastError: expect.objectContaining({
+				message: expect.stringContaining('client_secret=[redacted]'),
+			}),
+		}),
+	)
+	const storedSecretError =
+		mockModule.setMcpServerLastError.mock.calls.at(-1)?.[0]?.lastError
+			?.message ?? ''
+	expect(storedSecretError).not.toMatch(/FAKE_(AT|RT|CS|BEARER)/)
 
 	const authorizationNeeded =
 		'Authorization needed. Reconnect the MCP server and approve access once more.'
@@ -647,15 +700,14 @@ test('MCP servers OAuth callback ignores HEAD and redirects with the auth outcom
 	})
 	const settleFailure = await callback('code=abc&state=ok.server-1')
 	expect(settleFailure.location.searchParams.get('auth')).toBe('error')
-	expect(settleFailure.location.searchParams.get('reason')).toContain(
-		"tool discovery didn't finish",
-	)
+	expect(settleFailure.location.searchParams.has('reason')).toBe(false)
 	expect(mockModule.setMcpServerLastError).toHaveBeenCalledWith(
 		expect.objectContaining({
 			...userScope,
 			lastError: expect.objectContaining({
 				phase: 'server/discover',
 				attemptId: 'attempt-1',
+				message: expect.stringContaining("tool discovery didn't finish"),
 			}),
 		}),
 	)
@@ -685,6 +737,11 @@ test('the OAuth callback finishes in the org that owns the server when the perso
 			}),
 		}),
 		'integration:write',
+		expect.objectContaining({
+			type: 'credential',
+			id: 'server-1',
+			orgId: acmeId,
+		}),
 	)
 	expect(mockModule.hubOwners).toEqual([acmeId])
 	expect(mockModule.setMcpServerLastError).toHaveBeenCalledWith(

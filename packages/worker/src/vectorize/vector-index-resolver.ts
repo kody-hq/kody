@@ -20,7 +20,7 @@ export type VectorIndexLayout = (typeof vectorIndexLayouts)[number]
 
 const legacyVectorIndexBinding = 'CAPABILITY_VECTOR_INDEX'
 
-export function splitVectorIndexBinding(shard: number) {
+function splitVectorIndexBinding(shard: number) {
 	return `${legacyVectorIndexBinding}_${shard}`
 }
 

@@ -1,12 +1,13 @@
+import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
+import type { StagedTransferPackageRef } from '#worker/package-runtime/staged-transfer-packages.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
-import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { publishedPackageArtifactBuildKey } from '#worker/package-runtime/package-artifact-targets.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/published-bundle-artifacts.ts'
 import { uploadedBuildPersistBatchBytes } from '#worker/publish-offload/policy.ts'
 import type { UploadedPublishBuildTarget } from '#worker/publish-offload/types.ts'
-import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
+import { isThrowawayIsolateResourceLimitError } from '#worker/sentry-options.ts'
 import {
 	deleteStagedValue,
 	putStagedJson,
@@ -86,6 +87,11 @@ export type IsolatedArtifactBuildCheckRequest = {
 	/** The saved package's id, when the checked package was published before. */
 	rootPackageId?: string
 	saveStagedBundles?: true
+	stagingTtlSeconds?: number
+	stagedBundleScope?: string
+	verifyCredentialImports?: true
+	/** Co-moving transfer packages to resolve from their staged releases. */
+	stagedPackages?: Array<StagedTransferPackageRef>
 	targets: Array<PublishedPackageArtifactBuildTarget>
 }
 
@@ -144,9 +150,24 @@ export type IsolatedArtifactRebuildTargetResult = {
 	 * Sentry drops the event after the DO serializes the error to a string.
 	 */
 	callerFailure?: boolean
+	retryableStagedWrite?: true
+	unverifiedCredentialPackages?: Array<string>
 	skipped?: boolean
 	kvKey?: string | null
-	stagedBundle?: { key: string; sha256: string }
+	/** Evidence-only checks return their observed graphs without saving bundles. */
+	credentialImportGraphs?: Array<Array<StagedCredentialImport>>
+	stagedBundle?: {
+		key: string
+		sha256: string
+		/** Live resolutions only; composed artifacts retain their own snapshots. */
+		dependencyPins: Array<{
+			sourceId: string
+			publishedCommit: string
+			packageName?: string
+			transitive?: true
+		}>
+		credentialImportGraphs?: Array<Array<StagedCredentialImport>>
+	}
 	target: PublishedPackageArtifactBuildTarget
 }
 
@@ -177,7 +198,7 @@ export type IsolatedArtifactRebuildRunner = {
 	 * Re-put the existing staging payload so its TTL resets. Call between
 	 * rebuild chunks so multi-target publishes do not expire mid-fan-out.
 	 */
-	touch(stagingKey: string): Promise<void>
+	touch(stagingKey: string, stagingTtlSeconds?: number): Promise<void>
 	run(
 		request: IsolatedArtifactRebuildRequest,
 	): Promise<IsolatedArtifactRebuildOutcome>
@@ -193,6 +214,7 @@ export type IsolatedArtifactRebuildRunner = {
 	stage(input: {
 		userId: OwnerId
 		sourceFiles: Record<string, string>
+		stagingTtlSeconds?: number
 	}): Promise<string>
 	buildCheck(
 		request: IsolatedArtifactBuildCheckRequest,
@@ -202,15 +224,6 @@ export type IsolatedArtifactRebuildRunner = {
 		request: IsolatedArtifactReuseScanRequest,
 	): Promise<IsolatedArtifactReuseScanOutcome>
 	discard(stagingKey: string): Promise<void>
-}
-
-function isDurableObjectResourceLimitResetError(error: unknown) {
-	// Remap only memory/CPU limits to the "package too large" outcome.
-	// Deploy resets ("code was updated") must propagate so publish can retry.
-	return errorCauseChainIncludes(
-		error,
-		isDurableObjectIsolateResourceLimitResetMessage,
-	)
 }
 
 /**
@@ -252,7 +265,7 @@ export function createIsolatedArtifactRebuildRunner(
 		try {
 			return await call(stub)
 		} catch (error) {
-			if (isDurableObjectResourceLimitResetError(error)) {
+			if (isThrowawayIsolateResourceLimitError(error)) {
 				// Several builds shared the isolate: the caller retries them in
 				// smaller batches, so only a lone build reports the limit.
 				const message =
@@ -276,11 +289,11 @@ export function createIsolatedArtifactRebuildRunner(
 		}
 	}
 	return {
-		async touch(stagingKey) {
+		async touch(stagingKey, ttlSeconds = stagingTtlSeconds) {
 			await touchStagedValue({
 				kv: stagingKv,
 				key: stagingKey,
-				expirationTtl: stagingTtlSeconds,
+				expirationTtl: ttlSeconds,
 			})
 		},
 		async run(request) {
@@ -314,7 +327,7 @@ export function createIsolatedArtifactRebuildRunner(
 				kv: stagingKv,
 				key: stagingKey,
 				value: { sourceFiles: input.sourceFiles },
-				expirationTtl: stagingTtlSeconds,
+				expirationTtl: input.stagingTtlSeconds ?? stagingTtlSeconds,
 			})
 			return stagingKey
 		},
@@ -367,7 +380,7 @@ export function createIsolatedArtifactRebuildRunner(
 					}
 				}
 			} catch (error) {
-				if (isDurableObjectResourceLimitResetError(error)) {
+				if (isThrowawayIsolateResourceLimitError(error)) {
 					return {
 						ok: false,
 						message:
@@ -464,6 +477,7 @@ export function batchUploadedBuildTargets(
  */
 export async function runIsolatedArtifactRebuildWaves(input: {
 	chunks: ReadonlyArray<Array<PublishedPackageArtifactBuildTarget>>
+	serial?: boolean
 	runChunk(
 		targets: Array<PublishedPackageArtifactBuildTarget>,
 	): Promise<IsolatedArtifactRebuildOutcome>
@@ -476,7 +490,7 @@ export async function runIsolatedArtifactRebuildWaves(input: {
 }) {
 	const waves = chunkArray(
 		input.chunks,
-		isolatedArtifactRebuildChunkConcurrency,
+		input.serial ? 1 : isolatedArtifactRebuildChunkConcurrency,
 	)
 	let failed = false
 	for (const [waveIndex, wave] of waves.entries()) {
@@ -532,13 +546,17 @@ export async function runChunkSplittingOnIsolateLimit(
 export function createStagingRefresher(
 	runner: Pick<IsolatedArtifactRebuildRunner, 'touch'>,
 	stagingKey: string,
+	stagingTtlSeconds?: number,
 ) {
 	let refreshedAt = Date.now()
 	let refresh: Promise<void> | undefined
 	return async () => {
 		if (!refresh && Date.now() - refreshedAt >= 1_000) {
-			refresh = runner
-				.touch(stagingKey)
+			refresh = (
+				stagingTtlSeconds === undefined
+					? runner.touch(stagingKey)
+					: runner.touch(stagingKey, stagingTtlSeconds)
+			)
 				.then(() => {
 					refreshedAt = Date.now()
 				})

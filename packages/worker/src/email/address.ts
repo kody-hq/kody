@@ -27,7 +27,7 @@ export function normalizeHeaderMailbox(value: string) {
 	return match ? normalizeAddrSpec(match[1] ?? match[2]) : null
 }
 
-export function requireNormalizedEmailAddress(value: string, label = 'Email') {
+function requireNormalizedEmailAddress(value: string, label = 'Email') {
 	const normalized = normalizeEmailAddress(value)
 	if (!normalized) {
 		throw new Error(`${label} must be a valid email address.`)
@@ -62,7 +62,7 @@ export function splitEmailLocalPart(localPart: string) {
 	return { base, subaddress: subaddress.length > 0 ? subaddress : null }
 }
 
-export function normalizeEmailAddressList(values: ReadonlyArray<string>) {
+function normalizeEmailAddressList(values: ReadonlyArray<string>) {
 	return Array.from(
 		new Set(
 			values

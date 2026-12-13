@@ -41,6 +41,7 @@ type TestIntegration = {
 	clientId: string
 	requiredHosts: Array<string>
 	platform?: boolean
+	editHostsHref?: string | null
 }
 
 const spotifyIntegration: TestIntegration = {
@@ -465,6 +466,24 @@ test('createExecuteHelperPrelude exposes sandbox oauth and secret helper binding
 	expect(clientCredentialsCalls[0]?.headers.get('authorization')).toBe(
 		'{{secret-basic:username=paypalClientId,password=paypalClientSecret|scope=user}}',
 	)
+})
+
+test('sandbox and host fetch show support instead of host editing for built-in OAuth', async () => {
+	const { kody } = createKody({
+		...githubPlatformIntegration,
+		editHostsHref: null,
+	})
+	const sandbox = createSandboxHelpers(dispatchFor(kody))
+	const host = await createAuthenticatedFetch(
+		hostAuthorityFromKody(kody),
+		'github',
+	)
+	const sandboxFetch = await sandbox.createAuthenticatedFetch('github')
+	for (const fetch of [host, sandboxFetch]) {
+		await expect(fetch('https://other.example.com/me')).rejects.toThrow(
+			'Ask support to add a host.',
+		)
+	}
 })
 
 test('oauthClientCredentials returns the gateway payload and makes no redactor call', async () => {

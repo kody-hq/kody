@@ -105,11 +105,6 @@ function ensureCache(): OgBinaryAssetCache {
 	return cache
 }
 
-/** Test hook: clears the per-process OG binary asset cache. */
-export function resetOgBinaryAssetsCache() {
-	cache = null
-}
-
 export async function ensureOgBinaryAssetsReady(_input?: {
 	assets?: OgAssetsFetcher
 }): Promise<void> {

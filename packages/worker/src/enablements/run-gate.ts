@@ -65,7 +65,7 @@ export type EnablementTrigger = {
 	triggerName?: string
 }
 
-export type EnablementSkipReason =
+type EnablementSkipReason =
 	/** Paused before this event, or paused by this event's access check. */
 	| 'paused'
 	/**

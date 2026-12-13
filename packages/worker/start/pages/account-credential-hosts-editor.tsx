@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { credentialEditHostsAnchor } from '#universal/credential-host-link.ts'
 import { fieldDescriptionCss } from '#universal/styles/style-primitives.ts'
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
@@ -145,7 +146,10 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 	}
 	if (!editing) {
 		return (
-			<div css={css({ display: 'grid', gap: spacing.xs })}>
+			<div
+				id={credentialEditHostsAnchor}
+				css={css({ display: 'grid', gap: spacing.xs })}
+			>
 				<div>
 					<Button
 						type="button"
@@ -166,6 +170,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 	}
 	return (
 		<div
+			id={credentialEditHostsAnchor}
 			data-testid="credential-hosts-editor"
 			css={css({ display: 'grid', gap: spacing.sm })}
 		>

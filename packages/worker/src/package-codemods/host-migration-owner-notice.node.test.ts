@@ -82,11 +82,6 @@ async function createEnv() {
 			)`,
 		)
 		.run()
-	await db
-		.prepare(
-			'CREATE TABLE saved_packages (id TEXT PRIMARY KEY, name TEXT, user_id TEXT, deleted_at TEXT)',
-		)
-		.run()
 	for (const [id, name] of [
 		['alice', 'Alice A'],
 		['bob', null],

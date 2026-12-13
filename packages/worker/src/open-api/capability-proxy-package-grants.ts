@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type {
@@ -96,7 +97,7 @@ function readPackageSecretCall(args: unknown) {
  * with execute on package A must not stamp package B to skip ad-hoc
  * credential Use checks.
  */
-export async function authorizeLocalExecuteOwnedPackageId(input: {
+async function authorizeLocalExecuteOwnedPackageId(input: {
 	db: D1Database
 	env: Env
 	request: RequestContext | null
@@ -347,7 +348,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 				packageId: authorized.packageId,
 			})
 			if (!savedPackage) {
-				throw new Error(
+				throw new McpCallerError(
 					`events.dispatch cannot emit as package "${authorized.packageId}": the package was not found.`,
 				)
 			}

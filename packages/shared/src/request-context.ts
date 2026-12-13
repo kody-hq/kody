@@ -88,6 +88,8 @@ export type RequestCredential = {
 
 export type RequestContext = {
 	org: RequestOrg
+	/** Recognized client identifier for display only, never for authorization. */
+	clientKind?: string
 	/**
 	 * Null only for a trigger event with no enablement, which holds no
 	 * permissions and runs nothing.

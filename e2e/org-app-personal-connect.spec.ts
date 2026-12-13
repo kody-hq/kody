@@ -7,6 +7,7 @@ import {
 	type Page,
 	waitForClientHydration,
 } from './playwright-utils.ts'
+import { observeRehearsalOauthAuthorizations } from './rehearsal-oauth.ts'
 
 function sqlString(value: string) {
 	return `'${value.replaceAll("'", "''")}'`
@@ -24,25 +25,6 @@ async function captureBothThemes(page: Page, name: string) {
 		})
 	}
 	await page.emulateMedia({ colorScheme: null })
-}
-
-// Only the provider's authorization page is simulated in the browser; the
-// callback, token exchange, and storage run through the app and mock worker.
-async function routeMockAuthorize(
-	page: Page,
-	authorizeUrl: string,
-	id: string,
-) {
-	const authorizations: Array<string> = []
-	await page.route(`${authorizeUrl}?**`, async (route) => {
-		const authorization = new URL(route.request().url())
-		authorizations.push(authorization.searchParams.get('client_id') ?? '')
-		const callback = new URL(authorization.searchParams.get('redirect_uri')!)
-		callback.searchParams.set('code', `rehearsal-code-${id}`)
-		callback.searchParams.set('state', authorization.searchParams.get('state')!)
-		await route.fulfill({ status: 302, headers: { location: callback.href } })
-	})
-	return authorizations
 }
 
 test('a member connects their own account through the org app, and an owner revokes it', async ({
@@ -77,7 +59,7 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 	const mock = readE2eCloudflareMockState()
 	const provider = `rehearsal-${id}`
 	const authorizeUrl = `${mock.origin}/__mocks/rehearsal/oauth/authorize`
-	const authorizations = await routeMockAuthorize(page, authorizeUrl, id)
+	const authorizations = observeRehearsalOauthAuthorizations(page, authorizeUrl)
 
 	// The owner registers the org's OAuth app (client secret stays host-side).
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
@@ -108,10 +90,9 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		})
 		expect(signedIn.ok(), await signedIn.text()).toBe(true)
 		const memberPage = await memberContext.newPage()
-		const memberAuthorizations = await routeMockAuthorize(
+		const memberAuthorizations = observeRehearsalOauthAuthorizations(
 			memberPage,
 			authorizeUrl,
-			id,
 		)
 		// The member finds "connect your own account" on the chooser.
 		await memberPage.goto(`/connect/oauth?org=${orgSlug}`)
@@ -152,10 +133,11 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 			memberPage.getByText("You're connected.", { exact: true }),
 		).toBeVisible()
 		// The member's authorization used the org app's client id.
-		expect([...authorizations, ...memberAuthorizations]).toEqual([
-			'rehearsal-client',
-			'rehearsal-client',
-		])
+		expect(
+			[...authorizations, ...memberAuthorizations].map((url) =>
+				url.searchParams.get('client_id'),
+			),
+		).toEqual(['rehearsal-client', 'rehearsal-client'])
 
 		await memberPage.goto(detail)
 		await waitForClientHydration(memberPage)

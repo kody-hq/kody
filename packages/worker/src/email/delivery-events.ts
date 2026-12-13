@@ -94,7 +94,7 @@ function statusForEventType(
 	}
 }
 
-export function parseCloudflareEmailDeliveryEvent(input: unknown) {
+function parseCloudflareEmailDeliveryEvent(input: unknown) {
 	const result = cloudflareEmailDeliveryEventSchema.safeParse(input)
 	if (!result.success) return null
 	if (

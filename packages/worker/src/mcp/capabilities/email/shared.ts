@@ -15,7 +15,7 @@ import {
 	emailSenderRuleKindValues,
 } from '#worker/email/types.ts'
 
-export const emailInboxSchema = z.object({
+const emailInboxSchema = z.object({
 	id: z.string(),
 	name: z.string(),
 	description: z.string().nullable(),
@@ -86,7 +86,7 @@ export const emailSenderRuleSchema = z.object({
 	updated_at: z.string(),
 })
 
-export const emailAttachmentSchema = z.object({
+const emailAttachmentSchema = z.object({
 	id: z.string(),
 	filename: z.string().nullable(),
 	content_type: z.string().nullable(),

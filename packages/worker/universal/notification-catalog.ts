@@ -464,6 +464,7 @@ export const emailKindNotificationKinds = {
 	machine_open_shell: 'context_open_shell',
 	marketing: 'newsletter',
 	marketing_confirm: 'required',
+	ci_oidc_trust_notice: 'required',
 } as const satisfies Record<string, NotificationKind | 'required'>
 
 /** Email kinds that make up the "tips" unsubscribe link and header. */

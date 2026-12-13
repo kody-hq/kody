@@ -19,7 +19,6 @@ import { mapMailboxDeliveryEventRow } from './mailbox-mappers.ts'
 import {
 	assertMailboxInboundNonNegativeFiniteNumber,
 	detailJsonFromMailboxInboundSnapshot,
-	mailboxEffectRetryMs,
 	mailboxInboundProvider,
 	mailboxSubscriptionEffectLeaseMs,
 	mailboxUsageEffectLeaseMs,
@@ -111,6 +110,7 @@ export type MailboxInboundEffectLedgerRpc = {
 		/** Must match the delivery's current finalization token. */
 		expectedFinalizationToken: string
 		error: string
+		preExecutionFailure?: boolean
 		now?: string
 	}) => Promise<MailboxFailInboundSubscriptionEffectResult>
 	listDueInboundEffectWork: (input: {
@@ -553,6 +553,7 @@ export function failMailboxInboundSubscriptionEffect(
 		subscriptionEffectLease: string
 		expectedFinalizationToken: string
 		error: string
+		preExecutionFailure?: boolean
 		now?: string
 	},
 ): MailboxFailInboundSubscriptionEffectResult {
@@ -578,6 +579,10 @@ export function failMailboxInboundSubscriptionEffect(
 	}
 	const failure = resolveMailboxSubscriptionEffectFailure(
 		current.subscriptionEffectAttemptCount ?? 0,
+		{
+			preExecutionFailure: input.preExecutionFailure,
+			fastRetryUsed: current.subscriptionEffectFastRetryUsedAt != null,
+		},
 	)
 	nextState(
 		inboundSubscriptionEffectState,
@@ -610,11 +615,12 @@ export function failMailboxInboundSubscriptionEffect(
 		subscriptionEffectState: failure.deadLettered ? 'dead-letter' : 'pending',
 		subscriptionEffectAttemptCount: failure.attemptCount,
 		subscriptionEffectLastError: error,
+		...(failure.fastRetry ? { subscriptionEffectFastRetryUsedAt: now } : {}),
 		...(failure.deadLettered
 			? { subscriptionEffectDeadLetterAt: now }
 			: {
 					subscriptionEffectRetryAt: new Date(
-						Date.parse(now) + mailboxEffectRetryMs,
+						Date.parse(now) + failure.retryDelayMs,
 					).toISOString(),
 				}),
 		updatedAt: now,

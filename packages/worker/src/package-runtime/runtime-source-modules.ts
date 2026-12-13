@@ -1,4 +1,9 @@
 import { createExecuteHelperPrelude } from '#mcp/execute-modules/kody-runtime-utils.ts'
+import {
+	createPackageRealtimeRuntimeSource,
+	packageRunRealtimeToolName,
+	unavailablePackageRealtimeRuntimeSource,
+} from '@kody-internal/shared/package-realtime-runtime-source.ts'
 import { kodyCallDispatcherName } from '#worker/kody-evaluate-bindings.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
@@ -1085,6 +1090,8 @@ export function __kodyCreatePackageBoundAuthenticatedFetch(packageId) {
 	const unbound = __kodyOptionalRuntimeFunctionExport('createAuthenticatedFetch');
 	if (unbound === undefined) return undefined;
 	return async function createAuthenticatedFetch(providerName) {
+		const mock = __kodyGetRuntimeStore()?.__kodyPreviewAuthenticatedFetch;
+		if (typeof mock === 'function') return await mock(providerName);
 		const helpers = __kodyBindingExecuteHelpersFor(packageId);
 		if (helpers == null) return await unbound(providerName);
 		return await helpers.createAuthenticatedFetch(providerName);
@@ -1144,6 +1151,19 @@ export const workflows = __kodyOptionalRuntimeObjectExport('workflows', null);
 export const packages = __kodyOptionalRuntimeObjectExport('packages', null);
 export const events = __kodyOptionalRuntimeObjectExport('events', null);
 
+const __kodyUnavailableRealtime = ${unavailablePackageRealtimeRuntimeSource};
+export function __kodyCreatePackageBoundRealtime(packageId) {
+	const boundRealtime = ${createPackageRealtimeRuntimeSource(`(args) => __kodyPackageBindingFor(packageId).kodyCall(${JSON.stringify(packageRunRealtimeToolName)}, args)`)};
+	return () => {
+		const runtime = __kodyGetRuntimeStore();
+		if (runtime?.__kodyRealtimePackageId == null) return runtime?.realtime ?? __kodyUnavailableRealtime;
+		if (runtime.__kodyRealtimePackageId !== packageId || __kodyPackageBindingFor(packageId) == null) {
+			return __kodyUnavailableRealtime;
+		}
+		return boundRealtime;
+	};
+}
+
 const __kodyRuntimeNamedExports = {
 	kody,
 	hasScope,
@@ -1161,11 +1181,11 @@ const __kodyRuntimeNamedExports = {
 	workflows,
 	packages,
 	events,
+	get realtime() { return __kodyGetRuntimeStore()?.realtime ?? __kodyUnavailableRealtime; },
 };
 
 // The default export mirrors the named exports and forwards any extra
-// wrapper-specific helpers (for example package-app \`realtime\`) to the
-// current run's store instead of freezing the first run's object.
+// wrapper-specific helpers to the current run's store.
 const __kodyRuntimeDefault = new Proxy(__kodyRuntimeNamedExports, {
 	get(target, property) {
 		if (Reflect.has(target, property)) return Reflect.get(target, property);
@@ -1227,10 +1247,6 @@ export function findKodyRuntimeModulePath(
 	const paths = Object.keys(modules).filter(isKodyRuntimeModulePath)
 	if (paths.length === 0) return null
 	return pickPrimaryRuntimeModulePath(paths)
-}
-
-export function isCanonicalKodyRuntimeModulePath(modulePath: string) {
-	return normalizeWorkspaceModulePath(modulePath) === runtimeModulePath
 }
 
 /**
@@ -1374,10 +1390,11 @@ export function createPackageRuntimeModuleSource(packageId: string) {
 	)
 	return `
 export { ${sharedExportNames.join(', ')} } from ${JSON.stringify(baseRuntimeSpecifier)};
-import __kodyBaseRuntimeDefault, { ${packageBoundRuntimeCreatorNames().join(', ')} } from ${JSON.stringify(
+import __kodyBaseRuntimeDefault, { __kodyCreatePackageBoundRealtime, ${packageBoundRuntimeCreatorNames().join(', ')} } from ${JSON.stringify(
 		baseRuntimeSpecifier,
 	)};
 ${createPackageBoundRuntimeExportLines(packageId)}
+const __kodyPackageRealtime = __kodyCreatePackageBoundRealtime(${JSON.stringify(packageId)});
 // The default export mirrors the shared runtime default but resolves every
 // package-bound export to this package's bound variant.
 const __kodyPackageBound = Object.fromEntries(
@@ -1385,13 +1402,27 @@ const __kodyPackageBound = Object.fromEntries(
 		([, value]) => value !== undefined,
 	),
 );
-const __kodyPackageRuntimeDefault = new Proxy(__kodyBaseRuntimeDefault, {
+// Keep the dynamic base as a prototype, never as the Proxy target.
+const __kodyPackageRuntimeDefault = new Proxy(Object.create(__kodyBaseRuntimeDefault), {
 	get(target, property, receiver) {
+		if (property === 'realtime') return __kodyPackageRealtime();
 		if (Object.hasOwn(__kodyPackageBound, property)) return __kodyPackageBound[property];
 		return Reflect.get(target, property, receiver);
 	},
 	has(target, property) {
 		return Object.hasOwn(__kodyPackageBound, property) || Reflect.has(target, property);
+	},
+	ownKeys(target) {
+		return [...new Set([...Reflect.ownKeys(target), ...Reflect.ownKeys(__kodyBaseRuntimeDefault)])];
+	},
+	getOwnPropertyDescriptor(target, property) {
+		const own = Reflect.getOwnPropertyDescriptor(target, property);
+		if (own) return own;
+		const base = Reflect.getOwnPropertyDescriptor(__kodyBaseRuntimeDefault, property);
+		return base && { ...base, configurable: true };
+	},
+	preventExtensions() {
+		return false;
 	},
 });
 export default __kodyPackageRuntimeDefault;
@@ -1756,15 +1787,6 @@ import { __kodyMeterStaticPackageExport } from ${JSON.stringify(
 export default __kodyMeterStaticPackageExport(${packageIdJson}, __kodyPackageModule.default);
 ${namedExportLines.join('\n')}
 `.trim()
-}
-
-export function buildRemovedDynamicKodyImportMessage(specifier: string) {
-	return (
-		`Dynamic import(${JSON.stringify(specifier)}) was removed: use a static import ` +
-		`(import fn from ${JSON.stringify(specifier)}) — execute bundles always see the current ` +
-		`published version, and saved packages declare the dependency in package.json#kody.dependencies — ` +
-		`or import(specifier) when the target package is data.`
-	)
 }
 
 export function createDynamicPackageImportProxySource(input: {

@@ -12,7 +12,7 @@ const lane = 'dr_d1_paced_backup'
  * writes. A tick killed mid-run (45s budget, 180s on full-base nights) frees
  * the lane before the next 5 minute cron tick.
  */
-export const d1PacedBackupLeaseMs = 2 * 60_000
+const d1PacedBackupLeaseMs = 2 * 60_000
 
 export class D1PacedBackupLeaseLostError extends Error {
 	constructor() {

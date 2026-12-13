@@ -17,7 +17,7 @@ export type DataBackfill = {
 	verify: (db: D1Database, key: string) => Promise<boolean>
 }
 
-export const dataBackfills: ReadonlyArray<DataBackfill> = []
+const dataBackfills: ReadonlyArray<DataBackfill> = []
 const verifyConcurrency = 4
 
 export async function isDataBackfillComplete(db: D1Database, id: string) {

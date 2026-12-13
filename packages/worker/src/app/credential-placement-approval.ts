@@ -55,7 +55,7 @@ export type CredentialPlacementApprovalPlan = {
  * un-opted.
  * Remove when: every secret credential row has a stored placement (null placements backfilled).
  */
-export function planCredentialPlacementApproval(input: {
+function planCredentialPlacementApproval(input: {
 	stored: CredentialFillPlacement | null
 	optIn: FillPlacementOptIn
 	parts: ReadonlyArray<PlacementApprovalPart>
@@ -245,7 +245,7 @@ export async function loadCredentialPlacementApprovalView(input: {
 	return view
 }
 
-export type ApproveCredentialPlacementResponse = {
+type ApproveCredentialPlacementResponse = {
 	ok: true
 	approved: Array<string>
 	alreadyAllowed: Array<string>

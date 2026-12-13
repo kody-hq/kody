@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { builtinModules } from 'node:module'
 import { build } from 'esbuild'
 import { parse } from 'jsonc-parser'
 import { expect, test } from 'vitest'
@@ -43,7 +44,8 @@ async function collectRuntimeEnvReads() {
 		metafile: true,
 		platform: 'neutral',
 		format: 'esm',
-		external: ['cloudflare:*', 'node:*'],
+		// Match the runtime Worker’s nodejs_compat resolution.
+		external: ['cloudflare:*', 'node:*', ...builtinModules],
 		conditions: ['workerd', 'worker', 'import'],
 		mainFields: ['module', 'main'],
 		logLevel: 'silent',

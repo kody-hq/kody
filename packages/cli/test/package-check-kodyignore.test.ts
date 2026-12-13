@@ -181,3 +181,23 @@ test('includeBinaryContents: false records binaryFiles sizes without base64-enco
 		await rm(root, { recursive: true, force: true })
 	}
 })
+
+test('preview collection preserves BOM and non-UTF-8 file bytes', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-preview-bytes-'))
+	try {
+		const bom = Buffer.from('\uFEFFname\n')
+		const csv = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
+		await writeFile(join(root, 'bom.csv'), bom)
+		await writeFile(join(root, 'windows.csv'), csv)
+		const preview = await collectPackageCheckFiles(root, {
+			preserveByteOrderMark: true,
+		})
+		assert.deepEqual(Buffer.from(preview.files['bom.csv']!), bom)
+		assert.deepEqual(
+			Buffer.from(preview.binaryContents['windows.csv']!, 'base64'),
+			csv,
+		)
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
+})

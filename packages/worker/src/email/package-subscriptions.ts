@@ -13,7 +13,15 @@ import {
 	loadMatchingPackageSubscriptions,
 	readPreExecutionPackageInvocationInfrastructureCode,
 } from '#worker/package-invocations/admin-package-subscriptions.ts'
+import {
+	PreExecutionPackageInvocationInfrastructureError,
+	readPreExecutionPackageInvocationInfrastructureErrorCode,
+} from '#worker/package-invocations/infrastructure-codes.ts'
 import { invokePackageSubscription } from '#worker/package-invocations/service.ts'
+import {
+	latestInvocationReclaimDeferral,
+	readInvocationReclaimDeferral,
+} from '#worker/package-invocations/queue-deferral.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
 	deriveRequestContext,
@@ -33,7 +41,7 @@ import type { EmailAttachmentRecord, EmailMessageRecord } from './types.ts'
 export const inboundEmailReceiptTopic = 'email.message.received'
 export const inboundEmailQuarantinedTopic = 'email.message.quarantined'
 const systemInboundEmailReceiptTopic = 'email.system-message.received'
-export const emailDeliveryUpdatedTopic = 'email.message.delivery.updated'
+const emailDeliveryUpdatedTopic = 'email.message.delivery.updated'
 
 type EmailReceiptSubscriptionEnvelope = {
 	event:
@@ -289,22 +297,29 @@ export async function dispatchInboundEmailSubscriptionEvents(input: {
 					const retryableCode =
 						readPreExecutionPackageInvocationInfrastructureCode(response)
 					if (retryableCode) {
-						throw new Error(
-							`Retryable package invocation infrastructure response: ${retryableCode}.`,
+						throw new PreExecutionPackageInvocationInfrastructureError(
+							retryableCode,
 						)
 					}
 					return response
 				}),
 			),
 	)
-	const invocationError = settled.find(
-		(result): result is PromiseRejectedResult => result.status === 'rejected',
-	)
-	if (discoveryErrors.length > 0 || invocationError) {
+	const invocationErrors = settled
+		.filter(
+			(result): result is PromiseRejectedResult => result.status === 'rejected',
+		)
+		.map((result) => result.reason)
+	if (discoveryErrors.length > 0 || invocationErrors.length > 0) {
+		const nonPreExecutionError = invocationErrors.find(
+			(error) =>
+				!readPreExecutionPackageInvocationInfrastructureErrorCode(error),
+		)
 		throw new Error(
 			'Inbound email package subscription dispatch was incomplete.',
 			{
-				cause: discoveryErrors[0] ?? invocationError?.reason,
+				cause:
+					discoveryErrors[0] ?? nonPreExecutionError ?? invocationErrors[0],
 			},
 		)
 	}
@@ -338,8 +353,8 @@ export async function dispatchEmailDeliverySubscriptionEvents(input: {
 			subject: input.message.subject,
 			processing_status: input.message.processingStatus,
 			provider_message_id: input.message.providerMessageId,
-			delivery_status: input.message.deliveryStatus,
-			delivery_status_at: input.message.deliveryStatusAt,
+			delivery_status: input.providerEvent.payload.delivery.status,
+			delivery_status_at: input.providerEvent.metadata.eventTimestamp,
 			sent_at: input.message.sentAt,
 			created_at: input.message.createdAt,
 		},
@@ -370,10 +385,12 @@ export async function dispatchEmailDeliverySubscriptionEvents(input: {
 						idempotencyKey: `email-delivery:${input.providerEvent.payload.eventId}:${savedPackage.id}`,
 						source: 'email',
 						request: { kind: 'platform-event', sourceId: 'email' },
+						deferInProgressInvocations: true,
 						waitUntil: input.waitUntil,
 					})
 					return {
 						response,
+						deferral: readInvocationReclaimDeferral(response),
 						retryableCode:
 							readPreExecutionPackageInvocationInfrastructureCode(response),
 					}
@@ -381,6 +398,10 @@ export async function dispatchEmailDeliverySubscriptionEvents(input: {
 			),
 	)
 	const retryableResult = results.find((result) => result.retryableCode)
+	const deferral = latestInvocationReclaimDeferral(
+		results.flatMap((result) => (result.deferral ? [result.deferral] : [])),
+	)
+	if (deferral) throw deferral
 	if (discoveryErrors.length > 0 || retryableResult) {
 		throw new Error('Email delivery subscription dispatch was incomplete.', {
 			cause:

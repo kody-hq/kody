@@ -8,13 +8,9 @@ import type {
  * packages for triage history. Operator notifier packages must not treat
  * this as a page — the owner already received transactional email.
  */
-export const packageOwnerErrorSpikeTopic = 'fleet.package_owner_error_spike'
+const packageOwnerErrorSpikeTopic = 'fleet.package_owner_error_spike'
 
-export const packageOwnerErrorSpikeEventTopics = [
-	packageOwnerErrorSpikeTopic,
-] as const
-
-export type PackageOwnerErrorSpikeTopic = typeof packageOwnerErrorSpikeTopic
+type PackageOwnerErrorSpikeTopic = typeof packageOwnerErrorSpikeTopic
 
 export type PackageOwnerErrorSpikeEvent = {
 	event: PackageOwnerErrorSpikeTopic
@@ -36,14 +32,6 @@ export type PackageOwnerErrorSpikeEvent = {
 	spike_started_at: string
 	packages: Array<PackageOwnerSpikePackageSummary>
 	by_metric: Array<PackageOwnerSpikeMetricSummary>
-}
-
-export function isPackageOwnerErrorSpikeEventTopic(
-	value: string,
-): value is PackageOwnerErrorSpikeTopic {
-	return (packageOwnerErrorSpikeEventTopics as ReadonlyArray<string>).includes(
-		value,
-	)
 }
 
 export function buildPackageOwnerErrorSpikeEvent(input: {

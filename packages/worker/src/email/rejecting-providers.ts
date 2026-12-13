@@ -89,24 +89,6 @@ export async function listActiveRejectingProviders(input: {
 	}
 }
 
-export async function isRejectingProviderActive(input: {
-	db: D1Database
-	providerKey: string
-	now?: Date
-}): Promise<boolean> {
-	const now = input.now ?? new Date()
-	const row = await input.db
-		.prepare(
-			`SELECT last_rejection_at
-			 FROM email_rejecting_providers
-			 WHERE provider_key = ?`,
-		)
-		.bind(input.providerKey)
-		.first<{ last_rejection_at: string }>()
-	if (!row) return false
-	return isRejectingProviderTimestampActive(row.last_rejection_at, now)
-}
-
 type RejectingProvidersInput = {
 	db: D1Database
 	recipient: string

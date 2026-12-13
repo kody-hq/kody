@@ -266,10 +266,7 @@ function createCloudflareClient(env: Env & { fetcher?: Fetcher }) {
  * `resolveVerifiedCustomHostnameIfEnabled`, so registration and serving
  * cannot drift.
  */
-export function assertCustomHostnameNotKodyReserved(
-	env: Env,
-	hostname: string,
-) {
+function assertCustomHostnameNotKodyReserved(env: Env, hostname: string) {
 	if (!isKodyReservedCustomHostname({ env, hostname })) return
 	const domains = listKodyRegistrableDomains(env).join(', ')
 	throw new PackageAppCustomHostnameError(

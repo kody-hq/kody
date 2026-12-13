@@ -22,7 +22,7 @@ export const kodyCapabilityNamespaceConfigs = {
 
 type AccessorNameMode = 'literal' | 'expression'
 
-export function buildNamespacedKodyAccessor(input: {
+function buildNamespacedKodyAccessor(input: {
 	namespace: KodyCapabilityNamespace
 	entryName: string
 	toolName: string
@@ -62,9 +62,7 @@ export function buildKodyCapabilityAccessor(spec: {
 	return `kody[${JSON.stringify(name)}]`
 }
 
-export function buildKodyFlatCapabilityHint(
-	namespace: KodyCapabilityNamespace,
-) {
+function buildKodyFlatCapabilityHint(namespace: KodyCapabilityNamespace) {
 	const config = kodyCapabilityNamespaceConfigs[namespace]
 	return `${buildNamespacedKodyAccessor({
 		namespace: config.namespace,

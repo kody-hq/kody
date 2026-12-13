@@ -10,7 +10,7 @@ import { expect } from 'vitest'
 
 export const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
-export function applyMigrations(db: DatabaseSync) {
+function applyMigrations(db: DatabaseSync) {
 	applyAllMigrations(db, new URL('../../migrations/', import.meta.url))
 }
 

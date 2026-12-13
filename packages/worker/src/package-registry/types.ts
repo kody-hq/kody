@@ -1,7 +1,4 @@
-import {
-	parsePackageJobSchedule,
-	type PackageJobSchedule as SharedPackageJobSchedule,
-} from '@kody-internal/shared/jobs/package-job-schedule.ts'
+import { parsePackageJobSchedule } from '@kody-internal/shared/jobs/package-job-schedule.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mcpServerNamePattern } from '@kody-internal/shared/mcp-servers.ts'
 import { normalizePackageAppAssetsPath } from '@kody-internal/shared/package-app-assets-declaration.ts'
@@ -35,9 +32,7 @@ export const packageJobScheduleSchema = z
 		return parsed.schedule
 	})
 
-export type PackageJobSchedule = SharedPackageJobSchedule
-
-export const packageJobDefinitionSchema = z.object({
+const packageJobDefinitionSchema = z.object({
 	entry: z.string().min(1),
 	schedule: packageJobScheduleSchema,
 	timezone: z.string().min(1).optional(),
@@ -45,15 +40,13 @@ export const packageJobDefinitionSchema = z.object({
 	execution: automationExecutionSchema.optional(),
 })
 
-export type PackageJobDefinition = z.infer<typeof packageJobDefinitionSchema>
-
 /**
  * A bare package specifier the browser bundle leaves as an `import` for the
  * page's import map to resolve (for example `lit`). Relative
  * paths, URLs, and Worker-only schemes are not externals: the first two need
  * no declaration and the last never belong in a browser graph.
  */
-export const packageAppClientExternalSchema = z
+const packageAppClientExternalSchema = z
 	.string()
 	.trim()
 	.min(1)
@@ -68,7 +61,7 @@ export const packageAppClientExternalSchema = z
 		},
 	)
 
-export const packageAppClientDefinitionSchema = z.object({
+const packageAppClientDefinitionSchema = z.object({
 	/** Browser entry (`.ts`/`.tsx`/`.js`/`.jsx`). */
 	entry: z.string().trim().min(1),
 	/**
@@ -79,10 +72,6 @@ export const packageAppClientDefinitionSchema = z.object({
 	externals: z.array(packageAppClientExternalSchema).optional(),
 })
 
-export type PackageAppClientDefinition = z.infer<
-	typeof packageAppClientDefinitionSchema
->
-
 /**
  * Slot names land inside `{{secret:NAME}}`-style placeholders, so they use the
  * placeholder name characters. `@` and `/` stay out: `@me/NAME` and
@@ -91,7 +80,7 @@ export type PackageAppClientDefinition = z.infer<
 export const packageCredentialSlotNamePattern = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
 
 /** A built-in Kody capability name, e.g. `secretList`. */
-export const packageAppCapabilityNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
+const packageAppCapabilityNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
 
 /**
  * The tool part of an MCP tool capability (`mcpServerToolName`): word
@@ -105,7 +94,7 @@ const mcpToolCapabilitySegment = '[A-Za-z0-9_]{1,137}'
  * `mcp:<server>:<tool>`, where `<server>` is the connected server's name
  * (`mcpServerNamePattern`).
  */
-export const packageMcpToolCapabilityNamePattern = new RegExp(
+const packageMcpToolCapabilityNamePattern = new RegExp(
 	`^mcp:${mcpServerNamePattern.source.replace(/^\^|\$$/g, '')}:${mcpToolCapabilitySegment}$`,
 )
 
@@ -145,7 +134,7 @@ const packageCapabilityDeclarationsSchema = z
 /** Lowercase so the consent scope `need:<key>` reads the same everywhere. */
 export const packageAppVisitorNeedKeyPattern = /^[a-z][a-z0-9-]{0,39}$/
 
-export const packageAppVisitorNeedSchema = z
+const packageAppVisitorNeedSchema = z
 	.strictObject({
 		/** Plain words for the consent screen: what the app will do. */
 		description: z.string().trim().min(1).max(200),
@@ -163,7 +152,7 @@ export const packageAppVisitorNeedSchema = z
 	)
 
 /** `kody.app.realtime.anonymous` values. */
-export const packageAppAnonymousRealtimeModes = ['receive', 'two-way'] as const
+const packageAppAnonymousRealtimeModes = ['receive', 'two-way'] as const
 
 export type PackageAppAnonymousRealtimeMode =
 	(typeof packageAppAnonymousRealtimeModes)[number]
@@ -276,24 +265,18 @@ export const packageAppDefinitionSchema = z.object({
 		})
 		.optional(),
 })
-
-export type PackageAppDefinition = z.infer<typeof packageAppDefinitionSchema>
 export type PackageAppVisitorNeed = z.infer<typeof packageAppVisitorNeedSchema>
 
-export const packageSecretMountDefinitionSchema = z.object({
+const packageSecretMountDefinitionSchema = z.object({
 	name: z.string().min(1),
 	scope: z.enum(['user', 'package', 'session']).optional(),
 })
 
-export const packageSecretProviderIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const packageSecretProviderIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/
 
-export const packageSecretProviderSchema = z.object({
+const packageSecretProviderSchema = z.object({
 	id: z.string().regex(packageSecretProviderIdPattern),
 })
-
-export type PackageSecretMountDefinition = z.infer<
-	typeof packageSecretMountDefinitionSchema
->
 
 export const packageCredentialKindValues = [
 	'secret',
@@ -320,13 +303,7 @@ export const packageCredentialSlotKindValues = [
 export type PackageCredentialSlotKind =
 	(typeof packageCredentialSlotKindValues)[number]
 
-export function isSavedCredentialKind(
-	kind: PackageCredentialSlotKind,
-): kind is PackageCredentialKind {
-	return kind !== secretProviderSlotKind
-}
-
-export const credentialSlotPrefixValueMessage =
+const credentialSlotPrefixValueMessage =
 	'kody.credentials prefix takes only true: the slot then also covers names that are its key, a hyphen, then a purpose (such as "google-work" for the slot "google"). Leave it out for an exact key.'
 
 /** Slot kinds a `prefix` slot may declare: the ones a name-based use fills. */
@@ -351,14 +328,14 @@ export function credentialSlotPrefixCoversName(key: string, name: string) {
 	)
 }
 
-export const ownerCredentialForVisitorsValueMessage =
+const ownerCredentialForVisitorsValueMessage =
 	'kody.credentials ownerCredentialForVisitors is deprecated: it is a legacy alias for supplier "publisher", and apps already use the publisher’s credentials. If you still set it, it takes only true.'
 
 /**
  * Kinds that satisfy a need with no declared `kind`: any fetch-capable
  * credential for the provider (ADR 0068 amendment 2026-10-12).
  */
-export const fetchCapableCredentialKindValues = [
+const fetchCapableCredentialKindValues = [
 	'secret',
 	'oauth',
 	'login',
@@ -374,7 +351,7 @@ export function isFetchCapableCredentialKind(
 	)
 }
 
-export const packageCredentialSlotSchema = z.strictObject({
+const packageCredentialSlotSchema = z.strictObject({
 	/**
 	 * Optional. Omit for any fetch-capable credential for the provider
 	 * (secret/Key, oauth, login). Declare only when a specific shape is needed
@@ -522,30 +499,25 @@ function addSecretProviderSlotIssues(
 	}
 }
 
-export const packageSubscriptionDefinitionSchema = z.object({
+const packageSubscriptionDefinitionSchema = z.object({
 	handler: z.string().min(1),
 	description: z.string().min(1).optional(),
 	filters: z.record(z.string().min(1), z.unknown()).optional(),
 	execution: automationExecutionSchema.optional(),
 })
 
-export type PackageSubscriptionDefinition = z.infer<
-	typeof packageSubscriptionDefinitionSchema
->
-
 /** RFC 9110 token characters for HTTP field names. */
 const httpFieldNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 export const webhookSignedPayloadSchema = z.enum(webhookSignedPayloadValues)
 
-export const webhookTimestampFormatValues = [
+const webhookTimestampFormatValues = [
 	'unix-seconds',
 	'unix-millis',
 	'iso-8601',
 	'stripe-signature',
 ] as const
-export type WebhookTimestampFormat =
-	(typeof webhookTimestampFormatValues)[number]
+type WebhookTimestampFormat = (typeof webhookTimestampFormatValues)[number]
 
 export const webhookFormFieldsValues = ['received', 'dedupe'] as const
 export type WebhookFormFields = (typeof webhookFormFieldsValues)[number]
@@ -572,7 +544,7 @@ export const packageWebhookHmacVerificationSchema = z.object({
  * only credential. A webhook that declares an HMAC type never falls back to
  * this; requests without a valid signature are refused.
  */
-export const packageWebhookUrlSecretVerificationSchema = z.object({
+const packageWebhookUrlSecretVerificationSchema = z.object({
 	type: z.literal('url-secret'),
 })
 
@@ -635,31 +607,11 @@ export const packageWebhookOidcJwtPublishVerificationSchema =
 		message: oidcWebhookSenderPinMessage,
 	})
 
-export const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
+const packageWebhookVerificationSchema = z.discriminatedUnion('type', [
 	packageWebhookHmacVerificationSchema,
 	packageWebhookUrlSecretVerificationSchema,
 	packageWebhookOidcJwtVerificationSchema,
 ])
-
-export type PackageWebhookHmacVerification = z.infer<
-	typeof packageWebhookHmacVerificationSchema
->
-
-export type PackageWebhookVerification = z.infer<
-	typeof packageWebhookVerificationSchema
->
-
-/**
- * Platform-handled ownership quizzes on the minted webhook URL. Challenge
- * requests never invoke package code: the worker answers from query/body +
- * optional named secret only.
- *
- * Only `subscription-challenge` (generic knobs) is supported. Do not add
- * vendor-named type ids (see decision 0054); configure providers with
- * documented presets under this type.
- */
-export const webhookChallengeTypeValues = ['subscription-challenge'] as const
-export type WebhookChallengeType = (typeof webhookChallengeTypeValues)[number]
 
 const webhookChallengeParamKeySchema = z
 	.string()
@@ -675,7 +627,7 @@ const webhookChallengeWhenValueSchema = z.union([
 	z.array(z.string().min(1)).min(1),
 ])
 
-export const packageWebhookSubscriptionChallengeSchema = z.object({
+const packageWebhookSubscriptionChallengeSchema = z.object({
 	type: z.literal('subscription-challenge'),
 	method: z.enum(['GET', 'POST']),
 	/** Where the challenge token arrives. */
@@ -805,15 +757,6 @@ export type PackageWebhookChallenge = z.infer<
 	typeof packageWebhookChallengeSchema
 >
 
-/** Secret name used by a challenge declaration's prove block, if any. */
-export function webhookChallengeSecretName(
-	challenge: PackageWebhookChallenge,
-): string | undefined {
-	const prove = challenge.prove
-	if (!prove || prove.kind === 'none') return undefined
-	return prove.secretName
-}
-
 const webhookTimestampFormatSchema = z.string().superRefine((value, ctx) => {
 	if (
 		!(webhookTimestampFormatValues as ReadonlyArray<string>).includes(value)
@@ -825,7 +768,7 @@ const webhookTimestampFormatSchema = z.string().superRefine((value, ctx) => {
 	}
 }) as z.ZodType<WebhookTimestampFormat>
 
-export const packageWebhookReplaySchema = z
+const packageWebhookReplaySchema = z
 	.object({
 		timestampHeader: z.string().regex(httpFieldNamePattern).optional(),
 		timestampFormat: webhookTimestampFormatSchema.optional(),
@@ -851,13 +794,10 @@ export const packageWebhookReplaySchema = z
 		}
 	})
 
-export type PackageWebhookReplay = z.infer<typeof packageWebhookReplaySchema>
-
-export const webhookInputModeValues = ['request', 'params'] as const
-export type WebhookInputMode = (typeof webhookInputModeValues)[number]
+const webhookInputModeValues = ['request', 'params'] as const
 
 export const webhookDefaultRateLimitPerMinute = 60
-export const webhookMaxRateLimitPerMinute = 600
+const webhookMaxRateLimitPerMinute = 600
 
 export const packageWebhookDefinitionSchema = z
 	.object({
@@ -950,10 +890,6 @@ export const packageWebhookDefinitionSchema = z
 		}
 	})
 
-export type PackageWebhookDefinition = z.infer<
-	typeof packageWebhookDefinitionSchema
->
-
 const packageWebhooksSchema = z
 	.array(packageWebhookDefinitionSchema)
 	.superRefine((webhooks, ctx) => {
@@ -970,7 +906,7 @@ const packageWebhooksSchema = z
 		}
 	})
 
-export const packageEmittedEventDefinitionSchema = z.object({
+const packageEmittedEventDefinitionSchema = z.object({
 	description: z.string().min(1),
 	// JSON Schema subset for dispatch-time payload validation; the supported
 	// keyword set is enforced in parseAuthoredPackageJson (manifest.ts) so
@@ -980,10 +916,6 @@ export const packageEmittedEventDefinitionSchema = z.object({
 	// events/subscribe). Absent or false keeps the topic package-internal.
 	mcp: z.boolean().optional(),
 })
-
-export type PackageEmittedEventDefinition = z.infer<
-	typeof packageEmittedEventDefinitionSchema
->
 
 const packageExportConditionSchema = z
 	.object({
@@ -1002,7 +934,7 @@ const packageExportConditionSchema = z
 		},
 	)
 
-export const packageExportTargetSchema = z.union([
+const packageExportTargetSchema = z.union([
 	z.string().min(1),
 	packageExportConditionSchema,
 ])
@@ -1021,14 +953,12 @@ export const kodyPackageDependencySchema = z
 
 export const kodyPackageDependencyWildcard = '*' as const
 
-export type KodyPackageDependencyWildcard = typeof kodyPackageDependencyWildcard
+type KodyPackageDependencyWildcard = typeof kodyPackageDependencyWildcard
 
 export type KodyPackageDependencies = Record<
 	string,
 	KodyPackageDependencyWildcard
 >
-
-export type KodyPackageDependency = z.infer<typeof kodyPackageDependencySchema>
 
 export function listKodyPackageDependencyNames(
 	dependencies:
@@ -1134,10 +1064,6 @@ export const packagePublishDefinitionSchema = z.strictObject({
 		.optional(),
 })
 
-export type PackagePublishDefinition = z.infer<
-	typeof packagePublishDefinitionSchema
->
-
 const packageMachineNeedNamePattern = /^[a-z0-9][a-z0-9_-]{0,62}$/
 const maxPackageMachineNeeds = 20
 const machineNeedDescription = z.string().min(1).max(500)
@@ -1148,7 +1074,7 @@ const machineNeedDescription = z.string().min(1).max(500)
  * `ports` and `mode` say what the package expects, for the person approving;
  * the machine's own definition is what a run gets.
  */
-export const packageMachineNeedSchema = z.discriminatedUnion('kind', [
+const packageMachineNeedSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('command'),
 		description: machineNeedDescription,
@@ -1241,7 +1167,7 @@ export const packageMachineNeedsSchema = z
  * A `.wasm` file fetched once at publish from a pinned https URL instead of
  * living in the repo. The key is the workspace path code imports.
  */
-export const packageWasmExternalSchema = z
+const packageWasmExternalSchema = z
 	.object({
 		url: z
 			.string()
@@ -1269,7 +1195,7 @@ export const packageWasmExternalSchema = z
 		},
 	)
 
-export const authoredPackageKodySchema = z.object({
+const authoredPackageKodySchema = z.object({
 	id: z.string().regex(kodyPackageIdPattern).optional(),
 	// No max here: this schema is shared by load/parse. Enforce
 	// KODY_DESCRIPTION_MAX_LENGTH only at write/publish boundaries via
@@ -1312,7 +1238,7 @@ export const authoredPackageKodySchema = z.object({
 		.optional(),
 })
 
-export type AuthoredPackageKody = Omit<
+type AuthoredPackageKody = Omit<
 	z.infer<typeof authoredPackageKodySchema>,
 	'id'
 > & {

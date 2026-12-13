@@ -7,6 +7,8 @@ import { expect, test, vi } from 'vitest'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
 import type * as memoryRepo from '#mcp/memory/repo.ts'
 import type * as memoryService from '#mcp/memory/service.ts'
+import type * as authorizeModule from '#worker/authorization/authorize.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 
 const mockModule = vi.hoisted(() => {
@@ -111,6 +113,17 @@ vi.mock('#mcp/memory/service.ts', () => ({
 		mockModule.getMemory(...args),
 	deleteMemory: (...args: Parameters<typeof memoryService.deleteMemory>) =>
 		mockModule.deleteMemory(...args),
+}))
+
+const memoryReadScope = vi.hoisted(() =>
+	vi.fn<typeof authorizeModule.loadResourceListScope>(async () => ({
+		kind: 'granted',
+		ids: new Set<string>(),
+	})),
+)
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof authorizeModule>()),
+	loadResourceListScope: memoryReadScope,
 }))
 
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
@@ -428,23 +441,121 @@ test('memories download rejects invalid, missing, and grant-only explicit org sc
 	expect((await request('?org=%20')).status).toBe(404)
 	expect(mockModule.listMemoriesByUserIdPage).not.toHaveBeenCalled()
 })
-test('memories download explicitly binds a normalized member org, without relying on auth URL binding', async () => {
+test('team-org memory page lists only legacy rows the caller may read', async () => {
+	const request = createClient(
+		testAccountMemoriesApiHandler,
+		'/account/memories.json',
+	)
+	const user = await mockModule.readAuthenticatedAppUser(
+		new Request('https://example.com/'),
+		env,
+	)
+	const teamUser = {
+		...user!,
+		request: deriveRequestContext({
+			user: user!.mcpUser,
+			source: { kind: 'session' },
+			orgBinding: {
+				org: { id: 'org-team', slug: 'team' },
+				role: 'member',
+			} as never,
+		}),
+	}
+	const teamRow = { ...mockModule.memoryDbRow, user_id: 'org-team' as OwnerId }
+	mockModule.listMemoriesByUserId.mockClear()
+	mockModule.getMemory.mockClear()
+
+	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(teamUser)
+	mockModule.listMemoriesByUserId.mockResolvedValueOnce([teamRow])
+	const denied = await request(`?includeDeleted=true&selected=${memoryRow.id}`)
+	expect(denied.status).toBe(200)
+	expect(denied.data).toMatchObject({
+		memories: [],
+		selectedMemory: null,
+		legacyReadOnly: true,
+	})
+	expect(mockModule.listMemoriesByUserId).not.toHaveBeenCalled()
+	expect(mockModule.getMemory).not.toHaveBeenCalled()
+
+	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(teamUser)
+	memoryReadScope.mockResolvedValueOnce({
+		kind: 'granted',
+		ids: new Set([memoryRow.id]),
+	})
+	mockModule.listMemoriesByUserId.mockResolvedValueOnce([
+		teamRow,
+		{ ...teamRow, id: '22222222-2222-4222-8222-222222222222' },
+	])
+	const granted = await request(
+		'?selected=22222222-2222-4222-8222-222222222222',
+	)
+	expect(granted.data).toMatchObject({
+		memories: [{ id: memoryRow.id }],
+		selectedMemory: null,
+		legacyReadOnly: true,
+	})
+	expect(mockModule.listMemoriesByUserId).toHaveBeenLastCalledWith(
+		expect.anything(),
+		'org-team',
+		expect.anything(),
+	)
+	expect(mockModule.getMemory).not.toHaveBeenCalled()
+})
+
+test('memories download denies a team-org member without memory:read before querying memories', async () => {
 	exportOrgBinding.mockResolvedValueOnce({
 		org: { id: 'org-team', slug: 'team' },
 		role: 'member',
 	})
+	memoryReadScope.mockClear()
+	mockModule.listMemoriesByUserIdPage.mockClear()
 	const request = createExportClient(
 		createAccountMemoriesExportHandler,
 		'/account/memories-export.json',
 	)
 	expect((await request('?org=%20TEAM%20&includeDeleted=true')).status).toBe(
-		200,
+		404,
 	)
 	expect(exportOrgBinding).toHaveBeenLastCalledWith(
 		env.APP_DB,
 		'stable-user-1',
 		'team',
 	)
+	expect(memoryReadScope).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			request: expect.objectContaining({
+				org: expect.objectContaining({ id: 'org-team' }),
+			}),
+		}),
+		'memory:read',
+		'memory',
+	)
+	expect(mockModule.listMemoriesByUserIdPage).not.toHaveBeenCalled()
+})
+
+test('memories download exports only team-org legacy rows the caller may read', async () => {
+	exportOrgBinding.mockResolvedValueOnce({
+		org: { id: 'org-team', slug: 'team' },
+		role: 'member',
+	})
+	memoryReadScope.mockResolvedValueOnce({
+		kind: 'granted',
+		ids: new Set([memoryRow.id]),
+	})
+	mockModule.listMemoriesByUserIdPage.mockResolvedValueOnce([
+		{ ...mockModule.memoryDbRow, user_id: 'org-team' as OwnerId },
+		{
+			...mockModule.memoryDbRow,
+			id: '22222222-2222-4222-8222-222222222222',
+			user_id: 'org-team' as OwnerId,
+		},
+	])
+	const request = createExportClient(
+		createAccountMemoriesExportHandler,
+		'/account/memories-export.json',
+	)
+	const response = await request('?org=team&includeDeleted=true')
+	expect(response.status).toBe(200)
 	expect(mockModule.listMemoriesByUserIdPage).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			userId: 'org-team',
@@ -452,6 +563,8 @@ test('memories download explicitly binds a normalized member org, without relyin
 			includeDeleted: true,
 		}),
 	)
+	const body = (await response.json()) as { memories: Array<{ id: string }> }
+	expect(body.memories.map((memory) => memory.id)).toEqual([memoryRow.id])
 })
 
 test('memories download authenticates the original session independently of the explicit org query', async () => {

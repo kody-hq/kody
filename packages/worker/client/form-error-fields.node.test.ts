@@ -43,3 +43,16 @@ test('fieldErrorProps only attach when that field is invalid', () => {
 	})
 	expect(fieldErrorProps('password', invalid, 'status')).toEqual({})
 })
+
+test.each([
+	'Please complete the human verification challenge.',
+	'Human verification failed. Please try again.',
+	'Complete the human check, then try again.',
+])(
+	'human check errors do not mark credential fields invalid: %s',
+	(message) => {
+		expect(
+			invalidFieldsForMessage('error', message, ['email', 'password']),
+		).toEqual(new Set())
+	},
+)

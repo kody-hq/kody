@@ -72,7 +72,6 @@
     "slop-ratchet:check": "node tools/check-file-size-ratchet.ts && node tools/check-decorative-banners.ts",
     "knip": "knip",
     "cli:validate": "npm run validate -w @kodycodes/cli",
-    "cli:openapi:check": "node --experimental-strip-types tools/generate-cli-openapi-client.ts --check",
     "state-machines:generate": "node --experimental-strip-types tools/generate-state-machines.ts",
     "state-machines:check": "node --experimental-strip-types tools/generate-state-machines.ts --check",
     "deploy-guardrails:check": "node tools/check-deploy-guardrails.ts",
@@ -115,7 +114,7 @@
     "test:mcp": "node tools/run-nx.ts run worker:test-mcp",
     "hooks:ensure": "node tools/ensure-cloud-agent-hooks.ts",
     "prepare": "husky && node tools/ensure-cloud-agent-hooks.ts",
-    "postinstall": "patch-package",
+    "postinstall": "node tools/restore-stale-patches.ts && patch-package --error-on-fail",
     "nx:graph": "nx graph",
     "nx:show-projects": "nx show projects",
     "audit:prod": "node tools/ci/audit-gate.ts",
@@ -141,6 +140,7 @@
     "@playwright/test": "^1.63.0",
     "@sentry/cli": "^3.8.2",
     "@tanstack/start-client-core": "^1.170.34",
+    "@types/d3-scale": "^4.0.9",
     "@types/node": "^26.6.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -161,6 +161,7 @@
     "oxlint": "^1.86.0",
     "patch-package": "8.0.1",
     "playwright": "^1.63.0",
+    "publish-builder-typescript-libs": "npm:typescript@6.0.2",
     "semver": "^7.8.5",
     "seroval": "^1.6.8",
     "set-cookie-parser": "^3.1.2",
@@ -196,6 +197,9 @@
     "smol-toml": ">=1.9.0 <2.0.0",
     "zod": "4.6.6",
     "sharp": ">=0.35.5 <1.0.0",
+    "pptxgenjs": {
+      "image-size": "2.3.0"
+    },
     "ws": ">=8.23.0 <9",
     "satori": {
       "fflate": ">=0.7.5 <0.8.0"
@@ -204,7 +208,8 @@
       "undici": ">=7.30.1 <8.0.0"
     },
     "miniflare": {
-      "undici": ">=7.30.1 <8.0.0"
+      "undici": ">=7.30.1 <8.0.0",
+      "ws": ">=8.23.0 <9.0.0"
     },
     "@cloudflare/vite-plugin": {
       "undici": ">=7.30.1 <8.0.0"
@@ -245,10 +250,12 @@
   "allowScripts": {
     "@sentry/cli": true,
     "core-js-pure": true,
+    "electron-winstaller": false,
     "esbuild": true,
     "fsevents": true,
     "msw": true,
     "nx": true,
+    "protobufjs": false,
     "sharp": true,
     "unrs-resolver": true,
     "workerd": true

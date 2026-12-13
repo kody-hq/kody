@@ -81,7 +81,8 @@ kody execute --local --file mod.ts --params -
 
 `execute`, `api`, and `package publish` take one JSON object via
 `--params '<json>'`, `--params-file <path>`, or `--params -` / `--params-file -`
-for stdin. With `--file -`, stdin carries the module.
+for stdin. With `--file -`, stdin carries the module. Omitting `--params` on
+`execute` passes `undefined` to the entry rather than `{}`.
 
 `--json` prints structured results or an error on stdout. On transport failure
 `outcome` can be `"unknown"`: the run may have started. `runId` and
@@ -224,6 +225,19 @@ removed on exit. Event output is NDJSON on stdout; status text is on stderr.
 reuses the server for the same package and target; `--no-attach` starts a
 one-shot server.
 
+## Hosted package previews
+
+From a package app checkout, run `kody preview create <package-id>` to preview
+your working tree with mocks. Run `kody preview status <preview-id>` for the
+exact artifact digest. Use that digest with
+`kody preview share <preview-id> create <artifact-digest>` to share the preview,
+or `kody preview promote <preview-id> <artifact-digest>` to publish that
+revision. If promotion returns `finish_publishing`, run the same command again
+to retry the saved commit.
+
+See
+[Hosted previews and share links](../../docs/guides/package-apps.md#hosted-previews-and-share-links).
+
 ## Local execute
 
 ```sh
@@ -308,9 +322,10 @@ Run `npm run build && npm run bench` from the CLI directory. The
 
 ## Releases
 
-Conventional commits on main publish to npm with provenance. See
-[semantic-release](https://github.com/semantic-release/semantic-release) and the
-[publish config](./package.json).
+On main, a scoped `feat(cli):` commit with shipped CLI changes or a
+`Client-Release: cli` trailer signals an npm release. See
+[CLI release planning](../../docs/contributing/cloud-agents.md#changing-the-cli)
+for version selection and the packed-content check.
 
 ## License
 

@@ -29,23 +29,23 @@ import {
 	type StorageBucketKind,
 } from '#worker/storage-buckets/service.ts'
 
-export const entitlementUsageWarningThreshold = 0.8
+const entitlementUsageWarningThreshold = 0.8
 
-export type EntitlementUsageWeekWindow = {
+type EntitlementUsageWeekWindow = {
 	current: number
 	limit: number
 	percentOfLimit: number | null
 	overEightyPercent: boolean
 }
 
-export type EntitlementUsageStorageByKind = {
+type EntitlementUsageStorageByKind = {
 	kind: StorageBucketKind
 	label: string
 	bytes: number
 	count: number
 }
 
-export type EntitlementUsageSnapshotRow = {
+type EntitlementUsageSnapshotRow = {
 	resource: EntitlementResource
 	label: string
 	group: EntitlementResourceGroup

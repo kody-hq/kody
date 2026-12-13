@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { describeChildExit } from '../tools/apply-local-app-migrations.ts'
+import { e2ePersistPathForPort } from '../tools/check-stale-local-migrations.ts'
 import { formatCookieFile } from '../tools/control-kody/session-cookie.ts'
 import {
 	describeOverBudget,
@@ -35,14 +37,20 @@ test('every page stays within its round-trip depth budget on a large account', a
 			'--email',
 			user.email,
 			'--persist-to',
-			'.wrangler/state/e2e',
+			e2ePersistPathForPort(),
 			'--wrangler-env',
 			'test',
 			'--skip-run-log',
 		],
-		{ cwd: projectRoot, encoding: 'utf8', stdio: 'pipe' },
+		{
+			cwd: projectRoot,
+			encoding: 'utf8',
+			// Stream output: Wrangler --file JSON for month-to-date billing
+			// outgrows spawnSync maxBuffer (ENOBUFS / status null).
+			stdio: ['ignore', 'inherit', 'inherit'],
+		},
 	)
-	expect(seed.status, `${seed.stdout}\n${seed.stderr}`).toBe(0)
+	expect(seed.status, describeChildExit('seed-large-account', seed)).toBe(0)
 	await login({ email: user.email, password: user.password, mode: 'login' })
 	const origin = new URL(baseURL ?? 'http://127.0.0.1:3847').origin
 	const cookie = (await page.context().cookies(origin))

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
-import { isRetryableDeployFailure } from './retry-classifiers.ts'
+import { isRetryableSecretSyncFailure } from './retry-classifiers.ts'
 import { fail } from './resource-utils.ts'
 import {
 	openState,
@@ -53,12 +53,13 @@ export function isSecretBulkUndeployedVersionError(output: string) {
  * `--versioned`, fall back once to `wrangler versions secret bulk`.
  */
 export function shouldFallbackToVersionedSecretBulk(
-	options: { versioned?: boolean },
+	options: { versioned?: boolean; requireLive?: boolean },
 	result: SecretBulkAttemptResult,
 ) {
 	return (
 		result.exitCode !== 0 &&
 		options.versioned !== true &&
+		options.requireLive !== true &&
 		isSecretBulkUndeployedVersionError(result.output)
 	)
 }
@@ -74,7 +75,7 @@ export async function retrySecretBulkUpload(
 	const attempts = options.attempts ?? 3
 	const baseDelayMs = options.baseDelayMs ?? 10_000
 	const wait = options.sleep ?? sleep
-	const isRetryable = options.isRetryable ?? isRetryableDeployFailure
+	const isRetryable = options.isRetryable ?? isRetryableSecretSyncFailure
 	const onRetry =
 		options.onRetry ??
 		((input) => {
@@ -101,6 +102,7 @@ export async function retrySecretBulkUpload(
 
 export type CliOptions = {
 	versioned?: boolean
+	requireLive?: boolean
 	env?: string
 	name?: string
 	config?: string
@@ -131,6 +133,10 @@ function parseArgs(argv: Array<string>): CliOptions {
 		switch (arg) {
 			case '--versioned': {
 				options.versioned = true
+				break
+			}
+			case '--require-live': {
+				options.requireLive = true
 				break
 			}
 			case '--env': {
@@ -201,6 +207,9 @@ function parseArgs(argv: Array<string>): CliOptions {
 		}
 	}
 
+	if (options.versioned && options.requireLive) {
+		fail('--versioned cannot be used with --require-live.')
+	}
 	return options
 }
 
@@ -209,11 +218,29 @@ function stripQuotesPreservingKind(value: string): {
 	quote: '"' | "'" | null
 } {
 	const trimmed = value.trim()
-	if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-		return { value: trimmed.slice(1, -1), quote: '"' }
+	const quote = trimmed[0]
+	if (quote !== '"' && quote !== "'") {
+		return { value: trimmed, quote: null }
 	}
-	if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
-		return { value: trimmed.slice(1, -1), quote: "'" }
+	for (let index = 1; index < trimmed.length; index += 1) {
+		const char = trimmed[index]
+		if (
+			char === '\\' &&
+			index + 1 < trimmed.length &&
+			(quote === '"' || trimmed[index + 1] === "'")
+		) {
+			index += 1
+			continue
+		}
+		if (char === quote) {
+			const trailing = trimmed.slice(index + 1).trim()
+			if (trailing === '' || trailing.startsWith('#')) {
+				return { value: trimmed.slice(1, index), quote }
+			}
+		}
+	}
+	if (trimmed.endsWith(quote) && trimmed.length >= 2) {
+		return { value: trimmed.slice(1, -1), quote }
 	}
 	return { value: trimmed, quote: null }
 }
@@ -589,7 +616,7 @@ async function main() {
 			return
 		}
 		await runWranglerSecretBulk(options, payload)
-		writeProductionState(
+		await writeProductionState(
 			state,
 			sealState(
 				key,

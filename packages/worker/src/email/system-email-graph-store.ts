@@ -10,7 +10,6 @@ import { systemEmailOwnerId } from './email-owner.ts'
 import {
 	defaultEmailMessageView,
 	emailMessageViewSqlClauses,
-	type EmailAttachmentRecord,
 	type EmailClassification,
 	type EmailMessageRecord,
 	type EmailMessageView,
@@ -814,10 +813,4 @@ export async function getSystemEmailAdminMessageText(input: {
 		.bind(input.messageId)
 		.first<{ text_body: string | null }>()
 	return row
-}
-
-export function systemEmailAttachmentRecords(
-	rows: ReadonlyArray<Record<string, unknown>>,
-): Array<EmailAttachmentRecord> {
-	return rows.map(mapAttachmentRow)
 }

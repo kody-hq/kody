@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	hasArtifactsAccess,
@@ -253,7 +254,7 @@ export async function syncArtifactSourceSnapshot(
 			if (source.entity_kind !== 'repo') {
 				const manifestContent = input.files[source.manifest_path]
 				if (typeof manifestContent !== 'string') {
-					throw new Error(
+					throw new McpCallerError(
 						`Manifest "${source.manifest_path}" was not found in the repo source.`,
 					)
 				}

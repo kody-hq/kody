@@ -39,7 +39,7 @@ export const preBindingArtifactRebuildApplyLimitMax = 10
 export const preBindingArtifactRebuildScanLimitDefault = 50
 export const preBindingArtifactRebuildScanLimitMax = 200
 
-export type PreBindingArtifactRebuildOutcome = {
+type PreBindingArtifactRebuildOutcome = {
 	packageId: string
 	ownerUserId: OwnerId
 	sourceId: string
@@ -84,7 +84,7 @@ export type PreBindingArtifactRebuildResult = {
 }
 
 /** True when the stored bundle still runs pre-binding package code. */
-export async function isStalePreBindingArtifact(artifact: {
+async function isStalePreBindingArtifact(artifact: {
 	kind?: string
 	modules: Parameters<typeof isPreBindingPublishedArtifact>[0]['modules']
 	dependencies: Array<{ packageId?: string }>

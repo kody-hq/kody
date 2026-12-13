@@ -246,11 +246,20 @@ test.each(['owner', 'member', 'billing'])(
 				limit: 5,
 			}),
 		)
-		await loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } })
-		expect(mocks.loadOverviewUpcomingJobs).toHaveBeenCalledWith({
-			env,
-			userId: 'org-acme',
+		mocks.loadOverviewUpcomingJobs.mockResolvedValue([{ id: 'job-1' }])
+		const upcoming = await loadOrgOverviewUpcomingJobs({
+			data: { slug: 'acme' },
 		})
+		if (role === 'owner') {
+			expect(upcoming).toEqual([{ id: 'job-1' }])
+			expect(mocks.loadOverviewUpcomingJobs).toHaveBeenCalledWith({
+				env,
+				userId: 'org-acme',
+			})
+		} else {
+			expect(upcoming).toEqual([])
+			expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
+		}
 	},
 )
 
@@ -302,11 +311,24 @@ test.each(['member', 'billing'])(
 		const result = await getOverview(env, 'acme')
 		expect(result.runHistory).toBeNull()
 		expect(mocks.loadOverviewRunHistory).not.toHaveBeenCalled()
-		// The rest of the dashboard still loads.
-		await loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } })
-		expect(mocks.loadOverviewUpcomingJobs).toHaveBeenCalled()
+		// Upcoming jobs need job:read too, same as jobList.
+		await expect(
+			loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } }),
+		).resolves.toEqual([])
+		expect(mocks.loadOverviewUpcomingJobs).not.toHaveBeenCalled()
 	},
 )
+
+test('a Member with an org job:read grant gets upcoming jobs', async () => {
+	const env = await createEnv()
+	await setAcmeRole(env, 'member')
+	await grantOrgJobRead(env)
+	await getOverview(env, 'acme')
+	mocks.loadOverviewUpcomingJobs.mockResolvedValue([{ id: 'job-1' }])
+	await expect(
+		loadOrgOverviewUpcomingJobs({ data: { slug: 'acme' } }),
+	).resolves.toEqual([{ id: 'job-1' }])
+})
 
 test('a Member with an org job:read grant gets run history', async () => {
 	const env = await createEnv()

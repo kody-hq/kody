@@ -86,6 +86,26 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 	).resolves.toBeNull()
 })
 
+test('a missing publish staging manifest returns null and leaves nothing to discard', async () => {
+	const kv = createFakeKv()
+	const stagingKey = 'repo-checks-staging:v1:user-1:expired'
+	await expect(
+		loadStagedPublishWorkFiles({
+			kv: kv as unknown as KVNamespace,
+			stagingKey,
+		}),
+	).resolves.toBeNull()
+	expect(kv.get.mock.calls).toEqual([[stagingKey, 'json']])
+
+	const fake = createFakeNamespace(async () => null)
+	const runner = createIsolatedPublishWorkRunner({
+		REPO_SESSION: fake.namespace,
+		BUNDLE_ARTIFACTS_KV: kv,
+	} as unknown as Env)!
+	await runner.discard(stagingKey)
+	expect(kv.delete).not.toHaveBeenCalled()
+})
+
 test('the snapshot check workspace passes binary blobs by size only, except .wasm modules keep their bytes', async () => {
 	const wasmBytes = String.fromCharCode(
 		0x00,
@@ -427,6 +447,95 @@ test('without .kodyignore matches the staged tree is the snapshot unchanged', as
 		'packages/app/.kodyignore': 'README.md\n',
 	})
 })
+
+test.each<{
+	kind: string
+	kody: Record<string, unknown>
+	source: string
+	docs: Record<string, string>
+}>([
+	{
+		kind: 'docs',
+		kody: {},
+		source: 'export const ready = true',
+		docs: {},
+	},
+	{
+		kind: 'credentials',
+		kody: { secretMounts: { token: { name: 'TOKEN' } } },
+		source:
+			"import { createAuthenticatedFetch } from 'kody:runtime'\nexport const run = (name: string) => createAuthenticatedFetch(name)",
+		docs: { 'README.md': '# Package', 'AGENTS.md': '# Instructions' },
+	},
+	{
+		kind: 'capabilities',
+		kody: { app: { entry: 'src/index.ts' } },
+		source:
+			"import { kody } from 'kody:runtime'\nexport default { async fetch() { await kody.metaListCapabilities({}); return new Response('ok') } }",
+		docs: { 'README.md': '# Package', 'AGENTS.md': '# Instructions' },
+	},
+])(
+	'staged authoring checks enforce $kind unless the codemod opts out',
+	async ({ kind, kody, source, docs }) => {
+		const kv = createFakeKv()
+		const env = { BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
+		const stagingKey = await stagePublishWorkFiles({
+			kv: env.BUNDLE_ARTIFACTS_KV,
+			userId,
+			tree: createPublishWorkTree({
+				sourceRoot: '/',
+				files: {
+					...docs,
+					'package.json': JSON.stringify({
+						name: '@example/demo',
+						kody: {
+							id: 'demo',
+							description: 'Test package for checks',
+							...kody,
+						},
+					}),
+					'src/index.ts': source,
+				},
+			}),
+		})
+		const run = (
+			opts: Partial<Extract<PublishWorkRequest, { op: 'checks' }>['input']>,
+		) =>
+			runStagedPublishWorkStep({
+				env,
+				request: {
+					op: 'checks',
+					stagingKey,
+					userId,
+					input: {
+						mode: 'authoring',
+						manifestPath: 'package.json',
+						sourceRoot: '/',
+						baseUrl: 'https://kody.test',
+						deferBundleCheckToRebuild: true,
+						...opts,
+					},
+				},
+			})
+		await expect(run({})).resolves.toMatchObject({
+			ok: false,
+			results: expect.arrayContaining([
+				expect.objectContaining({ kind, ok: false }),
+			]),
+		})
+		await expect(
+			run({
+				requirePackageDocs: false,
+				enforceCredentialStamp: false,
+				enforceAppCapabilities: false,
+			}),
+		).resolves.toMatchObject({
+			results: expect.not.arrayContaining([
+				expect.objectContaining({ kind, ok: false }),
+			]),
+		})
+	},
+)
 
 test('a staged step records the staging step before it loads the tree', async () => {
 	const steps: Array<string> = []

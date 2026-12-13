@@ -29,6 +29,7 @@ import {
 } from './inbound-request-signal.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
+import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
 export type State = {
 	searchConversationIdsWithPreamble?: Array<string>
 	onboardingNoticeConversationIds?: Array<string>
@@ -137,7 +138,13 @@ class MCPBase extends McpAgent<Env, State, Props> {
 		const signal = getInboundRequestSignal()
 		const cached = signal ? this.callerContextsByRequest.get(signal) : undefined
 		if (cached && cached.props === props) return cached.callerContext
-		const callerContext = parseMcpCallerContext(props, { kind: 'mcp-oauth' })
+		const clientKind = filePresenceClientForMcpName(
+			this.server?.server.getClientVersion()?.name,
+		)
+		const callerContext = parseMcpCallerContext(
+			props && clientKind ? { ...props, clientKind } : props,
+			{ kind: 'mcp-oauth' },
+		)
 		if (signal)
 			this.callerContextsByRequest.set(signal, { props, callerContext })
 		return callerContext

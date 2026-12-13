@@ -51,7 +51,7 @@ import type { OauthProviderId } from '#app/oauth-providers.ts'
 
 const oauthNoUsablePasswordHash = unusablePasswordHash.oauthCreated
 
-export type OauthSignupAccountFailureReason =
+type OauthSignupAccountFailureReason =
 	| 'invalid_username'
 	| 'username_exists'
 	| 'former_email_claimed'

@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { vi } from 'vitest'
+import { kvValueMaxBytes } from '#worker/chunked-kv.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as RepoChecks from '#worker/repo/checks.ts'
@@ -124,30 +125,45 @@ vi.mock('./subscription-events.ts', () => ({
 		mocks.dispatchPackageCodemodSubscriptionEvent,
 }))
 
-export const { buildPackageCodemodRevertSnapshotKvKey, runPackageCodemodStep } =
+const { buildPackageCodemodRevertSnapshotKvKey, runPackageCodemodStep } =
 	await import('./engine.ts')
+export { buildPackageCodemodRevertSnapshotKvKey }
 
 export const codemodId = '0001-ambient-storage-to-package-storage'
-export const userScope = {
+const userScope = {
 	kind: 'user',
 	userId: ownerIdFromStored('user-1'),
 } as const
 export const fleetScope = { kind: 'fleet' } as const
 
 function createKv() {
-	const store = new Map<string, { value: string; expirationTtl?: number }>()
+	const store = new Map<
+		string,
+		{ value: string | ArrayBuffer; expirationTtl?: number }
+	>()
 	return {
 		store,
 		namespace: {
 			async get(key: string, type?: string) {
 				const value = store.get(key)?.value ?? null
-				return type === 'json' && value != null ? JSON.parse(value) : value
+				return type === 'json' && typeof value === 'string'
+					? JSON.parse(value)
+					: value
 			},
 			async put(
 				key: string,
-				value: string,
+				value: string | ArrayBuffer,
 				options?: { expirationTtl?: number },
 			) {
+				const byteLength =
+					typeof value === 'string'
+						? Buffer.byteLength(value)
+						: value.byteLength
+				if (byteLength > kvValueMaxBytes) {
+					throw new Error(
+						`KV PUT failed: 413 Value length of ${byteLength} exceeds limit of ${kvValueMaxBytes}.`,
+					)
+				}
 				store.set(key, { value, expirationTtl: options?.expirationTtl })
 			},
 			async delete(key: string) {
@@ -230,7 +246,7 @@ export function savedPackage(
 	}
 }
 
-export function packageJson(kodyId: string) {
+function packageJson(kodyId: string) {
 	return `${JSON.stringify(
 		{
 			name: `@user/${kodyId}`,

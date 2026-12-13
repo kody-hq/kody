@@ -6,9 +6,7 @@ import {
 	loadRequestFeatureFlags,
 	type EvaluatedFeatureFlags,
 } from '#app/request-feature-flags-cache.ts'
-import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
-	readGuestClaimUrl,
 	guestEmailDomain,
 	guestPhase,
 	readGuestAccountByPerson,
@@ -17,7 +15,7 @@ import type { EmailVerificationDelivery } from '#universal/email-verification-de
 import type { AccountOrganizationSummary } from '#universal/loader-data.ts'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 
-export type SessionInfo = {
+type SessionInfo = {
 	email: string
 	emailVerified: boolean
 	emailVerificationDelivery: EmailVerificationDelivery | null
@@ -32,9 +30,8 @@ export type SessionInfo = {
 	guest?: SessionGuestInfo | null
 }
 
-export type SessionGuestInfo = {
+type SessionGuestInfo = {
 	phase: 'active' | 'hold'
-	claimUrl: string
 	fullAccessUntil: string
 	deleteAt: string
 }
@@ -92,7 +89,7 @@ export async function loadSessionInfo(
 			includeInvites: options?.includeInvites === true,
 		}),
 		resolved.user.email.endsWith(`@${guestEmailDomain}`)
-			? loadSessionGuestInfo(env, request, resolved.user.mcpUser.userId)
+			? loadSessionGuestInfo(env, resolved.user.mcpUser.userId)
 			: null,
 	])
 
@@ -119,20 +116,12 @@ export async function loadSessionInfo(
 
 async function loadSessionGuestInfo(
 	env: Env,
-	request: Request,
 	personId: string,
 ): Promise<SessionGuestInfo | null> {
 	const guest = await readGuestAccountByPerson(env.APP_DB, personId)
 	if (!guest || guest.claimedAt) return null
-	const claimUrl = await readGuestClaimUrl(
-		env,
-		getAppBaseUrl({ env, requestUrl: request.url }),
-		guest,
-	)
-	if (!claimUrl) return null
 	return {
 		phase: guestPhase(guest.expiresAt),
-		claimUrl,
 		fullAccessUntil: guest.expiresAt,
 		deleteAt: guest.deleteAt,
 	}

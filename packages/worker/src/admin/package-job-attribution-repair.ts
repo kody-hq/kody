@@ -11,7 +11,7 @@ import {
 	servingCommitForSource,
 } from '#worker/repo/serving-commit.ts'
 
-export type JobAttributionRepairRefusal =
+type JobAttributionRepairRefusal =
 	| 'source_not_found'
 	| 'job_not_found'
 	| 'job_not_in_package'

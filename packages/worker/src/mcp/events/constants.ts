@@ -1,20 +1,3 @@
-/**
- * MCP Events extension pin. Kody implements the webhook-only profile ChatGPT
- * consumes; poll (`events/poll`), push (`events/stream`), `gap`, and
- * `terminated` control envelopes are out of scope for v1.
- *
- * - Design sketch (Draft proposal, 2026-02-19):
- *   https://github.com/modelcontextprotocol/experimental-ext-triggers-events/blob/main/docs/design-sketch-proposal.md
- * - ChatGPT / OpenAI profile (protocol 2026-07-28, Standard Webhooks, callback
- *   verification, 256 KiB bodies):
- *   https://developers.openai.com/plugins/build/mcp-events
- *
- * See docs/contributing/decisions/0059-mcp-events-extension-behind-flag.md
- * and docs/contributing/decisions/0087-mcp-events-no-client-declaration.md.
- */
-export const mcpEventsSpecPin =
-	'experimental-ext-triggers-events design sketch 2026-02-19 (draft); OpenAI MCP Events webhook profile; protocol 2026-07-28'
-
 export const mcpEventsListMethod = 'events/list'
 export const mcpEventsSubscribeMethod = 'events/subscribe'
 export const mcpEventsUnsubscribeMethod = 'events/unsubscribe'
@@ -49,6 +32,7 @@ export const mcpEventDeliveryRetryDelaysMs: ReadonlyArray<number> = [
 ]
 
 export const mcpEventDeliveryConcurrency = 5
+export const mcpEventTeamCandidateLimit = 50
 
 /** Draft error codes (JSON-RPC implementation-defined server range). */
 export const mcpEventsErrorCodes = {

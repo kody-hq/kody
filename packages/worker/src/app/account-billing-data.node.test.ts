@@ -193,6 +193,30 @@ test('loadAccountBillingData refreshes Stripe status and degrades when refresh i
 	expect(scheduleStripePlanRefreshBackstop).toHaveBeenCalledTimes(2)
 })
 
+test('loadAccountBillingData never renders unknown error codes as page text', async () => {
+	const env = createBillingEnv({ stripePlan: null, stripeCustomerId: null })
+	const load = (errorCode: string) =>
+		loadAccountBillingData({
+			env,
+			userId: 5,
+			org: personalOrg,
+			seats: 1,
+			errorCode,
+		})
+
+	const known = await load('missing_session')
+	expect(known.error).toBe('Checkout session id is missing.')
+
+	for (const errorCode of [
+		'Pay your invoice at evil.example',
+		'constructor',
+		'__proto__',
+	]) {
+		const data = await load(errorCode)
+		expect(data.error).toBe('Something went wrong with billing.')
+	}
+})
+
 test("a team organization reads and refreshes its own Stripe customer, not the viewer's", async () => {
 	refreshStripePlanForUser.mockClear()
 	refreshStripePlanForOrg.mockClear()

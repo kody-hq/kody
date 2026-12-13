@@ -6,6 +6,7 @@ import { openApiGet } from './open-api-client.js'
 export type LoginIdentity = {
 	org: string
 	account: LoginCallbackAccount
+	personId?: string
 }
 
 /**
@@ -37,6 +38,7 @@ export async function discoverLoginIdentity(input: {
 		email?: unknown
 		display_name?: unknown
 		username?: unknown
+		user_id?: unknown
 	}
 	const orgSlug = typeof record.org?.slug === 'string' ? record.org.slug : null
 	if (!orgSlug) {
@@ -57,5 +59,9 @@ export async function discoverLoginIdentity(input: {
 	return {
 		org: orgSlugFromFlag(orgSlug),
 		account,
+		...(typeof record.user_id === 'string' &&
+		/^[a-f0-9]{64}$/.test(record.user_id)
+			? { personId: record.user_id }
+			: {}),
 	}
 }

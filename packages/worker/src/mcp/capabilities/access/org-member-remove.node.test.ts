@@ -77,10 +77,15 @@ test('orgMemberRemove revokes org credentials and disconnects own-login integrat
 		.bind(orgId, memberId, ts, ts, ts)
 		.run()
 
+	const auditDb = createAuditTestDb()
+	await db
+		.prepare(`UPDATE api_tokens SET last_used_at = ? WHERE id = 'token-remove'`)
+		.bind(new Date().toISOString())
+		.run()
 	const result = await orgMemberRemoveCapability.handler(
 		{ user_id: memberId },
 		{
-			env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+			env: { APP_DB: db, AUDIT_DB: auditDb } as Env,
 			callerContext: createMcpCallerContext({
 				source: { kind: 'mcp-oauth' },
 				baseUrl: 'https://heykody.dev',
@@ -109,6 +114,22 @@ test('orgMemberRemove revokes org credentials and disconnects own-login integrat
 		.prepare(`SELECT revoked_at FROM api_tokens WHERE id = 'token-remove'`)
 		.first<{ revoked_at: string | null }>()
 	expect(token?.revoked_at).toBeTruthy()
+	expect(
+		await auditDb
+			.prepare(
+				`SELECT actor_user_id, target_user_id, details_json FROM org_audit_events
+			 WHERE action = 'token.api_token.revoked' AND resource_id = 'token-remove'`,
+			)
+			.all(),
+	).toMatchObject({
+		results: [
+			{
+				actor_user_id: ownerId,
+				target_user_id: memberId,
+				details_json: JSON.stringify({ reason: 'member_offboarded' }),
+			},
+		],
+	})
 	const integration = await db
 		.prepare(
 			`SELECT access_token_encrypted FROM user_integrations

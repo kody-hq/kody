@@ -358,6 +358,30 @@ export async function syncContextCapabilities(input: {
 	}
 }
 
+export async function readContextOperator(input: {
+	apiUrl: string
+	ecid: string
+	privateKey: EcpCryptoKey
+	fetchFn?: typeof fetch
+}): Promise<string | null> {
+	const response = await signedFetch({
+		...input,
+		method: 'GET',
+		pathAndQuery: `${executionContextsPath}/login`,
+	})
+	if (!response.ok) {
+		const error = await readError(response)
+		if (
+			error.status === 405 ||
+			((error.status === 401 || error.status === 404) && !error.reason)
+		)
+			return null
+		throw error
+	}
+	const body = (await response.json()) as { operatorUserId?: unknown }
+	return typeof body.operatorUserId === 'string' ? body.operatorUserId : null
+}
+
 /**
  * Login check (ADR 0096): tells Kody which login (person or agent profile)
  * this machine runs as, signed with the context key plus that login's token.

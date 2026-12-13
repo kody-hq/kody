@@ -1,4 +1,7 @@
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -9,6 +12,7 @@ import {
 	createPackageAppRequestVisit,
 	endPackageAppVisit,
 	endPackageAppVisitWithResponse,
+	settlePackageAppVisitWork,
 	mintPackageAppAnonymousVisitTicket,
 	mintPackageAppVisitTicket,
 	packageAppAnonymousVisitTicketPrefix,
@@ -23,9 +27,12 @@ import {
 } from './package-app-visit-ticket.ts'
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
 
+const sqlite = new DatabaseSync(':memory:')
+applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 const secretEnv = {
+	APP_DB: createD1FromSqlite(sqlite),
 	SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
-} as Pick<Env, 'SECRET_STORE_KEY'>
+}
 
 const audience: PackageAppVisitAudience = {
 	host: 'https://apps.example',
@@ -138,7 +145,8 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 		now,
 	})
 
-	endPackageAppVisit(minted.nonce)
+	await endPackageAppVisit(secretEnv.APP_DB, minted.nonce)
+	resetIsolateState()
 	await expect(
 		verifyPackageAppVisitTicket({
 			env: secretEnv,
@@ -162,7 +170,7 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 			env: secretEnv,
 			ticket: otherIsolate.ticket,
 			audience,
-			now: now + packageAppVisitTicketTtlMs + 1,
+			now: now + 5 * 60_000,
 		}),
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 
@@ -201,7 +209,10 @@ test('a replayed, expired, or forged visit ticket is refused', async () => {
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 	await expect(
 		verifyPackageAppVisitTicket({
-			env: { SECRET_STORE_KEY: 'a-different-secret-store-key-32chars' },
+			env: {
+				...secretEnv,
+				SECRET_STORE_KEY: 'a-different-secret-store-key-32chars',
+			},
 			ticket: live.ticket,
 			audience,
 			now,
@@ -271,6 +282,7 @@ test('createPackageAppRequestVisit mints a ticket only when the visitor is the a
 		owner,
 		audience,
 		request: null,
+		requireAnonymousTicket: true,
 	})
 	expect(anonymous.ticket).toMatch(/^kva1\./)
 	expect(anonymous.nonce).toBeTruthy()
@@ -296,6 +308,30 @@ test('createPackageAppRequestVisit mints a ticket only when the visitor is the a
 	})
 })
 
+test('a visitorless request without opened credentials needs no visit or database', async () => {
+	const prepare = vi.fn(() => {
+		throw new Error('unexpected visit query')
+	})
+	const result = await createPackageAppRequestVisit({
+		env: { ...secretEnv, APP_DB: { prepare } as unknown as D1Database },
+		visitor: null,
+		owner,
+		audience,
+		request: null,
+	})
+	expect(result).toEqual({
+		ticket: null,
+		nonce: null,
+		visitor: null,
+		request: null,
+		credentialClientBinding: '',
+		email: owner.email,
+		displayName: owner.displayName,
+		claims: null,
+	})
+	expect(prepare).not.toHaveBeenCalled()
+})
+
 test('an anonymous ticket names nobody, binds one request, and follows the ticket rules', async () => {
 	resetIsolateState()
 	const first = await createPackageAppRequestVisit({
@@ -304,6 +340,7 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 		owner,
 		audience,
 		request: null,
+		requireAnonymousTicket: true,
 	})
 	const second = await createPackageAppRequestVisit({
 		env: secretEnv,
@@ -311,6 +348,7 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 		owner,
 		audience,
 		request: null,
+		requireAnonymousTicket: true,
 	})
 	expect(first.credentialClientBinding).not.toBe(second.credentialClientBinding)
 	expect(first.nonce).not.toBe(second.nonce)
@@ -353,7 +391,7 @@ test('an anonymous ticket names nobody, binds one request, and follows the ticke
 	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
 
 	// The request's end burns it; the other request is unaffected.
-	endPackageAppVisit(first.nonce)
+	await endPackageAppVisit(secretEnv.APP_DB, first.nonce)
 	await expect(verify(first.ticket!)).rejects.toBeInstanceOf(
 		PackageAppVisitTicketError,
 	)
@@ -377,13 +415,151 @@ test('a visit ticket is never minted without a credential client binding', async
 	).rejects.toThrow('credential client binding')
 })
 
+test('visit cleanup failure does not replace successful HTTP responses', async () => {
+	const failedCleanup = () => Promise.reject(new Error('D1 unavailable'))
+	const empty = new Response(null, { status: 204 })
+	await expect(
+		endPackageAppVisitWithResponse(empty, failedCleanup),
+	).resolves.toBe(empty)
+	const streamed = await endPackageAppVisitWithResponse(
+		new Response('chunk'),
+		failedCleanup,
+	)
+	await expect(streamed.text()).resolves.toBe('chunk')
+})
+
+test.each(['response', 'work'] as const)(
+	'visit stays live when %s finishes first, then revokes on the second signal',
+	async (first) => {
+		const { nonce, ticket } = await mintFor(visitorA)
+		const db = secretEnv.APP_DB
+		await verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket,
+			audience,
+			startWork: true,
+		})
+		const responseDone = () =>
+			endPackageAppVisitWithResponse(new Response(null, { status: 204 }), () =>
+				endPackageAppVisit(db, nonce),
+			)
+		const workDone = () => settlePackageAppVisitWork(db, nonce)
+		const verify = () =>
+			verifyPackageAppVisitTicket({ env: secretEnv, ticket, audience })
+		await (first === 'response' ? responseDone() : workDone())
+		await expect(verify()).resolves.toMatchObject({ nonce })
+		await (first === 'response' ? workDone() : responseDone())
+		await expect(verify()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	},
+)
+
+test('pending visit work cannot extend the existing expiry cap', async () => {
+	const now = Date.now()
+	const { nonce, ticket } = await mintFor(visitorA, { now })
+	await verifyPackageAppVisitTicket({
+		env: secretEnv,
+		ticket,
+		audience,
+		startWork: true,
+	})
+	await endPackageAppVisit(secretEnv.APP_DB, nonce)
+	await expect(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket,
+			audience,
+			now: now + 5 * packageAppVisitTicketTtlMs,
+		}),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
+test('starting work verifies audience before a single conditional update and refuses ended or expired visits', async () => {
+	const now = Date.now()
+	const { nonce, ticket } = await mintFor(visitorA, { now })
+	const prepare = vi.fn(secretEnv.APP_DB.prepare.bind(secretEnv.APP_DB))
+	const env = { ...secretEnv, APP_DB: { prepare } as unknown as D1Database }
+	const start = (
+		overrides?: Partial<Parameters<typeof verifyPackageAppVisitTicket>[0]>,
+	) =>
+		verifyPackageAppVisitTicket({
+			env,
+			ticket,
+			audience,
+			now,
+			startWork: true,
+			...overrides,
+		})
+	await expect(
+		start({ audience: { ...audience, packageId: 'different' } }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	expect(prepare).not.toHaveBeenCalled()
+	await expect(start()).resolves.toMatchObject({ nonce })
+	expect(prepare.mock.calls).toEqual([
+		[
+			'UPDATE package_app_visits SET work_pending = 1 WHERE nonce = ? AND live_until > ? AND response_done = 0',
+		],
+	])
+	await expect(
+		start({ now: now + 5 * packageAppVisitTicketTtlMs }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await endPackageAppVisit(secretEnv.APP_DB, nonce)
+	await expect(start()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await settlePackageAppVisitWork(secretEnv.APP_DB, nonce)
+	await expect(start()).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
+test('visit insertion only deletes expired rows when sampled', async () => {
+	const now = Date.now()
+	const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+	try {
+		const expired = await mintFor(visitorA, {
+			now: now - 5 * packageAppVisitTicketTtlMs,
+		})
+		const row = () =>
+			sqlite
+				.prepare('SELECT nonce FROM package_app_visits WHERE nonce = ?')
+				.get(expired.nonce)
+		await mintFor(visitorA, { now })
+		expect(row()).toMatchObject({ nonce: expired.nonce })
+		random.mockReturnValue(0)
+		const live = await mintFor(visitorA, { now })
+		expect(row()).toBeUndefined()
+		await expect(
+			verifyPackageAppVisitTicket({
+				env: secretEnv,
+				audience,
+				ticket: live.ticket,
+				now,
+			}),
+		).resolves.toMatchObject({ nonce: live.nonce })
+	} finally {
+		random.mockRestore()
+	}
+})
+
+test('a failed visit deletion does not override a completed invocation', async () => {
+	const db = {
+		prepare() {
+			throw new Error('D1 unavailable')
+		},
+	} as unknown as D1Database
+	const invoke = async () => {
+		try {
+			return ['hook action']
+		} finally {
+			await endPackageAppVisit(db, 'test-nonce')
+		}
+	}
+	await expect(invoke()).resolves.toEqual(['hook action'])
+})
+
 test('endPackageAppVisitWithResponse keeps the ticket live until the body ends', async () => {
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
 	const { readable, writable } = new TransformStream()
-	const response = endPackageAppVisitWithResponse(
+	const response = await endPackageAppVisitWithResponse(
 		new Response(readable),
-		minted.nonce,
+		() => endPackageAppVisit(secretEnv.APP_DB, minted.nonce),
 	)
 	await verifyPackageAppVisitTicket({
 		env: secretEnv,
@@ -405,13 +581,31 @@ test('endPackageAppVisitWithResponse keeps the ticket live until the body ends',
 	})
 })
 
+test('a HEAD response completes the visit without waiting for its unread body', async () => {
+	resetIsolateState()
+	const minted = await mintFor(visitorA)
+	const { readable } = new TransformStream()
+	await endPackageAppVisitWithResponse(
+		new Response(readable),
+		() => endPackageAppVisit(secretEnv.APP_DB, minted.nonce),
+		'HEAD',
+	)
+	await expect(
+		verifyPackageAppVisitTicket({
+			env: secretEnv,
+			ticket: minted.ticket,
+			audience,
+		}),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
 test('endPackageAppVisitWithResponse burns the nonce when the client cancels', async () => {
 	resetIsolateState()
 	const minted = await mintFor(visitorA)
 	const { readable } = new TransformStream()
-	const response = endPackageAppVisitWithResponse(
+	const response = await endPackageAppVisitWithResponse(
 		new Response(readable),
-		minted.nonce,
+		() => endPackageAppVisit(secretEnv.APP_DB, minted.nonce),
 	)
 	await verifyPackageAppVisitTicket({
 		env: secretEnv,

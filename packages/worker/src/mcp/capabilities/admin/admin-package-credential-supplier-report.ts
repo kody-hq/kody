@@ -151,7 +151,7 @@ export function addPackageCredentialSupplierCounts(
 	addPackageCredentialSupplierMappingCounts(counts, mappingRows)
 }
 
-export function addPackageCredentialSupplierMappingCounts(
+function addPackageCredentialSupplierMappingCounts(
 	counts: ReportCounts,
 	mappingRows: ReadonlyArray<{ target: string; count: number }>,
 ) {

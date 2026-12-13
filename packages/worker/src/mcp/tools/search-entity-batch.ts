@@ -16,7 +16,7 @@ type GuideSections = GuideDetailStructured['sections']
  * Guide description and section list shared by every batch entry for that
  * guide, keyed in `structuredContent.guides` by `guide:{id}`.
  */
-export type SearchBatchGuideMetadata = {
+type SearchBatchGuideMetadata = {
 	id: string
 	title: string
 	description: string
@@ -29,12 +29,12 @@ export type SearchBatchGuideMetadata = {
  * A guide entry whose guide appears more than once in the batch: its
  * `description` and `sections` live once in `guides[guideMetadataRef]`.
  */
-export type SearchBatchSharedGuideEntry = Omit<
+type SearchBatchSharedGuideEntry = Omit<
 	GuideDetailStructured,
 	'description' | 'sections'
 > & { guideMetadataRef: string }
 
-export type SearchBatchEntryStructured =
+type SearchBatchEntryStructured =
 	| SearchEntityDetailStructured
 	| (GuideDetailStructured & { sectionsOmitted?: true })
 	| SearchBatchSharedGuideEntry

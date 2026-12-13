@@ -50,6 +50,10 @@ export async function bindAccountSecretProvider(input: {
 	config: Record<string, string>
 	requestUrl: string
 }) {
+	await authorizeOrgWide(
+		{ env: input.env, request: input.user.request },
+		'secret:write',
+	)
 	const bound = await bindSecretProvider({
 		env: input.env,
 		baseUrl: new URL(input.requestUrl).origin,
@@ -72,6 +76,10 @@ export async function unbindAccountSecretProvider(input: {
 	user: AuthenticatedUser
 	provider: string
 }) {
+	await authorizeOrgWide(
+		{ env: input.env, request: input.user.request },
+		'secret:delete',
+	)
 	await unbindSecretProvider({
 		env: input.env,
 		userId: ownerIdFromCaller({
@@ -91,6 +99,10 @@ export async function grantAccountSecretProvider(input: {
 	ref: string
 	packageId: string
 }) {
+	await authorizeOrgWide(
+		{ env: input.env, request: input.user.request },
+		'secret:write',
+	)
 	const granted = await grantSecretProviderToPackage({
 		env: input.env,
 		userId: ownerIdFromCaller({
@@ -112,6 +124,10 @@ export async function revokeAccountSecretProvider(input: {
 	ref: string
 	packageId: string
 }) {
+	await authorizeOrgWide(
+		{ env: input.env, request: input.user.request },
+		'secret:delete',
+	)
 	await revokeSecretProviderGrant({
 		env: input.env,
 		userId: ownerIdFromCaller({

@@ -38,27 +38,42 @@ export function moduleSourceHasInlinedKodyRuntime(source: string) {
 	)
 }
 
+function repairLegacyPackageRuntimeProxyTargets(source: string) {
+	// Esbuild emits either a declaration or an assignment in a lazy initializer.
+	return source.replace(
+		/^([ \t]*(?:(?:var|const) )?__kodyPackageRuntimeDefault\d* = new Proxy\()(__kodyBaseRuntimeDefault\d*)(, \{)/gm,
+		'$1{ ...$2 }$3',
+	)
+}
+
 /**
- * When `source` inlines the virtual runtime, replace those sections with
- * imports/bindings from the local-execute primary runtime shim. Returns the
- * original source when no rewrite is needed or the runtime sections cannot be
- * identified safely (CLI ALS install remains the fallback for those shapes).
+ * Replace inlined runtime sections with local shim bindings. If the shared
+ * runtime is external, keep the package facades and fix legacy proxy targets
+ * before their base import resolves to the local shim.
+ * Remove when: all runnable published bundles use facade targets independent
+ * of the shared runtime.
  */
 export async function rewriteInlinedLocalExecuteBundleSource(input: {
 	modulePath: string
 	source: string
 	primaryRuntimePath: string
 }): Promise<{ source: string; rewritten: boolean; packageId: string | null }> {
+	const repairedSource = repairLegacyPackageRuntimeProxyTargets(input.source)
+	const unchanged = {
+		source: repairedSource,
+		rewritten: repairedSource !== input.source,
+		packageId: null,
+	}
 	if (!moduleSourceHasInlinedKodyRuntime(input.source)) {
-		return { source: input.source, rewritten: false, packageId: null }
+		return unchanged
 	}
 
-	const sections = splitVirtualSections(input.source)
+	const sections = splitVirtualSections(repairedSource)
 	const removable = sections.filter((section) =>
 		isRemovableRuntimeSection(section.banner),
 	)
 	if (removable.length === 0) {
-		return { source: input.source, rewritten: false, packageId: null }
+		return unchanged
 	}
 
 	const preambleSource = removable.map((section) => section.source).join('')
@@ -70,7 +85,7 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 	if (authorBindings == null) {
 		// Retained author source is not parseable as a module; refuse rather
 		// than emit aliases that might collide with undetectable bindings.
-		return { source: input.source, rewritten: false, packageId: null }
+		return unchanged
 	}
 	const packageBoundBindings = readPackageBoundBindings(preambleSource)
 	const packageId =
@@ -110,6 +125,11 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		authorBindings,
 		removableInitNames,
 		sharedRuntimeExportAliases,
+		realtimePackageId: packageBoundBindings.every(
+			(binding) => binding.packageId === packageId,
+		)
+			? readInlinedRealtimePackageId(preambleSource, packageId)
+			: null,
 	})
 
 	// Walk sections in order: keep author modules where they were, emit the
@@ -132,6 +152,21 @@ export async function rewriteInlinedLocalExecuteBundleSource(input: {
 		rewritten: true,
 		packageId,
 	}
+}
+
+function readInlinedRealtimePackageId(
+	source: string,
+	packageId: string | null,
+) {
+	if (packageId === null) return null
+	const bindings = [
+		...source.matchAll(
+			/=\s*__kodyCreatePackageBoundRealtime\(\s*["']([^"']+)["']\s*\)/g,
+		),
+	]
+	return bindings.length === 1 && bindings[0]?.[1] === packageId
+		? packageId
+		: null
 }
 
 type VirtualSection = {
@@ -324,7 +359,7 @@ export function readPackageBoundBindings(
  * modules keep those names; the replacement preamble must alias them to the
  * shim.
  */
-export function readRemovableSharedRuntimeExportAliases(
+function readRemovableSharedRuntimeExportAliases(
 	preambleSource: string,
 ): Array<SharedRuntimeExportAlias> {
 	const aliases: Array<SharedRuntimeExportAlias & { index: number }> = []
@@ -377,7 +412,7 @@ export function readRemovableSharedRuntimeExportAliases(
  * intentional unbound checks and must keep returning `"undefined"` rather
  * than gaining a shim binding.
  */
-export function readRetainedSharedRuntimeExportAliases(
+function readRetainedSharedRuntimeExportAliases(
 	retainedSource: string,
 	authorBindings: ReadonlySet<string>,
 ): Array<SharedRuntimeExportAlias> {
@@ -439,7 +474,7 @@ function isPrecededByTypeof(source: string, index: number) {
  * `ReferenceError: init_… is not defined` under local workerd after the
  * rewrite clears the SyntaxError path.
  */
-export function readRemovableEsmInitNames(preambleSource: string) {
+function readRemovableEsmInitNames(preambleSource: string) {
 	const names: Array<string> = []
 	const seen = new Set<string>()
 	for (const match of preambleSource.matchAll(
@@ -522,7 +557,7 @@ export function readInlinedBindingNames(preambleSource: string) {
 	const packageRuntimeDefault =
 		readLastAssignmentBindingName(
 			preambleSource,
-			/new\s+Proxy\s*\(\s*runtime_default\s*,/,
+			/new\s+Proxy\s*\(\s*(?:Object\.create\(\s*runtime_default\s*\)|runtime_default)\s*,/,
 		) ?? null
 	// Prefer the package-runtime facade freeze (last match) over the shared
 	// runtime `KodyRuntime = Object.freeze({ defaultValue: runtime_default })`.
@@ -814,6 +849,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	authorBindings: ReadonlySet<string>
 	removableInitNames?: ReadonlyArray<string>
 	sharedRuntimeExportAliases?: ReadonlyArray<SharedRuntimeExportAlias>
+	realtimePackageId: string | null
 }) {
 	const {
 		packageStorage,
@@ -824,6 +860,15 @@ function createInlinedRuntimeReplacementPreamble(input: {
 		packageRuntimeDefault,
 		kodyRuntime,
 	} = input.bindingNames
+	const realtimeFactoryName = '__kodyCreatePackageBoundRealtime'
+	const realtimeFactory = pickCollisionFreeLocalName(
+		realtimeFactoryName,
+		input.authorBindings,
+	)
+	const realtimeImport: ShimImportBinding =
+		realtimeFactory === realtimeFactoryName
+			? realtimeFactoryName
+			: { name: realtimeFactoryName, as: realtimeFactory }
 
 	const facadeDefaultObject = `{
 	createAuthenticatedFetch: ${createAuthenticatedFetch},
@@ -837,6 +882,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 	workflows,
 	packages,
 	events,
+	realtime: ${realtimeFactory}(${JSON.stringify(input.realtimePackageId)})(),
 }`
 	const facadeLines: Array<string> = []
 	if (packageRuntimeDefault) {
@@ -1018,6 +1064,7 @@ function createInlinedRuntimeReplacementPreamble(input: {
 					'workflows',
 					'packages',
 					'events',
+					...(facadeLines.length ? [realtimeImport] : []),
 					...sharedShimImportBindings,
 					...(needsPackageBoundFactories || emitFetchBinding
 						? (['__kodySecretRef'] as const)
@@ -1095,6 +1142,7 @@ ${facadeBlock}
 				'workflows',
 				'packages',
 				'events',
+				...(facadeLines.length ? [realtimeImport] : []),
 				...sharedShimImportBindings,
 			],
 			input.authorBindings,

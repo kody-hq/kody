@@ -1,6 +1,9 @@
 import * as Sentry from '@sentry/cloudflare'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
-import { mintApiToken } from '#worker/api-tokens/service.ts'
+import {
+	mintApiToken,
+	PersonalApiTokenCapError,
+} from '#worker/api-tokens/service.ts'
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import {
 	auditDatabaseFromEnv,
@@ -21,7 +24,7 @@ import {
 	restoreClaimedAgentRegistration,
 } from './store.ts'
 
-export const agentRegistrationTokenName = 'kody-agent'
+const agentRegistrationTokenName = 'kody-agent'
 
 /**
  * `POST /oauth/token` with `grant_type=urn:workos:agent-auth:grant-type:claim`
@@ -107,6 +110,7 @@ export async function handleAgentClaimTokenRequest(input: {
 	try {
 		minted = await mintApiToken({
 			db: env.APP_DB,
+			auditDb: env.AUDIT_DB,
 			userId: row.user_id,
 			orgId: row.org_id,
 			orgBinding: 'org',
@@ -117,8 +121,11 @@ export async function handleAgentClaimTokenRequest(input: {
 			createdVia: 'agent-registration',
 		})
 	} catch (error) {
-		Sentry.captureException(error)
 		await restoreClaimedAgentRegistration(env.APP_DB, row.id)
+		if (error instanceof PersonalApiTokenCapError) {
+			return oauthErrorResponse('invalid_grant', error.message, 409)
+		}
+		Sentry.captureException(error)
 		return oauthErrorResponse(
 			'server_error',
 			'Kody could not issue the token. Poll again shortly.',

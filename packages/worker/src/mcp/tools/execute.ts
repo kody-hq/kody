@@ -1,10 +1,21 @@
+import {
+	type PreparedExecuteTaskModule,
+	runModuleWithRegistry,
+} from '#mcp/run-kody-registry.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	mcpTaskWorkflowTimeoutSeconds,
+} from '#mcp/executor-budgets.ts'
 import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
 import {
 	importedPackageNames,
 	observeSessionToolCall,
 } from '#worker/session-analytics/record.ts'
 import { walletGuardActorUserId } from '#worker/wallet-guard/enforce.ts'
-import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
+import {
+	attachGuestResultBlock,
+	guestResultOutputSchemaFields,
+} from '#worker/guest/guest-result-block.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
 import { planLimitAgentHeadsUpEnabled } from '#worker/notifications/plan-limit-heads-up.ts'
@@ -30,6 +41,7 @@ import {
 } from '#worker/execution-contexts/routing.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type {
+	CallToolResult,
 	ContentBlock,
 	ToolAnnotations,
 } from '@modelcontextprotocol/sdk/types.js'
@@ -52,6 +64,7 @@ import {
 	formatExecutionOutput,
 	getExecutionErrorDetails,
 	createExecutorSandboxTimeoutMessage,
+	type ClaimWorkerDay,
 } from '#mcp/executor.ts'
 import { entitlementStructuredContent } from '#mcp/entitlement-metadata.ts'
 import {
@@ -62,7 +75,6 @@ import {
 } from '#mcp/downstream-mcp-result.ts'
 import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import { getInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
-import { runModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import {
 	credentialCallMapSchema,
 	normalizeCredentialCallMap,
@@ -149,14 +161,20 @@ import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
 } from '#worker/request-context/owner-id.ts'
-import type { StructuredContentFromFields } from './mcp-tool-output.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	classifyExecuteFailure,
+	executeFailureSchema,
+	readExecuteFailure,
+	recordExecuteFailure,
+	type ExecuteStartEvidence,
+} from '#mcp/execute-failure.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const executeTool = {
+const executeTool = {
 	name: 'execute',
 	title: 'Execute code',
 	description: executeToolDescription,
@@ -236,10 +254,23 @@ export const executeToolOutputSchema = {
 		.optional()
 		.describe('Error summary when execution failed (isError is set).'),
 	errorName: z.string().optional().describe('Error name for replayed errors.'),
+	executionFailure: executeFailureSchema.optional(),
 	errorDetails: z
 		.unknown()
 		.optional()
 		.describe('Structured details for sandbox errors.'),
+	errorCode: z
+		.string()
+		.optional()
+		.describe(
+			'Machine-readable error code for execution-context routing errors.',
+		),
+	attempts: z
+		.array(z.unknown())
+		.optional()
+		.describe(
+			'Execution-context routing attempts when no execution context was available.',
+		),
 	entitlement: z
 		.unknown()
 		.optional()
@@ -299,11 +330,8 @@ export const executeToolOutputSchema = {
 		.describe(
 			'Legacy detail for runs that involved an execution context (same attempts and fellBackToCloud as ranOn). Prefer ranOn.',
 		),
+	...guestResultOutputSchemaFields,
 }
-
-export type ExecuteToolStructuredContent = StructuredContentFromFields<
-	typeof executeToolOutputSchema
->
 
 /** Longest a detached context run waits for its main run record to start. */
 const runRecordStartWaitMs = 2_000
@@ -430,6 +458,11 @@ async function runExecuteToolCallUnobserved(input: {
 	 * recorded timeout instead of being cut off with no outcome.
 	 */
 	detachedWorkLimitMs?: number
+	taskDispatch?: {
+		prepared: PreparedExecuteTaskModule
+		workerDayCreated: boolean
+		runRecord: RunRecordHandle
+	}
 }) {
 	const {
 		code,
@@ -464,14 +497,21 @@ async function runExecuteToolCallUnobserved(input: {
 		hasMemoryContext: memoryContext != null,
 		...(activeStorageId ? { storageId: activeStorageId } : {}),
 	}
-	let claimedRunHandle: RunRecordHandle | null = null
-	let runRowOwned = false
+	const taskDispatch = input.taskDispatch
+	const normalizedIdempotencyKey =
+		normalizeExecuteIdempotencyKey(idempotencyKey)
+	// A lookup miss does not rule out a concurrent claim for the same key.
+	const startEvidence: ExecuteStartEvidence = {
+		started: normalizedIdempotencyKey && !taskDispatch ? null : false,
+	}
+	let claimedRunHandle: RunRecordHandle | null = taskDispatch?.runRecord ?? null
+	let runRowOwned = Boolean(taskDispatch?.runRecord.context.idempotencyKey)
 	let transportDetached = false
 	let detachTransportAfterResponse = false
 	let transportSignal: ReturnType<typeof createDetachableAbortSignal> | null =
 		null
 	let claimedExecuteUsage: ClaimedExecuteUsage | null = null
-	let chargedWorkerUnits = 0
+	let chargedWorkerUnits = Number(taskDispatch?.workerDayCreated ?? false)
 	let detachedWork: Promise<unknown> | null = null
 	const transportBudgetMs = input.transportBudgetMs
 	const response = await attachGuestResultBlock(
@@ -605,12 +645,51 @@ async function runExecuteToolCallUnobserved(input: {
 			// Nested-function assignments are invisible to TS control-flow
 			// analysis on the outer `let`, so reassert the declared type.
 			const claimedHandle = claimedRunHandle as RunRecordHandle | null
-			// Setup failures happen before sandbox work: release the key so
-			// a later retry is not poisoned by a non-sandbox error. A
+			const retainedFailure = readExecuteFailure(
+				claimedHandle?.context.metadata,
+			)
+			const executionFailure =
+				retainedFailure ??
+				classifyExecuteFailure(
+					startEvidence.started,
+					cause,
+					startEvidence.preparingArtifact,
+				)
+			if (
+				executionFailure?.safe_to_retry &&
+				!retainedFailure &&
+				claimedHandle &&
+				!taskDispatch
+			) {
+				recordExecuteFailure(claimedHandle, executionFailure)
+				await finishRunRecord({
+					env,
+					handle: claimedHandle,
+					status: 'error',
+					error: cause,
+				})
+			}
+			// Setup refusals without retained guidance release the key. A
 			// transport-budget detach already handed the caller this run,
 			// so abandoning it would delete the handle they are polling.
-			if (claimedHandle && !transportDetached) {
+			if (
+				claimedHandle &&
+				!transportDetached &&
+				!taskDispatch &&
+				!executionFailure?.safe_to_retry
+			) {
 				await abandonRunRecord({ env, handle: claimedHandle })
+			}
+			if (claimedHandle && taskDispatch) {
+				recordExecuteFailure(claimedHandle, executionFailure)
+				await finishRunRecord({
+					env,
+					handle: claimedHandle,
+					status: 'error',
+					error: cause,
+					onlyIfRunning: true,
+				})
+				throw cause
 			}
 			const timing = finishToolTiming(timingStart)
 			const error = cause instanceof Error ? cause : new Error(String(cause))
@@ -634,11 +713,15 @@ async function runExecuteToolCallUnobserved(input: {
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
 					{ type: 'text', text: `Error: ${error.message}` },
+					...executeFailureContent(executionFailure),
 				]),
 				structuredContent: {
 					conversationId: resolvedConversationId,
 					timing,
 					error: error.message,
+					...(executionFailure && { executionFailure }),
+					...(claimedHandle &&
+						executionFailure?.safe_to_retry && { runId: claimedHandle.id }),
 					...(errorDetails ? { errorDetails } : {}),
 					...entitlementStructuredContent(cause),
 					...executeAdmissionStructuredContent(error),
@@ -652,8 +735,6 @@ async function runExecuteToolCallUnobserved(input: {
 	}
 
 	async function runExecuteTool() {
-		const normalizedIdempotencyKey =
-			normalizeExecuteIdempotencyKey(idempotencyKey)
 		// Look up an existing keyed execute run before admission so
 		// transport-timeout retries can replay / report in-progress
 		// without spending the runaway brake or loading a worker.
@@ -662,7 +743,7 @@ async function runExecuteToolCallUnobserved(input: {
 			callerContext,
 			storageOwnerId,
 		)
-		if (normalizedIdempotencyKey && storageOwnerId) {
+		if (!taskDispatch && normalizedIdempotencyKey && storageOwnerId) {
 			const existing = await getRunRecordByIdempotencyKey({
 				env,
 				userId: storageOwnerId,
@@ -713,10 +794,10 @@ async function runExecuteToolCallUnobserved(input: {
 		})
 		// Marks the early start handled; registryPromise is awaited after quota.
 		void registryPromise.catch(() => {})
-		const moduleCode = code?.trim() ? code : undefined
-		if (!moduleCode) {
+		if (!code?.trim()) {
 			throw new McpCallerError(executeCodeRequiredMessage)
 		}
+		const moduleCode = code
 		const executeRunMetadata = {
 			conversationId: resolvedConversationId,
 			...buildExecuteAttributionMetadata(),
@@ -727,7 +808,7 @@ async function runExecuteToolCallUnobserved(input: {
 		// unique workers and is spent inside the executor, once the
 		// worker id is known and before that worker loads.
 		const claimWorkerDay =
-			callerContext.user?.userId && storageOwnerId
+			!taskDispatch && callerContext.user?.userId && storageOwnerId
 				? createExecuteWorkerDayClaim({
 						env,
 						ownerId: storageOwnerId,
@@ -788,7 +869,9 @@ async function runExecuteToolCallUnobserved(input: {
 			await admissionPromise
 		}
 		const executeStartedByLabel = input.startedByLabel?.trim() || null
-		if (normalizedIdempotencyKey && storageOwnerId) {
+		if (taskDispatch) {
+			// The workflow owns the run claimed by tools/call.
+		} else if (normalizedIdempotencyKey && storageOwnerId) {
 			const claim = await claimRunRecord({
 				env,
 				userId: storageOwnerId,
@@ -818,6 +901,7 @@ async function runExecuteToolCallUnobserved(input: {
 			}
 			claimedRunHandle = claim.handle
 			runRowOwned = true
+			startEvidence.started = false
 		} else if (storageOwnerId) {
 			const generatedKey = createDefaultExecuteIdempotencyKey()
 			claimedRunHandle = beginRunRecord({
@@ -883,6 +967,10 @@ async function runExecuteToolCallUnobserved(input: {
 					return null
 				})
 				if (current && current.run.status !== 'running') return
+				recordExecuteFailure(
+					claimedRunHandle,
+					classifyExecuteFailure(startEvidence.started, cause),
+				)
 				// The caller already left with this run id. Persist the
 				// failure for runGet even if the running row is not
 				// readable yet. finish upserts the terminal row.
@@ -942,23 +1030,34 @@ async function runExecuteToolCallUnobserved(input: {
 				idempotencyKey,
 			}
 		}
-		const routed = await routeExecuteForCaller({
-			env,
-			callerContext,
-			args: input.args,
-			enabled: liveFlags[executionContextsFlagKey] === true,
-			runRecord: claimedRunHandle,
-			code: moduleCode,
-			params,
-			conversationId: resolvedConversationId,
-			...(responseLimit !== undefined ? { responseLimit } : {}),
-			credentials: normalizedCallMap,
-			waitMs: remainingTransportBudgetMs({
-				startedAtMs: timingStart.startedAtMs,
-				budgetMs: transportBudgetMs,
-			}),
-			signal: activeTransportSignal.signal,
-		})
+		const mayDispatchToContext =
+			!taskDispatch &&
+			liveFlags[executionContextsFlagKey] === true &&
+			callerContext.request?.actor &&
+			claimedRunHandle
+		if (mayDispatchToContext) startEvidence.started = null
+		const routed = taskDispatch
+			? null
+			: await routeExecuteForCaller({
+					env,
+					callerContext,
+					args: input.args,
+					enabled: liveFlags[executionContextsFlagKey] === true,
+					runRecord: claimedRunHandle,
+					code: moduleCode,
+					params,
+					conversationId: resolvedConversationId,
+					...(responseLimit !== undefined ? { responseLimit } : {}),
+					credentials: normalizedCallMap,
+					waitMs: remainingTransportBudgetMs({
+						startedAtMs: timingStart.startedAtMs,
+						budgetMs: transportBudgetMs,
+					}),
+					signal: activeTransportSignal.signal,
+				})
+		if (mayDispatchToContext && (!routed || routed.kind === 'cloud')) {
+			startEvidence.started = false
+		}
 		if (routed?.kind === 'cloud' && routed.metadata) {
 			Object.assign(executeRunMetadata, {
 				executionContext: routed.metadata,
@@ -1044,6 +1143,100 @@ async function runExecuteToolCallUnobserved(input: {
 			admissionPromise = startAdmission()
 			await admissionPromise
 		}
+		const startExecuteTask = input.mcpAgent?.startExecuteTask
+		if (
+			startExecuteTask &&
+			!taskDispatch &&
+			claimWorkerDay &&
+			claimedRunHandle &&
+			callerContext.request?.membership?.role &&
+			(!routed || (routed.kind === 'cloud' && !routed.metadata))
+		) {
+			const prepared: {
+				artifact?: PreparedExecuteTaskModule | null
+				attribution?: Parameters<ClaimWorkerDay>[1]
+			} = {}
+			startEvidence.preparingArtifact = true
+			const preparation = (async () => {
+				const registry = await registryPromise
+				return await runWithRequestPermissions(
+					{ env, request: callerContext.request },
+					() =>
+						runModuleWithRegistry(env, callerContext, moduleCode, params, {
+							executorExports: input.loopbackExports,
+							capabilityRegistry: registry,
+							credentialCallMap: normalizedCallMap
+								? { map: normalizedCallMap, strict: false }
+								: null,
+							signal: activeTransportSignal.signal,
+							startEvidence,
+							taskModule: {
+								prepare(artifact, attribution) {
+									prepared.artifact = artifact
+									prepared.attribution = attribution
+								},
+							},
+						}),
+				)
+			})()
+			const watched = watchExecuteTransport(
+				preparation,
+				remainingTransportBudgetMs({
+					startedAtMs: timingStart.startedAtMs,
+					budgetMs: transportBudgetMs,
+				}),
+			)
+			const settled = await watched.raced
+			if (settled.kind === 'budget') {
+				const error = new Error(
+					'The execute module could not be prepared before the response deadline.',
+				)
+				activeTransportSignal.abort(error)
+				throw error
+			}
+			if (settled.kind === 'rejected') throw settled.error
+			if (settled.value.error) throw new Error(settled.value.error)
+			startEvidence.preparingArtifact = false
+			if (prepared.artifact && prepared.attribution) {
+				const staleAfter = new Date(
+					Date.now() + (mcpTaskWorkflowTimeoutSeconds + 60) * 1000,
+				).toISOString()
+				if (
+					!(await ensureRunRecordStarted({
+						env,
+						handle: claimedRunHandle,
+						staleAfter,
+					}))
+				) {
+					throw new Error('Unable to persist the execute run before dispatch.')
+				}
+				await startExecuteTask({
+					invocation: {
+						callerContext,
+						args: { ...input.args, conversationId: resolvedConversationId },
+						runRecord: claimedRunHandle,
+					},
+					ownerEmail: entitlementEmail,
+					module: prepared.artifact,
+					attribution: prepared.attribution,
+					claimWorkerDay,
+					signal: activeTransportSignal.signal,
+					onWorkflowDispatch() {
+						startEvidence.started = null
+					},
+				})
+				return buildTransportBudgetFollowResponse({
+					conversationId: resolvedConversationId,
+					timing: finishToolTiming(timingStart),
+					runId: claimedRunHandle.id,
+					idempotencyKey: claimedRunHandle.context.idempotencyKey ?? '',
+					memories: null,
+					executionContext: null,
+				})
+			}
+			if (prepared.artifact !== null)
+				throw new Error('The execute module could not be prepared.')
+		}
 		const admittedWork = (async () => {
 			const [registry] = await Promise.all([registryPromise, admissionPromise])
 			registeredCapabilityCount = Object.keys(
@@ -1084,6 +1277,11 @@ async function runExecuteToolCallUnobserved(input: {
 									conversationId: resolvedConversationId,
 									runRecordHandle: claimedRunHandle,
 									claimWorkerDay,
+									startEvidence,
+									...(taskDispatch && {
+										executorTimeoutMs: backgroundExecutorTimeoutMs,
+										taskModule: taskDispatch,
+									}),
 									credentialCallMap,
 									waitUntil,
 									reportProgress: reportProgress ?? undefined,
@@ -1135,6 +1333,7 @@ async function runExecuteToolCallUnobserved(input: {
 						// outer boundary releases the key, as for any other
 						// pre-sandbox refusal.
 						if (isPreRunUsageDenial(cause)) throw cause
+						if (taskDispatch) throw cause
 						// Bundling the caller-provided module (syntax errors,
 						// unresolved imports) throws before the sandbox runs;
 						// route it through the sandbox-error result path so it
@@ -1158,6 +1357,10 @@ async function runExecuteToolCallUnobserved(input: {
 								return null
 							})
 							if (!current || current.run.status === 'running') {
+								recordExecuteFailure(
+									claimedRunHandle,
+									classifyExecuteFailure(startEvidence.started, cause),
+								)
 								await finishRunRecord({
 									env,
 									handle: claimedRunHandle,
@@ -1193,7 +1396,7 @@ async function runExecuteToolCallUnobserved(input: {
 		let spanned:
 			| Awaited<typeof admittedWork>
 			| Awaited<ReturnType<typeof readTransportBudgetFollow>>
-		if (!claimedRunHandle) {
+		if (taskDispatch || !claimedRunHandle) {
 			spanned = await admittedWork
 		} else {
 			const watched = watchExecuteTransport(
@@ -1286,164 +1489,130 @@ async function runExecuteToolCallUnobserved(input: {
 				detachedWorkLimitMs: input.detachedWorkLimitMs,
 			})
 		}
-		const result = spanned
-		const timing = {
-			...finishToolTiming(timingStart),
-			...(result.serverTiming && result.serverTiming.length > 0
-				? { serverTiming: result.serverTiming }
-				: {}),
-		}
-		const durationMs = timing.durationMs
-		const cloudPinNotices: Array<string> = []
-		if (
-			liveFlags[executionContextsFlagKey] === true &&
-			input.args.context?.trim() === 'cloud' &&
-			!input.args.requires?.length &&
-			callerContext.request?.actor &&
-			callerContext.request?.org.id
-		) {
-			const chainSummary = await describeUserExecutionChain(env.APP_DB, {
-				orgId: callerContext.request.org.id,
-				userId: callerContext.request.actor.userId,
-			})
-			if (chainSummary.cloudPinNotice) {
-				cloudPinNotices.push(chainSummary.cloudPinNotice)
+		return await finalizeHostedResult(spanned)
+
+		async function finalizeHostedResult(
+			result: Exclude<
+				Awaited<typeof admittedWork>,
+				{ transportFollow: string }
+			>,
+		): Promise<
+			CallToolResult & { structuredContent: Record<string, unknown> }
+		> {
+			const timing = {
+				...finishToolTiming(timingStart),
+				...(result.serverTiming && result.serverTiming.length > 0
+					? { serverTiming: result.serverTiming }
+					: {}),
 			}
-		}
-		const rawFetchHostNudges = [
-			...cloudPinNotices,
-			...credentialCallMapWarnings,
-			...(await resolveRawFetchHostNudges({
-				agent: input.mcpAgent ?? agentlessNudgeState(),
-				env,
-				callerContext,
-				conversationId: resolvedConversationId,
-				hostCounts: rawFetchHosts.hostCounts(),
-				usedIntegrationAuthHelpers: codeUsesIntegrationAuthHelpers(moduleCode),
-			})),
-			...(await resolvePreferLocalExecuteNudges({
-				agent: input.mcpAgent ?? agentlessNudgeState(),
-				env,
-				callerContext,
-				conversationId: resolvedConversationId,
-				claimed: claimedExecuteUsage,
-			})),
-			...(await resolveComputeIncludeHeadsUp({
-				env,
-				callerContext,
-				claimed: claimedExecuteUsage,
-			})),
-		]
-		const runId =
-			typeof result.runId === 'string'
-				? result.runId
-				: (claimedRunHandle?.id ?? undefined)
-		// A generated key is not durable until the running row is confirmed.
-		// In-budget responses already carry the module result, so they
-		// include only a caller-supplied key. The transport-budget
-		// follow response adds a generated key after that confirmation.
-		const idempotencyKeyForResponse = runRowOwned
-			? claimedRunHandle?.context.idempotencyKey?.trim() ||
-				normalizedIdempotencyKey ||
-				undefined
-			: undefined
-		const follow = {
-			...(runId ? { runId } : {}),
-			...(idempotencyKeyForResponse
-				? { idempotencyKey: idempotencyKeyForResponse }
-				: {}),
-		}
-
-		if (result.error) {
-			const errorDetails = getExecutionErrorDetails(result.error, {
-				orgSlug: callerContext.request?.org.slug,
-				adHocExecute: true,
-			})
-			const { errorName, errorMessage } = errorFields(result.error)
-			logMcpEvent({
-				category: 'mcp',
-				tool: 'execute',
-				toolName: 'execute',
-				outcome: 'failure',
-				durationMs,
-				...mcpCallerFields,
-				registeredCapabilityCount,
-				sandboxError: true,
-				errorName,
-				errorMessage,
-				cause: result.error,
-			})
-			return {
-				content: prependToolMetadataContent(resolvedConversationId, [
-					{
-						type: 'text',
-						text: formatExecutionOutput(result),
-					},
-					...ranOnContent,
-					...formatRawFetchHostNudgeContent(rawFetchHostNudges),
-					...formatSurfacedMemoriesMarkdown(surfacedMemories),
-				]),
-				structuredContent: {
-					conversationId: resolvedConversationId,
-					timing,
-					...follow,
-					returnedBytes: 0,
-					error: errorMessage,
-					errorDetails,
-					...entitlementStructuredContent(result.error),
-					logs: result.logs ?? [],
-					...(rawFetchHostNudges.length > 0
-						? { warnings: rawFetchHostNudges }
-						: {}),
-					...buildMemoryStructuredContent(surfacedMemories),
-					...ranOnFields,
-				},
-				isError: true,
-			}
-		}
-
-		logMcpEvent({
-			category: 'mcp',
-			tool: 'execute',
-			toolName: 'execute',
-			outcome: 'success',
-			durationMs,
-			...mcpCallerFields,
-			registeredCapabilityCount,
-			sandboxError: false,
-			context: activeStorageId ? { storageId: activeStorageId } : undefined,
-		})
-		const responseLimitBytes =
-			responseLimit ?? defaultExecutionResponseLimitBytes
-		const passthrough = extractMcpPassthrough(result.result)
-		const rawContent = passthrough?.content ?? null
-
-		if (rawContent) {
-			let validatedContent: Array<ContentBlock>
-			try {
-				validatedContent = validateDownstreamMcpContentBlocks(rawContent, {
-					kind: 'execute',
-					label: 'default export (__mcpContent)',
+			const durationMs = timing.durationMs
+			const cloudPinNotices: Array<string> = []
+			if (
+				liveFlags[executionContextsFlagKey] === true &&
+				input.args.context?.trim() === 'cloud' &&
+				!input.args.requires?.length &&
+				callerContext.request?.actor &&
+				callerContext.request?.org.id
+			) {
+				const chainSummary = await describeUserExecutionChain(env.APP_DB, {
+					orgId: callerContext.request.org.id,
+					userId: callerContext.request.actor.userId,
 				})
-			} catch (error) {
-				const message = getErrorMessage(error)
+				if (chainSummary.cloudPinNotice) {
+					cloudPinNotices.push(chainSummary.cloudPinNotice)
+				}
+			}
+			const rawFetchHostNudges = [
+				...cloudPinNotices,
+				...credentialCallMapWarnings,
+				...(await resolveRawFetchHostNudges({
+					agent: input.mcpAgent ?? agentlessNudgeState(),
+					env,
+					callerContext,
+					conversationId: resolvedConversationId,
+					hostCounts: rawFetchHosts.hostCounts(),
+					usedIntegrationAuthHelpers:
+						codeUsesIntegrationAuthHelpers(moduleCode),
+				})),
+				...(await resolvePreferLocalExecuteNudges({
+					agent: input.mcpAgent ?? agentlessNudgeState(),
+					env,
+					callerContext,
+					conversationId: resolvedConversationId,
+					claimed: claimedExecuteUsage,
+				})),
+				...(await resolveComputeIncludeHeadsUp({
+					env,
+					callerContext,
+					claimed: claimedExecuteUsage,
+				})),
+			]
+			const runId =
+				typeof result.runId === 'string'
+					? result.runId
+					: (claimedRunHandle?.id ?? undefined)
+			// A generated key is not durable until the running row is confirmed.
+			// In-budget responses already carry the module result, so they
+			// include only a caller-supplied key. The transport-budget
+			// follow response adds a generated key after that confirmation.
+			const idempotencyKeyForResponse = runRowOwned
+				? claimedRunHandle?.context.idempotencyKey?.trim() ||
+					normalizedIdempotencyKey ||
+					undefined
+				: undefined
+			const follow = {
+				...(runId ? { runId } : {}),
+				...(idempotencyKeyForResponse
+					? { idempotencyKey: idempotencyKeyForResponse }
+					: {}),
+			}
+
+			if (result.error) {
+				const executionFailure =
+					readExecuteFailure(claimedRunHandle?.context.metadata) ??
+					classifyExecuteFailure(startEvidence.started, result.error)
+				const errorDetails = getExecutionErrorDetails(result.error, {
+					orgSlug: callerContext.request?.org.slug,
+					adHocExecute: true,
+				})
+				const { errorName, errorMessage } = errorFields(result.error)
+				logMcpEvent({
+					category: 'mcp',
+					tool: 'execute',
+					toolName: 'execute',
+					outcome: 'failure',
+					durationMs,
+					...mcpCallerFields,
+					registeredCapabilityCount,
+					sandboxError: true,
+					errorName,
+					errorMessage,
+					cause: result.error,
+				})
 				return {
 					content: prependToolMetadataContent(resolvedConversationId, [
 						{
 							type: 'text',
-							text: `Error: ${message}`,
+							text: formatExecutionOutput(result),
 						},
-						...formatSurfacedMemoriesMarkdown(surfacedMemories),
+						...executeFailureContent(executionFailure),
 						...ranOnContent,
+						...formatRawFetchHostNudgeContent(rawFetchHostNudges),
+						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 					]),
 					structuredContent: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
 						returnedBytes: 0,
-						error: message,
-						result: passthrough?.structuredResult ?? null,
+						error: errorMessage,
+						...(executionFailure && { executionFailure }),
+						errorDetails,
+						...entitlementStructuredContent(result.error),
 						logs: result.logs ?? [],
+						...(rawFetchHostNudges.length > 0
+							? { warnings: rawFetchHostNudges }
+							: {}),
 						...buildMemoryStructuredContent(surfacedMemories),
 						...ranOnFields,
 					},
@@ -1451,17 +1620,113 @@ async function runExecuteToolCallUnobserved(input: {
 				}
 			}
 
-			const contentLimited = limitMcpContentBlocks(
-				validatedContent,
-				defaultMcpContentLimitBytes,
-			)
-			if (!contentLimited.ok) {
+			logMcpEvent({
+				category: 'mcp',
+				tool: 'execute',
+				toolName: 'execute',
+				outcome: 'success',
+				durationMs,
+				...mcpCallerFields,
+				registeredCapabilityCount,
+				sandboxError: false,
+				context: activeStorageId ? { storageId: activeStorageId } : undefined,
+			})
+			const responseLimitBytes =
+				responseLimit ?? defaultExecutionResponseLimitBytes
+			const passthrough = extractMcpPassthrough(result.result)
+			const rawContent = passthrough?.content ?? null
+
+			if (rawContent) {
+				let validatedContent: Array<ContentBlock>
+				try {
+					validatedContent = validateDownstreamMcpContentBlocks(rawContent, {
+						kind: 'execute',
+						label: 'default export (__mcpContent)',
+					})
+				} catch (error) {
+					const message = getErrorMessage(error)
+					return {
+						content: prependToolMetadataContent(resolvedConversationId, [
+							{
+								type: 'text',
+								text: `Error: ${message}`,
+							},
+							...formatSurfacedMemoriesMarkdown(surfacedMemories),
+							...ranOnContent,
+						]),
+						structuredContent: {
+							conversationId: resolvedConversationId,
+							timing,
+							...follow,
+							returnedBytes: 0,
+							error: message,
+							result: passthrough?.structuredResult ?? null,
+							logs: result.logs ?? [],
+							...buildMemoryStructuredContent(surfacedMemories),
+							...ranOnFields,
+						},
+						isError: true,
+					}
+				}
+
+				const contentLimited = limitMcpContentBlocks(
+					validatedContent,
+					defaultMcpContentLimitBytes,
+				)
+				if (!contentLimited.ok) {
+					return {
+						content: prependToolMetadataContent(resolvedConversationId, [
+							{
+								type: 'text',
+								text: `Error: ${contentLimited.note}`,
+							},
+							...formatSurfacedMemoriesMarkdown(surfacedMemories),
+							...ranOnContent,
+						]),
+						structuredContent: {
+							conversationId: resolvedConversationId,
+							timing,
+							...follow,
+							returnedBytes: contentLimited.returnedBytes,
+							truncated: true,
+							note: contentLimited.note,
+							result: passthrough?.structuredResult ?? null,
+							logs: result.logs ?? [],
+							...buildMemoryStructuredContent(surfacedMemories),
+							...ranOnFields,
+						},
+						isError: true,
+					}
+				}
+
+				const companionLimited =
+					passthrough?.structuredResult === undefined ||
+					passthrough.structuredResult === null
+						? null
+						: limitExecutionResultValue(
+								passthrough.structuredResult,
+								responseLimitBytes,
+							)
+				const isError = passthrough?.isError ?? false
+				const truncationNote =
+					contentLimited.truncated && companionLimited?.truncated
+						? `${contentLimited.note} ${companionLimited.note}`
+						: contentLimited.truncated
+							? contentLimited.note
+							: companionLimited?.truncated
+								? companionLimited.note
+								: undefined
+				if (input.mcpAgent && !isError) {
+					await scheduleFleetExecuteLastSuccess({
+						waitUntil,
+						kv: env.BUNDLE_ARTIFACTS_KV,
+					})
+				}
+
 				return {
 					content: prependToolMetadataContent(resolvedConversationId, [
-						{
-							type: 'text',
-							text: `Error: ${contentLimited.note}`,
-						},
+						...contentLimited.blocks,
+						...formatRawFetchHostNudgeContent(rawFetchHostNudges),
 						...formatSurfacedMemoriesMarkdown(surfacedMemories),
 						...ranOnContent,
 					]),
@@ -1469,35 +1734,45 @@ async function runExecuteToolCallUnobserved(input: {
 						conversationId: resolvedConversationId,
 						timing,
 						...follow,
-						returnedBytes: contentLimited.returnedBytes,
-						truncated: true,
-						note: contentLimited.note,
-						result: passthrough?.structuredResult ?? null,
+						returnedBytes:
+							contentLimited.returnedBytes +
+							(companionLimited?.returnedBytes ?? 0),
+						...(truncationNote
+							? {
+									truncated: true,
+									note: truncationNote,
+								}
+							: {}),
+						result: companionLimited
+							? companionLimited.value
+							: (passthrough?.structuredResult ?? null),
 						logs: result.logs ?? [],
+						...(rawFetchHostNudges.length > 0
+							? { warnings: rawFetchHostNudges }
+							: {}),
 						...buildMemoryStructuredContent(surfacedMemories),
 						...ranOnFields,
 					},
-					isError: true,
+					isError,
 				}
 			}
 
-			const companionLimited =
-				passthrough?.structuredResult === undefined ||
-				passthrough.structuredResult === null
-					? null
-					: limitExecutionResultValue(
-							passthrough.structuredResult,
-							responseLimitBytes,
-						)
-			const isError = passthrough?.isError ?? false
-			const truncationNote =
-				contentLimited.truncated && companionLimited?.truncated
-					? `${contentLimited.note} ${companionLimited.note}`
-					: contentLimited.truncated
-						? contentLimited.note
-						: companionLimited?.truncated
-							? companionLimited.note
-							: undefined
+			const limitedResult = limitExecutionResultValue(
+				result.result,
+				responseLimitBytes,
+			)
+			const markerOnlyPassthrough =
+				passthrough &&
+				(passthrough.isError || passthrough.structuredResult !== null)
+					? passthrough
+					: null
+			const structuredResultValue = markerOnlyPassthrough
+				? limitExecutionResultValue(
+						markerOnlyPassthrough.structuredResult ?? {},
+						responseLimitBytes,
+					)
+				: limitedResult
+			const isError = markerOnlyPassthrough?.isError ?? false
 			if (input.mcpAgent && !isError) {
 				await scheduleFleetExecuteLastSuccess({
 					waitUntil,
@@ -1507,96 +1782,40 @@ async function runExecuteToolCallUnobserved(input: {
 
 			return {
 				content: prependToolMetadataContent(resolvedConversationId, [
-					...contentLimited.blocks,
+					{
+						type: 'text',
+						text: formatLimitedExecutionOutput({
+							value: structuredResultValue.value,
+							truncated: structuredResultValue.truncated,
+							note: structuredResultValue.note,
+							displayText: structuredResultValue.displayText,
+						}),
+					},
+					...ranOnContent,
 					...formatRawFetchHostNudgeContent(rawFetchHostNudges),
 					...formatSurfacedMemoriesMarkdown(surfacedMemories),
-					...ranOnContent,
 				]),
 				structuredContent: {
 					conversationId: resolvedConversationId,
 					timing,
 					...follow,
-					returnedBytes:
-						contentLimited.returnedBytes +
-						(companionLimited?.returnedBytes ?? 0),
-					...(truncationNote
+					returnedBytes: structuredResultValue.returnedBytes,
+					...(structuredResultValue.truncated
 						? {
 								truncated: true,
-								note: truncationNote,
+								note: structuredResultValue.note,
 							}
 						: {}),
-					result: companionLimited
-						? companionLimited.value
-						: (passthrough?.structuredResult ?? null),
+					result: structuredResultValue.value,
 					logs: result.logs ?? [],
+					...ranOnFields,
 					...(rawFetchHostNudges.length > 0
 						? { warnings: rawFetchHostNudges }
 						: {}),
 					...buildMemoryStructuredContent(surfacedMemories),
-					...ranOnFields,
 				},
 				isError,
 			}
-		}
-
-		const limitedResult = limitExecutionResultValue(
-			result.result,
-			responseLimitBytes,
-		)
-		const markerOnlyPassthrough =
-			passthrough &&
-			(passthrough.isError || passthrough.structuredResult !== null)
-				? passthrough
-				: null
-		const structuredResultValue = markerOnlyPassthrough
-			? limitExecutionResultValue(
-					markerOnlyPassthrough.structuredResult ?? {},
-					responseLimitBytes,
-				)
-			: limitedResult
-		const isError = markerOnlyPassthrough?.isError ?? false
-		if (input.mcpAgent && !isError) {
-			await scheduleFleetExecuteLastSuccess({
-				waitUntil,
-				kv: env.BUNDLE_ARTIFACTS_KV,
-			})
-		}
-
-		return {
-			content: prependToolMetadataContent(resolvedConversationId, [
-				{
-					type: 'text',
-					text: formatLimitedExecutionOutput({
-						value: structuredResultValue.value,
-						truncated: structuredResultValue.truncated,
-						note: structuredResultValue.note,
-						displayText: structuredResultValue.displayText,
-					}),
-				},
-				...ranOnContent,
-				...formatRawFetchHostNudgeContent(rawFetchHostNudges),
-				...formatSurfacedMemoriesMarkdown(surfacedMemories),
-			]),
-			structuredContent: {
-				conversationId: resolvedConversationId,
-				timing,
-				...follow,
-				returnedBytes: structuredResultValue.returnedBytes,
-				...(structuredResultValue.truncated
-					? {
-							truncated: true,
-							note: structuredResultValue.note,
-						}
-					: {}),
-				result: structuredResultValue.value,
-				logs: result.logs ?? [],
-				...ranOnFields,
-				...(rawFetchHostNudges.length > 0
-					? { warnings: rawFetchHostNudges }
-					: {}),
-				...buildMemoryStructuredContent(surfacedMemories),
-			},
-			isError,
 		}
 	}
 }
@@ -1666,6 +1885,12 @@ function buildTransportBudgetFollowResponse(input: {
 	}
 }
 
+function executeFailureContent(
+	failure: ReturnType<typeof classifyExecuteFailure>,
+): Array<ContentBlock> {
+	return failure ? [{ type: 'text', text: failure.message }] : []
+}
+
 function buildKeyedExecuteLookupResponse(input: {
 	run: RunRecord
 	orgSlug?: string | null
@@ -1708,6 +1933,7 @@ function buildKeyedExecuteLookupResponse(input: {
 		input.run.metadata['executionContext'],
 	)
 	if (input.run.status === 'error') {
+		const executionFailure = readExecuteFailure(input.run.metadata)
 		const errorMessage =
 			input.run.errorMessage ?? 'Execute failed (replayed from run record).'
 		const replayedError = new Error(errorMessage)
@@ -1722,6 +1948,7 @@ function buildKeyedExecuteLookupResponse(input: {
 					type: 'text',
 					text: `Error: ${errorMessage}`,
 				},
+				...executeFailureContent(executionFailure),
 				...ranOnContent,
 			]),
 			structuredContent: {
@@ -1734,6 +1961,7 @@ function buildKeyedExecuteLookupResponse(input: {
 				replayed: true,
 				returnedBytes: 0,
 				error: errorMessage,
+				...(executionFailure && { executionFailure }),
 				...(input.run.errorName ? { errorName: input.run.errorName } : {}),
 				...(errorDetails ? { errorDetails } : {}),
 				...entitlementStructuredContent(replayedError),

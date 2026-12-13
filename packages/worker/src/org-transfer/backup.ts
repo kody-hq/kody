@@ -1,10 +1,11 @@
 import type { OrgTransferPlan } from './plan.ts'
+import { logOrgTransferPhase } from './diagnostics.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export const orgTransferBackupPrefix = 'org-resource-transfers/'
+const orgTransferBackupPrefix = 'org-resource-transfers/'
 
 export function orgTransferBackupKey(input: {
 	fromOrgId: string
@@ -103,4 +104,5 @@ export async function writeOrgTransferBackup(input: {
 		() => input.bucket.head(input.key),
 	)
 	if (!head) throw new Error('Org transfer backup was not written.')
+	logOrgTransferPhase('backup written', { payloadBytes: head.size })
 }

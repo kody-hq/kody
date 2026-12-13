@@ -39,7 +39,7 @@ const bindingPayloadSchema = z.object({
 	entries: z.array(z.string().min(1)).optional(),
 })
 
-export type LocalExecutePackageBinding = z.infer<typeof bindingPayloadSchema>
+type LocalExecutePackageBinding = z.infer<typeof bindingPayloadSchema>
 
 export type LocalExecutePackageBindingSubject = {
 	/** Org owner id (`ownerIdFromCaller`). */

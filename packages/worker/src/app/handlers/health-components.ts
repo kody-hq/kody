@@ -38,16 +38,16 @@ export const healthComponentIds = [
 	'assets',
 ] as const
 
-export type HealthComponentId = (typeof healthComponentIds)[number]
+type HealthComponentId = (typeof healthComponentIds)[number]
 
-export type HealthComponentResult = {
+type HealthComponentResult = {
 	id: HealthComponentId
 	ok: boolean
 	latencyMs: number
 	error?: 'timeout' | 'unavailable' | 'error'
 }
 
-export type HealthExecuteEvidence = {
+type HealthExecuteEvidence = {
 	lastSuccessAt: string | null
 }
 

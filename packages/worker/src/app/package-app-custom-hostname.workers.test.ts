@@ -1,6 +1,6 @@
 import { env, exports } from 'cloudflare:workers'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
-import { ensurePackageAppLastOpenedTestSchema } from '#worker/test-support/package-app-last-opened-test-schema.ts'
+import { ensurePackageAppVisitTestSchema } from '#worker/test-support/package-app-visit-test-schema.ts'
 import { expect, test } from 'vitest'
 import runtimeWorker from '#worker/runtime-worker.ts'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
@@ -58,7 +58,7 @@ async function runtimeFetch(url: string, init: RequestInit = {}) {
 
 async function seedOwnerSessionCookie() {
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
-	await ensurePackageAppLastOpenedTestSchema()
+	await ensurePackageAppVisitTestSchema()
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	try {

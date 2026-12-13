@@ -47,11 +47,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export {
-	readAccountActivityFilters,
-	statusFilterToRunStatus,
-	surfaceFilterToRunSurface,
-}
+export { readAccountActivityFilters }
 
 export type {
 	AccountActivityStatusFilter,
@@ -85,7 +81,7 @@ export type AccountActivityRunListItem = {
 	startedBy: RunStartedBy | null
 }
 
-export type AccountActivityRunLog = {
+type AccountActivityRunLog = {
 	sequence: number
 	level: RunLogLevel
 	message: string

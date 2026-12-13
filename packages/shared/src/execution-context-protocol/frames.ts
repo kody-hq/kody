@@ -221,6 +221,7 @@ export type EcpPublishBuildSource = {
 	packageName: string
 	commit: string
 	builderVersion: number
+	builderDigest?: string
 	plan: PublishBuildPlan
 	/** Entity source root and manifest path; default `/` and `package.json`. */
 	sourceRoot?: string
@@ -276,7 +277,7 @@ export type EcpRunRequestBody = {
 		orgSlug: string | null
 	}
 	source: EcpRunSource
-	params: unknown
+	params?: unknown
 	conversationId?: string
 	/** Soft cap on the serialized result value, matching cloud `execute`. */
 	responseLimit?: number

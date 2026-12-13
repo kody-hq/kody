@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { SiteLink } from '../components/site-link.tsx'
 import { connectSecretsHrefInput } from '../connect-input.ts'
 import {
 	approveSecretAccess,
@@ -16,6 +17,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { connectSecretsQuery } from '../connect-approval-queries.ts'
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
+import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
 import { ConnectSecretsPlacementApproval } from './connect-secrets-placement.tsx'
 import {
 	ConnectSecretsOrg,
@@ -125,6 +128,8 @@ export function ConnectSecretsRoute({
 	}
 
 	const approval = data?.approval ?? null
+	const hasStorageBoundary =
+		approval?.scope === 'user' || Boolean(approval?.storageBoundary)
 	const rejectedHosts = approval ? approvalRejectedHosts(approval) : []
 	const alreadyAllowed =
 		approval != null &&
@@ -142,6 +147,29 @@ export function ConnectSecretsRoute({
 		alreadyAllowed,
 	})
 	const { onlyInvalid, fullyAllowed, leftoverInvalid, showBackToSecrets } = view
+	const oauthTargets = data.oauthHostApprovalTargets ?? []
+	const scopedLinks = data.scopedHostApprovalLinks ?? []
+	const otherOrgs = data.approvalOtherOrgs ?? []
+	let approvalError = data.approvalError
+	if (scopedLinks.length || oauthTargets.length || otherOrgs.length) {
+		const recoveredNames = new Set([
+			...scopedLinks.map(({ name }) => name),
+			...otherOrgs.flatMap(({ names }) => names),
+		])
+		const unmatchedNames = (
+			data.oauthHostApprovalUnmatchedNames ??
+			normalizeBulkPackageSecretApprovalNames(
+				connectSecretsHrefInput(href).approval.names.flatMap((name) =>
+					name.split(','),
+				),
+			)
+		).filter((name) => !recoveredNames.has(name))
+		approvalError = unmatchedNames.length
+			? oauthTargets.length
+				? `No Key or OAuth connection was found in this org for: ${unmatchedNames.join(', ')}.`
+				: `No Key was found for: ${unmatchedNames.join(', ')}.`
+			: null
+	}
 
 	if (data.placementApproval || data.placementApprovalError) {
 		return <ConnectSecretsPlacementApproval data={data} href={href} />
@@ -179,7 +207,49 @@ export function ConnectSecretsRoute({
 
 			{completed ? null : <ConnectSecretsOrg data={data} href={href} />}
 
-			{data?.approvalError && !data.approvalOtherOrgs?.length ? (
+			{scopedLinks.length > 0 ? (
+				<section css={cardCss} data-testid="connect-secrets-scoped-matches">
+					<h2>Found in this organization</h2>
+					<p>
+						This link did not specify a storage scope. Open a scoped link to
+						review the requested access.
+					</p>
+					<ul>
+						{scopedLinks.map(({ name, scope, id, title, href }) => (
+							<li key={href}>
+								<SiteLink href={href}>
+									Review {name} ({scope}: {title ?? id})
+								</SiteLink>
+							</li>
+						))}
+					</ul>
+				</section>
+			) : null}
+			{oauthTargets.length > 0 ? (
+				<section css={cardCss} data-testid="connect-secrets-oauth">
+					<p>This link approves hosts for Keys, not OAuth connections.</p>
+					<ul>
+						{oauthTargets.map(({ id, href, name, scope }) => (
+							<li key={id}>
+								{href ? (
+									<SiteLink href={href}>
+										Edit hosts for {name} (
+										{scope === 'personal'
+											? 'your connection'
+											: 'org connection'}
+										)
+									</SiteLink>
+								) : (
+									<>
+										{name}: {builtInOAuthHostsGuidance}
+									</>
+								)}
+							</li>
+						))}
+					</ul>
+				</section>
+			) : null}
+			{approvalError ? (
 				<section
 					css={{
 						...cardCss,
@@ -187,12 +257,12 @@ export function ConnectSecretsRoute({
 					}}
 					data-testid="connect-secrets-error"
 				>
-					<p css={{ margin: 0, color: colors.danger }}>{data.approvalError}</p>
+					<p css={{ margin: 0, color: colors.danger }}>{approvalError}</p>
 					<ErrorAgentPromptButton
 						prompt={buildHumanApprovalErrorAgentPrompt({
 							activity:
 								'Allowing secret hosts from a /connect/secrets approval link.',
-							errorMessage: data.approvalError,
+							errorMessage: approvalError,
 							ids: { path: '/connect/secrets' },
 						})}
 					/>
@@ -218,6 +288,34 @@ export function ConnectSecretsRoute({
 			{approval && (hosts.length > 0 || rejectedHosts.length > 0) ? (
 				<section css={cardCss} data-testid="connect-secrets-card">
 					<div css={{ display: 'grid', gap: spacing.sm }}>
+						<div data-testid="connect-secrets-storage-scope">
+							{approval.scope === 'user' ? (
+								<>
+									User-scoped secret in{' '}
+									<strong>
+										{data.approvalOrg?.slug
+											? `@${data.approvalOrg.slug}`
+											: 'the selected organization'}
+									</strong>
+									.
+								</>
+							) : approval.storageBoundary ? (
+								approval.scope === 'package' ? (
+									<>
+										Package-scoped secret for{' '}
+										<strong>{approval.storageBoundary.title}</strong> (
+										<code>{approval.storageBoundary.id}</code>).
+									</>
+								) : (
+									<>
+										Session-scoped secret, only for session{' '}
+										<code>{approval.storageBoundary.id}</code>.
+									</>
+								)
+							) : (
+								<>The owning package or session could not be resolved.</>
+							)}
+						</div>
 						<div css={{ display: 'grid', gap: spacing.xs }}>
 							<span css={{ color: colors.textMuted }}>
 								{names.length === 1 ? 'Secret' : 'Secrets'}
@@ -304,7 +402,9 @@ export function ConnectSecretsRoute({
 								flexWrap: 'wrap',
 							}}
 						>
-							{hosts.length > 0 && completed !== 'approve' ? (
+							{hasStorageBoundary &&
+							hosts.length > 0 &&
+							completed !== 'approve' ? (
 								<Button
 									type="button"
 									disabled={submittingAction != null}

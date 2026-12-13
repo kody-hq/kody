@@ -12,8 +12,8 @@ import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
 import {
 	createPackageAppJsxBundleOptions,
 	packageTypeScriptLoaderOverrides,
+	type PackageAppJsxBundleOptions,
 } from '#worker/package-runtime/package-app-tsconfig.ts'
-import { unsupportedWasmImportMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 
@@ -46,10 +46,23 @@ function hasTypeScriptDeclaration(
 	)
 }
 
-async function collectRetainedStaticImports(
-	files: Record<string, string>,
+export async function collectRetainedStaticImports(
 	filePath: string,
 	source: string,
+	jsxOptions: PackageAppJsxBundleOptions,
+): ReturnType<typeof collectRetainedStaticImportsLocal> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		return appCompute().retained(filePath, source, jsxOptions)
+	} else {
+		return collectRetainedStaticImportsLocal(filePath, source, jsxOptions)
+	}
+}
+
+async function collectRetainedStaticImportsLocal(
+	filePath: string,
+	source: string,
+	jsxOptions: PackageAppJsxBundleOptions,
 ) {
 	const retained = new Set<string>()
 	const { createWorker } = await importWorkerBundler()
@@ -58,7 +71,7 @@ async function collectRetainedStaticImports(
 		entryPoint: filePath,
 		target: executeModuleTarget,
 		loader: packageTypeScriptLoaderOverrides,
-		...createPackageAppJsxBundleOptions(files),
+		...jsxOptions,
 		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
 			{
 				name: 'kody-retained-static-imports',
@@ -147,9 +160,9 @@ export async function collectUnbundleableImports(input: {
 				if (hasTypeScriptDeclaration(input.files, filePath, path)) {
 					if (retainedStaticImports === undefined) {
 						retainedStaticImports = await collectRetainedStaticImports(
-							input.files,
 							filePath,
 							source,
+							createPackageAppJsxBundleOptions(input.files),
 						).catch((error: unknown) => {
 							reportHandledError(
 								'collect-unbundleable-imports-probe',
@@ -167,18 +180,6 @@ export async function collectUnbundleableImports(input: {
 		}
 	}
 	return { unresolved, wasm }
-}
-
-export function formatWasmImportsMessage(
-	wasm: ReadonlyArray<UnresolvedRelativeImport>,
-) {
-	const [first] = wasm
-	if (!first) return ''
-	const others = wasm
-		.slice(1, 10)
-		.map((entry) => `"${entry.specifier}" in "${entry.importer}"`)
-	const more = others.length > 0 ? ` Also: ${others.join(', ')}.` : ''
-	return `${unsupportedWasmImportMessage({ specifier: first.specifier, side: 'any' })} Imported from "${first.importer}".${more}`
 }
 
 function escapesPackageRoot(entry: UnresolvedRelativeImport) {

@@ -32,6 +32,7 @@ import {
 	createExternalClone,
 	createFakeRepoSessionBlobs,
 	setCommonSessionFixtures,
+	sessionRow,
 	workspaceTreeHash,
 } from '#worker/test-support/repo-session-do.ts'
 
@@ -161,6 +162,34 @@ const publishNotes = vi.hoisted(() => ({
 	read: vi.fn(),
 }))
 
+const recovery = vi.hoisted(() => ({
+	source: vi.fn(),
+	provenance: vi.fn(async () => []),
+	advance: vi.fn(async () => true),
+	rebuild: vi.fn(),
+}))
+
+vi.mock(
+	'#mcp/capabilities/repo/package-artifact-rebuild.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		rebuildPublishedPackageArtifactsViaRepoSession: recovery.rebuild,
+	}),
+)
+
+vi.mock('./published-bundle-artifacts-repo.ts', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	listPublishedBundleArtifactProvenance: recovery.provenance,
+}))
+
+vi.mock(
+	'#worker/package-capabilities/serving-commit-advance.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<object>()),
+		advanceServingCommit: recovery.advance,
+	}),
+)
+
 vi.mock('./publish-git-notes.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PublishGitNotes>()),
 	attachPublishGitNoteBestEffort: publishNotes.attach,
@@ -179,6 +208,7 @@ vi.mock('./repo-sessions.ts', () => ({
 }))
 
 vi.mock('./entity-sources.ts', () => ({
+	getEntitySourceByIdForUser: recovery.source,
 	getEntitySourceById: (
 		...args: Parameters<typeof EntitySources.getEntitySourceById>
 	) => mockModule.getEntitySourceById(...args),
@@ -948,6 +978,143 @@ test('a publish whose HEAD left the session branch reattaches it before pushing,
 		published_commit: 'commit-head',
 		result_status: 'ok',
 		error_name: null,
+	})
+})
+
+test('a tracked publish persists the finalization alarm before closing the session', async () => {
+	setCommonSessionFixtures()
+	mockModule.updateRepoSession.mockResolvedValue(true)
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	const setAlarm = vi.fn(async () => {})
+	Object.assign(state.storage, {
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run({ get: state.storage.get, put: state.storage.put, setAlarm }),
+	})
+	const { env } = createIsolateEnv()
+	const repo = repoSession(env, state)
+	await expect(
+		repo.publishSession({ ...session, trackPackageFinalization: true }),
+	).resolves.toMatchObject({
+		status: 'ok',
+		publishedCommit: 'commit-head',
+	})
+	const closeCall = mockModule.updateRepoSession.mock.calls.findIndex(
+		([, payload]) => payload.status === 'published',
+	)
+	expect(closeCall).toBeGreaterThanOrEqual(0)
+	expect(setAlarm.mock.invocationCallOrder[0]).toBeLessThan(
+		mockModule.updateRepoSession.mock.invocationCallOrder[closeCall]!,
+	)
+	expect(
+		(await repoSession(env, state).getSessionInfo(session)).last_publish,
+	).toMatchObject({
+		state: 'finalizing',
+		published_commit: 'commit-head',
+	})
+})
+
+test('after resetting at the handoff, publishing is blocked and the alarm closes the editing session', async () => {
+	setCommonSessionFixtures()
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	const setAlarm = vi.fn(async () => {})
+	Object.assign(state.storage, {
+		setAlarm,
+		deleteAlarm: vi.fn(async () => {}),
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run(state.storage),
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published') throw new Error('reset at handoff')
+		return true
+	})
+	const { env } = createIsolateEnv()
+	await expect(
+		repoSession(env, state).publishSession({
+			...session,
+			trackPackageFinalization: true,
+		}),
+	).rejects.toThrow('reset at handoff')
+	const recovered = repoSession(env, state)
+	const pushes = mockModule.rawPush.mock.calls.length
+	await expect(recovered.publishSession(session)).rejects.toThrow(
+		'already recorded a package publish',
+	)
+	expect(mockModule.rawPush).toHaveBeenCalledTimes(pushes)
+	recovery.source.mockResolvedValue({
+		published_commit: 'commit-head',
+		serving_commit: 'commit-head',
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published')
+			mockModule.getRepoSessionById.mockResolvedValue(
+				sessionRow({ status: 'published', base_commit: 'commit-head' }),
+			)
+		return true
+	})
+	await recovered.alarm()
+	await recovered.alarm()
+	expect((await recovered.getSessionInfo(session)).last_publish).toMatchObject({
+		state: 'published',
+		published_commit: 'commit-head',
+	})
+	expect(recovery.advance).toHaveBeenCalledTimes(1)
+})
+
+test('a scratch purge failure does not stop a tracked publish or its artifact rebuild', async () => {
+	consoleWarn.mockImplementation(() => {})
+	setCommonSessionFixtures()
+	const files = largePackageFiles()
+	seedSessionWorkspace(files)
+	recordHeavyMocks()
+	const state = await checkedPublishState(files)
+	Object.assign(state.storage, {
+		setAlarm: vi.fn(async () => {}),
+		deleteAlarm: vi.fn(async () => {}),
+		transaction: async (run: (tx: unknown) => Promise<void>) =>
+			await run(state.storage),
+	})
+	const source = {
+		published_commit: 'commit-head',
+		serving_commit: 'commit-base',
+	}
+	recovery.source.mockResolvedValue(source)
+	recovery.rebuild.mockImplementationOnce(async () => {
+		source.serving_commit = 'commit-head'
+		return { rebuiltTargetCount: 1 }
+	})
+	mockModule.updateRepoSession.mockImplementation(async (_env, payload) => {
+		if (payload.status === 'published')
+			mockModule.getRepoSessionById.mockResolvedValue(
+				sessionRow({ status: 'published', base_commit: 'commit-head' }),
+			)
+		return true
+	})
+	const { env } = createIsolateEnv()
+	const blobs = createFakeRepoSessionBlobs()
+	blobs.list.mockRejectedValue(new Error('scratch unavailable'))
+	const publishEnv = { ...env, REPO_SESSION_BLOBS: blobs.bucket }
+	await expect(
+		repoSession(publishEnv, state).publishSession({
+			...session,
+			trackPackageFinalization: true,
+		}),
+	).resolves.toMatchObject({ status: 'ok', publishedCommit: 'commit-head' })
+	const recovered = repoSession(publishEnv, state)
+	await recovered.alarm()
+	expect(blobs.list).toHaveBeenCalledTimes(2)
+	expect(consoleWarn).toHaveBeenCalledWith(
+		expect.stringContaining('published session scratch release failed'),
+	)
+	expect(recovery.rebuild).toHaveBeenCalledTimes(1)
+	expect((await recovered.getSessionInfo(session)).last_publish).toMatchObject({
+		state: 'published',
+		published_commit: 'commit-head',
 	})
 })
 

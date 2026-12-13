@@ -11,7 +11,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 
 export type PrivateKeyFormat = 'PKCS#8' | 'PKCS#1 RSA' | 'SEC1 EC'
 
-export const acceptedPrivateKeyPems =
+const acceptedPrivateKeyPems =
 	'Kody accepts an unencrypted PEM private key: BEGIN PRIVATE KEY (PKCS#8), BEGIN RSA PRIVATE KEY (PKCS#1), or BEGIN EC PRIVATE KEY (SEC1).'
 
 const convertHint =

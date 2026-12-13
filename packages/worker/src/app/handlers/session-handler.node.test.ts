@@ -9,6 +9,18 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { executePreparedD1Batch } from '#worker/test-support/d1-prepared-batch.ts'
 import { featureFlagMap } from '#worker/test-support/feature-flag-map.ts'
 
+const accounts = vi.hoisted(() => ({
+	browserAccountSwitchingEnabled: vi.fn(async () => true),
+	loadBrowserAccountPicker: vi.fn(async () => ({
+		rows: [
+			{ username: 'current-user', status: 'current' },
+			{ username: 'background-user', status: 'ready' },
+			{ username: 'expired-user', status: 'sign-in-again' },
+		],
+	})),
+}))
+vi.mock('#app/browser-account-switch.ts', () => accounts)
+
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 const rememberedSession: AuthSession = {
 	stableUserId: testStableUserIdFromEmail('user@example.com'),
@@ -60,9 +72,9 @@ function setupSession() {
 		APP_DB: createSessionTestDb(),
 		COOKIE_SECRET: testCookieSecret,
 	} as Env)
-	return (cookie: string) =>
+	return (cookie: string, query = '') =>
 		session({
-			request: new Request('http://example.com/session', {
+			request: new Request(`http://example.com/session${query}`, {
 				headers: { Cookie: cookie },
 			}),
 		})
@@ -119,4 +131,15 @@ test('session handler clears cookies for unknown stable user ids', async () => {
 		expect(await response.json()).toEqual({ ok: false })
 		expect(response.headers.get('Set-Cookie')).toContain('Max-Age=0')
 	}
+})
+
+test('desktop session reports only ready background accounts and is not cacheable', async () => {
+	const fetchSession = setupSession()
+	const cookie = await createAuthCookie(rememberedSession, false)
+	const response = await fetchSession(cookie, '?accounts')
+	expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+	expect(await response.json()).toMatchObject({
+		ok: true,
+		backgroundAccounts: ['background-user'],
+	})
 })

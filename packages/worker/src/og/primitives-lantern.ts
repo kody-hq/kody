@@ -47,7 +47,7 @@ const DOT_SIZE = 12
  * yellow; integrations (credentials) stays the plug's green and apps is the
  * app grid's purple.
  */
-export const landingPrimitiveOgColors = {
+const landingPrimitiveOgColors = {
 	light: {
 		memory: '#f13b2e',
 		packages: '#007df3',

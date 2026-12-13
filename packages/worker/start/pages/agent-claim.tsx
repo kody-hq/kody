@@ -4,6 +4,7 @@ import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
 import { buildAuthLink } from '#client/auth-links.ts'
+import { routes } from '#universal/routes.ts'
 // Top-level `import type` is erased; an inline `{ type X }` would keep a
 // side-effect import that drags worker code into the client build.
 import type {
@@ -175,8 +176,18 @@ function ConsentCard(props: {
 				<p css={descriptionCss}>
 					Approving gives that agent a token for the Kody API and CLI. It can
 					run code and use your packages, memories, credentials, email, and jobs
-					until the token expires or you revoke it from your account. It does
-					not connect an MCP host.
+					until the token expires or you revoke it under{' '}
+					{orgSlug ? (
+						<TextLink
+							href={routes.orgAgents.href({ orgSlug })}
+							data-testid="agent-claim-revoke-link"
+						>
+							Agent API tokens on the Agents page
+						</TextLink>
+					) : (
+						'Agent API tokens on the Agents page'
+					)}
+					. It does not connect an MCP host.
 				</p>
 			</section>
 			<Alert role="note" tone="error" data-testid="agent-claim-anti-phishing">

@@ -240,7 +240,7 @@ export async function liveStatus(env: Env, row: ExecutionContextRow) {
 	}
 }
 
-export async function formatContexts(
+async function formatContexts(
 	caller: ExecutionContextCaller,
 	rows: ReadonlyArray<ExecutionContextRow>,
 	options: {
@@ -363,8 +363,6 @@ export async function formatContexts(
 	)
 }
 
-export type ContextView = Awaited<ReturnType<typeof formatContexts>>[number]
-
 function isOrgOwner(caller: ExecutionContextCaller) {
 	const role = caller.request.membership?.role
 	return role === 'owner' || role === 'admin'
@@ -412,7 +410,7 @@ function canSeeContext(access: ContextAccess, caller: ExecutionContextCaller) {
  * opt in to. This reads access, not session status, and names individual
  * contexts only when the total is at most {@link unutilizedNamedMax}.
  */
-export async function unutilizedSummary(
+async function unutilizedSummary(
 	caller: ExecutionContextCaller,
 	chain?: StoredChain,
 ): Promise<
@@ -576,7 +574,7 @@ function chainUpdatedBy(caller: ExecutionContextCaller) {
 	}
 }
 
-export async function chainView(caller: ExecutionContextCaller) {
+async function chainView(caller: ExecutionContextCaller) {
 	const db = caller.env.APP_DB
 	const chain = await getChain(db, caller)
 	const contextIds = chain.entries.flatMap((entry) =>
@@ -1282,7 +1280,7 @@ type ShareRow = {
 	command: number
 }
 
-export async function loadSharing(
+async function loadSharing(
 	caller: ExecutionContextCaller,
 	row: ExecutionContextRow,
 ) {
@@ -1892,7 +1890,7 @@ export async function listAudit(
 // ---------- access loss ----------
 
 /** Ends leases on the given contexts, in batches (protocol 6.7). */
-export async function endLeasesFor(
+async function endLeasesFor(
 	env: Env,
 	contextIds: ReadonlyArray<string>,
 	input: { userIds?: Array<string>; orgId?: string; reason: EcpCancelReason },
@@ -1927,7 +1925,7 @@ export async function endLeasesFor(
 }
 
 /** After a share narrows, end in-flight leases of requesters who lost access. */
-export async function endLeasesWithoutAccess(
+async function endLeasesWithoutAccess(
 	env: Env,
 	row: ExecutionContextRow,
 	orgId: string,
@@ -1965,7 +1963,7 @@ export async function endLeasesWithoutAccess(
 }
 
 /** Contexts a person may hold leases on in an org (for membership hooks). */
-export async function contextIdsVisibleInOrg(db: D1Database, orgId: string) {
+async function contextIdsVisibleInOrg(db: D1Database, orgId: string) {
 	const rows = await listOrgExecutionContexts(db, orgId)
 	return rows.filter((row) => !row.revoked_at).map((row) => row.id)
 }
@@ -2094,7 +2092,7 @@ function requireManage(
 	})
 }
 
-export async function pauseView(
+async function pauseView(
 	db: D1Database,
 	row: ExecutionContextRow,
 ): Promise<ExecutionContextPause | null> {
@@ -2322,7 +2320,7 @@ export async function daemonUpdate(
 	return { id: row.id, name: row.name, ...data }
 }
 
-export function hopRecordingView(row: ExecutionContextRow, now = Date.now()) {
+function hopRecordingView(row: ExecutionContextRow, now = Date.now()) {
 	const expiry = row.hop_recording_expires_at
 	return !row.revoked_at && expiry != null && expiry > now
 		? {

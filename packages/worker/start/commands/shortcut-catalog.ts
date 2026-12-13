@@ -10,6 +10,7 @@ export const shortcutContexts = [
 	{ id: 'slides', title: 'Slides' },
 	{ id: 'avatar', title: 'Profile photo editor' },
 	{ id: 'chain', title: 'Reorder execution contexts' },
+	{ id: 'record', title: 'Manage a record' },
 	{ id: 'command-menu', title: 'Search and commands menu' },
 	{ id: 'desktop', title: 'Kody Desktop' },
 ] as const

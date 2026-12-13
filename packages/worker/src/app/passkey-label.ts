@@ -37,9 +37,9 @@ const commonAuthenticatorNames: Record<string, string> = {
 
 const anonymousAaguid = '00000000-0000-0000-0000-000000000000'
 
-export const passkeyNameMaxLength = 80
+const passkeyNameMaxLength = 80
 
-export function getAuthenticatorName(
+function getAuthenticatorName(
 	aaguid: string | null | undefined,
 ): string | undefined {
 	const normalized = aaguid?.trim().toLowerCase()
@@ -50,7 +50,7 @@ export function getAuthenticatorName(
 	return typeof name === 'string' ? name : undefined
 }
 
-export function describeUserAgentPlatform(
+function describeUserAgentPlatform(
 	userAgent: string | null | undefined,
 ): string | undefined {
 	if (!userAgent) return undefined
@@ -88,7 +88,7 @@ export function buildDefaultPasskeyName(input: {
 	return genericPasskeyLabel(input.deviceType)
 }
 
-export function normalizePasskeyName(value: string) {
+function normalizePasskeyName(value: string) {
 	return value.trim().replace(/\s+/g, ' ')
 }
 

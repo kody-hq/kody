@@ -18,9 +18,20 @@ import {
 
 export type { PackageCodemodRunStatus } from './package-codemod-run-state.ts'
 
+export const packageHistoryRepairId = 'history-repair'
+
 const abandonGuard = sqlSourcesOf(packageCodemodRunState, 'ABANDON', [
 	'running',
 ])
+const resumeGuard = sqlSourcesOf(packageCodemodRunState, 'CONTINUE', [
+	'abandoned',
+	'failed',
+])
+const staleRunningGuard = `status IN ${abandonGuard} AND updated_at < ?`
+
+function staleRunCutoff(now: number) {
+	return new Date(now - 60 * 60 * 1000).toISOString()
+}
 
 export type PackageCodemodRunRecord = {
 	id: string
@@ -327,29 +338,58 @@ export async function updatePackageCodemodRunFilters(
 	return result.meta.changes ?? 0
 }
 
-/**
- * Mark `running` runs whose heartbeat (`updated_at`) predates the cutoff as
- * `abandoned`. Completion only happens when a caller pages to the end, so
- * runs whose caller stopped paging (closed tab, stopped agent) otherwise sit
- * in `running` forever. Returns the number of runs marked.
- */
-export async function markAbandonedPackageCodemodRuns(
+export async function listStalePackageCodemodRuns(
 	db: D1Database,
-	input: {
-		updatedBefore: string
-		updatedAt?: string
-	},
-): Promise<number> {
-	const updatedAt = input.updatedAt ?? new Date().toISOString()
-	const result = await db
+	input: { afterId?: string; limit: number },
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT ${runSelectColumns} FROM package_codemod_runs
+			WHERE ${staleRunningGuard} AND id > ?
+			ORDER BY id LIMIT ?`,
+		)
+		.bind(staleRunCutoff(Date.now()), input.afterId ?? '', input.limit)
+		.all<Record<string, unknown>>()
+	return results.map(mapRunRow)
+}
+
+/**
+ * Abandon stale runs or reopen a run without processing packages. Check the
+ * current heartbeat in the write so a fresh continuation wins over recovery.
+ */
+export async function recoverStalePackageCodemodRuns(
+	db: D1Database,
+	input:
+		| { action: 'abandon'; runId?: string }
+		| { action: 'resume'; runId: string },
+) {
+	const now = Date.now()
+	const cutoff = staleRunCutoff(now)
+	const status: 'abandoned' | 'running' =
+		input.action === 'abandon' ? 'abandoned' : 'running'
+	const guard =
+		input.action === 'abandon'
+			? staleRunningGuard
+			: `((${staleRunningGuard}) OR status IN ${resumeGuard}) AND codemod_id != ?`
+	const params = [status, new Date(now).toISOString(), cutoff]
+	if (input.action === 'resume') params.push(packageHistoryRepairId)
+	if (input.runId !== undefined) params.push(input.runId)
+	const { results } = await db
 		.prepare(
 			`UPDATE package_codemod_runs
-			SET status = 'abandoned', updated_at = ?
-			WHERE status IN ${abandonGuard} AND updated_at < ?`,
+			SET status = ?, updated_at = ?
+			WHERE ${guard}${input.runId === undefined ? '' : ' AND id = ?'}
+			RETURNING id AS runId, codemod_id AS codemodId,
+				revert_of_run_id AS revertOfRunId, updated_at AS updatedAt`,
 		)
-		.bind(updatedAt, input.updatedBefore)
-		.run()
-	return result.meta.changes ?? 0
+		.bind(...params)
+		.all<{
+			runId: string
+			codemodId: string
+			revertOfRunId: string | null
+			updatedAt: string
+		}>()
+	return results.map((run) => ({ ...run, status }))
 }
 
 export async function getPackageCodemodRunById(

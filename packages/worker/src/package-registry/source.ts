@@ -19,6 +19,7 @@ import {
 	packageArtifactCacheBudget,
 	PromiseLruCache,
 } from './published-package-cache.ts'
+import { stagedTransferPackageBySource } from '#worker/package-runtime/staged-transfer-overlay.ts'
 import { parseAuthoredPackageJson } from './manifest.ts'
 import type { AuthoredPackageJson } from './types.ts'
 
@@ -38,7 +39,7 @@ export type LoadedPackageManifest = {
 const packageSourceCache = new PromiseLruCache<LoadedPackageSource>({
 	byteBudget: packageArtifactCacheBudget,
 })
-const packageManifestCache = new PromiseLruCache<LoadedPackageManifest>()
+const packageManifestCache = new PromiseLruCache<AuthoredPackageJson>()
 
 function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
 	if (value && typeof value === 'object') {
@@ -90,6 +91,7 @@ function getManifestContent(input: {
 }) {
 	const manifestContent = input.files[input.source.manifest_path]
 	if (!manifestContent) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(
 			`Saved package manifest "${input.source.manifest_path}" was not found in the repo source.`,
 		)
@@ -155,7 +157,8 @@ export async function loadPackageSourceRowsForUser(input: {
 
 /**
  * Loads the entity-source row for a saved package, rejecting rows owned by a
- * different user. Always a fresh D1 read: publish and rebuild flows depend on
+ * different user. A staged transfer row takes precedence inside its overlay.
+ * Otherwise this is a fresh D1 read: publish and rebuild flows depend on
  * observing the current `published_commit`. Invocation hot paths that can
  * tolerate a bounded-staleness row wrap this in the invoke contract cache
  * instead (see `#worker/package-invocations/invoke-contract-cache.ts`).
@@ -169,6 +172,8 @@ export async function loadPackageSourceRowForUser(input: {
 	userId: string
 	sourceId: string
 }) {
+	const staged = stagedTransferPackageBySource(input.userId, input.sourceId)
+	if (staged) return staged.source
 	const db = input.env.APP_DB
 	return await new Promise<EntitySourceRow>((resolve, reject) => {
 		const pending = pendingPackageSourceRowBatches.get(db)
@@ -229,6 +234,7 @@ async function flushPackageSourceRowBatch(db: D1Database) {
 		const source = rowsById.get(request.sourceId)
 		if (!source || source.user_id !== request.userId) {
 			request.reject(
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 				new Error(`Saved package source "${request.sourceId}" was not found.`),
 			)
 			continue
@@ -326,6 +332,26 @@ export async function loadServingPackageSourceBySourceId(input: {
 	)
 }
 
+/** Outside a transfer overlay, read the unheld snapshot only if it matches the expected commit. */
+export async function loadUnheldPackageSourceBySourceId(input: {
+	env: Env
+	baseUrl: string
+	userId: string
+	sourceId: string
+	expectedCommit: string
+}): Promise<LoadedPackageSource> {
+	return await loadPackageSourceForView(input, (row) => {
+		const source = toUnheldSourceView(row)
+		if (
+			source.published_commit !== input.expectedCommit ||
+			source.held_commit === input.expectedCommit
+		) {
+			throw new Error('The live package snapshot changed.')
+		}
+		return source
+	})
+}
+
 async function loadPackageSourceForView(
 	input: {
 		env: Env
@@ -335,6 +361,19 @@ async function loadPackageSourceForView(
 	},
 	view: (row: EntitySourceRow) => EntitySourceRow,
 ): Promise<LoadedPackageSource> {
+	const staged = stagedTransferPackageBySource(input.userId, input.sourceId)
+	if (staged)
+		return finalizeLoadedSource({
+			source: staged.source,
+			manifest: parsePackageManifest({
+				source: staged.source,
+				content: getManifestContent({
+					source: staged.source,
+					files: staged.files,
+				}),
+			}),
+			files: staged.files,
+		})
 	if (!canResolveRepoBackedPackageSource(input.env)) {
 		throw new Error('Saved package source bindings are not available.')
 	}
@@ -439,37 +478,17 @@ export async function loadPackageManifestForSource(input: {
 		userId: input.userId,
 		source,
 	})
-	if (!cacheKey) {
+	const loadManifest = async () => {
 		const published = await loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,
 			sourceId: source.id,
 			source,
 		})
-		return Object.freeze({
-			source,
-			manifest: parsePackageManifest({
-				source,
-				content: published.content,
-			}),
-		}) as LoadedPackageManifest
+		return parsePackageManifest({ source, content: published.content })
 	}
-	return await packageManifestCache.getOrCreate({
-		cacheKey,
-		create: async () => {
-			const published = await loadPublishedEntityManifest({
-				env: input.env,
-				userId: input.userId,
-				sourceId: source.id,
-				source,
-			})
-			return Object.freeze({
-				source,
-				manifest: parsePackageManifest({
-					source,
-					content: published.content,
-				}),
-			}) as LoadedPackageManifest
-		},
-	})
+	const manifest = cacheKey
+		? await packageManifestCache.getOrCreate({ cacheKey, create: loadManifest })
+		: await loadManifest()
+	return Object.freeze({ source, manifest })
 }

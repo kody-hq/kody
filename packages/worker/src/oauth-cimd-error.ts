@@ -5,10 +5,10 @@
  * upstream outcomes — not platform defects. Keep the exact prefixes so
  * wrapped recovery messages stay Sentry-visible.
  */
-export const cimdMetadataResolutionFailedMessagePrefix =
+const cimdMetadataResolutionFailedMessagePrefix =
 	'CIMD metadata resolution failed ('
 
-export const cimdFetchFailedMessagePrefix = 'CIMD fetch failed for '
+const cimdFetchFailedMessagePrefix = 'CIMD fetch failed for '
 
 export function isCimdUnknownClientSentryMessage(message: string) {
 	return (

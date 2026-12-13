@@ -12,8 +12,8 @@ import {
 	readOpsAlertCooldown,
 } from '#worker/ops-alert.ts'
 
-export const appDbStorageAlertName = 'app_db_storage'
-export const appDbStorageAlertTopTables = 10
+const appDbStorageAlertName = 'app_db_storage'
+const appDbStorageAlertTopTables = 10
 /** A stable size above a threshold re-sends at most once a week. */
 export const appDbStorageAlertCooldownMinutes = 7 * 24 * 60
 

@@ -11,6 +11,7 @@ import {
 	listPublishedBundleArtifactsByIdentities,
 	listStaticDependentBundleArtifactRows,
 	publishedBundleArtifactIdentityKey,
+	updatePublishedBundleArtifactRowForLiveCommit,
 	upsertPublishedBundleArtifactRow,
 	upsertPublishedBundleArtifactRows,
 } from './published-bundle-artifacts-repo.ts'
@@ -385,6 +386,38 @@ test('upsertPublishedBundleArtifactRow does not retarget identity when live comm
 		}),
 	)
 })
+
+test.each(['unchanged', 'live commit moved', 'prior row changed'])(
+	'guarded reuse compares the live commit and prior row (%s)',
+	async (state) => {
+		const db = createPublishedBundleArtifactsDb()
+		const previous = artifactRow('importable-module', 'commit-1')
+		const next = artifactRow('importable-module', 'commit-2')
+		const id = await insertPublishedBundleArtifactRow(db, previous)
+		const prior = await lookup(db, 'importable-module')
+		if (!prior) throw new Error('Missing prior artifact')
+		await setLivePublishedCommit(db, {
+			...next,
+			publishedCommit: state === 'live commit moved' ? 'commit-3' : 'commit-2',
+		})
+		if (state === 'prior row changed') {
+			await db
+				.prepare(
+					'UPDATE published_bundle_artifacts SET bundle_sha256 = ? WHERE id = ?',
+				)
+				.bind('new-bundle', id)
+				.run()
+		}
+		await expect(
+			updatePublishedBundleArtifactRowForLiveCommit(db, { ...next, id, prior }),
+		).resolves.toBe(state === 'unchanged')
+		await expect(lookup(db, 'importable-module')).resolves.toMatchObject({
+			id,
+			publishedCommit: state === 'unchanged' ? 'commit-2' : 'commit-1',
+			bundleSha256: state === 'prior row changed' ? 'new-bundle' : null,
+		})
+	},
+)
 
 test('upsertPublishedBundleArtifactRow does not insert when live commit moves during insert', async () => {
 	const db = createPublishedBundleArtifactsDb()

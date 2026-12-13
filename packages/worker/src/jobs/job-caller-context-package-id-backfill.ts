@@ -22,14 +22,14 @@ export const jobCallerContextPackageIdBackfillLimitDefault =
 	defaultBackfillLimit
 export const jobCallerContextPackageIdBackfillLimitMax = maxBackfillLimit
 
-export type JobCallerContextPackageIdBackfillRowOutcome =
+type JobCallerContextPackageIdBackfillRowOutcome =
 	| 'repaired'
 	| 'already_ok'
 	| 'skipped_bad_job_id'
 	| 'skipped_deleted'
 	| 'failed'
 
-export type JobCallerContextPackageIdBackfillCounts = {
+type JobCallerContextPackageIdBackfillCounts = {
 	scanned: number
 	repaired: number
 	alreadyOk: number
@@ -38,7 +38,7 @@ export type JobCallerContextPackageIdBackfillCounts = {
 	failed: number
 }
 
-export type JobCallerContextPackageIdBackfillOutcome = {
+type JobCallerContextPackageIdBackfillOutcome = {
 	jobId: string
 	orgId: string
 	packageId: string | null

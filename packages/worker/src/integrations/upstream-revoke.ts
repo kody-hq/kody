@@ -8,7 +8,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
  * never throws and never logs a token.
  */
 
-export type UpstreamRevokeOutcome =
+type UpstreamRevokeOutcome =
 	| 'revoked'
 	| 'already_invalid'
 	| 'unsupported'
@@ -50,12 +50,6 @@ export function isGithubOauthApp(app: UpstreamRevokeApp): boolean {
 	)
 }
 
-export function upstreamRevocationSupported(app: UpstreamRevokeApp): boolean {
-	if (isGithubOauthApp(app)) return true
-	const host = tokenHost(app.tokenUrl)
-	return host != null && Object.hasOwn(rfc7009RevocationUrls, host)
-}
-
 function basicAuth(clientId: string, clientSecret: string) {
 	return `Basic ${btoa(`${clientId}:${clientSecret}`)}`
 }
@@ -70,6 +64,7 @@ async function revokeGithub(input: {
 		`https://api.github.com/applications/${encodeURIComponent(input.app.clientId)}/token`,
 		{
 			method: 'DELETE',
+			redirect: 'manual',
 			headers: {
 				Accept: 'application/vnd.github+json',
 				Authorization: basicAuth(input.app.clientId, input.clientSecret),
@@ -113,6 +108,7 @@ async function revokeRfc7009(input: {
 	}
 	const response = await input.fetchImpl(input.url, {
 		method: 'POST',
+		redirect: 'manual',
 		headers,
 		body,
 		signal: AbortSignal.timeout(revokeTimeoutMs),

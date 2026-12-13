@@ -6,6 +6,7 @@ import {
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
 import { getEnv } from '#app/env.ts'
+import { revokeRequestAuthSession } from '#app/auth-session-revocation.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { verifyOidcJwtSignature } from '#worker/oidc/keys.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
@@ -149,6 +150,7 @@ export async function handleOidcLogoutRequest(request: Request, env: Env) {
 
 	const appEnv = getEnv(env)
 	setAuthSessionSecret(appEnv.COOKIE_SECRET)
+	await revokeRequestAuthSession(request, appEnv)
 	const clearSessionCookie = await destroyAuthCookie(isSecureRequest(request))
 	const headers = new Headers({
 		'Cache-Control': 'no-store',

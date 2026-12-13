@@ -21,6 +21,7 @@ import {
 	importContextKey,
 	registerContext,
 	checkContextLogin,
+	readContextOperator,
 	setContextCommands,
 	syncContextCapabilities,
 	experimentOffError,
@@ -102,6 +103,7 @@ import {
 	loadContext,
 	fileWrappingKey,
 	readStoredContext,
+	type StoredContext,
 	resolveWrappingKey,
 	saveContext,
 	wrappingKeyForStoredContext,
@@ -168,6 +170,14 @@ export type ExecutionContextCommandInput = {
 	apiUrl: string
 	org?: string
 	token: () => Promise<string>
+	registrationToken?: () => Promise<{
+		token: string
+		credentialAccount?: string
+	}>
+	runnerLoginToken?: (
+		context: StoredContext,
+		readOperator: () => Promise<string | null>,
+	) => Promise<string | undefined>
 	clientVersion: string
 	write: (text: string) => void
 	fetchFn?: typeof fetch
@@ -382,9 +392,12 @@ async function runCommand(
 		const { publicKeyJwk, privateKeyJwk } = await generateContextKey()
 		const privateKey = await importContextKey(privateKeyJwk)
 		const thumbprint = await ed25519JwkThumbprint(publicKeyJwk)
+		const { token, credentialAccount } = input.registrationToken
+			? await input.registrationToken()
+			: { token: await input.token() }
 		const registered = await registerContext({
 			...base,
-			token: await input.token(),
+			token,
 			name,
 			publicKeyJwk,
 			privateKey,
@@ -400,6 +413,8 @@ async function runCommand(
 					name: registered.name,
 					apiUrl: input.apiUrl,
 					orgSlug: registered.owner.orgSlug,
+					registeredAt: Date.now(),
+					...(credentialAccount ? { credentialAccount } : {}),
 					publicKeyJwk,
 				},
 				privateJwk: privateKeyJwk,
@@ -408,7 +423,6 @@ async function runCommand(
 		} catch (error) {
 			// Best effort: never leave a server-side context with no local key.
 			const path = `/v1/execution-contexts/${encodeURIComponent(registered.ecid)}`
-			const token = await input.token()
 			await apiJson({ ...base, token, method: 'DELETE', path })
 				.then(() =>
 					apiJson({ ...base, token, method: 'POST', path: `${path}/delete` }),
@@ -418,7 +432,7 @@ async function runCommand(
 		}
 		const live = await listAllExecutionContexts({
 			...base,
-			token: await input.token(),
+			token,
 		})
 			.then(
 				(body) =>
@@ -438,6 +452,7 @@ async function runCommand(
 		for (const gone of forgetGoneContextsNamed(serviceEnv, {
 			name: registered.name,
 			orgSlug: registered.owner.orgSlug,
+			credentialAccount,
 			keep: registered.ecid,
 			live,
 		})) {
@@ -972,7 +987,15 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 					apiUrl: input.apiUrl,
 					ecid: context.ecid,
 					privateKey,
-					token: await input.token(),
+					token:
+						(await input.runnerLoginToken?.(context, () =>
+							readContextOperator({
+								apiUrl: input.apiUrl,
+								ecid: context.ecid,
+								privateKey,
+								fetchFn: input.fetchFn,
+							}),
+						)) ?? (await input.token()),
 					org: context.orgSlug,
 					...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 				})

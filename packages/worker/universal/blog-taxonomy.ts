@@ -52,6 +52,12 @@ export const blogSeries = [
 		description:
 			'Sharing an AI-built app with teammates, contractors, and clients: forks, grants, sign-in, access presets, who an app runs as, and who pays.',
 	},
+	{
+		slug: 'whats-new-in-kody',
+		title: "What's new in Kody",
+		description:
+			'Kent’s video roundups of what shipped in Kody, with the highlights from each episode.',
+	},
 ] as const
 
 export type BlogSeries = (typeof blogSeries)[number]

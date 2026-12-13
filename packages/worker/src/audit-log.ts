@@ -10,8 +10,8 @@ export const auditEventCategories = [
 ] as const
 export const auditEventResults = ['success', 'failure', 'rate_limited'] as const
 
-export type AuditEventCategory = (typeof auditEventCategories)[number]
-export type AuditEventResult = (typeof auditEventResults)[number]
+type AuditEventCategory = (typeof auditEventCategories)[number]
+type AuditEventResult = (typeof auditEventResults)[number]
 
 type AuditEvent = {
 	db: D1Database | null | undefined

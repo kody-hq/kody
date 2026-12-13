@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -155,4 +155,27 @@ test('loadPersonalOrgIdForPerson with request keeps one users read across sequen
 	expect(
 		queries.filter((query) => query.toLowerCase().includes('from users')),
 	).toHaveLength(2)
+})
+
+test('a new caller recovers a users read owned by an ended Worker request', async () => {
+	const row = { personal_org_id: distinctOrgId, stable_user_id: personId }
+	const stopped = Promise.withResolvers<typeof row>()
+	const first = vi
+		.fn<() => Promise<typeof row>>()
+		.mockReturnValueOnce(stopped.promise)
+		.mockResolvedValueOnce(row)
+	const db = {
+		prepare: () => ({ bind: () => ({ first }) }),
+	} as unknown as D1Database
+	const person = personIdFromStored(personId)
+	const initial = loadPersonalOrgIdForPerson(db, person)
+	const later = loadPersonalOrgIdForPerson(db, person)
+	stopped.reject(
+		new Error('This promise was created by a request that has since ended.'),
+	)
+	await Promise.all([
+		expect(initial).rejects.toThrow('request that has since ended'),
+		expect(later).resolves.toBe(distinctOrgId),
+	])
+	expect(first).toHaveBeenCalledTimes(2)
 })

@@ -19,13 +19,19 @@ export const mailboxInboundDedupeProvider = 'cloudflare-email-routing-dedupe'
 export const mailboxInboundStorageLeaseMs = 5 * 60 * 1000
 export const mailboxInboundReconciliationRetryMs = 15 * 60 * 1000
 export const mailboxInboundOrphanVerificationMs = 60 * 60 * 1000
-export const mailboxInboundDeliveryDedupeWindowMs = 48 * 60 * 60 * 1000
 export const mailboxStaleInboundDeliveryAgeMs = 48 * 60 * 60 * 1000
 export const mailboxUsageEffectLeaseMs = 5 * 60 * 1000
 export const mailboxSubscriptionEffectLeaseMs = 5 * 60 * 1000
 export const mailboxEffectRetryMs = 15 * 60 * 1000
+/**
+ * First-retry delay for pre-execution platform failures (artifact preparation,
+ * idempotency lookup, etc.). Kept slightly under the 30s package-events Queue
+ * redelivery delay so redelivery claims it instead of waiting for the 5-minute
+ * reconciliation sweep.
+ */
+export const mailboxPreExecutionFastEffectRetryMs = 25 * 1000
 export const mailboxMaxSubscriptionEffectAttempts = 3
-export const mailboxInboundDueWorkDefaultLimit = 20
+const mailboxInboundDueWorkDefaultLimit = 20
 
 /** Inbound delivery identity and Mailbox CAS fields. */
 export type MailboxInboundDeliverySnapshot = {
@@ -64,21 +70,22 @@ export type MailboxInboundDeliverySnapshot = {
 	subscriptionEffectLeaseAt?: string
 	subscriptionEffectRetryAt?: string
 	subscriptionEffectAttemptCount?: number
+	subscriptionEffectFastRetryUsedAt?: string
 	subscriptionEffectDeadLetterAt?: string
 	subscriptionEffectLastError?: string
 	createdAt: string
 	updatedAt: string
 }
 
-export function optionalDetailString(value: unknown): string | undefined {
+function optionalDetailString(value: unknown): string | undefined {
 	return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
-export function optionalDetailNumber(value: unknown): number | undefined {
+function optionalDetailNumber(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-export function parseMailboxInboundDetail(
+function parseMailboxInboundDetail(
 	detailJson: string,
 ): Record<string, unknown> {
 	try {
@@ -283,6 +290,11 @@ export function snapshotFromMailboxDeliveryEventRow(
 		'subscriptionEffectAttemptCount',
 		row.subscriptionEffectAttemptCount ??
 			optionalDetailNumber(detail['subscriptionEffectAttemptCount']),
+	)
+	assignOpt(
+		snapshot,
+		'subscriptionEffectFastRetryUsedAt',
+		optionalDetailString(detail['subscriptionEffectFastRetryUsedAt']),
 	)
 	assignOpt(
 		snapshot,

@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 
-export const dynamicWorkerIdPrefix = 'kody-'
+const dynamicWorkerIdPrefix = 'kody-'
 
 /**
  * Sandbox-contract / cache-key version. Bump only when the sandbox contract
@@ -24,13 +25,13 @@ export const dynamicWorkerRuntimeVersion = 1
  * Bump only when a security-relevant change must evict already-loaded
  * package app isolates.
  */
-export const packageAppRuntimeVersion = 1
+export const packageAppRuntimeVersion = 4
 
 /**
  * Billing / cap version for {@link createPackageAppBillingId}. Bump only
  * when the package app billing identity contract itself changes.
  */
-export const packageAppBillingKeyVersion = 1
+const packageAppBillingKeyVersion = 1
 
 export type DynamicWorkerIdOptions = {
 	compatibilityDate: string
@@ -82,7 +83,7 @@ export async function createStableDynamicWorkerId(input: {
  * Billing / cap version for {@link createDynamicWorkerBillingId}. Bump only
  * when the billing identity contract itself changes.
  */
-export const dynamicWorkerBillingKeyVersion = 1
+const dynamicWorkerBillingKeyVersion = 1
 
 /**
  * Key for unique-worker-day billing and caps (`claimDynamicWorkerDay`).
@@ -131,16 +132,23 @@ export async function createPackageAppBillingId(input: {
 	publishedCommit: string
 	userModules: WorkerLoaderModules
 }) {
-	const hash = sha256CanonicalJsonBase64Url({
-		version: packageAppBillingKeyVersion,
-		binding: 'APP_LOADER:billing',
-		userId: input.userId,
-		storageContext: input.storageContext,
-		packageId: input.packageId,
-		publishedCommit: input.publishedCommit,
-		modules: input.userModules,
-	})
-	return `package-app-${hash.slice(0, 43)}`
+	const hash = createHash('sha256')
+	writeJson(
+		(text) => hash.update(text),
+		canonicalizeForHash(
+			{
+				version: packageAppBillingKeyVersion,
+				binding: 'APP_LOADER:billing',
+				userId: input.userId,
+				storageContext: input.storageContext,
+				packageId: input.packageId,
+				publishedCommit: input.publishedCommit,
+				modules: input.userModules,
+			},
+			'$',
+		),
+	)
+	return `package-app-${hash.digest('base64url')}`
 }
 
 /**

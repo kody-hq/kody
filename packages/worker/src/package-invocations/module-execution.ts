@@ -1,3 +1,5 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { persistableExecutionArtifacts } from '#mcp/downstream-mcp-result.ts'
@@ -71,8 +73,8 @@ import {
 	isTransientModuleArtifactError,
 } from './module-artifacts.ts'
 import {
-	backgroundExecutorTimeoutMs,
 	defaultExecutorTimeoutMs,
+	packageModuleDefaultTimeoutMs,
 } from '#mcp/executor-budgets.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { buildSubscriptionInvocationRunMetadata } from './subscription-envelope.ts'
@@ -155,9 +157,8 @@ export type SavedPackageModuleRunInput = {
 		ReturnType<typeof ensureModuleArtifact>
 	> | null
 	/**
-	 * Sandbox wall-clock budget. Defaults to the execute/export 90s cap when
-	 * omitted. Workflow invocations pass a longer budget so they can use the
-	 * full Cloudflare Workflow step window.
+	 * Overrides the surface's sandbox wall-clock budget. Workflow and queued
+	 * webhook callers pass the background budget for their export invocations.
 	 */
 	executorTimeoutMs?: number | null
 	/** Parent execute deadline for cooperative cancellation of nested invokes. */
@@ -420,6 +421,10 @@ export async function runSavedPackageModuleOnce(
 						},
 						callerContext.request,
 					)
+		const executorTimeoutMs =
+			input.executorTimeoutMs === undefined
+				? packageModuleDefaultTimeoutMs(input.moduleSelector.kind)
+				: input.executorTimeoutMs
 		executionStarted = true
 		const executionResult = await runBundledModuleWithRegistry(
 			input.env,
@@ -427,6 +432,7 @@ export async function runSavedPackageModuleOnce(
 			{
 				mainModule: artifact.mainModule,
 				modules: artifact.modules,
+				reportedCallerModules: reportedCallerModulesForArtifact(artifact),
 				dependencies: artifact.dependencies,
 				...(artifact.packageBindingRewrite === undefined
 					? {}
@@ -434,7 +440,7 @@ export async function runSavedPackageModuleOnce(
 			},
 			input.params,
 			{
-				executorTimeoutMs: input.executorTimeoutMs,
+				executorTimeoutMs,
 				signal: input.signal,
 				...(input.executionRouting || executionTarget
 					? {
@@ -455,13 +461,8 @@ export async function runSavedPackageModuleOnce(
 								return routing
 									? {
 											...routing,
-											// The same budget this surface gets on cloud: a sync
-											// webhook passes none, so it stays interactive.
 											surfaceTimeoutMs:
-												input.executorTimeoutMs ??
-												(executionTarget?.kind === 'webhook'
-													? defaultExecutorTimeoutMs
-													: backgroundExecutorTimeoutMs),
+												executorTimeoutMs ?? defaultExecutorTimeoutMs,
 											parentRunRecord: parentHandle?.context ?? null,
 											parentRunId: parentHandle?.id ?? null,
 										}
@@ -495,7 +496,7 @@ export async function runSavedPackageModuleOnce(
 							messageId,
 						})
 						if (!loaded) {
-							throw new Error(`Email message not found: ${messageId}`)
+							throw new McpCallerError(`Email message not found: ${messageId}`)
 						}
 						return {
 							id: loaded.message.id,
@@ -549,7 +550,9 @@ export async function runSavedPackageModuleOnce(
 							attachmentId,
 						})
 						if (!attachment) {
-							throw new Error(`Email attachment not found: ${attachmentId}`)
+							throw new McpCallerError(
+								`Email attachment not found: ${attachmentId}`,
+							)
 						}
 						const message = await getInternalEmailMessageById({
 							env: input.env,
@@ -557,6 +560,7 @@ export async function runSavedPackageModuleOnce(
 							messageId: attachment.messageId,
 						})
 						if (!message) {
+							// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 							throw new Error(
 								`Email message not found for attachment: ${attachment.messageId}`,
 							)
@@ -583,6 +587,7 @@ export async function runSavedPackageModuleOnce(
 					},
 				},
 				packageContext,
+				packageRealtime: true,
 				packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
 				waitUntil: input.waitUntil,
 			},

@@ -1,8 +1,8 @@
 # Friction log
 
 File contributor papercuts as cards on the
-[Kody factory](https://kody.codes/@kody/kody-factory) board (org `kody`), not as
-files in this repo. For user-facing product feedback, use
+[Kody factory](https://kody.codes/@kody-ops/kody-factory) board (org
+`kody-ops`), not as files in this repo. For user-facing product feedback, use
 [platform friction](../guides/platform-friction.md).
 
 ## When to file
@@ -33,12 +33,12 @@ or ops decision is still needed.
 
 ## File an entry
 
-Run `kody:@kody/kody-factory/friction/file` on Kody cloud (`--context cloud`)
-with `target` and `items` (a one-element array is fine):
+Run `kody:@kody-ops/kody-factory/friction/file` on Kody cloud
+(`--context cloud`) with `target` and `items` (a one-element array is fine):
 
 ```bash
-npx @kodycodes/cli execute --org kody --context cloud \
-  --invoke kody:@kody/kody-factory/friction/file \
+npx @kodycodes/cli execute --org kody-ops --context cloud \
+  --invoke kody:@kody-ops/kody-factory/friction/file \
   --params '{"target":{"host":"github","repo":"kody-hq/kody"},"items":[{"title":"…","whatHappened":"…","whatYouWanted":"…","howToReproduce":"…","preliminaryInvestigation":"…"}]}'
 ```
 
@@ -47,9 +47,9 @@ that routes the card. Keep ship-pr ticks local. Set `priority: 0` or
 `security: true` for qualifying items that need immediate routing.
 
 Add `"dryRun": true` to preview filing. See the
-[factory package](https://kody.codes/@kody/kody-factory) for fields, card tags,
-and nightly triage. In a nightly triage run, put `Fixes <card link>` in the PR
-body and finish with `friction/record-outcome` as directed by the session
+[factory package](https://kody.codes/@kody-ops/kody-factory) for fields, card
+tags, and nightly triage. In a nightly triage run, put `Fixes <card link>` in
+the PR body and finish with `friction/record-outcome` as directed by the session
 prompt. Use the
 [file-friction skill](../../.agents/skills/file-friction/SKILL.md) outside
 ship-pr's leftover pass.

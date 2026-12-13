@@ -13,7 +13,7 @@ import {
 } from '#worker/entitlements/errors.ts'
 import { sendToOrgBillingRecipients } from './org-billing-emails.ts'
 
-export const orgBudgetHitKvKeyPrefix = 'org-budget-hit:v1'
+const orgBudgetHitKvKeyPrefix = 'org-budget-hit:v1'
 /** Long enough to cover a UTC month plus clock skew; refreshed keys expire naturally. */
 export const orgBudgetHitClaimTtlSeconds = 45 * 24 * 60 * 60
 
@@ -26,7 +26,7 @@ export function orgBudgetHitKvKey(input: {
 	return `${orgBudgetHitKvKeyPrefix}:${input.orgId}:${input.kind}:${input.actorKey}:${input.month}`
 }
 
-export function orgBudgetHitActorKey(input: {
+function orgBudgetHitActorKey(input: {
 	kind: BudgetLimitKind
 	actorUserId: string | null
 }) {

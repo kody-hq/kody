@@ -32,10 +32,21 @@ import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { isReadOnlyStorageSqlQuery } from '#worker/storage-runner.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import {
+	exchangeCiOidcToken,
+	oidcTokenExchangeInputSchema,
+} from '#worker/ci-oidc/exchange.ts'
+import {
 	recordUsage,
 	usageAttributionFieldsFromRequest,
 } from '#worker/usage/record-usage.ts'
 import { authenticateApiRequest } from './authenticate.ts'
+import {
+	emitHopDiagnostic,
+	hopDiagnosticHeader,
+	newHopDiagnosticId,
+	type HopDiagnosticBinding,
+} from '#worker/execution-contexts/hop-diagnostic.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { recordClientVersion } from '#worker/usage/client-version-telemetry.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
 import {
@@ -47,6 +58,8 @@ import {
 	handlePublishBuildRoute,
 	isPublishBuildRoute,
 } from '#worker/publish-offload/http.ts'
+import { servePublishBuilderArtifact } from '#worker/publish-offload/builder-artifact.ts'
+import { handlePackagePreviewApi } from '#worker/package-previews/http.ts'
 import {
 	buildOpenApiDocument,
 	kodyApiVersion,
@@ -60,16 +73,17 @@ import {
 	toApiError,
 } from './errors.ts'
 import {
-	authorizeSurface,
 	type SurfacePermission,
 	surfacePermissionList,
 } from '#worker/authorization/authorize.ts'
 import {
+	authorizeApiRoute,
 	capabilityProxyObservationEntityId,
 	invokeApiOperation,
 	isCapabilityProxyOperation,
 	operationAllowsCliOauth,
 	isCliCredentialBootstrapRedeemOperation,
+	isOidcTokenExchangeOperation,
 } from './invoke.ts'
 import {
 	capabilityProxyGatewayFetchResponse,
@@ -258,6 +272,7 @@ async function handleOperation(input: {
 	waitUntil: (promise: Promise<unknown>) => void
 	loopbackExports?: Cloudflare.Exports
 	serverTiming: Array<ServerTimingEntry>
+	onHopDiagnostic: (binding: HopDiagnosticBinding) => void
 }) {
 	const match = matchApiRoute(input.request.method, input.url.pathname)
 	switch (match.kind) {
@@ -282,6 +297,53 @@ async function handleOperation(input: {
 	const startedAt = Date.now()
 	const matchedOperation = match.operation
 
+	// CI OIDC exchange: the issuer-signed JWT is the credential (no Bearer).
+	if (isOidcTokenExchangeOperation(matchedOperation)) {
+		if (input.request.headers.get('Authorization')) {
+			throw invalidRequest(
+				'Do not send Authorization on the OIDC token exchange; the CI OIDC JWT in subject_token is the credential.',
+			)
+		}
+		const resolved = resolveApiOperation(
+			matchedOperation,
+			await getStaticRegistry(),
+		)
+		const params = await readOperationParams({
+			request: input.request,
+			url: input.url,
+			match,
+			inputSchema: resolved.inputSchema,
+		})
+		const exchanged = await exchangeCiOidcToken({
+			env: input.env,
+			appOrigin: input.appOrigin,
+			params: parseNativeInput(oidcTokenExchangeInputSchema, params),
+			waitUntil: input.waitUntil,
+		})
+		input.waitUntil(
+			recordUsage(
+				input.env,
+				{
+					userId: exchanged.actingUserId,
+					eventType: 'api_call',
+					entityId: matchedOperation.operationId,
+					durationMs: Date.now() - startedAt,
+					outcome: 'success',
+				},
+				{ waitUntil: input.waitUntil },
+			),
+		)
+		if (shouldCheckNativeOutput(input.env)) {
+			assertNativeOutputMatchesSchema({
+				operationId: matchedOperation.operationId,
+				outputSchema:
+					nativeApiOperationDefinitions.oidcTokenExchange.outputSchema,
+				result: exchanged.output,
+			})
+		}
+		return json(exchanged.output)
+	}
+
 	// ADR 0056: CLI bootstrap redeem is code-authenticated only (no Bearer).
 	if (isCliCredentialBootstrapRedeemOperation(matchedOperation)) {
 		if (input.request.headers.get('Authorization')) {
@@ -302,6 +364,7 @@ async function handleOperation(input: {
 		const redeemInput = parseNativeInput(bootstrapRedeemInputSchema, params)
 		const redeemed = await redeemCliCredentialBootstrap({
 			db: input.env.APP_DB,
+			auditDb: input.env.AUDIT_DB,
 			code: redeemInput.code,
 			env: input.env,
 			...(redeemInput.lifetime === undefined
@@ -327,7 +390,11 @@ async function handleOperation(input: {
 				{ waitUntil: input.waitUntil },
 			),
 		)
-		const result = { ...redeemed.token, login_org: redeemed.loginOrg }
+		const result = {
+			...redeemed.token,
+			login_org: redeemed.loginOrg,
+			user_id: redeemed.userId,
+		}
 		input.waitUntil(
 			recordClientVersion({
 				env: input.env,
@@ -412,8 +479,9 @@ async function handleOperation(input: {
 	// after params are accepted.
 	try {
 		await pushServerTiming(serverTiming, 'authorize', () =>
-			authorizeSurface(
+			authorizeApiRoute(
 				{ env: ctx.env, request: ctx.callerContext.request },
+				matchedOperation,
 				resolved.permission,
 			),
 		)
@@ -472,13 +540,22 @@ async function handleOperation(input: {
 				ctx,
 			}),
 		)
-	const respond = (result: unknown) =>
-		json(result, {
-			headers: {
-				...deprecatedForwardHeaders(matchedOperation),
-				'Server-Timing': formatServerTimingHeader(serverTiming),
-			},
-		})
+	const respond = (result: unknown) => {
+		const headers = {
+			...deprecatedForwardHeaders(matchedOperation),
+			'Server-Timing': formatServerTimingHeader(serverTiming),
+		}
+		if (
+			matchedOperation.operationId === 'localExecutePackageGraph' &&
+			result instanceof Response
+		) {
+			const response = new Response(result.body, result)
+			response.headers.set('Server-Timing', headers['Server-Timing'])
+			response.headers.set('Cache-Control', 'no-store')
+			return response
+		}
+		return json(result, { headers })
+	}
 	const writes =
 		operationNeedsAccountWriteLease(resolved) &&
 		!isReadOnlyCapabilityProxyCall(
@@ -629,6 +706,22 @@ export async function handleOpenApiRequest(input: {
 }): Promise<Response> {
 	const url = new URL(input.request.url)
 	const serverTiming: Array<ServerTimingEntry> = []
+	let hop: { binding: HopDiagnosticBinding; hopId: string } | undefined
+	const onHopDiagnostic = (binding: HopDiagnosticBinding) => {
+		hop = { binding, hopId: newHopDiagnosticId(binding.owner.runId) }
+	}
+	const finishHop = (response: Response) => {
+		if (!hop) return response
+		const { binding, hopId } = hop
+		const correlated = new Response(response.body, response)
+		correlated.headers.set(hopDiagnosticHeader, hopId)
+		input.waitUntil(
+			emitHopDiagnostic(input.env, binding, hopId, response.status).catch(
+				(error: unknown) => reportHandledError('emit-hop-diagnostic', error),
+			),
+		)
+		return correlated
+	}
 	try {
 		if (url.pathname === openApiDocumentPath) {
 			if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
@@ -663,10 +756,26 @@ export async function handleOpenApiRequest(input: {
 		if (isPublishBuildRoute(input.request.method, url.pathname)) {
 			return await handlePublishBuildRoute({ ...input, url })
 		}
+		const preview = await handlePackagePreviewApi({ ...input, url })
+		if (preview) return preview
+		if (url.pathname.startsWith('/v1/publish-builders/')) {
+			const artifact = await servePublishBuilderArtifact(
+				input.request,
+				url,
+				input.env.ASSETS,
+			)
+			if (artifact) return artifact
+		}
 		if (isLocalExecutePackageWasmRoute(url.pathname)) {
 			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
-		return await handleOperation({ ...input, url, serverTiming })
+		const response = await handleOperation({
+			...input,
+			url,
+			serverTiming,
+			onHopDiagnostic,
+		})
+		return finishHop(response)
 	} catch (error) {
 		const apiError = toApiError(error)
 		reportApiServerError({
@@ -691,6 +800,6 @@ export async function handleOpenApiRequest(input: {
 					: 'Server-Timing'
 			apiError.headers[header] = formatServerTimingHeader(serverTiming)
 		}
-		return apiErrorResponse(apiError)
+		return finishHop(apiErrorResponse(apiError))
 	}
 }

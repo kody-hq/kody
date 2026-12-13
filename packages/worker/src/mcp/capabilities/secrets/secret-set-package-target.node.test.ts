@@ -18,7 +18,12 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { findSecret, resolveSecret } from '#mcp/secrets/service.ts'
+import {
+	findSecret,
+	resolveSecret,
+	setSecretAllowedHosts,
+} from '#mcp/secrets/service.ts'
+import { secretListCapability } from './secret-list.ts'
 import { secretSetCapability } from './secret-set.ts'
 
 const now = '2026-11-19T00:00:00.000Z'
@@ -136,6 +141,117 @@ test('secretSet with package_id outside a package run creates and updates a secr
 		storageContext: null,
 	})
 	expect(asOrgKey.found).toBe(false)
+})
+
+test.each([
+	['user', ''],
+	['package', '&scope=package&packageId=pkg-rooms'],
+	['session', '&scope=session&sessionId=session-example'],
+] as const)(
+	'secretSet and secretList return a %s host approval URL without granting hosts',
+	async (scope, scopeQuery) => {
+		const { ctx } = await setup()
+		const scopedCtx =
+			scope === 'session'
+				? {
+						...ctx,
+						callerContext: {
+							...ctx.callerContext,
+							storageContext: {
+								sessionId: 'session-example',
+								appId: null,
+								packageId: null,
+								storageId: null,
+							},
+						},
+					}
+				: ctx
+		const requested_hosts = ['api.example.com', 'upload.example.com']
+		const saved = await secretSetCapability.handler(
+			{
+				name: 'exampleKey',
+				scope,
+				value: 'example-test-value',
+				...(scope === 'package' && { package_id: 'pkg-rooms' }),
+				requested_hosts,
+			},
+			scopedCtx,
+		)
+		const listed = await secretListCapability.handler(
+			{ scope, requested_hosts },
+			scopedCtx,
+		)
+		expect(listed.secrets).toHaveLength(1)
+		for (const result of [saved, listed.secrets[0]]) {
+			expect(result).toMatchObject({
+				allowed_hosts: [],
+				host_approval_url: `https://heykody.dev/@owneruser/-/connect/secrets?name=exampleKey&hosts=api.example.com%2Cupload.example.com${scopeQuery}`,
+			})
+			expect(JSON.stringify(result)).not.toContain('example-test-value')
+		}
+	},
+)
+
+test('secret metadata explains missing hosts and can link with existing approved hosts', async () => {
+	const { ctx, env, org } = await setup()
+	const secret = { name: 'exampleKey', scope: 'user' } as const
+	const saved = await secretSetCapability.handler(
+		{ ...secret, value: 'example-test-value' },
+		ctx,
+	)
+	const empty = await secretListCapability.handler({ scope: 'user' }, ctx)
+	for (const result of [saved, empty.secrets[0]]) {
+		expect(result).toMatchObject({
+			host_approval_hint: expect.stringContaining('Pass requested_hosts'),
+		})
+		expect(result).not.toHaveProperty('host_approval_url')
+	}
+	await setSecretAllowedHosts({
+		env,
+		userId: org,
+		...secret,
+		allowedHosts: ['existing.example.com'],
+		removedHosts: [],
+		storageContext: null,
+		audit: null,
+	})
+	const requested = await secretSetCapability.handler(
+		{
+			...secret,
+			description: 'Example',
+			requested_hosts: ['new.example.com'],
+		},
+		ctx,
+	)
+	expect(requested).toMatchObject({
+		allowed_hosts: ['existing.example.com'],
+		host_approval_url:
+			'https://heykody.dev/@owneruser/-/connect/secrets?name=exampleKey&hosts=new.example.com',
+	})
+	const fallback = await secretListCapability.handler({ scope: 'user' }, ctx)
+	expect(fallback.secrets[0]).toMatchObject({
+		allowed_hosts: ['existing.example.com'],
+		host_approval_url:
+			'https://heykody.dev/@owneruser/-/connect/secrets?name=exampleKey&hosts=existing.example.com',
+	})
+})
+
+test('invalid requested hosts are refused before saving the secret', async () => {
+	const { ctx, env, org } = await setup()
+	await expect(
+		secretSetCapability.handler(
+			{
+				name: 'exampleKey',
+				scope: 'user',
+				value: 'example-test-value',
+				requested_hosts: ['bad'],
+			},
+			ctx,
+		),
+	).rejects.toThrow('Supply valid hostnames')
+	await expect(
+		findSecret({ env, userId: org, name: 'exampleKey', scope: 'user' }),
+	).resolves.toMatchObject({ found: false })
 })
 
 test('secretSet package_id must name a package in the caller org and needs scope package', async () => {

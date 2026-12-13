@@ -32,7 +32,7 @@ import {
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { liveBillingOwnerSql } from '#worker/usage/live-billing-owner.ts'
-export const durableObjectDurationAttributionObjectLimit = 10_000
+const durableObjectDurationAttributionObjectLimit = 10_000
 const graphqlTimeoutMs = 30_000
 
 type NamespaceLike = { idFromName(name: string): { toString(): string } }
@@ -196,7 +196,7 @@ type PeriodicGroup = {
 	sum: { activeTime: number }
 }
 
-export function buildDurableObjectActiveTimeQuery() {
+function buildDurableObjectActiveTimeQuery() {
 	return `query DurableObjectActiveTime($accountTag: string!, $day: Date!, $limit: Int!) {
 	viewer {
 		accounts(filter: { accountTag: $accountTag }) {
@@ -344,12 +344,12 @@ export function attributeDurableObjectActiveTime(input: {
  * D1 caps a statement at 100 bound parameters. Upserts bind 4 per row plus
  * the shared day and timestamp; deletes bind 2 per row plus the day.
  */
-export const durableObjectDurationUpsertRowsPerStatement = 24
-export const durableObjectDurationDeleteRowsPerStatement = 49
+const durableObjectDurationUpsertRowsPerStatement = 24
+const durableObjectDurationDeleteRowsPerStatement = 49
 /** Statements per D1 batch() call; each batch is its own transaction. */
-export const durableObjectDurationStatementsPerBatch = 10
+const durableObjectDurationStatementsPerBatch = 10
 /** Gap between batches so one run never fills D1's 10-second window. */
-export const durableObjectDurationWriteBatchPauseMs = 250
+const durableObjectDurationWriteBatchPauseMs = 250
 
 type DurationRow = DurableObjectOwner & {
 	activeMs: number
@@ -377,7 +377,7 @@ function durationRowKey(userId: string, doClass: string) {
  * leaves some rows at the previous run's values, never missing; the next run
  * converges. Coverage is written last.
  */
-export async function writeDurableObjectDurationDay(input: {
+async function writeDurableObjectDurationDay(input: {
 	db: D1Database
 	day: string
 	rows: ReadonlyArray<DurationRow>

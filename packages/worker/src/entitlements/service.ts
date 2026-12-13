@@ -41,7 +41,6 @@ import {
 	ComputeOverageLimitError,
 	EntitlementLimitError,
 	buildEntitlementUpgradeHint,
-	isBudgetLimitError,
 } from './errors.ts'
 import { orgBillingPath, orgUsagePath } from '#universal/org-pages.ts'
 import { countLiveSeats } from '#worker/orgs/billing.ts'
@@ -88,7 +87,7 @@ const publicFreeEntitlement: UserEntitlement = {
  * `o.` prefix via {@link userEntitlementColumnsSql}) wherever a sweep
  * already has the org row, then call {@link resolveUserEntitlementFromRow}.
  */
-export const userEntitlementColumns = [
+const userEntitlementColumns = [
 	'plan',
 	'stripe_plan',
 	'entitlement_ladder',
@@ -121,7 +120,7 @@ export type UserEntitlementRow = {
  * Stripe refresh) or an admin decision (`admin_credits_eligible`, never
  * touched by Stripe). Only an effective `pro` plan uses it.
  */
-export function hasStoredCreditsEligibility(
+function hasStoredCreditsEligibility(
 	row: Pick<
 		UserEntitlementRow,
 		'stripe_credits_eligible' | 'admin_credits_eligible'
@@ -194,7 +193,7 @@ export function isPayingForCreditsPro(row: UserEntitlementRow): boolean {
  * Read the prepaid credit balance (micro-USD). Missing wallet rows are a
  * zero balance.
  */
-export async function readCreditWalletBalanceMicroUsd(
+async function readCreditWalletBalanceMicroUsd(
 	db: D1Database,
 	stableUserId: string,
 ): Promise<number> {
@@ -722,7 +721,7 @@ export async function readDailyEntitlementResourceUsage(input: {
  * Sum UserMeter daily rows for the UTC week containing `now`. Missing days
  * count as zero; does not bootstrap today's key.
  */
-export async function readWeeklyEntitlementResourceUsage(input: {
+async function readWeeklyEntitlementResourceUsage(input: {
 	env: UserMeterEnv
 	userId: OwnerId
 	resource: EntitlementResource
@@ -915,7 +914,7 @@ function serializeByteEstimateValue(value: unknown): string {
 	}
 }
 
-export function estimateEntitlementStorageBytes(value: unknown): number {
+function estimateEntitlementStorageBytes(value: unknown): number {
 	return utf8ByteLength(serializeByteEstimateValue(value))
 }
 
@@ -929,7 +928,7 @@ export function estimateEntitlementStorageEntryBytes(input: {
 	)
 }
 
-export function estimateEntitlementStorageByteDelta(input: {
+function estimateEntitlementStorageByteDelta(input: {
 	nextBytes: number
 	existingBytes?: number | null
 }) {
@@ -1623,11 +1622,6 @@ export async function entitlementOrgPaths(
 	}
 }
 
-/** Signup org billing page, or a placeholder when the org cannot be read. */
-export async function entitlementBillingPath(db: D1Database, userId: string) {
-	return (await entitlementOrgPaths(db, userId)).billingPath
-}
-
 /**
  * The storage byte limit {@link assertWithinEntitlement} would enforce, for
  * writes that check the limit inside the storage Durable Object instead of
@@ -2280,8 +2274,6 @@ export async function assertWithinComputeInclude(input: {
 		orgBudget: input.orgBudget,
 	})
 }
-
-export { isBudgetLimitError }
 
 export type RefundDailyEntitlementInput = {
 	env: UserMeterEnv

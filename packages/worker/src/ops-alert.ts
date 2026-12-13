@@ -4,7 +4,7 @@ import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocatio
 
 /**
  * Generic ops alert topic: each event carries the factory card to file. The
- * kody org's `@kody/kody-factory` (`subscriptions/on-ops-alert`) files one
+ * kody-ops org's `@kody-ops/kody-factory` (`subscriptions/on-ops-alert`) files one
  * card per `card.idempotencyKey`; no person or agent is woken here.
  */
 export const opsAlertTopic = 'ops.alert'

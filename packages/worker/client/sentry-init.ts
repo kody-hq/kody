@@ -6,6 +6,7 @@ import {
 } from '#client/reload-on-stale-route-chunk.ts'
 import { filterBrowserSentryEvent } from '#client/sentry-browser-filters.ts'
 import type { SentryClientConfig } from '#universal/sentry-config.ts'
+import { redactGuestClaimLinksInPayload } from '#universal/guest-claim-link.ts'
 
 /**
  * Real browser Sentry SDK init. Loaded only via dynamic `import()` from
@@ -16,33 +17,39 @@ import type { SentryClientConfig } from '#universal/sentry-config.ts'
  * no PII, envelopes via the same-origin tunnel.
  */
 export function initBrowserSentry(config: SentryClientConfig) {
+	const replayEnabled =
+		!globalThis.window?.location?.pathname?.startsWith('/claim/')
 	Sentry.init({
 		dsn: config.dsn,
 		tunnel: config.tunnel,
 		environment: config.environment,
 		...(config.release ? { release: config.release } : {}),
 		sendDefaultPii: false,
-		integrations: [
-			Sentry.replayIntegration({
-				maskAllText: true,
-				blockAllMedia: true,
-				// blockAllMedia's MEDIA_SELECTORS omit iframe. Cross-origin
-				// embeds (landing/docs YouTube lite player →
-				// youtube-nocookie.com, Turnstile challenge frames, etc.)
-				// still fire rrweb onIframeLoad → observeAttachShadow, which
-				// reads iframeWindow.Element unguarded and throws into the
-				// page (getsentry/sentry-javascript#23795 / KODY-8W). Blocking
-				// iframes skips that path (needBlock / isBlocked). Fixed
-				// upstream in @sentry/replay 11.5.0 via rrweb 2.44.1; stay on
-				// 10.x until a deliberate v11 migration.
-				block: ['iframe'],
-			}),
-		],
+		integrations: replayEnabled
+			? [
+					Sentry.replayIntegration({
+						maskAllText: true,
+						blockAllMedia: true,
+						// blockAllMedia's MEDIA_SELECTORS omit iframe. Cross-origin
+						// embeds (landing/docs YouTube lite player →
+						// youtube-nocookie.com, Turnstile challenge frames, etc.)
+						// still fire rrweb onIframeLoad → observeAttachShadow, which
+						// reads iframeWindow.Element unguarded and throws into the
+						// page (getsentry/sentry-javascript#23795 / KODY-8W). Blocking
+						// iframes skips that path (needBlock / isBlocked). Fixed
+						// upstream in @sentry/replay 11.5.0 via rrweb 2.44.1; stay on
+						// 10.x until a deliberate v11 migration.
+						block: ['iframe', '[data-guest-claim-link]'],
+						beforeAddRecordingEvent: redactGuestClaimLinksInPayload,
+					}),
+				]
+			: [],
 		// Error-only replays: nothing is recorded to Sentry for normal
 		// sessions; the in-memory buffer is uploaded only when an error
 		// happens.
 		replaysSessionSampleRate: 0,
-		replaysOnErrorSampleRate: 1.0,
+		replaysOnErrorSampleRate: replayEnabled ? 1.0 : 0,
+		beforeBreadcrumb: redactGuestClaimLinksInPayload,
 		// Drop expected browser noise (AbortError aborts, Firefox DOM
 		// permission-denied from Replay/hydration on restricted nodes,
 		// injected wallet/`__firefox__` globals, Fathom beacon
@@ -91,7 +98,8 @@ export function initBrowserSentry(config: SentryClientConfig) {
 			// (KODY-A1 / issue 7799039116): drop only while that reload is
 			// pending on this page.
 			if (shouldSuppressStaleRouteChunkFollowOnError(error)) return null
-			return filterBrowserSentryEvent(event, hint.originalException)
+			const filtered = filterBrowserSentryEvent(event, hint.originalException)
+			return filtered && redactGuestClaimLinksInPayload(filtered)
 		},
 	})
 }

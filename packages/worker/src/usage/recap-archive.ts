@@ -36,35 +36,35 @@ import {
 	type RecapRollupsEnv,
 } from './recap-rollups.ts'
 
-export const recapRawPrefix = 'recap-raw/v1/'
+const recapRawPrefix = 'recap-raw/v1/'
 export const recapStatePrefix = 'recap-state/v2/'
 
 /** State from the first deploy, when package runs were archived without package ids. */
 const retiredRecapStatePrefixes = ['recap-state/v1/']
 
 /** First year the archive holds. */
-export const recapArchiveFirstYear = 2026
+const recapArchiveFirstYear = 2026
 
 /**
  * Years whose recap has been built. Adding a year here lets the prune lane
  * drop that year's raw archive before the March 1 backstop.
  */
-export const recapWrappedBuiltYears: ReadonlyArray<number> = []
+const recapWrappedBuiltYears: ReadonlyArray<number> = []
 
 /** R2 puts one lane run may spend on archive objects. */
-export const recapArchivePutBudget = 500
+const recapArchivePutBudget = 500
 
 /** Days back from now Analytics Engine still holds a complete day. */
-export const recapArchiveLookbackDays = 85
+const recapArchiveLookbackDays = 85
 
 export type RecapArchiveBucket = Pick<
 	R2Bucket,
 	'get' | 'put' | 'list' | 'delete'
 >
 
-export type RecapArchiveSubjectKind = 'user' | 'org'
+type RecapArchiveSubjectKind = 'user' | 'org'
 
-export function recapArchiveObjectKey(input: {
+function recapArchiveObjectKey(input: {
 	kind: RecapArchiveSubjectKind
 	subjectId: string
 	day: string

@@ -9,7 +9,7 @@ messages with the admin capabilities below.
 | DLQ                                             | Source queue                                | Replay                                       |
 | ----------------------------------------------- | ------------------------------------------- | -------------------------------------------- |
 | `kody-email-delivery-dlq`                       | `kody-email-delivery`                       | Unsupported (no producer binding); ack       |
-| `kody-artifacts-repo-events-dlq`                | `kody-artifacts-repo-events`                | Unsupported (no producer binding); ack       |
+| `kody-artifacts-repo-events-dlq`                | `kody-artifacts-repo-events`                | Unsupported (producer is continuation-only)  |
 | `kody-platform-feedback-dispatch-dlq`           | `kody-platform-feedback-dispatch`           | `PLATFORM_FEEDBACK_DISPATCH_QUEUE`           |
 | `kody-community-activity-dispatch-dlq`          | `kody-community-activity-dispatch`          | `COMMUNITY_ACTIVITY_DISPATCH_QUEUE`          |
 | `kody-community-listing-published-dispatch-dlq` | `kody-community-listing-published-dispatch` | `COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE` |

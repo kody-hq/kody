@@ -3,7 +3,9 @@ import { expect, test } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { insertInput } from './mailbox-inbound-ledger-test-helpers.ts'
 import {
+	mailboxEffectRetryMs,
 	mailboxInboundProvider,
+	mailboxPreExecutionFastEffectRetryMs,
 	type MailboxInboundDeliveryInsertInput,
 } from './mailbox-inbound-ledger.ts'
 import { rpcFor, stubFor, uniqueUserId } from './mailbox-test-helpers.ts'
@@ -559,4 +561,125 @@ test('Mailbox completes a legacy pending subscription effect with its matching h
 		status: 'complete',
 		delivery: { subscriptionEffectState: 'complete' },
 	})
+})
+
+test('Mailbox pre-execution failure gets one uncounted ~30s fast retry then 15-min backoff and full attempt budget', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const ownerId = uniqueUserId('effect-pre-exec-fast-retry')
+	const mailbox = rpcFor(ownerId)
+	const t0 = '2026-07-22T00:00:00.000Z'
+	const delivery = insertInput(ownerId)
+	const received = await insertClaimAndReceive(mailbox, ownerId, delivery, t0)
+	const finalizationToken = received.delivery.finalizationToken!
+
+	const claim0 = await mailbox.claimInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		expectedFinalizationToken: finalizationToken,
+		now: t0,
+	})
+	expect(claim0.status).toBe('claimed')
+	if (claim0.status !== 'claimed') throw new Error('expected claim 0')
+
+	// First failure is pre-execution: due in 25s (ready for the 30s queue
+	// redelivery) and does not consume any of the 3 normal attempts.
+	const fastFail = await mailbox.failInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		subscriptionEffectLease: claim0.delivery.subscriptionEffectLease!,
+		expectedFinalizationToken: finalizationToken,
+		error: 'artifact_preparation_failed',
+		preExecutionFailure: true,
+		now: t0,
+	})
+	expect(fastFail.status).toBe('retry')
+	if (fastFail.status !== 'retry') throw new Error('expected fast retry')
+	expect(fastFail.delivery.subscriptionEffectAttemptCount).toBe(0)
+	expect(fastFail.delivery.subscriptionEffectFastRetryUsedAt).toBe(t0)
+	expect(fastFail.delivery.subscriptionEffectRetryAt).toBe(
+		new Date(
+			Date.parse(t0) + mailboxPreExecutionFastEffectRetryMs,
+		).toISOString(),
+	)
+
+	// Not claimable before the fast-retry delay elapses.
+	const tooEarly = await mailbox.claimInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		expectedFinalizationToken: finalizationToken,
+		now: '2026-07-22T00:00:10.000Z',
+	})
+	expect(tooEarly.status).toBe('not-claimable')
+
+	// Claimable when the 30s Queue redelivery arrives.
+	const t30s = '2026-07-22T00:00:30.000Z'
+	const claim1 = await mailbox.claimInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		expectedFinalizationToken: finalizationToken,
+		now: t30s,
+	})
+	expect(claim1.status).toBe('claimed')
+	if (claim1.status !== 'claimed') throw new Error('expected claim 1')
+
+	// Second pre-execution failure after the fast retry is spent falls back to
+	// 15-minute backoff and counts as attempt 1 of 3.
+	const fail1 = await mailbox.failInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		subscriptionEffectLease: claim1.delivery.subscriptionEffectLease!,
+		expectedFinalizationToken: finalizationToken,
+		error: 'artifact_preparation_failed',
+		preExecutionFailure: true,
+		now: t30s,
+	})
+	expect(fail1.status).toBe('retry')
+	if (fail1.status !== 'retry') throw new Error('expected retry 1')
+	expect(fail1.delivery.subscriptionEffectAttemptCount).toBe(1)
+	expect(fail1.delivery.subscriptionEffectRetryAt).toBe(
+		new Date(Date.parse(t30s) + mailboxEffectRetryMs).toISOString(),
+	)
+
+	// Remaining two normal 15-min attempts preserve the ~30+ min outage budget.
+	const retryAt2 = fail1.delivery.subscriptionEffectRetryAt!
+	const claim2 = await mailbox.claimInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		expectedFinalizationToken: finalizationToken,
+		now: retryAt2,
+	})
+	if (claim2.status !== 'claimed') throw new Error('expected claim 2')
+	const fail2 = await mailbox.failInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		subscriptionEffectLease: claim2.delivery.subscriptionEffectLease!,
+		expectedFinalizationToken: finalizationToken,
+		error: 'artifact_preparation_failed',
+		preExecutionFailure: true,
+		now: retryAt2,
+	})
+	expect(fail2.status).toBe('retry')
+	if (fail2.status !== 'retry') throw new Error('expected retry 2')
+	expect(fail2.delivery.subscriptionEffectAttemptCount).toBe(2)
+
+	const retryAt3 = fail2.delivery.subscriptionEffectRetryAt!
+	const claim3 = await mailbox.claimInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		expectedFinalizationToken: finalizationToken,
+		now: retryAt3,
+	})
+	if (claim3.status !== 'claimed') throw new Error('expected claim 3')
+	const dead = await mailbox.failInboundSubscriptionEffect({
+		ownerId,
+		deliveryId: delivery.deliveryId,
+		subscriptionEffectLease: claim3.delivery.subscriptionEffectLease!,
+		expectedFinalizationToken: finalizationToken,
+		error: 'artifact_preparation_failed',
+		preExecutionFailure: true,
+		now: retryAt3,
+	})
+	expect(dead.status).toBe('dead-letter')
+	if (dead.status !== 'dead-letter') throw new Error('expected dead-letter')
+	expect(dead.delivery.subscriptionEffectAttemptCount).toBe(3)
 })

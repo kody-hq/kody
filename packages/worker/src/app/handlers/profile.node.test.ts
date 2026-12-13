@@ -23,6 +23,7 @@ const mockModule = vi.hoisted(() => ({
 	computeEffectivePermissions: vi.fn(),
 	canSeeResource: vi.fn(),
 	checkPermission: vi.fn(),
+	personalOrgIds: new Set<string>(),
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -30,6 +31,15 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 		mockModule.listOrganizationsForPerson(...args),
 	loadOrgBindingForOrg: (...args: Array<unknown>) =>
 		mockModule.loadOrgBindingForOrg(...args),
+	getOrgBySlug: async (_db: unknown, slug: string) => ({
+		id: `org-${slug}`,
+		slug,
+	}),
+}))
+
+vi.mock('#worker/orgs/is-personal-org.ts', () => ({
+	isPersonalOrg: async (_db: unknown, orgId: string) =>
+		mockModule.personalOrgIds.has(orgId),
 }))
 
 vi.mock('#worker/identity/user-lookup.ts', () => ({
@@ -42,6 +52,10 @@ vi.mock('#worker/authorization/authorize.ts', () => ({
 		mockModule.computeEffectivePermissions(...args),
 	canSeeResource: (...args: Array<unknown>) =>
 		mockModule.canSeeResource(...args),
+	canReadPrivatePlainRepos: (access: {
+		isOwner: boolean
+		permissions: Set<string>
+	}) => access.isOwner || access.permissions.has('package:read'),
 	checkPermission: (...args: Array<unknown>) =>
 		mockModule.checkPermission(...args),
 	packageResource: (input: { id: string; userId: string; label?: string }) => ({
@@ -363,6 +377,27 @@ test('an organization handle is a home for everyone its switcher lists and a 404
 	await expect(nativeProfile('zeta')).rejects.toMatchObject({
 		isNotFound: true,
 	})
+})
+
+test('a grant-only collaborator in a personal workspace gets the hidden-profile 404, not an org home', async () => {
+	setupPublicProfileMocks()
+	mockModule.getCommunityProfileByUsername.mockResolvedValue(null)
+	mockModule.readAuthenticatedAppUser.mockResolvedValue({
+		userId: 1,
+		mcpUser: { userId: ownerIdFromStored('stable-alice') },
+	})
+	mockModule.listOrganizationsForPerson.mockResolvedValue([
+		{ slug: 'alice', displayName: null, role: 'owner', personal: true },
+		{ slug: 'bob', displayName: 'Bob', role: null, personal: false },
+	])
+	mockModule.personalOrgIds.add('org-bob')
+	try {
+		await expect(nativeProfile('bob')).rejects.toMatchObject({
+			isNotFound: true,
+		})
+	} finally {
+		mockModule.personalOrgIds.clear()
+	}
 })
 
 test('organization homes and public profiles never remember an org in a cookie', async () => {

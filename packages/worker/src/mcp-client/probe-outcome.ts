@@ -64,12 +64,6 @@ export function classifyPersistedMcpSession(input: {
 	return { kind: 'unknown' }
 }
 
-export function shouldFallbackToLegacyInitialize(
-	signal: OutboundMcpProbeSignal,
-): boolean {
-	return signal.kind === 'legacy'
-}
-
 export function shouldPersistLegacyMcpSession(
 	signal: OutboundMcpProbeSignal,
 ): boolean {

@@ -342,12 +342,15 @@ Count with `adminPackageCodemodScan` (`codemodId`
 
 ### `0018-declare-package-app-capabilities`
 
-One-time Phase 1 migration (ADR 0068) adding to `kody.app.capabilities` every
+One-time Phase 1 migration (ADR 0089) adding to `kody.app.capabilities` every
 builtin-registry capability the app calls by static name: in its own modules
 (`collectModuleKodyCalls`), through its import closure (each imported
 `kody:@scope/name/export` followed along reached imports), and from runtime
 evidence (`capability_not_declared` in `package_app_authority_rejections` and
-`package_app_capability_allowances`).
+`package_app_capability_allowances`). It also adds manifest-valid exact MCP tool
+names proven within the app entry closure. Computed, invalid, or observed-only
+MCP names require manual review; runtime observations alone cannot add an MCP
+declaration.
 
 The codemod stays pure: `hostFacts: ['package-app-capabilities']` makes the
 engine compute facts with I/O (`computePackageAppCapabilityHostFacts`,

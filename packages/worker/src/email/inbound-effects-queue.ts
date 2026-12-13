@@ -11,7 +11,7 @@ import {
  * a package handler that runs for a few seconds of CPU killed the whole
  * invocation and left the effect to the five-minute reconciliation sweep.
  */
-export const inboundDeliveryEffectsQueueMessageKind = 'inbound-delivery-effects'
+const inboundDeliveryEffectsQueueMessageKind = 'inbound-delivery-effects'
 
 export type InboundDeliveryEffectsQueueMessage = {
 	kind: typeof inboundDeliveryEffectsQueueMessageKind

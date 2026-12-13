@@ -39,29 +39,27 @@ export type LegacyCredentialPattern = (typeof legacyCredentialPatterns)[number]
  * Fixed messages only: findings reach the fleet operator, so they never
  * carry a credential name, file contents, or manifest values.
  */
-export const legacyCredentialPatternMessages: Record<
-	LegacyCredentialPattern,
-	string
-> = {
-	'literal secret':
-		'literal secret: names a secret, vault ref, or integration with a literal string. Declare it as a kody.credentials slot.',
-	'computed secret':
-		'computed secret: builds a secret name or placeholder at runtime. Declare each secret it can pick as a kody.credentials slot.',
-	'computed integration':
-		'computed integration: picks an integration name at runtime. Declare a kody.credentials oauth slot (multiple when it picks among accounts).',
-	'kody.mcp':
-		'kody.mcp: calls an MCP server by name. Declare a kody.credentials mcp slot for each server.',
-	'|scope=':
-		'|scope=: reads a package- or session-scoped secret bucket. Move the value to an org credential assigned to the package.',
-	secretMounts:
-		'secretMounts: declares kody.secretMounts. Keep mounts that stale static dependents still read (check static_dependents) and delete a mount only once no stale dependent reads it. New package code uses a kody.credentials slot instead of packageSecrets.get.',
-	'webhook secretName':
-		'webhook secretName: a webhook names its signing secret with secretName. Declare that secret as a kody.credentials slot.',
-	'plain http':
-		'plain http: fetches an http:// URL in a module that uses secret placeholders. The fetch gateway substitutes secrets only over HTTPS.',
-	'packageSecrets.get':
-		'packageSecrets.get: reads a kody.secretMounts alias through packageSecrets.get. It returns an opaque {{secret:…}} ref, never the value. The fetch gateway fills the ref in a header, the URL path or query, or a non-multipart text body of an HTTPS request to a host the secret allows.',
-}
+const legacyCredentialPatternMessages: Record<LegacyCredentialPattern, string> =
+	{
+		'literal secret':
+			'literal secret: names a secret, vault ref, or integration with a literal string. Declare it as a kody.credentials slot.',
+		'computed secret':
+			'computed secret: builds a secret name or placeholder at runtime. Declare each secret it can pick as a kody.credentials slot.',
+		'computed integration':
+			'computed integration: picks an integration name at runtime. Declare a kody.credentials oauth slot (multiple when it picks among accounts).',
+		'kody.mcp':
+			'kody.mcp: calls an MCP server by name. Declare a kody.credentials mcp slot for each server.',
+		'|scope=':
+			'|scope=: reads a package- or session-scoped secret bucket. Move the value to an org credential assigned to the package.',
+		secretMounts:
+			'secretMounts: declares kody.secretMounts. Keep mounts that stale static dependents still read (check static_dependents) and delete a mount only once no stale dependent reads it. New package code uses a kody.credentials slot instead of packageSecrets.get.',
+		'webhook secretName':
+			'webhook secretName: a webhook names its signing secret with secretName. Declare that secret as a kody.credentials slot.',
+		'plain http':
+			'plain http: fetches an http:// URL in a module that uses secret placeholders. The fetch gateway substitutes secrets only over HTTPS.',
+		'packageSecrets.get':
+			'packageSecrets.get: reads a kody.secretMounts alias through packageSecrets.get. It returns an opaque {{secret:…}} ref, never the value. The fetch gateway fills the ref in a header, the URL path or query, or a non-multipart text body of an HTTPS request to a host the secret allows.',
+	}
 
 export function legacyCredentialPatternFromMessage(
 	message: string,

@@ -26,6 +26,7 @@ export async function rejectUnsupportedRouteMethod(request: Request) {
 		!rejected &&
 		route &&
 		!hasUnmatchedRemainder &&
+		route.id !== '/_app/@{$orgSlug}_/-/billing' &&
 		!route.options.server?.handlers
 	)
 		allowReplicaReads(request)

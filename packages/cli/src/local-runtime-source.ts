@@ -14,6 +14,7 @@
  */
 
 import { credentialClientRuntimeSource } from './credential-client-runtime-source.js'
+import { unavailablePackageRealtimeRuntimeSource } from '@kody-internal/shared/package-realtime-runtime-source.ts'
 
 import {
 	egressBlockedHeader,
@@ -517,6 +518,7 @@ const __kodyRuntimeDefault = Object.freeze({
 	workflows,
 	packages,
 	events,
+	realtime: ${unavailablePackageRealtimeRuntimeSource},
 });
 export default __kodyRuntimeDefault;
 export const KodyRuntime = Object.freeze({ defaultValue: __kodyRuntimeDefault });

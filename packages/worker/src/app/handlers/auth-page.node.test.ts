@@ -103,7 +103,7 @@ test('auth page keeps stale and deleting sessions on the login form', async () =
 		email: 'missing@example.com',
 		rememberMe: false,
 	}
-	const staleCookie = await createAuthCookie(staleSession, false)
+	const staleCookie = await createAuthCookie(staleSession, true)
 	native.env = createAuthPageTestEnv()
 	native.request = new Request(
 		'https://example.com/login?redirectTo=%2Faccount',
@@ -120,7 +120,7 @@ test('auth page keeps stale and deleting sessions on the login form', async () =
 		email: 'deleting@example.com',
 		rememberMe: false,
 	}
-	const deletingCookie = await createAuthCookie(deletingSession, false)
+	const deletingCookie = await createAuthCookie(deletingSession, true)
 	native.env = createAuthPageTestEnv({
 		id: 7,
 		email: 'deleting@example.com',
@@ -155,7 +155,7 @@ test('auth page sends a live session back to the marked authorize URL once', asy
 		email: 'live@example.com',
 		rememberMe: false,
 	}
-	const liveCookie = await createAuthCookie(liveSession, false)
+	const liveCookie = await createAuthCookie(liveSession, true)
 	native.env = createAuthPageTestEnv({
 		id: 8,
 		email: 'live@example.com',

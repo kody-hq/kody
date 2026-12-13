@@ -51,7 +51,7 @@ export type PersonalCredential = OrgCredential & {
 	ownerPersonId: PersonId
 }
 
-export const pinnedGrantRefusedMessage =
+const pinnedGrantRefusedMessage =
 	"This OAuth connection was made through another org's OAuth app, so it is pinned to that org and cannot be granted to any other org. Connect your account through this org's app, or with your own app, instead."
 
 /**

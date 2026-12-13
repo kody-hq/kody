@@ -17,7 +17,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { softDeletePurgeCutoffIso } from '#worker/soft-delete/window.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
-import { shouldRunRetentionCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import {
 	finishLegacyUserDeletion,
 	hardPurgeOrg,
@@ -29,10 +28,8 @@ import {
 	redactPurgeFailureDetail,
 } from '#worker/orgs/purge-failure-details.ts'
 
-export { shouldRunRetentionCron as shouldRunSoftDeletePurgeCron }
-
 export const softDeletePurgeBatchSize = 5
-export const softDeletePurgeRunTimeBudgetMs = 20_000
+const softDeletePurgeRunTimeBudgetMs = 20_000
 export const softDeletePurgeRetryBackoffMs = 6 * 60 * 60 * 1000
 
 export function softDeletePurgeWritesEnabled(env: Env): boolean {
@@ -59,13 +56,13 @@ export type SoftDeletePurgeCandidate = {
 	legacy?: true
 }
 
-export type SoftDeletePurgeOutcomeKind =
+type SoftDeletePurgeOutcomeKind =
 	| 'purged'
 	| 'failed'
 	| 'skipped_claim'
 	| 'would_purge'
 
-export type SoftDeletePurgeOutcome = {
+type SoftDeletePurgeOutcome = {
 	kind: 'org' | 'user'
 	id: OwnerId
 	ageDays: number

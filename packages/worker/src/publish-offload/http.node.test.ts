@@ -190,10 +190,10 @@ test('a bad or expired ticket is refused', async () => {
 	).rejects.toThrow(/invalid or expired/)
 })
 
-test('sealing names missing chunks, then seals once they are uploaded', async () => {
+test('the original v3 client can seal after uploading the missing chunks', async () => {
 	const sha = await sha256Hex(chunk)
 	const document = JSON.stringify({
-		builderVersion: publishBuilderVersion,
+		builderVersion: 3,
 		commit: row.commit_sha,
 		files: [],
 		targets: [
@@ -466,6 +466,32 @@ test('a chunk retried after a failed write is counted once', async () => {
 	bucket.put = put
 	expect((await call('PUT', blobPath(sha), bytes)).status).toBe(200)
 	expect(chunkTotals()).toEqual({ chunks: 1, bytes: bytes.byteLength })
+})
+
+test('a transient R2 PUT error is retried within the same chunk request', async () => {
+	const sha = await sha256Hex(chunk)
+	const put = vi
+		.spyOn(bucket, 'put')
+		.mockRejectedValueOnce(
+			new Error(
+				'put: We encountered an internal error. Please try again. (10001)',
+			),
+		)
+	expect((await call('PUT', blobPath(sha), chunk)).status).toBe(200)
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(put.mock.calls[1]).toEqual(put.mock.calls[0])
+	expect(chunkTotals()).toEqual({ chunks: 1, bytes: chunk.byteLength })
+})
+
+test('a persistent R2 PUT error stops after three attempts', async () => {
+	const sha = await sha256Hex(chunk)
+	const error = new Error(
+		'put: We encountered an internal error. Please try again. (10001)',
+	)
+	const put = vi.spyOn(bucket, 'put').mockRejectedValue(error)
+	await expect(call('PUT', blobPath(sha), chunk)).rejects.toBe(error)
+	expect(put).toHaveBeenCalledTimes(3)
+	expect(bucket.objects.size).toBe(0)
 })
 
 test('concurrent PUTs of the same chunk count it once', async () => {

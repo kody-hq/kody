@@ -19,6 +19,8 @@ vi.mock('@sentry/cloudflare', () => ({
 }))
 
 const { ApiError, toApiError } = await import('./errors.ts')
+const { CommunityForkInProgressError } =
+	await import('#worker/community/errors.ts')
 const { runWithApiRequestProgress } = await import('./request-progress.ts')
 const { reportApiServerError } = await import('./report-server-error.ts')
 
@@ -115,4 +117,19 @@ test('a 4xx is not reported', () => {
 	})
 	expect(spy).not.toHaveBeenCalled()
 	expect(apiError.headers[apiRequestIdHeader]).toBeUndefined()
+})
+
+test('a retry of an in-progress community fork is a 409 and is not reported', () => {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const error = new CommunityForkInProgressError(null)
+	const apiError = toApiError(error, { operation: 'communityFork' })
+	reportApiServerError({
+		label: 'open-api-operation-failed',
+		apiError,
+		error,
+		operationId: 'communityFork',
+	})
+	expect(apiError).toMatchObject({ status: 409, code: 'conflict' })
+	expect(spy).not.toHaveBeenCalled()
+	expect(sentry.captureException).not.toHaveBeenCalled()
 })

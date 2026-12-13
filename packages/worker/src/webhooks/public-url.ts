@@ -7,7 +7,7 @@ export function buildWebhookEndpointPathPrefix(input: {
 	return `/@${encodeURIComponent(input.username)}/webhooks/${encodeURIComponent(input.packageKodyId)}/${encodeURIComponent(input.webhookName)}/`
 }
 
-export function buildWebhookEndpointPath(input: {
+function buildWebhookEndpointPath(input: {
 	username: string
 	packageKodyId: string
 	webhookName: string

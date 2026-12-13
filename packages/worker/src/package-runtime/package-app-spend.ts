@@ -20,11 +20,10 @@ export type PackageAppSpendResult = {
 }
 
 /**
- * `usage_attribution_daily` is recomputed hourly, so a 60s in-isolate cache
- * avoids per-request D1 round trips on hot package apps without serving
- * noticeably stale totals.
+ * Reuse the monthly rollup result for 60s in an isolate. This is separate
+ * from the hourly attribution refresh.
  */
-export const packageAppSpendCacheTtlMs = 60_000
+const packageAppSpendCacheTtlMs = 60_000
 
 const packageAppSpendCache = new PromiseLruCache<PackageAppSpendResult>({
 	ttlMs: packageAppSpendCacheTtlMs,

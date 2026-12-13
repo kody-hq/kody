@@ -13,11 +13,7 @@ import {
 	usernameTakenError,
 } from '#worker/identity/username.ts'
 
-export type UsernameAvailabilityStatus =
-	| 'available'
-	| 'taken'
-	| 'reserved'
-	| 'invalid'
+type UsernameAvailabilityStatus = 'available' | 'taken' | 'reserved' | 'invalid'
 
 export type UsernameAvailabilityResult = {
 	username: string

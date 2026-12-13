@@ -753,6 +753,7 @@ async function compileUncached(
 		if (!orgRows.has(orgId)) {
 			results.set(
 				orgId,
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- collected as a per-item result value, not thrown to a caller
 				new Error(`Org ${orgId} was not found while compiling access.`),
 			)
 		}

@@ -1,3 +1,4 @@
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
 	listOrgCredentialsByIds,
 	type CredentialKind,
@@ -59,7 +60,8 @@ function credentialKindLabel(kind: CredentialKind) {
 /**
  * Grants for an organization with display labels for subjects and common
  * resources (packages by kody id / name, credentials by kind and current
- * name).
+ * name). Only objects the organization owns are labeled; a grant naming
+ * anything else shows its opaque id.
  */
 export async function listOrgGrantsForView(
 	db: D1Database,
@@ -147,19 +149,25 @@ export async function listOrgGrantsForView(
 						kody_id: string | null
 					}>,
 				)
-			: db
-					.prepare(
-						`SELECT id, name, kody_id FROM saved_packages
-						 WHERE deleted_at IS NULL
-						   AND id IN (${packageIds.map(() => '?').join(', ')})`,
-					)
-					.bind(...packageIds)
-					.all<{
-						id: string
-						name: string | null
-						kody_id: string | null
-					}>()
-					.then((result) => result.results ?? []),
+			: // D1 binds at most 100 parameters; one is the org id.
+				Promise.all(
+					chunkArray(packageIds, 90).map((batch) =>
+						db
+							.prepare(
+								`SELECT id, name, kody_id FROM saved_packages
+								 WHERE user_id = ?
+								   AND deleted_at IS NULL
+								   AND id IN (${batch.map(() => '?').join(', ')})`,
+							)
+							.bind(orgId, ...batch)
+							.all<{
+								id: string
+								name: string | null
+								kody_id: string | null
+							}>()
+							.then((result) => result.results ?? []),
+					),
+				).then((batches) => batches.flat()),
 		listOrgCredentialsByIds(db, orgId, credentialIds),
 	])
 

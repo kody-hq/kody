@@ -161,6 +161,47 @@ function fakeSession(cookieHeader: string): RehearsalSession {
 	}
 }
 
+test('takeJsonSnapshot reads the wallet from the personal org by slug', async () => {
+	const wallet = { balanceMicroUsd: 25_000_000, eligible: true, recent: [] }
+	const orgLookups: Array<unknown> = []
+	const alice = snapshotUser('alice', 'personal-alice')
+	const snapshot = await takeJsonSnapshot({
+		origins: {
+			app: 'https://app.example',
+			api: 'https://api.example',
+			mockCloudflare: 'https://mock.example',
+		},
+		users: [
+			snapshotUser('admin'),
+			alice,
+			snapshotUser('bob'),
+			snapshotUser('carol'),
+		],
+		openSession: async (_origin, credentials) => {
+			const session = fakeSession(`kody_session=${credentials.email}`)
+			if (credentials.email !== 'rh-admin@example.com') return session
+			return {
+				...session,
+				async execute(code, params) {
+					if (params?.capability === 'adminOrgGet') {
+						orgLookups.push(params.input)
+						return { wallet, org: { slug: 'personal-alice' } }
+					}
+					return session.execute(code, params)
+				},
+			}
+		},
+	})
+	expect(orgLookups).toEqual([
+		{ org: 'rh-admin' },
+		{ org: alice.orgSlug },
+		{ org: 'rh-bob' },
+		{ org: 'rh-carol' },
+	])
+	expect(snapshot.admin.alice).toMatchObject({ wallet })
+	expect(snapshot.failures).toEqual([])
+})
+
 test('takeJsonSnapshot reuses person cookies and does not re-login alice', async () => {
 	const opens: Array<{
 		email: string

@@ -10,10 +10,7 @@
 
 import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
 import type { OutboundEmail } from '@kody-internal/shared/outbound-email.ts'
-import {
-	assertEmailRecipientSendable,
-	emailRecipientCooldownBlockedMessage,
-} from './recipient-cooldown.ts'
+import { assertEmailRecipientSendable } from './recipient-cooldown.ts'
 import {
 	emailProviderHoldMessage,
 	findActiveRejectingProviderForRecipient,
@@ -42,7 +39,7 @@ import {
 	transactionalPasswordResetKind,
 } from './verification-delivery.ts'
 
-export const transactionalEmailCategories = ['essential', 'holdable'] as const
+const transactionalEmailCategories = ['essential', 'holdable'] as const
 export type TransactionalEmailCategory =
 	(typeof transactionalEmailCategories)[number]
 
@@ -67,6 +64,7 @@ export const essentialTransactionalEmailKinds = [
 	'platform_feedback_acknowledgement',
 	'platform_feedback_outcome',
 	'package_owner_notice',
+	'ci_oidc_trust_notice',
 	'guest_claim_code',
 	'guest_claim_merged',
 ] as const
@@ -88,14 +86,6 @@ export const holdableTransactionalEmailKinds = [
 	'machine_open_shell',
 ] as const
 
-export type EssentialTransactionalEmailKind =
-	(typeof essentialTransactionalEmailKinds)[number]
-export type HoldableTransactionalEmailKind =
-	(typeof holdableTransactionalEmailKinds)[number]
-export type TransactionalEmailKind =
-	| EssentialTransactionalEmailKind
-	| HoldableTransactionalEmailKind
-
 const essentialKindSet = new Set<string>(essentialTransactionalEmailKinds)
 const holdableKindSet = new Set<string>(holdableTransactionalEmailKinds)
 
@@ -109,7 +99,7 @@ export function categoryForTransactionalEmailKind(
 	return 'holdable'
 }
 
-export type TransactionalSendHoldCode =
+type TransactionalSendHoldCode =
 	| 'recipient_cooldown'
 	| 'provider_hold'
 	| 'recipient_hard_bounce'
@@ -434,5 +424,3 @@ async function applyNotificationPreferences(input: {
 	}
 	return { recipients: kept, unchecked }
 }
-
-export { emailProviderHoldMessage, emailRecipientCooldownBlockedMessage }

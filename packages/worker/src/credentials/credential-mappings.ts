@@ -14,8 +14,6 @@ import {
 } from './credential-read-generation.ts'
 import type { UsableCredential } from './credential-candidates.ts'
 
-export { bumpCredentialMappingGeneration }
-
 export type CredentialMappingRowTarget =
 	| { target: 'org' }
 	| { target: 'mine'; personId: string }

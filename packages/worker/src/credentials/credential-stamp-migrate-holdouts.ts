@@ -7,9 +7,6 @@ export const credentialStampMigrateHoldouts = [
 	'@kentcdodds/oauth-integration-health',
 ] as const
 
-export type CredentialStampMigrateHoldout =
-	(typeof credentialStampMigrateHoldouts)[number]
-
 const holdoutSet: ReadonlySet<string> = new Set(credentialStampMigrateHoldouts)
 
 export function isCredentialStampMigrateHoldout(packageName: string): boolean {

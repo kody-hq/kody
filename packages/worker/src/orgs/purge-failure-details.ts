@@ -5,8 +5,8 @@ import {
 } from '#app/account-deletion.ts'
 import { redactEmailAddresses } from '#worker/account/unverified-account-purge.ts'
 
-export const purgeFailureDetailMaxEntries = 10
-export const purgeFailureDetailMaxLength = 300
+const purgeFailureDetailMaxEntries = 10
+const purgeFailureDetailMaxLength = 300
 
 /**
  * Tokens that look like identifiers: prefixed Stripe ids (even without

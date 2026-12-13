@@ -186,7 +186,7 @@ export async function listTombstonedSoleOwnedOrgIds(
  *
  * Safe to retry: an org tombstoned by a failed attempt is purged next time.
  */
-export async function purgeSoleMemberTeamOrgsForPersonHardDelete(input: {
+async function purgeSoleMemberTeamOrgsForPersonHardDelete(input: {
 	env: Env
 	personUserId: OwnerId
 	personalOrgId: OwnerId

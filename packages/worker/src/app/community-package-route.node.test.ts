@@ -1,5 +1,6 @@
 import type { PackageFilesResource } from './community-package-route.ts'
 import { expect, test, vi } from 'vitest'
+import { getPackageTreeHref } from '#universal/package-files.ts'
 
 const mockModule = vi.hoisted(() => ({
 	resolveCommunityPackageUrl: vi.fn<() => Promise<unknown>>(),
@@ -66,6 +67,37 @@ function ownerPackagePage(overrides: Record<string, unknown> = {}) {
 		...overrides,
 	}
 }
+
+test('a generated default tree link follows a public listing’s non-main branch', async () => {
+	const username = 'kentcdodds'
+	const kodyId = 'friction-log'
+	const relativePath = 'AGENTS.md'
+	const pathname = getPackageTreeHref({ username, kodyId, relativePath })
+	const ref = pathname.split('/')[4]!
+	mockModule.resolveCommunityPackageUrl.mockResolvedValue({
+		kind: 'listing',
+		username,
+		kodyId,
+		listingId: 'listing-1',
+	})
+	mockModule.getCommunityListingById.mockResolvedValue({ sourceId: 'src-1' })
+	mockModule.getEntitySourceById.mockResolvedValue({ repo_id: 'repo-1' })
+	mockModule.resolveArtifactSourceHead.mockResolvedValue({ branch: 'release' })
+	const resource = {
+		kind: 'package-tree' as const,
+		username,
+		kodyId,
+		ref,
+		relativePath,
+	}
+	expect(await resolveRoute(resource)).toEqual(
+		redirect('/@kentcdodds/friction-log/tree/release/AGENTS.md', true),
+	)
+	expect(await resolveRoute({ ...resource, ref: 'main' })).toMatchObject({
+		kind: 'listing',
+		ref: 'main',
+	})
+})
 
 test('unlisted owner tree uses the package page; strangers are unauthorized', async () => {
 	mockModule.resolveCommunityPackageUrl.mockResolvedValue(null)
@@ -135,6 +167,18 @@ test('unlisted leftover /files and rename hops stay owner-private', async () => 
 			true,
 		),
 	).toEqual(redirect('/@kentcdodds/friction-log/tree/main', false))
+	expect(
+		await resolveRoute(
+			{
+				kind: 'package-tree',
+				username: 'kentcdodds',
+				kodyId: 'old-log',
+				ref: 'HEAD',
+				relativePath: '',
+			},
+			true,
+		),
+	).toEqual(redirect('/@kentcdodds/friction-log/tree/HEAD', false))
 
 	mockModule.loadPackagePage.mockResolvedValue(
 		ownerPackagePage({

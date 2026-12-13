@@ -250,11 +250,3 @@ export const capabilitySearchEntityPlugin = {
 		}
 	},
 } satisfies SearchEntityPlugin<'capability'>
-
-export async function buildCapabilityCandidates(
-	input: Parameters<
-		NonNullable<typeof capabilitySearchEntityPlugin.buildCandidates>
-	>[0],
-) {
-	return await capabilitySearchEntityPlugin.buildCandidates(input)
-}

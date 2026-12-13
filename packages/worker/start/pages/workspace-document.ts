@@ -1,13 +1,14 @@
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, TextSelection, type Command } from '@tiptap/pm/state'
+import { closeHistory } from '@tiptap/pm/history'
 import { Mapping } from '@tiptap/pm/transform'
 import { fileIdSchema } from '#universal/files.ts'
-import { blocksToDocument as pageDocument } from '#universal/workspace-page-document.ts'
+import type { JSONContent } from '@tiptap/core'
+import { pageBlocksToDocument } from '#universal/workspace-page-document.ts'
+export { pageDocumentToBlocks as documentToBlocks } from '#universal/workspace-page-document.ts'
 import type { PageBlock } from '#universal/workspace-page.ts'
 
-export { documentToBlocks } from '#universal/workspace-page-document.ts'
-
-export function blocksToDocument(blocks: Array<PageBlock>) {
-	return pageDocument(
+export function blocksToDocument(blocks: Array<PageBlock>): JSONContent {
+	return pageBlocksToDocument(
 		blocks.length
 			? blocks
 			: [{ id: crypto.randomUUID(), kind: 'paragraph', text: '' }],
@@ -48,4 +49,28 @@ export function stableBlockIdsPlugin() {
 			return tr.docChanged ? tr : null
 		},
 	})
+}
+
+export function moveSelectedBlocks(direction: -1 | 1): Command {
+	return (state, dispatch) => {
+		const { doc, selection, tr } = state
+		if (!(selection instanceof TextSelection)) return false
+		const { $from, $to, anchor, head } = selection
+		if (!$from.depth || !$to.depth) return false
+		const start = $from.before(1)
+		const end = $to.after(1)
+		const neighbor =
+			direction < 0 ? doc.childBefore(start) : doc.childAfter(end)
+		if (!neighbor.node) return false
+		if (!dispatch) return true
+
+		// Leave the selected range in place and move the neighboring block around it.
+		const size = neighbor.node.nodeSize
+		tr.delete(neighbor.offset, neighbor.offset + size)
+		tr.insert(direction < 0 ? end - size : start, neighbor.node)
+		const delta = direction * size
+		tr.setSelection(TextSelection.create(tr.doc, anchor + delta, head + delta))
+		dispatch(closeHistory(tr).scrollIntoView())
+		return true
+	}
 }

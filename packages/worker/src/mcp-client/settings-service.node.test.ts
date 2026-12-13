@@ -215,6 +215,27 @@ test('addMcpServer rejects a duplicate name as McpCallerError without contacting
 	expect(repo.insertMcpServerSettingRow).not.toHaveBeenCalled()
 })
 
+test('addMcpServer refuses a private address as McpCallerError without contacting the hub', async () => {
+	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
+	mockModule.hubClient.addServer.mockClear()
+	const error = await addMcpServer({
+		env,
+		userId: ownerIdFromStored('user-1'),
+		name: 'internal',
+		url: 'https://10.0.0.1/mcp',
+		baseUrl: 'https://kody.codes',
+		audit: null,
+	}).then(
+		() => null,
+		(thrown: unknown) => thrown,
+	)
+	expect(error).toBeInstanceOf(McpCallerError)
+	expect((error as Error).message).toContain(
+		'MCP client connections to private/internal addresses are not allowed.',
+	)
+	expect(mockModule.hubClient.addServer).not.toHaveBeenCalled()
+})
+
 test('addMcpServer keeps connection failures as plain Errors for Sentry', async () => {
 	repo.getMcpServerSettingRowByName.mockResolvedValue(null)
 	mockModule.hubClient.addServer.mockRejectedValueOnce(
@@ -374,6 +395,51 @@ test('persistMcpServerLastErrorIfChanged writes token-recovery errors, skips unc
 			}),
 		),
 	).resolves.toBeUndefined()
+})
+
+test('MCP server usage refuses to preapprove a missing or other-org package', async () => {
+	repo.getMcpServerSettingRowById.mockResolvedValue(createSettingRow())
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	repo.updateMcpServerSettingUsageRow.mockClear()
+	const userId = ownerIdFromStored('user-1')
+	await expect(
+		setMcpServerUsage({
+			env,
+			userId,
+			id: 'server-1',
+			usageMode: 'packages',
+			allowedPackageIds: ['missing'],
+			audit: null,
+		}),
+	).rejects.toThrow('saved package in this organization')
+	expect(mockModule.getSavedPackageById).toHaveBeenCalledWith(env.APP_DB, {
+		userId,
+		packageId: 'missing',
+	})
+	expect(repo.updateMcpServerSettingUsageRow).not.toHaveBeenCalled()
+})
+
+test('MCP server usage drops a deleted package already in the allowlist', async () => {
+	repo.getMcpServerSettingRowById.mockResolvedValue({
+		...createSettingRow(),
+		usage_mode: 'packages',
+		allowedPackageIds: ['deleted'],
+	})
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	repo.updateMcpServerSettingUsageRow.mockResolvedValue(true)
+	await expect(
+		setMcpServerUsage({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			id: 'server-1',
+			usageMode: 'packages',
+			allowedPackageIds: ['deleted'],
+			audit: null,
+		}),
+	).resolves.toMatchObject({ usageMode: 'packages', allowedPackageIds: [] })
+	expect(repo.updateMcpServerSettingUsageRow).toHaveBeenLastCalledWith(
+		expect.objectContaining({ usageMode: 'packages', allowedPackageIds: [] }),
+	)
 })
 
 test('MCP server usage lock hides the server from execute and grants a package', async () => {

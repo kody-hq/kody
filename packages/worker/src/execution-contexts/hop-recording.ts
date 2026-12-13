@@ -13,9 +13,9 @@ import {
 
 export const hopRecordingWindowMs = 24 * 60 * 60 * 1000
 export const hopRecordingRetentionMs = 24 * 60 * 60 * 1000
-export const hopRecordingPrefix = 'execution-context-hops/'
+const hopRecordingPrefix = 'execution-context-hops/'
 
-export function hopRecordingContextPrefix(contextId: string) {
+function hopRecordingContextPrefix(contextId: string) {
 	return `${hopRecordingPrefix}${encodeURIComponent(contextId)}/`
 }
 

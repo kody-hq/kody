@@ -24,6 +24,7 @@ function fixture(platform = 'darwin', background = false) {
 		capabilities = resolve
 	})
 	const app = Object.assign(new EventEmitter(), {
+		setAsDefaultProtocolClient: () => true,
 		setName() {},
 		isPackaged: false,
 		isReady: () => true,

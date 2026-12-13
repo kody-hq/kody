@@ -1,10 +1,8 @@
 import {
 	listScannableModulePaths,
 	parseModule,
-	resolveRelativeModulePath,
 } from '#worker/credentials/module-placeholder-scan.ts'
-import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
-import { loadPackageSourceBySourceId } from '#worker/package-registry/source.ts'
+import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import type {
 	AuthoredPackageJson,
 	SavedPackageRecord,
@@ -15,10 +13,15 @@ import {
 	type ModuleImportNodesCache,
 } from '#worker/package-runtime/import-specifiers.ts'
 import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
-import { resolvePackageExportSourcePath } from '#worker/package-runtime/module-graph-workspace.ts'
+import {
+	resolveLocalImportPath,
+	resolvePackageExportSourcePath,
+} from '#worker/package-runtime/module-graph-workspace.ts'
+import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import {
 	packageSpecifierPrefix,
 	parseKodyPackageSpecifier,
+	resolveSavedPackageImport,
 } from '#worker/package-runtime/package-import-resolution.ts'
 import { collectModuleKodyCalls } from './codemods/0017-detect-package-app-visitor-authority.ts'
 import type { PackageAppCapabilityHostFacts } from './types.ts'
@@ -179,8 +182,12 @@ export async function scanPackageAppImportClosure(input: {
 			computedCalls += calls.computedCalls
 			mcpCalls += calls.mcpCalls
 			for (const relative of await queueImportsFrom(source, path, false)) {
-				const target = resolveRelativeModulePath(path, relative, modulePaths)
-				if (target) queue.push(target)
+				const target = resolveLocalImportPath({
+					files: dependency.files,
+					fromPath: path,
+					specifier: relative,
+				})
+				if (target && modulePaths.has(target)) queue.push(target)
 			}
 		}
 	}
@@ -238,19 +245,28 @@ export function createSavedPackageClosureLoader(input: {
 	userId: string
 }): ClosurePackageLoader {
 	return async (packageName) => {
-		const row = await getSavedPackageByName(input.env.APP_DB, {
-			userId: input.userId,
-			name: packageName,
-		})
-		if (!row) return null
 		try {
-			const source = await loadPackageSourceBySourceId({
+			const resolved = await resolveSavedPackageImport({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				specifier: `kody:${packageName}`,
+			})
+			if (!resolved) return null
+			const { row } = resolved
+			const source = await loadServingPackageSourceBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,
-				userId: row.userId,
+				userId: input.userId,
 				sourceId: row.sourceId,
 			})
-			if (source.source.published_commit == null) return null
+			if (
+				!(
+					servingArtifactCommitForSource(source.source) ??
+					source.source.published_commit
+				)
+			) {
+				return null
+			}
 			return { id: row.id, files: source.files, manifest: source.manifest }
 		} catch (error) {
 			reportHandledError('load-saved-package-closure-source', error)

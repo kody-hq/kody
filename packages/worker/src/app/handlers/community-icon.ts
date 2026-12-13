@@ -37,12 +37,15 @@ export function buildCommunityIconCacheRequest(
 ) {
 	const origin = getCanonicalAppBaseUrl({ env, requestUrl: request.url })
 	const path = `/community/${encodeURIComponent(params.listingId)}/icon/${encodeURIComponent(params.iconCommit)}`
-	return new Request(`${origin}${path}?__icon=v${communityIconVersion}`, {
-		method: 'GET',
-	})
+	return new Request(
+		`${origin}${path}?__icon=v${communityIconVersion}&visibility=1`,
+		{
+			method: 'GET',
+		},
+	)
 }
 
-export function isCommunityIconCacheStoreable(response: Response) {
+function isCommunityIconCacheStoreable(response: Response) {
 	return (
 		response.status === 200 &&
 		response.headers.get('Cache-Control') === communityIconCacheControl &&
@@ -70,7 +73,7 @@ function withIconCacheLookup(response: Response, lookup: 'HIT' | 'MISS') {
 }
 
 /**
- * Same `caches.default` store as anonymous HTML. Only the immutable 200 is
+ * Same `caches.default` store as anonymous HTML. Only short-lived 200s are
  * shared; 404s, `no-store` fallbacks, and errors re-run on every request.
  */
 export async function serveCommunityIconFromCache(input: {

@@ -128,6 +128,7 @@ async function loadFreshPersistablePackageSource(input: {
 }) {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.userId) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Saved package source "${input.sourceId}" was not found.`)
 	}
 	return toServingSourceView(source)
@@ -421,6 +422,7 @@ export async function servePackageAppAssetRequest(input: {
 	loadSourceFiles: () => Promise<Record<string, string>>
 	publicHistoryOnly: boolean
 	publicImmutableAssets: boolean
+	sealedClient?: { artifact: PackageAppClientArtifact | null }
 	relativePath: string
 	/**
 	 * Origin-relative app mount (`/<kodyId>` on a subdomain). A
@@ -435,8 +437,12 @@ export async function servePackageAppAssetRequest(input: {
 	if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 		return methodNotAllowed()
 	}
+	const loadClient = () =>
+		input.sealedClient
+			? Promise.resolve(input.sealedClient.artifact)
+			: resolvePackageAppClientArtifact(input)
 	if (input.relativePath === packageAppVersionAssetName) {
-		const artifact = await resolvePackageAppClientArtifact(input)
+		const artifact = await loadClient()
 		const clientModuleUrl = artifact
 			? buildPackageAppClientModuleUrl({
 					hostedUrl: input.hostedUrl,
@@ -460,7 +466,7 @@ export async function servePackageAppAssetRequest(input: {
 	}
 	const clientWasmSha256 = clientWasmAssetPattern.exec(input.relativePath)?.[1]
 	if (getPackageAppClientEntryPath(input.manifest) && clientWasmSha256) {
-		const artifact = await resolvePackageAppClientArtifact(input)
+		const artifact = await loadClient()
 		const module = artifact?.modules[bundledWasmModulePath(clientWasmSha256)]
 		if (typeof module === 'object' && module.wasm !== undefined) {
 			const denied = await loadPackageWasmDeniedSha256s(input.env)
@@ -479,7 +485,7 @@ export async function servePackageAppAssetRequest(input: {
 		getPackageAppClientEntryPath(input.manifest) &&
 		packageAppClientModuleNamePattern.test(input.relativePath)
 	) {
-		const artifact = await resolvePackageAppClientArtifact(input)
+		const artifact = await loadClient()
 		const source = artifact
 			? readModuleSource(artifact.modules[artifact.mainModule])
 			: null
@@ -522,7 +528,7 @@ export async function servePackageAppAssetRequest(input: {
 			currentContent == null
 				? null
 				: { path: sourcePath, content: currentContent, commit: publishedCommit }
-		if (!asset && immutable && publishedCommit) {
+		if (!asset && immutable && publishedCommit && !input.sealedClient) {
 			asset = await findPreviouslyServedAsset({
 				...input,
 				packageId: input.savedPackage.id,

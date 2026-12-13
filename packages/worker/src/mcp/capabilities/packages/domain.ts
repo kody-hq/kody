@@ -21,6 +21,12 @@ import { packageRunResultCapability } from './package-run-result.ts'
 import { packageForkCapability } from './package-fork.ts'
 import { packageSubscriptionDispatchCapability } from './package-subscription-dispatch.ts'
 import { packageUpdateCapability } from './package-update.ts'
+import { packagePreviewStorageInspectCapability } from './preview-storage-inspect.ts'
+import { packagePreviewFetchCapability } from './preview-fetch.ts'
+import { packagePreviewDispatchCapability } from './preview-dispatch.ts'
+import { packagePreviewLogsCapability } from './preview-logs.ts'
+import { packagePreviewShareCapability } from './preview-share.ts'
+import { packagePreviewPromoteCapability } from './preview-promote.ts'
 import { publishBuildCreateCapability } from './publish-build-create.ts'
 import { publishExternalPushCapability } from './publish-external-push.ts'
 import { savePackageCapability } from './save-package.ts'
@@ -72,6 +78,12 @@ export const packagesDomain = defineDomain({
 		appOpenLinkCapability,
 		packageSubscriptionDispatchCapability,
 		packageUpdateCapability,
+		packagePreviewStorageInspectCapability,
+		packagePreviewFetchCapability,
+		packagePreviewDispatchCapability,
+		packagePreviewLogsCapability,
+		packagePreviewShareCapability,
+		packagePreviewPromoteCapability,
 		publishExternalPushCapability,
 		publishBuildCreateCapability,
 		packageCheckCapability,

@@ -17,7 +17,7 @@ export function applyMigrations(db: DatabaseSync) {
 	)
 }
 
-export function createD1FromSqlite(
+function createD1FromSqlite(
 	db: DatabaseSync,
 	options?: {
 		onQueryRows?: (rowCount: number) => void
@@ -209,7 +209,7 @@ export function createMailboxBinding(input?: {
 	} as unknown as Env['MAILBOX']
 }
 
-export function encodeTestBase64Url(bytes: Uint8Array) {
+function encodeTestBase64Url(bytes: Uint8Array) {
 	let binary = ''
 	for (const byte of bytes) binary += String.fromCharCode(byte)
 	return btoa(binary)

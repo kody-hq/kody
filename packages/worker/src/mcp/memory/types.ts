@@ -5,9 +5,9 @@ export const memoryStatusValues = memoryState.values
 
 export type { MemoryStatus } from './memory-state.ts'
 
-export type MemoryCategory = string | null
+type MemoryCategory = string | null
 
-export type MemoryRow = {
+type MemoryRow = {
 	id: string
 	user_id: OwnerId
 	category: MemoryCategory
@@ -26,7 +26,7 @@ export type MemoryRow = {
 
 export type McpMemoryRow = MemoryRow
 
-export type MemoryConversationSuppressionRow = {
+type MemoryConversationSuppressionRow = {
 	user_id: string
 	conversation_id: string
 	memory_id: string
@@ -38,7 +38,7 @@ export type MemoryConversationSuppressionRow = {
 export type McpMemoryConversationSuppressionRow =
 	MemoryConversationSuppressionRow
 
-export type MemoryMetadata = {
+type MemoryMetadata = {
 	id: string
 	category: MemoryCategory
 	status: MemoryStatus
@@ -56,7 +56,7 @@ export type MemoryMetadata = {
 
 export type MemoryRecord = MemoryMetadata
 
-export type MemorySearchHit = MemoryMetadata & {
+type MemorySearchHit = MemoryMetadata & {
 	score: number
 	lexicalRank?: number
 	vectorRank?: number

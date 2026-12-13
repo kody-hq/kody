@@ -4,9 +4,9 @@ import {
 } from '@kody-internal/shared/accept-header.ts'
 
 export const defaultGithubRepoUrl = 'https://github.com/kody-hq/kody'
-export const maxCommitMessageLength = 500
+const maxCommitMessageLength = 500
 
-export type DeployCommitInfo = {
+type DeployCommitInfo = {
 	sha: string
 	message: string
 	committedAt: string | null
@@ -18,7 +18,7 @@ export type DeployPullRequestInfo = {
 	title: string | null
 }
 
-export type DeployRunInfo = {
+type DeployRunInfo = {
 	deployedAt: string
 	environment: string
 	workflow: string | null
@@ -34,7 +34,7 @@ export type DeployInfo = {
 	deploy: DeployRunInfo
 }
 
-export type HealthCommit = {
+type HealthCommit = {
 	sha: string
 	url: string
 	message: string | null
@@ -49,7 +49,7 @@ export type HealthReport = {
 	deploy: DeployRunInfo | null
 }
 
-export function githubCommitUrl(repoUrl: string, sha: string) {
+function githubCommitUrl(repoUrl: string, sha: string) {
 	return `${trimTrailingSlash(repoUrl)}/commit/${sha}`
 }
 

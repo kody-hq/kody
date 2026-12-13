@@ -99,8 +99,12 @@ export type DesktopShell = {
 	/** Older desktop shells omit this bridge. */
 	apps?: DesktopAppsBridge
 	authentication?: {
-		signIn: (mode: 'login' | 'signup') => Promise<void>
+		signIn: (
+			mode: 'login' | 'signup' | 'cli',
+			adding?: boolean,
+		) => Promise<void>
 		cancel: () => Promise<void>
+		supportsCliLogin?: boolean
 	}
 	navigation: {
 		initialState?: DesktopNavigationState | null

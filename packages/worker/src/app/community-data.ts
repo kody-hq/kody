@@ -529,7 +529,7 @@ async function loadCommunityDetailDataUncached(
 	})
 }
 
-export function composeCommunityDetailLoaderData(input: {
+function composeCommunityDetailLoaderData(input: {
 	listing: PublicCommunityListing
 	loggedIn: boolean
 	viewerIsAdmin?: boolean

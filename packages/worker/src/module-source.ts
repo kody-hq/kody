@@ -23,6 +23,7 @@ export const loadModuleSourceParser: () => Promise<ModuleSourceParser> =
 				createModuleSourceParser(
 					module.parse,
 					module.parseCompactJavaScriptModule,
+					module.tokenizeJavaScript,
 				),
 		),
 	)
@@ -140,6 +141,7 @@ export type ModuleSourceParser = ReturnType<typeof createModuleSourceParser>
 function createModuleSourceParser(
 	parse: BabelParse,
 	parseCompactJavaScriptModule: typeof import('./compact-javascript-module.ts').parseCompactJavaScriptModule,
+	tokenizeJavaScript: typeof import('acorn').tokenizer,
 ) {
 	function parseModuleSource(
 		source: string,
@@ -173,6 +175,7 @@ function createModuleSourceParser(
 		parseModuleSource,
 		parseModuleSourceAllowingTypeAssertions,
 		parseCompactJavaScriptModule,
+		tokenizeJavaScript,
 	}
 }
 

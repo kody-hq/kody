@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { memoryState } from './memory-state.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -215,7 +216,9 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 				? await getMemoryById(input.env.APP_DB, input.userId, input.memoryId)
 				: null
 			if (input.memoryId && !existing) {
-				throw new Error(getMemoryMutationNotFoundMessage(input.memoryId))
+				throw new McpCallerError(
+					getMemoryMutationNotFoundMessage(input.memoryId),
+				)
 			}
 			const status = input.status ?? 'active'
 			const row: McpMemoryRow = existing
@@ -307,7 +310,7 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 					},
 				)
 				if (!updated) {
-					throw new Error(
+					throw new McpCallerError(
 						getMemoryMutationNotFoundMessage(input.memoryId ?? row.id),
 					)
 				}
@@ -514,7 +517,8 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 	if (!query) {
 		return { query: '', matches: [], suppressedCount: 0, offline }
 	}
-	const statuses: Array<McpMemoryRow['status']> = input.includeDeleted
+	const includeDeleted = input.includeDeleted === true
+	const statuses: Array<McpMemoryRow['status']> = includeDeleted
 		? ['active', 'archived', 'deleted']
 		: ['active', 'archived']
 	const targetLimit = normalizeLimit(input.limit)
@@ -525,6 +529,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 	if (input.scope.kind === 'granted') {
 		rows = await listMemoriesByIds(input.env.APP_DB, input.userId, {
 			ids: [...input.scope.ids],
+			includeDeleted,
 			statuses,
 		})
 		if (!offline) {
@@ -538,6 +543,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 		}
 	} else if (offline) {
 		rows = await listMemoriesByUserId(input.env.APP_DB, input.userId, {
+			includeDeleted,
 			statuses,
 			limit: memoryOfflineCandidateLimit,
 		})
@@ -547,6 +553,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 		// recent rows as the lexical candidate list.
 		const [recentRows, rankedHits] = await Promise.all([
 			listMemoriesByUserId(input.env.APP_DB, input.userId, {
+				includeDeleted,
 				statuses,
 				limit: memoryLexicalCandidateLimit,
 			}),
@@ -573,6 +580,7 @@ export async function searchMemoryRecords(input: MemorySearchInput): Promise<{
 			input.userId,
 			{
 				ids: missingIds,
+				includeDeleted,
 				statuses,
 			},
 		)

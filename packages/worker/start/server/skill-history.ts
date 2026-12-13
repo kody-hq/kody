@@ -58,11 +58,13 @@ async function historyContext(data: z.infer<typeof input>) {
 		({ skill }) => skill.uri === data.skill,
 	)
 	if (!current) throw notFound()
-	const indexes = await listPackageSkillsIndexes({
-		env,
-		userId: current.package.ownerUserId,
-		packageId: current.package.packageId,
-	})
+	const indexes = (
+		await listPackageSkillsIndexes({
+			env,
+			userId: current.package.ownerUserId,
+			packageId: current.package.packageId,
+		})
+	).filter((index) => index.publishedCommit !== current.package.heldCommit)
 	if (
 		!indexes.some(
 			(index) =>
@@ -238,6 +240,7 @@ export const loadSkillHistory = createServerFn({ method: 'GET' })
 			binary: !!binary,
 			changes,
 			diffUnavailable: diff === undefined,
+			publishPendingApproval: current.package.publishPendingApproval,
 			canRestore: checkPermission(
 				access,
 				'package:write',

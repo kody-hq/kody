@@ -63,7 +63,3 @@ export function readRemoteRefNotConfirmedError(error: unknown): {
 		observedCommit: match[2] === 'no commit' ? null : match[2]!,
 	}
 }
-
-export function isRemoteRefNotConfirmedError(error: unknown) {
-	return readRemoteRefNotConfirmedError(error) !== null
-}

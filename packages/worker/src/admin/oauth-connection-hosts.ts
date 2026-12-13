@@ -9,7 +9,7 @@ import {
 	resolveAdminOrgTarget,
 } from './org-limit-overrides.ts'
 
-export const adminOauthConnectionHostsMax = 200
+const adminOauthConnectionHostsMax = 200
 
 type ConnectionRow = {
 	id: string | null

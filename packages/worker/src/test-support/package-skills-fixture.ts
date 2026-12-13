@@ -1,6 +1,6 @@
-export const packageSkillsFixtureSkillName = 'hello-skill'
+const packageSkillsFixtureSkillName = 'hello-skill'
 
-export const packageSkillsFixtureSkillMd = `---
+const packageSkillsFixtureSkillMd = `---
 name: hello-skill
 description: Greets the user by name. Use when the user asks for a friendly hello or wants to see how package skills work.
 ---
@@ -12,7 +12,7 @@ description: Greets the user by name. Use when the user asks for a friendly hell
 3. Read \`references/checklist.md\` before sending anything longer than a sentence.
 `
 
-export const packageSkillsFixtureChecklistMd = `# Greeting checklist
+const packageSkillsFixtureChecklistMd = `# Greeting checklist
 
 - Use the person's name once.
 - Keep it under two sentences.

@@ -148,6 +148,118 @@ test('offboarding soft-deletes membership, disconnects integrations, applies job
 	expect(membership?.deleted_at).toBeTruthy()
 })
 
+test('offboarding revokes pending invites addressed to the removed member', async () => {
+	const db = await createDb()
+	await db
+		.prepare(
+			`INSERT INTO users (username, email, password_hash, stable_user_id)
+			 VALUES ('member-one', 'member@example.com', 'x', 'member-1')`,
+		)
+		.run()
+	const ts = '2026-01-01T00:00:00.000Z'
+	const expires = '2099-01-01T00:00:00.000Z'
+	const insertInvite = db.prepare(
+		`INSERT INTO invites (
+			id, org_id, kind, role, resource_type, resource_id, preset,
+			invitee_email, invitee_username, token_hash, status,
+			invited_by_user_id, expires_at, created_at
+		) VALUES (?, 'org-1', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner-1', ?, ?)`,
+	)
+	await db.batch([
+		insertInvite.bind(
+			'by-email',
+			'membership',
+			'admin',
+			null,
+			null,
+			null,
+			'member@example.com',
+			null,
+			'hash-1',
+			'pending',
+			expires,
+			ts,
+		),
+		insertInvite.bind(
+			'by-username',
+			'membership',
+			'member',
+			null,
+			null,
+			null,
+			null,
+			'member-one',
+			'hash-2',
+			'pending',
+			expires,
+			ts,
+		),
+		insertInvite.bind(
+			'grant-by-email',
+			'grant',
+			null,
+			'package',
+			'pkg-1',
+			'read',
+			'MEMBER@example.com',
+			null,
+			'hash-3',
+			'pending',
+			expires,
+			ts,
+		),
+		insertInvite.bind(
+			'already-accepted',
+			'membership',
+			'member',
+			null,
+			null,
+			null,
+			'member@example.com',
+			null,
+			'hash-4',
+			'accepted',
+			expires,
+			ts,
+		),
+		insertInvite.bind(
+			'someone-else',
+			'membership',
+			'member',
+			null,
+			null,
+			null,
+			'other@example.com',
+			'other',
+			'hash-5',
+			'pending',
+			expires,
+			ts,
+		),
+	])
+
+	const result = await offboardOrgMember({
+		appDb: db,
+		env: { APP_DB: db } as Env,
+		orgId: ownerIdFromStored('org-1'),
+		memberUserId: 'member-1',
+		memberLeftVoluntarily: true,
+		now: new Date('2026-10-01T12:00:00.000Z'),
+	})
+
+	expect(result.revokedInvites).toBe(3)
+	const rows = await db
+		.prepare(`SELECT id, status FROM invites ORDER BY id`)
+		.all<{ id: string; status: string }>()
+	expect(rows.results).toEqual([
+		{ id: 'already-accepted', status: 'accepted' },
+		{ id: 'by-email', status: 'revoked' },
+		{ id: 'by-username', status: 'revoked' },
+		{ id: 'grant-by-email', status: 'revoked' },
+		{ id: 'someone-else', status: 'pending' },
+	])
+})
+
 test('cannot remove the last live owner', async () => {
 	const db = await createDb()
 	await expect(

@@ -2,6 +2,8 @@ import {
 	listScannableModulePaths,
 	parseModule,
 } from '#worker/credentials/module-placeholder-scan.ts'
+import { isPackageCapabilityDeclarationName } from '#worker/package-registry/types.ts'
+import { collectAppEntryReachableFiles } from '#worker/package-runtime/app-entry-import-graph.ts'
 import type {
 	PackageAppCapabilityHostFacts,
 	PackageCodemod,
@@ -100,6 +102,8 @@ async function planDeclarations(
 	const platform = new Set(facts.platformCapabilityNames)
 
 	const direct = new Set<string>()
+	const reachableMcpNames = new Set<string>()
+	const appReachable = await collectAppEntryReachableFiles({ files })
 	let computedCalls = facts.closure.computedCalls
 	let mcpCalls = facts.closure.mcpCalls
 	const unresolvedImports = facts.closure.unresolvedImports
@@ -111,7 +115,12 @@ async function planDeclarations(
 			continue
 		}
 		const calls = collectModuleKodyCalls(parsed)
-		for (const name of calls.names) direct.add(name)
+		for (const name of calls.names) {
+			direct.add(name)
+			if (name.startsWith('mcp:') && appReachable?.reachablePaths.has(path)) {
+				reachableMcpNames.add(name)
+			}
+		}
 		computedCalls += calls.computedCalls
 		mcpCalls += calls.mcpCalls
 	}
@@ -128,13 +137,23 @@ async function planDeclarations(
 			}
 		}
 	}
-	const added = [...wanted].filter((name) => platform.has(name)).sort()
-	const undeclaredMcpTools = [...wanted].filter((name) =>
-		name.startsWith('mcp:'),
+	const closureNames = sources[1][1]
+	const added = [...wanted]
+		.filter((name) =>
+			name.startsWith('mcp:')
+				? isPackageCapabilityDeclarationName(name) &&
+					(reachableMcpNames.has(name) ||
+						(Boolean(appReachable?.reachablePaths.size) &&
+							closureNames.has(name)))
+				: platform.has(name),
+		)
+		.sort()
+	const addedSet = new Set(added)
+	const undeclaredMcpTools = [...wanted].filter(
+		(name) => name.startsWith('mcp:') && !addedSet.has(name),
 	).length
 	mcpCalls += undeclaredMcpTools
 	const unknownCapabilityNames = wanted.size - added.length - undeclaredMcpTools
-	const addedSet = new Set(added)
 	const countFrom = (names: ReadonlySet<string>) =>
 		[...names].filter((name) => addedSet.has(name)).length
 	const detail: DeclarePackageAppCapabilitiesOwnerDetail = {
@@ -246,15 +265,14 @@ export function isDeclarePackageAppCapabilitiesOwnerDetail(
 
 /**
  * One-time Phase 1 migration (ADR 0068, apps run as their publisher): add to
- * a published app's `kody.app.capabilities` every platform capability it
- * calls by a static name, directly or through the packages it imports, plus
- * the names the runtime authority logs saw it call undeclared. Republishes
- * the published tree even when the default branch drifted.
+ * a published app's `kody.app.capabilities` the platform capabilities found
+ * in source and runtime evidence, and exact MCP tools found in the app entry
+ * closure. Republishes the published tree even when the default branch drifted.
  */
 export const declarePackageAppCapabilitiesCodemod: PackageCodemod = {
 	id: declarePackageAppCapabilitiesCodemodId,
 	description:
-		'Add to kody.app.capabilities every platform capability a package app calls by name, directly or through packages it imports, plus the undeclared calls the runtime logged for it, so those calls run as the publisher instead of leaning on the visitor fallback.',
+		'Add missing platform capabilities and exact MCP tools proven in the package app entry closure to kody.app.capabilities. Runtime evidence can fill gaps for platform capabilities but cannot add MCP tools.',
 	hostFacts: ['package-app-capabilities'],
 	detect: detectDeclarePackageAppCapabilities,
 	transform: transformDeclarePackageAppCapabilities,

@@ -1,4 +1,4 @@
-export const publishExternalPushPhaseNames = [
+const publishExternalPushPhaseNames = [
 	'clone',
 	'checks/typecheck',
 	'checks/bundle',
@@ -30,7 +30,7 @@ export type PublishPhaseTimings = {
 	[K in PublishPhaseTimingField]?: number
 }
 
-export function publishPhaseTimingField(
+function publishPhaseTimingField(
 	phase: PublishExternalPushPhase,
 ): Exclude<PublishPhaseTimingField, 'total_ms'> {
 	switch (phase) {
@@ -101,7 +101,7 @@ export function attachPublishPhaseTimings<
 	}
 }
 
-export function logPublishExternalPushPhase(input: {
+function logPublishExternalPushPhase(input: {
 	phase: PublishExternalPushPhase
 	durationMs: number
 	sourceId?: string

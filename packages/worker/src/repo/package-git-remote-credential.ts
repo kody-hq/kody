@@ -5,7 +5,7 @@ import {
 } from '@kody-internal/shared/base64.ts'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
-export const packageGitRemoteCredentialPrefix = 'kody_gr1.'
+const packageGitRemoteCredentialPrefix = 'kody_gr1.'
 
 export type PackageGitRemoteClaims = {
 	v: 1

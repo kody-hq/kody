@@ -213,6 +213,31 @@ test('loadPackageManifestBySourceId reads the serving commit while the published
 	expect(held.manifest.kody.description).toBe('commit-held')
 })
 
+test('a cached manifest returns the new publish attempt after restoring the same serving commit', async () => {
+	const source = {
+		...createPackageSourceRow('source-restored', 'restored-commit'),
+		serving_commit: 'restored-commit',
+		held_commit: null,
+		published_attempt: 4,
+	}
+	mockModule.getEntitySourceById
+		.mockResolvedValueOnce(source)
+		.mockResolvedValueOnce({ ...source, published_attempt: 5 })
+	mockModule.loadPublishedEntityManifest.mockResolvedValue({
+		source,
+		content: JSON.stringify(manifest),
+	})
+	const input = createLoadSourceInput(source.id)
+
+	const before = await loadPackageManifestBySourceId(input)
+	const restored = await loadPackageManifestBySourceId(input)
+
+	expect(before.source.published_attempt).toBe(4)
+	expect(restored.source.published_attempt).toBe(5)
+	expect(restored.manifest).toBe(before.manifest)
+	expect(mockModule.loadPublishedEntityManifest).toHaveBeenCalledTimes(1)
+})
+
 test('loadPackageManifestBySourceId retries a transient D1 export error', async () => {
 	const source = createPackageSourceRow('source-retry-export', 'commit-retry-1')
 	const { app: _app, ...kody } = manifest.kody

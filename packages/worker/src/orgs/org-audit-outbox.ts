@@ -82,7 +82,7 @@ function serializeDetails(
 	})
 }
 
-export function buildOrgAuditOutboxPayload(
+function buildOrgAuditOutboxPayload(
 	writer: OrgAuditWriter,
 	event: OrgAuditOutboxEvent,
 ): OrgAuditOutboxPayload {
@@ -139,9 +139,7 @@ export function orgAuditOutboxInsertStatement(
 		)
 }
 
-export function parseOrgAuditOutboxPayload(
-	raw: string,
-): OrgAuditOutboxPayload | null {
+function parseOrgAuditOutboxPayload(raw: string): OrgAuditOutboxPayload | null {
 	try {
 		const parsed = JSON.parse(raw) as OrgAuditOutboxPayload
 		if (

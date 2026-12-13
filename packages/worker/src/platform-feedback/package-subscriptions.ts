@@ -38,5 +38,6 @@ export async function dispatchPlatformFeedbackSubmittedSubscriptionEvent(input: 
 		actorTokenId: platformFeedbackSubscriptionActorTokenId,
 		retryDiscoveryFailures: true,
 		retryInvocationInfrastructureFailures: true,
+		deferInProgressInvocations: true,
 	})
 }

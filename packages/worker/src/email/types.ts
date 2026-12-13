@@ -55,7 +55,7 @@ export {
 }
 
 /** Receive-time verdicts. `spam` is only ever set by a person or admin. */
-export const emailReceiveClassificationValues = [
+const emailReceiveClassificationValues = [
 	'accepted',
 	'quarantined',
 ] as const satisfies ReadonlyArray<EmailClassification>

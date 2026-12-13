@@ -43,7 +43,7 @@ type FunctionSummary = {
 }
 type ParameterSummary = { fn: string | null; index: number }
 
-export type CredentialNameSite = {
+type CredentialNameSite = {
 	kind: NameKind
 	value: Value
 	/** `integrationTokenRefresh`: resolves outside the fetch gateway. */

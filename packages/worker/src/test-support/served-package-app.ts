@@ -249,6 +249,7 @@ export async function setupServedPackageApp(input: {
 
 	async function fetchApp(input: {
 		visitor: RuntimePackageAppVisitor | null
+		onVisit?: (nonce: string | null) => void
 		identity?: { userId: string; username: string } | null
 		inboundHeaders?: Record<string, string>
 		executorVisit?: {
@@ -296,6 +297,7 @@ export async function setupServedPackageApp(input: {
 			}),
 			appWorker.visit.ticket,
 		)
+		input.onVisit?.(appWorker.visit.nonce)
 		return await appWorker.stub
 			.getEntrypoint(appWorker.entrypointName)
 			.fetch(request)

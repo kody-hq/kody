@@ -23,7 +23,7 @@ export function isWebSocketUpgradeRequest(request: Request) {
  * Plain header map for a Fetcher/DO `fetch` that must remain a WebSocket upgrade
  * after Sentry (or any similar) outbound instrumentation.
  */
-export function webSocketUpgradeFetchHeaders(
+function webSocketUpgradeFetchHeaders(
 	headers?: Headers | Record<string, string>,
 ): Record<string, string> {
 	const plain: Record<string, string> = {}

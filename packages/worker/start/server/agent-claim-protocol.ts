@@ -13,28 +13,29 @@ function isSameOriginPost(request: Request) {
 	return site === 'same-origin'
 }
 
-function seeOther(location: URL) {
-	return new Response(null, {
-		status: 303,
-		headers: {
-			Location: `${location.pathname}${location.search}`,
-			'Cache-Control': 'no-store',
-		},
+function seeOther(location: URL, setCookie?: string) {
+	const headers = new Headers({
+		Location: `${location.pathname}${location.search}`,
+		'Cache-Control': 'no-store',
 	})
+	if (setCookie) headers.set('Set-Cookie', setCookie)
+	return new Response(null, { status: 303, headers })
 }
 
 /** `POST /agent/claim`: Approve (with the code) or Deny from the consent form. */
 export async function handleAgentClaimPost({ request }: { request: Request }) {
 	const [
-		{ setAuthSessionSecret },
+		{ setAuthSessionSecret, isSecureRequest },
 		{ readAuthenticatedAppUser },
 		{ decideAgentClaimForPerson },
 		{ discardUnreadRequestBody },
+		{ createFlowCompletionCookie },
 	] = await Promise.all([
 		import('../../src/app/auth-session.ts'),
 		import('../../src/app/authenticated-user.ts'),
 		import('../../src/agent-registration/verification.ts'),
 		import('../../src/request-body.ts'),
+		import('../../src/app/flow-completion-cookie.ts'),
 	])
 	if (!isSameOriginPost(request)) {
 		await discardUnreadRequestBody(request)
@@ -76,7 +77,14 @@ export async function handleAgentClaimPost({ request }: { request: Request }) {
 	if (result.kind === 'approved' || result.kind === 'denied') {
 		const done = new URL('/agent/claim', request.url)
 		done.searchParams.set('result', result.kind)
-		return seeOther(done)
+		return seeOther(
+			done,
+			await createFlowCompletionCookie({
+				env,
+				secure: isSecureRequest(request),
+				completion: { flow: 'agent_claim', result: result.kind },
+			}),
+		)
 	}
 	if (result.kind === 'not_found' || result.kind === 'email_mismatch') {
 		return seeOther(location)

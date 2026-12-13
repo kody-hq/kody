@@ -348,12 +348,12 @@ function livePersonMode(
  * `capabilityRejectsUnknownInputFields`, and `ignoredInputFields`, and reject
  * unknown fields on every capability.
  */
-export const unknownInputFieldsRejectedEverywhereDate = '2026-12-14'
+const unknownInputFieldsRejectedEverywhereDate = '2026-12-14'
 const unknownInputFieldsRejectedEverywhereAt = Date.parse(
 	`${unknownInputFieldsRejectedEverywhereDate}T00:00:00-07:00`,
 )
 
-export function capabilityRejectsUnknownInputFields(
+function capabilityRejectsUnknownInputFields(
 	capability: { readOnly: boolean; domain: string },
 	now = Date.now(),
 ) {

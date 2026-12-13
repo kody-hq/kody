@@ -50,7 +50,7 @@ export async function vectorEmbedContentHash(input: {
 	return sha256Hex(material)
 }
 
-export async function readVectorEmbedFingerprints(input: {
+async function readVectorEmbedFingerprints(input: {
 	db: D1Database
 	keys: ReadonlyArray<{ userId: OwnerId; vectorId: string }>
 }): Promise<Map<string, string>> {
@@ -82,7 +82,7 @@ export async function readVectorEmbedFingerprints(input: {
 	return found
 }
 
-export async function writeVectorEmbedFingerprints(input: {
+async function writeVectorEmbedFingerprints(input: {
 	db: D1Database
 	rows: ReadonlyArray<{
 		userId: OwnerId
@@ -106,7 +106,7 @@ export async function writeVectorEmbedFingerprints(input: {
 	}
 }
 
-export async function deleteVectorEmbedFingerprint(input: {
+async function deleteVectorEmbedFingerprint(input: {
 	db: D1Database
 	vectorId: string
 }) {

@@ -34,12 +34,6 @@ export class PackagePublishLockedError extends Error {
 	}
 }
 
-export function isPackagePublishLockedError(
-	error: unknown,
-): error is PackagePublishLockedError {
-	return error instanceof PackagePublishLockedError
-}
-
 export function isSavedPackageLocked(
 	lockedAt: string | null | undefined,
 ): boolean {
@@ -106,13 +100,6 @@ export function buildPackageUnlockUrl(input: {
 
 export function createPackageUnlockRequiredMessage(unlockUrl: string): string {
 	return `Agents cannot unlock packages. Send the owner to ${unlockUrl} to unlock publishes.`
-}
-
-export function createPackagePublishLockedMessage(input: {
-	packageName: string
-	approvalUrl: string
-}): string {
-	return `Package "${input.packageName}" is locked. Publishes require approval at ${input.approvalUrl}.`
 }
 
 export function createPackagePublishLockedError(input: {

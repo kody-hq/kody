@@ -88,9 +88,16 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => {
 		throw new Error('bundle failed')
 	}),
-	loadInvokeManifestBySourceId: vi.fn<
+	loadInvokeManifestSource: vi.fn<
 		(
-			...args: Parameters<typeof ModuleArtifacts.loadInvokeManifestBySourceId>
+			...args: Parameters<typeof ModuleArtifacts.loadInvokeManifestSource>
+		) => Promise<unknown>
+	>(async () => {
+		throw new Error('manifest source load failed')
+	}),
+	loadPackageManifestForSource: vi.fn<
+		(
+			...args: Parameters<typeof PackageSource.loadPackageManifestForSource>
 		) => Promise<unknown>
 	>(async () => {
 		throw new Error('manifest load failed')
@@ -193,6 +200,9 @@ vi.mock('#worker/app-base-url.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/package-registry/source.ts', () => ({
+	loadPackageManifestForSource: (
+		...args: Parameters<typeof PackageSource.loadPackageManifestForSource>
+	) => mockModule.loadPackageManifestForSource(...args),
 	loadPackageSourceBySourceId: (
 		...args: Parameters<typeof PackageSource.loadPackageSourceBySourceId>
 	) => mockModule.loadPackageSourceBySourceId(...args),
@@ -204,9 +214,9 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 			typeof ModuleArtifacts.resolveSavedPackageForPackageAppSlug
 		>
 	) => mockModule.resolveSavedPackageForPackageAppSlug(...args),
-	loadInvokeManifestBySourceId: (
-		...args: Parameters<typeof ModuleArtifacts.loadInvokeManifestBySourceId>
-	) => mockModule.loadInvokeManifestBySourceId(...args),
+	loadInvokeManifestSource: (
+		...args: Parameters<typeof ModuleArtifacts.loadInvokeManifestSource>
+	) => mockModule.loadInvokeManifestSource(...args),
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
@@ -231,20 +241,26 @@ vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 const { handlePackageAppRequest } = await import('./package-app.ts')
 const nonProductionEnv = { SENTRY_ENVIRONMENT: 'test' } as unknown as Env
 
-function servePackageEntrypoint(
-	fetch: (request: Request) => Promise<Response>,
-) {
-	mockModule.loadInvokeManifestBySourceId.mockResolvedValueOnce({
-		source: {
-			published_commit: 'commit-1',
-			manifest_path: 'package.json',
-			source_root: '/',
-		},
+function mockPublishedManifest() {
+	const source = {
+		published_commit: 'commit-1',
+		manifest_path: 'package.json',
+		source_root: '/',
+	}
+	mockModule.loadInvokeManifestSource.mockResolvedValueOnce(source)
+	mockModule.loadPackageManifestForSource.mockResolvedValueOnce({
+		source,
 		manifest: {
 			name: '@kody/example',
 			kody: { id: 'example', app: { entry: 'app.js' } },
 		},
 	})
+}
+
+function servePackageEntrypoint(
+	fetch: (request: Request) => Promise<Response>,
+) {
+	mockPublishedManifest()
 	mockModule.buildPackageAppWorker.mockResolvedValueOnce({
 		entrypointName: 'entry',
 		visit: { ticket: null, nonce: null },
@@ -268,17 +284,7 @@ test('handlePackageAppRequest treats a missing published runtime bundle as a ret
 	const pending = new Error(
 		'Saved package app "example" declares npm dependencies ("kleur") but no published runtime bundle artifact is available yet. Republish the package so Kody can install dependencies and persist a fresh runtime bundle artifact.',
 	)
-	mockModule.loadInvokeManifestBySourceId.mockResolvedValueOnce({
-		source: {
-			published_commit: 'commit-1',
-			manifest_path: 'package.json',
-			source_root: '/',
-		},
-		manifest: {
-			name: '@kody/example',
-			kody: { id: 'example', app: { entry: 'app.js' } },
-		},
-	})
+	mockPublishedManifest()
 	mockModule.buildPackageAppWorker.mockRejectedValueOnce(pending)
 
 	const response = await request('/@test-user/packages/example', {

@@ -162,6 +162,7 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 				source.repo_id,
 			)
 			if (!repo) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 				throw new Error('Plain repo Artifacts backing store was not found.')
 			}
 			const info = await withDeadline(

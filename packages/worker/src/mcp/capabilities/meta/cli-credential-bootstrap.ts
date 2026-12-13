@@ -116,7 +116,7 @@ const outputSchema = z.object({
  * tool and Open API `POST /v1/tokens/bootstrap` only; `execute` code (hosted
  * or `--local`) is refused so a module cannot mint itself a credential.
  */
-export const cliCredentialBootstrapExecuteRefusal =
+const cliCredentialBootstrapExecuteRefusal =
 	'cliCredentialBootstrap cannot be called from execute code (hosted or --local). Call the MCP api tool with operationId "cliCredentialBootstrap" and run the returned cli_command.'
 
 export const cliCredentialBootstrapCapability = defineDomainCapability(

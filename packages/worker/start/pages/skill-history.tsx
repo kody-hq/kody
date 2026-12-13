@@ -71,6 +71,7 @@ function SkillHistoryView({
 	})
 	const loading = read.isFetching || read.isPlaceholderData
 	const result = read.isError ? undefined : read.data
+	const restoreDisabled = loading || restoring || result?.publishPendingApproval
 	const error =
 		mutationError ||
 		(read.error
@@ -85,7 +86,7 @@ function SkillHistoryView({
 	const versionLabel = (version: History['versions'][number]) =>
 		`${version.commit.slice(0, 8)}${version.commit === result?.currentCommit ? ' (current)' : ''}${version.createdAt ? ` · ${new Date(version.createdAt).toLocaleString()}` : ''}${version.publishedBy ? ` · @${version.publishedBy}` : ''}`
 	async function restore() {
-		if (!result || loading) return
+		if (!result?.canRestore || restoreDisabled) return
 		const isCurrent = capture()
 		setRestoring(true)
 		setError('')
@@ -235,14 +236,17 @@ function SkillHistoryView({
 								variant="secondary"
 								size="xs"
 								type="button"
-								disabled={loading || restoring}
+								disabled={restoreDisabled}
 								onClick={() => setConfirm(true)}
 							>
 								Restore this version
 							</Button>
 						) : null}
 					</div>
-					{confirm ? (
+					{result.canRestore && result.publishPendingApproval ? (
+						<p>Restore unavailable: publish pending approval.</p>
+					) : null}
+					{confirm && result.canRestore && !result.publishPendingApproval ? (
 						<div role="group" aria-label="Confirm skill restore">
 							<p>
 								Restore this skill and its supporting files from{' '}
@@ -253,7 +257,7 @@ function SkillHistoryView({
 								variant="secondary"
 								size="xs"
 								type="button"
-								disabled={loading || restoring}
+								disabled={restoreDisabled}
 								onClick={() => void restore()}
 							>
 								{restoring ? 'Restoring…' : 'Restore and publish'}

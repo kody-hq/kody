@@ -6,7 +6,11 @@ import { mintCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bo
 import {
 	mintApiToken,
 	apiTokenLifetimeAliases,
+	apiTokenPolicy,
+	PersonalApiTokenCapError,
 } from '#worker/api-tokens/service.ts'
+import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
+import { recordPreviewRun } from '#worker/package-previews/repo.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
@@ -15,6 +19,391 @@ import { auditEventSummaries } from '#worker/test-support/audit-log-spy.ts'
 
 afterEach(() => {
 	vi.restoreAllMocks()
+})
+
+test('preview creation accepts base64 package trees above the generic JSON limit and bounds chunked bodies', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:write'])
+	const path = '/v1/package-previews'
+	const accepted = await api.call('POST', path, {
+		token,
+		body: {
+			packageId: 'missing-package',
+			sourceCommit: 'a'.repeat(40),
+			sourceFiles: { 'package.json': '{}' },
+			binaryContents: { 'asset.bin': 'AAAA'.repeat(1_400_000) },
+		},
+	})
+	expect(accepted.status).toBe(404)
+	expect(accepted.body.error?.message).toBe('Source package not found.')
+	const oversized = await api.call('POST', path, {
+		token,
+		body: ' '.repeat(24 * 1024 * 1024 + 1),
+	})
+	expect(oversized.status).toBe(413)
+})
+
+test('preview routes require a scoped Open API token, not a CLI OAuth bearer', async () => {
+	const token = 'preview-oauth-fixture'
+	const api = await createApi({ oauthAccessToken: token })
+	for (const [method, path] of [
+		['GET', '/v1/package-previews'],
+		['POST', '/v1/package-previews'],
+		['DELETE', `/v1/package-previews/${'a'.repeat(32)}`],
+		['POST', `/v1/package-previews/${'a'.repeat(32)}/approval`],
+	] as const) {
+		expect((await api.call(method, path, { token })).status).toBe(401)
+	}
+})
+
+test('prod preview review binds the decision to the pending artifact and hides the preview profile', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:read', 'package:publish'])
+	const readToken = await api.mint(['package:read'])
+	const id = 'a'.repeat(32)
+	const rejectedId = 'b'.repeat(32)
+	const sourceCommit = 'c'.repeat(40)
+	const artifactDigest = 'd'.repeat(64)
+	const expiresAt = new Date(Date.now() + 60_000).toISOString()
+	const grantReview = {
+		publisherId: api.userId,
+		needs: [],
+		scan: { status: 'uncertain', reasons: ['Computed capability name.'] },
+		siteRole: null,
+	}
+	api.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		 VALUES ('preview-source', ?, '@api-user/demo', 'demo', '', 'source')`,
+		)
+		.run(api.userId)
+	for (const previewId of [id, rejectedId]) {
+		api.sqlite
+			.prepare(
+				`INSERT INTO package_previews
+			 (id, org_id, creator_user_id, source_package_id, source_id, source_commit,
+			  target, artifact_digest, created_at, expires_at, grant_review_status, grant_review_json)
+			 VALUES (?, ?, ?, 'preview-source', 'source', ?, 'prod', ?, ?, ?, 'pending', ?)`,
+			)
+			.run(
+				previewId,
+				api.userId,
+				api.userId,
+				sourceCommit,
+				artifactDigest,
+				new Date().toISOString(),
+				expiresAt,
+				JSON.stringify(grantReview),
+			)
+	}
+	const item = `/v1/package-previews/${id}`
+	const approve = {
+		target: 'prod',
+		sourceCommit,
+		artifactDigest,
+		decision: 'approve',
+	}
+	const decide = (body: typeof approve, credential = token) =>
+		api.call('POST', `${item}/approval`, { token: credential, body })
+	expect(await api.call('GET', item, { token })).toMatchObject({
+		status: 200,
+		body: { build_status: 'pending', grant_review: grantReview },
+	})
+	expect((await decide({ ...approve, target: 'mock' })).status).toBe(400)
+	expect(
+		(await decide({ ...approve, sourceCommit: 'e'.repeat(40) })).status,
+	).toBe(409)
+	expect(
+		(await decide({ ...approve, artifactDigest: 'e'.repeat(64) })).status,
+	).toBe(409)
+	expect((await decide(approve, readToken)).status).toBe(403)
+	const approved = await decide(approve)
+	expect(approved).toMatchObject({
+		status: 200,
+		body: { build_status: 'approved' },
+	})
+	expect(approved.body).not.toHaveProperty('preview_profile_id')
+	expect(
+		api.sqlite
+			.prepare(
+				`SELECT pr.package_app_id, pr.expires_at, pr.acting_user_id
+		 FROM profiles pr JOIN package_previews p ON p.preview_profile_id = pr.id
+		 WHERE p.id = ?`,
+			)
+			.get(id),
+	).toMatchObject({
+		package_app_id: expect.stringMatching(
+			new RegExp(`^preview:${id}:${artifactDigest}:`),
+		),
+		expires_at: expiresAt,
+		acting_user_id: api.userId,
+	})
+	expect((await decide(approve)).status).toBe(409)
+	const rejected = await api.call(
+		'POST',
+		`/v1/package-previews/${rejectedId}/approval`,
+		{
+			token,
+			body: { ...approve, decision: 'reject' },
+		},
+	)
+	expect(rejected).toMatchObject({
+		status: 200,
+		body: { build_status: 'rejected' },
+	})
+	expect(
+		api.sqlite
+			.prepare('SELECT count(*) AS count FROM package_app_authority')
+			.get(),
+	).toEqual({ count: 0 })
+})
+
+test('preview fetch keeps runtime authorization errors separate from app responses', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:write'])
+	const id = 'a'.repeat(32)
+	const path = `/v1/package-previews/${id}/fetch`
+	api.env.APP_BASE_URL = 'https://kody.test'
+	api.env.PACKAGE_APP_BASE_URL = 'https://kody.run'
+	const fetchPackagePreview = vi
+		.fn()
+		.mockResolvedValueOnce({
+			error: {
+				status: 403,
+				code: 'insufficient_scope',
+				message: 'Preview access refused.',
+				headers: {},
+			},
+		})
+		.mockResolvedValueOnce({
+			response: new Response('App refusal', { status: 403 }),
+		})
+	api.env.RUNTIME_WORKER = {
+		fetchPackagePreview,
+	} as unknown as Env['RUNTIME_WORKER']
+	const body = {
+		path: '/example',
+		method: 'POST',
+		body: 'fixture',
+		headers: { Authorization: 'not forwarded' },
+	}
+	const refused = await api.call('POST', path, { token, body })
+	expect(refused.status).toBe(403)
+	expect(refused.body.error?.code).toBe('insufficient_scope')
+	const served = await api.call('POST', path, { token, body })
+	expect(served.status).toBe(200)
+	expect(served.body).toMatchObject({ status: 403, body: 'App refusal' })
+	const forwarded = fetchPackagePreview.mock.calls[0]?.[0]
+	expect(forwarded.id).toBe(id)
+	expect(forwarded.request.headers.has('Authorization')).toBe(false)
+	expect(await forwarded.request.text()).toBe('fixture')
+})
+
+test('preview dispatch forwards only a validated request to the runtime', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:write'])
+	const id = 'a'.repeat(32)
+	const path = `/v1/package-previews/${id}/dispatch`
+	const dispatchPackagePreview = vi.fn().mockResolvedValue({
+		result: { status: 'accepted', run_id: 'preview-run' },
+	})
+	api.env.RUNTIME_WORKER = {
+		dispatchPackagePreview,
+	} as unknown as Env['RUNTIME_WORKER']
+	const body = {
+		surface: 'job',
+		name: 'cleanup',
+		body: '{"sample":true}',
+		noWait: true,
+	}
+	expect(
+		await api.call('POST', path, {
+			token,
+			body: { ...body, surface: 'unknown' },
+		}),
+	).toMatchObject({ status: 400 })
+	expect(await api.call('POST', path, { token, body })).toMatchObject({
+		status: 202,
+		body: { status: 'accepted', run_id: 'preview-run' },
+	})
+	expect(dispatchPackagePreview).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			dispatch: { ...body, id },
+			caller: expect.objectContaining({ membership: { role: 'owner' } }),
+		}),
+	)
+})
+
+test('preview deletion revokes under the caller account write lease', async () => {
+	const api = await createApi()
+	const token = await api.mint(['package:read', 'package:write'])
+	const id = 'a'.repeat(32)
+	api.sqlite
+		.prepare(
+			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+		 VALUES ('preview-source', ?, '@api-user/demo', 'demo', '', 'source')`,
+		)
+		.run(api.userId)
+	api.sqlite
+		.prepare(
+			`INSERT INTO package_previews
+		 (id, org_id, creator_user_id, source_package_id, source_id, source_commit, target, created_at, expires_at)
+		 VALUES (?, ?, ?, 'preview-source', 'source', 'commit', 'mock', ?, ?)`,
+		)
+		.run(
+			id,
+			api.userId,
+			api.userId,
+			new Date().toISOString(),
+			new Date(Date.now() + 60_000).toISOString(),
+		)
+	const holders: Array<string> = []
+	api.sqlite.function('inspect_preview_lease', () => {
+		for (const state of api.userMeter.deletionByUser.values())
+			for (const lease of state.leases.values()) holders.push(lease.holder)
+		return null
+	})
+	api.sqlite
+		.exec(`CREATE TRIGGER observe_preview_revoke BEFORE UPDATE OF revoked_at ON package_previews
+		BEGIN SELECT inspect_preview_lease(); END`)
+	const status = await api.call('GET', `/v1/package-previews/${id}`, { token })
+	expect(status.status).toBe(200)
+	expect(status.body).toMatchObject({ id, target: 'mock' })
+	expect(status.body).toMatchObject({
+		build_status: 'building',
+		latest_run: null,
+	})
+	const reset = await api.call('PUT', `/v1/package-previews/${id}`, {
+		token,
+		body: {
+			expectedArtifactDigest: 'a'.repeat(64),
+			sourceCommit: 'b'.repeat(40),
+			sourceFiles: {},
+			resetStorage: true,
+		},
+	})
+	expect(reset.status).toBe(400)
+	expect(reset.body.error?.message).toBe(
+		'Preview storage reset requires explicit confirmation.',
+	)
+	api.sqlite
+		.prepare('UPDATE package_previews SET artifact_digest = ? WHERE id = ?')
+		.run('a'.repeat(64), id)
+	api.env.PACKAGE_APP_BASE_URL = 'https://kody.run'
+	const sharesPath = `/v1/package-previews/${id}/shares`
+	const readOnlyShareToken = await api.mint(['package:read'])
+	expect(
+		(await api.call('GET', sharesPath, { token: readOnlyShareToken })).status,
+	).toBe(403)
+	expect(
+		(
+			await api.call('POST', sharesPath, {
+				token,
+				body: { artifactDigest: 'b'.repeat(64) },
+			})
+		).status,
+	).toBe(404)
+	const issued = await api.call('POST', sharesPath, {
+		token,
+		body: { artifactDigest: 'a'.repeat(64) },
+	})
+	expect(issued.status).toBe(201)
+	expect(issued.body.url).toMatch(
+		/^https:\/\/preview-share-[a-f0-9]{32}\.kody\.run\//,
+	)
+	expect((await api.call('GET', sharesPath, { token })).body).toEqual({
+		shares: [
+			{
+				id: issued.body.id,
+				created_at: issued.body.created_at,
+				expires_at: issued.body.expires_at,
+			},
+		],
+	})
+	expect(
+		await api.call('DELETE', `${sharesPath}/${issued.body.id}`, { token }),
+	).toMatchObject({
+		status: 200,
+		body: { revoked: true },
+	})
+	expect((await api.call('GET', sharesPath, { token })).body).toEqual({
+		shares: [],
+	})
+	expect(
+		await api.call('POST', '/v1/package-previews/share', {
+			token,
+			body: { id, operation: 'list' },
+		}),
+	).toMatchObject({ status: 200, body: { shares: [] } })
+	const storage = `/v1/package-previews/${id}/storage`
+	const inventory = await api.call('GET', storage, { token })
+	expect(inventory.status).toBe(200)
+	expect(inventory.body).toMatchObject({ preview_id: id, buckets: [] })
+	const liveBucket = await api.call(
+		'GET',
+		`${storage}?bucket=package%3Apreview-source`,
+		{ token },
+	)
+	expect(liveBucket.status).toBe(404)
+	const storageDelete = await api.call('DELETE', storage, { token })
+	expect(storageDelete.status).toBe(405)
+	const logPath = `/v1/package-previews/${id}/logs`
+	expect(await api.call('GET', logPath, { token })).toMatchObject({
+		status: 200,
+		body: { runs: [], next_after: 0 },
+	})
+	const record = (runId: string, artifactDigest = 'a'.repeat(64)) =>
+		recordPreviewRun({
+			db: api.env.APP_DB,
+			id,
+			artifactDigest,
+			runId,
+			surface: 'app_fetch',
+			status: 'success',
+			logs: [{ level: 'log', message: runId }],
+		})
+	await record('stale', 'b'.repeat(64))
+	await record('current')
+	const logs = await api.call('GET', logPath, { token })
+	expect(logs.status).toBe(200)
+	expect(logs.body.runs).toEqual([
+		expect.objectContaining({
+			run_id: 'current',
+			logs: [{ level: 'log', message: 'current' }],
+		}),
+	])
+	expect(
+		await api.call('GET', `${logPath}?after=${logs.body.next_after}`, {
+			token,
+		}),
+	).toMatchObject({
+		status: 200,
+		body: { runs: [], next_after: logs.body.next_after },
+	})
+	expect(await api.call('GET', `${logPath}?after=-1`, { token })).toMatchObject(
+		{ status: 400 },
+	)
+	const readToken = await api.mint(['package:read'])
+	expect(await api.call('GET', logPath, { token: readToken })).toMatchObject({
+		status: 403,
+	})
+	expect(
+		await api.call('GET', `/v1/package-previews/${id}`, { token }),
+	).toMatchObject({
+		status: 200,
+		body: {
+			build_status: 'ready',
+			latest_run: { run_id: 'current', status: 'success' },
+		},
+	})
+	const response = await api.call('DELETE', `/v1/package-previews/${id}`, {
+		token,
+	})
+	expect(response.status).toBe(200)
+	expect(holders).toEqual(['api:packagePreviewDelete'])
+	expect(await api.call('GET', logPath, { token })).toMatchObject({
+		status: 404,
+	})
 })
 
 test('revalidates the OpenAPI document by content hash with If-None-Match', async () => {
@@ -73,10 +462,107 @@ test('rejects missing, invalid, and revoked tokens with 401', async () => {
 	const revoke = await api.call('DELETE', '/v1/tokens/current', { token })
 	expect(revoke.status).toBe(200)
 	expect(revoke.body).toMatchObject({ revoked: true })
+	const audit = await api.env.AUDIT_DB.prepare(
+		`SELECT actor_user_id, credential_id, resource_id, details_json
+		 FROM org_audit_events WHERE action = 'token.api_token.revoked'`,
+	).first()
+	expect(audit).toMatchObject({
+		actor_user_id: api.userId,
+		credential_id: revoke.body.id,
+		resource_id: revoke.body.id,
+		details_json: JSON.stringify({ reason: 'explicit_current_token' }),
+	})
 	const afterRevoke = await api.call('GET', '/v1/me', { token })
 	expect(afterRevoke.status).toBe(401)
 	expect(afterRevoke.body.error?.message).toMatch(/revoked/)
 })
+
+test.each(['activity', 'reclaim'] as const)(
+	'API token authentication and cap reclaim honor the %s write winning',
+	async (winner) => {
+		const api = await createApi()
+		const now = new Date()
+		const base = {
+			db: api.db,
+			auditDb: api.env.AUDIT_DB,
+			userId: api.userId,
+			scopes: ['org:read'],
+			createdVia: 'api' as const,
+			...apiTokenLifetimeAliases.long,
+		}
+		const idle = await mintApiToken({
+			...base,
+			name: 'idle',
+			now: new Date(
+				now.getTime() - (apiTokenPolicy.reclaimIdleSeconds + 60) * 1000,
+			),
+		})
+		for (let i = 1; i < apiTokenPolicy.maxActiveTokensPerUser; i++) {
+			await mintApiToken({ ...base, name: `recent-${i}`, now })
+		}
+
+		const activityReady = Promise.withResolvers<void>()
+		const activityMayWrite = Promise.withResolvers<void>()
+		const prepare = api.db.prepare.bind(api.db)
+		vi.spyOn(api.db, 'prepare').mockImplementation((sql) => {
+			const statement = prepare(sql)
+			if (sql.includes('SET expires_at = ?, last_used_at = ?')) {
+				const bind = statement.bind.bind(statement)
+				vi.spyOn(statement, 'bind').mockImplementation((...params) => {
+					const bound = bind(...params)
+					const run = bound.run.bind(bound)
+					vi.spyOn(bound, 'run').mockImplementation(async () => {
+						activityReady.resolve()
+						await activityMayWrite.promise
+						return run()
+					})
+					return bound
+				})
+			}
+			return statement
+		})
+		const reclaimReady = Promise.withResolvers<void>()
+		const reclaimMayWrite = Promise.withResolvers<void>()
+		const batch = api.db.batch.bind(api.db)
+		vi.spyOn(api.db, 'batch').mockImplementationOnce(async (statements) => {
+			reclaimReady.resolve()
+			await reclaimMayWrite.promise
+			return batch(statements)
+		})
+		const mint = mintApiToken({ ...base, name: 'replacement', now }).then(
+			(token) => ({ token }),
+			(error: unknown) => ({ error }),
+		)
+		await reclaimReady.promise
+		const request = handleOpenApiRequest({
+			request: new Request('https://api.kody.test/v1/me', {
+				headers: { Authorization: `Bearer ${idle.token}` },
+			}),
+			env: api.env,
+			appOrigin,
+			waitUntil: () => {},
+		})
+		try {
+			await activityReady.promise
+			if (winner === 'activity') {
+				activityMayWrite.resolve()
+				expect((await request).status).toBe(200)
+				reclaimMayWrite.resolve()
+				expect(await mint).toEqual({
+					error: expect.any(PersonalApiTokenCapError),
+				})
+			} else {
+				reclaimMayWrite.resolve()
+				expect(await mint).toMatchObject({ token: { status: 'active' } })
+				activityMayWrite.resolve()
+				expect((await request).status).toBe(401)
+			}
+		} finally {
+			activityMayWrite.resolve()
+			reclaimMayWrite.resolve()
+		}
+	},
+)
 
 test('records legacy and current CLI metadata from authenticated Open API requests', async () => {
 	const api = await createApi()
@@ -146,8 +632,41 @@ test('bootstrap redeem returns the minting session org as login_org', async () =
 	expect(redeemed.status).toBe(200)
 	expect(redeemed.body).toMatchObject({
 		org_binding: 'user',
+		user_id: api.userId,
 		login_org: { slug: 'bootstrap-team' },
 	})
+})
+
+test('bootstrap redeem returns actionable conflict at the personal token cap', async () => {
+	const api = await createApi()
+	await api.mint(['org:read'])
+	api.sqlite
+		.prepare(
+			`WITH RECURSIVE cap(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM cap WHERE n < 499
+		)
+		INSERT INTO api_tokens (
+			id, user_id, org_id, org_binding, name, token_hash, scopes_json,
+			idle_ttl_seconds, expires_at, max_expires_at, created_via, created_at, updated_at
+		)
+		SELECT 'fixture-' || cap.n, user_id, org_id, org_binding, name,
+			'fixture-hash-' || cap.n, scopes_json, idle_ttl_seconds, expires_at,
+			max_expires_at, created_via, created_at, updated_at
+		FROM api_tokens CROSS JOIN cap LIMIT 499`,
+		)
+		.run()
+	const minted = await mintCliCredentialBootstrap({
+		db: api.db,
+		userId: ownerIdFromStored(api.userId),
+		lifetime: 'short',
+	})
+	const response = await api.call('POST', '/v1/tokens/bootstrap/redeem', {
+		body: { code: minted.bootstrap_code },
+	})
+	expect(response.status).toBe(409)
+	expect(JSON.stringify(response.body)).toMatch(
+		/500 active API token cap.*Revoke an old token/u,
+	)
 })
 
 test('runs capability operations under the token scope and slides expiry', async () => {

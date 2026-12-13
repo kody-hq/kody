@@ -57,17 +57,7 @@ import {
 	usageErrorNameUnrecorded,
 } from './usage-error-name.ts'
 
-export {
-	sanitizeUsageErrorName,
-	usageErrorNameFromUnknown,
-	usageErrorNameMaxLength,
-	usageErrorNameUnrecorded,
-} from './usage-error-name.ts'
-
-export {
-	usageEventTypes,
-	type UsageEventType,
-} from '#universal/usage-event-types.ts'
+export { usageErrorNameFromUnknown } from './usage-error-name.ts'
 
 // Older local runtimes (and the node test stub) may not expose `tracing`;
 // treat it as optional so metering keeps its never-throws contract.
@@ -192,7 +182,7 @@ export type UsageEvent = {
 	attempts?: number | null
 }
 
-export const dynamicWorkerCacheReuses = ['hit', 'miss'] as const
+const dynamicWorkerCacheReuses = ['hit', 'miss'] as const
 export type DynamicWorkerCacheReuse = (typeof dynamicWorkerCacheReuses)[number]
 
 /** Analytics Engine blob positions for `USAGE_EVENTS` data points. */

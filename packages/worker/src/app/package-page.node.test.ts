@@ -4,7 +4,10 @@ import {
 	d1LockRetryMaxAttempts,
 	transientDatabaseUnavailableMessage,
 } from '@kody-internal/shared/d1-retry.ts'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -257,6 +260,48 @@ test('package tabs keep access flags without loading full owner details', async 
 	expect(mockModule.loadAccountPackageDetail).toHaveBeenLastCalledWith(
 		expect.objectContaining({ ownerUsername: 'owner' }),
 	)
+})
+
+test('an org-bound or profile-bound source credential cannot inherit the owner session view', async () => {
+	resolvesTo('package', pkg({ isPrivate: true }))
+	mockModule.loadAccountPackageDetail.mockResolvedValue(ownerPackageDetail)
+	const input = {
+		env,
+		request: new Request('https://example.com/@owner/notes'),
+		username: 'owner',
+		kodyId: 'notes',
+		viewer: {
+			userId: personIdFromStored('owner-1'),
+			username: 'owner',
+			email: 'owner@example.com',
+			displayName: 'Owner',
+		},
+	}
+	const token = {
+		kind: 'api-token' as const,
+		id: 'token-1',
+		orgId: ownerIdFromStored('owner-1'),
+		scopes: ['package:read' as const],
+	}
+	await expect(loadPackagePage(input)).resolves.toMatchObject({ kind: 'page' })
+	await expect(
+		loadPackagePage({
+			...input,
+			viewerToken: {
+				fixedOrgId: 'guest-1',
+				credential: { ...token, orgId: ownerIdFromStored('guest-1') },
+			},
+		}),
+	).resolves.toMatchObject({ kind: 'no_access' })
+	await expect(
+		loadPackagePage({
+			...input,
+			viewerToken: {
+				fixedOrgId: 'owner-1',
+				credential: { ...token, id: 'token-2', profileId: 'ungranted-profile' },
+			},
+		}),
+	).resolves.toMatchObject({ kind: 'no_access' })
 })
 
 test('owner profile lookup rejection remains observable after early handling', async () => {

@@ -13,7 +13,7 @@ const mockModule = vi.hoisted(() => ({
 	listPackageCodemodRuns: vi.fn(),
 	listPackageCodemodRunItems: vi.fn(),
 	getPackageCodemodRunById: vi.fn(),
-	markAbandonedPackageCodemodRuns: vi.fn(),
+	recoverStalePackageCodemodRuns: vi.fn(),
 	updatePackageCodemodRunStatus: vi.fn(),
 	runPackageCodemodStep: vi.fn(),
 }))
@@ -50,8 +50,8 @@ vi.mock('#worker/package-codemods/ledger.ts', () => ({
 		mockModule.listPackageCodemodRunItems(...args),
 	getPackageCodemodRunById: (...args: Array<unknown>) =>
 		mockModule.getPackageCodemodRunById(...args),
-	markAbandonedPackageCodemodRuns: (...args: Array<unknown>) =>
-		mockModule.markAbandonedPackageCodemodRuns(...args),
+	recoverStalePackageCodemodRuns: (...args: Array<unknown>) =>
+		mockModule.recoverStalePackageCodemodRuns(...args),
 	updatePackageCodemodRunStatus: (...args: Array<unknown>) =>
 		mockModule.updatePackageCodemodRunStatus(...args),
 }))
@@ -98,6 +98,7 @@ const {
 	adminCodemodsRunStop,
 	loadAdminCodemodsData,
 	readAdminCodemodRunItems,
+	reconcileAdminCodemodHistory,
 } = await import('#worker/admin/codemods-operations.ts')
 const { adminOperationOutcome } =
 	await import('#worker/test-support/admin-operation-outcome.ts')
@@ -106,21 +107,26 @@ const getCodemods = (env: Env, search = '') =>
 	adminOperationOutcome(async () => {
 		const url = new URL(`https://example.com/admin/codemods${search}`)
 		const { requireUserWithRole } = await import('#app/permissions-server.ts')
-		await requireUserWithRole(
-			new Request(url, { headers: { Accept: 'application/json' } }),
-			env,
-			'admin',
-		)
+		const request = new Request(url, {
+			headers: { Accept: 'application/json' },
+		})
+		const actor = await requireUserWithRole(request, env, 'admin')
 		const runId = url.searchParams.get('runId')
-		return runId
-			? readAdminCodemodRunItems(env, {
-					runId,
-					afterId: url.searchParams.get('afterId'),
-					limit: url.searchParams.has('limit')
-						? Number(url.searchParams.get('limit'))
-						: undefined,
-				})
-			: loadAdminCodemodsData(env)
+		if (runId) {
+			return readAdminCodemodRunItems(env, {
+				runId,
+				afterId: url.searchParams.get('afterId'),
+				limit: url.searchParams.has('limit')
+					? Number(url.searchParams.get('limit'))
+					: undefined,
+			})
+		}
+		await reconcileAdminCodemodHistory(env, {
+			email: actor.email,
+			request,
+			path: url.pathname,
+		})
+		return loadAdminCodemodsData(env)
 	})
 const postRun = (env: Env, body: unknown) =>
 	adminOperationOutcome(() =>
@@ -183,9 +189,12 @@ test('admin codemods GET requires admin and returns codemods, recent runs, and p
 		{ id: codemodId, description: 'Migrate ambient storage imports.' },
 	])
 	mockModule.listPackageCodemodRuns.mockResolvedValue([sampleRun])
-	mockModule.markAbandonedPackageCodemodRuns.mockResolvedValue(0)
+	mockModule.recoverStalePackageCodemodRuns.mockResolvedValue([
+		{ runId: 'stale-run', codemodId },
+	])
 
 	await expectAdminGate(() => getCodemods(handler))
+	expect(mockModule.recoverStalePackageCodemodRuns).not.toHaveBeenCalled()
 	const response = await getCodemods(handler)
 	expect(response.status).toBe(200)
 	await expect(Promise.resolve(response.data)).resolves.toEqual({
@@ -198,14 +207,20 @@ test('admin codemods GET requires admin and returns codemods, recent runs, and p
 	expect(mockModule.listPackageCodemodRuns).toHaveBeenCalledWith(env.APP_DB, {
 		limit: 50,
 	})
-	const reconcileCall =
-		mockModule.markAbandonedPackageCodemodRuns.mock.calls.at(-1) as
-			| [unknown, { updatedBefore: string }]
-			| undefined
-	expect(reconcileCall?.[0]).toBe(env.APP_DB)
-	const cutoffMs = Date.parse(reconcileCall![1].updatedBefore)
-	expect(Date.now() - cutoffMs).toBeGreaterThanOrEqual(60 * 60 * 1000 - 1)
-	expect(Date.now() - cutoffMs).toBeLessThan(2 * 60 * 60 * 1000)
+	expect(mockModule.recoverStalePackageCodemodRuns).toHaveBeenCalledWith(
+		env.APP_DB,
+		{ action: 'abandon' },
+	)
+	expect(logAuditEventSpy).toHaveBeenCalledWith(
+		expect.objectContaining({
+			category: 'admin',
+			action: 'package_codemod_stale_run_abandon',
+			result: 'success',
+			email: 'admin@example.com',
+			path: '/admin/codemods',
+			reason: `run_id=stale-run;codemod_id=${codemodId}`,
+		}),
+	)
 
 	mockModule.getPackageCodemodRunById.mockResolvedValue(sampleRun)
 	const items = Array.from({ length: 2 }, (_, index) => ({

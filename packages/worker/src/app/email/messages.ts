@@ -258,7 +258,7 @@ export function buildDeletedAccountReleaseEmail(input: {
 	})
 }
 
-export const userEntitlementWarningKinds = ['approaching', 'reached'] as const
+const userEntitlementWarningKinds = ['approaching', 'reached'] as const
 
 export type UserEntitlementWarningKind =
 	(typeof userEntitlementWarningKinds)[number]
@@ -369,7 +369,7 @@ function entitlementWarningCopy(kind: UserEntitlementWarningKind) {
 }
 
 export const founderWelcomeFromName = 'Kent C. Dodds (Kody)'
-export const founderWelcomeHeadshotPath = '/images/email/kent-c-dodds.png'
+const founderWelcomeHeadshotPath = '/images/email/kent-c-dodds.png'
 
 /**
  * One-time personal note from Kent on a new account's first verification.
@@ -507,7 +507,7 @@ export function buildCoolingHomeEmail(input: {
 	})
 }
 
-export const kodyTestimonialMailto =
+const kodyTestimonialMailto =
 	'mailto:me@kentcdodds.com?subject=Kody%20testimonial'
 
 export function buildAdvocateReferralEmail(input: {
@@ -770,6 +770,32 @@ export function buildJobAutoDisabledEmail(input: {
 	})
 }
 
+/** CI OIDC trust changed on an org: an issuer, a trust rule, or issuer keys. */
+export function buildCiOidcTrustNoticeEmail(input: {
+	appBaseUrl: string
+	ownerLabel: string
+	subject: string
+	heading: string
+	body: Array<string>
+	reviewUrl: string
+	supportUrl: string
+}) {
+	return renderTransactionalEmail({
+		appBaseUrl: input.appBaseUrl,
+		subject: input.subject,
+		preheader: `CI trust for ${input.ownerLabel} changed.`,
+		heading: input.heading,
+		body: [
+			...input.body,
+			'If you did not expect this, remove the issuer or trust rule and revoke the profile tokens it issued.',
+		],
+		action: { label: 'Review profiles', url: input.reviewUrl },
+		afterAction: [`Support: ${input.supportUrl}`],
+		footnote:
+			"You're receiving this because you own an org whose CI token exchange trust changed. These security notices cannot be turned off.",
+	})
+}
+
 const machineNoticeCopy = {
 	elevation: {
 		subject: (name: string) => `${name} has more access than you`,
@@ -787,7 +813,7 @@ const machineNoticeCopy = {
 		subject: (name: string) => `${name} gives your runs an unrestricted shell`,
 		heading: 'A machine has an unrestricted shell',
 		body: (name: string) =>
-			`${name} gives your runs a shell with no package list, so every package you wrote or adopted can run any program there. Limit the shell to listed packages, or keep it and dismiss the notice.`,
+			`${name} gives ad hoc code and packages owned by the context's org an unrestricted shell. Limit the shell to listed packages, or keep it and dismiss the notice.`,
 	},
 } as const
 

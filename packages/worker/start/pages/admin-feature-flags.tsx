@@ -24,7 +24,10 @@ import {
 	type MetricKind,
 	type MetricView,
 } from '#universal/feature-flags/metric-status.ts'
-import { missingSuccessMetricNotice } from '#universal/feature-flags/registry.ts'
+import {
+	isGlobalOnlyFeatureFlag,
+	missingSuccessMetricNotice,
+} from '#universal/feature-flags/registry.ts'
 import type {
 	AdminFeatureFlag,
 	AdminFeatureFlagsLoaderData,
@@ -645,6 +648,7 @@ function FlagDetail(props: {
 	onRemoveUserOverride: (stableUserId: string, username: string) => void
 }) {
 	const { flag, metric, actionState, isMutating } = props
+	const globalOnly = isGlobalOnlyFeatureFlag(flag.key)
 	const [enabled, setEnabled] = useState(flag.global?.enabled ?? false)
 
 	return (
@@ -707,27 +711,31 @@ function FlagDetail(props: {
 								aria-label={`Enable ${flag.key}`}
 							/>
 						</Field>
-						<Field label="Rollout %">
-							<Input
-								name="rolloutPercent"
-								type="number"
-								min="0"
-								max="100"
-								step="1"
-								placeholder="All users"
-								defaultValue={
-									flag.global?.rolloutPercent == null
-										? ''
-										: String(flag.global.rolloutPercent)
-								}
-								disabled={isMutating}
-							/>
-						</Field>
-						{renderAdminFeatureFlagAudienceField({
-							audience:
-								flag.global?.audience ?? flag.defaultAudience ?? undefined,
-							disabled: isMutating,
-						})}
+						{globalOnly ? null : (
+							<Field label="Rollout %">
+								<Input
+									name="rolloutPercent"
+									type="number"
+									min="0"
+									max="100"
+									step="1"
+									placeholder="All users"
+									defaultValue={
+										flag.global?.rolloutPercent == null
+											? ''
+											: String(flag.global.rolloutPercent)
+									}
+									disabled={isMutating}
+								/>
+							</Field>
+						)}
+						{globalOnly
+							? null
+							: renderAdminFeatureFlagAudienceField({
+									audience:
+										flag.global?.audience ?? flag.defaultAudience ?? undefined,
+									disabled: isMutating,
+								})}
 						<Field label="Note">
 							<Input
 								name="note"

@@ -12,7 +12,7 @@
 export const platformFeedbackAcknowledgementSubject =
 	'We got your Kody feedback'
 
-export const platformFeedbackFollowUpSubject = `Re: ${platformFeedbackAcknowledgementSubject}`
+const platformFeedbackFollowUpSubject = `Re: ${platformFeedbackAcknowledgementSubject}`
 
 /** Normalize a provider Message-ID into RFC angle-bracket form, or null. */
 export function normalizeRfcMessageId(

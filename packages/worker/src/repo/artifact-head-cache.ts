@@ -40,9 +40,7 @@ export function isDeletedArtifactRefCommit(commit: string) {
 	return deletedRefCommit.test(commit)
 }
 
-export function isArtifactSourceHead(
-	value: unknown,
-): value is ArtifactSourceHead {
+function isArtifactSourceHead(value: unknown): value is ArtifactSourceHead {
 	if (typeof value !== 'object' || value === null) return false
 	const head = value as Record<string, unknown>
 	return (

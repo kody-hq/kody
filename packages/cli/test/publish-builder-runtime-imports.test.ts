@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { buildPublishBuilder } from '../scripts/build-publish-builder.mjs'
+import { buildPublishBuilder } from '../../../tools/build-publish-builder.mjs'
 import { loadPublishBuilder } from '../src/local-publish-build.js'
 
 const base64 = (text: string) => Buffer.from(text).toString('base64')

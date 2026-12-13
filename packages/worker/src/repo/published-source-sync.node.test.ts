@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
+import git, { type TreeEntry } from 'isomorphic-git'
 
 const mocks = vi.hoisted(() => ({
 	buildArtifactsGitAuth: vi.fn(() => ({ username: 'x', password: 'token' })),
@@ -29,6 +30,11 @@ const mocks = vi.hoisted(() => ({
 		add: vi.fn(),
 		statusMatrix: vi.fn(),
 		readCommit: vi.fn(),
+		readTree: vi.fn(),
+		hashBlob: vi.fn(),
+		writeBlob: vi.fn(),
+		writeTree: vi.fn(),
+		writeCommit: vi.fn(),
 		writeRef: vi.fn(),
 		commit: vi.fn(),
 		push: vi.fn(),
@@ -36,6 +42,7 @@ const mocks = vi.hoisted(() => ({
 	},
 	filesystem: {
 		rm: vi.fn(),
+		lstat: vi.fn(),
 		mkdir: vi.fn(),
 		writeFileBytes: vi.fn(),
 	},
@@ -68,6 +75,7 @@ const {
 	deleteStagedPackageTransferRef,
 	fastForwardPackageCodemodBranch,
 	reconcileStagedPackageTransferBranch,
+	stagePackagePreviewCommit,
 	stagePackageTransferCommit,
 	writeIndependentPackageDraft,
 	writePackageCodemodBranch,
@@ -96,6 +104,7 @@ test('deleting a staged ref does not recreate a missing repository', async () =>
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	mocks.git.hashBlob.mockImplementation(git.hashBlob)
 	mocks.getEntitySourceById.mockResolvedValue({
 		id: 'source-1',
 		user_id: userId,
@@ -125,6 +134,233 @@ beforeEach(() => {
 	mocks.git.push.mockResolvedValue(undefined)
 	mocks.git.isDescendent.mockResolvedValue(true)
 	mocks.listArtifactServerRefs.mockResolvedValue([])
+	mocks.filesystem.lstat.mockResolvedValue(null)
+})
+
+const blob = (path: string, oid: string, mode = '100644'): TreeEntry => ({
+	path,
+	oid,
+	mode,
+	type: 'blob',
+})
+const tree = (path: string, oid: string): TreeEntry => ({
+	path,
+	oid,
+	mode: '040000',
+	type: 'tree',
+})
+
+test('stages the original commit when it is a fast-forward and matches the reviewed files', async () => {
+	const branch = 'kody/preview/id/digest'
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([{ ref: 'refs/heads/reviewed', oid: 'reviewed' }])
+		.mockResolvedValueOnce([{ ref: `refs/heads/${branch}`, oid: 'reviewed' }])
+	const { oid } = await git.hashBlob({ object: 'reviewed' })
+	mocks.git.readCommit.mockResolvedValue({ commit: { tree: 'reviewed-tree' } })
+	mocks.git.readTree.mockResolvedValue({
+		tree: [blob('index.ts', oid)],
+	})
+	expect(
+		await stagePackagePreviewCommit({
+			env,
+			repoId: 'repo',
+			branch,
+			sourceRoot: '/',
+			baseCommit: 'base',
+			sourceCommit: 'reviewed',
+			files: { 'index.ts': 'reviewed' },
+		}),
+	).toBe('reviewed')
+	expect(mocks.git.commit).not.toHaveBeenCalled()
+	expect(mocks.git.writeCommit).not.toHaveBeenCalled()
+	expect(mocks.git.isDescendent).toHaveBeenCalledWith(
+		expect.objectContaining({ oid: 'reviewed', ancestor: 'base' }),
+	)
+	expect(mocks.git.push).toHaveBeenCalledWith(
+		expect.objectContaining({ remoteRef: `refs/heads/${branch}` }),
+	)
+})
+
+test('stages the reviewed working-tree bytes without replacing files outside the package root', async () => {
+	const branch = 'kody/preview/id/digest'
+	const license = blob('LICENSE', 'license')
+	mocks.git.readTree.mockImplementation(async ({ oid }) => ({
+		tree:
+			oid === 'root'
+				? [license, tree('pkg', 'pkg-tree')]
+				: [blob('index.ts', 'old')],
+	}))
+	mocks.git.readCommit.mockResolvedValue({
+		commit: { tree: 'root', committer: { timestamp: 1 } },
+	})
+	mocks.git.writeTree
+		.mockResolvedValueOnce('next-pkg')
+		.mockResolvedValueOnce('next-root')
+	mocks.git.writeCommit.mockResolvedValueOnce('commit-codemod')
+	mocks.listArtifactServerRefs.mockResolvedValueOnce([
+		{ ref: `refs/heads/${branch}`, oid: 'commit-codemod' },
+	])
+	expect(
+		await stagePackagePreviewCommit({
+			env,
+			repoId: 'repo',
+			branch,
+			sourceRoot: '/pkg',
+			baseCommit: 'base',
+			sourceCommit: 'base',
+			files: { 'index.ts': 'reviewed' },
+		}),
+	).toBe('commit-codemod')
+	expect(mocks.git.writeBlob).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ blob: new TextEncoder().encode('reviewed') }),
+	)
+	expect(mocks.git.writeTree).toHaveBeenLastCalledWith(
+		expect.objectContaining({ tree: [license, tree('pkg', 'next-pkg')] }),
+	)
+	expect(mocks.git.remove).not.toHaveBeenCalled()
+})
+
+test('does not apply a stale checkout snapshot over newer main files', async () => {
+	mocks.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/old', oid: 'old' },
+	])
+	mocks.git.isDescendent.mockResolvedValue(false)
+	expect(
+		await stagePackagePreviewCommit({
+			env,
+			repoId: 'repo',
+			branch: 'kody/preview/id/digest',
+			sourceRoot: '/',
+			baseCommit: 'new-main',
+			sourceCommit: 'old',
+			files: { 'index.ts': 'old snapshot' },
+		}),
+	).toBeNull()
+	expect(mocks.filesystem.writeFileBytes).not.toHaveBeenCalled()
+	expect(mocks.git.push).not.toHaveBeenCalled()
+})
+
+test('commits edits over a branch ahead of main, preserving its directory-to-file change and executables', async () => {
+	const branch = 'kody/preview/id/digest'
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([{ ref: 'refs/heads/ahead', oid: 'ahead' }])
+		.mockResolvedValueOnce([
+			{ ref: `refs/heads/${branch}`, oid: 'commit-codemod' },
+		])
+	const { createEphemeralGitWorkspace } = await vi.importActual<
+		typeof import('./ephemeral-git-workspace.ts')
+	>('./ephemeral-git-workspace.ts')
+	const workspace = createEphemeralGitWorkspace()
+	const { fs, dir } = workspace
+	const writeBlob = (content: string) =>
+		git.writeBlob({ fs, dir, blob: new TextEncoder().encode(content) })
+	const writeTree = (entries: Array<TreeEntry>) =>
+		git.writeTree({ fs, dir, tree: entries })
+	const executable = blob(
+		'run.sh',
+		await writeBlob('#!/bin/sh\necho keep\n'),
+		'100755',
+	)
+	const edited = blob('index.ts', await writeBlob('committed'), '100755')
+	const bomBytes = new TextEncoder().encode('\uFEFFname\n')
+	const windowsBytes = Uint8Array.of(0x63, 0x61, 0x66, 0xe9, 0x0a)
+	const bom = blob('bom.csv', await git.writeBlob({ fs, dir, blob: bomBytes }))
+	const windows = blob(
+		'windows.csv',
+		await git.writeBlob({ fs, dir, blob: windowsBytes }),
+	)
+	const packageTree = tree(
+		'pkg',
+		await writeTree([executable, edited, bom, windows]),
+	)
+	const oldDirectory = tree(
+		'docs',
+		await writeTree([blob('guide', await writeBlob('old'))]),
+	)
+	const replacement = blob('docs', await writeBlob('branch file'))
+	const author = {
+		name: 'Test',
+		email: 'test@example.com',
+		timestamp: 1,
+		timezoneOffset: 0,
+	}
+	const writeCommit = async (
+		entries: Array<TreeEntry>,
+		parent: Array<string>,
+	) =>
+		git.writeCommit({
+			fs,
+			dir,
+			commit: {
+				message: 'Fixture\n',
+				parent,
+				tree: await writeTree(entries),
+				author,
+				committer: author,
+			},
+		})
+	const base = await writeCommit([oldDirectory, packageTree], [])
+	const ahead = await writeCommit([replacement, packageTree], [base])
+	mocks.listArtifactServerRefs.mockReset()
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([{ ref: 'refs/heads/ahead', oid: ahead }])
+		.mockImplementation(async () => [
+			{
+				ref: `refs/heads/${branch}`,
+				oid: mocks.git.writeRef.mock.lastCall?.[0].value,
+			},
+		])
+	mocks.createEphemeralGitWorkspace.mockReturnValueOnce(workspace)
+	mocks.git.readCommit.mockImplementationOnce(git.readCommit)
+	mocks.git.readTree.mockImplementation(git.readTree)
+	mocks.git.writeBlob.mockImplementationOnce(git.writeBlob)
+	mocks.git.writeTree.mockImplementation(git.writeTree)
+	mocks.git.writeCommit.mockImplementationOnce(git.writeCommit)
+	mocks.git.isDescendent.mockImplementationOnce(git.isDescendent)
+	const commit = await stagePackagePreviewCommit({
+		env,
+		repoId: 'repo',
+		branch,
+		sourceRoot: '/pkg',
+		baseCommit: base,
+		sourceCommit: ahead,
+		files: {
+			'index.ts': 'edited',
+			'run.sh': '#!/bin/sh\necho keep\n',
+			'bom.csv': 'name\n',
+			'windows.csv': 'caf\uFFFD\n',
+		},
+		exactSourceBytes: {
+			'bom.csv': Buffer.from(bomBytes).toString('base64'),
+			'windows.csv': Buffer.from(windowsBytes).toString('base64'),
+		},
+	})
+	expect(commit).not.toBeNull()
+	if (!commit) throw new Error('Preview was not staged')
+	expect(mocks.git.isDescendent).toHaveBeenCalledWith(
+		expect.objectContaining({ oid: ahead, ancestor: base }),
+	)
+	expect(mocks.git.checkout).not.toHaveBeenCalled()
+	expect(mocks.git.readCommit).toHaveBeenCalledWith(
+		expect.objectContaining({ oid: ahead }),
+	)
+	expect(mocks.git.writeBlob).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ blob: new TextEncoder().encode('edited') }),
+	)
+	expect(
+		(await git.readCommit({ fs, dir, oid: commit })).commit.parent,
+	).toEqual([ahead])
+	expect((await git.readTree({ fs, dir, oid: commit })).tree).toContainEqual(
+		replacement,
+	)
+	const result = await git.readTree({ fs, dir, oid: commit, filepath: 'pkg' })
+	expect(result.tree).toContainEqual(executable)
+	expect(result.tree).toContainEqual(bom)
+	expect(result.tree).toContainEqual(windows)
+	expect(result.tree).toContainEqual(
+		blob('index.ts', (await git.hashBlob({ object: 'edited' })).oid, '100755'),
+	)
+	expect(mocks.git.remove).not.toHaveBeenCalled()
 })
 
 test('writes an independent root commit from the pinned revision without publishing', async () => {
@@ -334,6 +570,38 @@ test('stages an immutable ref without writing the published branch', async () =>
 	expect(onPrePush({ remoteRef: { oid: '0'.repeat(40) } })).toBe(true)
 	expect(onPrePush({ remoteRef: { oid: transferCommit } })).toBe(true)
 	expect(onPrePush({ remoteRef: { oid: 'different-release' } })).toBe(false)
+})
+
+test('binds verified credential needs to the staged commit even without a tree change', async () => {
+	mocks.git.statusMatrix.mockResolvedValueOnce([])
+	mocks.git.readCommit.mockResolvedValueOnce({
+		commit: { committer: { timestamp: 1234 } },
+	})
+	mocks.git.commit.mockResolvedValueOnce(transferCommit)
+	mocks.listArtifactServerRefs
+		.mockResolvedValueOnce([
+			{ ref: 'refs/heads/main', oid: 'commit-published' },
+		])
+		.mockResolvedValueOnce([{ ref: stagedRef, oid: transferCommit }])
+	const credentialNeedsDigest = 'b'.repeat(64)
+	await expect(
+		stagePackageTransferCommit({
+			env,
+			repoId: 'repo-1',
+			publishedCommit: 'commit-published',
+			contentHash,
+			credentialNeedsDigest,
+			files: {},
+			editPaths: [],
+		}),
+	).resolves.toMatchObject({ commit: transferCommit })
+	expect(mocks.git.commit).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			message: `Rename package for organization transfer\n\nKody-Credential-Needs: ${credentialNeedsDigest}`,
+			author: expect.objectContaining({ timestamp: 1234 }),
+			committer: expect.objectContaining({ timestamp: 1234 }),
+		}),
+	)
 })
 
 test('reconciles the staged ref to main once and accepts an idempotent replay', async () => {

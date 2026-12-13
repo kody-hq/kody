@@ -16,7 +16,7 @@ import {
  * MCP path. Durable debounce lives on the DO so a failed stamp or a revoke
  * on another isolate cannot skip the next write.
  */
-export const inboundMcpConnectionLastUsedMinIntervalMs = 5 * 60 * 1000
+const inboundMcpConnectionLastUsedMinIntervalMs = 5 * 60 * 1000
 
 function inboundMcpConnectionLastUsedDebounceCutoffIso(
 	lastUsedAt: string,

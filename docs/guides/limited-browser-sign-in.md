@@ -41,7 +41,10 @@ your browser.
 3. On a phone or computer where you are signed in to Kody, scan the QR code or
    open the address and enter the code.
 4. Check that the code matches and that the browser shown is yours, then choose
-   **Allow**.
+   **Allow** on the app's consent page. When starting from **Open app**, the
+   code page can appear before the app and callback are checked; the
+   [consent handler](../../packages/worker/src/app/package-app-oauth-authorize.ts)
+   checks both before it accepts approval.
 5. The first browser checks back every few seconds and opens the app, signed in.
    You can also press **Check now**.
 

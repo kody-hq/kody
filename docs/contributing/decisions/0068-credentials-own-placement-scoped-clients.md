@@ -1073,6 +1073,11 @@ JWT, and a manual token request returned whatever the token endpoint sent.
   an any-host handle stops filling, and a call without `send_to_host` is bound
   to the pair's only destination domain when it has exactly one, and refused
   otherwise (kody-hq/kody#4456).
+
+  The expired wildcard mint and fill paths have since been removed. Historical
+  destinations still support single-domain inference, and Analytics Engine still
+  records inferred and refused calls.
+
 - **Refresh tokens.** A sealed `refresh_token` shares the one-run, one-hour cap.
   Kody holding refresh tokens server side is tracked in kody-hq/kody#4457.
 - **Server-side.** `oauthClientCredentials` runs its token request through the

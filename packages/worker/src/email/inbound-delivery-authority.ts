@@ -54,19 +54,19 @@ export type CreateUserInboundDeliveryAuthorityInput = {
 	userId: OwnerId
 }
 
-export type UserInboundDeliveryChargeInput = {
+type UserInboundDeliveryChargeInput = {
 	delivery: InboundDelivery
 	plan: PlanName
 	limit: number
 	now: Date
 }
 
-export type UserInboundDeliveryChargeResult = {
+type UserInboundDeliveryChargeResult = {
 	delivery: InboundDelivery
 	charged: boolean
 }
 
-export type UserInboundDeliveryReceiveInput = {
+type UserInboundDeliveryReceiveInput = {
 	delivery: InboundDelivery
 	usageDurationMs: number
 	usageMonth: string
@@ -74,18 +74,18 @@ export type UserInboundDeliveryReceiveInput = {
 	now?: Date
 }
 
-export type UserInboundDeliveryStorageClaimResult =
+type UserInboundDeliveryStorageClaimResult =
 	| { claimed: true; delivery: InboundDelivery }
 	| { claimed: false; delivery: InboundDelivery | null }
 
-export type UserInboundDeliveryOrphanCleanedInput = {
+type UserInboundDeliveryOrphanCleanedInput = {
 	deliveryId: string
 	cleanupLease: string
 	outcome: 'deleted' | 'delete-failed'
 	now?: Date
 }
 
-export type UserInboundDeliveryCleanupClaimInput = {
+type UserInboundDeliveryCleanupClaimInput = {
 	deliveryId: string
 	expectedState: InboundDelivery['state']
 	expectedUpdatedAt: string
@@ -93,13 +93,13 @@ export type UserInboundDeliveryCleanupClaimInput = {
 	now?: Date
 }
 
-export type UserInboundUsageEffectClaimInput = {
+type UserInboundUsageEffectClaimInput = {
 	deliveryId: string
 	expectedFinalizationToken?: string
 	now?: Date
 }
 
-export type UserInboundUsageEffectCompleteInput = {
+type UserInboundUsageEffectCompleteInput = {
 	deliveryId: string
 	usageEffectLease: string
 	expectedFinalizationToken: string
@@ -110,13 +110,13 @@ export type UserInboundUsageEffectCompleteInput = {
 	now?: Date
 }
 
-export type UserInboundSubscriptionEffectClaimInput = {
+type UserInboundSubscriptionEffectClaimInput = {
 	deliveryId: string
 	expectedFinalizationToken?: string
 	now?: Date
 }
 
-export type UserInboundSubscriptionEffectCompleteInput = {
+type UserInboundSubscriptionEffectCompleteInput = {
 	deliveryId: string
 	subscriptionEffectLease: string
 	expectedFinalizationToken: string
@@ -125,11 +125,12 @@ export type UserInboundSubscriptionEffectCompleteInput = {
 	now?: Date
 }
 
-export type UserInboundSubscriptionEffectFailInput = {
+type UserInboundSubscriptionEffectFailInput = {
 	deliveryId: string
 	subscriptionEffectLease: string
 	expectedFinalizationToken: string
 	error: string
+	preExecutionFailure?: boolean
 	now?: Date
 }
 
@@ -778,6 +779,7 @@ export function createUserInboundDeliveryAuthority(
 						subscriptionEffectLease: input.subscriptionEffectLease,
 						expectedFinalizationToken: input.expectedFinalizationToken,
 						error: input.error,
+						...(input.preExecutionFailure ? { preExecutionFailure: true } : {}),
 						now: (input.now ?? new Date()).toISOString(),
 					}),
 			)

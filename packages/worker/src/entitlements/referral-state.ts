@@ -1,5 +1,4 @@
 import { setup, types } from 'xstate'
-import type { LifecycleStateOf } from '@kody-internal/shared/state-machine.ts'
 
 export const referralState = setup({
 	schemas: { events: { REJECT_FRAUD: types<{}>(), REWARD: types<{}>() } },
@@ -19,5 +18,3 @@ export const referralState = setup({
 		rejected: { type: 'final' },
 	},
 })
-
-export type ReferralStatus = LifecycleStateOf<typeof referralState>

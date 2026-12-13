@@ -3,12 +3,17 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test, vi } from 'vitest'
 import type * as memoryRepo from '#mcp/memory/repo.ts'
 import type { McpMemoryRow } from '#mcp/memory/types.ts'
 import type * as secretsService from '#mcp/secrets/service.ts'
 import type { ListedSecret } from '#mcp/secrets/types.ts'
 import type * as guildMembership from '#worker/discord/guild-membership.ts'
+import type * as packageViewerAccess from '#worker/app/package-viewer-access.ts'
+import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
+import type * as hubClient from '#worker/mcp-client/hub-client.ts'
+import type * as mcpSettings from '#worker/mcp-client/settings-service.ts'
 import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
 import { inferIntegrationRefreshPolicy } from '#worker/integrations/refresh-policy.ts'
 import { writeIntegrationAuthFailure } from '#worker/integrations/repo.ts'
@@ -59,7 +64,53 @@ const mockModule = vi.hoisted(() => ({
 	readOfficialDiscordMembershipForUser: vi.fn<
 		typeof guildMembership.readOfficialDiscordMembershipForUser
 	>(async () => false),
+	viewerAccess: vi.fn<() => EffectivePermissions | null>(() => ownerAccess),
+	listMcpServerSettings: vi.fn<typeof mcpSettings.listMcpServerSettings>(
+		async () => [],
+	),
+	getCachedMcpClientHubServers: vi.fn<
+		typeof hubClient.getCachedMcpClientHubServers
+	>(async () => ({ servers: [] }) as never),
 }))
+
+const ownerAccess = vi.hoisted((): EffectivePermissions => ({
+	orgId: 'user-aaa' as EffectivePermissions['orgId'],
+	permissions: new Set(),
+	isOwner: true,
+	resourcePermissions: new Map(),
+	credentialScopes: null,
+}))
+
+vi.mock('#worker/app/package-viewer-access.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof packageViewerAccess>()
+	return {
+		...actual,
+		loadSavedPackageViewerAccess: async () => {
+			const access = mockModule.viewerAccess()
+			return access ? ({ access } as never) : null
+		},
+	}
+})
+
+vi.mock('#worker/mcp-client/settings-service.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof mcpSettings>()
+	return {
+		...actual,
+		listMcpServerSettings: (
+			...args: Parameters<typeof mcpSettings.listMcpServerSettings>
+		) => mockModule.listMcpServerSettings(...args),
+	}
+})
+
+vi.mock('#worker/mcp-client/hub-client.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof hubClient>()
+	return {
+		...actual,
+		getCachedMcpClientHubServers: (
+			...args: Parameters<typeof hubClient.getCachedMcpClientHubServers>
+		) => mockModule.getCachedMcpClientHubServers(...args),
+	}
+})
 
 vi.mock('#worker/run-records/service.ts', () => ({
 	summarizeRunRecords: (
@@ -559,4 +610,101 @@ test('waiting shows missing_refresh_token only for connections whose refresh is 
 	).toEqual([
 		['integration-auth:google', '/connect/oauth?provider=google&org=ada'],
 	])
+})
+
+test('waiting shows a plain member only the org signals their permissions read', async () => {
+	const failedIntegration: JoinedIntegration = {
+		...githubIntegration,
+		connection: {
+			...githubIntegration.connection,
+			lastAuthFailure: {
+				reason: 'missing_refresh_token',
+				reconnectable: true,
+			} as NonNullable<JoinedIntegration['connection']['lastAuthFailure']>,
+		},
+	}
+	const expiredSecret = { ...apiKeySecret, ttlMs: 0 }
+	const mcpServer = {
+		id: 'cred-mcp',
+		name: 'team-mcp',
+		enabled: true,
+	} as Awaited<ReturnType<typeof mcpSettings.listMcpServerSettings>>[number]
+	function mockOrgSignals() {
+		mockModule.listSavedPackagesByUserId.mockResolvedValue([demoPackage])
+		mockModule.listJoinedIntegrations.mockResolvedValue([failedIntegration])
+		mockModule.listSecrets.mockResolvedValue([expiredSecret])
+		mockModule.listMcpServerSettings.mockResolvedValue([mcpServer])
+		mockModule.getCachedMcpClientHubServers.mockResolvedValue({
+			servers: [{ serverId: 'cred-mcp', state: 'failed', error: 'boom' }],
+		} as never)
+		mockModule.summarizeRunRecords.mockClear()
+		mockModule.countJobsForUser.mockClear()
+	}
+
+	mockOrgSignals()
+	const owner = await collectWaitingSignals({ env: stubEnv(allStamped), user })
+	expect(owner.mcpServers.map((server) => server.id)).toEqual(['cred-mcp'])
+	expect(owner.integrationAuth.map((item) => item.name)).toEqual(['github'])
+	expect(owner.expiredSecrets.map((item) => item.name)).toEqual(['apiKey'])
+	expect(owner.firstUseMissing).not.toContain('package')
+	expect(mockModule.summarizeRunRecords).toHaveBeenCalled()
+
+	mockOrgSignals()
+	mockModule.viewerAccess.mockReturnValue({
+		...ownerAccess,
+		isOwner: false,
+		permissions: new Set(['org:read']),
+	})
+	try {
+		const member = await collectWaitingSignals({
+			env: stubEnv(allStamped),
+			user,
+		})
+		expect(member.mcpServers).toEqual([])
+		expect(member.integrationAuth).toEqual([])
+		expect(member.expiredSecrets).toEqual([])
+		expect(member.heldPublishes).toEqual([])
+		expect(member.errorRate).toBeNull()
+		expect(member.entitlementCaps).toEqual([])
+		expect(mockModule.summarizeRunRecords).not.toHaveBeenCalled()
+		expect(mockModule.countJobsForUser).not.toHaveBeenCalled()
+		expect(
+			buildWaitingItems(member, 'ada').filter((item) =>
+				['mcp-server', 'integration-auth', 'expired-secret'].includes(
+					item.kind,
+				),
+			),
+		).toEqual([])
+
+		mockOrgSignals()
+		mockModule.viewerAccess.mockReturnValue({
+			...ownerAccess,
+			isOwner: false,
+			permissions: new Set(['org:read']),
+			resourcePermissions: new Map<string, ReadonlySet<OrgPermission>>([
+				['credential:cred-mcp', new Set(['integration:read'])],
+				['credential:cred-api-key', new Set(['secret:use'])],
+			]),
+		})
+		const granted = await collectWaitingSignals({
+			env: stubEnv(allStamped),
+			user,
+		})
+		expect(granted.mcpServers.map((server) => server.id)).toEqual(['cred-mcp'])
+		expect(granted.integrationAuth).toEqual([])
+		expect(granted.expiredSecrets.map((item) => item.name)).toEqual(['apiKey'])
+
+		mockModule.viewerAccess.mockReturnValue(null)
+		mockOrgSignals()
+		const unbound = await collectWaitingSignals({
+			env: stubEnv(allStamped),
+			user,
+		})
+		expect(unbound.mcpServers).toEqual([])
+		expect(unbound.integrationAuth).toEqual([])
+		expect(unbound.expiredSecrets).toEqual([])
+		expect(unbound.errorRate).toBeNull()
+	} finally {
+		mockModule.viewerAccess.mockReturnValue(ownerAccess)
+	}
 })

@@ -63,7 +63,7 @@ const defaultPageSize = 25
 const maxPageSize = 100
 const deliveryEventsLimit = 25
 
-export type AccountEmailUsageEntry = {
+type AccountEmailUsageEntry = {
 	count: number
 	limit: number
 }
@@ -77,14 +77,14 @@ export type AccountEmailUsage = {
 	max_message_bytes: number
 }
 
-export type AccountEmailInboxAddress = {
+type AccountEmailInboxAddress = {
 	id: string
 	address: string
 	enabled: boolean
 	created_at: string
 }
 
-export type AccountEmailInbox = {
+type AccountEmailInbox = {
 	id: string
 	name: string
 	description: string
@@ -94,12 +94,12 @@ export type AccountEmailInbox = {
 	updated_at: string
 }
 
-export type AccountEmailSenderClassification =
+type AccountEmailSenderClassification =
 	| 'member'
 	| 'authenticated'
 	| 'unverified'
 
-export type AccountEmailNarrowCatchAll = {
+type AccountEmailNarrowCatchAll = {
 	kody_id: string
 	enablement_id: string
 }
@@ -112,7 +112,7 @@ export type AccountEmailEnableSender = {
 	packages: Array<{ kody_id: string }>
 }
 
-export type AccountEmailMessageListItem = {
+type AccountEmailMessageListItem = {
 	id: string
 	direction: EmailDirection
 	inbox_id: string | null
@@ -139,7 +139,7 @@ export type AccountEmailMessageListItem = {
 	updated_at: string
 }
 
-export type AccountEmailAttachment = {
+type AccountEmailAttachment = {
 	id: string
 	filename: string | null
 	content_type: string | null
@@ -151,7 +151,7 @@ export type AccountEmailAttachment = {
 	created_at: string
 }
 
-export type AccountEmailDeliveryEvent = {
+type AccountEmailDeliveryEvent = {
 	id: string
 	event_type: string
 	provider: string | null
@@ -205,7 +205,7 @@ export type AccountEmailLoaderData = {
 	view: EmailMessageView
 }
 
-export function readAccountEmailSelectedMessageId(
+function readAccountEmailSelectedMessageId(
 	requestUrl: string,
 	pathMessageId?: string,
 ) {
@@ -226,7 +226,7 @@ export function readAccountEmailSelectedMessageId(
 	return url.searchParams.get('selected')?.trim() || null
 }
 
-export function readAccountEmailView(requestUrl: string): EmailMessageView {
+function readAccountEmailView(requestUrl: string): EmailMessageView {
 	return readEmailMessageViewParam(
 		new URL(requestUrl, 'http://localhost').searchParams,
 	)

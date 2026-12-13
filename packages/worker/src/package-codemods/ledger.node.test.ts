@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -12,7 +12,7 @@ import {
 	insertPackageCodemodRunItem,
 	listPackageCodemodRunItems,
 	listPackageCodemodRuns,
-	markAbandonedPackageCodemodRuns,
+	recoverStalePackageCodemodRuns,
 	packageCodemodLedgerTextBounds,
 	updatePackageCodemodRunStatus,
 } from './ledger.ts'
@@ -183,6 +183,8 @@ test('package codemod ledger retains its unknown-status fallback and missing-row
 })
 
 test('package codemod ledger marks only stale running runs abandoned', async () => {
+	using clock = vi.spyOn(Date, 'now')
+	clock.mockReturnValue(Date.parse('2026-07-30T13:00:00.000Z'))
 	const db = createLedgerDb()
 	await createRun(db, { id: 'run-stale-running' })
 	await createRun(db, {
@@ -196,11 +198,10 @@ test('package codemod ledger marks only stale running runs abandoned', async () 
 	})
 
 	expect(
-		await markAbandonedPackageCodemodRuns(db, {
-			updatedBefore: '2026-07-30T12:00:00.000Z',
-			updatedAt: '2026-07-30T13:00:00.000Z',
+		await recoverStalePackageCodemodRuns(db, {
+			action: 'abandon',
 		}),
-	).toBe(1)
+	).toHaveLength(1)
 	expect(await getPackageCodemodRunById(db, 'run-stale-running')).toMatchObject(
 		{ status: 'abandoned', updatedAt: '2026-07-30T13:00:00.000Z' },
 	)
@@ -214,10 +215,10 @@ test('package codemod ledger marks only stale running runs abandoned', async () 
 		updatedAt: '2026-07-30T10:00:00.000Z',
 	})
 	expect(
-		await markAbandonedPackageCodemodRuns(db, {
-			updatedBefore: '2026-07-30T12:00:00.000Z',
+		await recoverStalePackageCodemodRuns(db, {
+			action: 'abandon',
 		}),
-	).toBe(0)
+	).toHaveLength(0)
 
 	// Conditional status write: a run that already left `running` is not
 	// overwritten when the caller expected `running`.

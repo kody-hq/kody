@@ -214,55 +214,31 @@ defines capabilities; Kody stores who may use them.
   change; audited `machine_capabilities_changed`. Folders count toward the
   100-entry report limit.
 
-```json
-{
-	"name": "kdocker",
-	"description": "Inspect and restart containers on the NAS",
-	"exec": ["node", "/volume1/docker/kody-docker-helper/kdocker.mjs"],
-	"args": [
-		["ps"],
-		["logs", { "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$" }],
-		["compose", "rebuild"]
-	],
-	"background": false,
-	"timeoutMs": 120000
-}
-```
-
 **Named commands:** `kody.command.run({ capability, args })`. `HostCommands`
 resolves from local policy, refuses fields other than `args`, `timeoutMs`,
 `maxOutputBytes`, and sends `kody.command.authorize` (name and args). Origin
 `assertNamedCapabilityAccess` requires a live `command` row, operator or grant,
 the profile chain and token scope for `machine_capability:use`, and the package
-rule over the lease's entry packages (`packagesNotAllowed`, copied from
-credentials' `allowed_packages`; a truncated package set is refused). It does
-not need the shell opt-in; turning the shell off leaves named-command jobs
-running.
+rule over the lease's entry packages (`assertMachinePackageAccess`; a truncated
+package set is refused). It does not need the shell opt-in; turning the shell
+off leaves named-command jobs running.
 
-**Shell** (`shell` / `shell`): added by migration 0283 where host commands are
-on and by `ensureShellCapability` when turned on; listed only while on; keeps
-its list across off/on. An empty list only logs `wouldBlockPackageIds` on
-`command_started`; an operator-set list is enforced.
-
-- While on with an empty list the operator holds an `open_shell` notice
-  (`refreshOpenShellNotice` in `box-notices.ts`, backfilled by 0286), recomputed
-  on host-command toggle, list change and with other notices. Fingerprint is
-  constant `open-shell`, so "keep the shell" holds until the notice clears and
-  re-raises.
-- `executionContextShellSuggestions` (`suggestShellNarrowing` in
-  `machine-access.ts`, operator only) groups the newest 1000 capability-less
-  `command_started` audit rows of the caller's org from the session DO by entry
-  package and program (`shell-suggestions.ts`), shown in the notice. Computed on
-  read, never stored, so it cannot outlive 30-day audit retention.
+**Shell** (`shell` / `shell`): both the default rule and an explicit package
+list apply to
+[starting commands and managing shell jobs](../../../packages/worker/src/execution-contexts/commands.node.test.ts).
+When the shell is on with an empty list, the
+[`open_shell` notice](../../../packages/worker/src/execution-contexts/box-notices.ts)
+offers
+[suggestions from recent shell use](../../../packages/worker/src/execution-contexts/machine-access.ts).
 
 **Whole local network** (`grant.egress.mode` `public-and-lan`) is `lan` / `*`, a
 name no machine can define: added by 0284 and `ensureNetworkCapability`, listed
-only while on, never shareable. `authorizeContextLan` with `*` admits anyone who
-can run on the context, records `lan_used` with `wholeNetwork` and
-`wouldBlockPackageIds`, and enforces a non-empty list. In that mode the egress
-gate asks before a run's first request to each local address or name
-(`localhost`, `.localhost`, `.local`) and port (parallel firsts ask once), and
-blocks on refusal; other names resolving locally are not asked;
+only while on, never shareable. `authorizeContextLan` with `*` checks that the
+caller can run on the context and that the run passes its package rule, then
+records `lan_used` with `wholeNetwork`. In that mode the egress gate asks before
+a run's first request to each local address or name (`localhost`, `.localhost`,
+`.local`) and port (parallel firsts ask once), and blocks on refusal; other
+names resolving locally are not asked;
 `kody execute --local --allow-private-network` never asks.
 `setMachineAccessPackages` saves a `*` list only when the last reported client
 is Kody CLI 3.44.0+ (`wholeNetworkAskCliVersion`), else `daemon_outdated`; a
@@ -282,27 +258,32 @@ applies mid-run. Host names never match, so DNS rebinding cannot widen.
 from `folderCapabilityNames` (the `kody context policy allow` name, else the
 folder name, plus a path hash on collision; never order-dependent).
 `kody.fs.authorize` (`authorizeContextFolder`) needs a live `fs` row and the
-operator, records `fs_used`, logs `wouldBlockPackageIds`, enforces a non-empty
-list, and needs no new scope. `resolveHostPath` asks once per folder per run
-before first use (writes also ask for every allowed folder inside the path);
-refusal fails that call with `EACCES` and re-asks next time.
-`machine_capability_off` (no `fs` row) lets the call through. Run code cannot
-call `kody.fs.authorize`.
+operator, enforces the package rule, records `fs_used` on success, and needs no
+new scope. `resolveHostPath` asks once per folder per run before first use
+(writes also ask for every allowed folder inside the path); refusal fails that
+call with `EACCES` and re-asks next time. A missing `fs` row returns
+`machine_capability_off` and fails the operation. Run code cannot call
+`kody.fs.authorize`.
 
-**Package lists:** `executionContextMachineAccessPackagesSet`
-(`setMachineAccessPackages`; `shell`, `command`, `lan`, `fs`; saved package ids,
-max 50; audited `machine_access_packages_changed`) writes
-`allowed_packages_json`, which survives reports and clears when the machine
-removes the entry.
+**Package lists:** `executionContextMachineAccessPackagesSet` sets a
+capability's list. With a non-empty list,
+[`assertMachinePackageAccess`](../../../packages/worker/src/execution-contexts/commands.ts)
+requires listed entry packages and rejects ad hoc code. With an empty list, the
+package rule allows ad hoc code and checks package ownership against the
+context's org: entry packages for named commands and destinations, the full
+served graph for shell, whole LAN and host folders.
+
+The [package check](../../../packages/worker/src/execution-contexts/commands.ts)
+uses an owner-scoped lookup for the default decision. It uses a cross-org
+package lookup only to label already-refused packages in the error, including
+the owning org and whether the package is a transitive dependency.
 
 **Package declarations:** every entry package of a run using a named command or
 network destination must declare it in its served published `kody.machine` by
 name and kind (`packagesNotDeclaring` in `machine-needs.ts`), else
 `machine_need_undeclared` naming packages and JSON to add. Imported packages and
 ad hoc code do not declare. For folders a missing declaration is only logged
-(`undeclaredPackageIds` on `fs_used`) when a live `fs` row exists; with none,
-`authorizeContextFolder` returns `machine_capability_off` first and the daemon
-allows the call.
+(`undeclaredPackageIds` on `fs_used`) when the operation is authorized.
 
 **People and profiles**
 

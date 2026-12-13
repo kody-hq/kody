@@ -1,6 +1,6 @@
 import { McpCallerError } from '#mcp/caller-error.ts'
 
-export const profileErrorCodes = [
+const profileErrorCodes = [
 	'feature_disabled',
 	'invalid_request',
 	'not_found',

@@ -4,6 +4,8 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
+import { toApiError } from '#worker/open-api/errors.ts'
 
 const mockModule = vi.hoisted(() => ({
 	cancelWorkflowRunForUser: vi.fn(),
@@ -31,12 +33,15 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 	mockModule.cancelWorkflowRunForUser.mockResolvedValueOnce({
 		outcome: 'not_found',
 	})
-	await expect(
-		workflowCancelCapability.handler(
-			{ id: 'dynwf-missing' },
-			{ env, callerContext },
-		),
-	).rejects.toThrow('was not found for the current user')
+	const missing = await workflowCancelCapability
+		.handler({ id: 'dynwf-missing' }, { env, callerContext })
+		.catch((error: unknown) => error)
+	expect(missing).toBeInstanceOf(McpCallerError)
+	expect(toApiError(missing)).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: 'Workflow run "dynwf-missing" was not found for the current user.',
+	})
 	expect(mockModule.cancelWorkflowRunForUser).toHaveBeenCalledWith({
 		env,
 		userId: ownerIdFromStored('user-123'),

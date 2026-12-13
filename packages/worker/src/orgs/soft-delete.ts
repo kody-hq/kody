@@ -54,6 +54,7 @@ import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import { revokeOAuthGrantsForOrg } from '#worker/orgs/offboarding.ts'
 import { wipePinnedConnectionsForOrg } from '#worker/integrations/pinned-connections.ts'
+import { revokeApiTokensForOrgLifecycle } from '#worker/api-tokens/revoke-for-org-lifecycle.ts'
 
 export { AccountDeletionWritersActiveError }
 
@@ -371,15 +372,16 @@ export async function softDeleteOrg(input: {
 	// member offboarding). Soft-delete also tombstones api_tokens; restore never
 	// clears those tombstones. After deleted_at is set, leave write fences in
 	// place even if a later step fails — fail closed for OwnerId writes.
-	await appDb
-		.prepare(
-			`UPDATE api_tokens
-			 SET revoked_at = ?, updated_at = ?, deleted_at = ?
-			 WHERE COALESCE(org_id, user_id) = ?
-			   AND deleted_at IS NULL`,
-		)
-		.bind(deletedAt, deletedAt, deletedAt, input.orgId)
-		.run()
+	await revokeApiTokensForOrgLifecycle({
+		appDb,
+		audit: optionalOrgAuditWriter(input.env, {
+			userId: input.actorUserId ?? null,
+			username: input.actorUsername,
+		}),
+		orgId: input.orgId,
+		at: deletedAt,
+		reason: 'org_deleted',
+	})
 	await appDb
 		.prepare(
 			`DELETE FROM cli_credential_bootstrap_codes
@@ -404,6 +406,7 @@ export async function softDeleteOrg(input: {
 				helpers: oauthHelpers,
 				memberUserId: member.user_id,
 				orgId: input.orgId,
+				appDb,
 			})
 		}
 		// Personal org: owner id equals org id; also revoke grants listed under
@@ -413,6 +416,7 @@ export async function softDeleteOrg(input: {
 				helpers: oauthHelpers,
 				memberUserId: input.orgId,
 				orgId: input.orgId,
+				appDb,
 			})
 		}
 	}

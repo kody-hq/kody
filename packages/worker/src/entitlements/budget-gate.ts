@@ -16,7 +16,7 @@ import {
 	readUserBudgetMicroUsd,
 	resolveEffectiveUserBudgetMicroUsd,
 } from '#worker/orgs/billing.ts'
-import { BudgetLimitError, isBudgetLimitError } from './errors.ts'
+import { isBudgetLimitError, type BudgetLimitError } from './errors.ts'
 import {
 	checkUserMeterBudgetAndRecord,
 	type UserMeterEnv,
@@ -289,76 +289,6 @@ type AttributionSpendShare = {
 }
 
 /**
- * After a funded credit debit, attribute the spent micro-USD into org budget
- * MTD counters. The real-time gate only checks (delta 0); settlement is what
- * advances spend so member/automation budgets can block later work.
- *
- * Prefer {@link syncOrgBudgetSpendFromCreditLedger}: it recomputes absolute
- * MTD from committed ledger debits (idempotent recovery). This incremental
- * helper remains for tests and one-shot attribution of a known delta.
- *
- * Splits by overage-only `usage_attribution_daily` actor weights when present;
- * otherwise attributes the debit to the org billing id as the member actor
- * (personal-org soak: org id equals the owner user id).
- */
-export async function recordOrgBudgetSpendAfterCreditDebit(input: {
-	db: D1Database
-	env: UserMeterEnv
-	orgId: OwnerId
-	month: string
-	debitedMicroUsd: number
-	includes?: ReadonlyArray<BudgetSpendAttributionInclude>
-	now?: Date
-}): Promise<void> {
-	const debit = Math.max(0, Math.floor(Number(input.debitedMicroUsd)))
-	if (debit === 0) return
-	const now = input.now ?? new Date()
-	if (!shouldMutateBudgetMtdForMonth(input.month, now)) {
-		return
-	}
-	const shares = await loadBudgetSpendShares({
-		db: input.db,
-		orgId: input.orgId,
-		month: input.month,
-		includes: input.includes,
-	})
-	const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0)
-	if (totalWeight <= 0 || shares.length === 0) {
-		await recordOrgBudgetSpend({
-			db: input.db,
-			env: input.env,
-			orgId: input.orgId,
-			actorUserId: input.orgId,
-			automationSource: null,
-			deltaMicroUsd: debit,
-			now,
-			month: input.month,
-		})
-		return
-	}
-	let allocated = 0
-	for (let index = 0; index < shares.length; index += 1) {
-		const share = shares[index]!
-		const isLast = index === shares.length - 1
-		const slice = isLast
-			? debit - allocated
-			: Math.floor((debit * share.weight) / totalWeight)
-		allocated += slice
-		if (slice <= 0) continue
-		await recordOrgBudgetSpend({
-			db: input.db,
-			env: input.env,
-			orgId: input.orgId,
-			actorUserId: share.actorUserId,
-			automationSource: share.automationSource,
-			deltaMicroUsd: slice,
-			now,
-			month: input.month,
-		})
-	}
-}
-
-/**
  * Idempotent org budget MTD sync from committed `credit_ledger_entries`
  * debits. Uses UserMeter `replaceBudgetSpendFromLedger` (absolute replace)
  * so a failed post-debit write is repaired on the next settle without
@@ -535,5 +465,3 @@ function nextUtcMonthDay(month: string): string {
 	}
 	return `${year}-${String(monthIndex + 1).padStart(2, '0')}-01`
 }
-
-export { BudgetLimitError }

@@ -29,7 +29,7 @@ const securityRelevantRuntimeFiles: ReadonlyArray<{
 }> = [
 	{
 		path: 'packages/worker/src/package-runtime/runtime-source-modules.ts',
-		sha256: '5f127b891ef37947bd60f242101c71c3505f6a5cb0c3151c06f26dcb547c5d01',
+		sha256: 'ccfdd977d78383c730bb83360dcb93a0e997b08b5ecf91c85f4a37468374439f',
 	},
 	{
 		path: 'packages/worker/src/mcp/sandbox-rpc-outcome.ts',
@@ -73,6 +73,7 @@ test('createPackageAppBillingId depends only on owner, storageContext, package, 
 	}
 	const idA = await createPackageAppBillingId(base)
 	const idB = await createPackageAppBillingId({ ...base })
+	expect(idA).toBe('package-app-1aiI5_s5dnzLnl1hLWuRB951t0Hx_cyfwhgc2EBj16c')
 	expect(idA).toBe(idB)
 
 	const idNewCommit = await createPackageAppBillingId({

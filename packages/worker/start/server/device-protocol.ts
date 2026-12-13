@@ -13,28 +13,29 @@ function isSameOriginPost(request: Request) {
 	return site === 'same-origin'
 }
 
-function seeOther(location: URL) {
-	return new Response(null, {
-		status: 303,
-		headers: {
-			Location: `${location.pathname}${location.search}`,
-			'Cache-Control': 'no-store',
-		},
+function seeOther(location: URL, setCookie?: string) {
+	const headers = new Headers({
+		Location: `${location.pathname}${location.search}`,
+		'Cache-Control': 'no-store',
 	})
+	if (setCookie) headers.set('Set-Cookie', setCookie)
+	return new Response(null, { status: 303, headers })
 }
 
 /** `POST /device`: Approve or Deny from the consent form. */
 export async function handleDevicePost({ request }: { request: Request }) {
 	const [
-		{ setAuthSessionSecret },
+		{ setAuthSessionSecret, isSecureRequest },
 		{ readAuthenticatedAppUser },
 		{ decideDeviceAuthorizationForPerson },
 		{ discardUnreadRequestBody },
+		{ createFlowCompletionCookie },
 	] = await Promise.all([
 		import('../../src/app/auth-session.ts'),
 		import('../../src/app/authenticated-user.ts'),
 		import('../../src/oauth-device/verification.ts'),
 		import('../../src/request-body.ts'),
+		import('../../src/app/flow-completion-cookie.ts'),
 	])
 	if (!isSameOriginPost(request)) {
 		await discardUnreadRequestBody(request)
@@ -75,7 +76,18 @@ export async function handleDevicePost({ request }: { request: Request }) {
 	if (result.kind === 'approved' || result.kind === 'denied') {
 		location.searchParams.set('result', result.kind)
 		if (result.account) location.searchParams.set('kind', 'account')
-		return seeOther(location)
+		return seeOther(
+			location,
+			await createFlowCompletionCookie({
+				env,
+				secure: isSecureRequest(request),
+				completion: {
+					flow: 'device',
+					result: result.kind,
+					target: result.account ? 'account' : 'cli',
+				},
+			}),
+		)
 	}
 	if (userCode) location.searchParams.set('user_code', userCode)
 	location.searchParams.set('error', result.kind)

@@ -26,7 +26,6 @@ import {
 	rewritePackageAppSetCookieHeader,
 	type StrippedPackageAppSetCookie,
 } from './package-app-set-cookie.ts'
-import { watchPackageAppVisitBody } from './package-app-visit-ticket.ts'
 
 /**
  * Every header change Kody makes to a package-app response, applied in one
@@ -64,8 +63,6 @@ export type PackageAppResponseRewrite = {
 	 * a response to its sampled CPU time on Activity.
 	 */
 	requestId?: string | null
-	/** Burn this visit nonce when the body finishes. */
-	visitNonce?: string | null
 	onReport?: Array<(report: PackageAppResponseRewriteReport) => void>
 }
 
@@ -97,7 +94,6 @@ function mergeRewrite(
 			: (next.serverTiming ?? base.serverTiming)
 	merged.onReport = [...(base.onReport ?? []), ...(next.onReport ?? [])]
 	merged.stripRuntimeRunId = base.stripRuntimeRunId || next.stripRuntimeRunId
-	merged.visitNonce = next.visitNonce ?? base.visitNonce ?? null
 	return merged
 }
 
@@ -129,9 +125,6 @@ export function applyPackageAppResponseRewrite(
 		return { response: result, report }
 	}
 	if (response.status === 101 && !webSocket) {
-		if (rewrite.visitNonce) {
-			watchPackageAppVisitBody(null, rewrite.visitNonce)
-		}
 		return finish(response)
 	}
 	let changed = false
@@ -245,22 +238,10 @@ export function applyPackageAppResponseRewrite(
 		}
 	}
 
-	const watchBody = Boolean(rewrite.visitNonce) && !webSocket
-	if (!webSocket && rewrite.visitNonce && !response.body) {
-		watchPackageAppVisitBody(null, rewrite.visitNonce)
-	}
-	if (webSocket && rewrite.visitNonce) {
-		watchPackageAppVisitBody(null, rewrite.visitNonce)
-	}
-	if (!changed && !(watchBody && response.body)) return finish(response)
+	if (!changed) return finish(response)
 
 	const nullBody = nullBodyStatuses.has(response.status)
-	const body =
-		nullBody || webSocket
-			? null
-			: watchBody && response.body
-				? watchPackageAppVisitBody(response.body, rewrite.visitNonce ?? null)
-				: response.body
+	const body = nullBody || webSocket ? null : response.body
 	const init: ResponseInit & { webSocket?: WebSocket } = {
 		status: webSocket ? 200 : response.status,
 		statusText: response.statusText,

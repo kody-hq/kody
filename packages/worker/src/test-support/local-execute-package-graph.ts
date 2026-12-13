@@ -1,6 +1,6 @@
 import {
-	runIsolatedLocalExecutePackageGraphBuild,
-	type IsolatedLocalExecutePackageGraphRequest,
+	runIsolatedLocalExecutePackageGraphServe,
+	type IsolatedLocalExecutePackageGraphServeRequest,
 } from '#worker/package-runtime/isolated-local-execute-package-graph.ts'
 import { createMemoryKvNamespace } from './memory-kv.ts'
 import {
@@ -8,7 +8,7 @@ import {
 	signLocalExecutePackageGraph,
 } from '#worker/package-runtime/local-execute-package-graph.ts'
 
-/** Build and sign a package graph in-process, as the isolated builder and API do. */
+/** Build and sign a package graph in-process, as the isolated builder does. */
 export async function buildLocalExecutePackageGraph(input: {
 	env: Env
 	baseUrl: string
@@ -27,7 +27,7 @@ export async function buildLocalExecutePackageGraph(input: {
 /**
  * Give an Open API test env the package graph builder's bindings: an
  * in-memory `BUNDLE_ARTIFACTS_KV` and a `REPO_SESSION` whose every instance
- * runs the isolated build in-process behind a structured-clone boundary,
+ * runs the isolated graph server in-process behind a structured-clone boundary,
  * like Durable Object RPC.
  */
 export function addInProcessPackageGraphIsolates(env: Env) {
@@ -41,10 +41,10 @@ export function addInProcessPackageGraphIsolates(env: Env) {
 			},
 			get() {
 				return {
-					async buildIsolatedLocalExecutePackageGraph(
-						input: IsolatedLocalExecutePackageGraphRequest,
+					async serveIsolatedLocalExecutePackageGraph(
+						input: IsolatedLocalExecutePackageGraphServeRequest,
 					) {
-						return await runIsolatedLocalExecutePackageGraphBuild(
+						return await runIsolatedLocalExecutePackageGraphServe(
 							env,
 							structuredClone(input),
 						)

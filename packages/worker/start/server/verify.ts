@@ -24,8 +24,11 @@ export const loadVerifyPage = createServerFn({ method: 'GET' })
 			import('../../src/app/verify-session.ts'),
 			import('../../universal/safe-redirect.ts'),
 		])
-		setVerifySessionSecret(getEnv(env).COOKIE_SECRET)
-		if (!(await readVerifySession(getRequest()))) {
+		const appEnv = getEnv(env)
+		const request = getRequest()
+		setVerifySessionSecret(appEnv.COOKIE_SECRET)
+		const pending = await readVerifySession(request)
+		if (!pending) {
 			const target = normalizeRedirectTo(
 				new URLSearchParams(search).get('redirectTo'),
 			)
@@ -36,5 +39,10 @@ export const loadVerifyPage = createServerFn({ method: 'GET' })
 				statusCode: 302,
 			})
 		}
-		return null
+		if (!pending.addAccount) return { addExpectedActor: null }
+		const { readLiveAuthSession } = await import('#app/request-auth-cache.ts')
+		const { setAuthSessionSecret } = await import('#app/auth-session.ts')
+		setAuthSessionSecret(appEnv.COOKIE_SECRET)
+		const active = await readLiveAuthSession(request, appEnv)
+		return { addExpectedActor: active.parsed?.session.stableUserId ?? null }
 	})

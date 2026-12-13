@@ -18,7 +18,6 @@ import {
 	requestSentStatus,
 	type RequestSentStatus,
 } from './network-error.js'
-import { bakedOpenApiRoutes } from './generated/openapi-routes.js'
 import type { ToolCallResult } from './tool-result.js'
 import { cliApiHeaders } from './client-telemetry.js'
 import { userCacheDir } from './workerd-binary.js'
@@ -445,17 +444,32 @@ export async function loadOpenApiOperations(input: {
 	fetchFn?: typeof fetch
 	/** Bypass cache (tests). */
 	bustCache?: boolean
+	/** Where the stale-route-map warning goes (default stderr). */
+	notice?: (text: string) => void
 }): Promise<Map<string, OpenApiOperationRoute>> {
 	const apiUrl = input.apiUrl || defaultApiUrl
 	assertTokenSafeApiUrl(apiUrl)
-	const cacheKey = new URL(apiUrl).origin
+	const url = capabilityProxyUrl(apiUrl, openApiDocumentPath)
+	// Bases that share an origin can serve different documents.
+	const cacheKey = url.href
 	if (!input.bustCache) {
 		const cached = openApiRouteCache.get(cacheKey)
 		if (cached) return cached.operations
 	}
 	const persisted = input.bustCache ? null : await readPersistedRoutes(cacheKey)
-	const url = capabilityProxyUrl(apiUrl, openApiDocumentPath)
 	const fetchFn = input.fetchFn ?? fetch
+	// Reuse the last route map this machine saw, uncached in memory so the
+	// next call retries the network. Routes added since then are missing.
+	const usePersisted = (
+		operations: Map<string, OpenApiOperationRoute>,
+		why: string,
+	) => {
+		const notice = input.notice ?? ((text) => process.stderr.write(text))
+		notice(
+			`kody: could not refresh OpenAPI from ${url.href} (${why}); using the route map cached from an earlier run. Newer API routes may be missing.\n`,
+		)
+		return operations
+	}
 	let response: Response
 	try {
 		response = await fetchFn(url, {
@@ -468,13 +482,9 @@ export async function loadOpenApiOperations(input: {
 			},
 		})
 	} catch (error) {
-		if (bakedOpenApiRoutes.length > 0) {
-			// Do not cache the baked table: a later call in this process should
-			// retry the network and pick up routes published after this CLI built.
-			return new Map(
-				bakedOpenApiRoutes.map((route) => [route.operationId, route]),
-			)
-		}
+		// A cold cache fails here; the API call it was resolving would hit the
+		// same unreachable origin.
+		if (persisted) return usePersisted(persisted.operations, 'unreachable')
 		throw new OpenApiError(
 			formatUnreachableApiMessage({ origin: url.origin, error }).replace(
 				`Could not reach the Kody API at ${url.origin}`,
@@ -486,6 +496,10 @@ export async function loadOpenApiOperations(input: {
 	if (response.status === 304 && persisted) {
 		openApiRouteCache.set(cacheKey, persisted)
 		return persisted.operations
+	}
+	if (response.status >= 500 && persisted) {
+		await response.body?.cancel().catch(() => undefined)
+		return usePersisted(persisted.operations, `HTTP ${response.status}`)
 	}
 	const body = await readJson(response)
 	if (!response.ok) {

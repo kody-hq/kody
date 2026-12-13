@@ -31,7 +31,7 @@ export type UsageTrendDay = {
 	automationInvocations: number
 }
 
-export type UsageTrendMonth = {
+type UsageTrendMonth = {
 	/** UTC month key (`YYYY-MM`). */
 	month: string
 	execute: number

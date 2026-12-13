@@ -7,6 +7,7 @@ import {
 	packageAppOauthPkceCookieNameInsecure,
 } from '#universal/package-app-oauth-paths.ts'
 import type { PackageAppOauthScope } from '#app/package-app-oauth-scopes.ts'
+import { hostCookiesToRead } from '#app/auth-session.ts'
 
 const pkceSecretPurpose = 'kody-package-app-oauth-pkce:v1'
 const pkceMaxAgeSeconds = 600
@@ -102,7 +103,7 @@ export async function readPackageAppOauthPkceState(input: {
 	const header = input.request.headers.get('Cookie')
 	if (!header) return null
 	const cookies = await getCookies(input.env)
-	for (const cookie of [cookies.secure, cookies.insecure]) {
+	for (const cookie of hostCookiesToRead(input.request, cookies)) {
 		const raw = await cookie.parse(header)
 		if (!raw || typeof raw !== 'string') continue
 		try {

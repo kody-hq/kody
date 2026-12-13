@@ -66,7 +66,7 @@ export function isExecutionContextError(
 	return error instanceof ExecutionContextError
 }
 
-export const registrationLoginCommand = 'kody login'
+const registrationLoginCommand = 'kody login'
 
 /**
  * Decision 15: an existing login never gains new scopes silently. A token

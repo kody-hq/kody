@@ -36,9 +36,19 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { runWithInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
+import type { StartExecuteTask } from '../tasks/register-mcp-tasks.ts'
 import type * as ExecuteTransportBudgetModule from '#mcp/execute-transport-budget.ts'
 import type { RunRecordHandle } from '#worker/run-records/types.ts'
+import type * as AuthorizationModule from '#worker/authorization/authorize.ts'
+import { testExecuteTasks } from './execute-task-test-cases.ts'
 
+vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof AuthorizationModule>()),
+	runWithRequestPermissions: async (
+		_context: unknown,
+		run: () => Promise<unknown>,
+	) => await run(),
+}))
 const transportBudgetMock = vi.hoisted(() => ({
 	remainingMs: null as number | null,
 }))
@@ -341,6 +351,10 @@ type CallerContext = {
 		email?: string
 		displayName?: string
 	}
+	request?: {
+		org: { id: string; slug: string }
+		membership: { role: 'member' }
+	}
 }
 
 async function getExecuteRegistration(
@@ -350,6 +364,7 @@ async function getExecuteRegistration(
 		setState?: (state: Record<string, unknown>) => void
 		waitUntil?: (promise: Promise<unknown>) => void
 		detachedWorkLimitMs?: number
+		startExecuteTask?: StartExecuteTask
 	} = {},
 ) {
 	vi.clearAllMocks()
@@ -943,6 +958,7 @@ test('execute tool claims a keyed run, passes the handle, and returns runId', as
 		expect.objectContaining({
 			runRecordHandle: claimedHandle,
 			runRecord: expect.objectContaining({ idempotencyKey: 'claim-key-1' }),
+			startEvidence: { started: false },
 		}),
 	)
 	expect(response.structuredContent).toMatchObject({
@@ -1565,7 +1581,7 @@ test('execute does not run or reach the registry when live flag resolution fails
 	expect(mockModule.getCapabilityRegistryForContext).not.toHaveBeenCalled()
 })
 
-test('execute does not run or reach the registry when flag evaluation fails closed', async () => {
+test.each([undefined, 'key'])('%s flag overload', async (key) => {
 	const userId = testStableUserIdFromEmail('flag-fail-closed@example.com')
 	const handler = await getExecuteHandler({
 		baseUrl: 'https://example.com',
@@ -1577,17 +1593,28 @@ test('execute does not run or reach the registry when flag evaluation fails clos
 	const cause = new Error(
 		'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.',
 	)
-	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValueOnce({ cause })
+	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValueOnce({
+		cause,
+	})
 
 	const denied = await handler({
 		code: shouldNotRunCode,
 		conversationId: 'conv-flag-fail-closed',
+		idempotencyKey: key,
 	})
 
 	expect(denied.isError).toBe(true)
 	expect(denied.structuredContent.error).toBe(
 		transientDatabaseUnavailableMessage,
 	)
+	expect(denied.structuredContent).toMatchObject({
+		executionFailure: {
+			started: key ? null : false,
+			safe_to_retry: !key,
+			kind: 'd1_transient',
+		},
+	})
+	expect(denied.structuredContent).not.toHaveProperty('runId')
 	expect(observabilityMock.logMcpEvent).toHaveBeenCalledWith(
 		expect.objectContaining({
 			errorMessage: transientDatabaseUnavailableMessage,
@@ -1669,7 +1696,8 @@ test('execute returns runId when the transport budget hits and keeps the sandbox
 		'run-follow-budget',
 		'execute:budget-key',
 	)
-	const handler = await getExecuteHandler(transportCaller)
+	const startExecuteTask = vi.fn(async () => {})
+	const handler = await getExecuteHandler(transportCaller, { startExecuteTask })
 	mockModule.beginRunRecord.mockReturnValueOnce(handle)
 	let rejectWork: (error: Error) => void = () => {}
 	mockModule.runModuleWithRegistry.mockReturnValueOnce(
@@ -1697,6 +1725,7 @@ test('execute returns runId when the transport budget hits and keeps the sandbox
 	expect(text).toContain('execute:budget-key')
 	expect(text).not.toContain('Error:')
 	expect(text).toContain('Running on Kody cloud after build-box was offline.')
+	expect(startExecuteTask).not.toHaveBeenCalled()
 	expect(mockModule.ensureRunRecordStarted).toHaveBeenCalledWith(
 		expect.objectContaining({ handle }),
 	)
@@ -1720,6 +1749,27 @@ test('execute returns runId when the transport budget hits and keeps the sandbox
 			error: expect.objectContaining({ message: 'sandbox blew up' }),
 		}),
 	)
+})
+
+testExecuteTasks({
+	getExecuteHandler: (startExecuteTask) =>
+		getExecuteHandler(
+			{
+				...transportCaller,
+				request: {
+					org: {
+						id: transportCaller.user.userId,
+						slug: 'org',
+					},
+					membership: { role: 'member' },
+				},
+			},
+			{ startExecuteTask },
+		),
+	mockModule,
+	transportFollowHandle,
+	transportBudgetMock,
+	okCode,
 })
 
 test('execute keeps a caller-supplied idempotency key on the transport-budget follow response', async () => {

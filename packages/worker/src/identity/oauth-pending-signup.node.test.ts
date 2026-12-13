@@ -4,13 +4,16 @@ import {
 	readOauthPendingSignup,
 	setOauthPendingSignupSecret,
 } from '#app/oauth-pending-signup.ts'
-import { setAuthSessionSecret } from '#app/auth-session.ts'
+import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
+import { writeAddAccountIntent } from '#app/account-switch-cookies.ts'
 import {
 	createAppEnv,
 	createMigratedDb,
 	getCookiePair,
+	seedUser,
 	testCookieSecret,
 } from '#worker/test-support/auth-provider-harness.ts'
+import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { beforeAll, expect, test } from 'vitest'
 import {
 	checkWebsiteUsernameAvailability,
@@ -30,6 +33,7 @@ async function pendingCookie(input: {
 	redirectTo?: string | null
 	issuedAt?: number
 	providerUserId?: string
+	addAccount?: boolean
 }) {
 	return createOauthPendingSignupCookie(
 		{
@@ -43,6 +47,7 @@ async function pendingCookie(input: {
 			csrf: input.csrf ?? 'csrf-token-value',
 			accessToken: null,
 			issuedAt: input.issuedAt ?? Date.now(),
+			...(input.addAccount ? { addAccount: true } : {}),
 		},
 		false,
 	)
@@ -209,6 +214,51 @@ test('completeOauthPendingSignup rejects taken and reserved usernames without cr
 		body: { username: 'support', csrf },
 	})
 	expect(reserved.status).toBe(400)
+	expect(countUsers(sqlite)).toBe(1)
+})
+
+test('a taken username ends OAuth add and links back to restart', async () => {
+	const { sqlite, db } = createMigratedDb()
+	const env = createAppEnv(db)
+	sqlite.exec(
+		"INSERT INTO feature_flags (key, enabled) VALUES ('browser-account-switching', 1)",
+	)
+	const email = 'active@example.test'
+	const stableUserId = testStableUserIdFromEmail(email)
+	await seedUser(sqlite, {
+		id: 1,
+		email,
+		username: 'active-user',
+		emailVerified: true,
+	})
+	const active = getCookiePair(
+		await createAuthCookie({ email, stableUserId, rememberMe: false }, false),
+	)
+	const url = 'http://example.com/signup/choose-username'
+	const intent = getCookiePair(
+		await writeAddAccountIntent(
+			new Request(url, { headers: { Cookie: active } }),
+			testCookieSecret,
+			stableUserId,
+		),
+	)
+	const pending = getCookiePair(await pendingCookie({ addAccount: true }))
+	const result = await completeOauthPendingSignup({
+		env,
+		request: new Request(url, {
+			method: 'POST',
+			headers: { Cookie: [active, intent, pending].join('; ') },
+		}),
+		body: { username: 'active-user', csrf: 'csrf-token-value' },
+	})
+	expect(result.status).toBe(409)
+	expect(result.data).toMatchObject({
+		code: 'username_exists',
+		restartAddTo: '/login?intent=add-account',
+	})
+	expect(result.headers.getSetCookie()).toContainEqual(
+		expect.stringMatching(/^kody_add_account=.*Max-Age=0/),
+	)
 	expect(countUsers(sqlite)).toBe(1)
 })
 

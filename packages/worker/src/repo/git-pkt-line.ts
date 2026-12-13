@@ -89,7 +89,6 @@ export function buildUploadPackAdvertisement(input: {
 		'ofs-delta',
 		'shallow',
 		'deepen-since',
-		'deepen-not',
 		'deepen-relative',
 		'no-progress',
 		'include-tag',
@@ -145,6 +144,7 @@ export function rewriteUploadPackAdvertisement(input: {
 					.filter(
 						(part) =>
 							part.length > 0 &&
+							part !== 'deepen-not' &&
 							!part.startsWith('symref=') &&
 							!part.startsWith('agent='),
 					)
@@ -168,7 +168,8 @@ export function rewriteUploadPackAdvertisement(input: {
 
 /**
  * Extract `want <oid>` object ids from a protocol-v1 upload-pack request body.
- * Ignores have/shallow/deepen/done and capability suffixes on the first want.
+ * Accepts snapshot-safe v1 negotiation directives, but not ref-bearing
+ * directives such as deepen-not (which resolves refs in the backing repo).
  * Fails closed when the pkt-line framing cannot be fully parsed, or when a
  * `want` line is present but does not carry a 40-hex oid (so Artifacts cannot
  * honor a framed want that this filter missed).
@@ -182,6 +183,19 @@ export function extractUploadPackWantOids(
 	for (const packet of parsed.packets) {
 		if (packet === null) continue
 		const line = packet.replace(/\n$/, '')
+		if (/[\r\n\0]/.test(line)) return { ok: false }
+		if (
+			![
+				'want',
+				'have',
+				'shallow',
+				'deepen',
+				'deepen-since',
+				'deepen-relative',
+				'done',
+			].includes(line.split(' ', 1)[0] ?? '')
+		)
+			return { ok: false }
 		if (!line.startsWith('want ')) continue
 		const oid = line.slice('want '.length).split(' ', 1)[0]?.toLowerCase()
 		if (!oid || !/^[0-9a-f]{40}$/.test(oid)) return { ok: false }

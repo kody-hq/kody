@@ -40,10 +40,13 @@ export type ConnectOauthConfig = {
 	tokenExchangeStyle: TokenExchangeStyle
 	scopeSeparator: string
 	extraAuthorizeParams: Record<string, string>
+	authorizeParamOverrides?: Record<string, string>
+	loginHint?: string
 	providerSetupInstructions: string | null
 	dashboardUrl: string | null
 	clientId: string
 	hasClientSecret: boolean
+	appSlug?: string
 	allowedHosts: Array<string>
 	/**
 	 * Set when connecting through a platform (built-in) OAuth app: the
@@ -57,6 +60,7 @@ export type ConnectOauthConfig = {
 	 * host-side with its secret; the connection is the member's (ADR 0068).
 	 */
 	pinnedAppSlug: string | null
+	memberConnectionName?: string
 	/** Relative path of the operator-uploaded provider logo, when present. */
 	platformLogoPath: string | null
 	/** Explicit user-uploaded OAuth app logo (beats catalog and favicon). */
@@ -89,6 +93,7 @@ export type StoredIntegrationConfig = Omit<
 	| 'accountLabel'
 > & {
 	apiBaseUrl: string | null
+	appSlug?: string
 	hasClientSecret: boolean
 	requiredHosts: Array<string>
 	usePkce?: boolean | null

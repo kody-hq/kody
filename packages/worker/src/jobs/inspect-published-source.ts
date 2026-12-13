@@ -43,6 +43,7 @@ export async function resolvePublishedJobSource(input: {
 	})
 	const publishedSource = published.source
 	if (!publishedSource) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Published source "${input.job.sourceId}" was not found.`)
 	}
 	if (publishedSource.entity_kind !== 'package') {
@@ -53,6 +54,7 @@ export async function resolvePublishedJobSource(input: {
 	const manifestPath = publishedSource.manifest_path.replace(/^\/+/, '')
 	const manifestContent = published.files[manifestPath]
 	if (!manifestContent) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Job manifest "${manifestPath}" was not found.`)
 	}
 

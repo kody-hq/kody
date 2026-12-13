@@ -207,43 +207,13 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 					<p css={planPriceNoteCss}>or $120/year</p>
 					<p css={planCopyCss}>
 						Same {factoryGuideLink()}. More room for jobs, workflows, and daily
-						volume, with a monthly include. Need more? Add prepaid credits.
-						Improved search when the candidate pool is ambiguous.
+						volume. Create organizations and invite team members.
 					</p>
 					{renderPaidPlanCta(
 						isSignedIn,
 						signedOutCta,
 						personalBillingHref(session),
 					)}
-				</section>
-
-				{/*
-				 * Contact strip, not a third SKU. No price, no extra
-				 * column, no feature-matrix cells - Teams/Enterprise stays
-				 * manual.
-				 */}
-				<section
-					aria-labelledby="plan-teams"
-					css={teamsInviteCss}
-					ref={revealRef(180)}
-				>
-					<div css={stackCss('sm')}>
-						<h2 id="plan-teams" css={planTitleCss}>
-							Teams / Enterprise
-						</h2>
-						<p css={teamsInviteCopyCss}>
-							Running Kody across a team or with higher needs? Email us.
-							We&rsquo;re shaping that offering and want to hear your needs.
-						</p>
-					</div>
-					<Button
-						href="mailto:kody@kody.codes"
-						variant="secondary"
-						size="lg"
-						css={teamsInviteButtonCss}
-					>
-						Email us
-					</Button>
 				</section>
 			</div>
 
@@ -304,29 +274,18 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 				<p css={limitsFootnoteCss} data-credits-story>
 					Pro includes the usage in the table. Need more? Add prepaid credits
 					and keep going until they run out. Free stops at its execute caps and
-					other hard limits (fetches, job runs, email, and storage). On Free,
-					monthly Worker compute and Rows read are guidelines: they never charge
-					you or stop runs.
+					other hard limits (fetches, job runs, email, and storage).
 				</p>
 				<p css={limitsFootnoteCss} data-credits-small-print>
-					Usage beyond your included amount is charged from credits (Worker
-					compute and Rows read). On credits, daily and weekly limits go up to{' '}
-					{creditsUnlockMultiplier}× Pro&rsquo;s include, capped at the
-					&ldquo;Pro + credits&rdquo; column. When credits run out, usage past
-					the include stops. No overage invoices.
+					On credits, daily and weekly limits go up to {creditsUnlockMultiplier}
+					× Pro&rsquo;s include, capped at the &ldquo;Pro + credits&rdquo;
+					column. When credits run out, usage past the include stops. No overage
+					invoices.
 				</p>
 				<p css={limitsFootnoteCss} data-credits-seats>
 					In an organization, daily and weekly limits are one shared pool for
-					everyone. Each paid seat adds the Pro unique execute workers, outbound
-					fetches, job runs, and automation invocations (and their &ldquo;Pro +
-					credits&rdquo; caps) to the pool, and raises the execute runaway brake
-					(300 calls per minute per seat). Credits come from one organization
-					wallet.
-				</p>
-				<p css={limitsFootnoteCss}>
-					Unique execute workers and outbound fetches count per day and per
-					week; whichever window fills first applies. Durable Object duration is
-					unmetered.
+					everyone. Each paid seat adds to the pool. Credits come from one
+					organization wallet.
 				</p>
 			</section>
 
@@ -536,38 +495,6 @@ const planPillButtonCss: CSSObject = {
 
 const planGhostButtonCss: CSSObject = {
 	...planButtonSizeCss,
-}
-
-const teamsInviteCss: CSSObject = {
-	...getSurfaceCardCss(),
-	gridColumn: '1 / -1',
-	display: 'flex',
-	flexDirection: 'row' as const,
-	alignItems: 'center',
-	justifyContent: 'space-between',
-	gap: spacing.md,
-	textAlign: 'left' as const,
-	borderRadius: `calc(${radius.card} + 4px)`,
-	padding: `clamp(${spacing.lg}, 3vw, ${spacing.xl})`,
-	'@media (max-width: 680px)': {
-		flexDirection: 'column' as const,
-		alignItems: 'stretch',
-		textAlign: 'center' as const,
-	},
-}
-
-const teamsInviteCopyCss: CSSObject = {
-	...planCopyCss,
-	maxWidth: '62ch',
-}
-
-const teamsInviteButtonCss: CSSObject = {
-	...planButtonSizeCss,
-	marginTop: 0,
-	flexShrink: 0,
-	'@media (max-width: 680px)': {
-		marginTop: spacing.sm,
-	},
 }
 
 /* One honest table, no marketing checkmarks. Spec-sheet measure - narrow

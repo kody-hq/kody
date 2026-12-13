@@ -1,5 +1,9 @@
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
+import {
+	listScopeIncludes,
+	loadResourceListScope,
+} from '#worker/authorization/authorize.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	buildMcpServerStatusView,
@@ -40,17 +44,29 @@ export async function loadAccountMcpServersData(input: {
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
-	const [settings, savedPackages] = await Promise.all([
-		listMcpServerSettings({ env: input.env, userId }),
-		input.packageOptions
-			? input.packageOptions.approvalPackageId
-				? getSavedPackageById(input.env.APP_DB, {
-						userId,
-						packageId: input.packageOptions.approvalPackageId,
-					}).then((entry) => (entry ? [entry] : []))
-				: []
-			: listSavedPackagesByUserId(input.env.APP_DB, { userId }),
-	])
+	const approvalPackageId = input.packageOptions?.approvalPackageId?.trim()
+	const scopeContext = { env: input.env, request: input.user.request }
+	const [allSettings, allSavedPackages, serverScope, packageScope] =
+		await Promise.all([
+			listMcpServerSettings({ env: input.env, userId }),
+			input.packageOptions
+				? approvalPackageId
+					? getSavedPackageById(input.env.APP_DB, {
+							userId,
+							packageId: approvalPackageId,
+						}).then((entry) => (entry ? [entry] : []))
+					: []
+				: listSavedPackagesByUserId(input.env.APP_DB, { userId }),
+			// The same scopes `mcpServerList` and package reads enforce.
+			loadResourceListScope(scopeContext, 'integration:read', 'credential'),
+			loadResourceListScope(scopeContext, 'package:read', 'package'),
+		])
+	const settings = allSettings.filter((setting) =>
+		listScopeIncludes(serverScope, setting.id),
+	)
+	const savedPackages = allSavedPackages.filter((entry) =>
+		listScopeIncludes(packageScope, entry.id),
+	)
 	const [marks, snapshot] =
 		settings.length > 0 && input.includeStatus !== false
 			? await Promise.all([

@@ -20,7 +20,7 @@ import {
 } from '#mcp/capabilities/packages/app-visit-target.ts'
 import { servePackageAppRequest } from '#worker/package-runtime/package-app-serve.ts'
 
-export const appOpenLinkCapabilityName = 'appOpenLink'
+const appOpenLinkCapabilityName = 'appOpenLink'
 
 const runtimeCallerErrorMessage =
 	'appOpenLink runs for a person or their agent. Call it from an interactive MCP session, execute, the Open API, or the kody CLI. Package app and job code cannot call it.'

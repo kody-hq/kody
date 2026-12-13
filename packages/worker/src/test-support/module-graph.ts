@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -89,7 +89,9 @@ export function createModuleBundleInput(input?: {
 }
 
 export async function createTemporaryModuleGraph(files: WorkerLoaderModules) {
-	const root = await mkdtemp(join(tmpdir(), 'kody-module-graph-'))
+	const root = await realpath(
+		await mkdtemp(join(tmpdir(), 'kody-module-graph-')),
+	)
 	for (const [filePath, source] of Object.entries(files)) {
 		if (typeof source !== 'string') {
 			throw new Error(`Expected string module source for ${filePath}.`)

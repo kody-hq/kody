@@ -90,9 +90,11 @@ export async function executeVerifyEmailChange({
 		}
 	}
 
-	const session = (await readLiveAuthSession(request, env)).parsed?.session
+	const parsed = (await readLiveAuthSession(request, env)).parsed
+	const session = parsed?.session
+	// Keep the session id so signing out still revokes pre-change copies.
 	const setCookie =
-		session?.stableUserId === result.stableUserId
+		session?.stableUserId === result.stableUserId && parsed?.sessionId
 			? await createAuthCookie(
 					{
 						stableUserId: session.stableUserId,
@@ -100,6 +102,8 @@ export async function executeVerifyEmailChange({
 						rememberMe: session.rememberMe,
 					},
 					isSecureRequest(request),
+					Date.now(),
+					parsed.sessionId,
 				)
 			: null
 

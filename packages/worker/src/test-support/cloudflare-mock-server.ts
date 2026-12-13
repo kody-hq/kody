@@ -20,7 +20,7 @@ type CloudflareMockMeta = {
 	artifactRepoCount?: unknown
 }
 
-export type CloudflareMockProbeResult =
+type CloudflareMockProbeResult =
 	| { ready: true }
 	| { ready: false; reason: string }
 
@@ -30,7 +30,7 @@ export type CloudflareMockProbeResult =
  * request then 503s or returns an empty body (`Unexpected end of JSON
  * input`) under a parallel `test:node` run.
  */
-export async function probeCloudflareMockReady(
+async function probeCloudflareMockReady(
 	origin: string,
 	token: string,
 	options?: { fetch?: typeof fetch; timeoutMs?: number },

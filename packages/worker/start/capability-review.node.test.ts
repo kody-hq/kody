@@ -184,7 +184,7 @@ test('pending review lists separate credential and public-serving approvals in t
 	expect(
 		html.match(/data-testid="package-pending-approval-approve"/g),
 	).toHaveLength(2)
-	expect(html).toContain('Approve and publish')
+	expect(html).toContain('Approve credential needs and publish')
 	expect(html).toContain('Approve and make internet-visible')
 	expect(html).toContain('data-testid="package-approve-capabilities"')
 })

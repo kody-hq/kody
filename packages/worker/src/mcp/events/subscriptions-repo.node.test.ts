@@ -137,6 +137,30 @@ test('upsert stores an encrypted secret and refreshes in place', async () => {
 	).resolves.toEqual([secretA])
 })
 
+test('team scope distinguishes the same key and is excluded from personal delivery', async () => {
+	const { sqlite, db } = createDb()
+	const personal = await save(db, key())
+	const personalWithNullScope = await buildMcpEventSubscriptionId(
+		key({ teamOrgId: null }),
+	)
+	const teamOrgId = ownerIdFromStored('team-org')
+	const team = await save(db, key({ teamOrgId }))
+	expect(personalWithNullScope).toBe(personal.id)
+	expect(team.id).not.toBe(personal.id)
+	expect(
+		sqlite
+			.prepare(`SELECT team_org_id FROM mcp_event_subscriptions WHERE id = ?`)
+			.get(team.id),
+	).toMatchObject({ team_org_id: teamOrgId })
+	const deliverable = await listDeliverableMcpEventSubscriptions({
+		db,
+		userId: personal.userId,
+		eventName: personal.eventName,
+		now,
+	})
+	expect(deliverable.map((item) => item.id)).toEqual([personal.id])
+})
+
 test('secret rotation co-signs with the previous secret only during the grace window', async () => {
 	const { db } = createDb()
 	const created = await save(db, key(), { secret: secretA })

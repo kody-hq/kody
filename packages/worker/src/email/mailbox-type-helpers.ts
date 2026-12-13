@@ -22,13 +22,13 @@ import {
 	type EmailProcessingStatus,
 } from './types.ts'
 
-export const mailboxDefaultPageSize = 100
-export const mailboxMaxPageSize = 500
+const mailboxDefaultPageSize = 100
+const mailboxMaxPageSize = 500
 
-export const mailboxExportThreadCursorPrefix = 'thread:'
-export const mailboxExportMessageCursorPrefix = 'message:'
-export const mailboxExportAttachmentCursorPrefix = 'attachment:'
-export const mailboxExportDeliveryEventCursorPrefix = 'delivery_event:'
+const mailboxExportThreadCursorPrefix = 'thread:'
+const mailboxExportMessageCursorPrefix = 'message:'
+const mailboxExportAttachmentCursorPrefix = 'attachment:'
+const mailboxExportDeliveryEventCursorPrefix = 'delivery_event:'
 
 export const mailboxBlobRefRawMimeCursorPrefix = 'raw_mime:'
 export const mailboxBlobRefAttachmentCursorPrefix = 'attachment:'
@@ -49,7 +49,7 @@ export const mailboxSubscriptionEffectStateValues = statesOf(
 export type MailboxSubscriptionEffectState = InboundSubscriptionEffectState
 
 /** Canonical UTC ISO-8601 with milliseconds — lexical order matches time order. */
-export const mailboxCanonicalIsoTimestampPattern =
+const mailboxCanonicalIsoTimestampPattern =
 	/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
 export type MailboxListCursorPayload = {

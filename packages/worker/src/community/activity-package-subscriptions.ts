@@ -45,5 +45,6 @@ export async function dispatchCommunityActivityRecordedSubscriptionEvent(input: 
 		actorTokenId: communityActivitySubscriptionActorTokenId,
 		retryDiscoveryFailures: true,
 		retryInvocationInfrastructureFailures: true,
+		deferInProgressInvocations: true,
 	})
 }

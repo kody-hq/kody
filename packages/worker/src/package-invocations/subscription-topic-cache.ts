@@ -1,8 +1,5 @@
 import { listPackageSubscriptions } from '#worker/package-registry/manifest.ts'
-import {
-	listSavedPackagesByIds,
-	listSavedPackagesByUserId,
-} from '#worker/package-registry/repo.ts'
+import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { loadManifestsForSavedPackages } from './saved-package-manifest-discovery.ts'
 
@@ -21,9 +18,9 @@ import { loadManifestsForSavedPackages } from './saved-package-manifest-discover
  * write the map.
  */
 
-export const packageSubscriptionTopicMapVersion = 1
-export const packageSubscriptionTopicMapPrefix = 'package-subscription-topics'
-export const packageSubscriptionTopicGenerationPrefix =
+const packageSubscriptionTopicMapVersion = 1
+const packageSubscriptionTopicMapPrefix = 'package-subscription-topics'
+const packageSubscriptionTopicGenerationPrefix =
 	'package-subscription-topics-gen'
 
 export type PackageSubscriptionTopicMap = {
@@ -34,7 +31,7 @@ export type PackageSubscriptionTopicMap = {
 	cachedAt: string
 }
 
-export type PackageSubscriptionTopicScanResult = {
+type PackageSubscriptionTopicScanResult = {
 	map: PackageSubscriptionTopicMap
 	manifestLoadFailures: number
 }
@@ -149,7 +146,7 @@ const generationTokenBytes = 6
  * `Number.MAX_SAFE_INTEGER` so KV stringification is exact. Never mints 0: a
  * missing key reads as 0.
  */
-export function mintPackageSubscriptionTopicGeneration(): number {
+function mintPackageSubscriptionTopicGeneration(): number {
 	const bytes = new Uint8Array(generationTokenBytes)
 	crypto.getRandomValues(bytes)
 	let value = 0
@@ -185,7 +182,7 @@ export async function bumpPackageSubscriptionTopicGeneration(input: {
  * Scan every saved package manifest for the user and build the topic map.
  * Callers must not write the map when `manifestLoadFailures > 0`.
  */
-export async function scanPackageSubscriptionTopicMap(input: {
+async function scanPackageSubscriptionTopicMap(input: {
 	env: SubscriptionTopicCacheEnv
 	baseUrl: string
 	userId: string
@@ -393,49 +390,6 @@ export async function getOrFillPackageSubscriptionTopicMap(input: {
 		}
 	}
 	return scanned.map
-}
-
-/**
- * Resolve candidate package ids for a topic from the per-user map (hit or
- * miss-fill). When KV is unavailable, returns null so callers can fall back to
- * a full uncached scan.
- */
-export async function resolvePackageIdsForSubscriptionTopic(input: {
-	env: SubscriptionTopicCacheEnv
-	baseUrl: string
-	userId: string
-	topic: string
-}): Promise<Array<string> | null> {
-	if (!getSubscriptionTopicKv(input.env)) return null
-	const map = await getOrFillPackageSubscriptionTopicMap(input)
-	return map.byTopic[input.topic] ?? []
-}
-
-export async function listSavedPackagesForSubscriptionTopic(input: {
-	env: SubscriptionTopicCacheEnv
-	baseUrl: string
-	userId: string
-	topic: string
-}): Promise<{
-	savedPackages: Array<SavedPackageRecord>
-	/**
-	 * True when the topic map was consulted (hit or miss-fill). False when KV
-	 * was unavailable and the caller must scan every saved package.
-	 */
-	usedTopicMap: boolean
-}> {
-	const packageIds = await resolvePackageIdsForSubscriptionTopic(input)
-	if (packageIds === null) {
-		return { savedPackages: [], usedTopicMap: false }
-	}
-	if (packageIds.length === 0) {
-		return { savedPackages: [], usedTopicMap: true }
-	}
-	const savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
-		userId: input.userId,
-		packageIds,
-	})
-	return { savedPackages, usedTopicMap: true }
 }
 
 /**

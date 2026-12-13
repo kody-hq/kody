@@ -5,7 +5,7 @@ import {
 	formatMarkdownInlineCode,
 } from './markdown-safety.ts'
 
-export const makingGreatAppsGuideEntity = 'guide:making_great_apps'
+const makingGreatAppsGuideEntity = 'guide:making_great_apps'
 
 const appNouns = new Set([
 	'app',

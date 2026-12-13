@@ -7,8 +7,9 @@
  * user-scope bucket; this file picks the rows, reviews what still uses them,
  * and adds the credential rows the engine does not know about.
  *
- * The entry row moves as is, so its id, kind, provider, host approvals,
- * capabilities, allowed packages and fill placement carry over exactly.
+ * Apart from re-sealing and changing buckets, moving an entry preserves its
+ * id, kind, provider, host approvals, capabilities, allowed packages and fill
+ * placement.
  * Local reads and raw signing reset to off. Platform OAuth connections
  * keep their grant and id; BYO OAuth connections and MCP servers stay.
  */
@@ -23,7 +24,17 @@ import type {
 	OrgTransferRow,
 	OrgTransferSnapshot,
 } from '#worker/org-transfer/snapshot.ts'
-import { scanPackagesCredentialUse } from './credential-use.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	createCredentialUseOwnerMetadataReader,
+	isCallerScopesDeferral,
+	scanPackagesCredentialUse,
+	workflowCredentialUsePageSize,
+} from './credential-use.ts'
+import {
+	createCallerScopePass,
+	type CallerScopePaging,
+} from './credential-caller-scopes.ts'
 import {
 	filterTransferMappings,
 	type ScanMappingRow,
@@ -31,6 +42,8 @@ import {
 
 const inJson = (column: string, param: string) =>
 	`${column} IN (SELECT value FROM json_each(${param}))`
+
+const credentialSourcePackagePageSize = 128
 
 /** Any of a JSON id array column's values is in the bound JSON set. */
 const jsonArrayHits = (column: string, param: string) =>
@@ -73,7 +86,7 @@ async function rows<T = OrgTransferRow>(
  * bucket yet. Deterministic, so a dry run and its apply plan the same rows;
  * the batch creates it (foreign keys are deferred to commit).
  */
-export function credentialTransferTargetBucketId(toOrgId: string) {
+function credentialTransferTargetBucketId(toOrgId: string) {
 	return `transfer-user-bucket:${toOrgId}`
 }
 
@@ -225,9 +238,9 @@ export function narrowCredentialTransferRows(
 	}
 }
 
-export type CredentialTransferOwner = 'personal' | 'org'
+type CredentialTransferOwner = 'personal' | 'org'
 
-export type CredentialTransferCredential = {
+type CredentialTransferCredential = {
 	id: string
 	name: string
 	kind: string
@@ -259,7 +272,7 @@ export type CredentialTransferCredential = {
 	grant_revision?: string
 }
 
-export type CredentialTransferSourceUser = {
+type CredentialTransferSourceUser = {
 	credential: string
 	kind:
 		| 'mapping'
@@ -331,12 +344,9 @@ export async function reviewCredentialTransfer(input: {
 }> {
 	const { plan, snapshot } = input
 	const { from, to } = plan
-	const db = input.env.APP_DB
 	const clashes: Array<OrgTransferFinding> = []
 	const blockers: Array<OrgTransferFinding> = []
-	const warnings: Array<OrgTransferFinding> = []
 	const ids = [...input.credentialIds].toSorted()
-	const packageIdsJson = JSON.stringify([...input.packageIds])
 
 	const buckets = new Map(
 		snapshot.source.secret_buckets.map((row) => [text(row, 'id'), row]),
@@ -349,12 +359,6 @@ export async function reviewCredentialTransfer(input: {
 	const integrationById = new Map(
 		snapshot.source.user_integrations.map((row) => [text(row, 'id'), row]),
 	)
-	const moved = new Map(
-		movedCredentialRows(plan).map((row) => [text(row, 'id'), row]),
-	)
-	const movedIds = new Set(moved.keys())
-	const idsJson = JSON.stringify([...movedIds])
-	const nameOf = (id: string) => text(moved.get(id) ?? {}, 'name') || id
 	for (const id of ids) {
 		const entry = entryById.get(id)
 		const integration = integrationById.get(id)
@@ -395,17 +399,77 @@ export async function reviewCredentialTransfer(input: {
 		}
 	}
 
+	const review = await reviewCredentialTransferRows({
+		...input,
+		from,
+		to,
+		moves: plan.moves,
+		movedGrantIds: new Set(plan.moves.grants.map((row) => text(row, 'id'))),
+	})
+	return {
+		...review,
+		clashes: [...clashes, ...review.clashes],
+		blockers: [...blockers, ...review.blockers],
+	}
+}
+
+export async function reviewCredentialRemoval(input: {
+	env: Env
+	from: OrgTransferPlan['from']
+	to: OrgTransferPlan['to']
+	connections: Array<OrgTransferRow>
+}) {
+	return reviewCredentialTransferRows({
+		...input,
+		credentialIds: new Set(input.connections.map((row) => text(row, 'id'))),
+		packageIds: new Set(),
+		moves: {
+			user_integrations: input.connections,
+			secret_entries: [],
+			saved_packages: [],
+		},
+		movedGrantIds: new Set(),
+		removing: true,
+	})
+}
+
+async function reviewCredentialTransferRows(input: {
+	env: Env
+	from: OrgTransferPlan['from']
+	to: OrgTransferPlan['to']
+	moves: Pick<
+		OrgTransferPlan['moves'],
+		'user_integrations' | 'secret_entries' | 'saved_packages'
+	>
+	movedGrantIds: ReadonlySet<string>
+	credentialIds: ReadonlySet<string>
+	packageIds: ReadonlySet<string>
+	removing?: boolean
+}) {
+	const { from, to, moves } = input
+	const db = input.env.APP_DB
+	const clashes: Array<OrgTransferFinding> = []
+	const blockers: Array<OrgTransferFinding> = []
+	const warnings: Array<OrgTransferFinding> = []
+	const ids = [...input.credentialIds].toSorted()
+	const packageIdsJson = JSON.stringify([...input.packageIds])
+	const moved = new Map(
+		[...moves.secret_entries, ...moves.user_integrations].map((row) => [
+			text(row, 'id'),
+			row,
+		]),
+	)
+	const movedIds = new Set(moved.keys())
+	const idsJson = JSON.stringify([...movedIds])
+	const nameOf = (id: string) => text(moved.get(id) ?? {}, 'name') || id
 	const persons = await personalOrgPersons(db, [from.id, to.id])
 	const fromPerson = persons.get(from.id) ?? null
 	const toPerson = persons.get(to.id) ?? null
 	const movedPackageNames = new Map(
-		plan.moves.saved_packages.map((row) => [
-			text(row, 'id'),
-			text(row, 'name'),
-		]),
+		moves.saved_packages.map((row) => [text(row, 'id'), text(row, 'name')]),
 	)
 	const movedKodyIds = new Set(
-		plan.moves.saved_packages.map((row) => text(row, 'kody_id').toLowerCase()),
+		moves.saved_packages.map((row) => text(row, 'kody_id').toLowerCase()),
 	)
 
 	const [
@@ -542,8 +606,7 @@ export async function reviewCredentialTransfer(input: {
 			movedIds.has(id),
 		)
 		if (input.packageIds.has(packageId)) {
-			// A trigger mapping fails whole when one id is missing, so a
-			// mapping moves only with every credential it names.
+			// Move the mapping only when every credential it names moves.
 			const left = stringList(row['credential_ids_json']).filter(
 				(id) => !movedIds.has(id),
 			)
@@ -601,9 +664,8 @@ export async function reviewCredentialTransfer(input: {
 		}
 	}
 
-	const movedGrantIds = new Set(plan.moves.grants.map((row) => text(row, 'id')))
 	for (const row of grants) {
-		if (movedGrantIds.has(text(row, 'id'))) continue
+		if (input.movedGrantIds.has(text(row, 'id'))) continue
 		const id = text(row, 'resource_id')
 		used(
 			{
@@ -620,6 +682,15 @@ export async function reviewCredentialTransfer(input: {
 		const id = text(row, 'credential_id')
 		const orgId = text(row, 'org_id')
 		const grantor = text(row, 'user_id')
+		if (input.removing) {
+			if (fromPerson !== null && grantor === fromPerson) {
+				used(
+					{ credential: nameOf(id), kind: 'org_grant', subject: orgId },
+					`${nameOf(id)} is a personal credential granted to org ${orgId}, which would lose it; revoke that grant first.`,
+				)
+			}
+			continue
+		}
 		const live =
 			(fromPerson !== null && grantor === fromPerson) ||
 			(toPerson !== null && grantor === toPerson)
@@ -685,10 +756,10 @@ export async function reviewCredentialTransfer(input: {
 		}
 	}
 
-	// Older webhooks and secret providers name the secret instead of its id.
+	// Older secret providers name the secret instead of its id.
 	const nameReferences = (
 		await Promise.all(
-			plan.moves.secret_entries.map(async (row) =>
+			moves.secret_entries.map(async (row) =>
 				(
 					await listKnownSecretNameReferences({
 						db,
@@ -704,10 +775,7 @@ export async function reviewCredentialTransfer(input: {
 		used(
 			{
 				credential: name,
-				kind:
-					reference.kind === 'webhook-verification'
-						? 'webhook'
-						: 'secret_provider',
+				kind: 'secret_provider',
 				subject: reference.label,
 			},
 			`${reference.label} in @${from.slug} looks ${name} up by name; move its package in the same batch or point it at another secret first.`,
@@ -905,6 +973,73 @@ export type CredentialSourceUsageScan = {
 	stopped_at: { package_id: string; package: string; reason: string } | null
 }
 
+export function credentialSourceUsageDryRunRefusals(
+	scan: CredentialSourceUsageScan,
+	fromSlug: string,
+	cursor: string | null,
+): Array<OrgTransferFinding> {
+	const findings = [...scan.blockers]
+	if (scan.unknown.length > 0)
+		findings.push(credentialUseUnknownFinding(scan.unknown, fromSlug))
+	if (scan.next_cursor !== null) {
+		const subject = scan.stopped_at?.package ?? scan.next_cursor
+		findings.push({
+			code: 'credential_use_unscanned',
+			table: 'saved_packages',
+			subject,
+			message:
+				scan.next_cursor === cursor &&
+				isCallerScopesDeferral(scan.stopped_at?.reason)
+					? `The credential-use scan stopped at ${subject}: caller scopes did not finish computing in time (${scan.stopped_at?.reason}). This is transient and not a complete consumer list. Run the dry run again with the same credentialUseCursor.`
+					: scan.next_cursor === cursor
+						? `The credential-use scan made no progress at ${subject} (${scan.stopped_at?.reason ?? 'unknown reason'}). This is not a complete consumer list. Run a credential-only dry run to give the scan more time, or report the stalled cursor if that still stalls.`
+						: `The credential-use scan stopped at ${subject}. This is not a complete consumer list. Continue the dry run with credential_use_scan.next_cursor.`,
+		})
+	}
+	return findings
+}
+
+/** Owner-wide metadata shared by pages of a single pass under the write leases. */
+export function createCredentialSourceUsagePass(env: Env, ownerId: string) {
+	const loadCredentials = () =>
+		listOrgReachableCredentials({
+			db: env.APP_DB,
+			orgId: ownerId as OwnerId,
+		})
+	const ownerMetadata = createCredentialUseOwnerMetadataReader(
+		env.APP_DB,
+		ownerId,
+	)
+	let credentials: ReturnType<typeof listOrgReachableCredentials> | undefined
+	const digest = (
+		metadata: string,
+		descriptors: Awaited<NonNullable<typeof credentials>>,
+	) =>
+		sha256Hex(
+			JSON.stringify([
+				metadata,
+				descriptors.toSorted((a, b) => a.id.localeCompare(b.id)),
+			]),
+		)
+	return {
+		readCredentials: () => (credentials ??= loadCredentials()),
+		callerScopes: createCallerScopePass(),
+		readOwnerMetadata: ownerMetadata.read,
+		async snapshotDigest() {
+			const metadata = await ownerMetadata.snapshotDigest()
+			return metadata && credentials
+				? digest(metadata, await credentials)
+				: null
+		},
+		async currentDigest() {
+			return digest(
+				await ownerMetadata.currentDigest(),
+				await loadCredentials(),
+			)
+		},
+	}
+}
+
 /**
  * Code in packages that stay in the source that names or auto-resolves a
  * moved credential, including through imports, a page at a time in package
@@ -924,35 +1059,42 @@ export async function scanCredentialSourceUsage(input: {
 	onlyPackageIds?: ReadonlySet<string>
 	/** Return digests only, reading no bundles. */
 	digestsOnly?: boolean
+	maxPackages?: number
+	callerScopePaging?: CallerScopePaging
+	pass?: ReturnType<typeof createCredentialSourceUsagePass>
 }): Promise<CredentialSourceUsageScan> {
 	const { from } = input
+	const pageSize = input.maxPackages ?? credentialSourcePackagePageSize
 	const sourceUsers: Array<CredentialTransferSourceUser> = []
 	const blockers: Array<OrgTransferFinding> = []
 	const warnings: Array<OrgTransferFinding> = []
 	const unknownUsage: CredentialSourceUsageScan['unknown'] = []
-	const listedPackages = await rows<{
-		id: string
-		name: string
-		sourceId: string
-	}>(
-		input.env.APP_DB,
-		`SELECT id, name, source_id AS sourceId FROM saved_packages
+	const sourcePackages =
+		input.credentialIds.size === 0
+			? []
+			: await rows<{
+					id: string
+					name: string
+					sourceId: string
+				}>(
+					input.env.APP_DB,
+					`SELECT id, name, source_id AS sourceId FROM saved_packages
 		 WHERE user_id = ?1 AND deleted_at IS NULL AND source_id IS NOT NULL
 		   AND NOT ${inJson('id', '?2')} AND id >= ?3
-		 ORDER BY id`,
-		from.id,
-		JSON.stringify([...input.packageIds]),
-		input.cursor ?? '',
-	)
-	const only = input.onlyPackageIds
-	const sourcePackages = only
-		? listedPackages.filter((pkg) => only.has(pkg.id))
-		: listedPackages
+		   ${input.onlyPackageIds ? `AND ${inJson('id', '?4')}` : ''}
+		 ORDER BY id LIMIT ${pageSize + 1}`,
+					from.id,
+					JSON.stringify([...input.packageIds]),
+					input.cursor ?? '',
+					...(input.onlyPackageIds
+						? [JSON.stringify([...input.onlyPackageIds])]
+						: []),
+				)
 	const cacheBound = Boolean(
 		(input.env as Env & { CREDENTIAL_USE_CACHE_KV?: KVNamespace })
 			.CREDENTIAL_USE_CACHE_KV,
 	)
-	if (input.credentialIds.size === 0 || sourcePackages.length === 0) {
+	if (sourcePackages.length === 0) {
 		return {
 			scanned: 0,
 			next_cursor: null,
@@ -966,23 +1108,29 @@ export async function scanCredentialSourceUsage(input: {
 			stopped_at: null,
 		}
 	}
-	const credentials = await listOrgReachableCredentials({
-		db: input.env.APP_DB,
-		orgId: from.id as OwnerId,
-	})
+	const credentials = await (input.pass?.readCredentials() ??
+		listOrgReachableCredentials({
+			db: input.env.APP_DB,
+			orgId: from.id as OwnerId,
+		}))
 	const scanned = await scanPackagesCredentialUse({
 		env: input.env,
 		ownerId: from.id,
-		packages: sourcePackages,
+		packages: sourcePackages.slice(0, pageSize),
+		excludedAppPackageIds: input.packageIds,
 		credentials,
 		budget: input.budget,
 		nowMs: input.nowMs,
 		digestsOnly: input.digestsOnly,
+		callerScopePaging: input.callerScopePaging,
+		readOwnerMetadata: input.pass?.readOwnerMetadata,
+		callerScopePass: input.pass?.callerScopes,
 	})
-	const firstDeferred = scanned.find((usage) => usage.deferred)
-	const sourceUsage = firstDeferred
-		? scanned.filter((usage) => usage.package_id < firstDeferred.package_id)
-		: scanned
+	const deferredIndex = scanned.findIndex((usage) => usage.deferred)
+	const firstDeferred = deferredIndex < 0 ? undefined : scanned[deferredIndex]
+	const sourceUsage =
+		deferredIndex < 0 ? scanned : scanned.slice(0, deferredIndex)
+	const nextPackage = sourcePackages[pageSize]
 	const used = (user: CredentialTransferSourceUser, message: string) => {
 		sourceUsers.push(user)
 		blockers.push({
@@ -1036,7 +1184,7 @@ export async function scanCredentialSourceUsage(input: {
 
 	return {
 		scanned: sourceUsage.length,
-		next_cursor: firstDeferred?.package_id ?? null,
+		next_cursor: firstDeferred?.package_id ?? nextPackage?.id ?? null,
 		source_users: sourceUsers,
 		unknown: unknownUsage,
 		blockers,
@@ -1050,12 +1198,22 @@ export async function scanCredentialSourceUsage(input: {
 					package: firstDeferred.package,
 					reason: firstDeferred.unknown_reason ?? 'not scanned (scan budget)',
 				}
-			: null,
+			: nextPackage
+				? {
+						package_id: nextPackage.id,
+						package: nextPackage.name,
+						reason: 'package page limit',
+					}
+				: null,
 	}
 }
 
-/** Far under Workflows' 10,000-step limit; a page covers hundreds of packages. */
 export const orgTransferApplyMaxScanPages = 500
+/** Preserve the coverage of the wider pages within the 10,000-step limit. */
+export const workflowCredentialUseMaxPages = Math.ceil(
+	(orgTransferApplyMaxScanPages * credentialSourcePackagePageSize) /
+		workflowCredentialUsePageSize,
+)
 
 /** What a credential-use scan page keeps: ids, names, cursors and digests. */
 export type CredentialSourceUsagePage = Pick<
@@ -1100,6 +1258,7 @@ export type CredentialSourceUsageProgress = {
  */
 export async function driveCredentialSourceUsageScan(input: {
 	from: { slug: string }
+	maxPages?: number
 	runPage: (
 		cursor: string | null,
 		page: number,
@@ -1109,6 +1268,7 @@ export async function driveCredentialSourceUsageScan(input: {
 		progress: CredentialSourceUsageProgress,
 	) => Promise<OrgTransferFinding | null>
 	onPage?: (page: CredentialSourceUsagePage) => void
+	keepDigests?: boolean
 }): Promise<{
 	refusals: Array<OrgTransferFinding>
 	progress: CredentialSourceUsageProgress
@@ -1135,12 +1295,13 @@ export async function driveCredentialSourceUsageScan(input: {
 		digests,
 	})
 	let cursor: string | null = null
+	const maxPages = input.maxPages ?? orgTransferApplyMaxScanPages
 	do {
-		if (progress.pages >= orgTransferApplyMaxScanPages) {
+		if (progress.pages >= maxPages) {
 			return done([
 				{
 					code: 'credential_use_unscanned',
-					message: `The credential-use scan of @${input.from.slug} did not finish in ${orgTransferApplyMaxScanPages} pages (stopped at cursor ${cursor}); nothing moved. Applying again would stop at the same place, so report the cursor to the Kody team instead of retrying.`,
+					message: `The credential-use scan of @${input.from.slug} did not finish in ${maxPages} pages (stopped at cursor ${cursor}); nothing moved. Applying again would stop at the same place, so report the cursor to the Kody team instead of retrying.`,
 					table: 'saved_packages',
 					subject: cursor ?? undefined,
 				},
@@ -1156,13 +1317,17 @@ export async function driveCredentialSourceUsageScan(input: {
 		progress.cache_bound &&= page.cache_bound
 		blockers.push(...page.blockers)
 		unknown.push(...page.unknown)
-		for (const [id, digest] of page.digests) digests.set(id, digest)
+		if (input.keepDigests !== false)
+			for (const [id, digest] of page.digests) digests.set(id, digest)
 		input.onPage?.(page)
 		if (page.next_cursor !== null && page.next_cursor === from) {
 			// A caller's own cap running out explains the stall better.
 			const capped = await input.stop?.(page.next_cursor, progress)
 			if (capped) return done([capped])
 			const at = page.stopped_at
+			if (isCallerScopesDeferral(at?.reason)) {
+				return done([callerScopesUnscannedFinding(input.from.slug)])
+			}
 			return done([
 				{
 					code: 'credential_use_unscanned',
@@ -1175,6 +1340,38 @@ export async function driveCredentialSourceUsageScan(input: {
 		cursor = page.next_cursor
 	} while (cursor !== null)
 	return done([])
+}
+
+/** Caller scopes remained unavailable, leaving the source scan incomplete. */
+export function callerScopesUnscannedFinding(slug: string): OrgTransferFinding {
+	return {
+		code: 'credential_use_unscanned',
+		message: `The credential-use scan of @${slug} could not compute which callers can run its packages within the caller-scope budget. Nothing moved. This is transient: apply again.`,
+		table: 'saved_packages',
+		subject: `@${slug}`,
+	}
+}
+
+export async function credentialScopeStallPackage(
+	env: Env,
+	ownerId: string,
+	cursor: string,
+	movingPackageIds: Iterable<string>,
+) {
+	try {
+		const row = await env.APP_DB.prepare(
+			`SELECT name FROM saved_packages
+		 WHERE user_id = ? AND deleted_at IS NULL AND source_id IS NOT NULL
+		   AND id >= ? AND id NOT IN (SELECT value FROM json_each(?))
+		 ORDER BY id LIMIT 1`,
+		)
+			.bind(ownerId, cursor, JSON.stringify([...movingPackageIds]))
+			.first<{ name: string }>()
+		return row?.name
+	} catch (error) {
+		reportHandledError('package-transfer-stalled-package-lookup', error)
+		return undefined
+	}
 }
 
 export function credentialUseUnknownFinding(

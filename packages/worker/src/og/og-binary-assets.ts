@@ -165,12 +165,6 @@ function requireCache(): OgBinaryAssetCache {
 	return cache
 }
 
-/** Test hook: clears the per-isolate OG binary asset cache. */
-export function resetOgBinaryAssetsCache() {
-	cache = null
-	assetLoads.clear()
-}
-
 /** Fetch and cache OG fonts and art. Requires the ASSETS binding. */
 export async function ensureOgBinaryAssetsReady(input: {
 	assets: OgAssetsFetcher | undefined

@@ -7,7 +7,7 @@ import type {
 } from '../types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const ambientStorageToPackageStorageCodemodId =
+const ambientStorageToPackageStorageCodemodId =
 	'0001-ambient-storage-to-package-storage'
 
 const ambientStorageDetectMessage =

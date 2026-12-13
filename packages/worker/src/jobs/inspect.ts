@@ -21,18 +21,42 @@ import type { JobSourceInspection, JobView } from './types.ts'
  * first cold-isolate capability dispatch.
  */
 export async function listJobs(
-	input: { env: Env; userId: OwnerId } & JobRowsForUserOptions,
+	input: {
+		env: Env
+		userId: OwnerId
+		/** Only these jobs count toward `limit`/`offset` and get hydrated. */
+		visibleJobIds?: ReadonlySet<string>
+	} & JobRowsForUserOptions,
 ) {
-	const { env: _env, userId, ...options } = input
-	const rows = await jobsData(input.env).listJobsForUser({
-		userId,
-		...options,
-	})
+	const { env: _env, userId, visibleJobIds, ...options } = input
+	const rows = visibleJobIds
+		? await listVisibleJobRows({
+				env: input.env,
+				userId,
+				visibleJobIds,
+				options,
+			})
+		: await jobsData(input.env).listJobsForUser({ userId, ...options })
 	return hydrateJobViewsFromRunLog({
 		env: input.env,
 		userId: input.userId,
 		jobs: rows.map((row) => toJobView(row.record)),
 	})
+}
+
+async function listVisibleJobRows(input: {
+	env: Env
+	userId: OwnerId
+	visibleJobIds: ReadonlySet<string>
+	options: JobRowsForUserOptions
+}) {
+	const { limit, offset = 0, ...options } = input.options
+	const rows = await jobsData(input.env).listJobsForUser({
+		userId: input.userId,
+		...options,
+	})
+	const visible = rows.filter((row) => input.visibleJobIds.has(row.record.id))
+	return visible.slice(offset, limit === undefined ? undefined : offset + limit)
 }
 
 export async function getJob(input: {

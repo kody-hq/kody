@@ -8,6 +8,28 @@ import { runtimeModulePath } from './module-graph-paths.ts'
 const packageId = '2cc996d8-c0f5-4339-a6c1-9b6206123e96'
 const dependencyPackageId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
 
+test.each([
+	{ stamp: packageId, expected: packageId },
+	{ stamp: dependencyPackageId, expected: null },
+])(
+	'an inlined realtime facade preserves only an unambiguous package stamp',
+	async ({ stamp, expected }) => {
+		const source = inlinedDropboxStyleBundle().replace(
+			'var __kodyPackageRuntimeDefault',
+			`var __kodyPackageRealtime = __kodyCreatePackageBoundRealtime(${JSON.stringify(stamp)});
+var __kodyPackageRuntimeDefault`,
+		)
+		const result = await rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'published/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		})
+		expect(result.source).toContain(
+			`realtime: __kodyCreatePackageBoundRealtime(${JSON.stringify(expected)})(),`,
+		)
+	},
+)
+
 function inlinedDropboxStyleBundle() {
 	return `// virtual:.__kody_virtual__/runtime.js
 import { AsyncLocalStorage } from "node:async_hooks";

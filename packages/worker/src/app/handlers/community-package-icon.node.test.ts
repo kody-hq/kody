@@ -1,5 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -106,6 +109,25 @@ function createEnv() {
 	insertOrg.run('org-acme', 'acme', 'Acme', now, now)
 	insertMembership.run('org-acme', 'owner-1', 'owner', now)
 	insertMembership.run('org-acme', 'other-1', 'member', now)
+	const insertGrant = sqlite.prepare(
+		`INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, deleted_at
+		) VALUES (?, 'owner-1', 'org', 'owner-1', 'user', ?, NULL, 'owner-1', ?, ?, NULL)`,
+	)
+	const insertPermission = sqlite.prepare(
+		`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
+	)
+	for (const [personId, permission] of [
+		['runner-1', 'package:execute'],
+		['reader-1', 'package:read'],
+	] as const) {
+		insertOrg.run(personId, personId, personId, now, now)
+		insertMembership.run(personId, personId, 'owner', now)
+		insertMembership.run('owner-1', personId, 'member', now)
+		insertGrant.run(`grant-${personId}`, personId, now, now)
+		insertPermission.run(`grant-${personId}`, permission)
+	}
 	return { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 }
 
@@ -313,7 +335,7 @@ test('plain repo identity icons fall back when the slug is not a package', async
 	)
 })
 
-test('private plain repo icons require org membership and use a private cache', async () => {
+test('private plain repo icons require org-wide package:read and use a private cache', async () => {
 	stubPlainRepoLookup({ isPrivate: true })
 	mocks.readAuthenticatedAppUser.mockResolvedValue({
 		mcpUser: { userId: ownerIdFromStored('owner-1') },
@@ -329,6 +351,18 @@ test('private plain repo icons require org membership and use a private cache', 
 	mocks.readAuthenticatedAppUser.mockResolvedValue(null)
 	expect((await callHandler('idx-1')).status).toBe(404)
 	expect(mocks.serveIdentityIcon).not.toHaveBeenCalled()
+
+	// Membership alone (execute-only) is not enough.
+	mocks.readAuthenticatedAppUser.mockResolvedValue({
+		mcpUser: { userId: personIdFromStored('runner-1'), username: 'runner-1' },
+	})
+	expect((await callHandler('idx-1')).status).toBe(404)
+	expect(mocks.serveIdentityIcon).not.toHaveBeenCalled()
+
+	mocks.readAuthenticatedAppUser.mockResolvedValue({
+		mcpUser: { userId: personIdFromStored('reader-1'), username: 'reader-1' },
+	})
+	expect((await callHandler('idx-1')).status).toBe(200)
 })
 
 test('plain repo identity icons reject stale commits', async () => {

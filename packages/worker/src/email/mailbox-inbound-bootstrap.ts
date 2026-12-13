@@ -61,7 +61,7 @@ function hasNoInboundAuthorityState(
 	)
 }
 
-export function isPreClaimAuditSnapshot(
+function isPreClaimAuditSnapshot(
 	event: MailboxDeliveryEventInput | MailboxDeliveryEventRecord,
 ) {
 	if (

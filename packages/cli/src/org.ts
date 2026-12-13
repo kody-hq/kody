@@ -95,6 +95,13 @@ export function useOrg(
 	mcpUrl: string = defaultMcpUrl,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	options?: { apiUrl?: string },
 ): MultiOrgCredentialStore {
-	return setActiveOrg(mcpUrl, orgSlugFromFlag(slug), backend, resolution)
+	return setActiveOrg(
+		mcpUrl,
+		orgSlugFromFlag(slug),
+		backend,
+		resolution,
+		options,
+	)
 }

@@ -51,6 +51,7 @@ import { mcpOauthScopes } from '#worker/mcp-oauth-scopes.ts'
 import { mcpOAuthResourceUri } from '#worker/oauth-provider-options.ts'
 import { stampFirstMcpConnected } from '#worker/identity/activation-stamps.ts'
 import { recordInboundMcpConnectionLastUsed } from '#worker/inbound-mcp-connection-last-used.ts'
+import { filePresenceClientForMcpName } from '#universal/file-presence-client.ts'
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { grantHasRetiredConnectionProfile } from '#worker/orgs/oauth-grant.ts'
@@ -109,7 +110,7 @@ export function buildProtectedResourceMetadata(origin: string) {
  * MCP clients do not reach it: the `/mcp` challenge and the path-aware
  * document both answer first, and tokens stay bound to `<origin>/mcp`.
  */
-export function buildOriginProtectedResourceMetadata(origin: string) {
+function buildOriginProtectedResourceMetadata(origin: string) {
 	return {
 		resource: origin,
 		authorization_servers: [origin],
@@ -275,7 +276,7 @@ export function withMcpCors(request: Request, response: Response) {
 	})
 }
 
-export function createEmailVerificationRequiredResponse(origin: string) {
+function createEmailVerificationRequiredResponse(origin: string) {
 	return Response.json(
 		{
 			error: 'email_verification_required',
@@ -287,7 +288,7 @@ export function createEmailVerificationRequiredResponse(origin: string) {
 	)
 }
 
-export function createAccountSuspendedResponse() {
+function createAccountSuspendedResponse() {
 	return Response.json(
 		{
 			error: 'account_suspended',
@@ -558,9 +559,21 @@ export async function handleMcpRequest({
 	// the same way browser cookies die — hosts then refresh, the revoked grant
 	// fails, and they start a new OAuth flow.
 	let tokenCreatedAtMs = tokenSummary.createdAt * 1000
+	let taskGrantId =
+		!providerAuth && tokenSummary.userId === mcpUser.userId
+			? tokenSummary.grantId
+			: null
 	if (providerTokenPromise) {
 		const unwrapped = unsettle(await providerTokenPromise)
-		if (unwrapped) tokenCreatedAtMs = unwrapped.createdAt * 1000
+		if (unwrapped) {
+			tokenCreatedAtMs = unwrapped.createdAt * 1000
+			if (
+				unwrapped.grant.clientId === providerAuth?.clientId &&
+				unwrapped.userId === mcpUser.userId
+			) {
+				taskGrantId = unwrapped.grantId
+			}
+		}
 	}
 	if (
 		isCredentialInvalidatedByStoredPasswordChange({
@@ -579,23 +592,23 @@ export async function handleMcpRequest({
 		await recordRejection('denied', mcpUser.email)
 		return createUnauthorizedResponse(origin, 'invalid_token')
 	}
+	// Lane classification: 2025-era ("legacy") requests keep the sessionful
+	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
+	// by the stateless SDK v2 lane. Every authenticated request records a
+	// lane data point so legacy-lane retirement is a metrics decision. See
+	// ./mcp/protocol-metrics.ts for the readout query.
+	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
+	const classification = await classifyMcpProtocolRequest(request)
 	const callerContext = createMcpCallerContext({
 		baseUrl: origin,
 		source: { kind: 'mcp-oauth' },
 		executionOrigin: 'interactive',
 		user: mcpUser,
 		oauthClientId: tokenSummary.grant.clientId,
+		clientKind: filePresenceClientForMcpName(classification.clientName),
 		orgBinding,
 	})
 	context.props = toMcpCallerContextWire(callerContext)
-
-	// Lane classification: 2025-era ("legacy") requests keep the sessionful
-	// Durable Object McpAgent lane; 2026-07-28 envelope requests are served
-	// by the stateless SDK v2 lane. Every authenticated request records a
-	// lane data point so legacy-lane retirement is a metrics decision — see
-	// ./mcp/protocol-metrics.ts for the readout query.
-	// Remove when: MCP protocol metrics show no 2025-era lane traffic.
-	const classification = await classifyMcpProtocolRequest(request)
 	recordMcpProtocolEvent(env, {
 		lane: classification.lane,
 		method: classification.method,
@@ -682,6 +695,18 @@ export async function handleMcpRequest({
 							ctx,
 							callerContext,
 							oauthClientId: inboundClientId || null,
+							...(taskGrantId &&
+							inboundClientId &&
+							callerContext.request?.org.id
+								? {
+										taskPrincipal: {
+											grantId: taskGrantId,
+											userId: mcpUser.userId,
+											orgId: callerContext.request.org.id,
+											clientId: inboundClientId,
+										},
+									}
+								: {}),
 							...(classification.parsedBody === undefined
 								? {}
 								: { parsedBody: classification.parsedBody }),

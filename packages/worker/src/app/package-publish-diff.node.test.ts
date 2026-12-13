@@ -1,6 +1,16 @@
 import { expect, test } from 'vitest'
 import { buildPublishCommitDiff } from '#app/package-publish-diff.ts'
 
+test('diff filenames visibly distinguish Unicode controls, homoglyphs and literal escapes', async () => {
+	const path = 'p\u0430ckage\u202e.json'
+	const diff = await buildPublishCommitDiff({}, { [path]: 'x\n' })
+	expect(diff.files[0]?.path).toBe(path)
+	expect(diff.files[0]?.patch).toContain(
+		String.raw`+++ "b/p\\u0430ckage\\u202e.json"`,
+	)
+	expect(diff.files[0]?.patch).not.toContain(path)
+})
+
 test('buildPublishCommitDiff classifies added, removed, and modified files', async () => {
 	const diff = await buildPublishCommitDiff(
 		{

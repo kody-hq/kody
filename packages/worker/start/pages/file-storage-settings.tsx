@@ -13,6 +13,9 @@ import {
 } from '#start/server/file-storage'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
+import { Input, Select } from '../components/input.tsx'
+import { Button } from '../components/button.tsx'
+
 const bucketSetupPrompts = {
 	'Cloudflare R2':
 		'Help me create a private Cloudflare R2 bucket for Kody Files. Show me how to create an Object Read & Write key scoped to that bucket and find its S3 API endpoint. Use region auto.',
@@ -20,8 +23,6 @@ const bucketSetupPrompts = {
 		'Help me create a private Amazon S3 bucket for Kody Files. Show me how to create a dedicated access key with permission to read, write, and delete objects in that bucket and find its regional HTTPS S3 endpoint and region.',
 } as const
 
-import { Input, Select } from '../components/input.tsx'
-import { Button } from '../components/button.tsx'
 export default function FileStorageSettings({
 	orgSlug,
 	onClose,
@@ -71,6 +72,7 @@ export default function FileStorageSettings({
 				? storage.error.message
 				: 'Could not load storage.'
 			: '')
+	const pending = !error && (!status || credentials.isPending)
 	async function refreshFiles() {
 		await queryClient.invalidateQueries({
 			predicate: ({ queryKey: [resource, scope, loader] }) =>
@@ -83,9 +85,18 @@ export default function FileStorageSettings({
 	}
 
 	return (
-		<Dialog open aria-label="File storage" onClose={onClose} size="md">
+		<Dialog
+			open
+			aria-label="File storage"
+			onClose={onClose}
+			size="md"
+			css={{ height: '40rem', scrollbarGutter: 'stable' }}
+		>
 			<form
-				css={stackCss('md')}
+				css={[
+					stackCss('md'),
+					pending && { minHeight: '100%', gridTemplateRows: 'auto 1fr' },
+				]}
 				onSubmit={async (event) => {
 					event.preventDefault()
 					setBusy(true)
@@ -135,10 +146,8 @@ export default function FileStorageSettings({
 						×
 					</Button>
 				</div>
-				{!status && !error ? (
-					<LoadingIndicator label="Opening storage settings" />
-				) : null}
-				{status && (
+				{pending ? <LoadingIndicator label="Opening storage settings" /> : null}
+				{status && !pending && (
 					<>
 						{status.active && (
 							<p css={{ margin: 0 }}>
@@ -287,11 +296,7 @@ export default function FileStorageSettings({
 									value={credentialName}
 									onChange={(e) => setCredentialName(e.target.value)}
 								>
-									<option value="">
-										{credentials.isPending
-											? 'Loading credentials…'
-											: 'Select a credential'}
-									</option>
+									<option value="">Select a credential</option>
 									{credentials.data?.map((name) => (
 										<option key={name} value={name}>
 											{name}

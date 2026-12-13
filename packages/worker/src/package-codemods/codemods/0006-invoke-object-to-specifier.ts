@@ -8,8 +8,7 @@ import type {
 } from '../types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
-export const invokeObjectToSpecifierCodemodId =
-	'0006-invoke-object-to-specifier'
+const invokeObjectToSpecifierCodemodId = '0006-invoke-object-to-specifier'
 
 const rewriteDetectMessage =
 	'Uses the removed object-only `packages.invoke({ kodyId, exportName, ... })` API; rewrite to the scoped string-first specifier API required by publish checks.'

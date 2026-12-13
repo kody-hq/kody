@@ -1,6 +1,14 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import {
+	d1OverloadHeaderValue,
+	transientOverloadHeader,
+} from '@kody-internal/shared/d1-retry.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	CommunityActionError,
+	CommunityForkInProgressError,
+} from '#worker/community/errors.ts'
 import { buildRepoSessionInactiveMessage } from '#worker/repo/repo-session-caller-error.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
 import { ExecuteRateLimitedError } from '#mcp/execute-admission.ts'
@@ -21,6 +29,7 @@ import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { RemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ApiError,
+	apiErrorResponse,
 	computeLimitExceededMessage,
 	serverRestartedMessage,
 	toApiError,
@@ -160,7 +169,22 @@ test('toApiError maps transient D1 unavailability to a retryable 503', () => {
 		})
 		expect(apiError.message).not.toContain('D1')
 		expect(apiError.message).not.toContain('reference')
+		expect(apiError.headers[transientOverloadHeader]).toBe(
+			message.includes('D1 DB is overloaded')
+				? d1OverloadHeaderValue
+				: undefined,
+		)
 	}
+})
+
+test('does not mark caller-supplied D1 overload text as transient', () => {
+	const apiError = toApiError(
+		new McpCallerError(
+			'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+		),
+	)
+	expect(apiError.status).toBe(400)
+	expect(apiError.headers[transientOverloadHeader]).toBeUndefined()
 })
 
 test('toApiError remaps exhausted artifact-rebuild D1 export wrappers to 503 (KODY-AP)', () => {
@@ -284,7 +308,32 @@ test('toApiError maps authorization_unavailable to a retryable 503, apart from a
 		headers: { 'Retry-After': '30' },
 	})
 	expect(apiError.message).toContain('(authorization_unavailable)')
+	expect(apiError.headers[transientOverloadHeader]).toBeUndefined()
 })
+
+test.each([
+	[
+		new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.'),
+		d1OverloadHeaderValue,
+	],
+	[
+		new McpCallerError(
+			'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+		),
+		null,
+	],
+])(
+	'marks authorization unavailability only for a trusted D1 overload: %s',
+	(cause, marker) => {
+		const error = new AuthorizationUnavailableError({ cause })
+		const response = apiErrorResponse(toApiError(error))
+
+		expect(response.status).toBe(503)
+		expect(response.headers.get('Retry-After')).toBe('30')
+		expect(response.headers.get('Cache-Control')).toBe('no-store')
+		expect(response.headers.get(transientOverloadHeader)).toBe(marker)
+	},
+)
 
 test('toApiError leaves role denials without mint scopes', () => {
 	const apiError = toApiError(
@@ -319,6 +368,35 @@ test('toApiError maps missing published-snapshot McpCallerError to a clear clien
 	expect(apiError.message).not.toBe(
 		'Internal error. Retry later or report it if it persists.',
 	)
+})
+
+test('toApiError maps community action refusals to caller errors', () => {
+	expect(
+		toApiError(new CommunityActionError('Package not found.')),
+	).toMatchObject({
+		status: 404,
+		code: 'not_found',
+		message: 'Package not found.',
+	})
+	expect(
+		toApiError(new CommunityActionError('Rate this package before forking.')),
+	).toMatchObject({ status: 400, code: 'invalid_request' })
+})
+
+test('toApiError maps an in-progress community fork to a retryable 409 conflict', () => {
+	const error = new CommunityForkInProgressError(null)
+	const apiError = toApiError(error)
+	expect(apiError).toMatchObject({
+		status: 409,
+		code: 'conflict',
+		message: error.message,
+		details: { retryable: true, retry_after_seconds: 15 },
+		headers: { 'Retry-After': '15' },
+	})
+	expect(toApiError(new Error('fork failed', { cause: error }))).toMatchObject({
+		status: 409,
+		code: 'conflict',
+	})
 })
 
 test('toApiError maps a published repo session refusal from Durable Object RPC to a 400 with its guidance', () => {

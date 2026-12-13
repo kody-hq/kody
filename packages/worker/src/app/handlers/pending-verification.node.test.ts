@@ -112,7 +112,7 @@ test('pending verification requires a live session, preserves redirectTo after v
 		email: 'pending@example.com',
 		rememberMe: false,
 	}
-	const cookie = await createAuthCookie(session, false)
+	const cookie = await createAuthCookie(session, true)
 
 	async function read(env: Env, search = '', cookie?: string) {
 		native.env = env

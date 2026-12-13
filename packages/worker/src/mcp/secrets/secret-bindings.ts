@@ -1,9 +1,7 @@
 import { secretScopeValues, type SecretScope } from './types.ts'
 import type { StorageContext } from '#mcp/storage.ts'
 
-export const defaultSecretLookupOrder = [
-	...secretScopeValues,
-] as Array<SecretScope>
+const defaultSecretLookupOrder = [...secretScopeValues] as Array<SecretScope>
 
 export function resolveSecretScopeOrder(storageContext: StorageContext | null) {
 	return defaultSecretLookupOrder.filter(

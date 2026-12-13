@@ -1,5 +1,4 @@
 import { setup, types } from 'xstate'
-import type { LifecycleStateOf } from '@kody-internal/shared/state-machine.ts'
 
 export const newsletterSignupState = setup({
 	schemas: {
@@ -25,7 +24,3 @@ export const newsletterSignupState = setup({
 		},
 	},
 })
-
-export type NewsletterSignupStatus = LifecycleStateOf<
-	typeof newsletterSignupState
->

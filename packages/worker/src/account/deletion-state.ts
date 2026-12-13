@@ -440,6 +440,7 @@ export async function abortAccountDeletingByStableUserId(input: {
 		.bind(input.stableUserId)
 		.first<{ id: number }>()
 	if (!userRow) {
+		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 		throw new Error('User not found.')
 	}
 	await abortAccountDeleting({

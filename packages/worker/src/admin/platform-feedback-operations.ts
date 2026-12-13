@@ -11,7 +11,7 @@ import { requireUserWithRole } from '#app/permissions-server.ts'
 
 const maxAuditFeedbackIdLength = 200
 
-export function readRequestedFeedbackId(request: Request) {
+function readRequestedFeedbackId(request: Request) {
 	return readAdminPlatformFeedbackId(
 		new URL(request.url).searchParams.get('feedbackId'),
 	)

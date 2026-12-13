@@ -1,6 +1,6 @@
 import type * as OrgRequestBindingModule from '#app/org-request-binding.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { connectOauthInput } from '../connect-input.ts'
+import { connectOauthInput, connectSecretsInput } from '../connect-input.ts'
 const state = vi.hoisted(() => ({
 	request: new Request('https://kody.test/connect/oauth'),
 	env: { APP_DB: {} },
@@ -9,6 +9,9 @@ const state = vi.hoisted(() => ({
 	binding: vi.fn(),
 	operation: vi.fn(),
 	resolution: vi.fn(),
+	selection: vi.fn(),
+	otherOrgs: vi.fn(),
+	oauthTargets: vi.fn(),
 }))
 vi.mock('@tanstack/react-start', async () => ({
 	createServerFn: (
@@ -46,13 +49,31 @@ vi.mock('#app/org-request-binding.ts', async (importOriginal) => ({
 	loadRequestOrgResolution: state.resolution,
 }))
 vi.mock('#worker/request-context/request-context.ts', () => ({
-	deriveRequestContext: (value: unknown) => value,
+	deriveRequestContext: (value: { orgBinding?: { org: unknown } }) => ({
+		...value,
+		org: value.orgBinding?.org,
+	}),
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: () => ({}) }))
 vi.mock('../../src/app/handlers/connect-oauth.ts', () => ({
 	loadConnectOauthLoaderData: state.operation,
 }))
-import { loadConnectOauth } from './connect.ts'
+vi.mock('../../src/app/account-secrets-data.ts', () => ({
+	loadAccountSecretsSelection: state.selection,
+	approvalSecretsMissingErrors: new Set([
+		'None of the listed secrets were found.',
+	]),
+}))
+vi.mock('../../src/app/credential-placement-approval.ts', () => ({
+	loadPlacementApproval: vi.fn(async () => null),
+}))
+vi.mock('../../src/app/secret-approval-other-orgs.ts', () => ({
+	findApprovalSecretsInOtherOrgs: state.otherOrgs,
+}))
+vi.mock('../../src/app/oauth-host-approval-targets.ts', () => ({
+	findOAuthHostApprovalTargets: state.oauthTargets,
+}))
+import { loadConnectOauth, readConnectSecrets } from './connect.ts'
 import { verifySession } from './shell.ts'
 
 beforeEach(() => {
@@ -65,6 +86,48 @@ beforeEach(() => {
 	state.binding.mockResolvedValue({ org: { slug: 'team' }, role: 'member' })
 	state.operation.mockResolvedValue({ ok: true })
 	state.resolution.mockResolvedValue('personal')
+})
+
+test('bulk scoped recovery preserves OAuth and other-org fallbacks for the remaining names', async () => {
+	const scopedHostApprovalLinks = [
+		{
+			name: 'packageKey',
+			scope: 'package',
+			id: 'pkg-example',
+			title: 'Example',
+			href: '/scoped-review',
+		},
+	]
+	const otherOrgs = [{ slug: 'other-org', names: ['otherOrgKey'] }]
+	const oauthTargets = [
+		{ id: 'oauth-example', name: 'oauthExample', href: '/oauth-review' },
+	]
+	state.selection.mockResolvedValue({
+		approvalError: 'None of the listed secrets were found.',
+		scopedHostApprovalLinks,
+	})
+	state.otherOrgs.mockResolvedValue(otherOrgs)
+	state.oauthTargets.mockResolvedValue({
+		targets: oauthTargets,
+		unmatchedNames: ['otherOrgKey'],
+	})
+	const result = await readConnectSecrets(
+		'/connect/secrets',
+		connectSecretsInput(
+			'?names=packageKey,oauthExample,otherOrgKey&hosts=api.example.com',
+			'team',
+		),
+	)
+	for (const lookup of [state.otherOrgs, state.oauthTargets]) {
+		expect(lookup).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ names: ['oauthExample', 'otherOrgKey'] }),
+		)
+	}
+	expect(result.payload).toMatchObject({
+		scopedHostApprovalLinks,
+		approvalOtherOrgs: otherOrgs,
+		oauthHostApprovalTargets: oauthTargets,
+	})
 })
 for (const path of ['/connect/oauth', '/_serverFn/connect']) {
 	test.each(['?org=', '?org=%20', '?org=../other'])(

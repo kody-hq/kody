@@ -8,7 +8,7 @@ import type {
 import { locatePackage } from './0013-declare-credential-needs.ts'
 import { readPackageAppManifest } from './0017-detect-package-app-visitor-authority.ts'
 
-export const packageAppHostUrlsCodemodId = '0020-package-app-host-urls'
+const packageAppHostUrlsCodemodId = '0020-package-app-host-urls'
 
 const rewriteMessage =
 	'Names this app at its old address (https://{user}.kody.run/{leaf}); rewrite to https://{leaf}--{user}.kody.run.'

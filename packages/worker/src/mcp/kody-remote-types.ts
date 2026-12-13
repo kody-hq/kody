@@ -1,6 +1,6 @@
 import type { ResolvedProvider } from '@cloudflare/codemode'
 
-export type KodyRemoteCapabilityMetadata = {
+type KodyRemoteCapabilityMetadata = {
 	name: string
 	dispatchName: string
 }

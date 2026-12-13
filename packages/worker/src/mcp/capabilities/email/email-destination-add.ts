@@ -37,6 +37,7 @@ export const emailDestinationAddCapability = defineDomainCapability(
 				stableUserId: user.userId,
 			})
 			if (!account) {
+				// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the signed-in account resolved upstream, so a miss here is a server invariant
 				throw new Error('Account was not found.')
 			}
 			try {

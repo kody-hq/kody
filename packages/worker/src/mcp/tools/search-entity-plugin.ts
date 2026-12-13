@@ -14,7 +14,7 @@ import type {
 } from './search-types.ts'
 import type { SearchableEntityDescriptor } from './understand-search-query.ts'
 
-export type SearchEntityCandidateInput = {
+type SearchEntityCandidateInput = {
 	env: Env
 	query: string
 	/** Recall width; Jev-eligible searches widen this past the page size. */
@@ -39,7 +39,7 @@ export type SearchEntityCandidateInput = {
 	includeAdminGuides?: boolean
 }
 
-export type SearchEntityDescriptorInput = {
+type SearchEntityDescriptorInput = {
 	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
 	optionalRows: Pick<
 		OptionalSearchRowsResult,
@@ -51,9 +51,7 @@ export type SearchEntityDescriptorInput = {
 	includeAdminGuides?: boolean
 }
 
-export type SearchEntitySlimFormatInput<
-	Match extends SearchMatch = SearchMatch,
-> = {
+type SearchEntitySlimFormatInput<Match extends SearchMatch = SearchMatch> = {
 	match: Match
 	baseUrl: string
 	/** Origin for hosted package apps when separate from the app origin. */

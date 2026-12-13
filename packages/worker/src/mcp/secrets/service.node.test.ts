@@ -907,6 +907,41 @@ test('a placement repair that fails rolls back the value write with it', async (
 	readSpy.mockRestore()
 })
 
+test('host approvals and removals apply only their own changes to the latest host list', async () => {
+	const { env } = await createSecretEnv()
+	const target = {
+		env,
+		userId,
+		scope: 'user' as const,
+		name: 'token',
+		audit: null,
+	}
+	await saveSecret({ ...target, value: 'test-value' })
+	await setSecretAllowedHosts({ ...target, allowedHosts: ['old.example.com'] })
+	await Promise.all([
+		setSecretAllowedHosts({
+			...target,
+			allowedHosts: ['first.example.com'],
+			removedHosts: [],
+		}),
+		setSecretAllowedHosts({
+			...target,
+			allowedHosts: ['second.example.com'],
+			removedHosts: [],
+		}),
+		setSecretAllowedHosts({
+			...target,
+			allowedHosts: [],
+			removedHosts: ['old.example.com'],
+		}),
+	])
+	await expect(listSecrets(target)).resolves.toEqual([
+		expect.objectContaining({
+			allowedHosts: ['first.example.com', 'second.example.com'],
+		}),
+	])
+})
+
 test('setSecretsAllowedPackages and setSecretsAllowedHosts batch upserts and skip missing-name loops', async () => {
 	const { env } = await createSecretEnv()
 	for (const name of ['alphaToken', 'bravoToken', 'charlieToken']) {

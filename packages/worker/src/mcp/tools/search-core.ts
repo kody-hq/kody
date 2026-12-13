@@ -31,7 +31,6 @@ import { collapseSynthesizedProviderMatches } from './search-provider-overview.t
 import { elapsedMs } from './search-timing.ts'
 import type {
 	OptionalSearchRowsResult,
-	PackageSearchRow,
 	SearchCandidate,
 	SearchPhaseTimings,
 	SearchUnifiedResult,
@@ -481,34 +480,6 @@ export async function searchUnified(input: {
 			intent,
 			matches,
 		}),
-	}
-}
-
-export async function searchPackages(input: {
-	env: Env
-	baseUrl: string
-	query: string
-	limit: number
-	userId?: OwnerId
-	rows: Array<PackageSearchRow>
-}): Promise<{ matches: Array<SearchMatch>; offline: boolean }> {
-	const result = await searchUnified({
-		env: input.env,
-		query: input.query,
-		limit: input.limit,
-		userId: input.userId,
-		registry: {
-			capabilitySpecs: {},
-		} as Awaited<ReturnType<typeof getCapabilityRegistryForContext>>,
-		optionalRows: {
-			packageRows: input.rows,
-			userSecretRows: [],
-			userIntegrationRows: [],
-		},
-	})
-	return {
-		matches: result.matches,
-		offline: result.offline,
 	}
 }
 

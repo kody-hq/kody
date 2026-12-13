@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -72,7 +73,7 @@ export const workflowCancelCapability = defineDomainCapability(
 			})
 			switch (result.outcome) {
 				case 'not_found':
-					throw new Error(
+					throw new McpCallerError(
 						`Workflow run "${args.id}" was not found for the current user.`,
 					)
 				case 'already_terminal':

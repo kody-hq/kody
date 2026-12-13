@@ -45,6 +45,9 @@ export async function reviewStagedTransferCapabilities(input: {
 		source.user_id !== plan.from.id ||
 		source.repo_id !== stage.repoId ||
 		source.published_commit !== stage.expectedHead ||
+		(stage.requireServingHead &&
+			(source.serving_commit ?? source.published_commit) !==
+				stage.expectedHead) ||
 		(await fingerprintTransferRelease(
 			stage.expectedHead,
 			files,

@@ -293,3 +293,99 @@ test('only an internet-visible package shows its audit publicly, for the version
 		loadPublicPackageSecurityAudit(db, savedPackage),
 	).resolves.toBeNull()
 })
+
+test('owner and public audit views re-redact Slack and AWS secrets stored before the redactor caught them', async () => {
+	const { db } = createDb()
+	const awsSecret = 'Ab3dEf6Gh9Ik2Lm5No8Pq1Rs4Tu7Vw0Xy/123456'
+	const slackToken = 'xoxb-123456789012-123456789012-rtauditcanary12345678901'
+	const control = 'sk_live_abcdefghijklmnop1234'
+	const text = `aws ${awsSecret} slack ${slackToken} key ${control}`
+	const redacted = 'aws [REDACTED] slack [REDACTED] key [REDACTED]'
+	await insertPackageSecurityAudit(
+		db,
+		gradedPackageSecurityAudit({
+			...ids,
+			summary: text,
+			model: text,
+			harnessName: text,
+			harnessVersion: text,
+			grades: packageSecurityAuditGrades({
+				secrets: { grade: 'fail', evidence: text, fix: text, note: text },
+			}),
+		}),
+	)
+	approvals.getServedPackageCapabilityApproval.mockResolvedValue({
+		publishedCommit,
+		fingerprint,
+	})
+
+	const owner = await loadState(db, { publishedCommit, fingerprint })
+	if (owner.status !== 'audited') throw new Error('expected audited')
+	expect(owner.summary).toBe(redacted)
+	expect(owner.metadata).toMatchObject({
+		model: redacted,
+		harnessName: redacted,
+		harnessVersion: redacted,
+	})
+	expect(owner.criteria?.find((c) => c.id === 'secrets')).toMatchObject({
+		grade: 'fail',
+		evidence: redacted,
+		fix: redacted,
+		note: redacted,
+	})
+
+	const publicView = await loadPublicPackageSecurityAudit(db, {
+		id: 'pkg-1',
+		userId: ownerIdFromStored('owner-1'),
+		sourceId: 'source-1',
+		isInternetVisible: true,
+	})
+	expect(publicView?.criteria?.find((c) => c.id === 'secrets')).toMatchObject({
+		evidence: redacted,
+		fix: redacted,
+		note: redacted,
+	})
+	expect(publicView?.metadata).toMatchObject({ model: redacted })
+
+	for (const view of [owner, publicView]) {
+		const serialized = JSON.stringify(view)
+		for (const secret of [awsSecret, slackToken, control]) {
+			expect(serialized).not.toContain(secret)
+		}
+	}
+})
+
+test('public audit evidence redacts ambiguous path-shaped text', async () => {
+	const { db } = createDb()
+	const evidence =
+		'See src/Routes1/Settings2/Account3/Configuration4/View5.ts:10'
+	await insertPackageSecurityAudit(
+		db,
+		gradedPackageSecurityAudit({
+			...ids,
+			grades: packageSecurityAuditGrades({
+				secrets: { grade: 'fail', evidence },
+			}),
+		}),
+	)
+	approvals.getServedPackageCapabilityApproval.mockResolvedValue({
+		publishedCommit,
+		fingerprint,
+	})
+
+	const owner = await loadState(db, { publishedCommit, fingerprint })
+	if (owner.status !== 'audited') throw new Error('expected audited')
+	expect(owner.criteria?.find((c) => c.id === 'secrets')?.evidence).toBe(
+		evidence,
+	)
+
+	const publicView = await loadPublicPackageSecurityAudit(db, {
+		id: 'pkg-1',
+		userId: ownerIdFromStored('owner-1'),
+		sourceId: 'source-1',
+		isInternetVisible: true,
+	})
+	expect(publicView?.criteria?.find((c) => c.id === 'secrets')?.evidence).toBe(
+		'See [REDACTED].ts:10',
+	)
+})

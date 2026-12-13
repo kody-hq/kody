@@ -24,3 +24,25 @@ test('an exact Linux cache restore must pass provenance and installed-tree check
 		/node tools\/check-installed-lockfile\.ts\s+printf '%s\\n' "\$CACHE_KEY" > node_modules\/\.kody-npm-ci-key/,
 	)
 })
+
+test.each([
+	['preview', 'deploy'],
+	['preview', 'cleanup'],
+	['preview-sweep', 'sweep'],
+	['preview-pr-cleanup', 'cleanup'],
+	['preview-rehearsal', 'rehearsal'],
+	['validate', 'e2e_report'],
+])(
+	'%s job %s restores the npm download cache only on an installed-tree miss',
+	(file, job) => {
+		const workflow = readFileSync(
+			new URL(`../../.github/workflows/${file}.yml`, import.meta.url),
+			'utf8',
+		)
+		const [steps] = workflow.split(`\n  ${job}:\n`)[1]!.split(/\n {2}\w+:\n/)
+
+		expect(steps).toMatch(
+			/- name: 🟢 Setup Node\n[^]*?package-manager-cache: false\n\n {6}- name: 📥 Install Dependencies\n {8}uses: \.\/\.github\/actions\/npm-ci\n {8}with:\n {10}cache-node-modules: 'true'\n {10}npm-cache: 'true'/,
+		)
+	},
+)

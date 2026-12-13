@@ -33,6 +33,9 @@ Credential-bearing requests leave through Kody cloud. See the
 [execution context protocol](../contributing/architecture/execution-contexts.md)
 for what stays in the cloud and what the machine can do with a run.
 
+For app notifications from a saved-package automation, see
+[Realtime from package runs](./package-apps.md#realtime-from-package-runs).
+
 ### Storage on a machine
 
 Ad hoc code has no `packageStorage()`. An imported published package uses its
@@ -123,6 +126,12 @@ Running `kody daemon install` again (as `kody update` does) repairs the service:
 it starts a stopped one, restarts one on an older version or with a changed
 service file, and leaves a running, current one alone. It exits 0 once the
 service runs this CLI's version.
+
+On macOS, `kody daemon status` distinguishes a disabled service from one
+installed but not loaded in launchd. For an unloaded service, use
+`kody daemon restart` or `kody daemon install`. If the GUI session is
+unreachable (for example, over SSH with nobody logged in at the Mac), run
+`kody daemon install` from a logged-in Mac session.
 
 | Command                                        | What it does                                           |
 | ---------------------------------------------- | ------------------------------------------------------ |
@@ -298,9 +307,9 @@ Its default sandbox time budget is 90 s, but cloud work can end sooner after
 that response. See
 [how to follow a hosted run](../use/execute.md#recovering-from-mcp-client-timeouts).
 
-A context uses the surface's [sandbox budget](../use/execute.md#time-limits): 90
-s for execute, export invokes, and sync webhooks; 5 minutes for jobs, async
-webhooks, subscriptions, and workflow steps. This applies to own and shared
+A context uses the same
+[sandbox budget as Kody cloud](../use/execute.md#time-limits) for each surface,
+including 5 minutes for subscription deliveries. This applies to own and shared
 machines. An explicit grant override can raise the limit to 15 minutes; the
 displayed 90 s default does not override it. Publish builds use a
 [separate timeout](../../packages/worker/src/execution-contexts/routing.ts).
@@ -340,7 +349,15 @@ line says it too: `Ran on my-laptop (your machine), 0 worker units.`
 
 `attempts` lists every entry Kody skipped and why (`offline`, `busy`, …).
 `fellBackToCloud: true` means no context could take the run and it ran on Kody
-cloud. Automation runs record the same `ranOn` on their run records.
+cloud. In `runGet` and `runList`, job, subscription, webhook, and workflow run
+records show where they ran in `metadata.ranOn`.
+
+A job, subscription, webhook, or workflow running on a machine can have both a
+parent run record and a context child record. `runList` shows only the parent,
+even when you filter by `package_id`, `surface`, or `execution_context_id`, so
+one fire is counted once. Use the parent for job logs. To inspect a machine's
+history, use `executionContextRunList`. If you already know the child run ID,
+`runGet` still returns that record, with `parent_run_id` set and no `job_id`.
 
 ## Cancel a run
 
@@ -521,9 +538,12 @@ run with an `execution` setting of the same shape: `context` (with optional
 `fallback: "chain"`) or their own `chain`, plus `requires`. Set it in the
 package manifest (`kody.jobs.<name>.execution`, `kody.webhooks[].execution`,
 `kody.subscriptions.<topic>.execution`) or override it with
-`automationExecutionSet` or in the UI. An override wins over the manifest; a
-bare `{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or
-a subscription's `handler` can run on a context without being listed under
+`automationExecutionSet` or in the UI. Reading an override needs Read on that
+job (`job:read`) or on the package declaring the webhook or subscription
+(`package:read`); setting one needs Write on it (`job:write` or
+`package:write`). An override wins over the manifest; a bare
+`{ context: "cloud" }` pins an automation to Kody cloud. A job's `entry` or a
+subscription's `handler` can run on a context without being listed under
 `exports`. Webhooks name a package export.
 
 If no target can take an explicitly routed run, it fails by default. With

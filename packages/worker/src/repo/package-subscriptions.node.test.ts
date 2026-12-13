@@ -160,6 +160,21 @@ function seedMatchedSource() {
 	mocks.getUserRepoById.mockResolvedValueOnce(userRepo)
 }
 
+test('subscription-only repo push processing leaves follow ingress and the head cache untouched', async () => {
+	seedMatchedSource()
+	await processCloudflareArtifactsRepoEvent({ env, body: pushEvent() })
+	seedMatchedSource()
+	const result = await processCloudflareArtifactsRepoEvent({
+		env,
+		body: pushEvent(),
+		subscriptionOnly: true,
+	})
+	expect(result.outcome).toBe('dispatched')
+	expect(mocks.recordFollowDefaultBranchPush).toHaveBeenCalledOnce()
+	expect(mocks.applyArtifactSourcePushToHeadCache).toHaveBeenCalledOnce()
+	expect(mocks.resolveArtifactSourceHead).toHaveBeenCalledOnce()
+})
+
 test('repo.pushed fans out only to the owning user packages', async () => {
 	const savedPackage = {
 		id: 'package-1',
@@ -215,6 +230,41 @@ test('repo.pushed fans out only to the owning user packages', async () => {
 			}),
 		}),
 	)
+})
+
+test('a failed repo subscription dispatch logs the error message', async () => {
+	consoleError.mockImplementation(() => {})
+	mocks.listSavedPackagesByUserId.mockResolvedValueOnce([
+		{
+			id: 'package-1',
+			userId: source.user_id,
+			sourceId: 'source-pkg-1',
+			kodyId: 'subscriber',
+			name: '@user/subscriber',
+		},
+	])
+	mocks.loadPackageManifestBySourceId.mockResolvedValueOnce({
+		manifest: {
+			name: '@user/subscriber',
+			kody: {
+				id: 'subscriber',
+				description: 'Notify on push',
+				subscriptions: { 'repo.pushed': { handler: './handler.ts' } },
+			},
+		},
+	})
+	mocks.getUserRepoById.mockResolvedValueOnce(userRepo)
+	const error = new Error('Invocation service unavailable.')
+	mocks.invokePackageSubscription.mockRejectedValueOnce(error)
+
+	await expect(
+		dispatchRepoSubscriptionEvents({ env, providerEvent: pushedEvent, source }),
+	).rejects.toMatchObject({ cause: error })
+	expect(consoleError).toHaveBeenCalledWith('repo-subscription-invoke-failed', {
+		topic: 'repo.pushed',
+		repoId: source.repo_id,
+		error: error.message,
+	})
 })
 
 test('processCloudflareArtifactsRepoEvent ignores, unmatched, and dispatches by entity_sources lookup', async () => {

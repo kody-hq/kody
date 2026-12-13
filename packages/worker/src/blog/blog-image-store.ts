@@ -11,7 +11,7 @@
  * the weekly post automation with content-addressed file names, so they are
  * cached as immutable.
  */
-export const BLOG_IMAGE_R2_PREFIX = 'blog-images/'
+const BLOG_IMAGE_R2_PREFIX = 'blog-images/'
 
 export const BLOG_IMAGE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
 

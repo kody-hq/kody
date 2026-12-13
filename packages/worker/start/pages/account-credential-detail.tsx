@@ -325,19 +325,36 @@ function renderUsageGaps(detail: AccountCredentialDetail) {
 		</>
 	)
 }
-function fitLabel(fit: CredentialNeedFit) {
-	switch (fit) {
-		case 'auto':
-			return 'Only match; picked unless a mapping chooses another'
-		case 'candidate':
-			return 'One of several matches; needs a mapping'
-		case 'possible':
-			return 'Same kind with no provider; can be mapped'
-		default: {
-			const exhaustive: never = fit
-			return exhaustive
-		}
+function usageGroups(detail: AccountCredentialDetail) {
+	const labels: Record<CredentialNeedFit, string> = {
+		auto: 'Automatic matches',
+		candidate: 'Needs a mapping',
+		possible: 'Other mapping options',
 	}
+	return (['auto', 'candidate', 'possible'] as const).map((fit) => {
+		const items = detail.usage.filter((use) => use.fit === fit)
+		if (!items.length) return null
+		const list = (
+			<ul css={listCss}>
+				{items.map((use) => (
+					<li key={`${use.packageId}:${use.needKey}`}>
+						<code css={codeCss}>{`${use.kodyId} · ${use.needKey}`}</code>
+					</li>
+				))}
+			</ul>
+		)
+		return fit === 'auto' ? (
+			<div key={fit}>
+				{labels[fit]}
+				{list}
+			</div>
+		) : (
+			<details key={fit}>
+				<summary>{`${labels[fit]} (${items.length})`}</summary>
+				{list}
+			</details>
+		)
+	})
 }
 function editLabel(kind: CredentialListItem['kind']) {
 	switch (kind) {
@@ -453,7 +470,26 @@ export function renderCredentialDetail(input: {
 		<section aria-label={`${credential.name} details`} css={recordBodyCss}>
 			<div css={{ display: 'grid', gap: spacing.xs }}>
 				<h2 css={cardTitleCss}>{credential.name}</h2>
-				<p css={descriptionCss}>{kindLede(credential.kind)}</p>
+				<details css={descriptionCss}>
+					<summary>About this credential</summary>
+					{kindLede(credential.kind)}
+					<MetadataGrid
+						items={[
+							{
+								label: 'Created',
+								value: <TimestampValue value={credential.createdAt} />,
+							},
+							{
+								label: 'Updated',
+								value: <TimestampValue value={credential.updatedAt} />,
+							},
+							{
+								label: 'Credential id',
+								value: <IdValue value={credential.id} label="credential id" />,
+							},
+						]}
+					/>
+				</details>
 				{credential.description ? (
 					<p css={{ margin: 0, color: colors.text }}>
 						{credential.description}
@@ -500,18 +536,6 @@ export function renderCredentialDetail(input: {
 								},
 							]
 						: []),
-					{
-						label: 'Created',
-						value: <TimestampValue value={credential.createdAt} />,
-					},
-					{
-						label: 'Updated',
-						value: <TimestampValue value={credential.updatedAt} />,
-					},
-					{
-						label: 'Credential id',
-						value: <IdValue value={credential.id} label="credential id" />,
-					},
 				]}
 			/>
 
@@ -546,10 +570,6 @@ export function renderCredentialDetail(input: {
 				'Inject',
 				<div css={{ display: 'grid', gap: spacing.xs }}>
 					<code css={codeCss}>{injectSummary(credential)}</code>
-					<p css={mutedCss}>
-						How a scoped <code css={codeCss}>credential()</code> client puts
-						this value on a request.
-					</p>
 					{credential.kind === 'secret' && detail?.canApproveRequestProfile ? (
 						<CredentialRequestProfileEditor
 							key={credential.id}
@@ -570,27 +590,12 @@ export function renderCredentialDetail(input: {
 						'Fill placement',
 						<div css={{ display: 'grid', gap: spacing.xs }}>
 							{credential.scope === 'org' || detail?.pinned?.canWrite ? (
-								<>
-									<CredentialFillPlacementEditor
-										key={`${credential.id}:placement`}
-										credentialId={credential.id}
-										placement={credential.placement}
-										orgSlug={input.orgSlug}
-									/>
-									{credential.packageId ? (
-										<p css={mutedCss}>
-											Package-scope secrets are editable here. A published
-											package may also declare placement on the matching{' '}
-											<code css={codeCss}>kody.credentials</code> need. That
-											declaration applies when inserting a new package-scope
-											secret, and when reconnecting a row that still holds the
-											untouched headers-only default. Disconnect keeps this row
-											and its placement; an owner edit or a preserved placement
-											wins over the package default. Delete removes the
-											credential; a later Connect is a new insert.
-										</p>
-									) : null}
-								</>
+								<CredentialFillPlacementEditor
+									key={`${credential.id}:placement`}
+									credentialId={credential.id}
+									placement={credential.placement}
+									orgSlug={input.orgSlug}
+								/>
 							) : (
 								<>
 									<code css={codeCss}>
@@ -602,21 +607,32 @@ export function renderCredentialDetail(input: {
 									</p>
 								</>
 							)}
-							{placementOriginNote(credential.placementOrigin) ? (
+							<details>
+								<summary>How filling works</summary>
 								<p css={mutedCss}>
-									{placementOriginNote(credential.placementOrigin)}
+									Kody only fills placeholders in the allowed request parts over
+									HTTPS on approved hosts.
 								</p>
-							) : null}
-							{renderFillPlacementObservation(
-								detail?.fillPlacementObservation ?? null,
-							)}
-							{detail?.placeholder ? (
-								<p css={mutedCss}>
-									Code can write <code css={codeCss}>{detail.placeholder}</code>{' '}
-									in a request to one of its hosts; Kody fills it over HTTPS
-									into the parts above.
-								</p>
-							) : null}
+								{credential.packageId ? (
+									<p css={mutedCss}>
+										Package defaults apply on first connect. Your edits survive
+										disconnecting and reconnecting.
+									</p>
+								) : null}
+								{placementOriginNote(credential.placementOrigin) ? (
+									<p css={mutedCss}>
+										{placementOriginNote(credential.placementOrigin)}
+									</p>
+								) : null}
+								{renderFillPlacementObservation(
+									detail?.fillPlacementObservation ?? null,
+								)}
+								{detail?.placeholder ? (
+									<p css={mutedCss}>
+										Placeholder: <code css={codeCss}>{detail.placeholder}</code>
+									</p>
+								) : null}
+							</details>
 						</div>,
 						fillPlacementAnchor,
 					)
@@ -642,7 +658,7 @@ export function renderCredentialDetail(input: {
 								now. Reload to try again.
 							</p>
 						) : detail.grants.length === 0 ? (
-							<p css={mutedCss}>Not granted to any team org.</p>
+							<p css={mutedCss}>No team orgs</p>
 						) : (
 							<ul css={listCss}>
 								{detail.grants.map((grant) => (
@@ -660,38 +676,14 @@ export function renderCredentialDetail(input: {
 				'Used by',
 				detail === null ? (
 					<LoadingIndicator label="Loading…" />
-				) : credential.packageId ? (
-					detail.usage.length === 0 ? (
-						<p css={mutedCss}>
-							Only {packageName(credential.packageId, packagesById)}, through
-							its placeholders and that package’s declared needs when the Key’s
-							name matches a need (or it is the only match).
-						</p>
-					) : (
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							<p css={mutedCss}>
-								Fills needs on {packageName(credential.packageId, packagesById)}{' '}
-								(and its placeholders):
-							</p>
-							<ul css={listCss}>
-								{detail.usage.map((use) => (
-									<li key={`${use.packageId}:${use.needKey}`}>
-										<code css={codeCss}>
-											{use.kodyId} · {use.needKey}
-										</code>{' '}
-										<span css={{ color: colors.textMuted }}>
-											{fitLabel(use.fit)}
-										</span>
-									</li>
-								))}
-							</ul>
-							{renderUsageGaps(detail)}
-						</div>
-					)
+				) : credential.packageId && detail.usage.length === 0 ? (
+					<p css={mutedCss}>
+						{packageName(credential.packageId, packagesById)} only
+					</p>
 				) : detail.usage.length === 0 ? (
 					<div css={{ display: 'grid', gap: spacing.xs }}>
 						<p css={mutedCss}>
-							No package in this org declares a need this credential fills
+							No matching package needs
 							{credential.status === 'ok'
 								? '.'
 								: ' while it needs attention. Fix it and runs can pick it again.'}
@@ -700,18 +692,7 @@ export function renderCredentialDetail(input: {
 					</div>
 				) : (
 					<div css={{ display: 'grid', gap: spacing.xs }}>
-						<ul css={listCss}>
-							{detail.usage.map((use) => (
-								<li key={`${use.packageId}:${use.needKey}`}>
-									<code css={codeCss}>
-										{use.kodyId} · {use.needKey}
-									</code>{' '}
-									<span css={{ color: colors.textMuted }}>
-										{fitLabel(use.fit)}
-									</span>
-								</li>
-							))}
-						</ul>
+						{usageGroups(detail)}
 						{renderUsageGaps(detail)}
 					</div>
 				),

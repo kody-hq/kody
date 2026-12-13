@@ -168,14 +168,14 @@ export async function resolveSavedPackageBySpecifier(input: {
  * fresh. Package-app HTTP serve is an invocation hot path and uses this
  * loader; do not switch it back to the uncached source-row read.
  */
-export async function loadInvokeManifestBySourceId(input: {
+export async function loadInvokeManifestSource(input: {
 	env: Env
 	userId: string
 	sourceId: string
 	/** Load this published commit instead of the serving one. */
 	commit?: string | null
 	resolvedSource?: EntitySourceRow
-}): Promise<LoadedPackageManifest> {
+}): Promise<EntitySourceRow> {
 	const source =
 		input.resolvedSource ??
 		(await loadSourceRowWithFreshnessCache({
@@ -188,12 +188,18 @@ export async function loadInvokeManifestBySourceId(input: {
 					sourceId: input.sourceId,
 				}),
 		}))
+	return input.commit
+		? toPinnedSourceView(source, input.commit)
+		: toServingSourceView(source)
+}
+
+export async function loadInvokeManifestBySourceId(
+	input: Parameters<typeof loadInvokeManifestSource>[0],
+): Promise<LoadedPackageManifest> {
 	return await loadPackageManifestForSource({
 		env: input.env,
 		userId: input.userId,
-		source: input.commit
-			? toPinnedSourceView(source, input.commit)
-			: toServingSourceView(source),
+		source: await loadInvokeManifestSource(input),
 	})
 }
 
@@ -346,7 +352,7 @@ export type IsolatedModuleArtifactRebuildRequest = {
  * no rebuild, the caller's own previous-commit artifact, or the one this
  * rebuild just stored.
  */
-export type ModuleArtifactRebuildResult =
+type ModuleArtifactRebuildResult =
 	| { serve: 'current'; artifact: PublishedBundleArtifact }
 	| { serve: 'previous'; source: ModuleArtifactSource }
 	| {
@@ -377,7 +383,7 @@ type IsolatedModuleArtifactRebuildStub = {
  * would rebuild the same package into the same limit. It carries no `cause`
  * because the reset text reads as a retryable storage error.
  */
-export class ModuleArtifactRebuildResourceLimitError extends Error {
+class ModuleArtifactRebuildResourceLimitError extends Error {
 	constructor(artifactName: string) {
 		super(
 			`Rebuilding the stored bundle for "${artifactName}" exceeded ` +
@@ -552,6 +558,7 @@ async function rebuildModuleArtifact(
 		sourceFiles: packageSource.files,
 		entryPoint: freshResolution.entryPoint,
 		rootPackageId: input.savedPackage.id,
+		recordCredentialImports: true,
 	})
 	await persistPublishedBundleArtifact({
 		env: input.env,
@@ -564,6 +571,7 @@ async function rebuildModuleArtifact(
 		modules: bundle.modules,
 		dependencies: bundle.dependencies,
 		dynamicDependencies: bundle.dynamicDependencies,
+		credentialImports: bundle.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
@@ -615,7 +623,7 @@ export function resolvePackageModuleResolution(input: {
 			const topic = normalizePackageSubscriptionTopic(input.selector.topic)
 			const handler = input.manifest.kody.subscriptions?.[topic]?.handler
 			if (!handler) {
-				throw new Error(
+				throw new McpCallerError(
 					buildPackageSubscriptionNotFoundMessage({
 						kodyId: input.manifest.kody.id,
 						topic,

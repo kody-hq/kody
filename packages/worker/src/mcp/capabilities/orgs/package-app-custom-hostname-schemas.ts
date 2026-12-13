@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { packageAppCustomHostnameBindingKinds } from '#worker/package-app-custom-hostnames/types.ts'
 import { packageAppCustomDomainStates } from '#universal/package-app-custom-domain-status.ts'
 
-export const packageAppCustomHostnameDnsRecordSchema = z.object({
+const packageAppCustomHostnameDnsRecordSchema = z.object({
 	type: z.string(),
 	name: z.string(),
 	value: z.string(),

@@ -1,7 +1,7 @@
 import { prefersMarkdown } from '#app/markdown-negotiation.ts'
 
 /** `?stay` shows the package page to anyone allowed to see it. */
-export const packagePageStayParam = 'stay'
+const packagePageStayParam = 'stay'
 
 type LoadedPackagePage =
 	| {

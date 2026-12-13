@@ -4,7 +4,11 @@
  * Published-bundle retention must treat soft-deleted entity_sources as still
  * present so restore-window artifacts are not pruned before hard purge.
  */
+import { pruneExpiredMcpTasks } from '#mcp/tasks/store.ts'
+import { pruneExpiredMcpTaskArtifacts } from '#mcp/tasks/artifact.ts'
+import { sweepExpiredMcpTaskWorkflows } from '#mcp/tasks/workflow.ts'
 import { purgeProfiles } from '#worker/profiles/store.ts'
+import { purgeExpiredJtis } from '#worker/ci-oidc/store.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { accountRetentionDispositions } from '#app/account-retention-dispositions.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
@@ -18,7 +22,10 @@ import {
 } from '#worker/credentials/raw-signing-store.ts'
 import { attributionLogReportDaysMax } from '#worker/credentials/attribution-log-report.ts'
 import { agentPackagePopularityMaxAgeDays } from '#worker/usage/agent-package-conversation-uses.ts'
-import { deletePublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
+import {
+	deletePublishedPayload,
+	pruneOrphanedPublishedPayloadChunks,
+} from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedCredentialNeedsKvKey,
@@ -56,28 +63,24 @@ const usageDailyTables = [
 ] as const
 type UsageDailyTable = (typeof usageDailyTables)[number]
 
-export {
-	retentionCronGateMinutes,
-	retentionCronIntervalMinutes,
-	shouldRunRetentionCron,
-} from '@kody-internal/shared/jobs/scheduled-lanes.ts'
-export const retentionDefaultBatchSize = 250
-export const retentionDeleteIdsMaxParameters = 100
-export const publishedBundleArtifactRetentionBatchSize = 100
+export { shouldRunRetentionCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
+const retentionDefaultBatchSize = 250
+const retentionDeleteIdsMaxParameters = 100
+const publishedBundleArtifactRetentionBatchSize = 100
 /**
  * Total wall-clock budget for one retention cron run. Each hourly run keeps
  * deleting batches (round-robin across tables) until every table is drained
  * or this budget is exhausted, so backlogs shrink instead of only losing one
  * batch per table per hour.
  */
-export const retentionRunTimeBudgetMs = 20_000
+const retentionRunTimeBudgetMs = 20_000
 
 export const memorySuppressionRetentionDays = 90
 export const platformFeedbackRetentionDays = 365
 export const publishedBundleArtifactRetentionDays = 30
-export const usageRollupRetentionMonths = 24
+const usageRollupRetentionMonths = 24
 export const featureFlagExposureRetentionDays = 90
-export const clientInstallRetentionDays = 180
+const clientInstallRetentionDays = 180
 export const auditEventRetentionDays = 180
 export const stripeWebhookEventRetentionDays = 30
 export const agentPackageConversationUseRetentionDays =
@@ -99,7 +102,21 @@ const millisecondsPerDay = 24 * 60 * 60 * 1000
  * (`account-retention-dispositions.node.test.ts`). The schema-growth heuristic
  * in `retention.node.test.ts` remains a second net for discovering new tables.
  */
-export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
+const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
+	{
+		table: 'mcp_tasks',
+		scope: 'per-user',
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Expired MCP task results are pruned by the hourly retention lane.',
+	},
+	{
+		table: 'mcp_tasks_revoked_grants',
+		scope: 'per-user',
+		batchSize: retentionDefaultBatchSize,
+		description:
+			'Expired fences against task issuance under revoked grants are pruned hourly.',
+	},
 	{
 		table: 'mcp_memory_conversation_suppressions',
 		scope: 'per-user',
@@ -196,7 +213,7 @@ export const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 	})),
 ] as const
 
-export const retentionPolicyExemptions: ReadonlyArray<RetentionPolicyExemption> =
+const retentionPolicyExemptions: ReadonlyArray<RetentionPolicyExemption> =
 	accountRetentionDispositions
 		.filter(
 			(
@@ -770,7 +787,10 @@ export async function pruneUsageDailyForRetention(input: {
 }
 
 export async function pruneRetention(input: {
-	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'>
+	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'BUNDLE_ARTIFACTS_KV'> &
+		Partial<
+			Pick<Env, 'RUN_LOG' | 'REPO_SESSION_BLOBS' | 'DYNAMIC_CALLABLE_WORKFLOWS'>
+		>
 	now?: Date
 	timeBudgetMs?: number
 }): Promise<RetentionPruneResult> {
@@ -830,6 +850,51 @@ export async function pruneRetention(input: {
 		done: boolean
 		run: () => Promise<boolean>
 	}> = [
+		{
+			table: 'mcp_task_artifacts',
+			done: false,
+			run: async () =>
+				input.env.REPO_SESSION_BLOBS
+					? (await pruneExpiredMcpTaskArtifacts(
+							input.env.REPO_SESSION_BLOBS,
+							now,
+							retentionDefaultBatchSize,
+						)) >= retentionDefaultBatchSize
+					: false,
+		},
+		{
+			table: 'mcp_task_workflows',
+			done: false,
+			run: async () => {
+				const { RUN_LOG, REPO_SESSION_BLOBS, DYNAMIC_CALLABLE_WORKFLOWS } =
+					input.env
+				if (!RUN_LOG || !REPO_SESSION_BLOBS || !DYNAMIC_CALLABLE_WORKFLOWS)
+					return false
+				return (
+					(await sweepExpiredMcpTaskWorkflows(
+						{
+							APP_DB: db,
+							RUN_LOG,
+							REPO_SESSION_BLOBS,
+							DYNAMIC_CALLABLE_WORKFLOWS,
+						},
+						now,
+						retentionDefaultBatchSize,
+					)) >= retentionDefaultBatchSize
+				)
+			},
+		},
+		...(['mcp_tasks', 'mcp_tasks_revoked_grants'] as const).map((table) => ({
+			table,
+			done: false,
+			run: async () =>
+				(await pruneExpiredMcpTasks(
+					db,
+					table,
+					now,
+					retentionDefaultBatchSize,
+				)) >= retentionDefaultBatchSize,
+		})),
 		countTask(
 			'mcp_memory_conversation_suppressions',
 			() => pruneMemorySuppressionsForRetention({ db, now }),
@@ -858,6 +923,21 @@ export async function pruneRetention(input: {
 				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedKvKeys
 				result.publishedBundleArtifacts.deletedSnapshotKvKeys +=
 					batch.deletedSnapshotKvKeys
+				result.publishedBundleArtifacts.kvDeleteErrors += batch.kvDeleteErrors
+				return batch.hasMore
+			},
+		},
+		{
+			table: 'published_payload_orphan_chunks',
+			done: false,
+			run: async () => {
+				// Use real execution time (default clock) rather than cron scheduled
+				// `now` so delayed messages cannot shorten the orphan grace window.
+				const batch = await pruneOrphanedPublishedPayloadChunks({
+					kv: input.env.BUNDLE_ARTIFACTS_KV,
+					persistCursor: true,
+				})
+				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedChunkKeys
 				result.publishedBundleArtifacts.kvDeleteErrors += batch.kvDeleteErrors
 				return batch.hasMore
 			},
@@ -954,6 +1034,14 @@ export async function pruneRetention(input: {
 			run: async () => {
 				const purged = await purgeProfiles(db, { now })
 				result.profiles += purged.profiles
+				return false
+			},
+		},
+		{
+			table: 'oidc_exchange_jtis',
+			done: false,
+			run: async () => {
+				await purgeExpiredJtis(db, { now })
 				return false
 			},
 		},

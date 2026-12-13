@@ -42,5 +42,6 @@ export async function dispatchCommunityListingPublishedSubscriptionEvent(input: 
 		actorTokenId: communityListingPublishedSubscriptionActorTokenId,
 		retryDiscoveryFailures: true,
 		retryInvocationInfrastructureFailures: true,
+		deferInProgressInvocations: true,
 	})
 }

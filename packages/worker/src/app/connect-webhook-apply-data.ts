@@ -169,12 +169,21 @@ export async function rejectConnectWebhookApply(input: {
 			fingerprint: input.fingerprint,
 		}
 	}
-	await rejectWebhookApplyDestination({
+	const result = await rejectWebhookApplyDestination({
 		db: input.env.APP_DB,
 		userId: callerOwnerId(input.user),
 		endpointId,
 		fingerprint: input.fingerprint,
 	})
+	if (result.status === 'already_granted') {
+		return {
+			ok: false,
+			error:
+				'This destination is already approved. Rejecting does not revoke an existing approval.',
+			handle: input.handle,
+			fingerprint: input.fingerprint,
+		}
+	}
 	return {
 		ok: false,
 		error: 'Approval rejected. The agent must request a new approval link.',

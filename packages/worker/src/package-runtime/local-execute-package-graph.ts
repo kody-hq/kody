@@ -85,6 +85,7 @@ export type LocalExecutePackageGraph = {
 	 * attribution; it is not part of the HTTP response.
 	 */
 	entryPackageIds: Array<string>
+	firstBundleMissingDependencyIds?: { id: string; name: string }
 }
 
 /**
@@ -104,6 +105,7 @@ export type UnsignedLocalExecutePackageGraph = {
 	packageIdsByImport: Record<string, string>
 	graphPackageIds: Array<string>
 	entryPackageIds: Array<string>
+	firstBundleMissingDependencyIds?: { id: string; name: string }
 	/**
 	 * Saved packages the build resolved live (by name, at their serving
 	 * commit). Published artifact dependencies are pinned by the artifact
@@ -400,7 +402,7 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 		graphPackageIds.add(loaded.row.id)
 	}
 	for (const dependency of prepared.publishedArtifactDependencies) {
-		if (dependency.packageId) graphPackageIds.add(dependency.packageId)
+		if (dependency.packageId?.trim()) graphPackageIds.add(dependency.packageId)
 	}
 	// The entry code is ad hoc, so its direct imports are the run's entries
 	// (`credentialNeedsEntryPackageIds`); each binding carries them so
@@ -460,6 +462,7 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 		),
 		graphPackageIds: [...graphPackageIds].sort(),
 		entryPackageIds,
+		firstBundleMissingDependencyIds: prepared.firstBundleMissingDependencyIds,
 		resolvedPackageIds: [...prepared.packages.values()]
 			.map((loaded) => loaded.row.id)
 			.sort(),
@@ -540,6 +543,7 @@ export async function signLocalExecutePackageGraph(input: {
 		packageBindings: Object.fromEntries(packageBindings),
 		packageIdsByImport: { ...graph.packageIdsByImport },
 		entryPackageIds: [...graph.entryPackageIds],
+		firstBundleMissingDependencyIds: graph.firstBundleMissingDependencyIds,
 	}
 }
 

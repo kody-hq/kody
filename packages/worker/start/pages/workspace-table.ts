@@ -2,12 +2,7 @@ import { Extension, Node } from '@tiptap/core'
 import { Fragment, Slice, type Node as DocumentNode } from '@tiptap/pm/model'
 import { Plugin, TextSelection } from '@tiptap/pm/state'
 import { ySyncPluginKey } from '@tiptap/y-tiptap'
-import {
-	CellSelection,
-	goToNextCell,
-	nextCell,
-	tableEditing,
-} from '@tiptap/pm/tables'
+import { CellSelection, goToNextCell, nextCell } from '@tiptap/pm/tables'
 import {
 	workspaceTableMaxRows,
 	workspaceTableMaxColumns,
@@ -131,7 +126,6 @@ export const WorkspaceTables = Extension.create({
 					},
 				},
 			}),
-			tableEditing(),
 		]
 	},
 	addKeyboardShortcuts() {
@@ -142,7 +136,11 @@ export const WorkspaceTables = Extension.create({
 				const { selection } = state
 				if (!(selection instanceof TextSelection)) return false
 				const { $head } = selection
-				const role = $head.parent.type.spec.tableRole
+				const cellDepth =
+					$head.parent.type.name === 'table_paragraph'
+						? $head.depth - 1
+						: $head.depth
+				const role = $head.node(cellDepth).type.spec.tableRole
 				if (role !== 'cell' && role !== 'header_cell') return false
 				const boundary =
 					axis === 'horiz'
@@ -153,7 +151,7 @@ export const WorkspaceTables = Extension.create({
 							? 'down'
 							: 'up'
 				if (!view.endOfTextblock(boundary)) return false
-				const cell = state.doc.resolve($head.before())
+				const cell = state.doc.resolve($head.before(cellDepth))
 				const next = nextCell(cell, axis, direction)
 				if (!next) return false
 				view.dispatch(
@@ -190,7 +188,7 @@ export const WorkspaceTable = Node.create({
 		return workspaceTableNodes.workspaceTable.attrs
 	},
 	parseHTML() {
-		return [{ tag: 'table' }]
+		return []
 	},
 	renderHTML({ HTMLAttributes }) {
 		return ['table', HTMLAttributes, ['tbody', 0]]
@@ -231,7 +229,7 @@ export const workspaceTableParts = (
 			return {}
 		},
 		parseHTML() {
-			return [{ tag }]
+			return []
 		},
 		renderHTML() {
 			return tag === 'th' ? [tag, { scope: 'col' }, 0] : [tag, 0]

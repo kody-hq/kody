@@ -1,4 +1,9 @@
 import { officeViewers } from './tools/vite-office-viewers.ts'
+import {
+	buildServedPublishBuilder,
+	publishBuilderDigestDefine,
+	servePublishBuilder,
+} from './tools/vite-publish-builder.ts'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
@@ -70,6 +75,10 @@ function clientChunkFileName({ name }: { name: string }) {
 export default defineConfig(async ({ command }) => {
 	await ensureWorkerBundlerModules()
 	await ensureGuideCatalogModules()
+	const publishBuilder = await buildServedPublishBuilder()
+	const publishBuilderDefines = {
+		[publishBuilderDigestDefine]: JSON.stringify(publishBuilder.digest),
+	}
 
 	const auxiliaryWorkers: Array<{
 		configPath: string
@@ -184,6 +193,7 @@ export default defineConfig(async ({ command }) => {
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),
+			...publishBuilderDefines,
 		},
 		environments: {
 			client: {
@@ -195,9 +205,19 @@ export default defineConfig(async ({ command }) => {
 						},
 					},
 				},
-				// The late-injected Buffer polyfill is missed by the initial dependency scan.
-				// Prebundle it so first use cannot reload a page with an unfinished form.
-				optimizeDeps: { include: ['buffer'] },
+				// Prebundle the late-injected Buffer polyfill and lazy feature
+				// dependencies so first use cannot reload an unfinished form.
+				optimizeDeps: {
+					exclude: ['pptxgenjs'],
+					include: [
+						'buffer',
+						'd3-scale',
+						'@tanstack/charts/hierarchy/treemap',
+						'@tanstack/charts/hierarchy/tree',
+						'@tiptap/pm/tables',
+						'@tiptap/pm/history',
+					],
+				},
 			},
 			ssr: {
 				// Keep server mappings under Cloudflare's aggregate upload limit.
@@ -214,10 +234,26 @@ export default defineConfig(async ({ command }) => {
 								mangle: false,
 								codegen: { asciiOnly: true },
 							},
+							codeSplitting: {
+								groups: [
+									{
+										// Univer's facades extend classes during module initialization.
+										name: 'workbook-engine',
+										test: /[\\/](?:@univerjs[\\/]|workbook-formulas\.ts$)/,
+									},
+								],
+							},
 						},
 					},
 				},
-				optimizeDeps: { noDiscovery: true, include: [] },
+				optimizeDeps: {
+					noDiscovery: true,
+					include: [
+						'd3-scale',
+						'@tanstack/charts/hierarchy/treemap',
+						'@tanstack/charts/hierarchy/tree',
+					],
+				},
 				resolve: { noExternal: ['@tanstack/redact'] },
 			},
 		},
@@ -227,6 +263,27 @@ export default defineConfig(async ({ command }) => {
 			outDir: process.env.KODY_VITE_OUTDIR ?? 'dist',
 		},
 		plugins: [
+			{
+				name: 'pptxgenjs-browser-target',
+				enforce: 'pre',
+				transform(code, id) {
+					if (
+						this.environment.name !== 'client' ||
+						!/[/\\]pptxgenjs[/\\]dist[/\\]pptxgen\.es\.js$/.test(id)
+					)
+						return
+					// PptxGenJS shares its ESM entry across runtimes. Lock its runtime
+					// checks to the browser so the bundler can drop the Node branches.
+					return {
+						code: code.replace(
+							/const isNode = typeof process [^;]+;/g,
+							'const isNode = false;',
+						),
+						map: null,
+					}
+				},
+			},
+			servePublishBuilder(publishBuilder),
 			officeViewers(),
 			harfbuzzWorker(),
 			markdownAsText(),

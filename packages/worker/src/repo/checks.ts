@@ -14,7 +14,6 @@ import {
 	readPackageWasmProvenance,
 	storePackageWasmExternals,
 } from '#worker/package-runtime/package-wasm-externals.ts'
-import { packageWasmNotEnabledMessage } from '#worker/package-runtime/package-bundle-unsupported-imports.ts'
 import {
 	getPackageAppAssetsDirectory,
 	getPackageAppClientEntryPath,
@@ -57,9 +56,7 @@ import { validateBarePackageImportDeclarations } from '#worker/package-runtime/b
 import {
 	collectUnbundleableImports,
 	formatUnresolvedRelativeImportsMessage,
-	formatWasmImportsMessage,
 } from './unresolved-relative-imports.ts'
-import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import { loadPackageWasmDeniedSha256s } from '#worker/package-runtime/package-wasm-denylist.ts'
 import { packageWasmPackageMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
@@ -716,6 +713,32 @@ declare module "kody:runtime" {
   export const email: KodyEmailRuntime;
   export const workflows: KodyWorkflowsRuntime;
   export const events: KodyEventsRuntime;
+  type RealtimeFilters = { topic?: string | null; facet?: string | null };
+  type KodyRealtime = {
+    broadcast(input: RealtimeFilters & { data: unknown }): Promise<{
+      deliveredCount: number;
+      sessionIds: string[];
+      limitedCount?: number;
+    }>;
+    emit(sessionId: string, data: unknown): Promise<{ delivered: boolean; reason?: string }>;
+    listSessions(input?: RealtimeFilters): Promise<{
+      sessions: Array<{
+        session_id: string;
+        facet: string;
+        topics: string[];
+        connected_at: string;
+        last_seen_at: string;
+        anonymous: boolean;
+        visitor: {
+          userId: string;
+          username: string;
+          role: string | null;
+          profile?: { id: string; name: string } | null;
+        } | null;
+      }>;
+    }>;
+    disconnect(sessionId: string, input?: { code?: number; reason?: string }): Promise<{ ok: boolean }>;
+  };
   /**
    * A client for one credential. It holds no value: \`fetch\` sends the
    * credential only to its hosts, and \`sign\` / \`callTool\` run on the host.
@@ -784,6 +807,8 @@ declare module "kody:runtime" {
   export const KodyRuntime: {
     readonly defaultValue: {
       kody: typeof kody;
+      hasScope?: typeof hasScope;
+      hasVisitorCredential?: typeof hasVisitorCredential;
       createAuthenticatedFetch: typeof createAuthenticatedFetch;
       secretHeaders: typeof secretHeaders;
       oauthClientCredentials: typeof oauthClientCredentials;
@@ -797,8 +822,11 @@ declare module "kody:runtime" {
       workflows: typeof workflows;
       events: typeof events;
       packageSecrets: typeof packageSecrets;
+      realtime: KodyRealtime;
     };
   };
+  const runtime: typeof KodyRuntime.defaultValue;
+  export default runtime;
 }
 `.trim()
 }
@@ -1469,7 +1497,18 @@ export async function runPackageTypecheckForSourceTree(input: {
  * over the full source snapshot. Exported so throwaway check-phase isolates
  * can run it against KV-staged source files (see isolated-check-phases.ts).
  */
-export async function runPackageTypecheckLanguageService(input: {
+export async function runPackageTypecheckLanguageService(
+	input: Parameters<typeof runPackageTypecheckLanguageServiceLocal>[0],
+): ReturnType<typeof runPackageTypecheckLanguageServiceLocal> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		return appCompute().typecheck(input)
+	} else {
+		return runPackageTypecheckLanguageServiceLocal(input)
+	}
+}
+
+async function runPackageTypecheckLanguageServiceLocal(input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
 	rootManifest?: AuthoredPackageJson
@@ -2041,11 +2080,11 @@ export async function runRepoChecks(input: {
 	 */
 	kodyIgnoredDeclarationFiles?: Array<string>
 	/**
-	 * When false, the warn-only capability check reads only this package's
-	 * modules. Platform codemods pass false: they compute the closure once
-	 * themselves, and its findings never fail a check.
+	 * When false, capability findings are advisory and only this package's
+	 * modules are checked. Platform codemods pass false to avoid a second walk.
 	 */
 	followCapabilityImports?: boolean
+	enforceAppCapabilities?: boolean
 }): Promise<RepoCheckRunResult> {
 	const manifestContent = await input.workspace.readFile(input.manifestPath)
 	if (manifestContent == null) {
@@ -2298,6 +2337,9 @@ export async function runRepoChecks(input: {
 		manifest,
 		sourceFiles,
 		importNodesCache: packageImportNodesCache,
+		enforceAppCapabilities:
+			input.followCapabilityImports !== false &&
+			input.enforceAppCapabilities !== false,
 		...(input.followCapabilityImports !== false &&
 		input.env &&
 		input.baseUrl &&
@@ -2383,15 +2425,28 @@ export async function runRepoChecks(input: {
 	await input.onStep?.('lint')
 	const lintCheck = await buildLintCheck(sourceFiles)
 	await input.onStep?.('bundle')
-	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
-	const snapshot = await createFileSystemSnapshot(
-		(async function* () {
-			for (const [path, content] of Object.entries(sourceFiles)) {
-				yield [path, content] as const
-			}
-		})(),
-	)
+	// These probes need only the exact-path reads of an in-memory snapshot.
+	const snapshot =
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+			? {
+					read: (path: string) =>
+						Object.hasOwn(sourceFiles, path)
+							? (sourceFiles[path] ?? null)
+							: null,
+				}
+			: await (async () => {
+					const { createFileSystemSnapshot } =
+						await loadWorkerBundlerSnapshotTools()
+					const snapshot = await createFileSystemSnapshot(
+						(async function* () {
+							for (const [path, content] of Object.entries(sourceFiles)) {
+								yield [path, content] as const
+							}
+						})(),
+					)
 
+					return snapshot
+				})()
 	const packageJson = snapshot.read('package.json')
 	const declaredNpmDependencies = parseDeclaredNpmDependencies(packageJson)
 	const staticKodyDependencyCheck =
@@ -2585,8 +2640,6 @@ export async function runRepoChecks(input: {
 			return value
 		}
 
-		// Package Wasm is an org-scoped flag on the package owner. Fails
-		// closed: no owner, or a flag read error, keeps `.wasm` rejected.
 		let unbundleableImports:
 			| ReturnType<typeof collectUnbundleableImports>
 			| undefined
@@ -2600,30 +2653,6 @@ export async function runRepoChecks(input: {
 		const wasmImportsGateResult = async () => {
 			if (bundleTargets.length === 0) return null
 			const { wasm } = await getUnbundleableImports()
-			if (wasm.length === 0 && wasmExternals.length === 0) {
-				const problems = findPackageWasmProvenanceProblems({
-					manifest,
-					sourceFiles,
-				})
-				return problems.length > 0
-					? { ok: false, message: problems.join('\n') }
-					: null
-			}
-			if (
-				!bundleContext ||
-				!(await isPackageWasmModulesEnabledForOwner(
-					bundleContext.env.APP_DB,
-					bundleContext.userId,
-				))
-			) {
-				return {
-					ok: false,
-					message:
-						wasm.length > 0
-							? formatWasmImportsMessage(wasm)
-							: packageWasmNotEnabledMessage('kody.wasm'),
-				}
-			}
 			const problems = [
 				...findPackageWasmExternalProblems({
 					externals: wasmExternals,
@@ -2634,7 +2663,13 @@ export async function runRepoChecks(input: {
 			if (problems.length > 0) {
 				return { ok: false, message: problems.join('\n') }
 			}
-			const denied = await loadPackageWasmDeniedSha256s(bundleContext.env)
+			if (wasm.length === 0 && wasmExternals.length === 0) return null
+			// Without an env (unit tests, minimal callers) the denylist and the
+			// kody.wasm fetch are skipped, like the cheap bundle check below;
+			// repo files are still hashed, labeled and capped.
+			const denied = bundleContext
+				? await loadPackageWasmDeniedSha256s(bundleContext.env)
+				: new Set<string>()
 			const blockedMessage = (origin: string, sha256: string) =>
 				`${origin}: Package Wasm module ${sha256} is blocked.`
 			const blockedExternal = wasmExternals.find((external) =>
@@ -2650,7 +2685,7 @@ export async function runRepoChecks(input: {
 				}
 			}
 			let binaries = new Map<string, PackageWasmBinaryLabelInfo>()
-			if (wasmExternals.length > 0) {
+			if (bundleContext && wasmExternals.length > 0) {
 				try {
 					binaries = await storePackageWasmExternals({
 						env: bundleContext.env,
@@ -2664,7 +2699,8 @@ export async function runRepoChecks(input: {
 				}
 			}
 			const labels = wasmExternals.flatMap((external) => {
-				const info = binaries.get(external.sha256)!
+				const info = binaries.get(external.sha256)
+				if (!info) return []
 				return [
 					...(external.target !== 'server' &&
 					info.byteSize > clientWasmWarningBytes

@@ -1,10 +1,18 @@
 # Files collaboration spike
 
-Two parts: a **local spike** (`tools/files-spike`, not connected to production
-accounts, MCP, billing or deploys) proving one portable Markdown document that
-two people and an agent edit together, survive Worker restarts, and move between
-object stores without changing ID, history or grants; and the
-[production foundation](#production-foundation) that ships Files.
+The local Files spike demonstrates people and an agent editing a portable
+Markdown document. The production Files implementation has its own storage and
+access model.
+
+- **Try the local spike:** [start it](#run-it), follow the
+  [agent workflow](#agent-workflow), or run the [verification](#verification).
+- **Understand the prototype:** see [storage](#storage),
+  [what is authoritative](#what-is-authoritative), and
+  [bounds and access](#bounds-and-access).
+- **Work on production Files:** start with the
+  [production foundation](#production-foundation), then see
+  [live room access](#live-room-access) or
+  [Pages and Presentations parity](#pages-and-presentations-parity-backlog).
 
 ## Run it
 
@@ -160,6 +168,13 @@ tables, file embeds), edited by stable block ID with
   returns the original revision, conflicting bases return both, deleted ids
   never reuse. Upload intents reserve capacity before R2 writes so interrupted
   commits recover.
+  [`workbookPatch` and `presentationPatch`](../../../packages/worker/src/files/service.ts)
+  edit the supplied base revision and use the same revision-aware write path.
+- **Page backlinks:** `filePageBacklinks` returns Page names and IDs with a
+  continuation cursor.
+  [The service](../../../packages/worker/src/files/service.ts) checks read
+  access to the target and filters out unreadable or trashed sources, including
+  when access changes during the scan.
 - **Access:** existing read, write, delete, manage-access permissions; the panel
   reuses `listResourceCollaborators` (profile grants stay package-only). Creator
   grants, profile intersection, audit events and account write leases apply to
@@ -196,6 +211,32 @@ membership and flag lookups by person and org, and the next pass starts fresh.
 [`fileCollaborationAccess`](../../../packages/worker/src/files/collaboration-access.ts)
 derives read, write, comment and manage-access from file-tree permissions.
 
+### Live edit path
+
+Socket edits take a fast path with no D1 query or RPC per keystroke:
+
+- The room keeps an in-memory Yjs document. An edit is applied to it, validated
+  with the exact path's checks (Page structure, 64 KiB content, state cap),
+  appended as one `room-log:` entry, relayed to the other sockets and
+  acknowledged. The log write is not awaited; the output gate holds the relay
+  and the ack until it is durable.
+- Socket presence and edits reuse a session's verified access for up to 10
+  seconds. The alarm runs a fresh pass every 5 seconds while sockets are open,
+  closes revoked sockets and refreshes the reused results, so revocation still
+  lands within one alarm interval. The account write lease is reused the same
+  way and renewed by the commit below.
+- A debounced commit (every 250 ms while people type) reserves quota, refreshes
+  comment anchors, records recent activity and notifies revision observers. A
+  refused reservation sends the next 30 seconds of edits through the exact path,
+  which reserves and validates per update.
+- Serial operations fold the log into the `room` record before reading it. They
+  are ordered by an in-memory queue, not `blockConcurrencyWhile`, so a slow D1
+  or FileStore call in a comment, checkpoint or alarm never stalls typing.
+
+The browser client sends each local update once, resends unacknowledged updates
+as one merged update after a reconnect, and writes its IndexedDB copy on a
+one-second debounce.
+
 ### Lazy file previews
 
 - Page loads carry metadata, never base64 bodies. `/file-assets/:org/:file`
@@ -216,3 +257,73 @@ derives read, write, comment and manage-access from file-tree permissions.
 - Embeds load near the viewport; editing, image controls, Markdown and viewer
   shells are separate lazy imports. `npm run viewers:measure` reports compressed
   renderer sizes.
+
+### Authoring workspace presentations
+
+Create a deck with `fileCreate` and the media type
+`application/vnd.kody.presentation+json`. The document contains `version: 1` and
+`slides`. Give each slide a UUID, a title, and its own HTML. A slide can have
+multiple reveal stops. Assign each stop a stable UUID in `revealIds` and give
+`fragments` a matching number of entries. Use `presentationPatch` with the
+current file revision to make edits while the deck is open. Keep the same IDs
+for slides and reveals that already exist.
+
+Custom HTML can read `globalThis.kodyPresentationPosition` for the current
+`slideId`, `revealId`, `index`, and `fragment`. Listen for
+`kody-presentation-position` to update the slide on each reveal. Read
+`globalThis.kodyPresentationData` for named JSON values and listen for
+`kody-presentation-data` to react to changes. Declare those names in
+`presentationPatch.data_sources`. Signed-in playback can resolve live values
+through the viewer's file access. The
+[public reader](../../../packages/worker/src/files/public-links.ts) uses
+approved audience data for the published revision, not the underlying source
+files. A [live invitation](../../../packages/worker/src/files/room.ts) uses the
+session's pinned revision and audience snapshot.
+
+Use `presentationImportHyperFrames` for an existing deck with a shared animation
+timeline. Supply its HTML and assets, then review `importDiagnostics` before
+sharing. See [HyperFrames import](./hyperframes-import.md) for bundle and
+timeline details.
+
+See the [workbook parity backlog](./workbook-parity.md) for Google Sheets gaps
+to revisit when users ask.
+
+### Pages and Presentations parity backlog
+
+- Page tabs, headers, footers, and page numbering need examples of the Word
+  documents people want to keep in Kody. Take those examples through import,
+  editing, printing, and export before choosing the Page format changes.
+- Word import reads the accepted text from tracked revisions. Keep the original
+  Word file when the review history matters. Revisit editable tracked-change
+  round trips when users need to continue a review in Word.
+- Notion-style databases need a separate decision about how records, views, and
+  permissions relate to Pages and linked workbooks.
+- Native slides export editable objects. Custom slides export still frames with
+  separate speaker notes. Revisit editable PowerPoint export for custom decks
+  when users bring a deck with objects they need to edit in PowerPoint.
+- The React Summit capture was verified against a local Kody server. Verify the
+  Cloudflare browser binding on a deployed preview before relying on hosted
+  capture for release validation.
+
+### Reordering blocks in a shared Page
+
+The shared Page keeps text in its original Yjs XML nodes and stores block ranks
+by block ID. The editor and saved Page content display blocks in rank order. The
+editor translates displayed positions back to their original text nodes for
+typing, selections, carets, comments, and suggestions.
+
+[`rankedPageBinding`](../../../packages/worker/start/pages/workspace-page-binding.ts)
+reuses projected ProseMirror nodes for unchanged Yjs content. It replaces the
+changed range of top-level editor blocks, with a full content replacement if the
+schema reshapes the partial edit. `rankedPageOf` lets editor position helpers
+reuse the binding's projection rather than decoding the document again.
+
+Keyboard shortcuts, block actions, and drag handles update ranks in the editor.
+Agent edits through `pagePatch` keep the existing XML sequence and change only
+the ranks needed to express the requested order. When two peers insert into the
+same gap and get the same rank, block ID resolves the tie. Local undo tracks
+typing and moves while preserving remote edits.
+
+The Files room initializes ranks from the original XML sequence when opening an
+older Page and assigns ranks to new blocks as it accepts edits. Reading an older
+revision without ranks still uses XML order.

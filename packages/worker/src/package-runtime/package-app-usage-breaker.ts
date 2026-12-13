@@ -46,7 +46,7 @@ export const packageAppUsageBreakerCooldownMs = 10_000
 const breakerEntryTtlSeconds = 24 * 60 * 60
 const isolateStateTtlMs = 5_000
 export const asyncCheckIntervalMs = 5_000
-export const defaultPackageAppUsageBreakerLimitPercent = 100
+const defaultPackageAppUsageBreakerLimitPercent = 100
 // Per-isolate maps are keyed by visitor, so cap them; clearing only costs a
 // re-read of the deny entry and one extra async check.
 const maxIsolateScopes = 10_000
@@ -188,13 +188,14 @@ export type PackageAppUsageRead = {
 	pending: Promise<unknown>
 }
 
-/** Start the anonymous usage-denial KV read used by a package-app request. */
-export function prefetchAnonymousPackageAppUsage(
+/** Start the usage-denial KV read used by a package-app request. */
+export function prefetchPackageAppUsage(
 	env: BreakerEnv,
 	ownerId: OwnerId,
+	actorId: string | null,
 ): PackageAppUsageRead | undefined {
 	if (!env.BUNDLE_ARTIFACTS_KV) return undefined
-	const scope = breakerScope(ownerId, null)
+	const scope = breakerScope(ownerId, actorId)
 	const startedAt = Date.now()
 	const cached = isolateState.get(scope)
 	if (cached && cached.expiresAt > startedAt) return undefined

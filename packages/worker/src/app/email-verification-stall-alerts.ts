@@ -11,9 +11,8 @@ import { buildUserEmailVerificationStalledEvent } from '#worker/identity/email-v
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export { shouldRunEmailVerificationStallAlertCron }
-export { emailVerificationStallAfterMinutes, emailVerificationStallScanLimit }
 
-export const emailVerificationStallScanCursorKvKey =
+const emailVerificationStallScanCursorKvKey =
 	'ops-alert:email-verification-stall:scan-cursor'
 
 /**

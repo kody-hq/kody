@@ -360,7 +360,7 @@ test('a credential-needs-only approval states the change and never claims public
 		'The previously published version keeps running until you approve.',
 	)
 	expect(html).toContain('Credential values are never shown.')
-	expect(html).toContain('Approve and publish')
+	expect(html).toContain('Approve credential needs and publish')
 	expect(html).toContain('The previously published version can use these.')
 	expect(html).not.toContain('Approve capability set')
 	expect(html).not.toContain('data-testid="package-approve-capabilities"')

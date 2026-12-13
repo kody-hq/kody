@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { InvocationReclaimDeferred } from '#worker/package-invocations/queue-deferral.ts'
 import {
 	consoleError,
 	consoleWarn,
@@ -30,6 +31,39 @@ const { handlePlatformFeedbackDispatchQueue } =
 	await import('./dispatch-queue.ts')
 
 const feedbackId = 'feedback-1'
+
+test('a subscription continuation does not repeat the acknowledgement email', async () => {
+	const original = createQueueMessage('original', { feedbackId })
+	const send =
+		vi.fn<(body: unknown, options: QueueSendOptions) => Promise<void>>()
+	const env = { PLATFORM_FEEDBACK_DISPATCH_QUEUE: { send } } as unknown as Env
+	const ctx = {} as ExecutionContext
+	mocks.getPlatformFeedbackForAdmin.mockResolvedValueOnce({ id: feedbackId })
+	mocks.dispatchPlatformFeedbackSubmittedSubscriptionEvent
+		.mockRejectedValueOnce(new InvocationReclaimDeferred(Date.now() + 90_500))
+		.mockResolvedValueOnce([])
+
+	await handlePlatformFeedbackDispatchQueue(createBatch([original]), env, ctx)
+	expect(original.ack).toHaveBeenCalledOnce()
+	expect(original.retry).not.toHaveBeenCalled()
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		{
+			kind: 'package-invocation-continuation',
+			hops: 1,
+			body: original.body,
+		},
+		{ delaySeconds: 91 },
+	)
+
+	const replay = createQueueMessage('continuation', send.mock.calls[0]?.[0])
+	await handlePlatformFeedbackDispatchQueue(createBatch([replay]), env, ctx)
+	expect(replay.ack).toHaveBeenCalledOnce()
+	expect(mocks.sendPlatformFeedbackAcknowledgementEmail).toHaveBeenCalledOnce()
+	expect(
+		mocks.dispatchPlatformFeedbackSubmittedSubscriptionEvent,
+	).toHaveBeenCalledTimes(2)
+	expect(consoleError).not.toHaveBeenCalled()
+})
 
 function createQueueMessage(id: string, body: unknown) {
 	return {

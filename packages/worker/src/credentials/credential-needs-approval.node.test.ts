@@ -498,7 +498,7 @@ test('approving needs on a private package does not pin internet-visible capabil
 	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
 })
 
-test('a failed capability pin after needs publish leaves the request pending for retry', async () => {
+test('approving a public package’s credential needs does not approve its other capabilities', async () => {
 	const t = await setup({ internetVisible: true })
 	const savedPackage = {
 		id: t.packageId,
@@ -533,11 +533,6 @@ test('a failed capability pin after needs publish leaves the request pending for
 		previous_commit: 'commit-old',
 		published_commit: 'commit-new',
 	})
-	mocks.approvePackageCapabilitySet.mockRejectedValueOnce(
-		new mocks.CapabilityApprovalError(
-			'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
-		),
-	)
 	const approve = () =>
 		approveCredentialNeedsRequest({
 			env: t.env,
@@ -547,42 +542,9 @@ test('a failed capability pin after needs publish leaves the request pending for
 			actorUserId: 'person-bea',
 			requestId: request.id,
 		})
-	await expect(approve()).resolves.toMatchObject({ ok: false, status: 409 })
-	await expect(
-		getPackageApprovalRequest(t.db, {
-			id: request.id,
-			packageId: t.packageId,
-			ownerUserId: ownerId,
-		}),
-	).resolves.toMatchObject({ status: 'pending' })
-
-	// Publish already moved the source off the pause base; the page still
-	// shows the request, and a second Approve pins without republishing.
-	mocks.source = { ...t.source, published_commit: 'commit-new' }
-	await expect(
-		loadPendingPackageApprovals({
-			env: t.env,
-			ownerUserId: ownerId,
-			packageId: t.packageId,
-			publishedCommit: 'commit-new',
-		}),
-	).resolves.toEqual([
-		expect.objectContaining({
-			id: request.id,
-			approveAction: 'approve-credential-needs',
-			pendingCommit: 'commit-new',
-		}),
-	])
-	mocks.approvePackageCapabilitySet.mockClear()
-	mocks.publishFromExternalRef.mockClear()
-	mocks.approvePackageCapabilitySet.mockResolvedValueOnce({
-		approval: { id: 'pin-retry', publishedCommit: 'commit-new' },
-		capabilitySet: { fingerprint: 'fp-after-needs', entries: [] },
-		wentPublicRequest: null,
-	})
 	await expect(approve()).resolves.toEqual({ ok: true })
-	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
-	expect(mocks.approvePackageCapabilitySet).toHaveBeenCalledTimes(1)
+	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(1)
+	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
 	await expect(
 		getPackageApprovalRequest(t.db, {
 			id: request.id,
@@ -647,14 +609,7 @@ test('approving publishes the paused commit past the pause; a moved base superse
 			deferBundleCheckToRebuild: true,
 		}),
 	)
-	expect(mocks.approvePackageCapabilitySet).toHaveBeenCalledWith(
-		expect.objectContaining({
-			expectedFingerprint: 'fp-after-needs',
-			enqueueWentPublic: false,
-			recordPin: true,
-			actorUserId: 'person-bea',
-		}),
-	)
+	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
 	expect(
 		(
 			await getPackageApprovalRequest(t.db, {

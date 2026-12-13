@@ -1,4 +1,5 @@
 import { formerEmailClaimedSignupMessage } from '#universal/email-claim-errors.ts'
+import { deletedAccountAddMessage } from '#universal/account-switching.ts'
 
 /**
  * Social-login failure codes carried back to `/login?oauthError=<code>`.
@@ -30,6 +31,7 @@ export const oauthLoginErrorMessages = {
 		'That email domain does not accept mail. Check the domain or use a different address.',
 	'email-claimed': formerEmailClaimedSignupMessage,
 	'account-error': 'We could not create your account. Please try again.',
+	'account-deleted': deletedAccountAddMessage,
 	'rate-limited': 'Too many sign-in attempts. Please try again later.',
 } as const
 

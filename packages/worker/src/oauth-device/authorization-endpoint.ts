@@ -43,7 +43,7 @@ export const deviceGrantUnauthorizedClientMessage =
  * Scopes are the OIDC trio (ADR 0049). An omitted scope means all three, as on
  * `/oauth/authorize`.
  */
-export function resolveDeviceScopes(scope: string | null) {
+function resolveDeviceScopes(scope: string | null) {
 	const requested = (scope ?? '').split(/\s+/).filter(Boolean)
 	if (requested.length === 0)
 		return { ok: true as const, scopes: mcpOauthScopes }

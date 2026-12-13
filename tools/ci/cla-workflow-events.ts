@@ -20,6 +20,10 @@ export type ClaCheckEventRouteInput = {
 	eventName: string
 	/** `github.event.action` (e.g. opened, synchronize, closed) */
 	action: string
+	repository?: string
+	headRepository?: string
+	authorType?: string
+	authorLogin?: string
 }
 
 export type ClaWorkflowRunSummary = {
@@ -34,7 +38,16 @@ export type ClaWorkflowRunSummary = {
  * Check path is `pull_request_target` only; `closed` belongs to record-on-merge.
  */
 export function shouldRunClaCheckJob(input: ClaCheckEventRouteInput): boolean {
-	return input.eventName === 'pull_request_target' && input.action !== 'closed'
+	return (
+		input.eventName === 'pull_request_target' &&
+		input.action !== 'closed' &&
+		!(
+			input.repository &&
+			input.headRepository?.toLowerCase() === input.repository.toLowerCase() &&
+			(input.authorType?.toLowerCase() === 'bot' ||
+				input.authorLogin?.toLowerCase().endsWith('[bot]'))
+		)
+	)
 }
 
 /**

@@ -1,3 +1,4 @@
+import { deferPackageInvocationQueueMessage } from '#worker/package-invocations/queue-deferral.ts'
 import { CommunityListingPublishedDispatchCancelledError } from './errors.ts'
 import type { CommunityListingPublishedDispatchQueueMessage } from './listing-published-dispatch-queue-producer.ts'
 import { dispatchCommunityListingPublishedSubscriptionEvent } from './listing-published-package-subscriptions.ts'
@@ -54,6 +55,7 @@ export async function handleCommunityListingPublishedDispatchQueue(
 			await dispatchParsedMessage(env, parsed)
 			queueMessage.ack()
 		} catch (error) {
+			if (deferPackageInvocationQueueMessage(queueMessage, error)) continue
 			if (error instanceof CommunityListingPublishedDispatchCancelledError) {
 				queueMessage.ack()
 				continue

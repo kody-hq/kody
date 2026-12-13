@@ -102,3 +102,23 @@ test('documents report the ssr phase and loader phases in Server-Timing', async 
 		.map((entry) => entry.trim().split(';')[0])
 	expect(names).toEqual(['session', 'ssr'])
 })
+
+test('not-found documents do not disclose request timing or binding traces', async () => {
+	const { recordServerTiming } = await import('../src/request-context.ts')
+	renderStart.mockImplementationOnce(async (request: Request) => {
+		await recordServerTiming('resolve-source', async () => null, request)
+		return new Response('<html></html>', {
+			status: 404,
+			headers: { 'Content-Type': 'text/html' },
+		})
+	})
+	const response = await handleRequest(
+		new Request('https://kody.test/@owner/pkg/tree/main'),
+		{ COOKIE_SECRET: 'test-only', WRANGLER_IS_LOCAL_DEV: 'true' } as Env,
+	)
+	expect(response.status).toBe(404)
+	expect(response.headers.get('Server-Timing')).toBeNull()
+	const { roundTripTraceHeaderName } =
+		await import('../src/binding-round-trip-timing.ts')
+	expect(response.headers.get(roundTripTraceHeaderName)).toBeNull()
+})

@@ -166,16 +166,6 @@ export async function deleteCommunityActivityEventsByListingId(
 		.run()
 }
 
-export async function deleteCommunityActivityEventsByActor(
-	db: D1Database,
-	actorUserId: string,
-): Promise<void> {
-	await db
-		.prepare(`DELETE FROM community_activity_events WHERE actor_user_id = ?`)
-		.bind(actorUserId)
-		.run()
-}
-
 function mapActivityRow(
 	row: Record<string, unknown>,
 	type: CommunityActivityEventType,

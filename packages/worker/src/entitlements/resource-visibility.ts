@@ -15,26 +15,6 @@ export type EntitlementResourceGroup =
 
 export type EntitlementResourceVisibilityKind = 'counter' | 'per_unit_max'
 
-export const entitlementResourceGroupLabels: Record<
-	EntitlementResourceGroup,
-	string
-> = {
-	monthly: 'Monthly compute',
-	daily: 'Daily rates',
-	counts: 'Resource counts',
-	storage: 'Storage',
-	limits: 'Per-item limits',
-}
-
-export const entitlementResourceGroupNotes: Partial<
-	Record<EntitlementResourceGroup, string>
-> = {
-	monthly:
-		'Included Worker compute and Rows read this UTC month. On Pro, usage beyond your included amount is charged from prepaid credits and stops when they run out; Free is asked to upgrade.',
-	daily:
-		'Daily counters reset at UTC midnight. Unique execute workers and outbound fetches also have a this-week cap (UTC Monday–Sunday). High daily headroom for bursts; weekly total keeps it sustainable.',
-}
-
 export type EntitlementResourceVisibility = {
 	group: EntitlementResourceGroup
 	kind: EntitlementResourceVisibilityKind
@@ -225,11 +205,3 @@ export const accountUsageEntitlementResources = [
 	'storage_bytes',
 	'email_message_bytes',
 ] as const satisfies ReadonlyArray<EntitlementResource>
-
-export const entitlementResourceGroupOrder: Array<EntitlementResourceGroup> = [
-	'monthly',
-	'daily',
-	'counts',
-	'storage',
-	'limits',
-]

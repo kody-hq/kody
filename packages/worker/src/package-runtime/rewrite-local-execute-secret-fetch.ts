@@ -29,19 +29,6 @@ const meterStaticPackageExportName = '__kodyMeterStaticPackageExport'
 const meterStaticPackageExportCallPattern =
 	/\b__kodyMeterStaticPackageExport\s*\(/
 
-export async function moduleSourceHasSecretPlaceholderLiterals(source: string) {
-	try {
-		const literals = await collectExactSecretPlaceholderStringLiterals(source)
-		return literals.length > 0
-	} catch (error) {
-		reportHandledError(
-			'module-source-has-secret-placeholder-literals-parse',
-			error,
-		)
-		return secretPlaceholderExactPattern.test(source)
-	}
-}
-
 /**
  * Replace whole-module string literals that are exactly
  * `{{secret:name}}` / `{{secret:name|scope=…}}` with `__kodySecretRef(...)`.
@@ -75,7 +62,7 @@ export async function rewriteLocalExecuteSecretPlaceholderLiterals(
 	}
 }
 
-export function moduleSourceHasLocalExecuteGatewayFetchBinding(source: string) {
+function moduleSourceHasLocalExecuteGatewayFetchBinding(source: string) {
 	return (
 		source.includes(gatewayFetchBindingMarker) ||
 		source.includes(unboundGatewayFetchMarker)

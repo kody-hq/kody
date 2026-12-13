@@ -6,6 +6,7 @@ const assetDirectories = new Set([
 	'feature-scenes',
 	'assets',
 	'office-viewers',
+	'hyperframes',
 	// BIMI logo (default._bimi TXT points at /bimi/kody-mark.svg).
 	'bimi',
 ])

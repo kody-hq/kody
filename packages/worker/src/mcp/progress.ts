@@ -20,7 +20,7 @@ export type McpProgressUpdate = {
 
 export type McpReportProgress = (update: McpProgressUpdate) => Promise<void>
 
-export type McpProgressToken = string | number
+type McpProgressToken = string | number
 
 type McpProgressNotification = {
 	method: 'notifications/progress'

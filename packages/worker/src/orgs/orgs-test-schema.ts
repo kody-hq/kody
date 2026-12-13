@@ -443,4 +443,31 @@ export async function ensureOrgsTestSchema(db: D1Database) {
 			 ON org_audit_outbox (created_at)`,
 		)
 		.run()
+	// Org binding checks that a package or app grant's package still exists.
+	await db
+		.prepare(
+			`CREATE TABLE IF NOT EXISTS saved_packages (
+				id TEXT PRIMARY KEY NOT NULL,
+				user_id TEXT,
+				name TEXT,
+				kody_id TEXT,
+				description TEXT,
+				tags_json TEXT NOT NULL DEFAULT '[]',
+				search_text TEXT,
+				source_id TEXT,
+				has_app INTEGER NOT NULL DEFAULT 0,
+				created_at TEXT,
+				updated_at TEXT,
+				hidden INTEGER NOT NULL DEFAULT 0,
+				is_private INTEGER NOT NULL DEFAULT 1,
+				locked_at TEXT,
+				has_skills INTEGER NOT NULL DEFAULT 0,
+				deleted_at TEXT,
+				deleting_at TEXT,
+				is_internet_visible INTEGER NOT NULL DEFAULT 0,
+				codemods_opted_out_at TEXT,
+				redirect_page_to_app INTEGER NOT NULL DEFAULT 0
+			)`,
+		)
+		.run()
 }

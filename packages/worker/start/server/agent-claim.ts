@@ -51,14 +51,16 @@ export const loadAgentClaimPage = createServerFn({ method: 'GET' })
 	.handler(async ({ data: search }): Promise<AgentClaimPageData> => {
 		const [
 			{ getRequest, setResponseHeader },
-			{ setAuthSessionSecret },
+			{ setAuthSessionSecret, isSecureRequest },
 			{ readAuthenticatedAppUser },
 			{ lookupAgentClaim },
+			{ readFlowCompletion, destroyFlowCompletionCookie },
 		] = await Promise.all([
 			import('@tanstack/react-start/server'),
 			import('../../src/app/auth-session.ts'),
 			import('../../src/app/authenticated-user.ts'),
 			import('../../src/agent-registration/verification.ts'),
+			import('../../src/app/flow-completion-cookie.ts'),
 		])
 		const env = getStartRequestEnv()
 		const request = getRequest()
@@ -66,9 +68,24 @@ export const loadAgentClaimPage = createServerFn({ method: 'GET' })
 		setResponseHeader('Cache-Control', 'private, no-store')
 		setResponseHeader('Referrer-Policy', 'no-referrer')
 		const params = new URLSearchParams(search)
-		const result = params.get('result')
-		if (result === 'approved' || result === 'denied') {
-			return { kind: 'done', result }
+		// `?result=` only asks for the completion screen; what it shows comes
+		// from the one-time cookie the decision POST set on this browser.
+		if (params.has('result')) {
+			const done = await readFlowCompletion({
+				env,
+				request,
+				flow: 'agent_claim',
+			})
+			if (done) {
+				setResponseHeader(
+					'Set-Cookie',
+					await destroyFlowCompletionCookie({
+						env,
+						secure: isSecureRequest(request),
+					}),
+				)
+				return { kind: 'done', result: done.result }
+			}
 		}
 		const attemptToken = params.get('claim_attempt_token')?.trim() || null
 		if (!attemptToken) return { kind: 'not_found' }

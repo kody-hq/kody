@@ -1,21 +1,10 @@
 import type { FleetUsersAffectedWindowMetrics } from './fleet-users-affected.ts'
 
-export const fleetUsersAffectedElevatedTopic = 'fleet.users_affected.elevated'
-export const fleetUsersAffectedResolvedTopic = 'fleet.users_affected.resolved'
+const fleetUsersAffectedElevatedTopic = 'fleet.users_affected.elevated'
+const fleetUsersAffectedResolvedTopic = 'fleet.users_affected.resolved'
 
-export const fleetUsersAffectedEventTopics = [
-	fleetUsersAffectedElevatedTopic,
-	fleetUsersAffectedResolvedTopic,
-] as const
-
-export type FleetUsersAffectedElevatedTopic =
-	typeof fleetUsersAffectedElevatedTopic
-export type FleetUsersAffectedResolvedTopic =
-	typeof fleetUsersAffectedResolvedTopic
-
-export type FleetUsersAffectedEventTopic =
-	| FleetUsersAffectedElevatedTopic
-	| FleetUsersAffectedResolvedTopic
+type FleetUsersAffectedElevatedTopic = typeof fleetUsersAffectedElevatedTopic
+type FleetUsersAffectedResolvedTopic = typeof fleetUsersAffectedResolvedTopic
 
 export type FleetUsersAffectedElevatedEvent = {
 	event: FleetUsersAffectedElevatedTopic
@@ -71,14 +60,6 @@ export type FleetUsersAffectedEvent =
 	| FleetUsersAffectedResolvedEvent
 
 export const fleetUsersAffectedPublicStatusUrl = 'https://status.kody.build'
-
-export function isFleetUsersAffectedEventTopic(
-	value: string,
-): value is FleetUsersAffectedEventTopic {
-	return (fleetUsersAffectedEventTopics as ReadonlyArray<string>).includes(
-		value,
-	)
-}
 
 export function buildFleetUsersAffectedElevatedEvent(input: {
 	eventId: string

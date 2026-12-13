@@ -23,6 +23,7 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type * as artifactFile from '#worker/repo/artifact-file.ts'
 import type * as artifactHeadCache from '#worker/repo/artifact-head-cache.ts'
 import type * as artifactSourceSnapshot from '#worker/repo/artifact-source-snapshot.ts'
+import type * as artifacts from '#worker/repo/artifacts.ts'
 import type * as entitySources from '#worker/repo/entity-sources.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { AccountPackageDetail } from '#universal/loader-data.ts'
@@ -37,6 +38,8 @@ const mockModule = vi.hoisted(() => ({
 		vi.fn<typeof entitySources.getEntitySourceByEntity>(),
 	resolveArtifactSourceHead:
 		vi.fn<typeof artifactHeadCache.resolveCachedArtifactSourceHead>(),
+	resolveArtifactSourceNamedRef:
+		vi.fn<typeof artifacts.resolveArtifactSourceNamedRef>(),
 	readPublishedSourceSnapshot:
 		vi.fn<typeof publishedRuntimeArtifacts.readPublishedSourceSnapshot>(),
 	readArtifactSourceSnapshot:
@@ -94,6 +97,11 @@ vi.mock('#worker/repo/artifact-head-cache.ts', () => ({
 			typeof artifactHeadCache.resolveCachedArtifactSourceHead
 		>
 	) => mockModule.resolveArtifactSourceHead(...args),
+}))
+
+vi.mock('#worker/repo/artifacts.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof artifacts>()),
+	resolveArtifactSourceNamedRef: mockModule.resolveArtifactSourceNamedRef,
 }))
 
 vi.mock('#worker/repo/artifact-source-snapshot.ts', () => ({
@@ -447,7 +455,19 @@ test('listed package tree chrome marks the owner, links only a public owner prof
 		headCommit: 'deadbeef',
 		files: { 'README.md': '![poster](./docs/poster.png)\n' },
 	})
-	expect(await loadTree()).toMatchObject({ ok: true, imageBaseHref: null })
+	mockModule.getEntitySourceById.mockResolvedValue({
+		...entitySource,
+		published_commit: 'feedface',
+	})
+	expect(await loadTree()).toMatchObject({
+		ok: true,
+		viewedCommit: 'abc123',
+		imageBaseHref: '/@kentcdodds/sentry/assets',
+	})
+	expect(await loadRaw('README.md')).toMatchObject({ kind: 'ok' })
+	expect(mockModule.readArtifactFileAtCommit).toHaveBeenLastCalledWith(
+		expect.objectContaining({ commit: 'abc123' }),
+	)
 })
 
 test('package page README images opt in for listing README and only matching owner commits', () => {
@@ -522,6 +542,229 @@ test('community raw 404s a hex that only has the listing pin snapshot', async ()
 	})
 	expect(pinRaw.kind === 'ok' && [...pinRaw.bytes]).toEqual([...pngBytes])
 })
+
+test('community files and raw return not found for an unknown branch', async () => {
+	publishListing({})
+	expect(await loadTree('README.md', 'missing-branch')).toBeNull()
+	expect(await loadRaw('README.md', 'missing-branch')).toEqual({
+		kind: 'not-found',
+	})
+})
+
+test('community files and raw still read the listing pin on the default route when HEAD fails', async () => {
+	publishListing()
+	mockModule.resolveArtifactSourceHead.mockRejectedValue(
+		new Error('HEAD unavailable'),
+	)
+	mockModule.resolveArtifactSourceNamedRef.mockResolvedValue(null)
+	mockModule.readArtifactFileAtCommit.mockResolvedValue(null)
+	expect(await loadTree('README.md')).toMatchObject({ viewedCommit: 'abc123' })
+	expect(await loadRaw('README.md')).toMatchObject({ kind: 'ok' })
+})
+
+test.each(['available', 'unavailable'])(
+	'community files and raw never use a named-ref lookup with HEAD %s',
+	async (head) => {
+		publishListing()
+		if (head === 'unavailable') {
+			mockModule.resolveArtifactSourceHead.mockRejectedValue(
+				new Error('HEAD unavailable'),
+			)
+		}
+		mockModule.resolveArtifactSourceNamedRef.mockResolvedValue('release-commit')
+		expect(await loadTree('README.md', 'release')).toBeNull()
+		expect(await loadRaw('README.md', 'release')).toEqual({ kind: 'not-found' })
+		expect(mockModule.resolveArtifactSourceNamedRef).not.toHaveBeenCalled()
+	},
+)
+
+test.each([
+	['available', 'snapshot'],
+	['unavailable', 'snapshot'],
+	['available', 'Git'],
+])(
+	'a package reader can resolve a listed repo’s named ref with HEAD %s from %s',
+	async (head, backing) => {
+		publishListing()
+		mockModule.loadPackagePage.mockResolvedValue(
+			plainRepoPage({
+				kodyId: 'sentry',
+				hasPackage: true,
+				loggedIn: true,
+				viewerIsOwner: true,
+				listing: {
+					ok: true,
+					listing: {
+						id: listing.id,
+						description: listing.description,
+					} as NonNullable<
+						NonNullable<ReturnType<typeof plainRepoPage>['listing']>['listing']
+					>,
+					ownerProfilePublic: true,
+					viewerIsOwner: true,
+					viewerCanManage: false,
+					loggedIn: true,
+					viewerIsAdmin: false,
+					forkPrompt: '',
+					viewerInstall: null,
+					ownerPackage: null,
+					username: 'kentcdodds',
+					invocationUrlOrigin: 'https://example.com',
+				},
+			}),
+		)
+		if (head === 'unavailable') {
+			mockModule.resolveArtifactSourceHead.mockRejectedValue(
+				new Error('HEAD unavailable'),
+			)
+		}
+		mockModule.resolveArtifactSourceNamedRef.mockImplementation(
+			async (_env, _repoId, name) =>
+				name === 'release' ? 'release-commit' : null,
+		)
+		mockModule.readPublishedSourceSnapshot.mockImplementation(
+			async ({ publishedCommit }) =>
+				publishedCommit === 'abc123'
+					? publishedSnapshot({ 'README.md': 'Published' })
+					: null,
+		)
+		mockModule.readArtifactSourceSnapshot.mockImplementation(
+			async ({ commit }) =>
+				backing === 'snapshot' && commit === 'release-commit'
+					? { published_commit: commit, files: { 'README.md': 'Release' } }
+					: null,
+		)
+		if (backing === 'Git') {
+			mockModule.readArtifactTreeAtCommit.mockImplementation(
+				async ({ commit }) =>
+					commit === 'release-commit' ? { 'README.md': 'Release' } : null,
+			)
+		}
+		const target = {
+			env,
+			request: new Request('https://example.com/@kentcdodds/sentry'),
+			username: 'kentcdodds',
+			kodyId: 'sentry',
+			selectedPath: 'README.md',
+			includeRepoActions: false,
+		}
+		expect(
+			await loadAccessiblePackageFilesData({ ...target, ref: 'release' }),
+		).toMatchObject({ viewedCommit: 'release-commit', content: 'Release' })
+		expect(
+			await loadAccessiblePackageFileRaw({ ...target, ref: 'release' }),
+		).toMatchObject({ kind: 'ok', isPrivate: true })
+		expect(
+			await loadAccessiblePackageFilesData({
+				...target,
+				ref: 'missing-branch',
+			}),
+		).toBeNull()
+		expect(
+			await loadAccessiblePackageFileRaw({ ...target, ref: 'missing-branch' }),
+		).toEqual({ kind: 'not-found' })
+	},
+)
+
+test.each(['available', 'unavailable'])(
+	'a repo owner can resolve an advertised release branch with HEAD %s, but not missing refs',
+	async (head) => {
+		publishPlainRepo({ viewerIsOwner: true })
+		if (head === 'unavailable') {
+			mockModule.resolveArtifactSourceHead.mockRejectedValue(
+				new Error('HEAD unavailable'),
+			)
+		}
+		mockModule.resolveArtifactSourceNamedRef.mockImplementation(
+			async (_env, _repoId, name) =>
+				name === 'release' ? 'release-commit' : null,
+		)
+		mockModule.readArtifactSourceSnapshot.mockImplementation(
+			async ({ commit }) =>
+				commit === 'release-commit'
+					? { published_commit: commit, files: { 'README.md': 'Release' } }
+					: null,
+		)
+
+		const target = {
+			env,
+			request: new Request('https://example.com/@kentcdodds/notes'),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: 'README.md',
+		}
+		expect(
+			await loadAccessiblePackageFilesData({ ...target, ref: 'release' }),
+		).toMatchObject({ viewedCommit: 'release-commit' })
+		expect(
+			await loadAccessiblePackageFileRaw({ ...target, ref: 'release' }),
+		).toMatchObject({ kind: 'ok' })
+		expect(
+			await loadAccessiblePackageFilesData({
+				...target,
+				ref: 'missing-branch',
+			}),
+		).toBeNull()
+		expect(
+			await loadAccessiblePackageFileRaw({ ...target, ref: 'missing-branch' }),
+		).toEqual({ kind: 'not-found' })
+	},
+)
+
+test('account package files and raw downloads load named refs from Git on snapshot miss', async () => {
+	publishPrivateSkillsPackage()
+	mockModule.resolveArtifactSourceNamedRef.mockResolvedValue('release-commit')
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readArtifactTreeAtCommit.mockImplementation(async ({ commit }) =>
+		commit === 'release-commit' ? { 'src/skill-get.ts': 'release' } : null,
+	)
+	const raw = await loadSkillGetRaw({ ref: 'release' })
+	expect(raw).toMatchObject({
+		kind: 'ok',
+		bytes: new TextEncoder().encode('release'),
+		isPrivate: true,
+	})
+	await expect(
+		loadAccessiblePackageFilesData({
+			env,
+			request: new Request(
+				'https://example.com/@kentcdodds/skills/tree/release',
+			),
+			username: 'kentcdodds',
+			kodyId: 'skills',
+			selectedPath: 'src/skill-get.ts',
+			ref: 'release',
+		}),
+	).resolves.toMatchObject({
+		viewedCommit: 'release-commit',
+		content: 'release',
+	})
+	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+})
+
+test.each(['missing-branch', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'])(
+	'plain repo files return not found at the root for missing ref %s',
+	async (ref) => {
+		publishPlainRepo()
+		const readSnapshot =
+			mockModule.readArtifactSourceSnapshot.getMockImplementation()!
+		mockModule.readArtifactSourceSnapshot.mockImplementation((input) =>
+			input.commit === ref ? Promise.resolve(null) : readSnapshot(input),
+		)
+		await expect(
+			loadAccessiblePackageFilesData({
+				env,
+				request: new Request(
+					`https://example.com/@kentcdodds/notes/tree/${ref}`,
+				),
+				username: 'kentcdodds',
+				kodyId: 'notes',
+				selectedPath: '',
+				ref,
+			}),
+		).resolves.toBeNull()
+	},
+)
 
 test('plain repo tree loads live HEAD via entity_sources.repo_id for guests', async () => {
 	publishPlainRepo()
@@ -845,34 +1088,56 @@ test('raw forwards a bearer-authenticated viewer to the package page gate', asyn
 	)
 })
 
-test('an org-bound token reads another org like a signed-out visitor', async () => {
+test('raw forwards an org-bound credential to the package page gate', async () => {
 	publishPrivateSkillsPackage()
 	const tokenViewer = viewer('owner-1').mcpUser
+	const viewerToken = {
+		fixedOrgId: 'owner-1',
+		credential: {
+			kind: 'api-token' as const,
+			id: 'token-1',
+			orgId: ownerIdFromStored('owner-1'),
+			scopes: ['package:read' as const],
+			profileId: 'profile-1',
+		},
+	}
 	const ownOrg = await loadSkillGetRaw({
 		viewer: tokenViewer,
-		viewerOrgId: ownerIdFromStored('owner-1'),
+		viewerToken,
 	})
 	expect(ownOrg).toMatchObject({ kind: 'ok', isPrivate: true })
 	expect(mockModule.loadPackagePage).toHaveBeenCalledTimes(1)
-
-	mockModule.loadPackagePage.mockClear()
-	mockModule.loadPackagePage
-		.mockResolvedValueOnce(
-			plainRepoPage({
-				kodyId: 'skills',
-				hasPackage: true,
-				viewerIsOwner: true,
-				ownerPackage: plainRepoOwnerPackage({ isPrivate: true }),
-			}),
-		)
-		.mockResolvedValueOnce({ kind: 'not_found' })
-	expect(
-		await loadSkillGetRaw({ viewer: tokenViewer, viewerOrgId: 'team-a' }),
-	).toEqual({ kind: 'not-found' })
 	expect(mockModule.loadPackagePage).toHaveBeenLastCalledWith(
-		expect.objectContaining({ viewer: null }),
+		expect.objectContaining({ viewer: tokenViewer, viewerToken }),
 	)
 })
+
+test.each(['missing-branch', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'])(
+	'account package files do not use the current snapshot for missing ref %s',
+	async (ref) => {
+		publishPrivateSkillsPackage()
+		mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+		mockModule.loadPackageSourceBySourceId.mockResolvedValue({
+			files: { 'src/skill-get.ts': skillGetSource },
+		} as never)
+		await expect(
+			loadAccessiblePackageFilesData({
+				env,
+				request: new Request(
+					`https://example.com/@kentcdodds/skills/tree/${ref}`,
+				),
+				username: 'kentcdodds',
+				kodyId: 'skills',
+				selectedPath: 'src/skill-get.ts',
+				ref,
+			}),
+		).resolves.toBeNull()
+		await expect(loadSkillGetRaw({ ref })).resolves.toEqual({
+			kind: 'not-found',
+		})
+		expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
+	},
+)
 
 test('workspace files use the lightweight package view without repository actions', async () => {
 	publishPlainRepo()

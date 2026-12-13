@@ -1,6 +1,7 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { toPublicProfilePackageItem } from '#app/community-public.ts'
 import {
+	canReadPrivatePlainRepos,
 	canSeeResource,
 	checkPermission,
 	computeEffectivePermissions,
@@ -140,8 +141,8 @@ export async function loadOrgAppListData(input: OrgInventoryScope) {
  * Repositories owned by an org, personal or team (`saved_packages` and `user_repos` with
  * `user_id = org.id`), for `/@slug/-/repositories`. Packages pass `canSeeResource`
  * (owners see everything; members see grants). Plain repos have no grant
- * surface — every org member who can open this page sees them (same inventory
- * as MCP `repoList` for the bound org).
+ * surface: public ones show to every member, private ones only with org-wide
+ * `package:read` (same inventory as MCP `repoList` for the bound org).
  */
 export async function loadOrgRepositoriesData(
 	input: OrgInventoryScope & {
@@ -178,13 +179,18 @@ export async function loadOrgRepositoriesData(
 			includeSignifierCounts: input.includeSignifierCounts,
 		}),
 	])
-	const allVisible = repositories.filter(
-		(pkg) =>
-			!pkg.hasPackage ||
-			canSeeResource(
-				access,
-				packageResource({ id: pkg.packageId, userId: orgId, label: pkg.name }),
-			),
+	const canReadPlainRepos = canReadPrivatePlainRepos(access)
+	const allVisible = repositories.filter((pkg) =>
+		pkg.hasPackage
+			? canSeeResource(
+					access,
+					packageResource({
+						id: pkg.packageId,
+						userId: orgId,
+						label: pkg.name,
+					}),
+				)
+			: !pkg.isPrivate || canReadPlainRepos,
 	)
 	const visible = limit == null ? allVisible : allVisible.slice(0, limit)
 	return {

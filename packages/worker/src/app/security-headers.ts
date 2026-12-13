@@ -35,6 +35,10 @@
  *   `https://kody.codes` public marketing and docs paths, sends the path
  *   without query strings or fragments, and skips Global Privacy Control and
  *   Do Not Track. Scarf is not a script.
+ * - These analytics and YouTube allowances are for Kody's own code. Sender
+ *   HTML in the email preview srcdoc frame inherits this policy, so that frame
+ *   adds `emailHtmlPreviewCsp` (`client/email-html-preview.ts`), which allows
+ *   no third-party origin.
  * - Cloudflare Web Analytics: injected at the edge by Cloudflare,
  *   privacy-preserving, no cookies. The beacon script loads from
  *   `https://static.cloudflareinsights.com` (`script-src`) and POSTs to

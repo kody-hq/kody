@@ -8,7 +8,7 @@ import { runPackageAppHostMigrationNotice } from './host-migration-owner-notice.
  * Notice settings for the one-time reminder based on a fresh fleet scan.
  * See “Scheduled host migration reminder” in `docs/contributing/package-codemods.md`.
  */
-export const packageAppHostMigrationReminder = {
+const packageAppHostMigrationReminder = {
 	sendFrom: '2026-12-03T15:00:00Z',
 	noticeId: 'host-migration-reminder',
 	cutoverDate: 'December 17, 2026',

@@ -14,6 +14,7 @@ import {
 } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
+import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import {
 	publishedPackageArtifactBuildKey,
 	type PublishedPackageArtifactBuildTarget,
@@ -41,6 +42,7 @@ export type PersistPublishedBundleArtifactInput = {
 	modules: WorkerLoaderModules
 	dependencies: Array<BundleArtifactDependency>
 	dynamicDependencies?: Array<BundleArtifactDynamicDependency>
+	credentialImports?: RuntimeBundle['credentialImports']
 	packageContext?: PublishedBundleArtifact['packageContext']
 	/** Where these modules were built. Omitted means Kody cloud. */
 	builtIn?: BundleArtifactBuiltIn
@@ -77,31 +79,15 @@ export async function bundleArtifactSha256(input: {
 	return await sha256Hex(JSON.stringify([input.mainModule, moduleHashes]))
 }
 
+type PublishedArtifactBuilder = (args: {
+	entryPoint: string
+}) => Promise<RuntimeBundle>
+
 export type PublishedPackageArtifactBuilders = {
-	buildAppBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildAppClientBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildModuleBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildImportableModuleBundle: (args: { entryPoint: string }) => Promise<{
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
+	buildAppBundle: PublishedArtifactBuilder
+	buildAppClientBundle: PublishedArtifactBuilder
+	buildModuleBundle: PublishedArtifactBuilder
+	buildImportableModuleBundle: PublishedArtifactBuilder
 }
 
 export function normalizeArtifactName(artifactName: string | null | undefined) {
@@ -208,6 +194,9 @@ export async function preparePublishedBundleArtifactPersist(
 		modules: input.modules,
 		dependencies: input.dependencies,
 		dynamicDependencies: input.dynamicDependencies ?? [],
+		...(input.credentialImports !== undefined && {
+			credentialImports: input.credentialImports,
+		}),
 		packageContext: input.packageContext ?? null,
 		createdAt: new Date().toISOString(),
 		// Persisted modules come from the current builder, which binds package
@@ -264,7 +253,7 @@ function dedupePreparedPublishedBundleArtifacts(
  * written only for accepted rows. That avoids same-commit KV overwrites that
  * can skip rebuild or strand committed rows when a later step fails.
  */
-export async function persistPublishedBundleArtifacts(
+async function persistPublishedBundleArtifacts(
 	inputs: ReadonlyArray<PersistPublishedBundleArtifactInput>,
 ): Promise<Array<string | null>> {
 	if (inputs.length === 0) return []
@@ -456,12 +445,7 @@ export function toPersistPublishedPackageArtifactInput(input: {
 	source: EntitySourceRow
 	savedPackage: SavedPackageRecord
 	target: PublishedPackageArtifactBuildTarget
-	bundle: {
-		mainModule: string
-		modules: WorkerLoaderModules
-		dependencies: Array<BundleArtifactDependency>
-		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}
+	bundle: RuntimeBundle
 	builtIn?: BundleArtifactBuiltIn
 }): PersistPublishedBundleArtifactInput {
 	return {
@@ -475,6 +459,7 @@ export function toPersistPublishedPackageArtifactInput(input: {
 		modules: input.bundle.modules,
 		dependencies: input.bundle.dependencies,
 		dynamicDependencies: input.bundle.dynamicDependencies,
+		credentialImports: input.bundle.credentialImports,
 		packageContext: {
 			packageId: input.savedPackage.id,
 			kodyId: input.savedPackage.kodyId,
@@ -520,7 +505,7 @@ export type PersistPublishedPackageArtifactTargetResult =
  * isolated; a batch upsert failure marks built targets failed.
  */
 /** Prepared artifacts written per identity upsert (D1 batch). */
-export const publishedArtifactPersistFlushSize = 16
+const publishedArtifactPersistFlushSize = 16
 
 export async function persistPublishedPackageArtifactTargets(
 	input: {

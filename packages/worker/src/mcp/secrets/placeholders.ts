@@ -33,7 +33,7 @@ const vaultGrammarMetavariables = new Set([
 	'vault',
 ])
 
-export function placeholderHoldsExampleMarkers(token: string) {
+function placeholderHoldsExampleMarkers(token: string) {
 	// URL path serialization may leave `<` / `>` as %3C / %3E even after
 	// placeholder-punctuation decode (which only restores { } : / = , |).
 	const withAngleBrackets = token

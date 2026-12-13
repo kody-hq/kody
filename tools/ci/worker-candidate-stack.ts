@@ -1,12 +1,27 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import {
+	closeSync,
+	fstatSync,
+	mkdtempSync,
+	openSync,
+	readSync,
+	rmSync,
+} from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { resolveLocalBinary } from '../node-runtime.ts'
 import {
 	inspectOriginProductionScriptState,
 	previewFleetScriptNames,
 } from './origin-production-deploy-state.ts'
 import { cloudflareApiRequest } from './resource-utils.ts'
+import {
+	deployPackageAppRelease,
+	waitForPackageAppFront,
+} from './package-app-release.ts'
 import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
@@ -19,7 +34,12 @@ import {
 	type ReleaseWorker,
 } from './worker-release-bundles.ts'
 
-import { releasePreviewNames } from './preview-resources.ts'
+import {
+	prRehearsalStackNames,
+	prRehearsalStackPattern,
+	releasePreviewNames,
+	type PrRehearsalStack,
+} from './preview-resources.ts'
 
 export const candidateStack = releasePreviewNames.candidate
 export const rehearsalStack = releasePreviewNames.rehearsal
@@ -28,14 +48,23 @@ export type CandidateStack =
 	| typeof candidateStack
 	| typeof rehearsalStack
 	| typeof rehearsalProbeStack
+	| PrRehearsalStack
+
+export function resolvePrRehearsalStacks(ref: string, isolated: boolean) {
+	const pr = /^refs\/pull\/([1-9]\d*)\/merge$/.exec(ref)?.[1]
+	if (!pr) throw new Error('Expected a pull request merge ref for rehearsal.')
+	if (!isolated) return { gate: rehearsalProbeStack, target: rehearsalStack }
+	return prRehearsalStackNames(pr)
+}
 
 function assertCandidateStack(name: string): asserts name is CandidateStack {
 	if (
 		name !== candidateStack &&
 		name !== rehearsalStack &&
-		name !== rehearsalProbeStack
+		name !== rehearsalProbeStack &&
+		!prRehearsalStackPattern.test(name)
 	)
-		throw new Error('Only fixed isolated release preview scripts are allowed.')
+		throw new Error('Only isolated release preview scripts are allowed.')
 }
 
 export function candidateWorkerName(
@@ -70,10 +99,27 @@ export function candidateAccount() {
 	return { accountId, apiToken }
 }
 
-export function candidateArtifactsToken(deployToken: string) {
-	return (
-		process.env.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN?.trim() || deployToken
-	)
+export function candidateArtifactsToken() {
+	const token = process.env.CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN?.trim()
+	if (!token)
+		throw new Error(
+			'Set the repository Actions secret CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN to an Artifacts-only Cloudflare token.',
+		)
+	return token
+}
+
+function candidateArtifactsUploadOptions(artifactsToken: string) {
+	return {
+		env: {
+			...process.env,
+			CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN: artifactsToken,
+			CLOUDFLARE_ARTIFACTS_API_TOKEN: undefined,
+		},
+		args: [
+			'--secrets-file',
+			fileURLToPath(new URL('./candidate-artifacts.env', import.meta.url)),
+		],
+	}
 }
 
 export async function inspectCandidateTopology(stack: CandidateStack) {
@@ -91,20 +137,87 @@ export async function inspectCandidateTopology(stack: CandidateStack) {
 	return `${state.mode}: ${reason}`
 }
 
+const maxCandidateStderrChars = 2_000
+const maxCandidateStderrReadBytes = 8_192
+const sensitiveEnvNamePattern =
+	/(TOKEN|SECRET|KEY|PASSWORD|PASS|AUTH|CREDENTIAL|COOKIE)/i
+
+function readFdTail(fd: number, maxBytes: number) {
+	const { size } = fstatSync(fd)
+	if (size <= 0) return ''
+	const length = Math.min(size, maxBytes)
+	const offset = size - length
+	const buffer = Buffer.allocUnsafe(length)
+	const bytesRead = readSync(fd, buffer, 0, length, offset)
+	const text = buffer.subarray(0, bytesRead).toString('utf8')
+	if (offset === 0) return text
+	const firstNewline = text.indexOf('\n')
+	return firstNewline === -1 ? '' : text.slice(firstNewline + 1)
+}
+
+function redactCandidateStderr(stderr: string, env: NodeJS.ProcessEnv) {
+	let redacted = stderr
+		.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
+		.replace(
+			/\b(authorization|x-api-key|api[_-]?key|token|secret|password)\s*[:=]\s*["']?[^\s"',;]{6,}["']?/gi,
+			'$1=[REDACTED]',
+		)
+	const secretValues = Object.entries(env)
+		.filter(
+			([name, value]) =>
+				sensitiveEnvNamePattern.test(name) &&
+				typeof value === 'string' &&
+				value.length >= 6,
+		)
+		.map(([, value]) => value!)
+		.sort((left, right) => right.length - left.length)
+	for (const value of secretValues) {
+		redacted = redacted.replaceAll(value, '[REDACTED]')
+	}
+	const trimmed = redacted.trim()
+	if (trimmed.length <= maxCandidateStderrChars) return trimmed
+	return `...\n${trimmed.slice(-maxCandidateStderrChars)}`
+}
+
 export function runCandidateCommand(
 	args: Array<string>,
 	{ env = process.env, captureOutput = false } = {},
 ) {
+	const stderrDir = mkdtempSync(path.join(tmpdir(), 'kody-candidate-stderr-'))
+	const stderrFd = openSync(path.join(stderrDir, 'stderr.log'), 'w+')
 	try {
 		return execFileSync(process.execPath, args, {
 			env,
 			encoding: 'utf8',
-			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'ignore'],
+			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', stderrFd],
 		})
-	} catch {
-		throw new Error(
-			`Isolated candidate command failed: ${args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')}.`,
+	} catch (error) {
+		const summary = args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')
+		const failed = error as {
+			status?: number | null
+			signal?: string | null
+		}
+		const detail = redactCandidateStderr(
+			readFdTail(stderrFd, maxCandidateStderrReadBytes),
+			env,
 		)
+		const exitInfo =
+			typeof failed.status === 'number'
+				? `exit ${failed.status}`
+				: failed.signal
+					? `signal ${failed.signal}`
+					: ''
+		if (detail) {
+			throw new Error(
+				`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}:\n${detail}`,
+			)
+		}
+		throw new Error(
+			`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}.`,
+		)
+	} finally {
+		closeSync(stderrFd)
+		rmSync(stderrDir, { recursive: true, force: true })
 	}
 }
 
@@ -144,6 +257,7 @@ export function assertCandidateBindings(
 		`${stack}-jobs`,
 		`${stack}-highlight`,
 		`${stack}-push-queue`,
+		`${stack}-app-compute`,
 	])
 	if (
 		bindings.some((name) => !allowed.has(name)) ||
@@ -155,6 +269,8 @@ export function assertCandidateBindings(
 		)
 }
 
+export class IncompatibleRehearsalMigrationHistory extends Error {}
+
 export function needsAdditiveRehearsalMigration(
 	migrations: Array<Record<string, unknown>>,
 	appliedTag: unknown,
@@ -162,12 +278,14 @@ export function needsAdditiveRehearsalMigration(
 	const tags = migrations.map(({ tag }) => tag)
 	const applied = tags.indexOf(appliedTag)
 	if (
-		typeof appliedTag !== 'string' ||
-		applied < 0 ||
 		tags.some((tag) => typeof tag !== 'string' || !tag) ||
 		new Set(tags).size !== tags.length
 	)
 		throw new Error(
+			'Cannot establish the installed rehearsal migration history.',
+		)
+	if (typeof appliedTag !== 'string' || applied < 0)
+		throw new IncompatibleRehearsalMigrationHistory(
 			'Cannot establish the installed rehearsal migration history.',
 		)
 
@@ -218,8 +336,8 @@ export async function prepareCandidateStack(input: {
 	assertCandidateStack(stack)
 	if (input.migrateRehearsal && stack === candidateStack)
 		throw new Error('Automatic migrations are only allowed for rehearsals.')
+	const artifactsToken = candidateArtifactsToken()
 	const account = candidateAccount()
-	const artifactsToken = candidateArtifactsToken(account.apiToken)
 	await readReleaseBundles(root, tree)
 	const origins = await candidateOrigins(stack)
 	const origin = `packages/worker/wrangler-${stack}.generated.json`
@@ -247,6 +365,8 @@ export async function prepareCandidateStack(input: {
 		throw new Error(
 			`Run a normal rehearsal to establish a live baseline first. Preview plan: ${plan}`,
 		)
+	if (prRehearsalStackPattern.test(stack) && mode !== 'fresh')
+		throw new Error('An isolated PR rehearsal must start with a fresh fleet.')
 	if (entry !== 'slim' || (mode !== 'fresh' && mode !== 'steady'))
 		throw new Error(
 			`Candidate stack must be fresh or use the split Worker topology. Preview plan: ${plan}`,
@@ -290,6 +410,7 @@ export async function prepareCandidateStack(input: {
 	const generated = { origin, platform, runtime }
 	const tag = `candidate-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-${stack}`
 	const command = resolveLocalBinary('wrangler')
+	const artifacts = candidateArtifactsUploadOptions(artifactsToken)
 	async function target(
 		worker: ReleaseWorker,
 		generatedPath = generated[worker],
@@ -308,6 +429,7 @@ export async function prepareCandidateStack(input: {
 		assertCandidateBindings(staged, stack)
 		return {
 			command,
+			env: artifacts.env,
 			tag,
 			migrations: staged.migrations,
 			args: [
@@ -318,11 +440,15 @@ export async function prepareCandidateStack(input: {
 				candidateWorkerName(stack, worker),
 				'--var',
 				`APP_COMMIT_SHA:${commit}`,
+				...artifacts.args,
 			],
 		}
 	}
 	function deployBundle(prepared: Awaited<ReturnType<typeof target>>) {
-		execFileSync(prepared.command, prepared.args, { stdio: 'ignore' })
+		execFileSync(prepared.command, prepared.args, {
+			env: prepared.env,
+			stdio: 'ignore',
+		})
 	}
 	function deploy(name: string, config: string) {
 		runCandidateCommand([
@@ -417,11 +543,10 @@ export async function prepareCandidateStack(input: {
 	if (!edge.result) {
 		deploy(`${stack}-jobs`, jobsConfig)
 		const env = {
-			...process.env,
+			...artifacts.env,
 			CANDIDATE_COOKIE_SECRET: randomBytes(32).toString('hex'),
 			CANDIDATE_SECRET_STORE_KEY: randomBytes(32).toString('hex'),
 			CANDIDATE_APP_ORIGIN: origins.origin,
-			CANDIDATE_ARTIFACTS_TOKEN: artifactsToken,
 		}
 		for (const worker of releaseWorkers)
 			runCandidateCommand(
@@ -433,6 +558,9 @@ export async function prepareCandidateStack(input: {
 					candidateWorkerName(stack, worker),
 					'--config',
 					generated[worker],
+					'--require-live',
+					'--set-from-env',
+					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN',
 					'--from-dotenv',
 					'packages/worker/.env.example',
 					'--set-from-env',
@@ -441,8 +569,6 @@ export async function prepareCandidateStack(input: {
 					'COOKIE_SECRET=CANDIDATE_COOKIE_SECRET',
 					'--set-from-env',
 					'SECRET_STORE_KEY=CANDIDATE_SECRET_STORE_KEY',
-					'--set-from-env',
-					'CLOUDFLARE_ARTIFACTS_API_TOKEN=CANDIDATE_ARTIFACTS_TOKEN',
 					'--include-empty',
 				],
 				{ env },
@@ -515,6 +641,28 @@ export async function prepareCandidateStack(input: {
 	return {
 		...origins,
 		config: origin,
+		async probePackageAppFront() {
+			if (!prRehearsalStackPattern.test(stack))
+				throw new Error('Package-app canary requires a temporary PR fleet.')
+			await deployPackageAppRelease({
+				root,
+				tree,
+				commit,
+				runtimePath: runtime,
+				envName: 'preview',
+				runtimeName: `${stack}-runtime`,
+				frontName: `${stack}-app-front`,
+				computeName: `${stack}-app-compute`,
+				canary: true,
+				assertBindings: (config) => assertCandidateBindings(config, stack),
+			})
+			const url = new URL(origins.origin)
+			url.hostname = url.hostname.replace(stack + '.', stack + '-app-front.')
+			await waitForPackageAppFront(url.origin, commit)
+			console.log(
+				'Package-app front and private compute RPC passed the canary.',
+			)
+		},
 		async readLive() {
 			const [platform, runtime, origin] = await Promise.all([
 				readLiveWorkerVersion(targets.platform),

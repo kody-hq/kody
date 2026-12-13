@@ -1,4 +1,7 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageFilesData from '#app/package-files-data.ts'
 import type * as PackageFilesRawViewer from '#app/package-files-raw-viewer.ts'
@@ -129,10 +132,21 @@ test('raw accepts a kody_at_ bearer and rejects invalid credentials before looku
 		username: 'kentcdodds',
 		displayName: 'Kent',
 	}
+	const viewerToken = {
+		fixedOrgId: 'team-a',
+		credential: {
+			kind: 'api-token' as const,
+			id: 'token-1',
+			orgId: ownerIdFromStored('team-a'),
+			scopes: ['package:read' as const],
+			profileId: 'profile-1',
+		},
+	}
 	mockModule.resolvePackageFileRawViewer.mockResolvedValue({
 		kind: 'token',
 		user: tokenUser,
 		orgId: 'team-a',
+		viewerToken,
 	})
 	mockModule.loadAccessiblePackageFileRaw.mockResolvedValue({
 		kind: 'ok',
@@ -151,7 +165,7 @@ test('raw accepts a kody_at_ bearer and rejects invalid credentials before looku
 	// Credentialed reads never land in a shared cache, even for public files.
 	expect(withToken.headers.get('Cache-Control')).toBe('private, no-store')
 	expect(mockModule.loadAccessiblePackageFileRaw).toHaveBeenCalledWith(
-		expect.objectContaining({ viewer: tokenUser, viewerOrgId: 'team-a' }),
+		expect.objectContaining({ viewer: tokenUser, viewerToken }),
 	)
 
 	mockModule.loadAccessiblePackageFileRaw.mockClear()

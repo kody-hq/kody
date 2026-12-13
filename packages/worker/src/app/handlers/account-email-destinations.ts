@@ -8,7 +8,6 @@ import {
 } from '#worker/audit-log.ts'
 import {
 	createEmailDestinationVerification,
-	emailDestinationRateLimitConfig,
 	resendEmailDestinationVerification,
 } from '#worker/email/destination-verification.ts'
 import {
@@ -17,8 +16,6 @@ import {
 	changeDefaultEmailNotificationDestination,
 	type EmailDestinationErrorCode,
 } from '#worker/email/destinations.ts'
-
-export { emailDestinationRateLimitConfig }
 
 function destinationVerificationHttpStatus(
 	code: EmailDestinationErrorCode,

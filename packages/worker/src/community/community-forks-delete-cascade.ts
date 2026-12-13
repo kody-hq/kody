@@ -8,7 +8,7 @@
  * Keep these statements identical to
  * `packages/worker/migrations/0061-community-forks-package-delete-cascade.sql`.
  */
-export const communityForksDeleteOnSavedPackageSql = `CREATE TRIGGER IF NOT EXISTS community_forks_delete_on_saved_package_delete
+const communityForksDeleteOnSavedPackageSql = `CREATE TRIGGER IF NOT EXISTS community_forks_delete_on_saved_package_delete
 AFTER DELETE ON saved_packages
 BEGIN
 	DELETE FROM community_forks
@@ -19,7 +19,7 @@ BEGIN
 		);
 END`
 
-export const communityForksDeleteOnEntitySourceSql = `CREATE TRIGGER IF NOT EXISTS community_forks_delete_on_entity_source_delete
+const communityForksDeleteOnEntitySourceSql = `CREATE TRIGGER IF NOT EXISTS community_forks_delete_on_entity_source_delete
 AFTER DELETE ON entity_sources
 BEGIN
 	DELETE FROM community_forks

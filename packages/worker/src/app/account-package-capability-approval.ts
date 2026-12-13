@@ -40,6 +40,9 @@ import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loa
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
+import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
+import { loadPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
+import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { viewerCanManageSavedPackage } from '#app/package-viewer-access.ts'
 import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { parseDependencySnapshotJson } from '#worker/package-capabilities/dependency-snapshot.ts'
@@ -52,6 +55,27 @@ import { describeCredentialNeedForReview } from '#worker/credentials/credential-
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
+
+/** A private app's access review for the published commit, if any. */
+async function loadCurrentAppAccessReview(input: {
+	env: Env
+	savedPackage: SavedPackageRecord
+	publishedCommit: string | null
+}) {
+	if (
+		input.savedPackage.isInternetVisible ||
+		!input.savedPackage.hasApp ||
+		!input.publishedCommit
+	) {
+		return null
+	}
+	const review = await loadPackageAppProfileReview({
+		db: input.env.APP_DB,
+		orgId: input.savedPackage.userId,
+		packageId: input.savedPackage.id,
+	})
+	return review?.commit === input.publishedCommit ? review : null
+}
 
 export async function loadAccountPackageApproveCapabilitiesData(input: {
 	env: Env
@@ -109,7 +133,7 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		kodyId: savedPackage.kodyId,
 	})
 
-	const [pendingApprovals, securityAudit] = await Promise.all([
+	const [pendingApprovals, securityAudit, appAccessReview] = await Promise.all([
 		loadPendingPackageApprovals({
 			env: input.env,
 			ownerUserId: savedPackage.userId,
@@ -124,6 +148,11 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 			publishedCommit: summary.publishedCommit,
 			fingerprint: summary.capabilitySet.fingerprint,
 			approvalUrl,
+		}),
+		loadCurrentAppAccessReview({
+			env: input.env,
+			savedPackage,
+			publishedCommit: summary.publishedCommit,
 		}),
 	])
 	const previous = summary.heldForApproval
@@ -275,6 +304,9 @@ export async function loadAccountPackageApproveCapabilitiesData(input: {
 		publishedCommit: summary.publishedCommit,
 		fingerprint: summary.capabilitySet.fingerprint,
 		approvalFingerprint: capabilityReviewFingerprint(summary),
+		appAccessReview: appAccessReview
+			? { status: appAccessReview.status, reasons: appAccessReview.reasons }
+			: null,
 		entries: summary.capabilitySet.entries,
 		review: {
 			previousCommit: previous?.publishedCommit ?? null,
@@ -593,8 +625,18 @@ async function changePackageCapabilityApproval(
 	}
 
 	if (action === 'approve-capabilities') {
+		// Approving a private app's pending access is not a request to go
+		// public; going public stays its own decision.
+		const appAccessReview = await loadCurrentAppAccessReview({
+			env: input.env,
+			savedPackage,
+			publishedCommit:
+				(await getEntitySourceById(input.env.APP_DB, savedPackage.sourceId))
+					?.published_commit ?? null,
+		})
 		const capabilities = await approveCapabilities(
 			'fingerprint' in input ? input.fingerprint.trim() : '',
+			appAccessReview ? { enqueueWentPublic: false } : {},
 		)
 		if (!capabilities.ok) return capabilities.response
 		return accepted()

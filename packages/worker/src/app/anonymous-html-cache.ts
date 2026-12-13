@@ -2,23 +2,20 @@
  * Shared Cache-Control for anonymous marketing HTML, auth entry pages, and the
  * viewer-independent `/llms.txt` / `/docs/llms.txt` plain-text indexes. Session
  * pages and any response that sets a cookie stay `no-store`. The origin Worker
- * stores cookie-less GET responses in `caches.default` keyed on canonical
- * origin + pathname + search plus a `__accept=html` marker; markdown-preferring
- * `Accept` values (`prefersMarkdown`) bypass the store. Native routes opt in
- * through their cache policy. Hits restore the miss `Vary` (`Cookie`, plus `Accept` on
- * negotiated routes) so intermediary caches still split on the session cookie.
+ * stores eligible GET responses in `caches.default` using a versioned key
+ * from `anonymous-html-edge-cache.ts`. Native routes opt in through their
+ * cache policy. Hits restore the miss `Vary` (`Cookie`, plus `Accept` on
+ * negotiated routes).
  */
 
 export type AnonymousDocumentCachePolicy = 'marketing' | 'visibility'
-
-export const sessionCookieName = 'kody_session'
 
 /**
  * Retired site-banner dismiss cookie. The feature is gone; browsers may still
  * send this HttpOnly cookie for years. Clear it when present so clients stop
  * shipping up to ~1.6 KB of dead UUIDs on every request.
  */
-export const retiredSiteBannerDismissCookieName = 'kody_site_banner_dismiss'
+const retiredSiteBannerDismissCookieName = 'kody_site_banner_dismiss'
 
 export const anonymousHtmlCacheControl =
 	'public, max-age=60, stale-while-revalidate=300'
@@ -33,7 +30,9 @@ export const anonymousVisibilityGatedCacheControl = 'public, max-age=60'
 
 export function requestHasSessionCookie(request: Request): boolean {
 	const cookie = request.headers.get('Cookie') ?? ''
-	return /(?:^|;\s*)kody_session=/.test(cookie)
+	return /(?:^|;\s*)(?:__Host-)?kody_(?:session|accounts|add_account)=/.test(
+		cookie,
+	)
 }
 
 export function requestHasRetiredSiteBannerDismissCookie(

@@ -7,7 +7,7 @@ import type { StorageContext } from '#mcp/storage.ts'
 import type { SecretScope } from './types.ts'
 
 const accountSecretsApprovePath = '/account/secrets/approve'
-export const maxBulkPackageSecretApprovalNames = 40
+const maxBulkPackageSecretApprovalNames = 40
 const secretNamePattern = /^[a-zA-Z0-9._-]+$/
 
 export function secretPageOrgSlugFromCaller(caller: {

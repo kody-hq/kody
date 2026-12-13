@@ -15,7 +15,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
-export type ArtifactCommitSummary = {
+type ArtifactCommitSummary = {
 	commit: string
 	subject: string
 	authoredAt: string | null

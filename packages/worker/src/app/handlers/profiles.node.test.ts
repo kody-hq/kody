@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
 	personal: vi.fn(),
 	capability: vi.fn(),
 	operation: vi.fn(),
+	request: null as unknown,
+	packageRows: [] as Array<{ id: string; name: string }>,
+	visible: new Set<string>(),
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -15,13 +18,25 @@ vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 }))
 vi.mock('#app/website-capability.ts', () => ({
 	websiteCapabilityContext: () => ({
-		callerContext: { user: { userId: 'u_jane' } },
+		callerContext: { user: { userId: 'u_jane' }, request: mocks.request },
 	}),
 	callCapabilityAsWebsite: (
 		_ctx: unknown,
 		capability: { name: string },
 		args: unknown,
 	) => mocks.capability(capability.name, args),
+}))
+vi.mock('#worker/authorization/authorize.ts', () => ({
+	computeEffectivePermissions: async () => ({}),
+	packageResource: (pkg: { id: string }) => ({ type: 'package', id: pkg.id }),
+	canSeeResource: (_access: unknown, resource: { id: string }) =>
+		mocks.visible.has(resource.id),
+}))
+vi.mock('#worker/credentials/credential-list.ts', () => ({
+	listCredentialsForViewer: async () => [],
+}))
+vi.mock('#worker/credentials/credential-provider-bindings.ts', () => ({
+	listCredentialProviderBindings: async () => [],
 }))
 vi.mock('#mcp/capabilities/registry.ts', () => ({
 	getStaticRegistry: async () => ({
@@ -41,6 +56,7 @@ vi.mock('#worker/open-api/invoke.ts', () => ({
 
 const {
 	createProfileTokenForUser,
+	loadProfileGrantOptions,
 	loadProfilesPageData,
 	loadProfileTokens,
 	revokeProfileTokenForUser,
@@ -49,7 +65,7 @@ const {
 
 const db = {
 	prepare: () => ({
-		bind: () => ({ all: async () => ({ results: [] }) }),
+		bind: () => ({ all: async () => ({ results: mocks.packageRows }) }),
 	}),
 }
 
@@ -83,6 +99,9 @@ function profileRow(id: string, parent: string | null, status: string) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	mocks.request = null
+	mocks.packageRows = []
+	mocks.visible = new Set()
 	mocks.binding.mockResolvedValue({
 		org: { id: 'org_acme', slug: 'acme' },
 		role: 'owner',
@@ -241,4 +260,20 @@ test('profile tokens mint through tokenCreate with profile_id and revoke only bo
 	expect(mocks.operation).toHaveBeenCalledWith('tokenRevoke', {
 		token_id: 'tok_1',
 	})
+})
+
+test('package grant options omit packages the caller cannot see', async () => {
+	mocks.request = { org: { id: 'org_acme' } }
+	mocks.packageRows = [
+		{ id: 'pkg_open', name: 'open' },
+		{ id: 'pkg_private', name: 'private' },
+	]
+	mocks.visible = new Set(['pkg_open'])
+	const options = await loadProfileGrantOptions(base)
+	if ('notFound' in options) throw new Error('expected options')
+	expect(
+		options
+			.filter((option) => option.resourceType === 'package')
+			.map((option) => option.resourceId),
+	).toEqual(['pkg_open'])
 })

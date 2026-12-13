@@ -17,6 +17,60 @@ const svgBytes = new TextEncoder().encode(
 	'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>',
 )
 
+test('accepts non-rendering Inkscape RDF metadata in a README image', () => {
+	const bytes = new TextEncoder().encode(
+		'<svg xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><rdf:RDF><cc:Work rdf:about=""><dc:title>Diagram</dc:title></cc:Work></rdf:RDF></metadata><path d="M0 0h1"/></svg>',
+	)
+	expect(sniffPackageReadmeImageContentType(bytes, 'diagram.svg')).toBe(
+		'image/svg+xml',
+	)
+})
+
+test('rejects README SVGs over the parser complexity budget', () => {
+	const bytes = new TextEncoder().encode(
+		`<svg xmlns="http://www.w3.org/2000/svg">${'<path/>'.repeat(2048)}</svg>`,
+	)
+	expect(sniffPackageReadmeImageContentType(bytes, 'diagram.svg')).toBeNull()
+})
+
+test.each([
+	'<foreignObject><input xmlns="http://www.w3.org/1999/xhtml"/></foreignObject>',
+	'<a href="https://example.test/"><text>Link</text></a>',
+	'<path onload="run()"/>',
+	'<x:script xmlns:x="http://www.w3.org/2000/svg"/>',
+	'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>',
+	'<metadata><input xmlns="http://www.w3.org/1999/xhtml"/></metadata>',
+	'<metadata><foreignObject/></metadata>',
+	'<metadata><script/></metadata>',
+	'<metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" onload="run()"/></metadata>',
+	'<metadata><path id="renderable" d="M0 0h1"/></metadata><use href="#renderable"/>',
+])('rejects active SVG markup: %s', (markup) => {
+	expect(
+		sniffPackageReadmeImageContentType(
+			new TextEncoder().encode(
+				`<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>`,
+			),
+			'image.svg',
+		),
+	).toBeNull()
+})
+
+test('accepts an Inkscape named view without allowing renderable children', () => {
+	const encode = (children: string) =>
+		new TextEncoder().encode(
+			`<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"><sodipodi:namedview inkscape:zoom="1">${children}</sodipodi:namedview><path d="M0 0h1"/></svg>`,
+		)
+	expect(
+		sniffPackageReadmeImageContentType(
+			encode('<inkscape:page/>'),
+			'diagram.svg',
+		),
+	).toBe('image/svg+xml')
+	expect(
+		sniffPackageReadmeImageContentType(encode('<script/>'), 'diagram.svg'),
+	).toBeNull()
+})
+
 test('package README image sniffing requires matching magic bytes and size', () => {
 	expect(
 		sniffPackageReadmeImageContentType(tinyPngBytes, 'docs/poster.png'),

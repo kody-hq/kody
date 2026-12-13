@@ -202,6 +202,9 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 			created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 			updated_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_community_reports_open_listing_reporter
+			ON community_reports(listing_id, reporter_user_id)
+			WHERE status = 'open'`,
 		`CREATE TABLE IF NOT EXISTS community_bans (
 			user_id TEXT PRIMARY KEY NOT NULL,
 			banned_by_user_id TEXT NOT NULL,

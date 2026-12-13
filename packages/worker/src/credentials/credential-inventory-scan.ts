@@ -189,15 +189,15 @@ export type CredentialReference = {
 }
 
 /** Module path and 1-based line, or null when the module did not parse. */
-export type CredentialReferenceSite = { path: string; line: number | null }
+type CredentialReferenceSite = { path: string; line: number | null }
 
-export type CredentialSlotDeclaration = {
+type CredentialSlotDeclaration = {
 	name: string
 	kind?: PackageCredentialSlotKind
 	provider: string
 }
 
-export type VaultPlaceholderUse = {
+type VaultPlaceholderUse = {
 	provider: string
 	placement: CredentialPlacement
 }
@@ -242,7 +242,7 @@ const loginPathPattern =
  * unanchored `pass` also matches `compass`. `refresh_token` / `client_secret`
  * stay the same names, including camelCase.
  */
-export const loginBodyFieldPattern =
+const loginBodyFieldPattern =
 	/^(?:pass(?:word|wd)?|refresh_?token|client_?secret)$/i
 
 /** A body placeholder a login credential's exchange can send instead. */

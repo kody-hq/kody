@@ -93,6 +93,22 @@ Remote MCP OAuth may need the browser to reach the host's loopback callback. See
 for Codex `--no-browser`, OpenCode forwarding, and CLI device login. Keep
 callbacks on loopback. CLI API tokens do not work on `/mcp`.
 
+### MCP Tasks pilot
+
+Eligible cloud `execute` calls can return a task that the client polls for the
+result. The pilot is off by default.
+
+- **Opt in:** The account needs an explicit `mcp-tasks` user override, the flag
+  must not be globally disabled, and the modern OAuth client must declare Tasks.
+- **Follow the result:** Tasks expire after one hour. A
+  [different OAuth grant gets the same response as an unknown task ID](../../packages/worker/src/mcp/tasks/tasks-wire.node.test.ts).
+  Cancellation attempts to terminate the workflow; work already running in the
+  sandbox may continue.
+
+See the
+[pilot details](../contributing/decisions/0005-mcp-dual-lane-stateless-migration.md#mcp-tasks-compatibility-pilot)
+for routing exceptions, admission and workflow limits.
+
 ### Coding vs non-coding agents
 
 [Choose your first host](../guides/connect-your-agent.md#which-agent-should-go-first).

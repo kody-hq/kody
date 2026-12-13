@@ -26,6 +26,12 @@ import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credent
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
+	loadApprovedPreviewProfile,
+	type PreviewReviewEnv,
+} from '#worker/package-previews/prod-review.ts'
+import { getActivePackagePreview } from '#worker/package-previews/repo.ts'
+import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/runtime-identity.ts'
+import {
 	loadOrgBindingForOrg,
 	loadOrgBindingForPerson,
 } from '#worker/orgs/repo.ts'
@@ -57,6 +63,7 @@ export type PackageAppAuthorityScope = {
 	orgId: OwnerId
 	/** The app package. */
 	packageId: string
+	preview?: PackagePreviewRuntimeIdentity
 }
 
 /** Where the runs-as person came from. */
@@ -124,10 +131,7 @@ export class PackageAppVisitorConsentError extends Error {
 	}
 }
 
-/**
- * Seconds, not minutes: a removed or suspended runs-as person stops acting
- * for the app within this window.
- */
+/** How long an isolate reuses its runs-as lookup result. */
 export const packageAppRunsAsCacheTtlMs = 5_000
 
 const runsAsCache = new PromiseLruCache<PackageAppRunsAs>({
@@ -144,9 +148,11 @@ export function forgetPackageAppRunsAs(scope: PackageAppAuthorityScope) {
 }
 
 export async function loadPackageAppRunsAs(input: {
-	env: Pick<Env, 'APP_DB'>
+	env: PreviewReviewEnv
 	scope: PackageAppAuthorityScope
 }): Promise<PackageAppRunsAs> {
+	if (input.scope.preview)
+		return await readPackageAppRunsAs(input.env.APP_DB, input.scope, input.env)
 	return await runsAsCache.getOrCreate({
 		cacheKey: cacheKey(input.scope),
 		create: () => readPackageAppRunsAs(input.env.APP_DB, input.scope),
@@ -175,7 +181,60 @@ export function prewarmPackageAppRunsAs(input: {
 export async function readPackageAppRunsAs(
 	db: D1Database,
 	scope: PackageAppAuthorityScope,
+	env: PreviewReviewEnv = { APP_DB: db },
 ): Promise<PackageAppRunsAs> {
+	if (scope.preview) {
+		const dbPrimary = db.withSession?.('first-primary') ?? db
+		const row = await getActivePackagePreview({ db, id: scope.preview.id })
+		const approval =
+			row &&
+			row.org_id === scope.orgId &&
+			row.source_package_id === scope.packageId &&
+			row.artifact_digest === scope.preview.artifactDigest
+				? await loadApprovedPreviewProfile(env, row)
+				: null
+		const publisher = approval?.publisher
+		const actor = publisher?.actor
+		const role = publisher?.membership?.role
+		if (!approval || !publisher || !actor || !role) {
+			return {
+				status: 'unavailable',
+				reason: 'profile-unavailable',
+				message: packageAppRunsAsUnavailableMessages['profile-unavailable'],
+			}
+		}
+		const person = await dbPrimary
+			.prepare(
+				`SELECT username, email, display_name FROM users
+				 WHERE stable_user_id = ? AND suspended_at IS NULL AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
+			)
+			.bind(actor.userId)
+			.first<{ username: string; email: string; display_name: string }>()
+		if (!person)
+			return {
+				status: 'unavailable',
+				reason: 'person-unavailable',
+				message: packageAppRunsAsUnavailableMessages['person-unavailable'],
+			}
+		return {
+			status: 'ready',
+			personId: actor.userId,
+			source: 'publisher',
+			role,
+			username: person.username ?? '',
+			email: person.email ?? '',
+			displayName: person.display_name || person.username || '',
+			request: {
+				...publisher,
+				credential: {
+					...publisher.credential,
+					profileId: approval.profileId,
+					profileChain: [approval.profileId],
+					profileOrgId: scope.orgId,
+				},
+			},
+		}
+	}
 	const row = await db
 		.prepare(
 			`SELECT a.published_by_person_id,
@@ -654,7 +713,7 @@ export async function packageAppVisitorConsents(input: {
  * while their consent covers that need.
  */
 export function createPackageAppCredentialAuthority(input: {
-	env: Pick<Env, 'APP_DB'>
+	env: PreviewReviewEnv
 	scope: PackageAppAuthorityScope
 	grantScope: PackageAppVisitorGrantScope | null
 	visitorRequest: RequestContext | null

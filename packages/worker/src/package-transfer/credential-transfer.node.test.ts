@@ -15,6 +15,9 @@ import {
 	addPackage,
 	msPerRead,
 	setMsPerRead,
+	fakeStep,
+	startWorkflow,
+	workflowTransfer,
 } from '#worker/test-support/credential-transfer.ts'
 import { expect, test, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
@@ -31,7 +34,6 @@ import {
 	loadCredentialMappings,
 	resolveStoredMapping,
 } from '#worker/credentials/credential-mappings.ts'
-import { runOrgResourceTransfer } from '#worker/org-transfer/apply.ts'
 import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
@@ -40,8 +42,10 @@ import type { PackageTransferDetails } from '#worker/package-transfer/review.ts'
 import {
 	credentialUseScannerVersion,
 	packageTransferCredentialUseBudget,
+	workflowCredentialUsePageSize,
 } from '#worker/package-transfer/credential-use.ts'
 import {
+	credentialSourceUsageDryRunRefusals,
 	credentialUseUnknownFinding,
 	driveCredentialSourceUsageScan,
 	scanCredentialSourceUsage,
@@ -54,12 +58,10 @@ import {
 	credentialTransferApplyScanBudgetMs,
 	movedPackagesCredentialUse,
 	packageTransferDryRunBudgetMs,
-	packageTransferScope,
 	type runPackageTransfer,
 } from '#worker/package-transfer/run.ts'
 import {
 	connectionId,
-	createEffects,
 	dst,
 	env as cryptoEnv,
 	expectNoSecretMaterial,
@@ -501,6 +503,70 @@ test('an import of a dependency published before importable-module artifacts rea
 	])
 })
 
+test('dependency scans read pinned and serving bundles without reading unrelated historical artifacts', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	sqlite
+		.prepare(
+			`UPDATE entity_sources SET published_commit = 'published-only', serving_commit = 'serving-1' WHERE id = 'src-gamma'`,
+		)
+		.run()
+	sqlite
+		.prepare(
+			`DELETE FROM published_bundle_artifacts WHERE source_id = 'src-gamma'`,
+		)
+		.run()
+	sqlite
+		.prepare(`INSERT INTO published_bundle_artifacts (
+		id, user_id, source_id, published_commit, artifact_kind, entry_point,
+		kv_key, created_at, updated_at
+	) VALUES
+		('published-only-artifact', ?, 'src-gamma', 'published-only', 'module', 'published-only.ts', 'kv-published-only', ?, ?),
+		('serving-artifact', ?, 'src-gamma', 'serving-1', 'module', 'index.ts', 'kv-serving', ?, ?)`)
+		.run(src, now, now, src, now, now)
+	kvValues.set('kv-published-only', `export default () => 'clean'`)
+	kvValues.set('kv-serving', `const token = '{{secret:API_KEY}}'`)
+	insertArtifact(sqlite, {
+		kodyId: 'beta',
+		dependencies: [{ ...gammaDependency, publishedCommit: 'pinned' }],
+	})
+	insertArtifact(sqlite, {
+		kodyId: 'alpha',
+		dependencies: [{ ...gammaDependency, publishedCommit: 'pruned' }],
+	})
+	sqlite
+		.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM seq WHERE n < 2001)
+		INSERT INTO published_bundle_artifacts (
+			id, user_id, source_id, published_commit, artifact_kind, entry_point,
+			kv_key, created_at, updated_at
+		)
+		SELECT 'historical-' || n, ?, 'src-gamma', 'old-' || n, 'module',
+			'old/' || n, 'kv-old-' || n, ?, ?
+		FROM seq`)
+		.run(src, now, now)
+	sqlite
+		.prepare(`INSERT INTO published_bundle_artifacts (
+		id, user_id, source_id, published_commit, artifact_kind, entry_point,
+		kv_key, created_at, updated_at
+	) VALUES ('pinned-artifact', ?, 'src-gamma', 'pinned', 'module', 'pinned.ts', 'kv-pinned', ?, ?)`)
+		.run(src, now, now)
+	kvValues.set('kv-pinned', `const token = '{{secret:API_KEY}}'`)
+	kvGets.length = 0
+	const usage = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		packageIds: [pkgC],
+	})
+	expect(usage.next_cursor).toBeNull()
+	expect(usage.unknown).toEqual([])
+	expect(usage.source_users.map((user) => user.subject)).toEqual([
+		'@bradhave/alpha through @bradhave/gamma',
+		'@bradhave/beta through @bradhave/gamma',
+	])
+	expect(kvGets).toEqual(expect.arrayContaining(['kv-serving', 'kv-pinned']))
+	expect(kvGets).not.toContain('kv-published-only')
+	expect(kvGets.some((key) => key.startsWith('kv-old-'))).toBe(false)
+})
+
 test('a package dry run reports credentials used through imports, and unknown when unreadable', async () => {
 	const { sqlite, db } = await seedCredential()
 	insertArtifact(sqlite, {
@@ -524,6 +590,8 @@ test('a package dry run reports credentials used through imports, and unknown wh
 		packageIds: new Set([pkgA, pkgB]),
 		movedCredentialIds: new Set(),
 		budgetMs: packageTransferCredentialUseBudget.budgetMs,
+		callerScopesBudgetMs:
+			packageTransferCredentialUseBudget.callerScopesBudgetMs,
 	})
 	expect(use.find((entry) => entry.package_id === pkgA)).toMatchObject({
 		status: 'resolved',
@@ -550,6 +618,51 @@ test('a package dry run reports credentials used through imports, and unknown wh
 	const codes = warnings.map((finding) => finding.code)
 	expect(codes).toContain('credential_stays_behind')
 	expect(codes).toContain('credential_use_unknown')
+})
+
+test('a background dry run scans each moved package in its own durable step', async () => {
+	const { sqlite, db } = await seedCredential()
+	const packageIds = new Set(
+		Array.from({ length: 9 }, (_, index) =>
+			addPackage(sqlite, `moved-${index}`, 'export const ready = true'),
+		),
+	)
+	const pages: Array<string> = []
+	const persisted = new Map<string, unknown>()
+	const checkpoint = async <T>(
+		name: string,
+		work: () => Promise<T>,
+	): Promise<T> => {
+		if (!persisted.has(name)) {
+			pages.push(name)
+			const result = await work()
+			expect(result).toHaveLength(1)
+			persisted.set(name, JSON.parse(JSON.stringify(result)))
+		}
+		return persisted.get(name) as T
+	}
+	const scan = () =>
+		movedPackagesCredentialUse({
+			actorUserId: 'person-brad',
+			env: testEnv(db),
+			fromOrgId: src,
+			fromSlug: 'source',
+			toSlug: 'target',
+			baseUrl: 'https://kody.test',
+			packageIds,
+			movedCredentialIds: new Set(),
+			budgetMs: packageTransferCredentialUseBudget.budgetMs,
+			callerScopesBudgetMs:
+				packageTransferCredentialUseBudget.callerScopesBudgetMs,
+			checkpoint,
+		})
+	const scanned = await scan()
+	expect(new Set(scanned.uses.map((usage) => usage.package_id))).toEqual(
+		packageIds,
+	)
+	expect(scanned.warnings).toEqual([])
+	expect(await scan()).toEqual(scanned)
+	expect(pages).toHaveLength(packageIds.size)
 })
 
 test('a legacy publish needs a stored closure before the transfer scanner reads its manifest', async () => {
@@ -805,6 +918,57 @@ function seedLargeOrg(sqlite: DatabaseSync, packageCount: number) {
 	return packageCount + 3
 }
 
+test('the credential source scan resumes across more than 2000 staying packages and finds use on the final page', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	const staying = seedLargeOrg(sqlite, 2001)
+	const consumerId = 'zz-consumer'
+	sqlite
+		.prepare("UPDATE saved_packages SET id = ? WHERE kody_id = 'bulk-2000'")
+		.run(consumerId)
+	insertArtifact(sqlite, {
+		kodyId: 'bulk-2000',
+		code: `const token = '{{secret:API_KEY}}'`,
+	})
+	let metadataChecks = 0
+	const metadataCapped = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		budget: { concurrency: 1, maxReads: 4, budgetMs: 25_000 },
+		nowMs: () => (metadataChecks++ < 2 ? 0 : 25_000),
+	})
+	expect(metadataCapped).toMatchObject({
+		scanned: 0,
+		next_cursor: expect.any(String),
+		stopped_at: { reason: 'credential metadata not read (scan budget)' },
+		unknown: [],
+	})
+	const first = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		cursor: metadataCapped.next_cursor,
+		budget: { concurrency: 1, maxReads: 10, budgetMs: 25_000 },
+	})
+	expect(first.scanned).toBeGreaterThan(0)
+	expect(first.next_cursor).not.toBeNull()
+	expect(first.unknown).toEqual([])
+	expect(first.source_users).toEqual([])
+	const covered = first.digests.map(([id]) => id)
+	let cursor = first.next_cursor
+	while (cursor !== null) {
+		const page = await scanUsage({ db, credentialIds: [credentialId], cursor })
+		expect(page.next_cursor).not.toBe(cursor)
+		expect(page.unknown).toEqual([])
+		expect(page.source_users.map((user) => user.subject)).toEqual(
+			page.next_cursor === null ? ['@bradhave/bulk-2000'] : [],
+		)
+		covered.push(...page.digests.map(([id]) => id))
+		cursor = page.next_cursor
+	}
+	expect(covered).toHaveLength(staying)
+	expect(new Set(covered).size).toBe(staying)
+	expect(covered.at(-1)).toBe(consumerId)
+})
+
 test('a credential dry run out of a kentcdodds-sized org is stable, pages to completion, and applies within budget', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const staying = seedLargeOrg(sqlite, 230)
@@ -921,16 +1085,23 @@ test('apply on a kentcdodds-sized org with production-slow reads uses the dry ru
 		pages += 1
 	} while (cursor !== null)
 	expect(pages).toBeGreaterThan(1)
-	const keys = [...cacheValues.keys()]
+	// Every page shared one caller-scope result.
+	const scopeKeys = [...cacheValues.keys()].filter((key) =>
+		key.startsWith('credential-caller-scopes:'),
+	)
+	expect(scopeKeys).toHaveLength(1)
+	const keys = [...cacheValues.keys()].filter((key) => !scopeKeys.includes(key))
 	expect(keys.length).toBeGreaterThanOrEqual(staying)
 	expect(
 		keys.every((key) =>
 			key.startsWith(`credential-use:v${credentialUseScannerVersion}:`),
 		),
 	).toBe(true)
-	expect([...cacheValues.values()].every((entry) => entry.ttl === 86_400)).toBe(
-		true,
-	)
+	expect(
+		[...cacheValues].every(
+			([key, entry]) => entry.ttl === (scopeKeys.includes(key) ? 900 : 86_400),
+		),
+	).toBe(true)
 	const cachedText = [...cacheValues.values()]
 		.map((entry) => entry.value)
 		.join('\n')
@@ -1045,7 +1216,7 @@ test('a second credential lands in the bucket the first transfer created', async
 	).toHaveLength(1)
 })
 
-test('a partial trigger mapping and a webhook that names the secret block the move', async () => {
+test('a partial trigger mapping blocks the move but a retired webhook name pin does not', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareExampleNeed(sqlite, 'alpha')
 	sqlite
@@ -1062,8 +1233,8 @@ test('a partial trigger mapping and a webhook that names the secret block the mo
 		)
 	sqlite
 		.prepare(
-			`INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, hmac_secret_name)
-			 VALUES ('hook-beta', ?, ?, 'events', 'hash-beta', ?, ?, 'API_KEY')`,
+			`INSERT INTO webhook_endpoints (id, user_id, package_id, webhook_name, url_secret_hash, created_at, rotated_at, legacy_hmac_pin_json)
+			 VALUES ('hook-beta', ?, ?, 'events', 'hash-beta', ?, ?, '["API_KEY",null]')`,
 		)
 		.run(src, pkgB, now, now)
 	const planned = await transfer({
@@ -1078,7 +1249,7 @@ test('a partial trigger mapping and a webhook that names the secret block the mo
 	expect(codes).toContain('credential_mapping_partial')
 	expect(
 		scopeOf(planned).credential_transfer!.source_users.map((user) => user.kind),
-	).toEqual(['webhook'])
+	).toEqual([])
 	expect(scopeOf(planned).credential_transfer!.mappings_moved).toEqual([])
 })
 
@@ -1175,104 +1346,6 @@ test('a package Key shadows the org secret only for default-scope placeholders w
 	expect(await users()).toEqual(['@bradhave/beta'])
 })
 
-type StepConfig = { retries?: { limit: number } }
-/** Runs steps like Workflows: JSON round-trip outputs, bounded retries. */
-function fakeStep(
-	hooks: {
-		before?: (name: string, attempt: number) => void | Promise<void>
-	} = {},
-) {
-	const names: Array<string> = []
-	const outputs: Array<string> = []
-	const step = {
-		do: async (
-			name: string,
-			configOrFn: StepConfig | (() => Promise<unknown>),
-			maybeFn?: () => Promise<unknown>,
-		) => {
-			const config = typeof configOrFn === 'function' ? {} : configOrFn
-			const fn = typeof configOrFn === 'function' ? configOrFn : maybeFn!
-			const attempts = (config.retries?.limit ?? 0) + 1
-			for (let attempt = 1; ; attempt += 1) {
-				names.push(name)
-				try {
-					await hooks.before?.(name, attempt)
-					const output = JSON.stringify((await fn()) ?? null)
-					outputs.push(output)
-					return JSON.parse(output)
-				} catch (error) {
-					if (attempt >= attempts) throw error
-				}
-			}
-		},
-	}
-	return { names, outputs, step: step as never }
-}
-
-function workflowTransfer(db: D1Database, nowMs?: () => number) {
-	return (async (input: {
-		fromOrgId: string
-		toOrgId: string
-		packageIds: Array<string>
-		credentialIds?: Array<string>
-		mode: 'dry-run' | 'apply'
-		expectedFingerprint?: string
-		applyGate?: () => Promise<Array<never>>
-		transferId?: string
-	}) =>
-		await runOrgResourceTransfer({
-			db,
-			effects: createEffects({ db, calls: [], backups: [] }),
-			actorUserId: 'person-brad',
-			fromOrgId: input.fromOrgId,
-			toOrgId: input.toOrgId,
-			mode: input.mode,
-			skipOrphans: false,
-			expectedFingerprint: input.expectedFingerprint,
-			scope: {
-				...packageTransferScope({
-					env: testEnv(db),
-					baseUrl: 'https://kody.test',
-					packageIds: input.packageIds,
-					credentialIds: input.credentialIds,
-					transferId: input.transferId ?? `transfer-${crypto.randomUUID()}`,
-					nowMs,
-					applyGate: input.applyGate,
-				}),
-				freezeStorage: undefined,
-			},
-		})) as never
-}
-
-async function startWorkflow(input: {
-	db: D1Database
-	credentialId: string
-	packageIds?: Array<string>
-	expectedFingerprint: string
-	step: ReturnType<typeof fakeStep>['step']
-	nowMs?: () => number
-	transfer?: never
-	instanceId?: string
-	env?: Env
-}) {
-	return await runOrgTransferApply({
-		env: input.env ?? testEnv(input.db),
-		instanceId: input.instanceId ?? 'org-transfer-test',
-		payload: {
-			actor: { userId: 'person-brad', username: 'bradhave' },
-			baseUrl: 'https://kody.test',
-			fromOrgId: src,
-			toOrgId: dst,
-			packageIds: input.packageIds ?? [],
-			credentialIds: [input.credentialId],
-			expectedFingerprint: input.expectedFingerprint,
-		},
-		step: input.step,
-		nowMs: input.nowMs,
-		transfer: input.transfer ?? workflowTransfer(input.db, input.nowMs),
-	})
-}
-
 test('the apply workflow scans a cold kentcdodds-sized org in durable pages past the old 40s cap, then moves', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	const staying = seedLargeOrg(sqlite, 240)
@@ -1305,6 +1378,15 @@ test('the apply workflow scans a cold kentcdodds-sized org in durable pages past
 	expect(names.filter((name) => name.startsWith('scan page '))).toHaveLength(
 		result.scan.pages,
 	)
+	const pages = outputs.flatMap((output) => {
+		const value = JSON.parse(output)
+		return typeof value.scanned === 'number' ? [value] : []
+	})
+	expect(pages).toHaveLength(result.scan.pages)
+	expect(pages[0].scanned).toBe(workflowCredentialUsePageSize)
+	expect(
+		pages.every(({ scanned }) => scanned <= workflowCredentialUsePageSize),
+	).toBe(true)
 	expect(result.scan.pages).toBeLessThan(orgTransferApplyMaxScanPages)
 	// Step outputs are what Workflows persists: ids, cursors, digests only.
 	const persisted = outputs.join('\n')
@@ -1432,6 +1514,20 @@ test('dry run pages move past a package too large for a page, and one past any r
 	expect(short.next_cursor).toBe(factory)
 	expect(short.unknown).toEqual([])
 	expect(short.stopped_at?.package_id).toBe(factory)
+	expect(
+		credentialSourceUsageDryRunRefusals(short, 'bradhave', factory),
+	).toEqual([
+		expect.objectContaining({
+			code: 'credential_use_unscanned',
+			message: expect.stringContaining('made no progress'),
+		}),
+	])
+	expect(credentialSourceUsageDryRunRefusals(short, 'bradhave', null)).toEqual([
+		expect.objectContaining({
+			code: 'credential_use_unscanned',
+			message: expect.stringContaining('not a complete consumer list'),
+		}),
+	])
 
 	cacheValues.clear()
 	const capped = await scanUsage({
@@ -1489,7 +1585,10 @@ test('a scan page that makes no progress names the package and cursor and says n
 
 test('the apply workflow uses cached pages as an accelerator and rechecks only packages that changed', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
-	seedLargeOrg(sqlite, 60)
+	seedLargeOrg(sqlite, 140)
+	sqlite
+		.prepare("UPDATE saved_packages SET id = ? WHERE kody_id = 'bulk-5'")
+		.run('zz-changed')
 	const planned = await transfer({
 		db,
 		from: src,

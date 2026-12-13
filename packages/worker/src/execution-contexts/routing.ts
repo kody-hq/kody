@@ -34,6 +34,7 @@ import type {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { refreshContextNotices } from './box-notices.ts'
 import { ExecutionContextError } from './errors.ts'
+import { wholeNetworkDaemonUpgradeMessage } from './whole-network-daemon.ts'
 import type {
 	ExecutionContextLease,
 	ExecutionContextRunResult,
@@ -332,7 +333,7 @@ export function planTargets(input: {
 }
 
 /** Why a grant cannot meet the run's `requires`, or null when it can. */
-export function requirementRefusal(
+function requirementRefusal(
 	grant: EcpGrant,
 	requires: ReadonlyArray<ExecuteRequirement>,
 	capabilities: EcpCapabilities,
@@ -787,7 +788,11 @@ export async function routeExecute(input: {
 				code: input.code!,
 				sha256: await sha256Base64Url(new TextEncoder().encode(input.code!)),
 			},
-			params: input.publishBuild ? {} : (input.params ?? {}),
+			...(input.publishBuild
+				? { params: {} }
+				: input.params !== undefined
+					? { params: input.params }
+					: {}),
 			...(input.conversationId ? { conversationId: input.conversationId } : {}),
 			...(input.responseLimit !== undefined
 				? { responseLimit: input.responseLimit }
@@ -1078,6 +1083,7 @@ const contextReasonText: Record<string, string> = {
 		"fs_operator_only: host folders are only for the operator's own runs",
 	fs_daemon_outdated:
 		"fs_daemon_outdated: it has host folders and its daemon is too old to keep them to the operator's runs; the operator can update it with `kody daemon update`",
+	whole_lan_daemon_outdated: wholeNetworkDaemonUpgradeMessage,
 	typescript_daemon_outdated:
 		'typescript_daemon_outdated: this code is TypeScript and its daemon is too old to run TypeScript; please update it with `kody daemon update`',
 	package_runtime_daemon_outdated:
@@ -1123,7 +1129,7 @@ function failure(message: string, code: string): ExecutionContextRunResult {
  * Resolves a run's own chain. Shape rules (cloud last, at most
  * {@link ecpMaxChainContexts} contexts, no repeats) match the default chain.
  */
-export async function resolveRunChain(
+async function resolveRunChain(
 	db: D1Database,
 	input: {
 		orgId: string

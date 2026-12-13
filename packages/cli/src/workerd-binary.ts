@@ -111,6 +111,7 @@ export async function ensureWorkerdBinary(
 		env?: NodeJS.ProcessEnv
 		cacheDir?: string
 		target?: WorkerdTarget
+		offline?: boolean
 		fetchFn?: typeof fetch
 		onDownload?: (url: string) => void
 		idleTimeoutMs?: number
@@ -125,6 +126,11 @@ export async function ensureWorkerdBinary(
 		target,
 	)
 	if (existsSync(binaryPath)) return binaryPath
+	if (input.offline) {
+		throw new Error(
+			'workerd is not cached and cannot be downloaded offline. Set KODY_WORKERD_PATH to a local workerd binary, or run without --offline first.',
+		)
+	}
 
 	const url = workerdAssetUrl(target)
 	const download = () => {

@@ -50,6 +50,9 @@ const outputSchema = z.object({
 				runPackageId: z.string(),
 				boundPackageId: z.string(),
 				changedIntrinsics: z.string(),
+				reportedCallerModule: z.string().nullable(),
+				reportedCallerRevision: z.string().nullable(),
+				reportedCallerDeclaredKeyMatch: z.boolean().nullable(),
 				observations: count,
 				owners: count,
 				credentials: count,
@@ -67,7 +70,7 @@ export const adminCredentialAttributionLogReportCapability =
 		name: 'adminCredentialAttributionLogReport',
 		contextRuns: 'deny',
 		description:
-			'Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package and bound package id with first and last seen times. Package ids, kinds and counts only: no credential names, owner ids or values. Writes nothing.',
+			'Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package, bound package id and unverified sandbox-reported caller provenance with first and last seen times. No credential names, owner ids or values. Writes nothing.',
 		keywords: ['admin', 'credential', 'allowed packages', 'refusal', 'log'],
 		inputSchema,
 		outputSchema,

@@ -1,4 +1,7 @@
-import { revokeConnectedAgent } from '#start/server/account-mutations'
+import {
+	revokeConnectedAgent,
+	revokeConnectedAgentToken,
+} from '#start/server/account-mutations'
 import type { AccountConnectedAgentsLoaderData } from '#universal/loader-data.ts'
 import { mutationOptions, type QueryClient } from '@tanstack/react-query'
 import { updateOrgPagePayload } from './org-page-cache.ts'
@@ -26,6 +29,41 @@ export function connectedAgentMutationOptions(queryClient: QueryClient) {
 				(payload) => ({
 					...payload,
 					agents: payload.agents.filter((agent) => agent.clientId !== clientId),
+				}),
+			)
+		},
+		onSettled: (_data, _error, { actorKey, orgSlug }) =>
+			settleConnectionResources(queryClient, actorKey, orgSlug, [
+				'loadConnectionsPage',
+				'loadConnectionUsagePage',
+			]),
+	})
+}
+
+export type ConnectedAgentTokenRevoke = {
+	tokenId: string
+	orgSlug: string | null
+	actorKey: string | null
+}
+export function connectedAgentTokenMutationOptions(queryClient: QueryClient) {
+	return mutationOptions({
+		gcTime: 0,
+		mutationFn: async ({ tokenId, orgSlug }: ConnectedAgentTokenRevoke) => {
+			await revokeConnectedAgentToken({
+				data: { orgSlug: orgSlug ?? undefined, tokenId },
+			})
+		},
+		onSuccess: (_data, { actorKey, tokenId, orgSlug }) => {
+			updateOrgPagePayload<AccountConnectedAgentsLoaderData>(
+				queryClient,
+				actorKey,
+				'loadConnectionsPage',
+				{ orgSlug },
+				(payload) => ({
+					...payload,
+					agentTokens: payload.agentTokens.filter(
+						(token) => token.id !== tokenId,
+					),
 				}),
 			)
 		},

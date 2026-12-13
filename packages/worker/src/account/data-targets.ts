@@ -224,6 +224,8 @@ export const accountUserDataPendingDropTables = [] as const
 export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'api_tokens' },
 	{ kind: 'user_id', table: 'mcp_event_subscriptions' },
+	{ kind: 'user_id', table: 'mcp_tasks' },
+	{ kind: 'user_id', table: 'mcp_tasks_revoked_grants' },
 	{ kind: 'user_id', table: 'cli_credential_bootstrap_codes' },
 	{ kind: 'user_id', table: 'oauth_device_authorizations' },
 	{ kind: 'user_id', table: 'agent_registrations' },
@@ -240,6 +242,15 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		kind: 'user_columns',
 		table: 'package_app_run_consents',
 		columns: ['person_id'],
+	},
+	{
+		kind: 'user_columns',
+		table: 'revoked_auth_sessions',
+		columns: ['person_id'],
+		includeInExport: false,
+		surface: 'revoked_auth_sessions',
+		reason:
+			'Signed-out browser session ids, kept only until those cookies expire. Account deletion removes the rows.',
 	},
 	{
 		kind: 'user_columns',
@@ -481,6 +492,22 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		table: 'profiles',
 		matchColumn: 'revoked_by_user_id',
 		setColumn: 'revoked_by_user_id',
+		value: 'deleted-user',
+	},
+	// Who added a CI issuer or trust rule is attribution only; the rows belong
+	// to the org (issuers) or go with the profile (trust rules).
+	{
+		kind: 'replace_user_column',
+		table: 'oidc_issuers',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
+		value: 'deleted-user',
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'profile_oidc_trust_rules',
+		matchColumn: 'created_by_user_id',
+		setColumn: 'created_by_user_id',
 		value: 'deleted-user',
 	},
 	{
@@ -906,6 +933,13 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 			'Org hard purge deletes the Recent updates of follows owned by the org. Rows only describe public or readable follow targets and carry no person id, so they stay out of account export.',
 	},
 	{
+		kind: 'replace_user_column',
+		table: 'package_previews',
+		matchColumn: 'creator_user_id',
+		setColumn: 'creator_user_id',
+		value: 'deleted-user',
+	},
+	{
 		kind: 'community_listing_child',
 		table: 'community_reports',
 		listingColumn: 'listing_id',
@@ -1177,9 +1211,7 @@ export type UserScopedTargetMatch = {
 		  }
 }
 
-export function resolveUserScopedTargetTable(
-	target: UserScopedDataTarget,
-): string {
+function resolveUserScopedTargetTable(target: UserScopedDataTarget): string {
 	switch (target.kind) {
 		case 'mcp_memory_suppression': {
 			return 'mcp_memory_conversation_suppressions'
@@ -1512,6 +1544,8 @@ export const accountExportRedactedColumnsByTable: Readonly<
 	guest_accounts: ['claim_code', 'claim_code_encrypted'],
 	org_invite_links: ['token_hash'],
 	mcp_event_subscriptions: ['secret_encrypted', 'previous_secret_encrypted'],
+	mcp_tasks: ['terminal_result', 'terminal_error', 'grant_id', 'task_id'],
+	mcp_tasks_revoked_grants: ['grant_id'],
 	password_resets: ['token_hash'],
 	pending_email_changes: ['token_hash'],
 	pending_email_claim_releases: ['token_hash'],

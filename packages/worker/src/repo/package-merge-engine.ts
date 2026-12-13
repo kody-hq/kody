@@ -1,3 +1,4 @@
+import { McpCallerError } from '#mcp/caller-error.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	outboundTimeoutMs,
@@ -47,7 +48,7 @@ export type PackageMergeEngineInput = {
 	requestUrl: string
 }
 
-export class PackageMergeMainMovedError extends Error {
+class PackageMergeMainMovedError extends Error {
 	readonly currentBaseCommit: string | null
 
 	constructor(currentBaseCommit: string | null) {
@@ -57,7 +58,7 @@ export class PackageMergeMainMovedError extends Error {
 }
 
 /** Error reported when a merge candidate could not be published. */
-export class PackageMergePublishFailedError extends Error {
+class PackageMergePublishFailedError extends Error {
 	constructor(reason: string) {
 		super(
 			`Merge did not publish: ${reason} Nothing was merged; main and the merge request are unchanged.`,
@@ -74,7 +75,7 @@ export async function deletePackageSourceBranch(input: {
 }) {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.ownerUserId) {
-		throw new Error('Package merge source was not found.')
+		throw new McpCallerError('Package merge source was not found.')
 	}
 	const repo = await withDeadline(
 		{
@@ -171,13 +172,14 @@ export async function runPackageMergeEngine(input: {
 		source.entity_id !== request.packageId ||
 		source.user_id !== request.ownerUserId
 	) {
-		throw new Error('Package merge source was not found.')
+		throw new McpCallerError('Package merge source was not found.')
 	}
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 		userId: request.ownerUserId as OwnerId,
 		packageId: request.packageId,
 	})
-	if (!savedPackage) throw new Error('Package merge request was not found.')
+	if (!savedPackage)
+		throw new McpCallerError('Package merge request was not found.')
 	const repo = await withDeadline(
 		{
 			label: 'artifacts.source_repo',

@@ -61,14 +61,16 @@ test('a rejected reconcile-state push reports Git stderr and preserves the remot
 				'--eval',
 				`import { readProductionState, writeProductionState } from ${JSON.stringify(new URL('./reconcile-inputs.ts', import.meta.url).href)}
 				const initial = readProductionState('origin')
-				writeProductionState(initial, 'current')
-				writeProductionState(initial, 'stale')`,
+				await writeProductionState(initial, 'current')
+				await writeProductionState(initial, 'stale', { sleep: async () => console.log('unexpected retry') })`,
 			],
 			{ cwd, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
 		)
 
 		expect(result.status).toBe(1)
 		expect(result.stderr).toContain('[rejected]')
+		expect(result.stderr.match(/\[rejected\]/g)).toHaveLength(1)
+		expect(result.stdout).not.toContain('unexpected retry')
 		expect(result.stderr).toContain(
 			'Could not update production reconcile state (git push).',
 		)
@@ -78,12 +80,93 @@ test('a rejected reconcile-state push reports Git stderr and preserves the remot
 	}
 })
 
+test.each(['not applied', 'applied', 'exhausted'] as const)(
+	'transient reconcile push with first update %s preserves the exact commit and ref',
+	async (outcome) => {
+		const cwd = await mkdtemp(join(tmpdir(), 'reconcile-retry-'))
+		try {
+			const remote = join(cwd, 'remote.git')
+			const ref = 'refs/heads/deploy-state/reconcile-origin'
+			const git = (...args: Array<string>) =>
+				execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+			git('init', '--quiet')
+			git('init', '--bare', '--quiet', remote)
+			git('remote', 'add', 'origin', remote)
+
+			const result = spawnSync(
+				process.execPath,
+				[
+					'--input-type=module',
+					'--eval',
+					`import { spawnSync } from 'node:child_process'
+					import { readProductionState, writeProductionState } from ${JSON.stringify(new URL('./reconcile-inputs.ts', import.meta.url).href)}
+					const outcome = ${JSON.stringify(outcome)}
+					let attempts = 0
+					await writeProductionState(readProductionState('origin'), 'new state', {
+						sleep: async (ms) => console.log('sleep: ' + ms),
+						runPush(args) {
+							console.log('git:', args.join(' '))
+							const attempt = ++attempts
+							if (outcome === 'applied' || (outcome !== 'exhausted' && attempt > 1)) {
+								const actual = spawnSync('git', args, { encoding: 'utf8' })
+								if (actual.status !== 0 || attempt > 1) return actual
+							}
+							return {
+								status: 1,
+								stdout: 'push stdout ' + attempt + '\\n',
+								stderr: 'remote: Internal Server Error\\nerror: failed to push some refs\\n',
+							}
+						},
+					})`,
+				],
+				{ cwd, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+			)
+			const pushes = result.stdout.match(/^git:.*$/gm) ?? []
+			expect(pushes).toHaveLength(outcome === 'exhausted' ? 3 : 2)
+			expect(new Set(pushes).size).toBe(1)
+			expect(pushes[0]).toMatch(
+				/^git: push origin [a-f0-9]{40}:refs\/heads\/deploy-state\/reconcile-origin$/,
+			)
+			expect(result.stderr).toContain('remote: Internal Server Error')
+			expect(result.stdout).toContain('push stdout 1')
+			if (outcome === 'exhausted') {
+				expect(result.status).toBe(1)
+				expect(result.stdout.match(/^sleep:.*$/gm)).toEqual([
+					'sleep: 1000',
+					'sleep: 2000',
+				])
+				expect(result.stdout).toContain('push stdout 3')
+				expect(
+					result.stderr.match(/remote: Internal Server Error/g),
+				).toHaveLength(3)
+				expect(
+					result.stderr.match(/error: failed to push some refs/g),
+				).toHaveLength(3)
+				expect(result.stderr).toContain(
+					'Could not update production reconcile state (git push).',
+				)
+				expect(git('--git-dir', remote, 'for-each-ref', ref)).toBe('')
+			} else {
+				expect(result.status).toBe(0)
+				expect(result.stdout.match(/^sleep:.*$/gm)).toEqual(['sleep: 1000'])
+				expect(git('--git-dir', remote, 'show', `${ref}:state`)).toBe(
+					'new state',
+				)
+				if (outcome === 'applied')
+					expect(result.stderr).toContain('Everything up-to-date')
+			}
+		} finally {
+			await rm(cwd, { recursive: true, force: true })
+		}
+	},
+)
+
 test.each([
 	{
 		ref: 'refs/heads/deploy-state/reconcile-origin',
 		module: './reconcile-inputs.ts',
 		entryPoint:
-			'api.writeProductionState(api.readProductionState("origin"), "state")',
+			'await api.writeProductionState(api.readProductionState("origin"), "state", { sleep: async () => console.log("unexpected retry") })',
 	},
 	{
 		ref: 'refs/heads/deploy-state/merge-freeze',
@@ -145,6 +228,10 @@ test.each([
 			expect(failure.status).toBe(1)
 			expect(failure.stdout).toContain('hook stdout: intentional rejection')
 			expect(failure.stderr).toContain('hook stderr: intentional rejection')
+			expect(
+				failure.stderr.match(/hook stderr: intentional rejection/g),
+			).toHaveLength(1)
+			expect(failure.stdout).not.toContain('unexpected retry')
 			expect(failure.stderr).toContain('failed to push some refs')
 			expect(git('--git-dir', remote, 'for-each-ref', ref)).toBe('')
 

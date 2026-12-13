@@ -1,3 +1,4 @@
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	buildPackageRepoActions,
@@ -23,7 +24,7 @@ import { getCommunityListingById } from '#worker/community/repo.ts'
 import { loadPublicPackageSecurityAudit } from '#worker/package-capabilities/security-audit-state.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
-export async function highlightReadmeFences(
+async function highlightReadmeFences(
 	env: Env,
 	readmeContent: string | null,
 	serverTiming?: Array<ServerTimingEntry>,
@@ -212,6 +213,14 @@ export async function loadCommunityPackagePayload(input: {
 							env,
 							request,
 							listingId: page.listing?.listing?.id,
+							listingSnapshot:
+								page.ownerPackage?.sourceId &&
+								page.listing?.listing?.pinnedCommit
+									? {
+											sourceId: page.ownerPackage.sourceId,
+											pinnedCommit: page.listing.listing.pinnedCommit,
+										}
+									: null,
 							ownerSourceId: page.ownerPackage?.sourceId,
 							viewerIsOwner: page.viewerIsOwner,
 							ownerUserId: page.ownerUserId,
@@ -220,11 +229,20 @@ export async function loadCommunityPackagePayload(input: {
 				),
 		input.settings
 			? null
-			: loadPublicSecurityAudit(env, {
-					ownerUserId: page.ownerUserId,
-					packageId:
-						page.followTarget?.kind === 'package' ? page.followTarget.id : null,
-				}),
+			: page.ownerPackage && page.hasPackage
+				? loadPublicPackageSecurityAudit(env.APP_DB, {
+						id: page.ownerPackage.id,
+						userId: ownerIdFromStored(page.ownerUserId),
+						sourceId: page.ownerPackage.sourceId,
+						isInternetVisible: page.ownerPackage.isInternetVisible,
+					})
+				: loadPublicSecurityAudit(env, {
+						ownerUserId: page.ownerUserId,
+						packageId:
+							page.followTarget?.kind === 'package'
+								? page.followTarget.id
+								: null,
+					}),
 	])
 	const imageBaseHref = readme
 		? resolvePackagePageReadmeImageBaseHref({

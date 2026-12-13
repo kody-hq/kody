@@ -4,11 +4,9 @@
  * {@link describeApprovalChanges} for what requires a fresh approval.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
 import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
 import { liveUsableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { loadCredentialMappings } from '#worker/credentials/credential-mappings.ts'
-import { CredentialNeedUndeclaredError } from '#worker/credentials/credential-need-enforcement.ts'
 import { mappedCredentialFitsNeed } from '#worker/credentials/credential-need-fit.ts'
 import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
 import {
@@ -24,7 +22,6 @@ import { loadPackageManifestBySourceId } from '#worker/package-registry/source.t
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getWebhookEndpointByIdForUser } from '#worker/webhooks/repo.ts'
 import {
-	lookupLegacyWebhookSecret,
 	selectWebhookSecretNeedMapping,
 	webhookSecretMappingCredentialId,
 } from '#worker/webhooks/secret-needs.ts'
@@ -177,47 +174,30 @@ export async function captureEnablementApproval(input: {
 		: listPackageSubscriptions(manifest).find(
 				(entry) => entry.topic === enablement.triggerName,
 			)
-	const webhookSecretRefs = webhookDeclaration
-		? webhookCredentialNeedRefs(webhookDeclaration)
-		: []
+	const webhookSecretKeys = new Set(
+		webhookDeclaration
+			? webhookCredentialNeedRefs(webhookDeclaration).map(({ key }) => key)
+			: [],
+	)
 	const enablerUsable = new Map(
 		liveUsableCredentials(scope.usable).map((key) => [key.id, key]),
 	)
 	const credentials = Object.fromEntries(
 		await Promise.all(
 			scope.needs.map(async (need) => {
-				const refs = webhookSecretRefs.filter(({ key }) => key === need.key)
-				if (refs.length > 0) {
+				if (webhookSecretKeys.has(need.key)) {
 					const row = selectWebhookSecretNeedMapping(
 						enablementRows,
 						need.key,
 						enablement.id,
 					)
 					if (!row) {
-						const ids = new Set<string>()
-						if (endpoint) {
-							for (const ref of refs) {
-								const secret = await lookupLegacyWebhookSecret(
-									{ env, endpoint, ref },
-									'presence',
-								).catch((error: unknown) => {
-									if (
-										error instanceof PackageSecretAccessDeniedError ||
-										error instanceof CredentialNeedUndeclaredError
-									)
-										return null
-									throw error
-								})
-								if (secret?.found && secret.credentialId)
-									ids.add(secret.credentialId)
-							}
-						}
 						return [
 							need.key,
 							stableJson({
 								trigger: null,
-								status: ids.size > 0 ? 'ready' : 'unbound',
-								ids: [...ids],
+								status: 'unbound',
+								ids: [],
 							}),
 						] as const
 					}

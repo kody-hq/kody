@@ -11,7 +11,9 @@ import {
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
 import {
 	connectedAgentMutationOptions,
+	connectedAgentTokenMutationOptions,
 	type ConnectedAgentRevoke,
+	type ConnectedAgentTokenRevoke,
 } from '../connected-agent-mutation.ts'
 import { useState, type ReactNode } from 'react'
 import type { CSSObject } from '@emotion/react'
@@ -29,7 +31,10 @@ import {
 	connectedAgentConnectionLabel,
 	groupConnectedAgents,
 } from '#universal/connected-mcp-agents.ts'
-import type { AccountConnectedAgentsLoaderData } from '#universal/loader-data.ts'
+import type {
+	AccountAgentApiTokenListItem,
+	AccountConnectedAgentsLoaderData,
+} from '#universal/loader-data.ts'
 import { renderIcon } from '../components/icon.tsx'
 import {
 	colors,
@@ -59,12 +64,42 @@ export function useAccountConnectedAgents(
 	const agents = initialPayload.agents.filter(
 		(agent) => !pending.some((write) => write.clientId === agent.clientId),
 	)
+	const pendingTokens = useMutationState({
+		filters: {
+			mutationKey: ['connectedAgentTokens', actorKey, orgSlug],
+			exact: true,
+			status: 'pending',
+		},
+		select: (mutation) => mutation.state.variables as ConnectedAgentTokenRevoke,
+	})
+	const agentTokens = initialPayload.agentTokens.filter(
+		(token) => !pendingTokens.some((write) => write.tokenId === token.id),
+	)
 	const currentHref = pageLocation.href
 	const [revokeArmed, setRevokeArmed] = useState<string | null>(null)
 	const mutation = useMutation({
 		mutationKey: ['connectedAgents', actorKey, orgSlug],
 		...connectedAgentMutationOptions(queryClient),
 	})
+	const tokenMutation = useMutation({
+		mutationKey: ['connectedAgentTokens', actorKey, orgSlug],
+		...connectedAgentTokenMutationOptions(queryClient),
+	})
+	function revokeAgentToken(tokenId: string) {
+		setRevokeArmed(null)
+		const isCurrent = capture()
+		tokenMutation.mutate(
+			{ tokenId, orgSlug, actorKey },
+			{
+				onSuccess: () => {
+					if (isCurrent()) toast.success('Agent API token revoked.')
+				},
+				onError: (error) => {
+					if (isCurrent()) toast.error(error.message)
+				},
+			},
+		)
+	}
 	function revokeAgent(clientId: string) {
 		setRevokeArmed(null)
 		const isCurrent = capture()
@@ -93,7 +128,7 @@ export function useAccountConnectedAgents(
 			return (
 				<AccountManagementPanel
 					title="Connected agents"
-					description="AI hosts you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect: use View connect steps for a second login, new machine, or reinstall."
+					description="AI hosts and agent API tokens you approved for this organization. Same-named hosts are grouped. Labels are best-effort from the host name or redirect. Already connected does not block reconnect: use View connect steps for a second login, new machine, or reinstall."
 					ariaLabel="Connected agents"
 				>
 					{groups.length > 0 ? (
@@ -271,12 +306,20 @@ export function useAccountConnectedAgents(
 								</li>
 							))}
 						</ul>
-					) : (
+					) : agentTokens.length > 0 ? null : (
 						<p css={{ color: colors.textMuted, margin: 0 }}>
 							No agents have authorized yet. Connect one from onboarding or your
 							MCP host.
 						</p>
 					)}
+					{agentTokens.length > 0 ? (
+						<AgentApiTokenList
+							tokens={agentTokens}
+							revokeArmed={revokeArmed}
+							setRevokeArmed={setRevokeArmed}
+							onRevoke={revokeAgentToken}
+						/>
+					) : null}
 					{options?.actions ? (
 						<div css={accountActionsCss}>{options.actions}</div>
 					) : null}
@@ -284,6 +327,143 @@ export function useAccountConnectedAgents(
 			)
 		},
 	}
+}
+
+/**
+ * API tokens an auth.md agent claim minted (`POST /agent/claim`). They are
+ * not OAuth grants, so they get their own rows; revoking one revokes the
+ * token itself.
+ */
+function AgentApiTokenList({
+	tokens,
+	revokeArmed,
+	setRevokeArmed,
+	onRevoke,
+}: {
+	tokens: ReadonlyArray<AccountAgentApiTokenListItem>
+	revokeArmed: string | null
+	setRevokeArmed: (value: string | null) => void
+	onRevoke: (tokenId: string) => void
+}) {
+	return (
+		<section
+			aria-label="Agent API tokens"
+			data-testid="connected-agent-tokens"
+			css={{ display: 'grid', gap: spacing.sm }}
+		>
+			<h3
+				css={{
+					margin: 0,
+					fontSize: typography.fontSize.sm,
+					fontWeight: typography.fontWeight.medium,
+					color: colors.text,
+				}}
+			>
+				Agent API tokens
+			</h3>
+			<p
+				css={{
+					margin: 0,
+					color: colors.textMuted,
+					fontSize: typography.fontSize.sm,
+				}}
+			>
+				Tokens you approved for agents that connected with a code. Revoking one
+				stops that agent on its next request.
+			</p>
+			<ul
+				css={{
+					listStyle: 'none',
+					padding: 0,
+					margin: 0,
+					display: 'grid',
+					gap: spacing.sm,
+				}}
+			>
+				{tokens.map((token) => {
+					const armKey = `token:${token.id}`
+					const revokeIsArmed = revokeArmed === armKey
+					const revokeName = `${token.name} (${token.id})`
+					return (
+						<li
+							key={token.id}
+							data-testid="connected-agent-token"
+							data-token-id={token.id}
+							css={tokenRowCss}
+						>
+							<span css={{ display: 'grid', gap: spacing.xs }}>
+								<span
+									css={{
+										fontWeight: typography.fontWeight.medium,
+										color: colors.text,
+									}}
+								>
+									{token.name}
+								</span>
+								<code
+									css={{
+										color: colors.textMuted,
+										fontSize: typography.fontSize.sm,
+										overflowWrap: 'anywhere',
+									}}
+								>
+									{token.id}
+								</code>
+								<span
+									css={{
+										color: colors.textMuted,
+										fontSize: typography.fontSize.sm,
+									}}
+								>
+									Last used{' '}
+									<TimestampValue value={token.lastUsedAt} fallback="never" />
+									{' · '}
+									Approved{' '}
+									<TimestampValue
+										value={token.createdAt}
+										fallback="at an unknown time"
+									/>
+									{' · '}
+									Expires{' '}
+									<TimestampValue value={token.expiresAt} fallback="unknown" />
+								</span>
+							</span>
+							<Button
+								type="button"
+								aria-label={
+									revokeIsArmed
+										? `Confirm revoke ${revokeName}`
+										: `Revoke ${revokeName}`
+								}
+								variant="danger"
+								css={dangerButtonCss}
+								onBlur={() => setRevokeArmed(null)}
+								onClick={() => {
+									if (revokeIsArmed) onRevoke(token.id)
+									else setRevokeArmed(armKey)
+								}}
+							>
+								<span
+									data-swap-label
+									data-active={revokeIsArmed ? undefined : true}
+									aria-hidden={revokeIsArmed ? 'true' : undefined}
+								>
+									Revoke
+								</span>
+								<span
+									data-swap-label
+									data-active={revokeIsArmed ? true : undefined}
+									aria-hidden={revokeIsArmed ? undefined : 'true'}
+								>
+									Confirm revoke
+								</span>
+							</Button>
+						</li>
+					)
+				})}
+			</ul>
+		</section>
+	)
 }
 
 function ConnectedAgentMark({ icon }: { icon: string | null }) {
@@ -365,6 +545,13 @@ const connectionRowCss: CSSObject = {
 	alignItems: 'start',
 	gap: spacing.md,
 	paddingInlineStart: spacing.lg,
+}
+
+const tokenRowCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr) auto',
+	alignItems: 'start',
+	gap: spacing.md,
 }
 
 const dangerButtonCss = getSwapLabelCss()

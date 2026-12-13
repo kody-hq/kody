@@ -7,6 +7,8 @@ export const devCallUnavailable = Symbol('devCallUnavailable')
 
 export async function resolveLocalKodySession(input: {
 	manifest: KodyPackageManifest
+	requireRunningServer?: boolean
+	waitForJobCompletion?: boolean
 	onStatus?: (message: string) => void
 	passthroughHosts?: ReadonlyArray<string>
 	allowPrivateNetwork?: boolean
@@ -43,6 +45,7 @@ export async function resolveLocalKodySession(input: {
 			return body?.result
 		}
 		return {
+			kind: 'attached' as const,
 			api: registration.localKody,
 			call,
 			sync: async () => {
@@ -55,13 +58,15 @@ export async function resolveLocalKodySession(input: {
 		}
 	}
 	// The stub runtime only exists for the CLI's own offline test suite.
-	if (process.env.KODY_DEV_STUB_RUNTIME === '1') return null
+	if (input.requireRunningServer || process.env.KODY_DEV_STUB_RUNTIME === '1')
+		return null
 	input.onStatus?.(
 		'Starting one-shot local Kody with the package dev-state store.',
 	)
 	const local = await import('./local-kody.js')
 	const kody = await local.startLocalKody({
 		manifest: input.manifest,
+		waitForJobCompletion: input.waitForJobCompletion,
 		packageAppPort: defaultDevPort(input.manifest.kodyId),
 		passthroughHosts: input.passthroughHosts,
 		allowPrivateNetwork: input.allowPrivateNetwork,
@@ -75,6 +80,7 @@ export async function resolveLocalKodySession(input: {
 		})
 		await upstream.sync()
 		return {
+			kind: 'one-shot' as const,
 			api: { origin: kody.origin, apiToken: kody.apiToken },
 			call: async (operation: string, args: Record<string, unknown>) => {
 				const packageId = upstream.packageId()

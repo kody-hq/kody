@@ -28,7 +28,7 @@ export const platformFeedbackOutcomeStatuses = [
 export type PlatformFeedbackOutcomeStatus =
 	(typeof platformFeedbackOutcomeStatuses)[number]
 
-export const platformFeedbackActions = ['triage', 'resolve', 'dismiss'] as const
+const platformFeedbackActions = ['triage', 'resolve', 'dismiss'] as const
 
 export type PlatformFeedbackAction = (typeof platformFeedbackActions)[number]
 
@@ -40,9 +40,6 @@ export const platformFeedbackAdminActions = [
 	...platformFeedbackActions,
 	'follow_up',
 ] as const
-
-export type PlatformFeedbackAdminAction =
-	(typeof platformFeedbackAdminActions)[number]
 
 /** One superseded submitter-visible outcome (note + PR URLs). */
 export type PlatformFeedbackResolutionHistoryEntry = {

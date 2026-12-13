@@ -114,6 +114,12 @@ Changing scopes means reconnecting: update the **Data Access** tab, then open
 `/connect/oauth?provider=<your-integration-name>` with the new `scopes` value
 (the default name in this guide is `google`).
 
+For your own connection through a team OAuth app, use
+`/connect/oauth?org=<team-slug>&app=<app-slug>&mode=personal&scopes=<additional-scopes>`
+instead. Encode the space-separated additional scopes in the URL. Choose
+**Reconnect** and approve the requested access at Google. This changes only your
+connection, not the shared connection or team app.
+
 ## Troubleshooting
 
 - `redirect_uri_mismatch` during consent: the registered redirect URI must be

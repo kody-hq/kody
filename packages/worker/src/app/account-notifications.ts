@@ -126,7 +126,7 @@ export async function updateBrowserPushDevice(input: {
 }
 
 /** "Chrome on macOS" from a user agent, for the Browsers list. */
-export function browserLabel(userAgent: string): string {
+function browserLabel(userAgent: string): string {
 	const browser = /Edg\//.test(userAgent)
 		? 'Edge'
 		: /Firefox\//.test(userAgent)

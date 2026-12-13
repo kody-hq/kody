@@ -12,10 +12,7 @@ import type { UsableCredential } from './credential-candidates.ts'
 import { credentialProviderSchema } from './credential-fields.ts'
 import type { CredentialNeed } from './credential-needs.ts'
 
-export type NeedNearMissReason =
-	| 'no_provider'
-	| 'provider_mismatch'
-	| 'kind_mismatch'
+type NeedNearMissReason = 'no_provider' | 'provider_mismatch' | 'kind_mismatch'
 
 export type NeedNearMiss = {
 	credential: UsableCredential

@@ -80,7 +80,7 @@ function bindKey(row: ConnectionUsageRowKey) {
 	]
 }
 
-export function connectionUsageRetentionCutoffDay(now: Date) {
+function connectionUsageRetentionCutoffDay(now: Date) {
 	return utcDayKey(
 		new Date(now.getTime() - (connectionUsageRetentionDays - 1) * utcDayMs),
 	)

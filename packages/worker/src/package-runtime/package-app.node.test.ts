@@ -291,7 +291,10 @@ function createPackageAppTestEnv() {
 	}
 	const all = async () => ({ results: [] })
 	const appDb = {
-		prepare: () => ({ bind: () => ({ first: async () => null, all }) }),
+		prepare: () => ({
+			bind: () => ({ first: async () => null, all, run: async () => ({}) }),
+		}),
+		batch: async () => [],
 	}
 	const bundleArtifactsKv = { get: async () => null }
 	return {
@@ -304,8 +307,11 @@ function createPackageAppTestEnv() {
 	}
 }
 
-function loaderWorkerOptions(loader: { get: ReturnType<typeof vi.fn> }) {
-	const factory = loader.get.mock.calls[0]?.[1] as
+function loaderWorkerOptions(
+	loader: { get: ReturnType<typeof vi.fn> },
+	call = 0,
+) {
+	const factory = loader.get.mock.calls[call]?.[1] as
 		| (() => { env: Record<string, unknown>; modules: Record<string, string> })
 		| undefined
 	return factory?.()
@@ -359,7 +365,14 @@ const {
 	buildPackageAppWorker,
 	createPackageAppWorkerId,
 	PackageAppRuntimeBridge,
+	PackageAppRuntimeBridgeRpc,
 } = await import('./package-app.ts')
+
+test('the package app RPC entrypoint exposes only the allowlisted dispatcher and mock fetch', () => {
+	expect(
+		Object.getOwnPropertyNames(PackageAppRuntimeBridgeRpc.prototype).sort(),
+	).toEqual(['constructor', 'fetch', 'settle'])
+})
 
 type BuildInput = Parameters<typeof buildPackageAppWorker>[0]
 
@@ -742,6 +755,45 @@ test('buildPackageAppWorker claims the unique Dynamic Worker day with its surfac
 		expect(waitUntilTasks).toHaveLength(2)
 		resolveClaim?.()
 		await Promise.all(waitUntilTasks)
+	} finally {
+		recordSpy.mockRestore()
+	}
+})
+
+test('package app billing hashes the modules before waitUntil rewriting', async () => {
+	const { createPackageAppBillingId } =
+		await import('#mcp/dynamic-worker-id.ts')
+	const usageModule = await import('#worker/usage/dynamic-worker-day.ts')
+	const recordSpy = vi
+		.spyOn(usageModule, 'recordUniqueDynamicWorkerDay')
+		.mockResolvedValue(undefined)
+	const { env } = createPackageAppTestEnv()
+	const input = makeBuildInput(env, 'uwd-wait-until')
+	const artifact = makeArtifact(
+		`import { waitUntil } from 'cloudflare:workers'
+		export default { fetch() { waitUntil(Promise.resolve()); return new Response() } }`,
+	)
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		artifact,
+	)
+	try {
+		await buildPackageAppWorker(input)
+		expect(recordSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				workerId: await createPackageAppBillingId({
+					userId: input.userId,
+					storageContext: {
+						sessionId: null,
+						appId: input.savedPackage.id,
+						packageId: input.savedPackage.id,
+						storageId: null,
+					},
+					packageId: input.savedPackage.id,
+					publishedCommit: artifact.row.publishedCommit,
+					userModules: artifact.artifact.modules,
+				}),
+			}),
+		)
 	} finally {
 		recordSpy.mockRestore()
 	}
@@ -1449,9 +1501,20 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	)
 	packageAppRuntimeMock.packageAppRuntimeBridge.mockClear()
 	const buildInput = makeBuildInput(env, 'per-request-bindings')
+	const serverTiming: Array<{ name: string; durationMs: number }> = []
 
 	await buildPackageAppWorker(buildInput)
-	await buildPackageAppWorker(buildInput)
+	await buildPackageAppWorker({ ...buildInput, serverTiming })
+	const timed = () => serverTiming.map(({ name }) => name)
+	expect(timed()).toEqual(
+		expect.arrayContaining([
+			'appLoaderVisit',
+			'appLoaderContext',
+			'appLoaderWasmPolicy',
+			'appLoaderTemplate',
+		]),
+	)
+	expect(timed()).not.toContain('appLoaderCallback')
 
 	// Building (and reusing) the cached options mints nothing by itself.
 	expect(packageAppRuntimeMock.packageAppRuntimeBridge).not.toHaveBeenCalled()
@@ -1480,6 +1543,9 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	expect(secondId).toBe(firstId)
 	const first = firstFactory()
 	const second = secondFactory()
+	expect(timed()).toEqual(
+		expect.arrayContaining(['appLoaderCallback', 'appLoaderBindingFactory']),
+	)
 	expect(packageAppRuntimeMock.packageAppRuntimeBridge).toHaveBeenCalledTimes(2)
 	// A fresh binding object per load. Credential binding is per request so
 	// the cached template cannot reuse the first request's run binding.
@@ -1494,6 +1560,100 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	expect(second.env.__kodyPackageContext).toEqual(
 		first.env.__kodyPackageContext,
 	)
+})
+
+test('sealed mock preview builds use distinct loader and cookie identities and never resolve live modules', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	const usageModule = await import('#worker/usage/dynamic-worker-day.ts')
+	const breaker = await import('./package-app-usage-breaker.ts')
+	const recordDay = vi.spyOn(usageModule, 'recordUniqueDynamicWorkerDay')
+	const liveUsageGate = vi
+		.spyOn(breaker, 'gatePackageAppUsage')
+		.mockRejectedValue(new Error('Live app usage breaker is open'))
+	const input = makeBuildInput(env, 'preview-worker')
+	const previewFor = (id: string) => ({
+		id,
+		artifactDigest: 'sealed-digest',
+		mockIntegrationApiBaseUrls: {},
+		manifest: createPackageAppTestManifest(),
+		bundle: {
+			...freshBundle,
+			hydrated: {
+				modules: freshBundle.modules,
+				dynamicDependencyPackageIds: ['sealed-dependency'],
+			},
+		},
+		client: null,
+	})
+	const previewRows = new Map(
+		['first', 'second'].map((id) => [
+			id,
+			{
+				org_id: input.userId,
+				source_package_id: input.savedPackage.id,
+				source_id: input.savedPackage.sourceId,
+				source_commit: input.savedPackage.publishedCommit,
+				target: 'mock',
+				artifact_digest: 'sealed-digest',
+			},
+		]),
+	)
+	const prepare = env.APP_DB.prepare.bind(env.APP_DB)
+	env.APP_DB.prepare = ((sql: string) =>
+		sql.includes('FROM package_previews p')
+			? {
+					bind: (id: string) => ({
+						first: async () => previewRows.get(id) ?? null,
+					}),
+				}
+			: prepare(sql)) as typeof env.APP_DB.prepare
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockClear()
+	packageAppRuntimeMock.hydrateKodyRuntimeModules.mockClear()
+
+	try {
+		await expect(buildPackageAppWorker(input)).rejects.toThrow(
+			'Live app usage breaker is open',
+		)
+		liveUsageGate.mockClear()
+		await buildPackageAppWorker({ ...input, preview: previewFor('first') })
+		await buildPackageAppWorker({ ...input, preview: previewFor('second') })
+		expect(recordDay).not.toHaveBeenCalled()
+		expect(liveUsageGate).not.toHaveBeenCalled()
+	} finally {
+		recordDay.mockRestore()
+		liveUsageGate.mockRestore()
+	}
+	const calls: ReadonlyArray<ReadonlyArray<unknown>> = loader.get.mock.calls
+	expect(calls[0]?.[0]).not.toBe(calls[1]?.[0])
+	const first = loaderWorkerOptions(loader)
+	expect(first).toMatchObject({
+		globalOutbound: null,
+		env: {
+			KODY_RUNTIME: {
+				props: {
+					preview: { id: 'first', artifactDigest: 'sealed-digest' },
+					packageStorageGrantIds: expect.arrayContaining(['sealed-dependency']),
+				},
+			},
+		},
+		modules: freshBundle.modules,
+	})
+	const second = loaderWorkerOptions(loader, 1)
+	const cookie = (worker: typeof first) =>
+		(worker?.env.__kodyPackageContext as { cookiePrefix: string } | undefined)
+			?.cookiePrefix
+	expect(cookie(first)).toMatch(/^__kapp_/)
+	expect(cookie(second)).toMatch(/^__kapp_/)
+	expect(cookie(first)).not.toBe(cookie(second))
+	expect(
+		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity,
+	).not.toHaveBeenCalled()
+	expect(packageAppRuntimeMock.hydrateKodyRuntimeModules).not.toHaveBeenCalled()
+	previewRows.delete('first')
+	await expect(
+		buildPackageAppWorker({ ...input, preview: previewFor('first') }),
+	).rejects.toThrow('Preview runtime is unavailable.')
+	expect(loader.get).toHaveBeenCalledTimes(2)
 })
 
 test("buildPackageAppWorker never reuses one visitor's request context or credential binding for another", async () => {

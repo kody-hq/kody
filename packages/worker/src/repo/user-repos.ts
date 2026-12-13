@@ -22,7 +22,7 @@ export type UserRepoRecord = {
 	updatedAt: string
 }
 
-export const plainRepoPromotionNotice =
+const plainRepoPromotionNotice =
 	'This repo exists but is not a package — promote it with repoPromoteToPackage.'
 
 export const plainRepoPackageShapedNotice =
@@ -48,7 +48,7 @@ function mapUserRepoRow(row: Record<string, unknown>): UserRepoRecord {
 	}
 }
 
-export function normalizeUserRepoName(name: string) {
+function normalizeUserRepoName(name: string) {
 	return name.trim().toLowerCase()
 }
 
@@ -220,22 +220,6 @@ export async function deleteUserRepo(
 			`DELETE FROM user_repos WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(input.userId, input.repoId)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
-
-export async function renameUserRepo(
-	db: D1Database,
-	input: { userId: string; repoId: string; name: string },
-): Promise<boolean> {
-	const name = assertValidUserRepoName(input.name)
-	const result = await db
-		.prepare(
-			`UPDATE user_repos
-			SET name = ?, updated_at = ?
-			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(name, new Date().toISOString(), input.userId, input.repoId)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }

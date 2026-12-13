@@ -6,7 +6,7 @@ import { loadPackageManifestBySourceId } from '#worker/package-registry/source.t
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { webhookCredentialNeedRefs } from '#worker/credentials/credential-needs.ts'
 import { isWebhookSecretNeedMapped } from './secret-needs.ts'
-import { readWebhookLegacyHmacPin, webhookEndpointNotOffSql } from './repo.ts'
+import { webhookEndpointNotOffSql } from './repo.ts'
 import {
 	readWebhookDeliveries,
 	webhookOwnerScanConcurrency,
@@ -23,7 +23,7 @@ const endpointPageSize = 1_000
  * declares it, so ingress refuses deliveries. `manifest_unavailable`: the
  * package or its manifest could not be read.
  */
-export type WebhookVerificationStatus =
+type WebhookVerificationStatus =
 	| 'implicit_url_secret'
 	| 'url_secret'
 	| 'signature'
@@ -31,7 +31,7 @@ export type WebhookVerificationStatus =
 	| 'undeclared'
 	| 'manifest_unavailable'
 
-export type WebhookVerificationScanEndpoint = {
+type WebhookVerificationScanEndpoint = {
 	ownerId: OwnerId
 	ownerSlug: string | null
 	endpointId: string
@@ -77,9 +77,6 @@ type EndpointRow = {
 	owner_slug: string | null
 	kody_id: string | null
 	source_id: string | null
-	hmac_secret_name: string | null
-	hmac_credential_id: string | null
-	legacy_hmac_pin_json: string | null
 }
 
 async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
@@ -95,8 +92,7 @@ async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
 					.prepare(
 						`SELECT e.id, ${webhookEndpointNotOffSql('e')} AS enabled,
 							e.user_id, e.package_id, e.webhook_name,
-							o.slug AS owner_slug, p.kody_id, p.source_id,
-							e.hmac_secret_name, e.hmac_credential_id, e.legacy_hmac_pin_json
+							o.slug AS owner_slug, p.kody_id, p.source_id
 						 FROM webhook_endpoints e
 						 LEFT JOIN orgs o ON o.id = e.user_id
 						 LEFT JOIN saved_packages p
@@ -114,7 +110,7 @@ async function listWebhookEndpoints(db: D1Database, includeDisabled: boolean) {
 	}
 }
 
-export async function loadWebhookVerificationInventory(input: {
+async function loadWebhookVerificationInventory(input: {
 	env: Env
 	includeDisabled?: boolean
 }) {
@@ -175,9 +171,6 @@ export async function loadWebhookVerificationInventory(input: {
 				id: row.id,
 				userId: row.user_id as OwnerId,
 				packageId: row.package_id,
-				hmacSecretName: row.hmac_secret_name,
-				hmacCredentialId: row.hmac_credential_id,
-				legacyHmacPin: readWebhookLegacyHmacPin(row.legacy_hmac_pin_json),
 			},
 		}
 	})
@@ -218,7 +211,7 @@ export async function scanWebhookVerification(input: {
 						mapped: await isWebhookSecretNeedMapped({
 							env: input.env,
 							endpoint,
-							ref,
+							key: ref.key,
 						}),
 					}),
 				),

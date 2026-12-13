@@ -70,7 +70,7 @@ export function wouldReplaceLiveApp(input: {
 /**
  * A stored confidential secret is bound to the saved client ID. Editing the
  * client ID must collect a new secret before token exchange, or the callback
- * fails with "No saved client secret matches this client ID and token URL."
+ * fails with "No saved client secret matches this OAuth app configuration."
  */
 export function storedClientSecretApplies(input: {
 	hasStoredClientSecret: boolean
@@ -469,7 +469,10 @@ export function renderStatusCallout(input: {
 }
 
 export function renderPinnedConnectNotice(input: {
-	pinnedConnect: NonNullable<ConnectOauthLoaderData['pinnedConnect']>
+	pinnedConnect: Pick<
+		NonNullable<ConnectOauthLoaderData['pinnedConnect']>,
+		'appSlug' | 'appLabel' | 'orgSlug'
+	> & { connectionName?: string }
 }) {
 	const appName = input.pinnedConnect.appLabel || input.pinnedConnect.appSlug
 	return (
@@ -477,10 +480,17 @@ export function renderPinnedConnectNotice(input: {
 			<p css={{ margin: 0, fontWeight: 600 }}>Connect your own account</p>
 			<p css={{ margin: 0 }}>
 				You are connecting your own account through the {appName} OAuth app of
-				the {input.pinnedConnect.orgSlug} org. The connection is yours. It works
-				only in {input.pinnedConnect.orgSlug}, only in your own runs. Org admins
-				can see that it exists and revoke it, but never use it or read its
-				tokens. Leaving the org removes it.
+				the {input.pinnedConnect.orgSlug} org.{' '}
+				{input.pinnedConnect.connectionName ? (
+					<>
+						Your connection is{' '}
+						<strong>{input.pinnedConnect.connectionName}</strong>.{' '}
+					</>
+				) : null}
+				Reconnecting does not change a shared org connection. Your connection
+				works only in {input.pinnedConnect.orgSlug}, only in your own runs. Org
+				admins can see that it exists and revoke it, but never use it or read
+				its tokens. Leaving the org removes it.
 			</p>
 		</div>
 	)

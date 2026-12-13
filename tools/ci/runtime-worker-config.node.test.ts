@@ -12,7 +12,8 @@ const runtimeBaseConfigPath = 'packages/runtime-worker/wrangler.jsonc'
 type Entry = Record<string, unknown>
 type EnvConfig = {
 	name?: string
-	durable_objects?: { bindings?: Array<Entry> }
+	durable_objects?: { bindings?: Array<Entry>; code_update_strategy?: Entry }
+	version_metadata?: Entry
 	d1_databases?: Array<Entry>
 	analytics_engine_datasets?: Array<Entry>
 	queues?: { producers?: Array<Entry> }
@@ -61,6 +62,11 @@ function buildMainGeneratedConfig(envName: string) {
 				doBinding('USER_METER', 'UserMeter', 'kody-platform'),
 				doBinding('MCP_OBJECT', 'MCP', 'kody-platform'),
 				doBinding('STORAGE_RUNNER', 'StorageRunner', 'kody-runtime'),
+				doBinding(
+					'PACKAGE_APP_RATE_LIMIT_BUCKET',
+					'PackageAppRateLimitBucket',
+					'kody-platform',
+				),
 				doBinding('RUN_LOG', 'RunLog', 'kody-runtime'),
 			],
 		},
@@ -118,6 +124,7 @@ function buildMainGeneratedConfig(envName: string) {
 			producers: [
 				...producers(
 					envName === 'production' ? 'kody' : 'kody-pr-7',
+					'ARTIFACTS_REPO_EVENTS_QUEUE',
 					'PLATFORM_FEEDBACK_DISPATCH_QUEUE',
 					'COMMUNITY_ACTIVITY_DISPATCH_QUEUE',
 					'COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE',
@@ -163,6 +170,8 @@ async function generateRuntime(input: {
 	workerPrefix: string
 	mainWorkerName: string
 	mainVars?: Record<string, unknown>
+	useAppStateLimiter?: boolean
+	armStorageRunnerAdmission?: boolean
 	/** Optional base runtime config path; defaults to the committed wrangler. */
 	baseConfigPath?: string
 	/** When set, copy the committed base and merge these env routes before generate. */
@@ -200,6 +209,8 @@ async function generateRuntime(input: {
 			mainWorkerName: input.mainWorkerName,
 			baseConfigPath,
 			outConfigPath,
+			useAppStateLimiter: input.useAppStateLimiter,
+			armStorageRunnerAdmission: input.armStorageRunnerAdmission,
 		})
 		const read = async (filePath: string) =>
 			parseJsonc<WorkerConfig>(await readFile(filePath, 'utf8'))
@@ -241,6 +252,7 @@ test('generate rewrites worker names, copies resource ids, and patches the main 
 		database_id: 'd1-app-id',
 	})
 	expect(previewEnv?.queues?.producers?.map((entry) => entry.binding)).toEqual([
+		'ARTIFACTS_REPO_EVENTS_QUEUE',
 		'PLATFORM_FEEDBACK_DISPATCH_QUEUE',
 		'COMMUNITY_ACTIVITY_DISPATCH_QUEUE',
 		'COMMUNITY_LISTING_PUBLISHED_DISPATCH_QUEUE',
@@ -347,6 +359,60 @@ test('generate publishes the package-app custom domain for production', async ()
 	expect(runtime.migrations?.[0]?.tag).toBe('v1')
 	expect(Array.isArray(runtime.migrations?.[0]?.transferred_classes)).toBe(true)
 })
+
+test.each([
+	['production', false, 'PackageAppRateLimitBucket', 'kody-platform'],
+	['production', true, 'PackageAppRateLimitBucketV2', 'kody-app-state'],
+	['preview', true, 'PackageAppRateLimitBucket', 'kody-platform'],
+] as const)(
+	'generate targets the expected limiter namespace in %s (opt-in: %s)',
+	async (envName, useAppStateLimiter, class_name, script_name) => {
+		const { runtime, patchedMain } = await generateRuntime({
+			envName,
+			workerPrefix: 'kody',
+			mainWorkerName: 'kody',
+			useAppStateLimiter,
+		})
+		for (const config of [runtime, patchedMain]) {
+			expect(
+				byName(config.env?.[envName], 'PACKAGE_APP_RATE_LIMIT_BUCKET'),
+			).toMatchObject({
+				class_name,
+				script_name,
+			})
+		}
+		expect(runtime.migrations?.[0]?.tag).toBe('v1')
+	},
+)
+
+test.each([
+	['production', undefined, false],
+	['production', true, true],
+	['preview', true, false],
+] as const)(
+	'arms the runtime owner only in production (%s, opt-in: %s)',
+	async (envName, armStorageRunnerAdmission, armed) => {
+		const { runtime, patchedMain } = await generateRuntime({
+			envName,
+			workerPrefix: 'kody',
+			mainWorkerName: 'kody',
+			armStorageRunnerAdmission,
+		})
+		const owner = runtime.env?.[envName]
+		expect(owner?.vars?.['STORAGE_RUNNER_ADMISSION_ARMED']).toBe(
+			armed ? 'true' : undefined,
+		)
+		expect(owner?.version_metadata).toEqual(
+			armed ? { binding: 'CF_VERSION_METADATA' } : undefined,
+		)
+		expect(owner?.durable_objects?.code_update_strategy).toEqual(
+			armed ? { mode: 'immediate' } : undefined,
+		)
+		expect(
+			patchedMain.env?.[envName]?.vars?.['STORAGE_RUNNER_ADMISSION_ARMED'],
+		).toBeUndefined()
+	},
+)
 
 test('generate keeps a GitHub PACKAGE_APP_LEGACY_HOSTS overlay on runtime zone routes', async () => {
 	// Overlay already applied to the main generated config, the way

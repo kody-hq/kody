@@ -7,7 +7,7 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
  * The label prepended to the app hostname to form the default user email
  * domain (`inbox.kody.codes` for `APP_BASE_URL` `https://kody.codes`).
  */
-export const defaultUserEmailSubdomainLabel = 'inbox'
+const defaultUserEmailSubdomainLabel = 'inbox'
 
 const bareHostnamePattern = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/
 

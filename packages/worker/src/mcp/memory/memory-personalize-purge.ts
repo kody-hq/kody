@@ -35,7 +35,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 const defaultOrgPageSize = 20
 const defaultMemoryPageSize = 50
 
-export type MemoryPersonalizePurgeOutcome =
+type MemoryPersonalizePurgeOutcome =
 	| 'would_purge'
 	| 'purged'
 	| 'blocked_missing_copy'
@@ -44,7 +44,7 @@ export type MemoryPersonalizePurgeOutcome =
 	| 'already_gone'
 	| 'soft_delete_failed'
 
-export type MemoryPersonalizePurgeRow = {
+type MemoryPersonalizePurgeRow = {
 	sourceMemoryId: string
 	fromOrgId: string
 	fromOrgSlug: string | null
@@ -56,7 +56,7 @@ export type MemoryPersonalizePurgeRow = {
 	outcome: MemoryPersonalizePurgeOutcome
 }
 
-export type MemoryPersonalizePurgeGrantRow = {
+type MemoryPersonalizePurgeGrantRow = {
 	grantId: string
 	orgId: string
 	orgSlug: string | null

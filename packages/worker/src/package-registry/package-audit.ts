@@ -20,9 +20,9 @@ export const packageAuditActions = {
 export type PackageAuditAction =
 	(typeof packageAuditActions)[keyof typeof packageAuditActions]
 
-export type PackageVisibility = 'public' | 'private'
+type PackageVisibility = 'public' | 'private'
 
-export function packageVisibility(isPrivate: boolean): PackageVisibility {
+function packageVisibility(isPrivate: boolean): PackageVisibility {
 	return isPrivate ? 'private' : 'public'
 }
 

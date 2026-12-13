@@ -15,6 +15,7 @@ import {
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import * as Sentry from '@sentry/cloudflare'
+import { z } from 'zod'
 import {
 	WorkflowEntrypoint,
 	type WorkflowEvent,
@@ -23,7 +24,14 @@ import {
 import { NonRetryableError } from 'cloudflare:workflows'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { backgroundExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
+import {
+	backgroundExecutorTimeoutMs,
+	mcpTaskWorkflowTimeoutSeconds,
+} from '#mcp/executor-budgets.ts'
+import {
+	dispatchMcpTaskWorkflow,
+	type McpTaskWorkflowPayload,
+} from '#mcp/tasks/workflow.ts'
 import type {
 	OrgRole,
 	RequestLineage,
@@ -53,8 +61,12 @@ import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurre
 import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { isRetryableD1StorageUnavailabilityError } from '#worker/d1-retry.ts'
 import { packageWorkflowInvocationSource } from './package-invocation-sources.ts'
-import { resolveSavedPackageRef } from '#worker/package-registry/repo.ts'
+import {
+	getSavedPackageById,
+	resolveSavedPackageRef,
+} from '#worker/package-registry/repo.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
+import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import {
@@ -93,7 +105,11 @@ import {
 	setWorkflowProjectionProgress,
 	type WorkflowProjectionUpsertInput,
 } from '#worker/run-records/service.ts'
-import { packageRunResultKey } from '#worker/repo/package-run-staging-keys.ts'
+import {
+	classifyPublishWorkflowConflict,
+	writePublishWorkflowResult,
+	type PublishDeduplicatedResult,
+} from './publish-workflow-conflict.ts'
 import type { McpProgressUpdate } from '#mcp/progress.ts'
 import {
 	durablePackageCheckWorkflowCode,
@@ -144,10 +160,6 @@ import {
 	describeDurablePublishState,
 	isDurablePublishWorkflowCode,
 } from './durable-publish-result.ts'
-import {
-	outboundTimeoutMs,
-	withDeadline,
-} from '@kody-internal/shared/with-deadline.ts'
 
 /** Persisted on every RunLog workflow projection for this binding. */
 export const dynamicCallableWorkflowsBindingName =
@@ -214,6 +226,8 @@ export type PackageWorkflowCreateResult = {
 	/** Package workflows: `latest` or `pinned` (see `sourceRevision`). */
 	source_revision?: WorkflowSourceRevisionPolicy | null
 	status?: string
+	skippedActivePublish?: true
+	skippedPublishedCommit?: true
 }
 
 export type DynamicCallableWorkflowPayload =
@@ -1116,7 +1130,7 @@ async function getWorkflowRunForUser(input: {
  * whoever follows it (packageRunResult). Null for any other workflow run.
  */
 export async function getPackageRunForUser(input: {
-	env: Pick<Env, 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
+	env: Pick<Env, 'APP_DB' | 'DYNAMIC_CALLABLE_WORKFLOWS' | 'RUN_LOG'>
 	userId: OwnerId
 	id: string
 }): Promise<{
@@ -1137,6 +1151,15 @@ export async function getPackageRunForUser(input: {
 		!packageRunWorkflowNames.has(projection.workflowName ?? '')
 	) {
 		return null
+	}
+	if (projection.workflowName === reconciledPushPublishWorkflowName) {
+		const { packageId, sourceId } = projection
+		if (!packageId || !sourceId) return null
+		const savedPackage = await getSavedPackageById(env.APP_DB, {
+			userId: input.userId,
+			packageId,
+		})
+		if (savedPackage?.sourceId !== sourceId) return null
 	}
 	const run = mapWorkflowProjectionToInspection(projection, input.userId)
 	// The engine can stop a run without the run writing its own end.
@@ -1438,7 +1461,7 @@ async function resolveWorkflowPayload(input: {
 		ref: packageIdOrKodyId,
 	})
 	if (!savedPackage) {
-		throw new Error(
+		throw new McpCallerError(
 			`Package "${packageIdOrKodyId}" was not found or is not owned by the current user.`,
 		)
 	}
@@ -1549,6 +1572,38 @@ export async function createDynamicCallableWorkflow(input: {
 			? input.body.idempotencyKey.trim()
 			: ''
 	const rerunOf = input.rerunOf?.trim() || null
+	const reconcile =
+		input.body.workflowName === reconciledPushPublishWorkflowName &&
+		input.body.code === reconciledPushPublishWorkflowCode &&
+		isReconcileLineage(input.lineage)
+	const isPublished = async (row: WorkflowRunInspection) =>
+		row.status === 'complete' &&
+		input.packageContext?.sourceId &&
+		input.enqueuedCommit &&
+		(
+			await getEntitySourceByIdForUser(env.APP_DB, {
+				id: input.packageContext.sourceId,
+				userId: input.userId,
+			})
+		)?.published_commit === input.enqueuedCommit
+	const refreshPublish = (row: WorkflowRunInspection) =>
+		refreshListedWorkflowRunStatuses({
+			env,
+			userId: input.userId,
+			rows: [row],
+			forceRefresh: true,
+		})
+	const existingResult = async (row: WorkflowRunInspection) => {
+		if (reconcile) await refreshPublish(row)
+		const result = createWorkflowCreateResultFromRow(row)
+		if (!reconcile) return result
+		if (!isTerminalWorkflowStatus(row.status)) {
+			return { ...result, skippedActivePublish: true as const }
+		}
+		return (await isPublished(row))
+			? { ...result, skippedPublishedCommit: true as const }
+			: result
+	}
 	if (rerunOf && !idempotencyKeyInput) {
 		throw new Error('rerunOf requires an idempotency key.')
 	}
@@ -1560,7 +1615,7 @@ export async function createDynamicCallableWorkflow(input: {
 			bindingName: dynamicCallableWorkflowsBindingName,
 		})
 		if (existingRun && existingRun.id !== rerunOf) {
-			return createWorkflowCreateResultFromRow(existingRun)
+			return existingResult(existingRun)
 		}
 	}
 	const payload = await resolveWorkflowPayload(input)
@@ -1596,7 +1651,7 @@ export async function createDynamicCallableWorkflow(input: {
 				idempotencyKey: idempotencyKeyInput,
 				bindingName: dynamicCallableWorkflowsBindingName,
 			})
-			if (projectedRun) return createWorkflowCreateResultFromRow(projectedRun)
+			if (projectedRun) return existingResult(projectedRun)
 		}
 		return createWorkflowCreateResult({ summary: existing, payload })
 	}
@@ -1606,18 +1661,13 @@ export async function createDynamicCallableWorkflow(input: {
 		payload,
 		status: creatingWorkflowProjectionStatus,
 	})
-	const reservation = await reserveWorkflowProjectionSlot({
-		env,
-		userId: input.userId,
-		projection: reservationProjection,
-	})
-	if (!reservation.reserved) {
-		// Insert-only reserve refused to clobber queued/running/terminal.
-		return createWorkflowCreateResultFromRow(
-			mapWorkflowProjectionToInspection(reservation.projection, input.userId),
-		)
-	}
-
+	const reserve = () =>
+		reserveWorkflowProjectionSlot({
+			env,
+			userId: input.userId,
+			projection: reservationProjection,
+			...(reconcile ? { skipActivePackagePublish: true } : {}),
+		})
 	const releaseCreatingReservation = async () => {
 		await deleteWorkflowProjectionIfCreating({
 			env,
@@ -1626,19 +1676,85 @@ export async function createDynamicCallableWorkflow(input: {
 		})
 	}
 
-	// APP_DB remains for entitlement plan lookup only (not workflow projection).
-	try {
-		await assertWithinEntitlement({
-			db: input.env.APP_DB,
-			userId: payload.userId,
-			email: input.userEmail,
-			resource: 'concurrent_workflows',
-			getCurrent: async () => reservation.countBeforeReservation,
-		})
-	} catch (error) {
-		await releaseCreatingReservation()
-		throw error
+	const reserveAndCheckEntitlement = async () => {
+		let retriedAfterRefresh = false
+		for (;;) {
+			let currentReservation = await reserve()
+			while (!currentReservation.reserved) {
+				// Insert-only reserve refused to clobber queued/running/terminal.
+				const row = mapWorkflowProjectionToInspection(
+					currentReservation.projection,
+					input.userId,
+				)
+				if (!currentReservation.skippedActivePublish) {
+					return {
+						kind: 'existing' as const,
+						result: await existingResult(row),
+					}
+				}
+				await refreshPublish(row)
+				if (!isTerminalWorkflowStatus(row.status)) {
+					return {
+						kind: 'existing' as const,
+						result: {
+							...createWorkflowCreateResultFromRow(row),
+							skippedActivePublish: true as const,
+						},
+					}
+				}
+				if (await isPublished(row)) {
+					return {
+						kind: 'existing' as const,
+						result: {
+							...createWorkflowCreateResultFromRow(row),
+							skippedPublishedCommit: true as const,
+						},
+					}
+				}
+				currentReservation = await reserve()
+			}
+
+			// APP_DB remains for entitlement plan lookup only (not workflow projection).
+			try {
+				await assertWithinEntitlement({
+					db: input.env.APP_DB,
+					userId: payload.userId,
+					email: input.userEmail,
+					resource: 'concurrent_workflows',
+					getCurrent: async () => currentReservation.countBeforeReservation,
+				})
+				return { kind: 'reserved' as const, reservation: currentReservation }
+			} catch (error) {
+				await releaseCreatingReservation()
+				if (
+					!retriedAfterRefresh &&
+					isEntitlementLimitError(error) &&
+					error.details.resource === 'concurrent_workflows'
+				) {
+					retriedAfterRefresh = true
+					const freed = await refreshStaleActiveWorkflowSlots({
+						env,
+						userId: input.userId,
+						bindingName: dynamicCallableWorkflowsBindingName,
+					}).catch((refreshError) => {
+						console.warn(
+							'Failed to refresh stale active workflow slots after concurrent_workflows limit:',
+							refreshError,
+						)
+						return false
+					})
+					if (freed) continue
+				}
+				throw error
+			}
+		}
 	}
+
+	const reservedOutcome = await reserveAndCheckEntitlement()
+	if (reservedOutcome.kind === 'existing') {
+		return reservedOutcome.result
+	}
+	const reservation = reservedOutcome.reservation
 
 	let instance: WorkflowInstance
 	try {
@@ -2126,11 +2242,50 @@ export function workflowStatusNeedsRefresh(
 	)
 }
 
+const missingWorkflowInstanceReconcileGraceMs = 5 * 60_000
+
+async function refreshStaleActiveWorkflowSlots(input: {
+	env: Env
+	userId: OwnerId
+	bindingName: string
+}) {
+	const activeProjections = await listAllActiveWorkflowProjections({
+		env: input.env,
+		userId: input.userId,
+		bindingName: input.bindingName,
+	})
+	if (activeProjections.length === 0) return false
+	const rows = activeProjections.map((projection) =>
+		mapWorkflowProjectionToInspection(projection, input.userId),
+	)
+	const results = await Promise.allSettled(
+		rows.map((row) =>
+			refreshListedWorkflowRunStatuses({
+				env: input.env,
+				userId: input.userId,
+				rows: [row],
+				forceRefresh: true,
+				reconcileMissingAfterMs: missingWorkflowInstanceReconcileGraceMs,
+			}),
+		),
+	)
+	for (const result of results) {
+		if (result.status === 'rejected') {
+			console.warn(
+				'Failed to refresh stale active workflow slot after concurrent_workflows limit:',
+				result.reason,
+			)
+		}
+	}
+	return rows.some((row) => isTerminalWorkflowStatus(row.status))
+}
+
 async function refreshListedWorkflowRunStatuses(input: {
 	env: Env
 	userId: OwnerId
 	rows: Array<WorkflowRunInspection>
 	forceRefresh: boolean
+	reconcileMissingAfterMs?: number
 }) {
 	const now = new Date()
 	await Promise.all(
@@ -2149,7 +2304,39 @@ async function refreshListedWorkflowRunStatuses(input: {
 			try {
 				instance = await workflowBinding.get(row.id)
 			} catch (error) {
-				if (isMissingWorkflowInstanceError(error)) return
+				if (isMissingWorkflowInstanceError(error)) {
+					if (input.reconcileMissingAfterMs !== undefined) {
+						const lastActivityMs = Date.parse(row.updatedAt || row.createdAt)
+						if (
+							Number.isFinite(lastActivityMs) &&
+							now.getTime() - lastActivityMs >= input.reconcileMissingAfterMs
+						) {
+							const completedAt = now.toISOString()
+							const lastError =
+								'Workflow instance is no longer present in the workflow engine.'
+							row.status = 'terminated'
+							row.updatedAt = completedAt
+							row.completedAt = completedAt
+							row.lastError = lastError
+							const payload = payloadFromWorkflowInspection(row)
+							await projectWorkflowRun({
+								env: input.env,
+								userId: input.userId,
+								id: row.id,
+								payload,
+								status: 'terminated',
+								failure: {
+									message: lastError,
+									retryHint: null,
+								},
+								now: completedAt,
+								completedAt,
+								createdAt: row.createdAt,
+							})
+						}
+					}
+					return
+				}
 				throw error
 			}
 			const summary = await readWorkflowInstanceSummary(instance)
@@ -2189,12 +2376,53 @@ async function refreshListedWorkflowRunStatuses(input: {
 
 export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	Env,
-	DynamicCallableWorkflowPayload
+	DynamicCallableWorkflowPayload | McpTaskWorkflowPayload
 > {
 	async run(
-		event: Readonly<WorkflowEvent<DynamicCallableWorkflowPayload>>,
+		event: Readonly<
+			WorkflowEvent<DynamicCallableWorkflowPayload | McpTaskWorkflowPayload>
+		>,
 		step: WorkflowStep,
 	) {
+		if (event.payload.sourceType === 'mcp-task') {
+			const { taskId, runRecord } = event.payload
+			return await step.do(
+				'execute MCP task once',
+				{
+					retries: { limit: 0, delay: '1 second' },
+					timeout: `${mcpTaskWorkflowTimeoutSeconds} seconds`,
+				},
+				async () => {
+					await dispatchMcpTaskWorkflow(
+						this.env,
+						event.instanceId,
+						taskId,
+						async (invocation, prepared) => {
+							const { runExecuteToolCall, executeToolOutputSchema } =
+								await import('#mcp/tools/execute.ts')
+							const output = await runExecuteToolCall({
+								env: this.env,
+								callerContext: invocation.callerContext,
+								loopbackExports: this.ctx.exports,
+								args: invocation.args,
+								taskDispatch: {
+									prepared,
+									runRecord: invocation.runRecord,
+									workerDayCreated: invocation.workerDayCreated,
+								},
+							})
+							if (!output.isError)
+								z.object(executeToolOutputSchema).parse(
+									output.structuredContent,
+								)
+							return output
+						},
+						runRecord,
+					)
+					return { ok: true }
+				},
+			)
+		}
 		const payload = validateDynamicCallableWorkflowPayload(event.payload)
 		applyDynamicWorkflowSentryScope({
 			payload,
@@ -2237,7 +2465,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					typedStep,
 				)) as unknown as JsonValue
 			} else if (isReconciledPushPublishWorkflow(payload)) {
-				result = await this.runReconciledPushPublish(payload, typedStep)
+				result = await this.runReconciledPushPublish(
+					payload,
+					event.instanceId,
+					typedStep,
+				)
 			} else {
 				const runPayload = await this.withRoutedPublishBuild(payload, typedStep)
 				result = await typedStep.do(
@@ -2467,6 +2699,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 	 */
 	private async runReconciledPushPublish(
 		payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'inline' }>,
+		instanceId: string,
 		typedStep: DynamicCallableWorkflowStep,
 	): Promise<JsonValue> {
 		const {
@@ -2476,17 +2709,48 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			reconciledPushRefusal,
 		} = await import('#worker/jobs/reconciled-push-publish.ts')
 		const params = readReconciledPushPublishParams(payload.params)
-		let result: Awaited<ReturnType<typeof publishReconciledPush>>
+		let result:
+			| Awaited<ReturnType<typeof publishReconciledPush>>
+			| PublishDeduplicatedResult
 		try {
 			result = (await typedStep.do(
 				'publish pushed head',
 				reconciledPushPublishStepDoConfig,
-				async () =>
-					await publishReconciledPush({
+				async () => {
+					const publishResult = await publishReconciledPush({
 						env: this.env,
 						userId: payload.userId,
 						params,
-					}),
+					})
+					let result: typeof publishResult | PublishDeduplicatedResult =
+						publishResult
+					if (publishResult.status === 'superseded' && publishResult.message) {
+						const conflict = await classifyPublishWorkflowConflict({
+							env: this.env,
+							userId: payload.userId,
+							message: publishResult.message,
+							scope: {
+								bindingName: dynamicCallableWorkflowsBindingName,
+								packageId: params.package_id,
+								sourceId: params.source_id,
+								commit: params.commit,
+								runId: instanceId,
+							},
+						})
+						result =
+							conflict.kind === 'deduped'
+								? conflict.result
+								: { ...publishResult, message: conflict.message }
+					}
+					await writePublishWorkflowResult({
+						env: this.env,
+						userId: payload.userId,
+						runId: instanceId,
+						result,
+						reconciled: true,
+					})
+					return result
+				},
 			)) as typeof result
 		} catch (error) {
 			await typedStep.do(
@@ -2503,8 +2767,6 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			)
 			throw error
 		}
-		// A run that did not publish fails, so its idempotency key is released
-		// and the same HEAD can be dispatched again after its retry window.
 		const refusal = reconciledPushRefusal(result)
 		if (refusal) {
 			throw refusal.platform
@@ -2974,18 +3236,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				// The full answer, refusals included, is read with
 				// packageRunResult: the compact result below drops the manifest,
 				// dependents, and hints, and a refusal fails the run.
-				await withDeadline(
-					{ label: 'repo_session_blobs.put', timeoutMs: outboundTimeoutMs.r2 },
-					() =>
-						this.env.REPO_SESSION_BLOBS.put(
-							packageRunResultKey(payload.userId, instanceId),
-							JSON.stringify({
-								kind: 'packagePublishExternalPush',
-								result: value,
-							}),
-							{ httpMetadata: { contentType: 'application/json' } },
-						),
-				)
+				await writePublishWorkflowResult({
+					env: this.env,
+					userId: payload.userId,
+					runId: instanceId,
+					result: value,
+				})
 				const refusal = durablePublishRefusalReason(value)
 				if (refusal) {
 					throw durablePublishFailedOnPlatform(value)
@@ -3012,28 +3268,62 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				result: value,
 			})
 			return value
-		} catch (error) {
+		} catch (caught) {
+			let error = caught
 			if (durablePublish && !isAccountSuspendedError(error)) {
+				const errorMessage = getErrorMessage(error)
+				const conflict = isPublishConcurrencyCallerMessage(errorMessage)
+					? await classifyPublishWorkflowConflict({
+							env: this.env,
+							userId: payload.userId,
+							message: errorMessage,
+							scope:
+								payload.packageContext?.sourceId && payload.enqueuedCommit
+									? {
+											bindingName: dynamicCallableWorkflowsBindingName,
+											packageId: payload.packageContext.packageId,
+											sourceId: payload.packageContext.sourceId,
+											commit: payload.enqueuedCommit,
+											runId: instanceId,
+										}
+									: null,
+						})
+					: null
+				if (conflict?.kind === 'deduped') {
+					await writePublishWorkflowResult({
+						env: this.env,
+						userId: payload.userId,
+						runId: instanceId,
+						result: conflict.result,
+					})
+					await finishRunRecord({
+						env: this.env,
+						handle: runHandle,
+						status: 'success',
+						logs,
+						result: conflict.result,
+					})
+					return conflict.result
+				}
 				const state = await describeDurablePublishState({
 					env: this.env,
 					userId: payload.userId,
 					sourceId: payload.packageContext?.sourceId,
 					commit: payload.enqueuedCommit,
 				})
-				const errorMessage = getErrorMessage(error)
 				const resetMessage =
 					getDurableObjectIsolateResourceLimitResetMessage(error)
 				const causeMessage =
 					publishComputeLimitCauseMessage(error) ?? resetMessage
 				const reason =
-					causeMessage && !errorMessage.includes(causeMessage)
+					conflict?.message ??
+					(causeMessage && !errorMessage.includes(causeMessage)
 						? `${errorMessage} Caused by: ${causeMessage}`
-						: errorMessage
+						: errorMessage)
 				const message = `Publish workflow: ${reason} ${state}`
-				if (isPublishConcurrencyCallerMessage(errorMessage)) {
-					// A newer push or publish won the race. Retrying the pinned
-					// commit cannot succeed, so fail now as a caller error (off
-					// Sentry, KODY-DZ) and let reconcile publish the newest HEAD.
+				if (conflict) {
+					// Without a verified same-commit winner, report the pinned
+					// conflict and let reconcile check the current HEAD.
 					await this.markPublishSourcePendingReconcile({
 						userId: payload.userId,
 						sourceId: payload.packageContext?.sourceId,

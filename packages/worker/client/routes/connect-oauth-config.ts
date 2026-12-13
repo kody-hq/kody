@@ -1,3 +1,5 @@
+import { uniqueOauthScopes } from '#universal/oauth-scopes.ts'
+
 export type {
 	OAuthFlow,
 	TokenExchangeStyle,
@@ -66,6 +68,7 @@ export function toStoredIntegrationConfig(
 ): StoredIntegrationConfig {
 	return {
 		name: integration.name,
+		appSlug: integration.appSlug || undefined,
 		tokenUrl: integration.tokenUrl,
 		apiBaseUrl: integration.apiBaseUrl?.trim() || null,
 		...(integration.flow ? { flow: integration.flow } : {}),
@@ -94,6 +97,9 @@ export function toStoredIntegrationConfig(
 		catalogLogoPath: integration.catalogLogoPath ?? null,
 		...(integration.pinnedAppSlug
 			? { pinnedAppSlug: integration.pinnedAppSlug }
+			: {}),
+		...(integration.memberConnectionName
+			? { memberConnectionName: integration.memberConnectionName }
 			: {}),
 		...(integration.platform === true
 			? {
@@ -181,6 +187,9 @@ function parseStoredIntegrationConfig(
 					}
 				: {}),
 			name,
+			...(typeof parsed.appSlug === 'string' && parsed.appSlug.trim()
+				? { appSlug: parsed.appSlug.trim() }
+				: {}),
 			tokenUrl,
 			apiBaseUrl:
 				typeof parsed.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()
@@ -321,13 +330,11 @@ export function mergeConnectOauthConfig(input: {
 			: resolveConnectOauthScopes(input).filter((scope) =>
 					platformAllowedScopes.includes(scope),
 				)
-	const extraAuthorizeParams = {
-		...resolveConnectOauthExtraAuthorizeParams(input),
-	}
 	const loginHint = input.queryConfig.loginHint?.trim()
-	if (loginHint) {
-		extraAuthorizeParams.login_hint = loginHint
-	}
+	const storedAppSlug = input.storedIntegration?.appSlug
+	const storedAuthorizeParams =
+		input.storedIntegration?.authorization?.extraAuthorizeParams ?? {}
+	const queryAuthorizeParams = input.queryConfig.extraAuthorizeParams
 	const allowedHosts = normalizeHosts([
 		tokenHost,
 		...(deviceHost ? [deviceHost] : []),
@@ -336,8 +343,12 @@ export function mergeConnectOauthConfig(input: {
 	])
 	if (allowedHosts.length === 0) return null
 	return {
+		appSlug: storedAppSlug,
 		platformAppSlug,
 		pinnedAppSlug: input.storedIntegration?.pinnedAppSlug ?? null,
+		...(input.storedIntegration?.memberConnectionName
+			? { memberConnectionName: input.storedIntegration.memberConnectionName }
+			: {}),
 		platformLogoPath: platformAppSlug
 			? parsePlatformLogoPath(input.storedIntegration?.platformLogoPath)
 			: null,
@@ -369,7 +380,17 @@ export function mergeConnectOauthConfig(input: {
 			input.queryConfig.scopeSeparator ??
 			input.storedIntegration?.authorization?.scopeSeparator ??
 			' ',
-		extraAuthorizeParams,
+		extraAuthorizeParams: {
+			...(!storedAppSlug &&
+			queryAuthorizeParams &&
+			Object.keys(queryAuthorizeParams).length
+				? queryAuthorizeParams
+				: storedAuthorizeParams),
+		},
+		...(storedAppSlug && queryAuthorizeParams
+			? { authorizeParamOverrides: queryAuthorizeParams }
+			: {}),
+		...(loginHint ? { loginHint } : {}),
 		providerSetupInstructions: input.queryConfig.providerSetupInstructions,
 		dashboardUrl: input.queryConfig.dashboardUrl,
 		clientId: input.storedIntegration?.clientId?.trim() || '',
@@ -382,10 +403,12 @@ function resolveConnectOauthScopes(input: {
 	queryConfig: ConnectOauthQueryConfig
 	storedIntegration: StoredIntegrationConfig | null
 }) {
-	if (input.queryConfig.scopes && input.queryConfig.scopes.length > 0) {
-		return input.queryConfig.scopes
-	}
 	const stored = input.storedIntegration?.authorization?.scopes ?? []
+	if (input.queryConfig.scopes && input.queryConfig.scopes.length > 0) {
+		return input.storedIntegration?.pinnedAppSlug
+			? uniqueOauthScopes([...stored, ...input.queryConfig.scopes])
+			: input.queryConfig.scopes
+	}
 	if (stored.length > 0) return stored
 	// Platform apps keep an empty selection empty (operator menu / intentional
 	// clear). Bring-your-own prefills historically forced scopes to [] with no
@@ -411,17 +434,6 @@ function resolveConnectOauthScopes(input: {
 		fillDefaults: true,
 	})
 	return resolved.ok ? resolved.scopes : []
-}
-
-function resolveConnectOauthExtraAuthorizeParams(input: {
-	queryConfig: ConnectOauthQueryConfig
-	storedIntegration: StoredIntegrationConfig | null
-}) {
-	const queryParams = input.queryConfig.extraAuthorizeParams
-	if (queryParams && Object.keys(queryParams).length > 0) {
-		return queryParams
-	}
-	return input.storedIntegration?.authorization?.extraAuthorizeParams ?? {}
 }
 
 /**
@@ -490,12 +502,17 @@ export function parseSessionConnectOauthConfig(
 				? record.deviceAuthorizationUrl
 				: null,
 		hasClientSecret: record.hasClientSecret === true,
+		appSlug: typeof record.appSlug === 'string' ? record.appSlug : undefined,
 		platformAppSlug:
 			typeof record.platformAppSlug === 'string'
 				? record.platformAppSlug
 				: null,
 		pinnedAppSlug:
 			typeof record.pinnedAppSlug === 'string' ? record.pinnedAppSlug : null,
+		...(typeof record.memberConnectionName === 'string' &&
+		record.memberConnectionName
+			? { memberConnectionName: record.memberConnectionName }
+			: {}),
 		platformLogoPath: parsePlatformLogoPath(record.platformLogoPath),
 		logoPath: parsePlatformLogoPath(record.logoPath),
 		autoLogoPath: parsePlatformLogoPath(record.autoLogoPath),

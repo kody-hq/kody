@@ -13,7 +13,7 @@ import { packageAppDefaultHeader } from './package-app-defaults.ts'
  * `packages/runtime-worker/wrangler.jsonc` with the same numbers). Runtimes
  * without the binding, such as local development, serve without the limit.
  */
-export const packageAppWriteRateLimit = {
+const packageAppWriteRateLimit = {
 	maxRequests: 300,
 	windowSeconds: 60,
 } as const

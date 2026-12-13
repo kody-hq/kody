@@ -223,7 +223,7 @@ export function toPackageSummaryWithCommunityProvenance(
 	}
 }
 
-export const packageExportSurfaceSchema = z.object({
+const packageExportSurfaceSchema = z.object({
 	subpath: z
 		.string()
 		.describe('Package export subpath from package.json exports.'),
@@ -290,7 +290,7 @@ export const packageExportSurfaceSchema = z.object({
 		),
 })
 
-export const packageCredentialNeedSchema = z.object({
+const packageCredentialNeedSchema = z.object({
 	key: z.string(),
 	kind: z
 		.enum(packageCredentialKindValues)

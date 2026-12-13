@@ -29,10 +29,10 @@ test('readMcpOAuthReturnCookie finds the onboarding return marker', () => {
 		readMcpOAuthDoneMessage({
 			type: mcpOAuthMessageType,
 			auth: 'error',
-			reason: 'Supported sites required.',
+			reason: 'Untrusted spoofed text',
 			server: 'atlassian',
 		}),
-	).toMatchObject({
+	).toEqual({
 		type: mcpOAuthMessageType,
 		auth: 'error',
 		server: 'atlassian',

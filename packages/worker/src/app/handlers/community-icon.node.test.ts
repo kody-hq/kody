@@ -87,7 +87,7 @@ test('community icon handler serves cached R2 bytes for current and pinned commi
 	expect(currentResponse.status).toBe(200)
 	expect(currentResponse.headers.get('Content-Type')).toBe('image/png')
 	expect(currentResponse.headers.get('Cache-Control')).toBe(
-		'public, max-age=31536000, immutable',
+		'public, max-age=60',
 	)
 	expect(currentResponse.headers.get('ETag')).toBe('"icon-etag"')
 	expect(currentResponse.headers.get('X-Content-Type-Options')).toBe('nosniff')

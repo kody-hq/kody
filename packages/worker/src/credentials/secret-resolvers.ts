@@ -207,6 +207,7 @@ export const secretResolver: CredentialResolver<'secret'> = {
 					authorityPackageId: input.packageStamp?.packageId ?? null,
 					runContextPackageId: input.runContextPackageId,
 					secretName: storedName,
+					credentialKey: credential.name,
 					resolved: found,
 				})
 				if (

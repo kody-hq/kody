@@ -17,9 +17,9 @@ import {
 import { summarizePackageFailures } from '#worker/run-records/service.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export const packagePlacementFailuresConcurrency = 8
+const packagePlacementFailuresConcurrency = 8
 export const packagePlacementFailuresMaxOwners = 1_500
-export const packagePlacementFailuresMaxWindowMs = 31 * 24 * 60 * 60 * 1000
+const packagePlacementFailuresMaxWindowMs = 31 * 24 * 60 * 60 * 1000
 
 const codemodRunItemsPageSize = 200
 
@@ -30,7 +30,7 @@ export type PackagePlacementFailuresInput = {
 	flaggedByCodemodRun?: { runId: string; finding: string }
 }
 
-export type PackagePlacementFailureRow = {
+type PackagePlacementFailureRow = {
 	ownerId: OwnerId
 	ownerHandle: string | null
 	/** Null for the owner's runs that carry no package. */
@@ -159,7 +159,7 @@ export async function loadPackagePlacementFailures(input: {
  * Keeps packages with a refusal or a flag, and the owner's package-less
  * refusals. Sorted by refusals, then failed runs, then ids.
  */
-export function foldPackageFailureSummaries(input: {
+function foldPackageFailureSummaries(input: {
 	summaries: ReadonlyArray<{
 		ownerId: OwnerId
 		summary: RunLogPackageFailureSummary | null
