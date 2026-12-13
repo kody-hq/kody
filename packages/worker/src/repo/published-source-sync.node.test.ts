@@ -262,7 +262,17 @@ test('commits edits over a branch ahead of main, preserving its directory-to-fil
 		'100755',
 	)
 	const edited = blob('index.ts', await writeBlob('committed'), '100755')
-	const packageTree = tree('pkg', await writeTree([executable, edited]))
+	const bomBytes = new TextEncoder().encode('\uFEFFname\n')
+	const windowsBytes = Uint8Array.of(0x63, 0x61, 0x66, 0xe9, 0x0a)
+	const bom = blob('bom.csv', await git.writeBlob({ fs, dir, blob: bomBytes }))
+	const windows = blob(
+		'windows.csv',
+		await git.writeBlob({ fs, dir, blob: windowsBytes }),
+	)
+	const packageTree = tree(
+		'pkg',
+		await writeTree([executable, edited, bom, windows]),
+	)
 	const oldDirectory = tree(
 		'docs',
 		await writeTree([blob('guide', await writeBlob('old'))]),
@@ -314,7 +324,16 @@ test('commits edits over a branch ahead of main, preserving its directory-to-fil
 		sourceRoot: '/pkg',
 		baseCommit: base,
 		sourceCommit: ahead,
-		files: { 'index.ts': 'edited', 'run.sh': '#!/bin/sh\necho keep\n' },
+		files: {
+			'index.ts': 'edited',
+			'run.sh': '#!/bin/sh\necho keep\n',
+			'bom.csv': 'name\n',
+			'windows.csv': 'caf\uFFFD\n',
+		},
+		exactSourceBytes: {
+			'bom.csv': Buffer.from(bomBytes).toString('base64'),
+			'windows.csv': Buffer.from(windowsBytes).toString('base64'),
+		},
 	})
 	expect(commit).not.toBeNull()
 	if (!commit) throw new Error('Preview was not staged')
@@ -336,6 +355,8 @@ test('commits edits over a branch ahead of main, preserving its directory-to-fil
 	)
 	const result = await git.readTree({ fs, dir, oid: commit, filepath: 'pkg' })
 	expect(result.tree).toContainEqual(executable)
+	expect(result.tree).toContainEqual(bom)
+	expect(result.tree).toContainEqual(windows)
 	expect(result.tree).toContainEqual(
 		blob('index.ts', (await git.hashBlob({ object: 'edited' })).oid, '100755'),
 	)

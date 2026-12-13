@@ -1,5 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import type { TreeEntry } from 'isomorphic-git'
 import { createKodyIgnoreMatcher } from './kodyignore.ts'
@@ -45,6 +46,7 @@ export async function stagePackagePreviewCommit(input: {
 	baseCommit: string
 	branch: string
 	files: Record<string, string>
+	exactSourceBytes?: Record<string, string>
 }) {
 	const access = await ensureWriteAccess(input)
 	if (access.defaultBranch !== 'main') {
@@ -107,6 +109,7 @@ export async function stagePackagePreviewCommit(input: {
 		root,
 		baseTree: parent.commit.tree,
 		files: input.files,
+		exactSourceBytes: input.exactSourceBytes,
 		ignored,
 	})
 	if (tree !== parent.commit.tree) {
@@ -157,10 +160,12 @@ async function overlayPreviewSource(input: {
 	root: Array<string>
 	baseTree: string
 	files: Record<string, string>
+	exactSourceBytes?: Record<string, string>
 	ignored: ReturnType<typeof createKodyIgnoreMatcher>
 }) {
 	const { git, fs, dir, ignored } = input
 	const snapshot: PreviewTree = new Map()
+	const encoder = new TextEncoder()
 	for (const [path, content] of Object.entries(input.files)) {
 		if (ignored?.(path)) continue
 		const parts = path.split('/')
@@ -177,7 +182,16 @@ async function overlayPreviewSource(input: {
 				throw new Error('Invalid preview source tree.')
 			if (index === parts.length - 1) {
 				if (existing) throw new Error('Invalid preview source tree.')
-				tree.set(name, snapshotStringToBytes(content, path))
+				const binary =
+					input.exactSourceBytes && Object.hasOwn(input.exactSourceBytes, path)
+						? input.exactSourceBytes[path]
+						: undefined
+				tree.set(
+					name,
+					binary === undefined
+						? encoder.encode(content)
+						: base64ToBytes(binary),
+				)
 			} else {
 				const children = existing ?? new Map()
 				tree.set(name, children)

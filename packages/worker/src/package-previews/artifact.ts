@@ -74,6 +74,7 @@ export type PackagePreviewArtifact = Omit<
 	keyof PackagePreviewRuntimeIdentity
 > & {
 	sourceFiles: Record<string, string>
+	exactSourceBytes?: Record<string, string>
 }
 
 function encodeArtifact({
@@ -145,6 +146,7 @@ export async function loadPackagePreviewArtifact(input: {
 		mocks,
 		mockIntegrationApiBaseUrls,
 		sourceFiles,
+		exactSourceBytes,
 		manifest,
 		dispatch,
 		credentialNeeds,
@@ -171,7 +173,7 @@ export async function loadPackagePreviewArtifact(input: {
 		client: client && { ...client, modules: decodeModules(client.modules) },
 		mocks: mocks && { ...mocks, modules: decodeModules(mocks.modules) },
 	}
-	return { row, preview, sourceFiles }
+	return { row, preview, sourceFiles, exactSourceBytes }
 }
 
 export async function replacePackagePreviewArtifact(input: {

@@ -264,7 +264,7 @@ export async function runPreview(input: {
 	const [{ stdout }, { files, binaryContents }, mockModule] = await Promise.all(
 		[
 			execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: root }),
-			collectPackageCheckFiles(root),
+			collectPackageCheckFiles(root, { preserveByteOrderMark: true }),
 			target === 'mock' ? bundleMocks(root) : undefined,
 		],
 	)
@@ -272,6 +272,7 @@ export async function runPreview(input: {
 		sourceCommit: stdout.trim(),
 		sourceFiles: files,
 		binaryContents,
+		preservesSourceBytes: true,
 		mockModule,
 	}
 	return action === 'update'

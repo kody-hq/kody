@@ -127,6 +127,7 @@ beforeEach(() => {
 	mocks.load.mockResolvedValue({
 		row,
 		sourceFiles: { 'app.ts': 'reviewed bytes' },
+		exactSourceBytes: {},
 		preview: {
 			artifactDigest: 'digest',
 			bundle: { dependencies: [] },
@@ -157,6 +158,12 @@ test('refuses unrecoverable artifact bytes and changed dependency pins', async (
 	await expect(runPreviewPromotion(input, publish)).rejects.toThrow(
 		'exact preview build',
 	)
+	const loaded = await mocks.load()
+	mocks.load.mockResolvedValueOnce({ ...loaded, exactSourceBytes: undefined })
+	await expect(runPreviewPromotion(input, publish)).rejects.toThrow(
+		'sealed without exact source bytes',
+	)
+	expect(mocks.stage).not.toHaveBeenCalled()
 	mocks.bundle.mockResolvedValue({
 		dependencies: [{ sourceId: 'dep', publishedCommit: 'changed' }],
 	})

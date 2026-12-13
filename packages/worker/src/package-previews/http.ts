@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { base64ToBytes } from '@kody-internal/shared/base64.ts'
+import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import {
@@ -104,6 +104,7 @@ const createSchema = z
 			.optional(),
 		sourceFiles: z.record(z.string(), z.string()),
 		binaryContents: z.record(z.string(), z.string()).default({}),
+		preservesSourceBytes: z.literal(true).optional(),
 		mockModule: z.string().min(1).optional(),
 	})
 	.strict()
@@ -398,6 +399,13 @@ export async function handlePackagePreviewApi(
 			throw invalidRequest('Invalid binary source file.')
 		}
 	}
+	const exactSourceBytes = { ...binaryContents }
+	const encoder = new TextEncoder()
+	for (const [path, content] of Object.entries(sourceFiles)) {
+		if (!content.startsWith('\uFEFF')) continue
+		exactSourceBytes[path] = bytesToBase64(encoder.encode(content))
+		files[path] = content.slice(1)
+	}
 	const manifest = parseAuthoredPackageJson({
 		content: files['package.json'] ?? '',
 	})
@@ -493,6 +501,7 @@ export async function handlePackagePreviewApi(
 						client,
 						mockIntegrationApiBaseUrls,
 						sourceFiles: files,
+						...(parsed.data.preservesSourceBytes && { exactSourceBytes }),
 						...(prod && { credentialNeeds: prod.credentialNeeds }),
 						...(serverSource.entryPoint !== entryPoint && { dispatch: true }),
 						...(target === 'mock' &&

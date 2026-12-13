@@ -414,6 +414,9 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 				},
 			},
 			sourceFiles: { 'assets/index.html': '<p>preview</p>' },
+			exactSourceBytes: {
+				'assets/index.html': '77u/PHA+cHJldmlldzwvcD4=',
+			},
 			mockIntegrationApiBaseUrls: { fixture: 'https://upstream.example/v1' },
 			bundle: {
 				mainModule: 'app.js',
@@ -450,6 +453,7 @@ test('seals preview artifacts, refuses replacement and tampering, and purges rev
 		).toBeNull()
 		const loaded = await loadPackagePreviewArtifact({ env, id })
 		expect(loaded?.sourceFiles).toEqual(artifact.sourceFiles)
+		expect(loaded?.exactSourceBytes).toEqual(artifact.exactSourceBytes)
 		expect(loaded?.preview).toEqual({
 			id,
 			artifactDigest: sealed?.artifact_digest,

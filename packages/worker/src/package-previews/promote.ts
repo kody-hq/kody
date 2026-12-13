@@ -206,6 +206,10 @@ export async function runPreviewPromotion(
 			throw conflict(
 				'The exact preview build is not available. Review an active revision before promoting.',
 			)
+		if (!loaded.exactSourceBytes)
+			throw conflict(
+				'This preview was sealed without exact source bytes. Rebuild and review the preview before promoting.',
+			)
 		const ignored = createKodyIgnoreMatcher(loaded.sourceFiles['.kodyignore'])
 		const sourceFiles = loaded.sourceFiles
 		if (Object.keys(sourceFiles).some((path) => ignored?.(path)))
@@ -343,6 +347,7 @@ export async function runPreviewPromotion(
 			baseCommit,
 			branch,
 			files: sourceFiles,
+			exactSourceBytes: loaded.exactSourceBytes,
 		})
 		if (!commit)
 			throw conflict(
