@@ -20,6 +20,7 @@ CREATE INDEX package_app_admission_cache_package ON package_app_admission_cache_
 CREATE INDEX package_app_admission_cache_source ON package_app_admission_cache_keys (source_id);
 CREATE INDEX package_app_admission_cache_expiry ON package_app_admission_cache_keys (expires_at_ms);
 CREATE INDEX package_app_admission_cache_invalidated ON package_app_admission_cache_keys (invalidated) WHERE invalidated = 1;
+CREATE INDEX package_app_admission_cache_supplier_flag ON package_app_admission_cache_keys (include_supplier_flag) WHERE invalidated = 0;
 
 CREATE TABLE package_app_admission_cache_revision (
 	id INTEGER PRIMARY KEY CHECK (id = 1),

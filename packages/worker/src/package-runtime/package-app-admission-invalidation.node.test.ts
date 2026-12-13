@@ -142,6 +142,26 @@ function openDb() {
 	return { db, sqlite, register }
 }
 
+test('supplier policy invalidation can find active snapshots using its partial index', () => {
+	const { sqlite } = openDb()
+	try {
+		const plan = sqlite
+			.prepare(`EXPLAIN QUERY PLAN
+				UPDATE package_app_admission_cache_keys SET invalidated = 1
+				WHERE invalidated = 0 AND include_supplier_flag = 1`)
+			.all()
+		expect(plan).toEqual([
+			expect.objectContaining({
+				detail: expect.stringContaining(
+					'USING INDEX package_app_admission_cache_supplier_flag',
+				),
+			}),
+		])
+	} finally {
+		sqlite.close()
+	}
+})
+
 test('does not advertise D1 prepare when the underlying binding lacks it', () => {
 	const env = {
 		APP_DB: {},
