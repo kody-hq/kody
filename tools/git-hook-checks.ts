@@ -530,7 +530,10 @@ function nativeTestWorkspace(filePath: string) {
 	return null
 }
 
-export function nativeHookTestScripts(paths: ReadonlyArray<string> | null) {
+export function nativeHookTestScripts(
+	paths: ReadonlyArray<string> | null,
+	platform = process.platform,
+) {
 	const workspaces = paths
 		? new Set(
 				paths
@@ -538,9 +541,14 @@ export function nativeHookTestScripts(paths: ReadonlyArray<string> | null) {
 					.map(nativeTestWorkspace),
 			)
 		: new Set(['packages/cli', 'packages/desktop'])
-	return [...workspaces].flatMap((workspace) =>
-		workspace ? [`test --workspace ${workspace}`] : [],
-	)
+	return [...workspaces].flatMap((workspace) => {
+		if (!workspace) return []
+		const script =
+			workspace === 'packages/cli' && platform === 'win32'
+				? 'test:windows'
+				: 'test'
+		return [`${script} --workspace ${workspace}`]
+	})
 }
 
 export async function runGitHookChecks(input: {

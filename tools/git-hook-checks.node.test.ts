@@ -7,21 +7,30 @@ import {
 
 test('pre-push paths select native CLI and desktop test suites once each', () => {
 	expect(
-		nativeHookTestScripts([
-			'packages/cli/package.json',
-			'packages/cli/test/cli.test.ts',
-			'packages/desktop/main.cjs',
-			'packages/worker/src/index.ts',
-		]),
+		nativeHookTestScripts(
+			[
+				'packages/cli/package.json',
+				'packages/cli/test/cli.test.ts',
+				'packages/desktop/main.cjs',
+				'packages/worker/src/index.ts',
+			],
+			'linux',
+		),
 	).toEqual([
 		'test --workspace packages/cli',
 		'test --workspace packages/desktop',
 	])
 	expect(nativeHookTestScripts(['packages/cli/README.md'])).toEqual([])
-	expect(nativeHookTestScripts(null)).toEqual([
+	expect(nativeHookTestScripts(null, 'linux')).toEqual([
 		'test --workspace packages/cli',
 		'test --workspace packages/desktop',
 	])
+})
+
+test('Windows pre-push selects the shell-portable CLI Windows suite', () => {
+	expect(
+		nativeHookTestScripts(['packages/cli/src/local-bundle.ts'], 'win32'),
+	).toEqual(['test:windows --workspace packages/cli'])
 })
 
 test('pre-commit scans open pull request migration prefixes only for migration changes', () => {
