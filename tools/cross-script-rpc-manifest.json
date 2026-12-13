@@ -3440,7 +3440,8 @@
 			"readonly [\"owner\", \"admin\", \"member\", \"billing\"]"
 		],
 		"typeof packages/worker/src/authorization/authorize.ts:AuthorizationError": [
-			"typeof AuthorizationError"
+			"typeof AuthorizationError",
+			"new (input: { code: import(\"#worker/authorization/authorize.ts\").AuthorizationDenialCode; permission: import(\"@kody-internal/shared/org-permissions.js\").OrgPermission; orgId: OwnerId | null; resource: import(\"#worker/authorization/authorize.ts\").OrgResource | null; message: string; mintScopes?: ReadonlyArray<import(\"@kody-internal/shared/org-permissions.js\").OrgPermission> | null; }): AuthorizationError"
 		],
 		"typeof packages/worker/src/credentials/credential-call-map.ts:credentialCallMapSchema": [
 			"z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodObject<{ id: z.ZodString; }, z.core.$strict>, z.ZodString, z.ZodObject<{ name: z.ZodString; scope: z.ZodOptional<z.ZodEnum<{ org: \"org\"; personal: \"personal\"; }>>; }, z.core.$strict>]>, z.ZodArray<z.ZodUnion<readonly [z.ZodObject<{ id: z.ZodString; }, z.core.$strict>, z.ZodString, z.ZodObject<{ name: z.ZodString; scope: z.ZodOptional<z.ZodEnum<{ org: \"org\"; personal: \"personal\"; }>>; }, z.core.$strict>]>>]>>"

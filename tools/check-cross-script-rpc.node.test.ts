@@ -133,6 +133,43 @@ test('changing an inferred schema behind a typeof query changes the RPC manifest
 	)
 })
 
+test('changing a constructor input behind a typeof query changes the RPC manifest', () => {
+	const manifest = (optional: string) =>
+		readRpcContract(
+			createProgram(`
+				type ConstructorParameters<T> = T extends new (...args: infer Args) => any ? Args : never
+				class AuthorizationError {
+					constructor(input: { mintScopes${optional}: string }) {}
+				}
+				type Reply = { ok: true } | {
+					ok: false
+					error: ConstructorParameters<typeof AuthorizationError>[0]
+				}
+				export class Ledger {
+					write(): Reply { return { ok: true } }
+				}
+			`),
+			path.dirname(entry),
+			[
+				{
+					entry: 'rpc-entry.ts',
+					exportName: 'Ledger',
+					kind: 'service',
+					caller: 'origin',
+					script: 'platform',
+					binding: 'LEDGER',
+					environment: 'production',
+				},
+			],
+		)
+	const before = manifest('?')
+	const after = manifest('')
+	const key = 'typeof rpc-entry.ts:AuthorizationError'
+	expect(before.contracts).toEqual(after.contracts)
+	expect(before.types[key]?.join('\n')).toContain('mintScopes?: string')
+	expect(after.types[key]?.join('\n')).toContain('mintScopes: string')
+})
+
 test('qualified typeof queries keep both instantiations of a shared member from different modules', () => {
 	const manifest = (mailboxStatus: string) =>
 		readRpcContract(

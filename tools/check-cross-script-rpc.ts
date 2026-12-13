@@ -179,13 +179,23 @@ function collectRpcTypes(program: ts.Program, root: string) {
 				const key = `typeof ${name}`
 				if (!types.has(key)) {
 					const type = checker.getTypeAtLocation(node)
+					const constructors = type.getConstructSignatures()
 					types.set(key, [
 						checker.typeToString(
 							type,
 							node,
 							ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.InTypeAlias,
 						),
+						...constructors.map((signature) =>
+							checker.signatureToString(
+								signature,
+								node,
+								ts.TypeFormatFlags.NoTruncation,
+								ts.SignatureKind.Construct,
+							),
+						),
 					])
+					constructors.forEach(visitSignature)
 					visitType(type)
 				}
 			}
@@ -215,22 +225,24 @@ function collectRpcTypes(program: ts.Program, root: string) {
 		}
 	}
 
+	function visitSignature(signature: ts.Signature) {
+		const declaration = signature.getDeclaration()
+		if (declaration?.type) visitNode(declaration.type)
+		for (const parameter of declaration?.parameters ?? []) {
+			if (parameter.type) visitNode(parameter.type)
+		}
+		signature
+			.getParameters()
+			.forEach((parameter) => visitType(checker.getTypeOfSymbol(parameter)))
+		visitType(signature.getReturnType())
+		signature.getTypeParameters()?.forEach((parameter) => {
+			const constraint = parameter.getConstraint()
+			if (constraint) visitType(constraint)
+		})
+	}
+
 	return {
-		visitSignature(signature: ts.Signature) {
-			const declaration = signature.getDeclaration()
-			if (declaration?.type) visitNode(declaration.type)
-			for (const parameter of declaration?.parameters ?? []) {
-				if (parameter.type) visitNode(parameter.type)
-			}
-			signature
-				.getParameters()
-				.forEach((parameter) => visitType(checker.getTypeOfSymbol(parameter)))
-			visitType(signature.getReturnType())
-			signature.getTypeParameters()?.forEach((parameter) => {
-				const constraint = parameter.getConstraint()
-				if (constraint) visitType(constraint)
-			})
-		},
+		visitSignature,
 		getTypes: () =>
 			Object.fromEntries(
 				[...types.keys()].sort().map((key) => [key, types.get(key)]),
