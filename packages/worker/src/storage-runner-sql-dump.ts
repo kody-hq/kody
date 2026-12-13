@@ -249,9 +249,7 @@ export function finishStorageSqlImport(
 		}
 		exec(`DROP TABLE ${staged}`)
 	}
-	const [violation] = exec(
-		'SELECT "table", parent FROM pragma_foreign_key_check LIMIT 1',
-	).toArray()
+	const [violation] = exec('PRAGMA foreign_key_check').toArray()
 	if (violation) {
 		throw new Error(
 			`Storage SQL foreign key check failed: ${violation.table} references ${violation.parent}.`,

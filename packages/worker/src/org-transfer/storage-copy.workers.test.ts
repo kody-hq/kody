@@ -182,6 +182,30 @@ test('copyOwnerStorage restores paged FK cycles, self-references, and dependent 
 	).rejects.toThrow('FOREIGN KEY')
 })
 
+test('copyOwnerStorage copies a table named pragma_foreign_key_check', async () => {
+	const input = await storageCopyFixture()
+	const { storageId, fromUserId, toUserId } = input
+	const source = storageRunnerRpc({ env, userId: fromUserId, storageId })
+	for (const query of [
+		'CREATE TABLE pragma_foreign_key_check (id INTEGER PRIMARY KEY, payload TEXT)',
+		"INSERT INTO pragma_foreign_key_check VALUES (1, 'ok')",
+	]) {
+		expect(await source.sqlQuery({ query, writable: true })).not.toHaveProperty(
+			'storageError',
+		)
+	}
+
+	await expect(copyOwnerStorage(input)).resolves.toMatchObject({
+		sqlRows: { pragma_foreign_key_check: 1 },
+	})
+	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
+	await expect(
+		target.sqlQuery({
+			query: 'SELECT id, payload FROM pragma_foreign_key_check',
+		}),
+	).resolves.toMatchObject({ rows: [{ id: 1, payload: 'ok' }] })
+})
+
 test('copyOwnerStorage refuses invalid foreign keys before promoting staged SQL', async () => {
 	const input = await storageCopyFixture()
 	const { storageId, fromUserId, toUserId } = input
