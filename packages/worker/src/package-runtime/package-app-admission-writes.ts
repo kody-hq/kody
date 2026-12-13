@@ -109,10 +109,24 @@ export function withPackageAppAdmissionWrites(
 }
 
 function withWrappedDatabase(env: Env, db: D1Database): Env {
-	return Object.create(Object.getPrototypeOf(env), {
-		...Object.getOwnPropertyDescriptors(env),
+	const descriptors = Object.getOwnPropertyDescriptors(env)
+	for (const descriptor of Object.values(descriptors)) {
+		descriptor.configurable = true
+	}
+	const bindings = Object.create(Object.getPrototypeOf(env), {
+		...descriptors,
 		APP_DB: { value: db, writable: true, enumerable: true, configurable: true },
 	}) as Env
+	return new Proxy(bindings, {
+		get(target, property) {
+			return property === 'APP_DB' ? target.APP_DB : Reflect.get(env, property)
+		},
+		set(target, property, value) {
+			return property === 'APP_DB'
+				? Reflect.set(target, property, value)
+				: Reflect.set(env, property, value)
+		},
+	})
 }
 
 export function installPackageAppAdmissionWrites(env: Env): Env {
