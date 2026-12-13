@@ -202,7 +202,7 @@ export function WorkspacePageFind({
 				paddingBlock: spacing.xs,
 				background: colors.surface,
 			}}
-			onKeyDown={(event) => {
+			onKeyDownCapture={(event) => {
 				if (event.key !== 'Escape') return
 				event.preventDefault()
 				event.stopPropagation()

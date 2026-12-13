@@ -270,6 +270,14 @@ test('find highlights matches and replace all is a single undo', async ({
 	await expect(editor).toBeFocused()
 	await editor.press('ControlOrMeta+z')
 	await expect(editor).toContainText('Notes for the team.')
+
+	await editor.press('ControlOrMeta+f')
+	await wholeWords.hover()
+	await wholeWords.focus()
+	await expect(page.getByRole('tooltip')).toHaveText('Whole words')
+	await wholeWords.press('Escape')
+	await expect(find).toBeHidden()
+	await expect(editor).toBeFocused()
 })
 
 test('rich paste preserves headings, list types, tasks, and code whitespace', async ({
