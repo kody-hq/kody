@@ -14,7 +14,7 @@ export function withPackageAppAdmissionWrites(
 	waitUntil?: (promise: Promise<unknown>) => void,
 ): Env {
 	const { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } = env
-	if (!db || !kv) return env
+	if (!db || typeof db.prepare !== 'function' || !kv) return env
 	let byKv = wrappers.get(db)
 	if (!waitUntil) {
 		const wrapped = byKv?.get(kv)

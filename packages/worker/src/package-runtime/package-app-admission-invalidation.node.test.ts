@@ -139,6 +139,25 @@ function openDb() {
 	return { db, sqlite, register }
 }
 
+test('does not advertise D1 prepare when the underlying binding lacks it', () => {
+	const env = { APP_DB: {}, BUNDLE_ARTIFACTS_KV: {} } as Env
+	expect(withPackageAppAdmissionWrites(env, vi.fn())).toBe(env)
+})
+
+test('there is nothing to purge before the invalidation migration', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	try {
+		const deleteKey = vi.fn()
+		await flushPackageAppAdmissionInvalidations({
+			db: createD1FromSqlite(sqlite),
+			kv: { delete: deleteKey } as unknown as KVNamespace,
+		})
+		expect(deleteKey).not.toHaveBeenCalled()
+	} finally {
+		sqlite.close()
+	}
+})
+
 test.each(mutations)(
 	'%s queues the old snapshot and fences a late registration',
 	async (_name, sql) => {

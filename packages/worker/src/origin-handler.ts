@@ -10,7 +10,10 @@ import {
 	renderWithReplicaReads,
 } from '#worker/d1-replica-reads.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
-import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
+import {
+	installPackageAppAdmissionWrites,
+	withPackageAppAdmissionWrites,
+} from '#worker/package-runtime/package-app-admission-writes.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
@@ -955,8 +958,8 @@ function createProviderOwnedPathExceptionResponse(
 }
 
 const workerHandler = {
-	async fetch(request: Request, bindings: Env, ctx: ExecutionContext) {
-		const env = withPackageAppAdmissionWrites(bindings)
+	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+		installPackageAppAdmissionWrites(env)
 		return runWithDeferredWork(
 			(work) => ctx.waitUntil(work),
 			() =>

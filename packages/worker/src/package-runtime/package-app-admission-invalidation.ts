@@ -78,7 +78,15 @@ export async function flushPackageAppAdmissionInvalidations(input: {
 				)
 				.bind(now, cursor, purgeBatchSize)
 				.all<{ cache_key: string; expires_at_ms: number }>(),
-		)
+		).catch((error: unknown) => {
+			// Before the migration, admission falls back to D1 and creates no keys.
+			if (
+				/no such table: package_app_admission_cache_keys\b/.test(String(error))
+			)
+				return null
+			throw error
+		})
+		if (!pending) return
 		const entries = pending.results ?? []
 		await purgePackageAppAdmissionSnapshots(
 			input.kv,
