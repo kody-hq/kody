@@ -2612,10 +2612,13 @@ export class PackageAppRuntimeBridge {
 		storageId: string | null
 		/** This request's visit ticket, as the wrapper passed it. */
 		visitTicket: string | null | undefined
+		activateVisit?: boolean
 		run: (callerContext: McpCallerContext) => Promise<T>
 	}): Promise<T> {
 		await this.requireProdPreviewVisit(input.visitTicket)
-		const billing = (await this.requireActingVisit(input.visitTicket))?.billing
+		const billing = (
+			await this.requireActingVisit(input.visitTicket, input.activateVisit)
+		)?.billing
 		const runsAs = await this.requireRunsAs()
 		try {
 			return await input.run(
@@ -2639,7 +2642,7 @@ export class PackageAppRuntimeBridge {
 
 	private async requireVisit(
 		ticket: string | null | undefined,
-		startWork = false,
+		options?: { startWork?: boolean; activate?: boolean },
 	) {
 		if (typeof ticket !== 'string' || ticket === '') return null
 		const audience = this.ctx.props.visitAudience
@@ -2650,7 +2653,7 @@ export class PackageAppRuntimeBridge {
 			env: this.env,
 			ticket,
 			audience,
-			startWork,
+			...options,
 			authorize:
 				this.ctx.props.preview?.target === 'prod'
 					? (claims) => this.requireProdPreviewMember(claims)
@@ -2685,8 +2688,11 @@ export class PackageAppRuntimeBridge {
 	 * counts as no visit, so storage, capabilities and identity stay
 	 * anonymous (plus identity).
 	 */
-	private async requireActingVisit(ticket: string | null | undefined) {
-		const visit = await this.requireVisit(ticket)
+	private async requireActingVisit(
+		ticket: string | null | undefined,
+		activate?: boolean,
+	) {
+		const visit = await this.requireVisit(ticket, { activate })
 		return visit?.visitor && !visit.executorOnly ? visit : null
 	}
 
@@ -3006,9 +3012,14 @@ export class PackageAppRuntimeBridge {
 			throw new Error('Package binding capability is invalid.')
 		}
 		if (state !== 'started' && state !== 'settled') return
-		const visit = await this.requireVisit(ticket, state === 'started')
+		const visit = await this.requireVisit(ticket, {
+			startWork: state === 'started',
+		})
 		if (visit && state === 'settled') {
-			const update = settlePackageAppVisitWork(this.env.APP_DB, visit.nonce)
+			const update = settlePackageAppVisitWork(this.env.APP_DB, visit.nonce, {
+				lazy: 'lazy' in visit && visit.lazy,
+				exp: visit.exp,
+			})
 			this.ctx.waitUntil(update)
 			await update
 		}
@@ -4115,6 +4126,7 @@ export class PackageAppRuntimeBridge {
 			callName: 'authenticatedFetch',
 			storageId: this.ctx.props.packageId,
 			visitTicket: input.visitTicket,
+			activateVisit: true,
 			run: async (callerContext) => {
 				const authenticatedFetch = await createAuthenticatedFetch(
 					createHostIntegrationAuthority({
@@ -4423,7 +4435,7 @@ export class PackageAppRuntimeBridge {
 	) {
 		// The full ticket: its binding scopes handles to this request, and only
 		// an executor need below reads an outside-org visitor from it.
-		const visit = await this.requireVisit(visitTicket)
+		const visit = await this.requireVisit(visitTicket, { activate: true })
 		if (!visit) {
 			throw new CredentialClientError({
 				code: 'credential_denied',
@@ -5997,6 +6009,7 @@ export async function buildPackageAppWorker(input: {
 		} | null
 		openedCredentialClientCount?: number
 		needsAnonymousCredentialVisit?: boolean
+		deferAnonymousTicket?: boolean
 	}
 	/** LOADER mint surface. HTTP serve is `app_fetch`; realtime passes `app_realtime`. */
 	surface?: 'app_fetch' | 'app_realtime'
@@ -6121,6 +6134,8 @@ export async function buildPackageAppWorker(input: {
 						Boolean(input.preview) ||
 						input.runtime.needsAnonymousCredentialVisit === true ||
 						(input.runtime.openedCredentialClientCount ?? 0) > 0,
+					deferAnonymousTicket:
+						!input.preview && input.runtime.deferAnonymousTicket,
 				}),
 		)
 		const buildWithVisit = async <Build>(build: Promise<Build>) => {
@@ -6129,7 +6144,7 @@ export async function buildPackageAppWorker(input: {
 			} catch (error) {
 				waitUntil(
 					visitPending.then(
-						(visit) => endPackageAppVisit(input.env.APP_DB, visit.nonce),
+						(visit) => endPackageAppVisit(input.env.APP_DB, visit.nonce, visit),
 						// A failed mint has no nonce to clean up; Promise.all reports it.
 						() => {},
 					),
