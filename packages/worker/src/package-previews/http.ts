@@ -438,6 +438,7 @@ export async function handlePackagePreviewApi(
 				})
 			try {
 				const clientEntry = getPackageAppClientEntryPath(manifest)
+				const serverSource = previewServerSource(manifest, files, entryPoint)
 				const [bundle, client, mockIntegrationApiBaseUrls] = await Promise.all([
 					buildKodyAppBundle({
 						env,
@@ -445,7 +446,7 @@ export async function handlePackagePreviewApi(
 						userId: orgId,
 						rootPackageId: pkg.id,
 						rootManifest: manifest,
-						...previewServerSource(manifest, files, entryPoint),
+						...serverSource,
 					}),
 					clientEntry
 						? buildKodyAppClientBundle({
@@ -474,9 +475,8 @@ export async function handlePackagePreviewApi(
 								sourceCommit,
 								publisherId: creatorUserId,
 								baseUrl: appOrigin,
-								entryPoint: serverEntry,
 								manifest,
-								sourceFiles: serverFiles,
+								...serverSource,
 								dependencies: bundle.dependencies,
 							})
 						: null
@@ -494,7 +494,7 @@ export async function handlePackagePreviewApi(
 						mockIntegrationApiBaseUrls,
 						sourceFiles: files,
 						...(prod && { credentialNeeds: prod.credentialNeeds }),
-						...(dispatchEntry && { dispatch: true }),
+						...(serverSource.entryPoint !== entryPoint && { dispatch: true }),
 						...(target === 'mock' &&
 							mockModule && {
 								mocks: {
