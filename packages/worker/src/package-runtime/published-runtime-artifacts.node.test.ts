@@ -621,11 +621,13 @@ test('transfer payloads do not overwrite canonical snapshots, bundles, or templa
 		INSERT INTO org_transfer_artifact_publications VALUES ('source-app', 'commit-2', 'transfer-1');
 	`)
 	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(original)
-	sqlite.exec(
-		"UPDATE org_transfer_staging SET state = 'committed', committed_at_ms = 2000 WHERE transfer_id = 'transfer-1'",
-	)
+	sqlite
+		.prepare(
+			"UPDATE org_transfer_staging SET state = 'committed', committed_at_ms = ? WHERE transfer_id = 'transfer-1'",
+		)
+		.run(Date.parse('2026-11-01T00:00:00.000Z'))
 	expect((await readPublishedSourceSnapshot(identity))?.createdAt).toBe(
-		'1970-01-01T00:00:02.000Z',
+		'2026-11-01T00:00:00.000Z',
 	)
 	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(staged)
 	expect(
@@ -648,6 +650,19 @@ test('transfer payloads do not overwrite canonical snapshots, bundles, or templa
 			.every((key) => key.startsWith('org-transfer-artifacts:transfer-1:')),
 	).toBe(true)
 	const repaired = { ...staged, 'package.json': '{"repaired":true}' }
+	const refreshStarted = Date.now()
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: repaired,
+		resolvePublication: true,
+		invalidateExistingArtifacts: true,
+	})
+	const refreshed = await readPublishedSourceSnapshot(identity)
+	expect(Date.parse(refreshed!.createdAt)).toBeGreaterThanOrEqual(
+		refreshStarted,
+	)
+	expect(refreshed?.files).toEqual(repaired)
 	await writePublishedSourceSnapshot({
 		env,
 		source,

@@ -1034,7 +1034,10 @@ export async function readPublishedSourceSnapshot(input: {
 		return null
 	}
 	return !snapshot.recoveredFromArtifacts &&
-		publication?.committed_at_ms != null
+		publication?.committed_at_ms != null &&
+		(input.transferId === undefined ||
+			input.transferId === publication.transfer_id) &&
+		Date.parse(snapshot.createdAt) < publication.committed_at_ms
 		? {
 				...snapshot,
 				createdAt: new Date(publication.committed_at_ms).toISOString(),

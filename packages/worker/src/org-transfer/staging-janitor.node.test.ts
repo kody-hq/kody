@@ -4,6 +4,7 @@ import { seed } from '#worker/test-support/org-transfer.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { runScheduledLane } from '#worker/scheduled/scheduled-lanes.ts'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
 	recordOrgTransferJobUndo,
 	startOrgTransferStaging,
@@ -110,6 +111,7 @@ test('the next janitor tick selects an unattempted transfer despite eight failin
 })
 
 test('janitor rolls jobs back after an unconfirmed apply but not after a committed apply', async () => {
+	consoleError.mockImplementation(() => {})
 	const { db, sqlite } = await seed()
 	const now = Date.now()
 	const owners = new Map([
@@ -117,29 +119,31 @@ test('janitor rolls jobs back after an unconfirmed apply but not after a committ
 		['committed', 'target'],
 	])
 	const jobs = {
-		async getJobById({ userId, jobId }: { userId: string; jobId: string }) {
-			return owners.get(jobId) === userId ? { id: jobId } : null
-		},
-		async transferJobsOwner(input: {
+		async rollbackJobOwner(input: {
+			transferId: string
+			jobId: string
 			fromUserId: string
 			toUserId: string
-			jobs: Array<{
-				jobId: string
-				callerContextJson: string
-				expectedCallerContextJson: string
-			}>
+			previousContext: string
+			targetContext: string
 		}) {
-			expect(input.jobs).toEqual([
-				{
-					jobId: 'abandoned',
-					callerContextJson: '{"old":true}',
-					expectedCallerContextJson: '{"new":true}',
-				},
-			])
-			expect(owners.get('abandoned')).toBe(input.fromUserId)
-			owners.set('abandoned', input.toUserId)
+			expect(input).toMatchObject({
+				transferId: 'abandoned',
+				jobId: 'abandoned',
+				previousContext: '{"old":true}',
+				targetContext: '{"new":true}',
+			})
+			if (owners.get(input.jobId) === input.fromUserId)
+				owners.set(input.jobId, input.toUserId)
+		},
+		async syncAlarm({ userId }: { userId: string }) {
+			alarmAttempts.push(userId)
+			if (userId === 'target' && alarmAttempts.length === 2)
+				throw new Error('alarm unavailable')
+			return { ok: true, userId, nextRunAt: null }
 		},
 	}
+	const alarmAttempts: Array<string> = []
 	const env = { APP_DB: db, JOBS: jobs } as unknown as Env
 	for (const transferId of owners.keys()) {
 		await startOrgTransferStaging(db, {
@@ -166,7 +170,20 @@ test('janitor rolls jobs back after an unconfirmed apply but not after a committ
 		"UPDATE org_transfer_staging SET state = 'committed' WHERE transfer_id = 'committed'",
 	)
 	await sweepOrgTransferStaging(env, now)
+	expect(consoleError).toHaveBeenCalledWith(
+		'job-scheduler',
+		expect.stringContaining('"event":"sync_alarm_request_failed"'),
+	)
+	expect(alarmAttempts).toEqual(['source', 'target'])
+	expect(
+		sqlite
+			.prepare(
+				"SELECT cleaned_at_ms FROM org_transfer_staging WHERE transfer_id = 'abandoned'",
+			)
+			.get(),
+	).toEqual({ cleaned_at_ms: null })
 	await sweepOrgTransferStaging(env, now + 1)
+	expect(alarmAttempts).toEqual(['source', 'target', 'source', 'target'])
 	expect([...owners]).toEqual([
 		['abandoned', 'source'],
 		['committed', 'target'],

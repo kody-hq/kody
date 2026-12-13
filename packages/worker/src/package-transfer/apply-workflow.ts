@@ -30,6 +30,7 @@ import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
 import {
 	StagedStorageTargetNotEmptyError,
 	stageOrgTransferStorage,
+	projectedMinimumOrgTransferStorageSteps,
 	verifyStagedOrgTransferStorage,
 	type OrgTransferStorageApply,
 	type OrgTransferStorageManifest,
@@ -1480,13 +1481,34 @@ export async function runOrgTransferApply(input: {
 				'prepare staged storage',
 				applyStepConfig,
 				async (): Promise<{
+					budgetExceeded: boolean
 					manifest: StagedStorage | null
 					result: OrgTransferApplyOutput
 				}> => {
 					let manifest: StagedStorage | null = null
+					let budgetExceeded = false
 					const result = await applyTransfer({
 						phase: 'stage',
 						async start(plan, review) {
+							const availableSteps =
+								remainingScanSteps -
+								1 -
+								Math.max(
+									1,
+									Math.ceil(
+										plan.storageIds.length / orgTransferCleanupPageSize,
+									),
+								)
+							const minimumSteps =
+								await projectedMinimumOrgTransferStorageSteps({
+									env,
+									...plan,
+									availableSteps,
+								})
+							if (minimumSteps > availableSteps) {
+								budgetExceeded = true
+								return
+							}
 							const journal = await startOrgTransferStaging(env.APP_DB, {
 								...plan,
 								transferId: input.instanceId,
@@ -1499,9 +1521,10 @@ export async function runOrgTransferApply(input: {
 							manifest = { ...plan, ...journal, artifactPlans }
 						},
 					})
-					return { manifest, result }
+					return { manifest, result, budgetExceeded }
 				},
 			)
+			if (prepared.budgetExceeded) throw new ApplyScanStepLimitReached()
 			stagedStorage = prepared.manifest
 			if (!stagedStorage) return finishApply(prepared.result)
 			const reservedSteps =
@@ -1550,7 +1573,9 @@ export async function runOrgTransferApply(input: {
 							: {
 									code: 'plan_drifted',
 									message:
-										'Transfer staging did not complete. Nothing moved. Run a fresh dry run.',
+										error instanceof ApplyScanStepLimitReached
+											? 'Transfer staging exceeds the workflow step budget. Nothing moved. Transfer fewer packages or reduce the amount of storage data.'
+											: 'Transfer staging did not complete. Nothing moved. Run a fresh dry run.',
 								},
 					],
 					applyFingerprint,

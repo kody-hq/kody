@@ -1,3 +1,5 @@
+export const orgTransferSqlRowsPerPage = 4
+
 /**
  * Copy a StorageRunner's SQL tables (package `packageStorage().sql(...)`
  * data) between Durable Objects. KV entries already move through

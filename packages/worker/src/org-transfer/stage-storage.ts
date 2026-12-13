@@ -5,8 +5,12 @@ import type {
 	OrgTransferStorageCursor,
 	OrgTransferStoragePage,
 } from '#worker/storage-runner-object.ts'
-import type { StorageCopyResult } from './storage-copy.ts'
+import {
+	countOwnerStorageSqlRows,
+	type StorageCopyResult,
+} from './storage-copy.ts'
 import type { OrgTransferJobUndo } from './staging-journal.ts'
+import { orgTransferSqlRowsPerPage } from '#worker/storage-runner-sql-dump.ts'
 
 export type OrgTransferStorageManifest = {
 	from: OwnerId
@@ -30,7 +34,7 @@ export type OrgTransferStorageApply =
 			verify(): Promise<Array<StorageCopyResult>>
 			statements(): Array<D1PreparedStatement>
 			committed(): Promise<boolean>
-			recordJobUndo?(jobs: ReadonlyArray<OrgTransferJobUndo>): Promise<void>
+			recordJobUndo?(jobs: ReadonlyArray<OrgTransferJobUndo>): Promise<string>
 	  }
 
 type Bucket = {
@@ -42,6 +46,29 @@ type Bucket = {
 }
 
 const storagePagesPerCheckpoint = 8
+
+export async function projectedMinimumOrgTransferStorageSteps(input: {
+	env: Bucket['env']
+	from: OwnerId
+	storageIds: ReadonlyArray<string>
+	availableSteps: number
+}) {
+	let steps = 0
+	for (const storageId of input.storageIds) {
+		const counts = await countOwnerStorageSqlRows({
+			env: input.env,
+			userId: input.from,
+			storageId,
+		})
+		const sqlPages = Object.values(counts).reduce(
+			(total, rows) => total + Math.ceil(rows / orgTransferSqlRowsPerPage),
+			0,
+		)
+		steps += 1 + Math.max(1, Math.ceil(sqlPages / storagePagesPerCheckpoint))
+		if (steps > input.availableSteps) break
+	}
+	return steps
+}
 
 export class StagedStorageTargetNotEmptyError extends Error {
 	readonly storageId: string

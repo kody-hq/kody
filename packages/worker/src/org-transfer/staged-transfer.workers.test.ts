@@ -30,6 +30,7 @@ import {
 import {
 	commitOrgTransferStagingStatements,
 	markOrgTransferStagingVerified,
+	recordOrgTransferJobUndo,
 	startOrgTransferStaging,
 } from './staging-journal.ts'
 
@@ -384,6 +385,7 @@ test('nine packages publish 460 verified artifacts and move 26 storage buckets i
 						fingerprint: manifest.fingerprint,
 					}),
 				committed: async () => false,
+				recordJobUndo: (jobs) => recordOrgTransferJobUndo(db, transferId, jobs),
 			},
 			beforeCommit: async () => {
 				expect(verified).toBe(true)

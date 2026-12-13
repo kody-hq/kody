@@ -692,12 +692,13 @@ export async function deleteEntitySource(
 ): Promise<boolean> {
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	if (kv && typeof kv.list === 'function') {
-		const owned = await env.APP_DB.prepare(
-			`SELECT 1 FROM entity_sources WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+		const claimed = await env.APP_DB.prepare(
+			`UPDATE entity_sources SET deleting_at = COALESCE(deleting_at, CURRENT_TIMESTAMP)
+			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
 		)
 			.bind(input.id, input.userId)
-			.first()
-		if (!owned) return false
+			.run()
+		if (!claimed.meta.changes) return false
 		await deletePublishedSourceSnapshotsForSource(env.APP_DB, kv, input.id)
 		const { results } = await env.APP_DB.prepare(
 			`SELECT kv_key FROM published_bundle_artifacts WHERE source_id = ?`,

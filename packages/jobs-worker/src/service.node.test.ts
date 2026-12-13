@@ -290,6 +290,46 @@ test('transferJobsOwner refuses running or foreign jobs and moves nothing', asyn
 	).toEqual({ user_id: 'org-from' })
 })
 
+test('job rollback is replay-safe and cannot undo a newer transfer with the same context', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const updatedAt = '2026-10-05T00:00:00.000Z'
+	const move = (transferId: string, jobId: string) =>
+		service.transferJobsOwner({
+			fromUserId: 'org-from',
+			toUserId: 'org-to',
+			transferId,
+			updatedAt,
+			jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+		})
+	const rollback = (jobId: string) =>
+		service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId: 'first',
+			jobId,
+			previousContext: '{}',
+			targetContext: '{"target":true}',
+			updatedAt,
+		})
+	insertJob(sqlite, { id: 'job-a', userId: 'org-from' })
+	await move('first', 'job-a')
+	await rollback('job-a')
+	await rollback('job-a')
+	expect(
+		await service.getJobById({ userId: 'org-from', jobId: 'job-a' }),
+	).not.toBeNull()
+	await move('second', 'job-a')
+	await rollback('job-a')
+	expect(
+		await service.getJobById({ userId: 'org-to', jobId: 'job-a' }),
+	).not.toBeNull()
+	insertJob(sqlite, { id: 'job-deleted', userId: 'org-from' })
+	await move('first', 'job-deleted')
+	await service.deleteJob({ userId: 'org-to', jobId: 'job-deleted' })
+	await expect(rollback('job-deleted')).resolves.toBeUndefined()
+})
+
 test('the jobs store saves a disabled reason only while the job is off', async () => {
 	const { sqlite, db } = createJobsDb()
 	const userId = ownerIdFromStored('org-reasons')

@@ -175,6 +175,26 @@ export function buildOrgTransferStatements(input: {
 	const sealedFor = (table: string, row: OrgTransferRow) =>
 		sealed.get(sealedRowKey(table, row.__rowid)) ?? {}
 
+	if (plan.moves.entity_sources.length > 0) {
+		statements.push(
+			db
+				.prepare(
+					`SELECT CASE WHEN EXISTS (
+					SELECT 1 FROM json_each(?) AS planned
+					WHERE NOT EXISTS (
+						SELECT 1 FROM entity_sources
+						WHERE id = planned.value AND user_id = ?
+						  AND deleted_at IS NULL AND deleting_at IS NULL
+					)
+				) THEN json('entity source changed during transfer') END`,
+				)
+				.bind(
+					JSON.stringify(plan.moves.entity_sources.map((row) => row['id'])),
+					fromId,
+				),
+		)
+	}
+
 	if (plan.moves.user_integrations.length > 0) {
 		statements.push(
 			db

@@ -34,6 +34,7 @@ export async function recordOrgTransferJobUndo(
 		.run()
 	if (result.meta.changes !== 1)
 		throw new Error('Could not record job rollback for active org transfer.')
+	return transferId
 }
 
 export async function startOrgTransferStaging(

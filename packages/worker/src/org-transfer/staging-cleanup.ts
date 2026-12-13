@@ -2,6 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { deletePublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { transferIdFromArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
 import { finishStagedOrgTransferStorage } from './stage-storage.ts'
 import {
 	abortOrgTransferStaging,
@@ -97,42 +98,39 @@ export async function cleanupOrgTransferStaging(input: {
 		now >= journal.expires_at_ms + artifactWriterGraceMs
 	) {
 		const jobs = jobsData(env)
+		const jobFailures: Array<unknown> = []
 		for (const { jobId, previousContext, targetContext } of JSON.parse(
 			journal.job_undo_json,
 		) as Array<OrgTransferJobUndo>) {
 			try {
-				const current = await jobs.getJobById({
-					userId: journal.target_owner_id,
+				await jobs.rollbackJobOwner({
+					transferId,
 					jobId,
-				})
-				if (!current) {
-					if (await jobs.getJobById({ userId: journal.source_owner_id, jobId }))
-						continue
-					throw new Error(`Could not find job ${jobId} for transfer rollback.`)
-				}
-				await jobs.transferJobsOwner({
 					fromUserId: journal.target_owner_id,
 					toUserId: journal.source_owner_id,
-					jobs: [
-						{
-							jobId,
-							callerContextJson: previousContext,
-							expectedCallerContextJson: targetContext,
-						},
-					],
+					previousContext,
+					targetContext,
 					updatedAt: new Date(now).toISOString(),
 				})
 			} catch (error) {
-				failures.push(error)
+				jobFailures.push(error)
 			}
 		}
-		if (!failures.length)
+		for (const result of await Promise.allSettled(
+			[journal.source_owner_id, journal.target_owner_id].map((userId) =>
+				syncJobManagerAlarm({ env, userId }),
+			),
+		)) {
+			if (result.status === 'rejected') jobFailures.push(result.reason)
+		}
+		if (!jobFailures.length)
 			await db
 				.prepare(
 					`UPDATE org_transfer_staging SET job_undo_json = NULL WHERE transfer_id = ? AND state = 'aborted'`,
 				)
 				.bind(transferId)
 				.run()
+		failures.push(...jobFailures)
 	}
 	if (failures.length === 1) throw failures[0]
 	if (failures.length)

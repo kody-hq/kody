@@ -22,6 +22,7 @@ import {
 	countStorageSqlRows,
 	exportStorageSqlSchema,
 	finishStorageSqlImport,
+	orgTransferSqlRowsPerPage,
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	stageStorageSqlRows,
@@ -711,7 +712,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 					kind: 'sql' as const,
 					...readStorageSqlRowsPage(this.#sqlExec, {
 						...request,
-						pageSize: 4,
+						pageSize: orgTransferSqlRowsPerPage,
 						maxBytes: orgTransferMaxPageBytes,
 					}),
 				}

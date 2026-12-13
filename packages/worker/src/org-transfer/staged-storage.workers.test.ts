@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { StorageRunner } from '#worker/storage-runner-object.ts'
 import {
+	projectedMinimumOrgTransferStorageSteps,
 	stageOrgTransferStorage,
 	verifyStagedOrgTransferStorage,
 } from './stage-storage.ts'
@@ -41,6 +42,26 @@ async function fixture() {
 	})
 	return { input, journal, source, target, hold }
 }
+
+test('pre-hold SQL row counts detect a lower bound above the workflow budget', async () => {
+	const { input, source } = await fixture()
+	await runInDurableObject(source, async (_object, state) => {
+		state.storage.sql.exec('CREATE TABLE small_rows (id INTEGER PRIMARY KEY)')
+		state.storage.sql.exec(
+			`WITH RECURSIVE rows(n) AS (
+				VALUES (1) UNION ALL SELECT n + 1 FROM rows WHERE n < 320000
+			) INSERT INTO small_rows SELECT n FROM rows`,
+		)
+	})
+	expect(
+		await projectedMinimumOrgTransferStorageSteps({
+			env,
+			...input,
+			availableSteps: 9996,
+		}),
+	).toBe(10001)
+	expect(await source.countSqlRows()).toEqual({ small_rows: 320000 })
+})
 
 test('a lost SQL page response and a lost commit response do not duplicate rows or erase the target', async () => {
 	const { input, journal, source, target, hold } = await fixture()

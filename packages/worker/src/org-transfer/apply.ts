@@ -115,6 +115,7 @@ export type OrgTransferEffects = {
 		fromUserId: OwnerId
 		toUserId: OwnerId
 		jobs: Array<{ jobId: string; callerContextJson: string }>
+		transferId?: string
 		updatedAt: string
 	}): Promise<{ transferred: number }>
 	/**
@@ -866,38 +867,39 @@ async function applyUnderLease(input: {
 					}),
 				})),
 			)
-			if (stagedStorage?.recordJobUndo) {
-				const previous = new Map(
-					plan.jobs.map((job) => [job.id, job.callerContextJson]),
-				)
-				await stagedStorage.recordJobUndo(
-					jobs.map((job) => ({
-						jobId: job.jobId,
-						previousContext: previous.get(job.jobId)!,
-						targetContext: job.callerContextJson,
-					})),
-				)
-			}
+			const transferId = stagedStorage
+				? await stagedStorage.recordJobUndo?.(
+						jobs.map((job, index) => ({
+							jobId: job.jobId,
+							previousContext: plan.jobs[index]!.callerContextJson,
+							targetContext: job.callerContextJson,
+						})),
+					)
+				: undefined
+			if (stagedStorage && !transferId)
+				throw new Error('Missing staged job rollback journal.')
 			await effects.transferJobs({
 				fromUserId: from.id,
 				toUserId: to.id,
 				jobs,
+				...(transferId ? { transferId } : {}),
 				updatedAt,
 			})
-			compensations.push({
-				label: 'jobs',
-				run: async () => {
-					await effects.transferJobs({
-						fromUserId: to.id,
-						toUserId: from.id,
-						jobs: plan.jobs.map((job) => ({
-							jobId: job.id,
-							callerContextJson: job.callerContextJson,
-						})),
-						updatedAt: input.now().toISOString(),
-					})
-				},
-			})
+			if (!transferId)
+				compensations.push({
+					label: 'jobs',
+					run: async () => {
+						await effects.transferJobs({
+							fromUserId: to.id,
+							toUserId: from.id,
+							jobs: plan.jobs.map((job) => ({
+								jobId: job.id,
+								callerContextJson: job.callerContextJson,
+							})),
+							updatedAt: input.now().toISOString(),
+						})
+					},
+				})
 		}
 
 		step = 'commit'

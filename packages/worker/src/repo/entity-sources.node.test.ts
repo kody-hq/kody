@@ -164,6 +164,7 @@ test('source deletion removes only its repo-session storage inventory', async ()
 test('deleting a source clears failed snapshot writes before losing its ownership record', async () => {
 	const sqlite = entitySourcesSqlite()
 	sqlite.exec(`
+		ALTER TABLE entity_sources ADD COLUMN deleting_at TEXT;
 		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
 			manifest_path, source_root, created_at, updated_at)
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
@@ -207,6 +208,11 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 		'KV unavailable',
 	)
 	expect(await getEntitySourceById(db, source.id)).not.toBeNull()
+	expect(
+		sqlite
+			.prepare('SELECT deleting_at FROM entity_sources WHERE id = ?')
+			.get(source.id),
+	).toMatchObject({ deleting_at: expect.any(String) })
 	await expect(deleteEntitySource(env, source)).resolves.toBe(true)
 	expect([...store.keys()]).toEqual([neighbor])
 })
@@ -214,6 +220,7 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 test('deleting a source removes failed reuse payloads but preserves referenced bundles', async () => {
 	const sqlite = entitySourcesSqlite()
 	sqlite.exec(`
+		ALTER TABLE entity_sources ADD COLUMN deleting_at TEXT;
 		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
 			manifest_path, source_root, created_at, updated_at)
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
