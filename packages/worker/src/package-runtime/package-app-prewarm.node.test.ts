@@ -8,6 +8,7 @@ import {
 import { prewarmPublishedPackageApp } from './package-app-prewarm.ts'
 
 const loadManifest = vi.hoisted(() => vi.fn())
+const savedPackageName = vi.hoisted(() => vi.fn(() => '@publisher/demo'))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadServingPackageManifestBySourceId: loadManifest,
 }))
@@ -16,7 +17,7 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 }))
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: async () => ({
-		name: '@publisher/demo',
+		name: savedPackageName(),
 		sourceId: 'source',
 		hasApp: true,
 		isInternetVisible: true,
@@ -66,41 +67,51 @@ test.each([
 	},
 )
 
-test('sends an expiring prewarm for the canonical host without following redirects', async () => {
-	vi.useFakeTimers()
-	serveManifest(true)
-	const fetch = vi.fn(
-		async (_url: string, _init: RequestInit) =>
-			new Response(null, { status: 204 }),
-	)
-	vi.stubGlobal('fetch', fetch)
-	await prewarmPublishedPackageApp(input)
-	expect(fetch).toHaveBeenCalledOnce()
-	const [url, init] = fetch.mock.calls[0]!
-	expect(url).toBe('https://demo--publisher.kody.run/-/health')
-	expect(init.redirect).toBe('manual')
-	const request = new Request(url, init)
-	expect(await readPackageAppPrewarmRequest(env, request)).toEqual({
-		packageId: 'pkg',
-		commit: 'current',
-	})
-	expect(
-		await readPackageAppPrewarmRequest(
-			env,
-			new Request(url.replace('demo--', 'other--'), init),
-		),
-	).toBeNull()
-	const headers = new Headers(init.headers)
-	headers.set(
-		packageAppPrewarmHeader,
-		headers.get(packageAppPrewarmHeader)!.replace('.current.', '.old.'),
-	)
-	expect(
-		await readPackageAppPrewarmRequest(
-			env,
-			new Request(url, { ...init, headers }),
-		),
-	).toBeNull()
-	vi.setSystemTime(Date.now() + 60_000)
-	expect(await readPackageAppPrewarmRequest(env, request)).toBeNull()
-})
+test.each([
+	['demo', 'https://demo--publisher.kody.run/-/health'],
+	[
+		'a'.repeat(55),
+		`https://publisher.kody.run/-/health?mount=%2F${'a'.repeat(55)}`,
+	],
+])(
+	'sends an expiring prewarm for %s without following redirects',
+	async (leaf, expectedUrl) => {
+		vi.useFakeTimers()
+		serveManifest(true)
+		savedPackageName.mockReturnValueOnce(`@publisher/${leaf}`)
+		const fetch = vi.fn(
+			async (_url: string, _init: RequestInit) =>
+				new Response(null, { status: 204 }),
+		)
+		vi.stubGlobal('fetch', fetch)
+		await prewarmPublishedPackageApp(input)
+		expect(fetch).toHaveBeenCalledOnce()
+		const [url, init] = fetch.mock.calls[0]!
+		expect(url).toBe(expectedUrl)
+		expect(init.redirect).toBe('manual')
+		const request = new Request(url, init)
+		expect(await readPackageAppPrewarmRequest(env, request)).toEqual({
+			packageId: 'pkg',
+			commit: 'current',
+		})
+		expect(
+			await readPackageAppPrewarmRequest(
+				env,
+				new Request(url.replace('publisher', 'other'), init),
+			),
+		).toBeNull()
+		const headers = new Headers(init.headers)
+		headers.set(
+			packageAppPrewarmHeader,
+			headers.get(packageAppPrewarmHeader)!.replace('.current.', '.old.'),
+		)
+		expect(
+			await readPackageAppPrewarmRequest(
+				env,
+				new Request(url, { ...init, headers }),
+			),
+		).toBeNull()
+		vi.setSystemTime(Date.now() + 60_000)
+		expect(await readPackageAppPrewarmRequest(env, request)).toBeNull()
+	},
+)

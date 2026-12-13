@@ -1,7 +1,12 @@
 import { parsePackageAppRequestHost } from '#worker/app-base-url.ts'
-import { readPackageAppPrewarmRequest } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
+import { buildPackageAppSubdomainPath } from '@kody-internal/shared/public-urls.ts'
+import {
+	packageAppPrewarmMountParam,
+	readPackageAppPrewarmRequest,
+} from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import {
 	parsePackageAppCustomHostnamePath,
+	parsePackageAppSubdomainPath,
 	servePackageAppRequest,
 } from '#worker/package-runtime/package-app-serve.ts'
 import { readPackageAppAdmission } from './package-app-admission.ts'
@@ -22,11 +27,27 @@ export async function handlePackageAppPrewarm(request: Request, env: Env) {
 	const target = await readPackageAppPrewarmRequest(env, request)
 	if (!target) return notFound()
 	const { username } = host
-	const kodyId = host.kind === 'app-subdomain' ? host.kodyId : username
+	const mount = url.searchParams.get(packageAppPrewarmMountParam)
+	const packagePath =
+		mount === null
+			? parsePackageAppCustomHostnamePath({
+					pathname: '/',
+					username,
+					kodyId: host.kind === 'app-subdomain' ? host.kodyId : username,
+				})
+			: host.kind === 'user-subdomain'
+				? parsePackageAppSubdomainPath({ pathname: mount, username })
+				: null
+	if (
+		!packagePath ||
+		(mount !== null &&
+			mount !== buildPackageAppSubdomainPath({ kodyId: packagePath.kodyId }))
+	)
+		return notFound()
 	const admitted = await readPackageAppAdmission({
 		db: env.APP_DB,
 		handle: username,
-		slug: kodyId,
+		slug: packagePath.kodyId,
 	})
 	const saved = admitted?.lookup?.savedPackage
 	if (
@@ -39,13 +60,8 @@ export async function handlePackageAppPrewarm(request: Request, env: Env) {
 		admitted.source?.serving_commit !== target.commit
 	)
 		return notFound()
-	const packagePath = parsePackageAppCustomHostnamePath({
-		pathname: '/',
-		username,
-		kodyId,
-	})
 	return servePackageAppRequest({
-		request: new Request(new URL('/', url), { method: 'HEAD' }),
+		request: new Request(new URL(mount ?? '/', url), { method: 'HEAD' }),
 		env,
 		owner: { ...admitted.org, email: '' },
 		visitor: null,

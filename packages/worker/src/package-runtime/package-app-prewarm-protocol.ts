@@ -6,6 +6,7 @@ import {
 export const packageAppPrewarmHeader = 'X-Kody-App-Prewarm'
 // Older Workers answer health without executing package code.
 export const packageAppPrewarmPath = '/-/health'
+export const packageAppPrewarmMountParam = 'mount'
 const tokenLifetimeMs = 60_000
 const encoder = new TextEncoder()
 

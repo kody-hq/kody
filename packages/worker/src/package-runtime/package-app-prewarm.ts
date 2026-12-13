@@ -4,7 +4,7 @@ import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { buildPackageAppRootOrigin } from '@kody-internal/shared/public-urls.ts'
+import { resolveHostedPackageAppLocation } from '@kody-internal/shared/public-urls.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -12,6 +12,7 @@ import {
 import {
 	createPackageAppPrewarmHeader,
 	packageAppPrewarmHeader,
+	packageAppPrewarmMountParam,
 	packageAppPrewarmPath,
 } from './package-app-prewarm-protocol.ts'
 
@@ -43,13 +44,16 @@ export async function prewarmPublishedPackageApp(input: {
 		return
 	const org = await getOrgById(env.APP_DB, userId)
 	if (!org) return
-	const origin = buildPackageAppRootOrigin({
-		packageAppOrigin,
+	const { hostedUrl, appBasePath } = resolveHostedPackageAppLocation({
+		packageAppBaseUrl: packageAppOrigin,
+		appBaseUrl: getAppBaseUrl({ env }),
 		username: org.slug,
 		kodyId: getPackageNameLeaf(saved.name),
 	})
-	if (!origin) return
-	const url = new URL(packageAppPrewarmPath, origin).href
+	const endpoint = new URL(packageAppPrewarmPath, hostedUrl)
+	if (appBasePath)
+		endpoint.searchParams.set(packageAppPrewarmMountParam, appBasePath)
+	const url = endpoint.href
 	const header = await createPackageAppPrewarmHeader({
 		secret: env.COOKIE_SECRET,
 		url,

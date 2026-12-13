@@ -113,6 +113,7 @@ async function ensureSchema() {
 export async function setupServedPackageApp(input: {
 	appSource: string
 	prewarm?: boolean
+	kodyId?: string
 	capabilities?: Array<string>
 	credentials?: Record<string, unknown>
 	visitorNeeds?: Array<unknown>
@@ -156,10 +157,11 @@ export async function setupServedPackageApp(input: {
 			.run()
 	}
 	const unique = crypto.randomUUID()
+	const kodyId = input.kodyId ?? 'visitor-app'
 	const savedPackage = {
 		id: `pkg-${unique}`,
-		kodyId: 'visitor-app',
-		name: `@${appSlug}/visitor-app`,
+		kodyId,
+		name: `@${appSlug}/${kodyId}`,
 		sourceId: `source-${unique}`,
 		publishedCommit: `commit-${unique}`,
 		manifestPath: 'package.json',
