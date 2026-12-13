@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	packageAppAdmissionSnapshotKey,
 	packageAppAdmissionSnapshotMaxAgeMs,
@@ -108,6 +109,44 @@ test('a delayed purge removes a competing fill that completes after the first pu
 		expect(kv.delete).toHaveBeenCalledTimes(2)
 		expect(data.has(key)).toBe(false)
 		expect((await read(async () => 'deny')).value).toBe('deny')
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('failed deletes report the stale admission window and keep the purge registered', async () => {
+	vi.useFakeTimers()
+	try {
+		const { kv, key } = setUp()
+		const failure = new Error('KV unavailable')
+		kv.delete.mockRejectedValue(failure)
+		consoleWarn.mockImplementation(() => {})
+		const afterRepurge = vi.fn()
+		const work: Array<Promise<unknown>> = []
+		await runWithDeferredWork(
+			(promise) => work.push(promise),
+			() =>
+				purgePackageAppAdmissionSnapshots(
+					kv as unknown as KVNamespace,
+					[key],
+					afterRepurge,
+				),
+		)
+		await vi.advanceTimersByTimeAsync(5_000)
+		await Promise.all(work)
+		expect(afterRepurge).not.toHaveBeenCalled()
+		for (const phase of ['immediate', 'delayed']) {
+			expect(consoleWarn).toHaveBeenCalledWith(
+				'package-app-admission-snapshot-purge-failed',
+				{
+					phase,
+					snapshotCount: 1,
+					maxSnapshotAgeMs: 60_000,
+					impact: 'Anonymous requests may see stale admission or redirects.',
+				},
+				failure,
+			)
+		}
 	} finally {
 		vi.useRealTimers()
 	}

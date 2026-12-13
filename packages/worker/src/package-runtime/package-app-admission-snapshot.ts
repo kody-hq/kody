@@ -74,17 +74,29 @@ export async function purgePackageAppAdmissionSnapshots(
 ) {
 	const targets = [...new Set(keys)]
 	if (!targets.length) return
-	const purge = () => Promise.all(targets.map((key) => kv.delete(key)))
+	const purge = async (phase: 'immediate' | 'delayed') => {
+		try {
+			await Promise.all(targets.map((key) => kv.delete(key)))
+			return true
+		} catch (error) {
+			console.warn(
+				'package-app-admission-snapshot-purge-failed',
+				{
+					phase,
+					snapshotCount: targets.length,
+					maxSnapshotAgeMs: packageAppAdmissionSnapshotMaxAgeMs,
+					impact: 'Anonymous requests may see stale admission or redirects.',
+				},
+				error,
+			)
+			return false
+		}
+	}
 	void deferWork('package-app-admission-snapshot-repurge-failed', async () => {
 		await new Promise<void>((resolve) =>
 			setTimeout(resolve, snapshotRepurgeDelayMs),
 		)
-		await purge()
-		await afterRepurge?.(targets)
+		if (await purge('delayed')) await afterRepurge?.(targets)
 	})
-	try {
-		await purge()
-	} catch (error) {
-		console.warn('package-app-admission-snapshot-purge-failed', error)
-	}
+	await purge('immediate')
 }
