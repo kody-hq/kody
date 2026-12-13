@@ -126,6 +126,10 @@ test('reloadOnDeploySkew ignores same-release and missing builds', () => {
 	setNavigationLoadArmed(true)
 
 	expect(reloadOnDeploySkew(sameSha)).toBe(false)
+	expect(reloadOnDeploySkew(` ${sameSha.toUpperCase()} `)).toBe(false)
+	expect(reloadOnDeploySkew(newSha.slice(1))).toBe(false)
+	expect(reloadOnDeploySkew(newSha + 'a')).toBe(false)
+	expect(reloadOnDeploySkew('not-a-sha')).toBe(false)
 	resetIsolateState()
 	installBuildMeta(null)
 	expect(reloadOnDeploySkew(newSha)).toBe(false)
