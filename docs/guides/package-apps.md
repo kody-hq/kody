@@ -21,7 +21,8 @@ URL.
 - **Test:** [Local testing with `kody dev`](#local-testing-with-kody-dev) or
   [smoke a published app with `appFetch`](#smoke-with-appfetch).
 - **Access:** [Session handoff](#session-handoff) or
-  [app identity and approvals](#who-the-app-runs-as).
+  [app identity and approvals](#who-the-app-runs-as); choose an
+  [app credential recipe](./credentials.md#app-credential-recipes).
 - **Realtime:** [Send from a package run](#realtime-from-package-runs),
   [connect a browser socket](#connect-a-browser-socket), or
   [configure public sockets](#anonymous-realtime).
@@ -355,24 +356,11 @@ list the names to add.
 `need:<key>` showing `description`. A need names one `kody.credentials` key or
 one capability (run it with `kody.visitorNeed({ need: 'calendar', args })`).
 Capability needs run as the visitor and re-read the live grant on every call.
-Executor credential needs come from `kody.credentials` suppliers, are required
-unless `required: false`, and the visitor picks the credential at consent
-([supplier rules](./credentials.md#choose-who-supplies-a-package-credential)).
-Neither path falls back to the runs-as person; publisher needs are not available
-through `credential.visitor()` or `kody.visitorNeed()`.
-
-```ts
-import { credential, hasScope } from 'kody:runtime'
-
-if (hasScope(request, 'need:calendar')) {
-	const calendar = await credential.visitor('calendar')
-}
-```
-
-`credential.visitor(key)` resolves only the grant's mapping (no defaults or org
-mappings); missing is `credential_unbound`. Keep publisher needs on
-`credential(key)`. Revoking in **Account > Connected apps** applies on the next
-call.
+For a credential need, start with the
+[app credential recipes](./credentials.md#app-credential-recipes). A
+`kody.app.visitorNeeds` entry can alias a declared executor need but is not
+needed for the executor need's own consent scope. Revoking in **Account >
+Connected apps** applies on the next call.
 
 ### See who signed in to your app
 

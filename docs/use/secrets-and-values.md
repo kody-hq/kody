@@ -25,7 +25,7 @@ and
 [same-org target resolver](../../packages/worker/src/mcp/capabilities/secrets/package-scoped-secret-write.ts).
 `packageGet` includes metadata. Package mounts authorize by the module's stamp,
 not the importing package or its input ID
-([mount rules](../guides/credentials.md#secret-mounts-for-bundled-dependents)).
+([mount rules](../guides/credential-migration.md#secret-mounts-for-bundled-dependents)).
 
 `secretSet` stores values already in trusted execution. `expires_at` accepts UTC
 ISO or a date at midnight UTC; omit to preserve, `null` to clear.
@@ -79,9 +79,9 @@ for new code. Existing placeholders follow
 
 ## Legacy placeholders
 
-See [migration](../guides/credentials.md#migrating-from-placeholders). Runtime
-and publish warn on legacy use. The mapped ID wins; name lookup only applies
-without a mapping.
+See [migration](../guides/credential-migration.md#migrating-from-placeholders).
+Runtime and publish warn on legacy use. The mapped ID wins; name lookup only
+applies without a mapping.
 
 ### Mentioning placeholders without resolving them
 

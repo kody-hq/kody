@@ -123,8 +123,9 @@ personal orgs only invite package collaborators through the
 > credentials: declare, map, and lock
 
 A published `supplier: "publisher"` need uses the owner's credential without
-caller substitution. See
-[credential suppliers](./credentials.md#choose-who-supplies-a-package-credential).
+caller substitution. For apps, use the
+[app credential recipes](./credentials.md#app-credential-recipes) to choose
+between the publisher's credential and the visitor's own.
 
 - Write/publish grants still save, but Collaborators, `kody package grant`,
   `packageCollaboratorSet`, `accessGrant`, `inviteCreate`, and
