@@ -286,29 +286,25 @@ test('granted user sees public packages plus granted private ones only', async (
 	expect(JSON.stringify(data)).not.toContain('person-keyed')
 })
 
-test('other signed-in user sees only public packages and no private names', async () => {
-	const env = createEnv()
-	const data = await loadAs(env, {
-		personId: otherPersonId,
-		username: 'other',
-	})
-	expect(data?.isSelf).toBe(false)
-	expect(packageIds(data)).toEqual(['public-notes'])
-	expect(packagePayload(data)).toEqual([{ kodyId: 'public-notes' }])
-	expect(JSON.stringify(data)).not.toContain('private-notes')
-	expect(JSON.stringify(data)).not.toContain('shared-notes')
-	expect(JSON.stringify(data)).not.toContain('isPrivate')
-})
-
-test('anonymous viewer sees only public packages and no private names', async () => {
-	const env = createEnv()
-	const data = await loadAs(env, null)
-	expect(data?.loggedIn).toBe(false)
-	expect(data?.isSelf).toBe(false)
-	expect(packageIds(data)).toEqual(['public-notes'])
-	expect(packagePayload(data)).toEqual([{ kodyId: 'public-notes' }])
-	expect(JSON.stringify(data)).not.toContain('private-notes')
-	expect(JSON.stringify(data)).not.toContain('shared-notes')
-	expect(JSON.stringify(data)).not.toContain('person-keyed')
-	expect(JSON.stringify(data)).not.toContain('isPrivate')
-})
+test.each([
+	{ viewer: { personId: otherPersonId, username: 'other' }, loggedIn: true },
+	{ viewer: null, loggedIn: false },
+])(
+	'unrelated visitors see only public packages without private metadata (logged in: $loggedIn)',
+	async ({ viewer, loggedIn }) => {
+		const data = await loadAs(createEnv(), viewer)
+		expect(data?.loggedIn).toBe(loggedIn)
+		expect(data?.isSelf).toBe(false)
+		expect(packagePayload(data)).toEqual([{ kodyId: 'public-notes' }])
+		const serialized = JSON.stringify(data)
+		for (const hidden of [
+			'private-notes',
+			'private-plain',
+			'shared-notes',
+			'person-keyed',
+			'isPrivate',
+		]) {
+			expect(serialized).not.toContain(hidden)
+		}
+	},
+)

@@ -17,30 +17,33 @@ test('Google authorize host requires scopes and supplies openid defaults', () =>
 	expect(defaultScopesForAuthorizeHost('github.com')).toEqual([])
 })
 
-test('resolveAuthorizeRequestScopes keeps explicit scopes and fills Google defaults when empty', () => {
-	expect(
-		resolveAuthorizeRequestScopes({
+test.each([
+	[
+		{
 			scopes: ['https://www.googleapis.com/auth/calendar.readonly'],
 			authorizeHost: 'accounts.google.com',
 			fillDefaults: true,
-		}),
-	).toEqual({
-		ok: true,
-		scopes: ['https://www.googleapis.com/auth/calendar.readonly'],
-		filledFromDefaults: false,
-	})
-
-	expect(
-		resolveAuthorizeRequestScopes({
-			scopes: [],
-			authorizeHost: 'accounts.google.com',
-			fillDefaults: true,
-		}),
-	).toEqual({
-		ok: true,
-		scopes: ['openid', 'email', 'profile'],
-		filledFromDefaults: true,
-	})
+		},
+		{
+			ok: true,
+			scopes: ['https://www.googleapis.com/auth/calendar.readonly'],
+			filledFromDefaults: false,
+		},
+	],
+	[
+		{ scopes: [], authorizeHost: 'accounts.google.com', fillDefaults: true },
+		{
+			ok: true,
+			scopes: ['openid', 'email', 'profile'],
+			filledFromDefaults: true,
+		},
+	],
+	[
+		{ scopes: [], authorizeHost: 'github.com', fillDefaults: true },
+		{ ok: true, scopes: [], filledFromDefaults: false },
+	],
+] as const)('resolves OAuth scopes for %j', (request, expected) => {
+	expect(resolveAuthorizeRequestScopes(request)).toEqual(expected)
 })
 
 test('resolveAuthorizeRequestScopes refuses empty scopes for requiring hosts without defaults', () => {
@@ -53,16 +56,6 @@ test('resolveAuthorizeRequestScopes refuses empty scopes for requiring hosts wit
 	if (result.ok) return
 	expect(result.error).toContain('requires OAuth scopes')
 	expect(result.error).toContain('will not redirect')
-})
-
-test('resolveAuthorizeRequestScopes allows empty scopes for hosts that do not require them', () => {
-	expect(
-		resolveAuthorizeRequestScopes({
-			scopes: [],
-			authorizeHost: 'github.com',
-			fillDefaults: true,
-		}),
-	).toEqual({ ok: true, scopes: [], filledFromDefaults: false })
 })
 
 test('resolveAuthorizeRequestScopes can refuse empty Google scopes when fillDefaults is off', () => {

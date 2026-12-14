@@ -27,7 +27,7 @@ vi.mock('#app/account-packages-data.ts', () => ({
 		mockModule.reloadAccountPackagesAfterWrite(...args),
 }))
 
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerIsSavedPackageOrgOwner: vi.fn(async () => mockModule.viewerIsOrgOwner),
 }))
 

@@ -5,12 +5,11 @@ import { deterministicEmbedding } from '#worker/vectorize/embedding.ts'
 
 import { searchUnified, type PackageSearchRow } from './search.ts'
 import {
-	hydrateTopPackageMatches,
 	packageSearchEntityPlugin,
 	selectPromotedPackageExportCandidates,
 } from './search-entity-plugins/package.ts'
 import { resolveJevSearchRecallLimit } from './search-jev-rerank.ts'
-import type { PackageActionMatch, SearchMatch } from './search-format-types.ts'
+import type { PackageActionMatch } from './search-format-types.ts'
 
 function createPackageExportProjection(
 	subpath: string,
@@ -320,46 +319,7 @@ test('searchUnified promotes close sibling exports on alias terms and surfaces t
 	)
 })
 
-test('searchUnified hydrates lean package rows before promoting export candidates', async () => {
-	const homeControls = {
-		id: 'home-controls-pkg',
-		kodyId: 'home-controls',
-		description: 'Home controls package.',
-	}
-	const hydrate = vi.fn(async () => ({
-		projection: packageRow({
-			...homeControls,
-			tags: ['home', 'shades'],
-			exports: [
-				exportFn(
-					'./bond-area-shades',
-					'setBondAreaShades',
-					'Dim bond area shades for evening.',
-				),
-			],
-		}).projection,
-		readmeSnippet: null,
-	}))
-	const result = await searchPackages('bond area shades set', [
-		packageRow({
-			...homeControls,
-			tags: ['home', 'shades', 'bond-area-shades'],
-			searchText: 'bond area shades',
-			readmeSnippet: null,
-			hydrate,
-		}),
-	])
-	expect(hydrate).toHaveBeenCalled()
-	expect(
-		result.matches.some(
-			(match) =>
-				match.type === 'package' &&
-				match.exportSubpath === './bond-area-shades',
-		),
-	).toBe(true)
-})
-
-test('hydrateTopPackageMatches keeps export hits aligned with exportSubpath', async () => {
+test('searchUnified hydrates lean package rows and promotes only the matching export with its README', async () => {
 	const homeControls = {
 		id: 'home-controls-pkg',
 		kodyId: 'home-controls',
@@ -388,39 +348,21 @@ test('hydrateTopPackageMatches keeps export hits aligned with exportSubpath', as
 			truncated: false,
 		},
 	}))
-	const match: Extract<SearchMatch, { type: 'package' }> = {
-		type: 'package',
-		packageId: 'home-controls-pkg',
-		kodyId: 'home-controls',
-		name: '@kody/home-controls',
-		title: '@kody/home-controls setBondAreaShades',
-		description: 'Dim bond area shades.',
-		tags: ['home'],
-		hasApp: false,
-		hidden: false,
-		exportSubpath: './bond-area-shades',
-		actionMatches: [
-			{
-				subpath: './bond-area-shades',
-				description: 'Dim bond area shades.',
-				typeDefinition: null,
-				functions: [
-					{
-						name: 'setBondAreaShades',
-						description: 'Dim bond area shades.',
-						typeDefinition: null,
-					},
-				],
-				score: 0.9,
-				matchedTerms: ['bond', 'area', 'shades'],
-			},
-		],
-	}
-	await hydrateTopPackageMatches({
-		query: 'bond area shades set',
-		matches: [match],
-		rows: [packageRow({ ...homeControls, readmeSnippet: null, hydrate })],
-	})
+	const result = await searchPackages('bond area shades set', [
+		packageRow({
+			...homeControls,
+			tags: ['home', 'shades', 'bond-area-shades'],
+			searchText: 'bond area shades',
+			readmeSnippet: null,
+			hydrate,
+		}),
+	])
+	const match = result.matches.find(
+		(entry) =>
+			entry.type === 'package' && entry.exportSubpath === './bond-area-shades',
+	)
+	if (match?.type !== 'package')
+		throw new Error('Expected the matching export in ranked results')
 	expect(hydrate).toHaveBeenCalled()
 	expect(match.actionMatches).toEqual([
 		expect.objectContaining({

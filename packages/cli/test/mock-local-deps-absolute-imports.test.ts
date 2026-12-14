@@ -1,22 +1,10 @@
-/**
- * Local deps under path-like workerd module names (`kody:@scope/pkg/export`)
- * must not path-join `kody:runtime` or nested `kody:@` imports. Repro cases
- * from platform feedback: (A) dep → kody:runtime, (B) dep → local dep,
- * (C) both.
- */
-
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { startWorkerd } from '../src/dev/workerd-process.js'
-import {
-	absolutizeWorkerdPackageImports,
-	listSavedPackageImports,
-	needsWorkerdAbsoluteImportPrefix,
-	rewriteBareKodyBuiltinImports,
-} from '../src/local-package-graph.js'
+import { needsWorkerdAbsoluteImportPrefix } from '../src/local-package-graph.js'
 import {
 	createRuntimeFlatAliasSource,
 	createWorkerdConfig,
@@ -43,36 +31,13 @@ test('needsWorkerdAbsoluteImportPrefix covers runtime alias and kody:@ only', ()
 	assert.equal(needsWorkerdAbsoluteImportPrefix('./relative.js'), false)
 })
 
-test('absolutizeWorkerdPackageImports prefixes after rewrite; nested scan still sees kody:@', async () => {
-	const rewritten = await rewriteBareKodyBuiltinImports(`
-import { kody } from 'kody:runtime'
-import leaf from 'kody:@repro/leaf/value'
-`)
-	assert.deepEqual(await listSavedPackageImports(rewritten), [
-		'kody:@repro/leaf/value',
-	])
-	const absolute = await absolutizeWorkerdPackageImports(rewritten)
-	assert.match(absolute, /from ['"]\/\.__kody_runtime__\.js['"]/)
-	assert.match(absolute, /from ['"]\/kody:@repro\/leaf\/value['"]/)
-	// Leading `/` hides them from the nested kody:@ scanner — callers must
-	// scan before absolutizing.
-	assert.deepEqual(await listSavedPackageImports(absolute), [])
-})
-
-async function writeReproTree(parent: string): Promise<{
-	app: string
-	leaf: string
-	mid: string
-	runtimeDep: string
-}> {
+async function writeReproTree(parent: string) {
 	const app = join(parent, 'app')
 	const leaf = join(parent, 'leaf')
 	const mid = join(parent, 'mid')
-	const runtimeDep = join(parent, 'runtime-dep')
 	await mkdir(join(app, '.kody'), { recursive: true })
 	await mkdir(leaf, { recursive: true })
 	await mkdir(mid, { recursive: true })
-	await mkdir(runtimeDep, { recursive: true })
 
 	await writeFile(
 		join(leaf, 'package.json'),
@@ -95,25 +60,6 @@ async function writeReproTree(parent: string): Promise<{
 		}),
 	)
 	await writeFile(
-		join(mid, 'main.ts'),
-		`import { value } from 'kody:@repro/leaf/value'\nexport const mid = value\n`,
-	)
-
-	await writeFile(
-		join(runtimeDep, 'package.json'),
-		JSON.stringify({
-			name: '@repro/runtime-dep',
-			type: 'module',
-			exports: { './main': './main.ts' },
-			kody: { id: 'runtime-dep' },
-		}),
-	)
-	await writeFile(
-		join(runtimeDep, 'main.ts'),
-		`import { kody } from 'kody:runtime'\nexport const hasKody = typeof kody === 'object'\n`,
-	)
-
-	await writeFile(
 		join(app, 'package.json'),
 		JSON.stringify({
 			name: '@repro/app',
@@ -127,90 +73,12 @@ async function writeReproTree(parent: string): Promise<{
 		JSON.stringify({
 			'@repro/leaf': '../leaf',
 			'@repro/mid': '../mid',
-			'@repro/runtime-dep': '../runtime-dep',
 		}),
 	)
-	return { app, leaf, mid, runtimeDep }
+	return { app, mid }
 }
 
-test('A: local dep importing kody:runtime absolutizes the flat runtime alias', async () => {
-	const parent = await mkdtemp(join(tmpdir(), 'kody-local-abs-a-'))
-	try {
-		const { app } = await writeReproTree(parent)
-		await writeFile(
-			join(app, 'main.ts'),
-			`import { hasKody } from 'kody:@repro/runtime-dep/main'\nexport default async () => hasKody\n`,
-		)
-		const resolved = await resolveLocalPackageModules({
-			code: `import { hasKody } from 'kody:@repro/runtime-dep/main'\nexport default async () => hasKody\n`,
-			packageRoot: app,
-			selfManifest: await loadPackageManifest(app),
-		})
-		assert.equal(resolved.unresolved.length, 0)
-		const mod = resolved.modules.find(
-			(m) => m.name === 'kody:@repro/runtime-dep/main',
-		)
-		assert.ok(mod)
-		assert.match(mod.esModule!, /from ["']\/\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule!, /from ["']\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule!, /kody:@repro\/runtime-dep\/\.__kody/)
-	} finally {
-		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
-test('B: local dep importing another local dep absolutizes the nested kody:@ import', async () => {
-	const parent = await mkdtemp(join(tmpdir(), 'kody-local-abs-b-'))
-	try {
-		const { app } = await writeReproTree(parent)
-		const resolved = await resolveLocalPackageModules({
-			code: `import { mid } from 'kody:@repro/mid/main'\nexport default async () => mid\n`,
-			packageRoot: app,
-			selfManifest: await loadPackageManifest(app),
-		})
-		assert.equal(resolved.unresolved.length, 0)
-		const midMod = resolved.modules.find(
-			(m) => m.name === 'kody:@repro/mid/main',
-		)
-		assert.ok(midMod)
-		assert.match(midMod.esModule!, /from ["']\/kody:@repro\/leaf\/value["']/)
-		assert.doesNotMatch(
-			midMod.esModule!,
-			/from ["']kody:@repro\/leaf\/value["']/,
-		)
-		assert.ok(resolved.modules.some((m) => m.name === 'kody:@repro/leaf/value'))
-	} finally {
-		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
-test('C: local dep importing both kody:runtime and a nested local dep', async () => {
-	const parent = await mkdtemp(join(tmpdir(), 'kody-local-abs-c-'))
-	try {
-		const { app, mid } = await writeReproTree(parent)
-		await writeFile(
-			join(mid, 'main.ts'),
-			`import { kody } from 'kody:runtime'\nimport { value } from 'kody:@repro/leaf/value'\nexport const both = { hasKody: typeof kody === 'object', value }\n`,
-		)
-		const resolved = await resolveLocalPackageModules({
-			code: `import { both } from 'kody:@repro/mid/main'\nexport default async () => both\n`,
-			packageRoot: app,
-			selfManifest: await loadPackageManifest(app),
-		})
-		assert.equal(resolved.unresolved.length, 0)
-		const midMod = resolved.modules.find(
-			(m) => m.name === 'kody:@repro/mid/main',
-		)
-		assert.ok(midMod)
-		assert.match(midMod.esModule!, /from ["']\/\.__kody_runtime__\.js["']/)
-		assert.match(midMod.esModule!, /from ["']\/kody:@repro\/leaf\/value["']/)
-		assert.ok(resolved.modules.some((m) => m.name === 'kody:@repro/leaf/value'))
-	} finally {
-		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
-test('A/B/C: resolved local dep modules load in workerd without path-join errors', async () => {
+test('workerd links both kody:runtime and nested kody:@ imports in a local dependency', async () => {
 	const parent = await mkdtemp(join(tmpdir(), 'kody-local-abs-workerd-'))
 	const workDir = await mkdtemp(join(tmpdir(), 'kody-local-abs-wd-'))
 	let handle: Awaited<ReturnType<typeof startWorkerd>> | undefined

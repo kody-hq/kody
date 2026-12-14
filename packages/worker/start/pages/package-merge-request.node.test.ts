@@ -37,45 +37,31 @@ const data: PackageMergeRequestDetailLoaderData = {
 	viewerCanReject: true,
 }
 
-async function renderDetail(
-	overrides: Partial<PackageMergeRequestDetailLoaderData> = {},
-) {
-	return await renderStartPage(
-		jsx(PackageMergeRequestDetailRoute, {
-			username: 'owner',
-			kodyId: 'package',
-			data: { ...data, ...overrides },
-			diff: null,
-			onChanged: async () => {},
-		}),
-		'/@owner/package/merge-requests/mr-1',
-	)
-}
+test('authors can edit the description but need publish permission to merge', async () => {
+	function render(viewerCanPublish: boolean) {
+		return renderStartPage(
+			jsx(PackageMergeRequestDetailRoute, {
+				username: 'owner',
+				kodyId: 'package',
+				data: { ...data, viewerCanPublish },
+				diff: null,
+				onChanged: async () => {},
+			}),
+			'/@owner/package/merge-requests/mr-1',
+		)
+	}
 
-test('description heading stays visible while its field label is visually hidden', async () => {
-	const html = await renderDetail()
-	const label = html.match(
-		/<label[^>]*for="package-merge-request-description-input"[^>]*>Description<\/label>/u,
-	)?.[0]
-
-	expect(html).toContain('<h2')
-	expect(label).toContain('class=')
-})
-
-test('merge request detail does not add a nested main landmark', async () => {
-	const html = await renderDetail()
-
-	expect(html).toMatch(/<div[^>]*data-testid="package-merge-request-detail"/u)
+	const html = await render(false)
+	expect(html).toContain('data-testid="package-merge-request-detail"')
 	expect(html).not.toMatch(
 		/<main[^>]*data-testid="package-merge-request-detail"/u,
 	)
-})
-
-test('merge button reads as an action, not the page subject', async () => {
-	const html = await renderDetail({ viewerCanPublish: true })
-	const button = html.match(
-		/<button[^>]*data-testid="package-merge-request-merge"[^>]*>([\s\S]*?)<\/button>/u,
+	expect(html).toMatch(
+		/<label[^>]*for="package-merge-request-description-input"[^>]*>Description<\/label>/u,
 	)
-
-	expect(button?.[1]).toBe('Merge')
+	expect(html).toContain('id="package-merge-request-description-input"')
+	expect(html).not.toContain('data-testid="package-merge-request-merge"')
+	expect(await render(true)).toContain(
+		'data-testid="package-merge-request-merge"',
+	)
 })

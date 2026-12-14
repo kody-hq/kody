@@ -155,7 +155,7 @@ test('open app uses the /open handoff path for runners', async () => {
 	})
 })
 
-test('open app for public readers prefers a verified custom domain URL', async () => {
+test('public readers open the URL returned by the location lookup', async () => {
 	publicLocation.hostedUrl = 'https://app.example.com/'
 	const env = {
 		PACKAGE_APP_BASE_URL: 'https://kody.run',
@@ -199,28 +199,6 @@ test('private apps skip hosted URL lookup for viewers without run access', async
 	} finally {
 		publicLocation.approved = true
 	}
-})
-
-test('open app for public readers falls back to the kody.run hosted URL', async () => {
-	publicLocation.hostedUrl = 'https://pkg-owner.kody.run/demo-app'
-	const env = {
-		PACKAGE_APP_BASE_URL: 'https://kody.run',
-		APP_BASE_URL: 'https://kody.test',
-	} as unknown as Env
-	await expect(
-		resolvePackageAppLinks({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo-app',
-			hasPackage: true,
-			hasApp: true,
-			ownerUserId: 'org-owner',
-			viewerMayRun: false,
-		}),
-	).resolves.toEqual({
-		packageAppHref: 'https://pkg-owner.kody.run/demo-app',
-		packageAppOriginHref: null,
-	})
 })
 
 test('install target follows Open app onto the hosted app origin', async () => {

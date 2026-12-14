@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { JobsServiceContract } from '@kody-internal/shared/jobs/rpc.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { defaultExecutionResponseLimitBytes } from '#mcp/executor.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -118,4 +119,28 @@ test('the api tool registers for signed-in callers and runs operations', async (
 	expect(proxy.isError).toBe(true)
 	expect(proxy.structuredContent.error?.code).toBe('invalid_request')
 	expectMcpToolStructuredContent(apiToolOutputSchema, proxy.structuredContent)
+})
+
+test('the api tool compacts JSON display without truncating structured content', async () => {
+	const pending = { status: 'in_progress', run_id: '' } as const
+	const payload = {
+		...pending,
+		run_id: 'x'.repeat(
+			defaultExecutionResponseLimitBytes - JSON.stringify(pending).length,
+		),
+	}
+	const agent = await createAgent({ runJobNowFollow: async () => payload })
+	const result = await agent.handler()({
+		operationId: 'jobRunNow',
+		params: { id: 'job-123' },
+	})
+
+	expect(result.isError).toBeUndefined()
+	expect(result.content).toEqual([
+		{ type: 'text', text: JSON.stringify(payload) },
+	])
+	expect(result.structuredContent).toEqual({
+		operationId: 'jobRunNow',
+		result: payload,
+	})
 })

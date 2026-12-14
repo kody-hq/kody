@@ -9,14 +9,11 @@ test('executionContextUpdate rejects the removed grant.credentials field', () =>
 	)
 })
 
-test('executionContextUpdate still accepts a grant patch without credentials', () => {
-	expect(
-		grantPatchSchema.safeParse({ egress: { mode: 'public' } }).success,
-	).toBe(true)
-})
-
-test('executionContextUpdate accepts null grant.limits.timeoutMs to clear an override', () => {
-	expect(
-		grantPatchSchema.safeParse({ limits: { timeoutMs: null } }).success,
-	).toBe(true)
+test('executionContextUpdate accepts egress changes and clearing the timeout override', () => {
+	for (const patch of [
+		{ egress: { mode: 'public' } },
+		{ limits: { timeoutMs: null } },
+	]) {
+		expect(grantPatchSchema.parse(patch)).toEqual(patch)
+	}
 })

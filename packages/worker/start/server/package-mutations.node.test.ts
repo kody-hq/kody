@@ -66,7 +66,7 @@ vi.mock('../../src/app/account-package-delete.ts', () => ({
 vi.mock('../../src/app/account-package-adopt.ts', () => ({
 	adoptAccountPackageFork: state.operation,
 }))
-vi.mock('../../src/app/package-merge-requests.ts', () => ({
+vi.mock('#worker/package-capabilities/package-merge-requests.ts', () => ({
 	mergePackageMergeRequest: state.mergePackageMergeRequest,
 }))
 vi.mock('../../src/package-registry/repo.ts', () => ({

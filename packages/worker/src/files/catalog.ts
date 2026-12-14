@@ -374,11 +374,18 @@ export class FileCatalog<T extends FileMetadata> {
 		this.storage.sql.exec('DELETE FROM file_catalog WHERE id=?', id)
 	}
 	page(parentId: string | null, cursor?: string, includeTrash = false) {
-		const after = cursor ? this.get(cursor) : undefined
+		const after = cursor ? this.transferMetadata(cursor) : null
 		if (cursor && !after) throw new Error('Invalid directory cursor.')
 		const rows = this.storage.sql
-			.exec<{ id: string }>(
-				'SELECT id FROM visible_file_catalog WHERE parent_id IS ? AND (? OR trashed=0) AND (name COLLATE NOCASE,id)>(?,?) ORDER BY name COLLATE NOCASE,id LIMIT 101',
+			.exec<{ id: string; data: string; head: string | null; count: number }>(
+				`SELECT c.id,c.data,h.data AS head,(SELECT COUNT(*) FROM file_history WHERE file_id=c.id) AS count
+				FROM (
+					SELECT id,name,data FROM visible_file_catalog
+					WHERE parent_id IS ? AND (? OR trashed=0) AND (name COLLATE NOCASE,id)>(?,?)
+					ORDER BY name COLLATE NOCASE,id LIMIT 101
+				) c
+				LEFT JOIN file_history h ON h.file_id=c.id AND h.id=json_extract(c.data,'$.revisionId')
+				ORDER BY c.name COLLATE NOCASE,c.id`,
 				parentId,
 				includeTrash ? 1 : 0,
 				after?.name ?? '',
@@ -386,14 +393,15 @@ export class FileCatalog<T extends FileMetadata> {
 			)
 			.toArray()
 		return {
-			files: rows.slice(0, 100).map((row) => {
-				const file = this.get(row.id)!
-				return {
-					...file,
-					revisions: file.revisions.filter((r) => r.id === file.revisionId),
-					historyCursor: undefined,
-				}
-			}),
+			files: rows.slice(0, 100).map(
+				(row) =>
+					({
+						...JSON.parse(row.data),
+						revisions: row.head ? [JSON.parse(row.head)] : [],
+						historyCursor: undefined,
+						revisionCount: row.count,
+					}) as T,
+			),
 			nextCursor: rows.length > 100 ? rows[99]!.id : null,
 		}
 	}

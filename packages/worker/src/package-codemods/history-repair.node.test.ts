@@ -26,7 +26,7 @@ vi.mock('#worker/repo/source-sync.ts', () => ({
 vi.mock('./engine.ts', () => ({
 	publishCodemodBranchCommit: mocks.publishCodemodBranchCommit,
 }))
-vi.mock('#worker/app/package-merge-requests.ts', () => ({
+vi.mock('#worker/package-capabilities/package-merge-requests.ts', () => ({
 	openKodyPackageMergeRequest: mocks.openKodyPackageMergeRequest,
 }))
 vi.mock('#worker/package-registry/service.ts', () => ({

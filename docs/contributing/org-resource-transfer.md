@@ -278,8 +278,11 @@ refuse. Then, in order:
    `OPERATOR_BACKUPS` R2 bucket. Apply fails closed when the binding is missing.
 3. Copy OAuth app logos under the target owner.
 4. Copy every moved package, job, and storage bucket's StorageRunner. KV values
-   travel by structured clone, so Dates, Maps, and typed arrays survive. Then
-   verify KV entry counts and SQL row counts per table.
+   travel by structured clone, so Dates, Maps, and typed arrays survive. Stage
+   SQL rows in pages, then restore the schema and rows in a single target SQL
+   transaction. Defer foreign keys while loading all tables (including cycles)
+   and validate them before finishing the copy. Then verify KV entry counts and
+   SQL row counts per table.
 5. Stage McpClientHub servers (tokens included) in the target hub in one storage
    write. A staged server is not registered, so nothing (not even a hub restart,
    which redials every registered server) can connect it before commit. An undo

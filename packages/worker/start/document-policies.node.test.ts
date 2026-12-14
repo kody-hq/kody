@@ -29,11 +29,9 @@ async function run(
 	path: string,
 	handlerType: 'router' | 'serverFn' = 'router',
 	method = 'GET',
+	response = new Response('native document'),
 ) {
 	const request = new Request(`https://kody.test${path}`, { method })
-	const response = new Response('native document', {
-		headers: { 'Set-Cookie': 'session=existing; HttpOnly' },
-	})
 	const next = vi.fn((options?: { context?: unknown }) => ({
 		request,
 		pathname: new URL(request.url).pathname,
@@ -55,7 +53,11 @@ test.each([
 ])(
 	'organization access for %s belongs to the native route or protocol',
 	async (path) => {
-		const { next } = await run(path)
+		const { next, result, response } = await run(path)
+		if (result instanceof Response)
+			throw new Error('Expected native middleware result')
+		expect(result.response).toBe(response)
+		expect(result.response.headers.getSetCookie()).toEqual([])
 		expect(next).toHaveBeenCalledWith()
 	},
 )
@@ -65,12 +67,27 @@ test('RPC bypasses document org policy and outer write lease', async () => {
 	expect(mocks.lease).not.toHaveBeenCalled()
 })
 test('native middleware preserves result context and appends referral to final cookies', async () => {
-	const { result } = await run('/signup?ref=ada')
+	const { result } = await run(
+		'/signup?ref=Ada',
+		'router',
+		'GET',
+		new Response('redirecting', {
+			status: 302,
+			headers: {
+				Location: '/account',
+				'Set-Cookie': 'session=existing; HttpOnly',
+				'Cache-Control': 'public, max-age=60',
+			},
+		}),
+	)
 	if (result instanceof Response)
 		throw new Error('Expected native middleware result')
+	expect(result.response.status).toBe(302)
+	expect(result.response.headers.get('Location')).toBe('/account')
+	expect(await result.response.text()).toBe('redirecting')
 	expect(result.response.headers.getSetCookie()).toEqual([
 		'session=existing; HttpOnly',
-		expect.stringContaining('kody_ref=ada;'),
+		'kody_ref=ada; Path=/; Max-Age=604800; SameSite=Lax; Secure',
 	])
 	expect(result.response.headers.get('Cache-Control')).toBe('no-store')
 	expect(result.context).toEqual({})

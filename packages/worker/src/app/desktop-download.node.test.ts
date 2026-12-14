@@ -1,12 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
-	desktopAssetDownloadUrl,
-	desktopInstallerAsset,
 	defaultDesktopArch,
 	desktopArchFromClientHints,
 	desktopDownloadChoice,
 	desktopDownloadHref,
-	explicitDesktopDownloadTarget,
 	resolveDesktopArch,
 	versionFromDesktopLatestLocation,
 	versionFromDesktopReleaseTag,
@@ -26,20 +23,6 @@ const safariMac =
 	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'
 const chromeWindows =
 	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0'
-
-test('both overrides name a build; either alone does not', () => {
-	expect(
-		explicitDesktopDownloadTarget({ platform: 'macos', arch: 'aarch64' }),
-	).toEqual({ platform: 'mac', arch: 'arm64' })
-	expect(
-		explicitDesktopDownloadTarget({ platform: 'windows', arch: 'amd64' }),
-	).toEqual({ platform: 'win', arch: 'x64' })
-	expect(explicitDesktopDownloadTarget({ platform: 'mac' })).toBeNull()
-	expect(explicitDesktopDownloadTarget({ arch: 'x64' })).toBeNull()
-	expect(
-		explicitDesktopDownloadTarget({ platform: 'ios', arch: 'arm64' }),
-	).toBeNull()
-})
 
 test('an unhinted Mac defaults to Apple Silicon; overrides and hints win', () => {
 	const mac = desktopDownloadChoice({ userAgent: safariMac })
@@ -120,46 +103,6 @@ test('reads the latest tag from the releases page redirect', () => {
 	expect(versionFromDesktopLatestLocation(null)).toBeNull()
 })
 
-test('Mac downloads the arch-specific DMG', () => {
-	expect(
-		desktopInstallerAsset('0.1.26', { platform: 'mac', arch: 'arm64' }),
-	).toEqual({
-		version: '0.1.26',
-		assetName: 'Kody-0.1.26-mac-arm64.dmg',
-	})
-	expect(
-		desktopAssetDownloadUrl({
-			version: '0.1.26',
-			assetName: 'Kody-0.1.26-mac-arm64.dmg',
-		}),
-	).toBe(macArmDmgUrl)
-})
-
-test('Windows downloads the App Installer file that keeps the MSIX updated', () => {
-	expect(
-		desktopInstallerAsset('0.1.74', { platform: 'win', arch: 'arm64' }),
-	).toEqual({ version: '0.1.74', assetName: 'Kody-win-arm64.appinstaller' })
-})
-
-test('Linux downloads the AppImage for its architecture', async () => {
-	expect(
-		desktopInstallerAsset('0.1.83', { platform: 'linux', arch: 'arm64' }),
-	).toEqual({
-		version: '0.1.83',
-		assetName: 'Kody-0.1.83-linux-arm64.AppImage',
-	})
-	const handler = createDesktopDownloadHandler({
-		fetchLatestVersion: async () => '0.1.83',
-	})
-	const response = await handler({
-		request: new Request('https://kody.codes/download?platform=linux&arch=x64'),
-	})
-	expect(response?.status).toBe(302)
-	expect(response?.headers.get('Location')).toBe(
-		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.83/Kody-0.1.83-linux-x86_64.AppImage',
-	)
-})
-
 test('resolves the installer while the GitHub REST API is rate limited', async () => {
 	const fetchMock = vi.fn(
 		async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -182,6 +125,7 @@ test('resolves the installer while the GitHub REST API is rate limited', async (
 	const response = await createDesktopDownloadHandler()({
 		request: new Request('https://kody.codes/download?platform=linux&arch=x64'),
 	})
+	expect(response?.status).toBe(302)
 	expect(response?.headers.get('Location')).toBe(
 		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.83/Kody-0.1.83-linux-x86_64.AppImage',
 	)
@@ -193,14 +137,28 @@ test('download handler redirects an explicit build and leaves the rest to the pa
 		fetchLatestVersion: async () => '0.1.26',
 	})
 
-	const asset = await handler({
-		request: new Request('https://kody.codes/download?platform=mac&arch=arm64'),
-	})
+	const download = (target: string) =>
+		handler({
+			request: new Request(`https://kody.codes/download?${target}`),
+		})
+	const asset = await download('platform=macos&arch=aarch64')
 	expect(asset?.status).toBe(302)
 	expect(asset?.headers.get('Location')).toBe(macArmDmgUrl)
 	expect(asset?.headers.get('Cache-Control')).toBe('private, max-age=300')
 	expect(asset?.headers.get('X-Robots-Tag')).toBe('noindex, nofollow')
 
+	const windows = await download('platform=windows&arch=amd64')
+	expect(windows?.headers.get('Location')).toBe(
+		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.26/Kody-win-x64.appinstaller',
+	)
+	const armWindows = await download('platform=win&arch=arm64')
+	expect(armWindows?.headers.get('Location')).toBe(
+		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.26/Kody-win-arm64.appinstaller',
+	)
+	const linux = await download('platform=linux&arch=arm64')
+	expect(linux?.headers.get('Location')).toBe(
+		'https://github.com/kody-hq/kody-desktop/releases/download/v0.1.26/Kody-0.1.26-linux-arm64.AppImage',
+	)
 	const page = await handler({
 		request: new Request('https://kody.codes/download?page=1'),
 	})

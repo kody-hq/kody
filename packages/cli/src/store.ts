@@ -1,15 +1,25 @@
 import {
 	chmodSync,
+	closeSync,
+	existsSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
+	renameSync,
+	statSync,
 	unlinkSync,
 	writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import { defaultApiUrl, defaultMcpUrl, isPairedApiUrl } from './defaults.js'
-import { KeychainTimeoutError, createKeyringEntry } from './keyring-entry.js'
+import {
+	KeychainTimeoutError,
+	createKeyringEntry,
+	keychainTimeoutMs,
+} from './keyring-entry.js'
 
 export { secretServiceKeyringOptions } from './keyring-entry.js'
 
@@ -225,11 +235,23 @@ export function createFileBackend(path: string): SecretBackend {
 		},
 		set(value: string) {
 			mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-			writeFileSync(path, value, { mode: 0o600 })
+			// Readers in other processes see the old file or the new one, never a partial write.
+			const temp = join(dirname(path), `.kody-${randomUUID()}.tmp`)
 			try {
-				chmodSync(path, 0o600)
-			} catch {
-				// Windows cannot apply POSIX modes.
+				writeFileSync(temp, value, { mode: 0o600 })
+				try {
+					chmodSync(temp, 0o600)
+				} catch {
+					// Windows cannot apply POSIX modes.
+				}
+				renameSync(temp, path)
+			} catch (error) {
+				try {
+					unlinkSync(temp)
+				} catch {
+					// already renamed or never created
+				}
+				throw error
 			}
 		},
 		delete() {
@@ -301,6 +323,251 @@ export function resolveBackend(
 	} catch {
 		return fileBackendFor(mcpUrl, resolution)
 	}
+}
+
+const heldStoreLocks = new Map<string, number>()
+// A holder may sit in a Keychain approval dialog for keychainTimeoutMs().
+const storeLockWaitMs = () => keychainTimeoutMs() + 30_000
+// Only a lock with no pid (holder died between create and write) ages out.
+const storeLockNoPidStaleMs = 10_000
+
+function sleepSync(ms: number) {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/** Lock file guarding one storage target; null for injected in-memory backends. */
+function storeLockPath(
+	target: string,
+	backend: SecretBackend | undefined,
+	resolution: StoreResolution | undefined,
+): string | null {
+	if (backend) return backend.path ? `${backend.path}.lock` : null
+	return `${fileBackendFor(target, resolution).path}.lock`
+}
+
+/**
+ * Serialize read-modify-write of one storage target across processes (and
+ * reentrant within this one) so concurrent `kody` runs cannot drop each
+ * other's logins.
+ */
+function withStoreLock<T>(lockPath: string | null, work: () => T): T {
+	if (!lockPath) return work()
+	const depth = heldStoreLocks.get(lockPath) ?? 0
+	if (depth === 0) acquireStoreLock(lockPath)
+	heldStoreLocks.set(lockPath, depth + 1)
+	try {
+		return work()
+	} finally {
+		if (depth === 0) {
+			heldStoreLocks.delete(lockPath)
+			try {
+				unlinkSync(lockPath)
+			} catch {
+				// a stale-lock sweep in another process already removed it
+			}
+		} else heldStoreLocks.set(lockPath, depth)
+	}
+}
+
+function acquireStoreLock(lockPath: string) {
+	mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 })
+	const deadline = Date.now() + storeLockWaitMs()
+	let deniedWithoutLockSince: number | undefined
+	for (;;) {
+		try {
+			createStoreLockFile(lockPath, String(process.pid))
+			return
+		} catch (error) {
+			if (!storeLockContended(error)) throw error
+			// A Windows permission error with no lock file is a real permission problem.
+			if (
+				(error as NodeJS.ErrnoException).code !== 'EEXIST' &&
+				!existsSync(lockPath)
+			) {
+				deniedWithoutLockSince ??= Date.now()
+				if (Date.now() - deniedWithoutLockSince > 2_000) throw error
+			} else deniedWithoutLockSince = undefined
+		}
+		try {
+			if (reclaimAbandonedStoreLock(lockPath)) continue
+		} catch {
+			// the lock vanished or is unreadable; retry after the wait below
+		}
+		if (Date.now() > deadline) {
+			throw new Error(
+				`Another kody process is still updating stored logins (${lockPath}). Retry, or delete that file if no kody process is running.`,
+			)
+		}
+		sleepSync(10 + Math.floor(Math.random() * 20))
+	}
+}
+
+/** Windows reports a lock file mid-release as EPERM/EBUSY/EACCES instead of EEXIST. */
+function storeLockContended(error: unknown): boolean {
+	const code = (error as NodeJS.ErrnoException).code
+	if (code === 'EEXIST') return true
+	return (
+		process.platform === 'win32' &&
+		(code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')
+	)
+}
+
+/** Exclusive create; a lock whose content could not be written is removed again. */
+function createStoreLockFile(path: string, content: string) {
+	const fd = openSync(path, 'wx', 0o600)
+	try {
+		writeFileSync(fd, content)
+	} catch (error) {
+		closeSync(fd)
+		try {
+			unlinkSync(path)
+		} catch {
+			// already gone
+		}
+		throw error
+	}
+	closeSync(fd)
+}
+
+/**
+ * Remove an abandoned lock. The check and unlink run under a short-lived
+ * `.reap` lock, so a contender that saw the same dead holder cannot unlink
+ * the lock a faster contender created in the meantime.
+ */
+function reclaimAbandonedStoreLock(lockPath: string): boolean {
+	const reaper = `${lockPath}.reap`
+	try {
+		createStoreLockFile(reaper, String(process.pid))
+	} catch (error) {
+		if (!storeLockContended(error)) throw error
+		if (storeLockAbandoned(reaper)) unlinkSync(reaper)
+		return false
+	}
+	try {
+		if (!storeLockAbandoned(lockPath)) return false
+		unlinkSync(lockPath)
+		return true
+	} finally {
+		try {
+			unlinkSync(reaper)
+		} catch {
+			// already gone
+		}
+	}
+}
+
+/** The recorded holder has exited (a live or unknown holder keeps the lock). */
+function storeLockAbandoned(lockPath: string): boolean {
+	const raw = readFileSync(lockPath, 'utf8')
+	const pid = Number(raw)
+	if (!raw || !Number.isInteger(pid) || pid <= 0)
+		return Date.now() - statSync(lockPath).mtimeMs > storeLockNoPidStaleMs
+	try {
+		process.kill(pid, 0)
+		return false
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'ESRCH'
+	}
+}
+
+/**
+ * The raw value ordinary resolution (`loadAccountStoreForTarget`) reads for a
+ * target: a parseable keyring value wins, else the file fallback.
+ */
+function resolvedStoreValue(
+	store: SecretBackend,
+	file: SecretBackend,
+	mcpUrl: string,
+	apiUrl: string | undefined,
+): string | null {
+	return readableStoreValue(store, mcpUrl, apiUrl) ?? file.get()
+}
+
+/** A keyring value ordinary resolution would use (present and parseable). */
+function readableStoreValue(
+	store: SecretBackend,
+	mcpUrl: string,
+	apiUrl: string | undefined,
+): string | null {
+	try {
+		const raw = store.get()
+		if (raw && readAccountStore({ ...store, get: () => raw }, mcpUrl, apiUrl))
+			return raw
+	} catch (error) {
+		// An unanswered Keychain is not proof the login is gone.
+		if (error instanceof KeychainTimeoutError) throw error
+		// unparseable keyring values fall through to the file, as loads do
+	}
+	return null
+}
+
+/**
+ * Persist the whole account store for one target (`null` removes it). When the
+ * keyring rejects the write or delete, the file fallback takes the value and
+ * this only reports success once ordinary resolution returns it; a keyring
+ * that stays readable with other data is an unresolved conflict and throws.
+ */
+function commitAccountStore(input: {
+	target: string
+	store: SecretBackend
+	backend: SecretBackend | undefined
+	resolution: StoreResolution | undefined
+	next: AccountStore | null
+	mcpUrl: string
+	apiUrl?: string
+	operation: 'save' | 'logout'
+}): SecretBackend {
+	const { store, next } = input
+	const value = next ? serializeAccountStore(next) : null
+	const canFallBack = store.kind === 'keyring' && !input.backend
+	const conflict = () =>
+		new Error(
+			input.operation === 'logout'
+				? 'Could not remove the stored login from the OS keyring. Unlock the keyring and retry kody logout.'
+				: 'Could not update the stored login in the OS keyring, and it still holds an older login that kody would use. Unlock the keyring and retry.',
+		)
+	const fileNotRemoved = (file: SecretBackend) =>
+		new Error(
+			`Could not remove the stored login from ${file.path ?? 'the credential file'}. Check its permissions and retry kody logout.`,
+		)
+	if (value === null) {
+		try {
+			store.delete()
+		} catch {
+			// verified below
+		}
+		const fileRemains = (file: SecretBackend) =>
+			file.path ? existsSync(file.path) : file.get() !== null
+		if (store.kind !== 'keyring') {
+			if (fileRemains(store)) throw fileNotRemoved(store)
+			return store
+		}
+		// Keep the fallback file until the keyring login is really gone.
+		if (readableStoreValue(store, input.mcpUrl, input.apiUrl) !== null)
+			throw conflict()
+		if (canFallBack) {
+			const file = fileBackendFor(input.target, input.resolution)
+			file.delete()
+			if (fileRemains(file)) throw fileNotRemoved(file)
+		}
+		return store
+	}
+	try {
+		store.set(value)
+		return store
+	} catch (error) {
+		if (!canFallBack) throw error
+	}
+	const file = fileBackendFor(input.target, input.resolution)
+	file.set(value)
+	try {
+		store.delete()
+	} catch {
+		// verified below
+	}
+	if (resolvedStoreValue(store, file, input.mcpUrl, input.apiUrl) !== value)
+		throw conflict()
+	return file
 }
 
 function withDerivedIssuer(parsed: StoredCredentials): StoredCredentials {
@@ -640,20 +907,15 @@ function readStore(store: SecretBackend, mcpUrl: string, apiUrl?: string) {
 	return snapshot?.accounts[selectedAccount(snapshot)]?.store ?? null
 }
 
-function writeStore(
-	store: SecretBackend,
+function mergeAccountStore(
+	existing: AccountStore | null,
 	snapshot: MultiOrgCredentialStore,
 	options?: {
-		existing?: AccountStore | null
 		identity?: AccountIdentity
 		legacyIdentity?: AccountIdentity
 		activateAccount?: boolean
 	},
-): void {
-	const existing =
-		options?.existing === undefined
-			? readAccountStore(store, snapshot.mcpUrl, snapshot.apiUrl)
-			: options.existing
+): AccountStore {
 	const account = selectedAccount(existing)
 	const previousIdentity = existing?.accounts[account]?.identity
 	const identity =
@@ -677,7 +939,7 @@ function writeStore(
 	const activeAccount = options?.activateAccount
 		? account
 		: (existing?.activeAccount ?? account)
-	store.set(serializeAccountStore({ version: 3, activeAccount, accounts }))
+	return { version: 3, activeAccount, accounts }
 }
 
 function emptyStore(mcpUrl: string, apiUrl?: string): MultiOrgCredentialStore {
@@ -805,20 +1067,28 @@ export function setActiveCredentialAccount(
 	mcpUrl: string,
 	apiUrl: string,
 	key: string,
+	resolution?: StoreResolution,
 ) {
-	const snapshot = loadAccountStore(mcpUrl, undefined, undefined, { apiUrl })
-	if (!snapshot || !Object.hasOwn(snapshot.accounts, key))
-		throw new Error('No saved login for that account. Run `kody account list`.')
 	const target = credentialStoreTarget(mcpUrl, apiUrl)
-	const backend = resolveBackend(target)
-	const value = serializeAccountStore({ ...snapshot, activeAccount: key })
-	try {
-		backend.set(value)
-	} catch (error) {
-		if (backend.kind !== 'keyring') throw error
-		fileBackendFor(target).set(value)
-		backend.delete()
-	}
+	withStoreLock(storeLockPath(target, undefined, resolution), () => {
+		const snapshot = loadAccountStore(mcpUrl, undefined, resolution, {
+			apiUrl,
+		})
+		if (!snapshot || !Object.hasOwn(snapshot.accounts, key))
+			throw new Error(
+				'No saved login for that account. Run `kody account list`.',
+			)
+		commitAccountStore({
+			target,
+			store: resolveBackend(target, undefined, resolution),
+			backend: undefined,
+			resolution,
+			next: { ...snapshot, activeAccount: key },
+			mcpUrl,
+			apiUrl,
+			operation: 'save',
+		})
+	})
 }
 
 function saveCredentialStore(
@@ -836,22 +1106,23 @@ function saveCredentialStore(
 		snapshot.mcpUrl,
 		apiUrl ?? snapshot.apiUrl,
 	)
-	const store = resolveBackend(target, backend, resolution)
-	const existing = loadAccountStore(snapshot.mcpUrl, backend, resolution, {
-		apiUrl,
-	})
-	try {
-		writeStore(store, snapshot, { existing, ...accountOptions })
-		return { backend: store }
-	} catch (error) {
-		if (store.kind === 'keyring' && !backend) {
-			const fallback = fileBackendFor(target, resolution)
-			writeStore(fallback, snapshot, { existing, ...accountOptions })
-			store.delete()
-			return { backend: fallback }
+	return withStoreLock(storeLockPath(target, backend, resolution), () => {
+		const existing = loadAccountStore(snapshot.mcpUrl, backend, resolution, {
+			apiUrl,
+		})
+		return {
+			backend: commitAccountStore({
+				target,
+				store: resolveBackend(target, backend, resolution),
+				backend,
+				resolution,
+				next: mergeAccountStore(existing, snapshot, accountOptions),
+				mcpUrl: snapshot.mcpUrl,
+				apiUrl: apiUrl ?? snapshot.apiUrl,
+				operation: 'save',
+			}),
 		}
-		throw error
-	}
+	})
 }
 
 /**
@@ -987,6 +1258,21 @@ export function saveCredentials(
 	credentials: StoredCredentials,
 	backend?: SecretBackend,
 	resolution?: StoreResolution,
+	options?: Parameters<typeof saveCredentialsLocked>[3],
+): { backend: SecretBackend } {
+	const target = credentialStoreTarget(
+		credentials.mcpUrl,
+		options?.apiUrl ?? credentials.apiUrl,
+	)
+	return withStoreLock(storeLockPath(target, backend, resolution), () =>
+		saveCredentialsLocked(credentials, backend, resolution, options),
+	)
+}
+
+function saveCredentialsLocked(
+	credentials: StoredCredentials,
+	backend?: SecretBackend,
+	resolution?: StoreResolution,
 	options?: {
 		activate?: boolean
 		apiUrl?: string
@@ -1082,6 +1368,17 @@ export function saveInteractiveLogin(
 		resolution?: StoreResolution
 	},
 ) {
+	const { apiUrl, backend, resolution } = input
+	const target = credentialStoreTarget(credentials.mcpUrl, apiUrl)
+	return withStoreLock(storeLockPath(target, backend, resolution), () =>
+		saveInteractiveLoginLocked(credentials, input),
+	)
+}
+
+function saveInteractiveLoginLocked(
+	credentials: StoredCredentials,
+	input: Parameters<typeof saveInteractiveLogin>[1],
+) {
 	const { apiUrl, identity, legacyIdentity, backend, resolution } = input
 	const existing = loadAccountStore(credentials.mcpUrl, backend, resolution, {
 		apiUrl,
@@ -1140,34 +1437,37 @@ export function promotePendingOrg(
 	resolution?: StoreResolution,
 	options?: { apiUrl?: string },
 ): MultiOrgCredentialStore | null {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
-	if (!snapshot?.pending) return snapshot
-	const slug = org.trim().toLowerCase()
-	if (!slug) {
-		throw new Error(
-			'Organization slug is required to finish credential migration.',
-		)
-	}
-	const existingNamed = snapshot.orgs[slug]
-	const orgs = existingNamed
-		? snapshot.orgs
-		: {
-				...snapshot.orgs,
-				[slug]: { ...snapshot.pending, org: slug },
-			}
-	const activeIsNamed =
-		typeof snapshot.activeOrg === 'string' &&
-		snapshot.activeOrg.length > 0 &&
-		snapshot.orgs[snapshot.activeOrg] != null
-	const next: MultiOrgCredentialStore = {
-		version: 2,
-		mcpUrl: snapshot.mcpUrl,
-		...(snapshot.apiUrl ? { apiUrl: snapshot.apiUrl } : {}),
-		activeOrg: activeIsNamed ? snapshot.activeOrg : slug,
-		orgs,
-	}
-	saveCredentialStore(next, backend, resolution, options?.apiUrl)
-	return next
+	const target = credentialStoreTarget(mcpUrl, options?.apiUrl)
+	return withStoreLock(storeLockPath(target, backend, resolution), () => {
+		const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
+		if (!snapshot?.pending) return snapshot
+		const slug = org.trim().toLowerCase()
+		if (!slug) {
+			throw new Error(
+				'Organization slug is required to finish credential migration.',
+			)
+		}
+		const existingNamed = snapshot.orgs[slug]
+		const orgs = existingNamed
+			? snapshot.orgs
+			: {
+					...snapshot.orgs,
+					[slug]: { ...snapshot.pending, org: slug },
+				}
+		const activeIsNamed =
+			typeof snapshot.activeOrg === 'string' &&
+			snapshot.activeOrg.length > 0 &&
+			snapshot.orgs[snapshot.activeOrg] != null
+		const next: MultiOrgCredentialStore = {
+			version: 2,
+			mcpUrl: snapshot.mcpUrl,
+			...(snapshot.apiUrl ? { apiUrl: snapshot.apiUrl } : {}),
+			activeOrg: activeIsNamed ? snapshot.activeOrg : slug,
+			orgs,
+		}
+		saveCredentialStore(next, backend, resolution, options?.apiUrl)
+		return next
+	})
 }
 
 export function setActiveOrg(
@@ -1177,25 +1477,28 @@ export function setActiveOrg(
 	resolution?: StoreResolution,
 	options?: { apiUrl?: string },
 ): MultiOrgCredentialStore {
-	const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
-	if (!snapshot) {
-		throw new Error('Not logged in. Run `kody login`.')
-	}
-	const slug = org.trim().toLowerCase()
-	if (!snapshot.orgs[slug]) {
-		const known = listOrgSlugs(snapshot)
-		throw new Error(
-			known.length > 0
-				? `No login stored for org "${slug}". Logged-in orgs: ${known.join(', ')}. Run \`kody login --org ${slug}\`.`
-				: `No login stored for org "${slug}". Run \`kody login --org ${slug}\`.`,
-		)
-	}
-	const next: MultiOrgCredentialStore = {
-		...snapshot,
-		activeOrg: slug,
-	}
-	saveCredentialStore(next, backend, resolution, options?.apiUrl)
-	return next
+	const target = credentialStoreTarget(mcpUrl, options?.apiUrl)
+	return withStoreLock(storeLockPath(target, backend, resolution), () => {
+		const snapshot = loadCredentialStore(mcpUrl, backend, resolution, options)
+		if (!snapshot) {
+			throw new Error('Not logged in. Run `kody login`.')
+		}
+		const slug = org.trim().toLowerCase()
+		if (!snapshot.orgs[slug]) {
+			const known = listOrgSlugs(snapshot)
+			throw new Error(
+				known.length > 0
+					? `No login stored for org "${slug}". Logged-in orgs: ${known.join(', ')}. Run \`kody login --org ${slug}\`.`
+					: `No login stored for org "${slug}". Run \`kody login --org ${slug}\`.`,
+			)
+		}
+		const next: MultiOrgCredentialStore = {
+			...snapshot,
+			activeOrg: slug,
+		}
+		saveCredentialStore(next, backend, resolution, options?.apiUrl)
+		return next
+	})
 }
 
 function listOrgSlugs(snapshot: MultiOrgCredentialStore): Array<string> {
@@ -1232,6 +1535,24 @@ export function listStoredOrgs(
 }
 
 function deleteCredentialsForTarget(
+	target: string,
+	mcpUrl: string,
+	backend: SecretBackend | undefined,
+	resolution: StoreResolution | undefined,
+	options?: { org?: string; apiUrl?: string },
+): { deleted: boolean; backend: SecretBackend; remaining: number } {
+	return withStoreLock(storeLockPath(target, backend, resolution), () =>
+		deleteCredentialsForTargetLocked(
+			target,
+			mcpUrl,
+			backend,
+			resolution,
+			options,
+		),
+	)
+}
+
+function deleteCredentialsForTargetLocked(
 	target: string,
 	mcpUrl: string,
 	backend: SecretBackend | undefined,
@@ -1289,10 +1610,22 @@ function deleteCredentialsForTarget(
 			if (Object.keys(next.orgs).length === 0) {
 				return wipeStore(target, store, backend, resolution)
 			}
-			writeStore(store, next)
+			const landed = commitAccountStore({
+				target,
+				store,
+				backend,
+				resolution,
+				next: mergeAccountStore(
+					readAccountStore(store, next.mcpUrl, next.apiUrl),
+					next,
+				),
+				mcpUrl: next.mcpUrl,
+				apiUrl: next.apiUrl,
+				operation: 'logout',
+			})
 			return {
 				deleted: true,
-				backend: store,
+				backend: landed,
 				remaining: Object.keys(next.orgs).length,
 			}
 		}
@@ -1325,23 +1658,27 @@ export function deleteCredentials(
 	options?: { org?: string; apiUrl?: string },
 ): { deleted: boolean; backend: SecretBackend; remaining: number } {
 	const target = credentialStoreTarget(mcpUrl, options?.apiUrl)
-	const result = deleteCredentialsForTarget(
-		target,
-		mcpUrl,
-		backend,
-		resolution,
-		options,
-	)
-	if (result.deleted || backend) return result
-	const legacy = legacyPairedMcpTarget(mcpUrl, options?.apiUrl)
-	if (!legacy) return result
-	return deleteCredentialsForTarget(
-		legacy,
-		mcpUrl,
-		undefined,
-		resolution,
-		options,
-	)
+	// Hold the target lock through the paired-MCP-slot delete so a concurrent
+	// `org use` cannot copy that login into the target in between.
+	return withStoreLock(storeLockPath(target, backend, resolution), () => {
+		const result = deleteCredentialsForTarget(
+			target,
+			mcpUrl,
+			backend,
+			resolution,
+			options,
+		)
+		if (result.deleted || backend) return result
+		const legacy = legacyPairedMcpTarget(mcpUrl, options?.apiUrl)
+		if (!legacy) return result
+		return deleteCredentialsForTarget(
+			legacy,
+			mcpUrl,
+			undefined,
+			resolution,
+			options,
+		)
+	})
 }
 
 function deleteOrgFromStore(
@@ -1376,30 +1713,20 @@ function deleteOrgFromStore(
 		orgs: rest,
 		...(snapshot.pending ? { pending: snapshot.pending } : {}),
 	}
-	try {
-		writeStore(store, next)
-		return { deleted: true, backend: store, remaining: remainingSlugs.length }
-	} catch (error) {
-		if (store.kind === 'keyring' && !backend) {
-			const fallback = fileBackendFor(target, resolution)
-			writeStore(fallback, next, {
-				existing: readAccountStore(store, snapshot.mcpUrl, snapshot.apiUrl),
-			})
-			// Drop the stale keyring secret so the next load prefers the file
-			// (loadCredentials prefers keyring over file when both exist).
-			try {
-				store.delete()
-			} catch {
-				// best-effort; file has the reduced store either way
-			}
-			return {
-				deleted: true,
-				backend: fallback,
-				remaining: remainingSlugs.length,
-			}
-		}
-		throw error
-	}
+	const landed = commitAccountStore({
+		target,
+		store,
+		backend,
+		resolution,
+		next: mergeAccountStore(
+			readAccountStore(store, snapshot.mcpUrl, snapshot.apiUrl),
+			next,
+		),
+		mcpUrl: snapshot.mcpUrl,
+		apiUrl: snapshot.apiUrl,
+		operation: 'logout',
+	})
+	return { deleted: true, backend: landed, remaining: remainingSlugs.length }
 }
 
 function wipeStore(
@@ -1409,52 +1736,35 @@ function wipeStore(
 	resolution: StoreResolution | undefined,
 ): { deleted: boolean; backend: SecretBackend; remaining: number } {
 	const snapshot = readAccountStore(store, target)
+	const commit = (next: AccountStore | null) =>
+		commitAccountStore({
+			target,
+			store,
+			backend,
+			resolution,
+			next,
+			mcpUrl: target,
+			operation: 'logout',
+		})
 	if (snapshot && Object.keys(snapshot.accounts).length > 1) {
 		const key = selectedAccount(snapshot)
 		const { [key]: removed, ...accounts } = snapshot.accounts
 		if (!removed) return { deleted: false, backend: store, remaining: 0 }
-		const reduced = serializeAccountStore({
+		const landed = commit({
 			...snapshot,
 			accounts,
 			activeAccount:
 				snapshot.activeAccount === key
-					? Object.keys(accounts)[0]
+					? Object.keys(accounts)[0]!
 					: snapshot.activeAccount,
 		})
-		try {
-			store.set(reduced)
-			return { deleted: true, backend: store, remaining: 0 }
-		} catch (error) {
-			if (store.kind !== 'keyring' || backend) throw error
-			const fallback = fileBackendFor(target, resolution)
-			fallback.set(reduced)
-			clearKeyringLogin(store)
-			return { deleted: true, backend: fallback, remaining: 0 }
-		}
+		return { deleted: true, backend: landed, remaining: 0 }
 	}
-	let deleted = false
-	if (snapshot && store.kind === 'keyring') deleted = clearKeyringLogin(store)
-	else {
-		try {
-			deleted = store.delete()
-		} catch {
-			deleted = false
-		}
-	}
-	if (store.kind === 'keyring' && !backend) {
-		const file = fileBackendFor(target, resolution)
-		deleted = file.delete() || deleted
-	}
+	const file =
+		store.kind === 'keyring' && !backend
+			? fileBackendFor(target, resolution)
+			: null
+	const deleted = snapshot !== null || (file?.get() ?? null) !== null
+	commit(null)
 	return { deleted, backend: store, remaining: 0 }
-}
-
-function clearKeyringLogin(store: SecretBackend) {
-	const message =
-		'Could not remove the stored login from the OS keyring. Unlock the keyring and retry kody logout.'
-	try {
-		if (store.delete() && store.get() === null) return true
-	} catch {
-		throw new Error(message)
-	}
-	throw new Error(message)
 }

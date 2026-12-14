@@ -14,7 +14,7 @@ import {
 	normalizeReferralCode,
 	referralSharePath,
 } from '#universal/referral-program.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { portabilityGuideHref } from '#universal/onboarding-process.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {

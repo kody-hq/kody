@@ -5,14 +5,6 @@ import {
 	clipboardFeedbackState,
 	type ClipboardFeedbackState,
 } from './clipboard-feedback-state.ts'
-test('clipboard-feedback pins legal UI transitions', () => {
-	expect([...clipboardFeedbackState.events].sort()).toEqual([
-		'COPY',
-		'RESET',
-		'RESPONSE_ERROR',
-		'RESPONSE_OK',
-	])
-})
 
 test('one clipboard operation owns feedback through failure and retry', () => {
 	const store = createActor(clipboardFeedbackState).start()

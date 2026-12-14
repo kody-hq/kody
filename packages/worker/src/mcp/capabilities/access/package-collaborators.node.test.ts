@@ -197,37 +197,30 @@ test('set adds a team and a member by slug and username, then changes a preset',
 	])
 })
 
-test('set adds a person outside the org as an outside Read collaborator', async () => {
-	const seed = await createSeed()
-	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const result = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'pkg-1', username: 'dan', preset: 'read' },
-		ctx,
-	)
-	expect(result.collaborator).toMatchObject({
-		kind: 'outside',
-		username: 'dan',
-		preset: 'read',
-		permissions: ['package:read'],
-	})
-})
-
-test('set takes an advanced permission list instead of a preset', async () => {
-	const seed = await createSeed()
-	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const result = await packageCollaboratorSetCapability.handler(
-		{
-			package_id: 'pkg-1',
-			username: 'dan',
-			permissions: ['package:read', 'package:write'],
-		},
-		ctx,
-	)
-	expect(result.collaborator).toMatchObject({
+test.each([
+	{ grant: { preset: 'read' }, preset: 'read', permissions: ['package:read'] },
+	{
+		grant: { permissions: ['package:read', 'package:write'] },
 		preset: null,
 		permissions: ['package:read', 'package:write'],
-	})
-})
+	},
+])(
+	'sets an outside collaborator using $grant',
+	async ({ grant, preset, permissions }) => {
+		const seed = await createSeed()
+		const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
+		const result = await packageCollaboratorSetCapability.handler(
+			{ package_id: 'pkg-1', username: 'dan', ...grant },
+			ctx,
+		)
+		expect(result.collaborator).toMatchObject({
+			kind: 'outside',
+			username: 'dan',
+			preset,
+			permissions,
+		})
+	},
+)
 
 test('set refuses owners and ambiguous subjects', async () => {
 	const seed = await createSeed()

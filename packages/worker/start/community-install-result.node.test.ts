@@ -2,48 +2,52 @@ import { expect, test, vi } from 'vitest'
 import {
 	CommunityInstallInProgressError,
 	CommunityInstallLostEnvelopeError,
-	communityInstallOutcomeFromLiveFork,
-	readCommunityInstallResult,
 	resolveCommunityInstallResult,
 } from './community-install-result.ts'
 
-test('readCommunityInstallResult accepts a successful install payload', () => {
-	expect(
-		readCommunityInstallResult({
-			ok: true,
-			status: 'installed',
-			targetName: '@nwalker/tanstack-github-dashboard',
-			agentPrompt: 'Review then publish.',
-			packageId: 'pkg-1',
-			alreadyInstalled: false,
-		}),
-	).toEqual({
-		status: 'installed',
-		targetName: '@nwalker/tanstack-github-dashboard',
-		agentPrompt: 'Review then publish.',
-		packageId: 'pkg-1',
-		failedChecks: [],
-		alreadyInstalled: false,
+import { unwrapCommunityInstallHandlerResult } from './server/community-install-server-result.ts'
+
+const successPayload = {
+	ok: true as const,
+	status: 'installed' as const,
+	packageId: 'pkg-1',
+	targetName: '@nstudio/tanstack-github-dashboard',
+	agentPrompt: 'Review then publish.',
+	alreadyInstalled: false,
+}
+
+test('a successful install travels from the HTTP wrapper to the UI without a fork lookup', async () => {
+	const result = unwrapCommunityInstallHandlerResult({
+		status: 200,
+		data: successPayload,
 	})
+	const loadForkState = vi.fn()
+	await expect(
+		resolveCommunityInstallResult({ result, loadForkState }),
+	).resolves.toEqual({
+		status: 'installed',
+		targetName: '@nstudio/tanstack-github-dashboard',
+		packageId: 'pkg-1',
+		agentPrompt: 'Review then publish.',
+		alreadyInstalled: false,
+		failedChecks: [],
+	})
+	expect(loadForkState).not.toHaveBeenCalled()
 })
 
-test('readCommunityInstallResult surfaces server error text when ok is false', () => {
+test('unwrapCommunityInstallHandlerResult refuses an empty or already-unwrapped payload', () => {
 	expect(() =>
-		readCommunityInstallResult({
-			ok: false,
-			error:
-				'Catalog entry snapshot for "listing-1" was not found and could not be recovered from the origin repository.',
+		unwrapCommunityInstallHandlerResult(successPayload as never),
+	).toThrow(/empty response/)
+	expect(() => unwrapCommunityInstallHandlerResult(undefined)).toThrow(
+		/empty response/,
+	)
+	expect(() =>
+		unwrapCommunityInstallHandlerResult({
+			data: undefined as never,
+			status: 200,
 		}),
-	).toThrow(/Catalog entry snapshot/)
-})
-
-test('readCommunityInstallResult does not throw undefined.ok when the payload is missing', () => {
-	expect(() => readCommunityInstallResult(undefined)).toThrow(
-		'Unable to install this public package.',
-	)
-	expect(() => readCommunityInstallResult(null)).toThrow(
-		'Unable to install this public package.',
-	)
+	).toThrow(/empty response/)
 })
 
 test('resolveCommunityInstallResult reconciles a lost Start envelope via live fork state', async () => {
@@ -57,13 +61,13 @@ test('resolveCommunityInstallResult reconciles a lost Start envelope via live fo
 		loadForkState,
 	})
 	expect(loadForkState).toHaveBeenCalledOnce()
-	expect(outcome).toEqual(
-		communityInstallOutcomeFromLiveFork({
-			state: 'installed',
-			targetName: '@nstudio/tanstack-github-dashboard',
-			href: '/@nstudio/tanstack-github-dashboard',
-		}),
-	)
+	expect(outcome).toMatchObject({
+		status: 'installed',
+		targetName: '@nstudio/tanstack-github-dashboard',
+		packageId: null,
+		failedChecks: [],
+		alreadyInstalled: false,
+	})
 	expect(outcome.agentPrompt).toContain('@nstudio/tanstack-github-dashboard')
 })
 
@@ -112,10 +116,14 @@ test('resolveCommunityInstallResult keeps in_progress as non-failure (no retry)'
 })
 
 test('resolveCommunityInstallResult keeps explicit server failures', async () => {
+	const failure = { ok: false as const, error: 'Catalog entry not found.' }
+	expect(() =>
+		unwrapCommunityInstallHandlerResult({ status: 404, data: failure }),
+	).toThrow(failure.error)
 	const loadForkState = vi.fn()
 	await expect(
 		resolveCommunityInstallResult({
-			result: { ok: false, error: 'Catalog entry not found.' },
+			result: failure,
 			loadForkState,
 		}),
 	).rejects.toThrow('Catalog entry not found.')

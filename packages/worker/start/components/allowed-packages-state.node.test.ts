@@ -109,25 +109,20 @@ test('selection helpers support row toggle, page select-all, mixed state, prunin
 	expect([...pruneCheckedIds(checked, remaining)]).toEqual([])
 })
 
-test('addAllowedPackageId prepends unique ids without duplicating existing ones', () => {
-	expect(addAllowedPackageId(['pkg_1', 'pkg_2'], 'pkg_3')).toEqual([
-		'pkg_3',
-		'pkg_1',
-		'pkg_2',
-	])
-	expect(addAllowedPackageId(['pkg_1', 'pkg_2'], 'pkg_2')).toEqual([
-		'pkg_1',
-		'pkg_2',
-	])
-	expect(addAllowedPackageId(['pkg_1'], '')).toEqual(['pkg_1'])
-})
-
-test('formatAccessSummary and formatAccessBadge produce expected copy', () => {
-	expect(formatAccessSummary(0)).toBe('Any package in this org can use it.')
-	expect(formatAccessSummary(1)).toBe('Only 1 selected package can use it.')
-	expect(formatAccessSummary(220)).toBe(
-		'Only 220 selected packages can use it.',
+test('adding packages narrows access and ignores duplicate or blank IDs', () => {
+	const selected = addAllowedPackageId([], 'pkg_1')
+	expect(formatAccessSummary(0)).toContain('Any package in this org')
+	expect(formatAccessSummary(selected.length)).toContain(
+		'Only 1 selected package',
 	)
-	expect(formatAccessBadge(1)).toBe('1 package')
-	expect(formatAccessBadge(220)).toBe('220 packages')
+	expect(formatAccessBadge(selected.length)).toBe('1 package')
+
+	const updated = addAllowedPackageId(selected, 'pkg_2')
+	expect(updated).toEqual(['pkg_2', 'pkg_1'])
+	expect(addAllowedPackageId(updated, 'pkg_1')).toEqual(updated)
+	expect(addAllowedPackageId(updated, '')).toEqual(updated)
+	expect(formatAccessSummary(updated.length)).toContain(
+		'Only 2 selected packages',
+	)
+	expect(formatAccessBadge(updated.length)).toBe('2 packages')
 })

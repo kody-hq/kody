@@ -1,5 +1,69 @@
 import { expect, test } from 'vitest'
-import { hookScripts, planGitHookChecks } from './git-hook-checks.ts'
+import {
+	hookScripts,
+	nativeHookTestScripts,
+	planGitHookChecks,
+	runGitHookChecks,
+} from './git-hook-checks.ts'
+
+test('pre-push paths select native CLI and desktop test suites once each', () => {
+	expect(
+		nativeHookTestScripts(
+			[
+				'packages/cli/package.json',
+				'packages/cli/test/cli.test.ts',
+				'packages/desktop/main.cjs',
+				'packages/worker/src/index.ts',
+			],
+			'linux',
+		),
+	).toEqual([
+		'test:e2e:ensure',
+		'test --workspace packages/cli',
+		'test --workspace packages/desktop',
+	])
+	expect(nativeHookTestScripts(['packages/cli/README.md'])).toEqual([])
+	expect(nativeHookTestScripts(null, 'linux')).toEqual([
+		'test:e2e:ensure',
+		'test --workspace packages/cli',
+		'test --workspace packages/desktop',
+	])
+})
+
+test('Windows pre-push selects the shell-portable CLI Windows suite', () => {
+	expect(
+		nativeHookTestScripts(['packages/cli/src/local-bundle.ts'], 'win32'),
+	).toEqual(['test:windows --workspace packages/cli'])
+})
+
+test('CLI-only source changes also reach related Vitest selection', async () => {
+	const source = 'packages/cli/src/local-bundle.ts'
+	const scripts: Array<[string, ReadonlyArray<string> | undefined]> = []
+	const ref = 'refs/heads/cli'
+	await runGitHookChecks({
+		hook: 'pre-push',
+		stdin: `${ref} ${'a'.repeat(40)} ${ref} ${'b'.repeat(40)}\n`,
+		git: ([command]) => ({
+			status: command === 'diff' ? 0 : 1,
+			stdout: command === 'diff' ? `${source}\0` : '',
+			stderr: '',
+		}),
+		provenance: { read: () => ({ version: 1, checks: {} }), write: () => {} },
+		log: () => {},
+		runScript: (script, _cwd, paths) => {
+			scripts.push([script, paths])
+			return 0
+		},
+	})
+	expect(scripts).toContainEqual([
+		'vitest related --project node-unit',
+		[source],
+	])
+	expect(scripts).toContainEqual([
+		`${process.platform === 'win32' ? 'test:windows' : 'test'} --workspace packages/cli`,
+		undefined,
+	])
+})
 
 test('pre-commit scans open pull request migration prefixes only for migration changes', () => {
 	const cases = [

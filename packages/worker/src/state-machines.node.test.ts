@@ -15,11 +15,9 @@ import { inviteState } from './orgs/invite-state.ts'
 import ts from 'typescript'
 import { extractMachineGraph } from '../../../tools/state-machine-graph.ts'
 
-test('v6 lifecycle values retain the exact state union rather than string', () => {
-	expectTypeOf<LifecycleStateOf<typeof inviteState>>().toEqualTypeOf<
-		'pending' | 'accepted' | 'revoked' | 'expired'
-	>()
-})
+expectTypeOf<LifecycleStateOf<typeof inviteState>>().toEqualTypeOf<
+	'pending' | 'accepted' | 'revoked' | 'expired'
+>()
 
 test('token-mint failure can roll a consumed registration back to claimed', () => {
 	expect(canHandle(agentRegistrationState, 'consumed', 'RESTORE')).toBe(true)
@@ -144,12 +142,6 @@ test('registry ids are unique and event-driven graphs have valid reachable state
 				!graph.finals.includes(state),
 			)
 		}
-	}
-})
-
-test('every declared lifecycle event is handled by the machine', () => {
-	for (const { machine, file } of stateMachines) {
-		const graph = extractMachineGraph(machine, file)
 		expect(graph.declaredEvents.length).toBeGreaterThan(0)
 		expect([...graph.declaredEvents].sort()).toEqual(
 			[...new Set(graph.handlers.map((handler) => handler.event))].sort(),

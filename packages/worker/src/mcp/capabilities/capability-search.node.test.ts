@@ -138,6 +138,26 @@ test('offline capability search returns matches without Vectorize', async () => 
 		},
 	})
 
+	// With no matching description or vector service, ranking depends on the
+	// words in the identifier, regardless of its naming convention.
+	const byName = await searchCapabilities({
+		env,
+		query: 'admin user',
+		limit: 2,
+		detail: false,
+		specs: {
+			adminUserList: spec('adminUserList', 'Directory'),
+			admin_user_list: spec('admin_user_list', 'Directory'),
+		},
+	})
+	expect(byName.matches.map((match) => match.name).sort()).toEqual([
+		'adminUserList',
+		'admin_user_list',
+	])
+	const [first, second] = byName.matches
+	expect(first!.lexicalScore).toBeGreaterThan(0)
+	expect(first!.lexicalScore).toBe(second!.lexicalScore)
+
 	expect(oauthGuide.offline).toBe(true)
 	expect(oauthGuide.matches.map((match) => match.name)).toEqual([
 		'oauth_setup_guide',

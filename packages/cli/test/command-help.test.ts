@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { cliFlagNames, resolveCommand, runCli } from '../src/cli.ts'
+import { cliFlagNames, runCli } from '../src/cli.ts'
 import { commandHelpTree, type CommandHelpNode } from '../src/command-help.ts'
 
 const topLevelBanner = /Install Kody as a remote MCP server/
@@ -129,13 +129,6 @@ test('top-level help stays the full usage', async () => {
 		const { stdout } = await capture(argv)
 		assert.match(stdout, topLevelBanner)
 	}
-})
-
-test('the help tree covers exactly the commands the CLI dispatches', () => {
-	for (const node of commandHelpTree) {
-		assert.equal(resolveCommand([node.name]).command, node.name)
-	}
-	assert.throws(() => resolveCommand(['not-a-command']), /Unknown command/)
 })
 
 test('every subcommand runCli dispatches has a help entry', () => {

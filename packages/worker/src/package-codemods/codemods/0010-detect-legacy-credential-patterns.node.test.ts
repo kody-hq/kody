@@ -36,9 +36,10 @@ async function modulePatterns(source: string) {
 	)
 }
 
-test('0010 tells literal names from computed ones', async () => {
-	expect(
-		await modulePatterns(
+test('0010 detects legacy credential references in module source', async () => {
+	for (const [source, expected] of [
+		// 0010 tells literal names from computed ones
+		[
 			[
 				"import { createAuthenticatedFetch, packageSecrets, secretHeaders } from 'kody:runtime'",
 				'export default async function run() {',
@@ -48,11 +49,9 @@ test('0010 tells literal names from computed ones', async () => {
 				"\treturn fetch('https://x.test', { headers: { a: '{{secret/1password:op://v/i/f}}', b: `{{integration-token:github}}` } })",
 				'}',
 			].join('\n'),
-		),
-	).toEqual(['literal secret', 'packageSecrets.get'])
-
-	expect(
-		await modulePatterns(
+			['literal secret', 'packageSecrets.get'],
+		],
+		[
 			[
 				"import { packageSecrets, secretHeaders, oauthClientCredentials } from 'kody:runtime'",
 				'export default async function run(name, opts) {',
@@ -62,11 +61,9 @@ test('0010 tells literal names from computed ones', async () => {
 				"\treturn '{{secret:' + name + '}}'",
 				'}',
 			].join('\n'),
-		),
-	).toEqual(['literal secret', 'computed secret', 'packageSecrets.get'])
-
-	expect(
-		await modulePatterns(
+			['literal secret', 'computed secret', 'packageSecrets.get'],
+		],
+		[
 			[
 				"import { createAuthenticatedFetch, kody } from 'kody:runtime'",
 				'export default async function run(provider) {',
@@ -75,8 +72,75 @@ test('0010 tells literal names from computed ones', async () => {
 				'\treturn `{{integration-token:${provider}}}`',
 				'}',
 			].join('\n'),
-		),
-	).toEqual(['computed integration'])
+			['computed integration'],
+		],
+		[
+			[
+				"import { kody, secretHeaders } from 'kody:runtime'",
+				'export default async function run() {',
+				"\tsecretHeaders.basic({ usernameSecret: 'u', passwordSecret: 'p', scope: 'package' })",
+				"\treturn kody.secretJwtSign({ private_key_secret_name: 'k', private_key_secret_scope: 'session', algorithm: 'RS256', claims: {} })",
+				'}',
+			].join('\n'),
+			['literal secret', '|scope='],
+		],
+		[
+			[
+				'export const hex = (b: number) => b.toString(16)',
+				"export const has = (o: object) => o.hasOwnProperty('k')",
+				'export const value = (o: object) => o.valueOf()',
+				"export const own = (o: object) => o.propertyIsEnumerable('k')",
+				'export const proto = (o: object) => o.isPrototypeOf(o)',
+				"export const local = (o: object) => o.toLocaleString('en')",
+				"export const ctor = (o: object) => o.constructor('x')",
+			].join('\n'),
+			[],
+		],
+		// 0010 ignores placeholder-shaped prose that names nothing
+		[
+			[
+				"export const r = (s: string) => s.replace(/x/g, '{{secret:<name>}}')",
+				"export const redacted = '{{secret:…}}'",
+				"export const help = JSON.stringify({ usage: 'Send {{integration-token:<integration>}} in a header.' })",
+				"export const vault = 'Use {{secret/<provider>:<ref>}}.'",
+				"export const status = () => ({ example: '{{secret/bwvault:i/<item-uuid>/<field>}}' })",
+			].join('\n'),
+			[],
+		],
+		[
+			"export const f = (name) => '{{secret:' + name + '}}'",
+			['computed secret'],
+		],
+		// 0010 falls back to text for unparseable modules
+		[
+			[
+				'export default function broken( {',
+				"\tcreateAuthenticatedFetch('google')",
+				'\tcreateAuthenticatedFetch(provider)',
+				'\tkody.mcp.home',
+				'\t`{{secret:${name}}}`',
+			].join('\n'),
+			['literal secret', 'computed secret', 'computed integration', 'kody.mcp'],
+		],
+		[
+			[
+				'export default function broken( {',
+				'\tpackageSecrets.get(alias)',
+				"\tsecretHeaders.basic({ usernameSecret: 'u', passwordSecret: p, scope: 'package' })",
+			].join('\n'),
+			['literal secret', 'computed secret', '|scope=', 'packageSecrets.get'],
+		],
+		[
+			'export default function broken( {\n\tkody.secretJwtSign(input)\n',
+			['computed secret'],
+		],
+		[
+			"export default function broken( {\n\tkody.integrationTokenRefresh({ name: 'github' })\n",
+			['literal secret'],
+		],
+	] as const) {
+		expect.soft(await modulePatterns(source), source).toEqual(expected)
+	}
 })
 
 test('0010 finds kody.mcp through aliases, brackets, optional chains, and destructuring', async () => {
@@ -88,20 +152,6 @@ test('0010 finds kody.mcp through aliases, brackets, optional chains, and destru
 	]) {
 		expect(await modulePatterns(source)).toEqual(['kody.mcp'])
 	}
-})
-
-test('0010 flags scope options on secret helpers and the |scope= suffix', async () => {
-	expect(
-		await modulePatterns(
-			[
-				"import { kody, secretHeaders } from 'kody:runtime'",
-				'export default async function run() {',
-				"\tsecretHeaders.basic({ usernameSecret: 'u', passwordSecret: 'p', scope: 'package' })",
-				"\treturn kody.secretJwtSign({ private_key_secret_name: 'k', private_key_secret_scope: 'session', algorithm: 'RS256', claims: {} })",
-				'}',
-			].join('\n'),
-		),
-	).toEqual(['literal secret', '|scope='])
 })
 
 test('0010 flags a computed |scope= suffix', async () => {
@@ -138,9 +188,22 @@ test('0010 flags a computed |scope= suffix', async () => {
 	).toEqual([])
 })
 
-test('0010 reads secretMounts and webhook secretName from package.json', async () => {
-	expect(
-		await patternsByPath({
+const slotManifest = manifest({
+	credentials: {
+		cursorApiKey: {
+			kind: 'secret',
+			provider: 'cursor',
+			description: 'Cursor API key.',
+			placement: { header: 'Authorization', template: 'Bearer {value}' },
+		},
+		slack: { kind: 'oauth', provider: 'slack', description: 'Slack.' },
+	},
+})
+
+test.each([
+	[
+		'reads secretMounts and webhook secretName from package.json',
+		{
 			'package.json': manifest({
 				secretMounts: { token: { name: 'token' } },
 				webhooks: [
@@ -155,23 +218,23 @@ test('0010 reads secretMounts and webhook secretName from package.json', async (
 					},
 				],
 			}),
-		}),
-	).toEqual({ 'package.json': ['secretMounts', 'webhook secretName'] })
-
-	expect(
-		await patternsByPath({
+		},
+		{ 'package.json': ['secretMounts', 'webhook secretName'] },
+	],
+	[
+		'reads secretMounts and webhook secretName from package.json',
+		{
 			'package.json': manifest({
 				webhooks: [
 					{ name: 'github', export: '.', verification: { secretName: 's' } },
 				],
 			}),
-		}),
-	).toEqual({ 'package.json': ['webhook secretName'] })
-})
-
-test('0010 ignores comments, unrelated strings, Markdown, and clean manifests', async () => {
-	expect(
-		await patternsByPath({
+		},
+		{ 'package.json': ['webhook secretName'] },
+	],
+	[
+		'ignores comments, unrelated strings, Markdown, and clean manifests',
+		{
 			'package.json': manifest({
 				credentials: {
 					GOOGLE: { kind: 'oauth', provider: 'google', description: 'x' },
@@ -186,36 +249,29 @@ test('0010 ignores comments, unrelated strings, Markdown, and clean manifests', 
 				'const basic = { basic: (x) => x }',
 				"export default () => [label, basic.basic({ usernameSecret: 'u' }), fetch('https://x.test')]",
 			].join('\n'),
-		}),
-	).toEqual({})
-})
-
-test('0010 ignores calls named after Object.prototype methods', async () => {
-	expect(
-		await modulePatterns(
-			[
-				'export const hex = (b: number) => b.toString(16)',
-				"export const has = (o: object) => o.hasOwnProperty('k')",
-				'export const value = (o: object) => o.valueOf()',
-				"export const own = (o: object) => o.propertyIsEnumerable('k')",
-				'export const proto = (o: object) => o.isPrototypeOf(o)',
-				"export const local = (o: object) => o.toLocaleString('en')",
-				"export const ctor = (o: object) => o.constructor('x')",
-			].join('\n'),
-		),
-	).toEqual([])
-})
-
-const slotManifest = manifest({
-	credentials: {
-		cursorApiKey: {
-			kind: 'secret',
-			provider: 'cursor',
-			description: 'Cursor API key.',
-			placement: { header: 'Authorization', template: 'Bearer {value}' },
 		},
-		slack: { kind: 'oauth', provider: 'slack', description: 'Slack.' },
-	},
+		{},
+	],
+	[
+		'resolves constants across cyclic relative imports',
+		{
+			'package.json': slotManifest,
+			'src/a.ts': [
+				"import { B } from './b.js'",
+				"export const A = 'slack'",
+				'export const useB = () => B',
+			].join('\n'),
+			'src/b.ts': [
+				"import { createAuthenticatedFetch } from 'kody:runtime'",
+				"import { A } from './a.js'",
+				"export const B = 'other'",
+				'export const run = () => createAuthenticatedFetch(A)',
+			].join('\n'),
+		},
+		{},
+	],
+] as const)('%s (#%#)', async (_scenario, files, expected) => {
+	expect(await patternsByPath(files)).toEqual(expected)
 })
 
 test('0010 does not report references that name a declared slot of their kind', async () => {
@@ -335,88 +391,6 @@ test('0010 resolves module-level string constants, including relative imports', 
 			})
 		)['src/a.ts'],
 	).toEqual(['literal secret', 'computed secret'])
-})
-
-test('0010 resolves constants across cyclic relative imports', async () => {
-	expect(
-		await patternsByPath({
-			'package.json': slotManifest,
-			'src/a.ts': [
-				"import { B } from './b.js'",
-				"export const A = 'slack'",
-				'export const useB = () => B',
-			].join('\n'),
-			'src/b.ts': [
-				"import { createAuthenticatedFetch } from 'kody:runtime'",
-				"import { A } from './a.js'",
-				"export const B = 'other'",
-				'export const run = () => createAuthenticatedFetch(A)',
-			].join('\n'),
-		}),
-	).toEqual({})
-})
-
-test('0010 ignores placeholder-shaped prose that names nothing', async () => {
-	expect(
-		await modulePatterns(
-			[
-				"export const r = (s: string) => s.replace(/x/g, '{{secret:<name>}}')",
-				"export const redacted = '{{secret:…}}'",
-				"export const help = JSON.stringify({ usage: 'Send {{integration-token:<integration>}} in a header.' })",
-				"export const vault = 'Use {{secret/<provider>:<ref>}}.'",
-				"export const status = () => ({ example: '{{secret/bwvault:i/<item-uuid>/<field>}}' })",
-			].join('\n'),
-		),
-	).toEqual([])
-	expect(
-		await modulePatterns(
-			"export const f = (name) => '{{secret:' + name + '}}'",
-		),
-	).toEqual(['computed secret'])
-})
-
-test('0010 falls back to text for unparseable modules', async () => {
-	expect(
-		await modulePatterns(
-			[
-				'export default function broken( {',
-				"\tcreateAuthenticatedFetch('google')",
-				'\tcreateAuthenticatedFetch(provider)',
-				'\tkody.mcp.home',
-				'\t`{{secret:${name}}}`',
-			].join('\n'),
-		),
-	).toEqual([
-		'literal secret',
-		'computed secret',
-		'computed integration',
-		'kody.mcp',
-	])
-
-	expect(
-		await modulePatterns(
-			[
-				'export default function broken( {',
-				'\tpackageSecrets.get(alias)',
-				"\tsecretHeaders.basic({ usernameSecret: 'u', passwordSecret: p, scope: 'package' })",
-			].join('\n'),
-		),
-	).toEqual([
-		'literal secret',
-		'computed secret',
-		'|scope=',
-		'packageSecrets.get',
-	])
-	expect(
-		await modulePatterns(
-			'export default function broken( {\n\tkody.secretJwtSign(input)\n',
-		),
-	).toEqual(['computed secret'])
-	expect(
-		await modulePatterns(
-			"export default function broken( {\n\tkody.integrationTokenRefresh({ name: 'github' })\n",
-		),
-	).toEqual(['literal secret'])
 })
 
 test('0010 does not flag where in a request a declared placeholder sits', async () => {

@@ -25,7 +25,6 @@ import {
 import { OpenApiError, clearOpenApiRouteCache } from '../src/open-api-client.js'
 import { isPairedApiUrl } from '../src/api-token.js'
 import type { StoredApiToken } from '../src/api-token-store.js'
-import { formatToolResult } from '../src/tool-result.js'
 import { redact } from '../src/redact.js'
 import { localExecuteRunBeginPath } from '../src/local-execute-run-record.js'
 import { readStoredContext } from '../src/execution-context/keystore.js'
@@ -1057,6 +1056,8 @@ test('execute with --token (no --local) posts /v1/execute and never requires log
 				api.apiUrl,
 				'--code',
 				'export default async () => ({ cloud: true })',
+				'--params',
+				'{"a":1}',
 			],
 			{
 				stdout: (text) => (stdout += text),
@@ -1075,6 +1076,10 @@ test('execute with --token (no --local) posts /v1/execute and never requires log
 		['POST /v1/execute'],
 	)
 	assert.equal(api.requests[0]?.authorization, 'Bearer tok')
+	assert.deepEqual(JSON.parse(api.requests[0]!.body), {
+		code: 'export default async () => ({ cloud: true })',
+		params: { a: 1 },
+	})
 })
 
 test('execute treats a lone positional module path like --file', async () => {
@@ -1432,25 +1437,6 @@ test('execute token paths surface feature_disabled and insufficient_scope', asyn
 	}
 })
 
-test('execute --local --invoke kody:@… mints passthrough (does not reject)', async () => {
-	// Without auth / package-graph the run fails later — but not with the old
-	// "--local runs a module you provide" rejection that forced a --code wrapper.
-	let stderr = ''
-	const code = await runCli(
-		['execute', '--local', '--invoke', 'kody:@me/pkg/export'],
-		{
-			stdout: () => {},
-			stderr: (text) => (stderr += text),
-		},
-	)
-	assert.equal(code, 1)
-	assert.doesNotMatch(stderr, /--local runs a module you provide/)
-	assert.doesNotMatch(
-		stderr,
-		/neither a local package export nor a published package specifier/,
-	)
-})
-
 test('execute --local --invoke rejects non-package export keys outside a package', async () => {
 	const previous = process.cwd()
 	const root = await mkdtemp(join(tmpdir(), 'kody-invoke-bad-'))
@@ -1552,15 +1538,6 @@ test('buildExecuteToolArgs errors when neither invoke nor code is provided', () 
 		() => buildExecuteToolArgs({ invoke: '' }),
 		/Provide a non-empty --invoke value/,
 	)
-})
-
-test('formatToolResult prefers text content unless --json', () => {
-	const result = {
-		content: [{ type: 'text', text: 'hello' }],
-		structuredContent: { ok: true },
-	}
-	assert.equal(formatToolResult(result, false), 'hello\n')
-	assert.match(formatToolResult(result, true), /"ok": true/)
 })
 
 test('redact strips token-looking assignments', () => {

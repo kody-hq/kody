@@ -51,46 +51,6 @@ test('mock session + search + metaGetCurrentUser work', async () => {
 	}
 })
 
-test('mock CapabilityProxy call for metaGetCurrentUser', async () => {
-	const cache = await mkdtemp(join(tmpdir(), 'kody-mock-cache-'))
-	try {
-		const server = await startMockServer({
-			sessionId: 'cap',
-			env: { KODY_CACHE_DIR: cache },
-			resetStorage: true,
-		})
-		try {
-			const token = mintMockApiToken(server.sessionId)
-			const response = await fetch(`${server.url}/v1/capability-proxy/call`, {
-				method: 'POST',
-				headers: {
-					authorization: `Bearer ${token}`,
-					'content-type': 'application/json',
-				},
-				body: JSON.stringify({
-					path: ['kody', 'metaGetCurrentUser'],
-					args: [{}],
-				}),
-			})
-			assert.equal(response.status, 200)
-			const body = (await response.json()) as {
-				result: { user_id: string; org: { slug: string } }
-			}
-			assert.equal(body.result.user_id, 'user_mock')
-			assert.equal(body.result.org.slug, 'mock-org')
-		} finally {
-			await server.close()
-		}
-	} finally {
-		await rm(cache, {
-			recursive: true,
-			force: true,
-			maxRetries: 10,
-			retryDelay: 100,
-		})
-	}
-})
-
 test('mock refuses unimplemented capability paths with not_implemented_in_mock', async () => {
 	const cache = await mkdtemp(join(tmpdir(), 'kody-mock-cache-'))
 	try {

@@ -200,24 +200,29 @@ test('packageStorageSql enforces the hosted 100 bound-parameter cap', async () =
 	})
 })
 
-test('sqlParameterSlots follows SQLite parameter numbering', () => {
-	assert.deepEqual(sqlParameterSlots(`select ?, '?', "?" -- ?`), [
-		{ index: 1, name: null },
-	])
-	assert.deepEqual(sqlParameterSlots('select ?3, ?, :a, @b, :a'), [
-		{ index: 1, name: null },
-		{ index: 2, name: null },
-		{ index: 3, name: null },
-		{ index: 4, name: null },
-		{ index: 5, name: ':a' },
-		{ index: 6, name: '@b' },
-	])
-	assert.deepEqual(sqlParameterSlots('select 1'), [])
-})
-
-test('sqlParameterSlots reads TCL-style names without opening a literal', () => {
-	assert.deepEqual(sqlParameterSlots(`select $a("), :b, '?'`), [
-		{ index: 1, name: '$a(")' },
-		{ index: 2, name: ':b' },
-	])
+test('numbers SQLite placeholders including named and Tcl-style parameters', () => {
+	for (const [sql, expected] of [
+		[`select ?, '?', "?" -- ?`, [{ index: 1, name: null }]],
+		[
+			'select ?3, ?, :a, @b, :a',
+			[
+				{ index: 1, name: null },
+				{ index: 2, name: null },
+				{ index: 3, name: null },
+				{ index: 4, name: null },
+				{ index: 5, name: ':a' },
+				{ index: 6, name: '@b' },
+			],
+		],
+		['select 1', []],
+		[
+			`select $a("), :b, '?'`,
+			[
+				{ index: 1, name: '$a(")' },
+				{ index: 2, name: ':b' },
+			],
+		],
+	] as const) {
+		assert.deepEqual(sqlParameterSlots(sql), expected, sql)
+	}
 })

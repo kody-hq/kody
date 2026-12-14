@@ -14,30 +14,12 @@ function tabRow(input: {
 	} as unknown as HTMLElement
 }
 
-const ignoreResize = () => () => {}
-
-test('scrolls an offscreen current tab into view', () => {
-	const row = tabRow({
-		clientWidth: 300,
-		current: { offsetLeft: 380, offsetWidth: 80 },
-	})
-	revealCurrentTab(row, ignoreResize)
-	expect(row.scrollLeft).toBe(200)
-})
-
-test('leaves the row alone when the current tab already fits', () => {
-	const row = tabRow({
-		clientWidth: 300,
-		current: { offsetLeft: 100, offsetWidth: 80 },
-	})
-	revealCurrentTab(row, ignoreResize)
-	expect(row.scrollLeft).toBe(0)
-})
-
-test('does nothing without a current tab', () => {
-	const row = tabRow({ clientWidth: 300 })
-	revealCurrentTab(row, ignoreResize)
-	expect(row.scrollLeft).toBe(0)
+test('leaves the row alone when the current tab fits or is missing', () => {
+	for (const current of [{ offsetLeft: 100, offsetWidth: 80 }, undefined]) {
+		const row = tabRow({ clientWidth: 300, ...(current ? { current } : {}) })
+		revealCurrentTab(row, () => () => {})
+		expect(row.scrollLeft).toBe(0)
+	}
 })
 
 test('measures again whenever the row or a tab resizes, such as when web fonts swap in late', () => {

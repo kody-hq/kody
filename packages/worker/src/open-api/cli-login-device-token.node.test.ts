@@ -49,4 +49,16 @@ test('POST /v1/execute rejects CLI OAuth and accepts the route for kody_at_', as
 	})
 	expect(missing.status).toBe(403)
 	expect(missing.body.error?.code).toBe('insufficient_scope')
+
+	const invokeOnly = await api.call('POST', '/v1/execute', {
+		token: await api.mint(['org:execute']),
+		body: { invoke: 'kody:@acme/github/listRepos', params: {} },
+	})
+	expect(invokeOnly).toMatchObject({
+		status: 200,
+		body: {
+			isError: true,
+			structuredContent: { error: expect.stringMatching(/requires .code./) },
+		},
+	})
 })

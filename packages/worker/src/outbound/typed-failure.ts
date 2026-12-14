@@ -51,8 +51,12 @@ export async function catchDeadline<T>(
  * It logs at info, the repo's operational level, so tolerated errors stay
  * visible in Workers logs without tripping the test console spies.
  */
-export function reportHandledError(label: string, error: unknown) {
-	console.info(
+export function reportHandledError(
+	label: string,
+	error: unknown,
+	diagnostics: Pick<Console, 'info'> = console,
+) {
+	diagnostics.info(
 		JSON.stringify({
 			event: 'handled_error',
 			label,

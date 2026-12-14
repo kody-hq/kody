@@ -8,47 +8,20 @@ import {
 	resolveLocalPackageBinding,
 } from '../src/local-package-run.js'
 
-test('packageIdMatchesLocalPackage requires exact scoped name when known', () => {
-	assert.equal(
-		packageIdMatchesLocalPackage({
-			specifier: 'kody:@someone/pkg/export',
-			kodyId: 'pkg',
-			packageName: '@someone/pkg',
-		}),
-		true,
-	)
-	assert.equal(
-		packageIdMatchesLocalPackage({
-			specifier: 'kody:@other/pkg/export',
-			kodyId: 'pkg',
-			packageName: '@someone/pkg',
-		}),
-		false,
-	)
-})
-
-test('packageIdMatchesLocalPackage without packageName only matches exact package name or bare kody id', () => {
-	assert.equal(
-		packageIdMatchesLocalPackage({
-			specifier: 'kody:pkg/export',
-			kodyId: 'pkg',
-		}),
-		true,
-	)
-	assert.equal(
-		packageIdMatchesLocalPackage({
-			specifier: 'kody:@someone/pkg/export',
-			kodyId: 'pkg',
-		}),
-		false,
-	)
-	assert.equal(
-		packageIdMatchesLocalPackage({
-			specifier: 'kody:@someone/pkg/export',
-			kodyId: '@someone/pkg',
-		}),
-		true,
-	)
+test('uses the whole local package identity when matching imports', () => {
+	for (const [specifier, kodyId, packageName, expected] of [
+		['kody:@someone/pkg/export', 'pkg', '@someone/pkg', true],
+		['kody:@other/pkg/export', 'pkg', '@someone/pkg', false],
+		['kody:pkg/export', 'pkg', undefined, true],
+		['kody:@someone/pkg/export', 'pkg', undefined, false],
+		['kody:@someone/pkg/export', '@someone/pkg', undefined, true],
+	] as const) {
+		assert.equal(
+			packageIdMatchesLocalPackage({ specifier, kodyId, packageName }),
+			expected,
+			specifier,
+		)
+	}
 })
 
 test('resolveLocalPackageBinding ignores dependency bindings that share a leaf', async () => {

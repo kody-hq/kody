@@ -1,4 +1,4 @@
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import {
 	renderTransactionalEmail,
 	type RenderedEmail,

@@ -102,7 +102,7 @@ import {
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
 import { packageCredentialSuppliersFlagCacheVersion } from '#worker/credentials/credential-suppliers-flag.ts'
 import { parsePackageAppAssetRequestPath } from '#worker/package-runtime/package-app-assets.ts'
-import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
+import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import {
 	authorizePackageAppVisitorForOrg,
 	packageAppVisitSessionFor,

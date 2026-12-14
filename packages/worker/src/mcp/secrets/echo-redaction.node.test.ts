@@ -8,34 +8,58 @@ import {
 
 const encoder = new TextEncoder()
 
-async function redactChunks(chunks: Array<Uint8Array>, values: Array<string>) {
+async function redactChunks(
+	chunks: Array<Uint8Array>,
+	values: Array<string>,
+	json = false,
+) {
 	const stream = new ReadableStream<Uint8Array>({
 		start(controller) {
 			for (const chunk of chunks) controller.enqueue(chunk)
 			controller.close()
 		},
-	}).pipeThrough(createEchoRedactionStream(values))
+	}).pipeThrough(createEchoRedactionStream(values, { json }))
 	return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
 
-test('redacts a value however the body is chunked, including split mid-value', async () => {
-	const body = 'before sk_live_abc123 middle sk_live_abc123 after'
-	const bytes = encoder.encode(body)
-	const expected = 'before [REDACTED SECRET] middle [REDACTED SECRET] after'
-	for (let split = 0; split <= bytes.length; split += 1) {
-		const output = await redactChunks(
-			[bytes.subarray(0, split), bytes.subarray(split)],
-			['sk_live_abc123'],
-		)
-		expect(text(output)).toBe(expected)
-	}
-	const oneByteChunks = Array.from(bytes, (byte) => new Uint8Array([byte]))
-	expect(text(await redactChunks(oneByteChunks, ['sk_live_abc123']))).toBe(
-		expected,
-	)
-})
+test.each([
+	[
+		'before sk_live_abc123 middle sk_live_abc123 after',
+		['sk_live_abc123'],
+		'before [REDACTED SECRET] middle [REDACTED SECRET] after',
+	],
+	[
+		'x abcdef y abc',
+		['abc', 'abcdef'],
+		'x [REDACTED SECRET] y [REDACTED SECRET]',
+	],
+	[
+		'pin=1234&next=x 1234\n[1234] "1234" 12345 a1234',
+		['1234'],
+		'pin=[REDACTED SECRET]&next=x [REDACTED SECRET]\n[[REDACTED SECRET]] "[REDACTED SECRET]" 12345 a1234',
+	],
+	[
+		'id-Zq8xW2mN4vB7kL1p-suffix xZq8xW2mN4vB7kL1py',
+		['Zq8xW2mN4vB7kL1p'],
+		'id-[REDACTED SECRET]-suffix x[REDACTED SECRET]y',
+	],
+])(
+	'redacts the longest eligible value across every byte split in %s',
+	async (body, values, expected) => {
+		const bytes = encoder.encode(body)
+		for (let split = 0; split <= bytes.length; split++) {
+			const output = await redactChunks(
+				[bytes.subarray(0, split), bytes.subarray(split)],
+				values,
+			)
+			expect(text(output)).toBe(expected)
+		}
+		const oneByteChunks = Array.from(bytes, (byte) => new Uint8Array([byte]))
+		expect(text(await redactChunks(oneByteChunks, values))).toBe(expected)
+	},
+)
 
 test('prefers the longest value at a position and leaves other bytes intact', async () => {
 	expect(
@@ -48,17 +72,6 @@ test('prefers the longest value at a position and leaves other bytes intact', as
 	).toBe('token=[REDACTED SECRET]; short=[REDACTED SECRET]; [REDACTED SECRET]')
 	const binary = new Uint8Array([0xff, 0x00, 0x89, 0x50, 0xfe])
 	expect(await redactChunks([binary], ['secret'])).toEqual(binary)
-})
-
-test('a longer value that begins with a shorter one is redacted whole at every split', async () => {
-	const bytes = encoder.encode('x abcdef y abc')
-	for (let split = 0; split <= bytes.length; split += 1) {
-		const output = await redactChunks(
-			[bytes.subarray(0, split), bytes.subarray(split)],
-			['abc', 'abcdef'],
-		)
-		expect(text(output)).toBe('x [REDACTED SECRET] y [REDACTED SECRET]')
-	}
 })
 
 test('redactEchoedSecrets redacts headers, set-cookie, and status text and keeps url', async () => {
@@ -188,31 +201,6 @@ test('a short numeric secret never rewrites ids or timestamps inside JSON', asyn
 	}
 })
 
-test('a weak secret is still redacted where it stands alone', async () => {
-	expect(
-		text(
-			await redactChunks(
-				[encoder.encode('pin=1234&next=x 1234\n[1234] "1234" 12345 a1234')],
-				['1234'],
-			),
-		),
-	).toBe(
-		'pin=[REDACTED SECRET]&next=x [REDACTED SECRET]\n[[REDACTED SECRET]] "[REDACTED SECRET]" 12345 a1234',
-	)
-})
-
-test('a strong secret is redacted even inside other text', async () => {
-	const secret = 'Zq8xW2mN4vB7kL1p'
-	expect(
-		text(
-			await redactChunks(
-				[encoder.encode(`id-${secret}-suffix x${secret}y`)],
-				[secret],
-			),
-		),
-	).toBe('id-[REDACTED SECRET]-suffix x[REDACTED SECRET]y')
-})
-
 test('the redaction warning header is set only by the gateway and only for weak values', async () => {
 	const upstream = () =>
 		new Response('{"pin":"1234"}', {
@@ -251,36 +239,31 @@ test('in a JSON body a weak secret is redacted only inside strings, so JSON stay
 	})
 })
 
-test('a JSON string that spans chunks keeps its string state', async () => {
-	const body = '{"a":"x \\" 1234 \\" y","b":[1234]}'
-	const bytes = encoder.encode(body)
-	for (let split = 0; split <= bytes.length; split += 1) {
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(bytes.subarray(0, split))
-				controller.enqueue(bytes.subarray(split))
-				controller.close()
-			},
-		}).pipeThrough(createEchoRedactionStream(['1234'], { json: true }))
-		expect(JSON.parse(await new Response(stream).text())).toEqual({
-			a: 'x " [REDACTED SECRET] " y',
-			b: [1234],
-		})
-	}
-})
-
-test('a weak secret echoed as a path segment in a header or URL is redacted', () => {
-	const response = redactEchoedSecrets(
-		new Response(null, {
-			status: 302,
-			headers: { location: '/v1/1234/items?at=2026-11-28T12:34:56' },
-		}),
-		['1234'],
-	)
-	expect(response.headers.get('location')).toBe(
-		'/v1/[REDACTED SECRET]/items?at=2026-11-28T12:34:56',
-	)
-})
+test.each([
+	[
+		'{"a":"x \\" 1234 \\" y","b":[1234]}',
+		'1234',
+		{ a: 'x " [REDACTED SECRET] " y', b: [1234] },
+	],
+	[
+		'{"a":"x\\n","b":"n","c":"\\\\n"}',
+		'n',
+		{ a: 'x\n', b: '[REDACTED SECRET]', c: '\\[REDACTED SECRET]' },
+	],
+])(
+	'preserves JSON strings and escapes at every split in %s',
+	async (body, secret, expected) => {
+		const bytes = encoder.encode(body)
+		for (let split = 0; split <= bytes.length; split++) {
+			const output = await redactChunks(
+				[bytes.subarray(0, split), bytes.subarray(split)],
+				[secret],
+				true,
+			)
+			expect(JSON.parse(text(output))).toEqual(expected)
+		}
+	},
+)
 
 test('redaction stays linear when weak matches are mostly embedded', async () => {
 	const body = encoder.encode(
@@ -324,42 +307,14 @@ test('a range of a JSON body that starts inside a string still masks a weak secr
 	expect(response.headers.get('content-length')).toBe('17')
 })
 
-test('a weak secret does not rewrite media types or other non-URL headers', () => {
+test('weak secrets are masked in URL segments and echoed values while media types stay intact', () => {
 	const response = redactEchoedSecrets(
 		new Response(null, {
+			status: 302,
 			headers: {
 				'content-type': 'application/1234',
 				'x-echo': '1234',
-			},
-		}),
-		['1234'],
-	)
-	expect(response.headers.get('content-type')).toBe('application/1234')
-	expect(response.headers.get('x-echo')).toBe('[REDACTED SECRET]')
-})
-
-test('JSON escape state survives a chunk that ends at the backslash', async () => {
-	const bytes = encoder.encode('{"a":"x\\n","b":"n","c":"\\\\n"}')
-	for (let split = 0; split <= bytes.length; split += 1) {
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(bytes.subarray(0, split))
-				controller.enqueue(bytes.subarray(split))
-				controller.close()
-			},
-		}).pipeThrough(createEchoRedactionStream(['n'], { json: true }))
-		expect(JSON.parse(await new Response(stream).text())).toEqual({
-			a: 'x\n',
-			b: '[REDACTED SECRET]',
-			c: '\\[REDACTED SECRET]',
-		})
-	}
-})
-
-test('a weak secret echoed as a path segment in a Link header is redacted', () => {
-	const response = redactEchoedSecrets(
-		new Response(null, {
-			headers: {
+				location: '/v1/1234/items?at=2026-11-28T12:34:56',
 				link: '<https://api.example.com/v1/1234/items?page=2>; rel="next"',
 			},
 		}),
@@ -368,4 +323,9 @@ test('a weak secret echoed as a path segment in a Link header is redacted', () =
 	expect(response.headers.get('link')).toBe(
 		'<https://api.example.com/v1/[REDACTED SECRET]/items?page=2>; rel="next"',
 	)
+	expect(response.headers.get('location')).toBe(
+		'/v1/[REDACTED SECRET]/items?at=2026-11-28T12:34:56',
+	)
+	expect(response.headers.get('content-type')).toBe('application/1234')
+	expect(response.headers.get('x-echo')).toBe('[REDACTED SECRET]')
 })

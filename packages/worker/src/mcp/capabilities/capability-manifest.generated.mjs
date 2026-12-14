@@ -15726,182 +15726,6 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPreBindingArtifactRebuildOutput = {\n\tdryRun: boolean\n\tscannedPackages: number\n\tpublishedPackages: number\n\tpackagesNeedingRebuild: number\n\tstaleTargets: number\n\t/** Stale targets whose bundle inlines another saved package (load sites cannot bind these in place). */\n\tstaleMultiPackageTargets: number\n\trebuiltPackages: number\n\t/** Packages that still have stale targets because maxTargets capped this call. */\n\tpartiallyRebuiltPackages: number\n\t/** Rebuilt packages whose targets did not read as current right away (rebuilt_unverified). Stored artifact reads can lag the write; re-check with a dryRun later. */\n\tstillStaleAfterRebuild: number\n\tfailedPackages: number\n\tcurrentPackages: number\n\t/** Packages with no pre-binding target but a stored target built from another commit than the published one (not rebuilt here). */\n\totherCommitPackages: number\n\tskippedUnpublished: number\n\tskippedNoArtifacts: number\n\tnextCursor: string | null\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string\n\tsourceId: string\n\tpublishedCommit: string | null\n\tstaleTargets: number\n\tstaleMultiPackageTargets: number\n\totherCommitTargets?: number\n\tremainingTargets?: number\n\toutcome: \"would_rebuild\" | \"rebuilt\" | \"partially_rebuilt\" | \"rebuilt_unverified\" | \"current\" | \"other_commit_artifacts\" | \"skipped_unpublished\" | \"skipped_no_artifacts\" | \"failed\"\n\terror?: string\n}>\n}"
 				},
 				{
-					"name": "adminListedPackageFetchBindingScan",
-					"domain": "admin",
-					"description": "Read-only scan for globalThis.fetch, self.fetch and indirect global reads in stored bundles on a credential's allowlist. Single-package bundles can bind in place; bundles that inline packages need source rebuilds. unbound_reads traces aliases outside the on-load bind; unresolved reads are a separate upper bound. Bundle limits can split a package across pages (partial: true). Resume with nextCursor until null.",
-					"keywords": [
-						"admin",
-						"credential",
-						"allowed packages",
-						"bundle",
-						"fetch",
-						"scan",
-						"fleet"
-					],
-					"readOnly": true,
-					"idempotent": true,
-					"destructive": false,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"cursor": {
-								"description": "nextCursor from the previous page.",
-								"type": "string",
-								"minLength": 1
-							},
-							"limit": {
-								"description": "Listed packages to inspect this page (default 20, max 50).",
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 50
-							},
-							"bundlesPerCall": {
-								"description": "Stored bundles to read this call (default and max 25). Lower it when a call runs out of memory or CPU time.",
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 25
-							}
-						},
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"lists": {
-								"anyOf": [
-									{
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"credentialId": {
-													"type": "string"
-												},
-												"ownerId": {
-													"type": "string"
-												},
-												"packageIds": {
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												}
-											},
-											"required": [
-												"credentialId",
-												"ownerId",
-												"packageIds"
-											],
-											"additionalProperties": false
-										}
-									},
-									{
-										"type": "null"
-									}
-								],
-								"description": "Every credential with a non-empty allowed packages list, ids only. First page only."
-							},
-							"packages": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"packageId": {
-											"type": "string"
-										},
-										"outcome": {
-											"type": "string",
-											"enum": [
-												"unbound_reads",
-												"needs_install_to_rebuild",
-												"not_parsed",
-												"rebuild_from_source",
-												"bound_in_place",
-												"no_global_reads",
-												"unpublished",
-												"no_stored_bundles",
-												"failed"
-											]
-										},
-										"bundles": {
-											"type": "integer",
-											"minimum": 0,
-											"maximum": 9007199254740991
-										},
-										"bundlesWithGlobalReads": {
-											"type": "integer",
-											"minimum": 0,
-											"maximum": 9007199254740991
-										},
-										"unboundReadShapes": {
-											"type": "array",
-											"items": {
-												"type": "string"
-											},
-											"description": "Short code shapes of the reads behind unbound_reads."
-										},
-										"unresolved": {
-											"type": "boolean",
-											"description": "Upper bound: a read of .fetch, or a computed read from the global object, could not be shown to come from somewhere other than the global object."
-										},
-										"unresolvedShapes": {
-											"type": "array",
-											"items": {
-												"type": "string"
-											}
-										},
-										"bundlesWithUndefinedGlobalReads": {
-											"type": "integer",
-											"minimum": 0,
-											"maximum": 9007199254740991,
-											"description": "Bundles reading window.fetch or global.fetch, which the package runtime does not define. Reported, not counted."
-										},
-										"partial": {
-											"description": "True when the call stopped part way through this package's bundles. The next page reports it again for the rest: add the counts and keep the worst outcome.",
-											"type": "boolean"
-										},
-										"error": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"packageId",
-										"outcome",
-										"bundles",
-										"bundlesWithGlobalReads",
-										"unboundReadShapes",
-										"unresolved",
-										"unresolvedShapes",
-										"bundlesWithUndefinedGlobalReads"
-									],
-									"additionalProperties": false
-								}
-							},
-							"nextCursor": {
-								"type": [
-									"string",
-									"null"
-								]
-							}
-						},
-						"required": [
-							"lists",
-							"packages",
-							"nextCursor"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminListedPackageFetchBindingScanInput = {\n\t/** nextCursor from the previous page. */\n\tcursor?: string\n\t/** Listed packages to inspect this page (default 20, max 50). */\n\tlimit?: number\n\t/** Stored bundles to read this call (default and max 25). Lower it when a call runs out of memory or CPU time. */\n\tbundlesPerCall?: number\n}",
-					"outputTypeDefinition": "type AdminListedPackageFetchBindingScanOutput = {\n\t/** Every credential with a non-empty allowed packages list, ids only. First page only. */\n\tlists: Array<{\n\tcredentialId: string\n\townerId: string\n\tpackageIds: Array<string>\n}> | null\n\tpackages: Array<{\n\tpackageId: string\n\toutcome: \"unbound_reads\" | \"needs_install_to_rebuild\" | \"not_parsed\" | \"rebuild_from_source\" | \"bound_in_place\" | \"no_global_reads\" | \"unpublished\" | \"no_stored_bundles\" | \"failed\"\n\tbundles: number\n\tbundlesWithGlobalReads: number\n\t/** Short code shapes of the reads behind unbound_reads. */\n\tunboundReadShapes: Array<string>\n\t/** Upper bound: a read of .fetch, or a computed read from the global object, could not be shown to come from somewhere other than the global object. */\n\tunresolved: boolean\n\tunresolvedShapes: Array<string>\n\t/** Bundles reading window.fetch or global.fetch, which the package runtime does not define. Reported, not counted. */\n\tbundlesWithUndefinedGlobalReads: number\n\t/** True when the call stopped part way through this package's bundles. The next page reports it again for the rest: add the counts and keep the worst outcome. */\n\tpartial?: boolean\n\terror?: string\n}>\n\tnextCursor: string | null\n}"
-				},
-				{
 					"name": "adminCredentialAttributionLogReport",
 					"domain": "admin",
 					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package, bound package id and unverified sandbox-reported caller provenance with first and last seen times. No credential names, owner ids or values. Writes nothing.",
@@ -19287,319 +19111,6 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialAllowedPackagesWouldBlockReportOutput = {\n\tsince: string\n\tuntil: string | null\n\ttotals: {\n\towners: number\n\tcredentials: number\n\tpackages: number\n\tcredentialPackagePairs: number\n\tselfAuthoredPackages: number\n\tadoptedPackages: number\n\t/** Allowed uses that enforcement would have refused. */\n\tobservations: number\n}\n\townersTruncated: boolean\n\t/** Per-owner detail for internal decisions only. Do not paste into public PR, issue, or commit text; use totals. */\n\towners: Array<{\n\townerId: string\n\townerSlug: string | null\n\tcredentials: number\n\tpackages: number\n\tobservations: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n\tpairs: Array<{\n\tcredentialId: string\n\t/** Credential name only; never the value. */\n\tcredentialName: string | null\n\tpackageId: string\n\tpackageKodyId: string | null\n\taccessKind: \"self_authored\" | \"adopted\"\n\tdays: number\n\tobservations: number\n\tfirstSeenAt: string\n\tlastSeenAt: string\n}>\n}>\n}"
 				},
 				{
-					"name": "adminCredentialAllowedPackagesGrandfather",
-					"domain": "admin",
-					"description": "Backfill #4129: match literal reads in published source and would-block markers to user credentials whose nonempty allowed_packages excludes the package. Community forks qualify only after adoption. dryRun defaults true (report only). Apply uses a guarded allowlist write and audit reason \"grandfathered for #4129\"; no owner notices. Share counts only. Page one call at a time until nextCursor is null.",
-					"keywords": [
-						"admin",
-						"credential",
-						"allowed packages",
-						"grandfather",
-						"backfill",
-						"4129"
-					],
-					"readOnly": false,
-					"idempotent": false,
-					"destructive": false,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"description": "When true (default), report the pairs without changing any list. Set false to add each package to its credential allowed list.",
-								"type": "boolean"
-							},
-							"logSince": {
-								"description": "First UTC day of would-block markers to cross-check (default 2026-10-23, when the log started).",
-								"type": "string",
-								"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-							},
-							"logLastSeenAfter": {
-								"description": "Only count log pairs last seen after this ISO time (for example, after the pre-binding rebuild) so stale-build markers drop out.",
-								"type": "string",
-								"format": "date-time",
-								"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-							},
-							"includeLogOnly": {
-								"description": "Include pairs found only in the would-block log (default true). They cover runtime-built names static analysis cannot resolve.",
-								"type": "boolean"
-							},
-							"cursor": {
-								"description": "Resume after this saved_packages.id from a prior nextCursor.",
-								"type": "string",
-								"minLength": 1
-							},
-							"limit": {
-								"description": "Packages to inspect this step (default 50, max 200).",
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 200
-							},
-							"packageIds": {
-								"minItems": 1,
-								"maxItems": 90,
-								"type": "array",
-								"items": {
-									"type": "string",
-									"minLength": 1
-								}
-							},
-							"ownerUserIds": {
-								"minItems": 1,
-								"maxItems": 90,
-								"type": "array",
-								"items": {
-									"type": "string",
-									"minLength": 1
-								}
-							}
-						},
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"type": "boolean"
-							},
-							"scannedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"staticScannedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"skippedUnpublished": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"skippedNoSnapshot": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"skippedUnadoptedFork": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"skippedEligibilityUnknown": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991,
-								"description": "Packages whose adoption or publication lookup failed. Their log markers never become grants."
-							},
-							"unparsedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"unresolvedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991,
-								"description": "Packages with runtime-built credential names, unparsed modules, or no source snapshot."
-							},
-							"pairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"staticPairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"logPairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"bothPairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"staticOnlyPairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"logOnlyPairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"logOnlyUnresolvedPairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"logOnlyAdoptedPairs": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"owners": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"credentials": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"packages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"wouldGrant": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"granted": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"alreadyAllowed": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"missing": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"conflicts": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"nextCursor": {
-								"type": [
-									"string",
-									"null"
-								]
-							},
-							"details": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"credentialId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"accessKind": {
-											"type": "string",
-											"enum": [
-												"self_authored",
-												"adopted"
-											]
-										},
-										"source": {
-											"type": "string",
-											"enum": [
-												"static",
-												"log",
-												"static+log"
-											]
-										},
-										"packageUnresolved": {
-											"type": "boolean"
-										},
-										"logLastSeenAt": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"logObservations": {
-											"type": "integer",
-											"minimum": 0,
-											"maximum": 9007199254740991
-										},
-										"outcome": {
-											"type": "string",
-											"enum": [
-												"would_grant",
-												"granted",
-												"already_allowed",
-												"missing",
-												"conflict"
-											]
-										}
-									},
-									"required": [
-										"ownerId",
-										"credentialId",
-										"packageId",
-										"accessKind",
-										"source",
-										"packageUnresolved",
-										"logLastSeenAt",
-										"logObservations",
-										"outcome"
-									],
-									"additionalProperties": false
-								}
-							}
-						},
-						"required": [
-							"dryRun",
-							"scannedPackages",
-							"staticScannedPackages",
-							"skippedUnpublished",
-							"skippedNoSnapshot",
-							"skippedUnadoptedFork",
-							"skippedEligibilityUnknown",
-							"unparsedPackages",
-							"unresolvedPackages",
-							"pairs",
-							"staticPairs",
-							"logPairs",
-							"bothPairs",
-							"staticOnlyPairs",
-							"logOnlyPairs",
-							"logOnlyUnresolvedPairs",
-							"logOnlyAdoptedPairs",
-							"owners",
-							"credentials",
-							"packages",
-							"wouldGrant",
-							"granted",
-							"alreadyAllowed",
-							"missing",
-							"conflicts",
-							"nextCursor",
-							"details"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminCredentialAllowedPackagesGrandfatherInput = {\n\t/** When true (default), report the pairs without changing any list. Set false to add each package to its credential allowed list. */\n\tdryRun?: boolean\n\t/** First UTC day of would-block markers to cross-check (default 2026-10-23, when the log started). */\n\tlogSince?: string\n\t/** Only count log pairs last seen after this ISO time (for example, after the pre-binding rebuild) so stale-build markers drop out. */\n\tlogLastSeenAfter?: string\n\t/** Include pairs found only in the would-block log (default true). They cover runtime-built names static analysis cannot resolve. */\n\tincludeLogOnly?: boolean\n\t/** Resume after this saved_packages.id from a prior nextCursor. */\n\tcursor?: string\n\t/** Packages to inspect this step (default 50, max 200). */\n\tlimit?: number\n\tpackageIds?: Array<string>\n\townerUserIds?: Array<string>\n}",
-					"outputTypeDefinition": "type AdminCredentialAllowedPackagesGrandfatherOutput = {\n\tdryRun: boolean\n\tscannedPackages: number\n\tstaticScannedPackages: number\n\tskippedUnpublished: number\n\tskippedNoSnapshot: number\n\tskippedUnadoptedFork: number\n\t/** Packages whose adoption or publication lookup failed. Their log markers never become grants. */\n\tskippedEligibilityUnknown: number\n\tunparsedPackages: number\n\t/** Packages with runtime-built credential names, unparsed modules, or no source snapshot. */\n\tunresolvedPackages: number\n\tpairs: number\n\tstaticPairs: number\n\tlogPairs: number\n\tbothPairs: number\n\tstaticOnlyPairs: number\n\tlogOnlyPairs: number\n\tlogOnlyUnresolvedPairs: number\n\tlogOnlyAdoptedPairs: number\n\towners: number\n\tcredentials: number\n\tpackages: number\n\twouldGrant: number\n\tgranted: number\n\talreadyAllowed: number\n\tmissing: number\n\tconflicts: number\n\tnextCursor: string | null\n\tdetails: Array<{\n\townerId: string\n\tcredentialId: string\n\tpackageId: string\n\taccessKind: \"self_authored\" | \"adopted\"\n\tsource: \"static\" | \"log\" | \"static+log\"\n\tpackageUnresolved: boolean\n\tlogLastSeenAt: string | null\n\tlogObservations: number\n\toutcome: \"would_grant\" | \"granted\" | \"already_allowed\" | \"missing\" | \"conflict\"\n}>\n}"
-				},
-				{
 					"name": "adminCreatorAccessBackfill",
 					"domain": "admin",
 					"description": "Grant manage (origin 'created') on legacy packages, apps and team credentials to current non-owner creators from first-publish/credential.created audit rows. Skip deleted resources and existing or revoked grants. dryRun defaults true; reports only. Idempotent. Share counts, not org/resource/creator IDs. Page one call at a time until nextCursor is null.",
@@ -20108,6 +19619,353 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminPackageCredentialSupplierReportInput = {\n\trunId?: string\n\tlimit?: number\n}",
 					"outputTypeDefinition": "type AdminPackageCredentialSupplierReportOutput = {\n\trunId: string\n\tcomplete: boolean\n\tcounts: {\n\tpackagesCallingCredentialVisitor: number\n\tappsWithVisitorNeeds: number\n\tpackagesWithOwnerCredentialForVisitorsNeeds: number\n\townerCredentialForVisitorsNeeds: number\n\tpackagesSkipped: number\n\tpersonalMappingsOnOwnerCredentialForVisitorsNeeds: number\n\tenablementMappingsOnOwnerCredentialForVisitorsNeeds: number\n}\n}"
+				},
+				{
+					"name": "adminPackageCredentialSupplierInventory",
+					"domain": "admin",
+					"description": "Site-admin, read-only readiness counts for package credential suppliers. Compares serving and latest published manifests and stored closures, inventories legacy visitor needs and publisher mappings, and never recovers or writes snapshots. Sum page counts and pass nextCursor unchanged until complete. No package or credential identifiers are returned.",
+					"keywords": [
+						"admin",
+						"package",
+						"credential",
+						"supplier",
+						"visitor",
+						"inventory"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"cursor": {
+								"default": 0,
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"limit": {
+								"default": 5,
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"complete": {
+								"type": "boolean"
+							},
+							"nextCursor": {
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"counts": {
+								"type": "object",
+								"properties": {
+									"packages": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"uniqueVersions": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithServingCommitDifferentFromLatest": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithExplicitSuppliers": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithOwnerAlias": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithVisitorNeeds": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"personalMappingsOnPublisherNeeds": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"triggerMappingsOnPublisherNeeds": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"serving": {
+										"type": "object",
+										"properties": {
+											"versions": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithExplicitSuppliers": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"executorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"publisherNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"ownerAliasNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithVisitorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCredentialNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithDirectVisitorNeedCalls": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityCallScanUnchecked": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"manifestUnavailable": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureMissing": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureInvalid": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closuresWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithMissingClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithIncompleteClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											}
+										},
+										"required": [
+											"versions",
+											"versionsWithExplicitSuppliers",
+											"executorNeeds",
+											"publisherNeeds",
+											"versionsWithOwnerAlias",
+											"ownerAliasNeeds",
+											"versionsWithVisitorNeeds",
+											"visitorCredentialNeeds",
+											"visitorCapabilityNeeds",
+											"versionsWithDirectVisitorNeedCalls",
+											"visitorCapabilityCallScanUnchecked",
+											"manifestUnavailable",
+											"closureMissing",
+											"closureInvalid",
+											"closuresWithOwnerAlias",
+											"supplierVersionsWithMissingClosure",
+											"supplierVersionsWithIncompleteClosure"
+										],
+										"additionalProperties": false
+									},
+									"latest": {
+										"type": "object",
+										"properties": {
+											"versions": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithExplicitSuppliers": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"executorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"publisherNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"ownerAliasNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithVisitorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCredentialNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithDirectVisitorNeedCalls": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityCallScanUnchecked": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"manifestUnavailable": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureMissing": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureInvalid": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closuresWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithMissingClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithIncompleteClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											}
+										},
+										"required": [
+											"versions",
+											"versionsWithExplicitSuppliers",
+											"executorNeeds",
+											"publisherNeeds",
+											"versionsWithOwnerAlias",
+											"ownerAliasNeeds",
+											"versionsWithVisitorNeeds",
+											"visitorCredentialNeeds",
+											"visitorCapabilityNeeds",
+											"versionsWithDirectVisitorNeedCalls",
+											"visitorCapabilityCallScanUnchecked",
+											"manifestUnavailable",
+											"closureMissing",
+											"closureInvalid",
+											"closuresWithOwnerAlias",
+											"supplierVersionsWithMissingClosure",
+											"supplierVersionsWithIncompleteClosure"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"packages",
+									"uniqueVersions",
+									"packagesWithServingCommitDifferentFromLatest",
+									"packagesWithExplicitSuppliers",
+									"packagesWithOwnerAlias",
+									"packagesWithVisitorNeeds",
+									"personalMappingsOnPublisherNeeds",
+									"triggerMappingsOnPublisherNeeds",
+									"serving",
+									"latest"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"complete",
+							"nextCursor",
+							"counts"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageCredentialSupplierInventoryInput = {\n\tcursor?: number\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminPackageCredentialSupplierInventoryOutput = {\n\tcomplete: boolean\n\tnextCursor: number | null\n\tcounts: {\n\tpackages: number\n\tuniqueVersions: number\n\tpackagesWithServingCommitDifferentFromLatest: number\n\tpackagesWithExplicitSuppliers: number\n\tpackagesWithOwnerAlias: number\n\tpackagesWithVisitorNeeds: number\n\tpersonalMappingsOnPublisherNeeds: number\n\ttriggerMappingsOnPublisherNeeds: number\n\tserving: {\n\tversions: number\n\tversionsWithExplicitSuppliers: number\n\texecutorNeeds: number\n\tpublisherNeeds: number\n\tversionsWithOwnerAlias: number\n\townerAliasNeeds: number\n\tversionsWithVisitorNeeds: number\n\tvisitorCredentialNeeds: number\n\tvisitorCapabilityNeeds: number\n\tversionsWithDirectVisitorNeedCalls: number\n\tvisitorCapabilityCallScanUnchecked: number\n\tmanifestUnavailable: number\n\tclosureMissing: number\n\tclosureInvalid: number\n\tclosuresWithOwnerAlias: number\n\tsupplierVersionsWithMissingClosure: number\n\tsupplierVersionsWithIncompleteClosure: number\n}\n\tlatest: {\n\tversions: number\n\tversionsWithExplicitSuppliers: number\n\texecutorNeeds: number\n\tpublisherNeeds: number\n\tversionsWithOwnerAlias: number\n\townerAliasNeeds: number\n\tversionsWithVisitorNeeds: number\n\tvisitorCredentialNeeds: number\n\tvisitorCapabilityNeeds: number\n\tversionsWithDirectVisitorNeedCalls: number\n\tvisitorCapabilityCallScanUnchecked: number\n\tmanifestUnavailable: number\n\tclosureMissing: number\n\tclosureInvalid: number\n\tclosuresWithOwnerAlias: number\n\tsupplierVersionsWithMissingClosure: number\n\tsupplierVersionsWithIncompleteClosure: number\n}\n}\n}"
 				},
 				{
 					"name": "adminPackageScopedSecretReport",

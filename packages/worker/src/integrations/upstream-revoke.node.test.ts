@@ -78,23 +78,26 @@ test('RFC 7009 providers get a revocation request for the refresh token', async 
 	expect(String(calls[0]!.init.body)).toContain('token=fixture-refresh-token')
 })
 
-test('providers without a known revocation endpoint are skipped, not failed', async () => {
-	const { calls, fetchImpl } = recordingFetch(200)
-	await expect(
-		revokeOauthTokensUpstream({
-			app: {
-				provider: 'example',
-				tokenUrl: 'https://auth.example.com/token',
-				clientId: 'fixture-client-id',
-			},
-			clientSecret: null,
-			accessToken: 'fixture-access-token',
-			refreshToken: null,
-			fetchImpl,
-		}),
-	).resolves.toEqual({ outcome: 'unsupported', status: null })
-	expect(calls).toHaveLength(0)
-})
+test.each(['https://auth.example.com/token', 'https://constructor/token'])(
+	'skips unsupported token endpoint %s without contacting it',
+	async (tokenUrl) => {
+		const { calls, fetchImpl } = recordingFetch(200)
+		await expect(
+			revokeOauthTokensUpstream({
+				app: {
+					provider: 'example',
+					tokenUrl,
+					clientId: 'fixture-client-id',
+				},
+				clientSecret: null,
+				accessToken: 'fixture-access-token',
+				refreshToken: null,
+				fetchImpl,
+			}),
+		).resolves.toEqual({ outcome: 'unsupported', status: null })
+		expect(calls).toHaveLength(0)
+	},
+)
 
 test('network errors and provider errors report failed without throwing', async () => {
 	for (const status of [new Error('offline'), 500] as const) {
@@ -122,24 +125,6 @@ test('nothing to revoke without a token', async () => {
 			fetchImpl,
 		}),
 	).resolves.toMatchObject({ outcome: 'no_token' })
-	expect(calls).toHaveLength(0)
-})
-
-test('a token host matching an Object prototype key is not a known revocation endpoint', async () => {
-	const { calls, fetchImpl } = recordingFetch(200)
-	await expect(
-		revokeOauthTokensUpstream({
-			app: {
-				provider: 'example',
-				tokenUrl: 'https://constructor/token',
-				clientId: 'fixture-client-id',
-			},
-			clientSecret: null,
-			accessToken: 'fixture-access-token',
-			refreshToken: null,
-			fetchImpl,
-		}),
-	).resolves.toEqual({ outcome: 'unsupported', status: null })
 	expect(calls).toHaveLength(0)
 })
 

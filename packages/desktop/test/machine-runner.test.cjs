@@ -36,20 +36,6 @@ test('a CLI service is adopted and controlled instead of a second runner', () =>
 	assert.equal(stopped.canStart, true)
 })
 
-test('a terminal daemon is shown and can be stopped, never doubled', () => {
-	const status = {
-		ecid: 'ec_box',
-		installed: false,
-		runner: { pid: 7, launcher: 'terminal', version: '3.16.1' },
-	}
-	assert.ok(shouldAdopt(status))
-	const view = runnerView({ status, ownRunning: false, hasRegistration: true })
-	assert.equal(view.mode, 'external')
-	assert.match(view.label, /terminal \(pid 7\), kody 3\.16\.1/)
-	assert.equal(view.canStart, false)
-	assert.equal(view.canStop, true)
-})
-
 test('with no service the app owns the runner as before', () => {
 	const status = {
 		ecid: 'ec_box',

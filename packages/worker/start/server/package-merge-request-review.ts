@@ -29,7 +29,7 @@ async function orPageNotFound<T>(read: Promise<T>) {
 		return await read
 	} catch (error) {
 		const { isPackageMergeRequestNotFound } =
-			await import('../../src/app/package-merge-requests.ts')
+			await import('#worker/package-capabilities/package-merge-requests.ts')
 		if (isPackageMergeRequestNotFound(error)) throw notFound()
 		throw error
 	}
@@ -103,7 +103,7 @@ async function review(
 		},
 	] = await Promise.all([
 		mergeRequestPage(data),
-		import('../../src/app/package-merge-requests.ts'),
+		import('#worker/package-capabilities/package-merge-requests.ts'),
 	])
 
 	const packageId = ownerPackage.id
@@ -238,7 +238,7 @@ export const loadPackageMergeRequestDiff = createServerFn({ method: 'GET' })
 			{ loadPackageMergeRequestReviewDiff },
 		] = await Promise.all([
 			mergeRequestPage(data),
-			import('../../src/app/package-merge-requests.ts'),
+			import('#worker/package-capabilities/package-merge-requests.ts'),
 			import('../../src/app/package-merge-request-review-diff.ts'),
 		])
 		const mergeRequest = await orPageNotFound(

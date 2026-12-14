@@ -65,8 +65,6 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	feature_flag_org_overrides: keep(orgMembershipShape),
 	file_storage_quota_overrides: keep(usageHistory),
 	org_audit_outbox: keep('Audit events belong to the org where they occurred.'),
-	unified_permission_backfill_progress: keep(orgMembershipShape),
-	unified_permission_backfill_snapshots: keep(orgMembershipShape),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
 	),
@@ -203,6 +201,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credential_inventory_runs: keep(
 		'Credential inventory results stay with the run that recorded them.',
 	),
+	credentials: keep(
+		'Never written directly: each identity row follows its secret, integration, MCP server, or vault row through database triggers when the transfer re-points that row.',
+	),
 	credential_mappings: keep(
 		'Mappings name source-org credentials and people; rows for moved packages stay behind unmatched and the target org maps its own.',
 	),
@@ -304,7 +305,6 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	org_invite_links: keep(orgMembershipShape),
 	org_limit_overrides: keep(orgMembershipShape),
 	org_memberships: keep(orgMembershipShape),
-	unified_permission_cutover_members: keep(orgMembershipShape),
 	org_user_budgets: keep(orgMembershipShape),
 	orgs: keep(orgMembershipShape),
 	package_codemod_run_items: keep(

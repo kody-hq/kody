@@ -209,6 +209,30 @@ The session file records the org next to the bearer token. A later call with a
 different `--org`, or with `--org` omitted, remints that token and keeps the
 login cookie.
 
+## Package credential supplier inventory
+
+Call `adminPackageCredentialSupplierInventory({})` as a signed-in site admin.
+Add the counts from each page and pass its `nextCursor` as `cursor` until
+`complete` is true. The default page size is 5 packages and the maximum is 10.
+The cursor is an offset, not an identifier. This is a live scan rather than a
+point-in-time snapshot; repeat if packages are added or removed during the scan.
+
+`serving` and `latest` are separate breakdowns and can count the same version.
+`uniqueVersions` counts that version once. Latest is the latest published
+pointer, even if it is not serving yet. Mapping counts count each personal or
+trigger row once if either version's manifest or stored closure marks its need
+as publisher-supplied. They include explicit empty selections.
+
+The inventory reads D1 and existing published KV artifacts. It does not recover
+artifacts, write snapshots, store progress, or add an inventory audit record. An
+unavailable manifest or invalid closure is not evidence of zero usage.
+`supplierVersionsWithIncompleteClosure` counts readable closures whose explicit
+supplier or executor required status disagrees with the manifest; missing
+closures are counted separately. The static scan counts direct
+`kody.visitorNeed()` calls only for versions declaring a capability visitor
+need. It does not resolve aliases or dynamic calls, and reports when source is
+unavailable or exceeds its read budget.
+
 ## Daily garden
 
 `@kentcdodds/verification-skill-maintain` runs every day at 06:00

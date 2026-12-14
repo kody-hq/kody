@@ -1,5 +1,16 @@
+import type { Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { test, expect, waitForClientHydration } from './playwright-utils.ts'
+
+async function addBlock(page: Page, kind: 'Heading' | 'Text', text: string) {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await page.getByRole('button', { name: 'Add block', exact: true }).click()
+	await page.getByRole('option', { name: kind, exact: true }).click()
+	// The picker hands focus back to the editor after inserting the block.
+	await expect(editor).toBeFocused()
+	await page.keyboard.insertText(text)
+	await expect(editor).toContainText(text)
+}
 
 test('remote name labels escape a wide table and follow layout shifts and horizontal scroll', async ({
 	page,
@@ -39,9 +50,7 @@ test('remote name labels escape a wide table and follow layout shifts and horizo
 		)
 	})
 	await expect(editor.getByRole('columnheader')).toHaveCount(12)
-	await page.getByRole('button', { name: 'Add block', exact: true }).click()
-	await page.getByRole('option', { name: 'Heading', exact: true }).click()
-	await page.keyboard.insertText('Milestones')
+	await addBlock(page, 'Heading', 'Milestones')
 	const outline = page.getByText('Outline', { exact: true })
 	await expect(outline).toBeVisible()
 	await expect(
@@ -137,17 +146,12 @@ test('remote page names clear the text line, fade when idle, and reappear on int
 	await page.getByRole('textbox', { name: 'Page title' }).fill('Project notes')
 	const editor = page.getByRole('textbox', { name: 'Page content' })
 	await expect(editor).toHaveAttribute('contenteditable', 'true')
-	for (const [kind, content] of [
-		['Heading', 'Project milestones'],
-		[
-			'Text',
-			'Review the draft before sharing the updated timeline with the team.',
-		],
-	] as const) {
-		await page.getByRole('button', { name: 'Add block', exact: true }).click()
-		await page.getByRole('option', { name: kind, exact: true }).click()
-		await page.keyboard.insertText(content)
-	}
+	await addBlock(page, 'Heading', 'Project milestones')
+	await addBlock(
+		page,
+		'Text',
+		'Review the draft before sharing the updated timeline with the team.',
+	)
 	await expect(
 		page.getByRole('status').filter({ hasText: /^Saved$/ }),
 	).toBeVisible()

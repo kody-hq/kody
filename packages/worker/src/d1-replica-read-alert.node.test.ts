@@ -74,25 +74,23 @@ test('a retry rate over 1% alerts once there are enough retries', () => {
 	).toMatchObject({ action: 'notify', triggers: ['retry_rate'] })
 })
 
-test('an absolute retry burst alerts whatever the rate', () => {
-	expect(
-		decideD1ReplicaReadAlert({
-			counts: counts({ replicaReads: 100_000, retries: 50 }),
-			state: null,
-			now,
-		}),
-	).toMatchObject({ action: 'notify', triggers: ['retry_burst'] })
-})
-
-test('document route 500s on replica reads alert', () => {
-	expect(
-		decideD1ReplicaReadAlert({
-			counts: counts({ replicaReads: 50, document500s: 3 }),
-			state: null,
-			now,
-		}),
-	).toMatchObject({ action: 'notify', triggers: ['document_500s'] })
-})
+test.each([
+	{
+		window: counts({ replicaReads: 100_000, retries: 50 }),
+		trigger: 'retry_burst',
+	},
+	{
+		window: counts({ replicaReads: 50, document500s: 3 }),
+		trigger: 'document_500s',
+	},
+])(
+	'alerts on $trigger independently of the retry rate',
+	({ window, trigger }) => {
+		expect(
+			decideD1ReplicaReadAlert({ counts: window, state: null, now }),
+		).toMatchObject({ action: 'notify', triggers: [trigger] })
+	},
+)
 
 test('a sustained spike keeps one incident and waits out the cooldown', () => {
 	const breach = counts({ replicaReads: 1000, retries: 60 })

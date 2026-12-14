@@ -192,9 +192,9 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   CI caches `~/.cache/ms-playwright` and runs `test:e2e:ensure`, so a
   lockfile-matching cache hit skips the download and never runs `apt-get`
   (`apt-get update` can hang the E2E job past the 15-minute timeout).
-- `npm run test:e2e:run` runs the Playwright suite through Nx and depends on a
-  cached `worker:prepare-e2e-env` target for `.env` bootstrap plus an uncached
+- `npm run test:e2e:run` runs the Playwright suite through Nx and depends on an
+  uncached `worker:prepare-e2e-env` target for `.env` bootstrap plus an uncached
   `worker:prepare-playwright` target that checks the local Chromium install.
-- `npm run test:mcp` runs MCP server E2E tests and also depends on the cached
+- `npm run test:mcp` runs MCP server E2E tests and also depends on the uncached
   `worker:prepare-e2e-env` target, which writes `packages/worker/.env` from
   `.env.example` when needed and backfills `COOKIE_SECRET` before the test run.

@@ -28,27 +28,21 @@ test('parseStatusCustomDomains reads packages/status/wrangler.jsonc', () => {
 	expect(parsed.customDomains).toContain('status.kody.codes')
 })
 
-test('findShadowingZoneRoutes detects wildcard route shadowing without exact override', () => {
-	const shadowing = findShadowingZoneRoutes({
-		hostname: 'status.kody.build',
-		workerName: 'kody-status',
-		routes: [{ pattern: '*kody.build/*', script: 'kody-domain-redirect' }],
-	})
-	expect(shadowing).toEqual([
+test('only an exact status override prevents the wildcard redirect from shadowing health checks', () => {
+	const wildcard = { pattern: '*kody.build/*', script: 'kody-domain-redirect' }
+	const status = { hostname: 'status.kody.build', workerName: 'kody-status' }
+	expect(findShadowingZoneRoutes({ ...status, routes: [wildcard] })).toEqual([
 		{ pattern: '*kody.build/*', script: 'kody-domain-redirect' },
 	])
-})
-
-test('findShadowingZoneRoutes allows wildcard route when explicit custom-domain override targets kody-status', () => {
-	const shadowing = findShadowingZoneRoutes({
-		hostname: 'status.kody.build',
-		workerName: 'kody-status',
-		routes: [
-			{ pattern: '*kody.build/*', script: 'kody-domain-redirect' },
-			{ pattern: 'status.kody.build/*', script: 'kody-status' },
-		],
-	})
-	expect(shadowing).toEqual([])
+	expect(
+		findShadowingZoneRoutes({
+			...status,
+			routes: [
+				wildcard,
+				{ pattern: 'status.kody.build/*', script: 'kody-status' },
+			],
+		}),
+	).toEqual([])
 })
 
 test('findShadowingZoneRoutes ignores http-only, wrong-case path, and omitted-path routes', () => {
@@ -64,24 +58,53 @@ test('findShadowingZoneRoutes ignores http-only, wrong-case path, and omitted-pa
 	expect(shadowing).toEqual([])
 })
 
-test('checkCustomDomainHealth flags 3xx redirect as redirect-shadowed', async () => {
-	const result = await checkCustomDomainHealth({
+const canonicalHealth = 'https://status.kody.build/health'
+const otherHealth = 'https://kody.codes/health'
+test.each([
+	{
 		hostname: 'status.kody.build',
-		expectedCommit: 'abc123',
-		fetchFn: async () =>
-			new Response(null, {
-				status: 301,
-				headers: { location: 'https://kody.codes/health' },
-			}),
-	})
-	expect(result).toMatchObject({
-		hostname: 'status.kody.build',
-		ok: false,
+		expectedRedirectTarget: undefined,
 		status: 301,
-		location: 'https://kody.codes/health',
+		location: otherHealth,
+		ok: false,
 		reason: 'redirect-shadowed',
-	})
-})
+	},
+	{
+		hostname: 'status.kody.codes',
+		expectedRedirectTarget: canonicalHealth,
+		status: 308,
+		location: canonicalHealth,
+		ok: true,
+		reason: 'ok',
+	},
+	{
+		hostname: 'status.kody.codes',
+		expectedRedirectTarget: canonicalHealth,
+		status: 301,
+		location: otherHealth,
+		ok: false,
+		reason: 'redirect-shadowed',
+	},
+])(
+	'$hostname health redirect $status to $location is $reason',
+	async ({
+		hostname,
+		expectedRedirectTarget,
+		status,
+		location,
+		ok,
+		reason,
+	}) => {
+		const result = await checkCustomDomainHealth({
+			hostname,
+			expectedCommit: 'abc123',
+			expectedRedirectTarget,
+			fetchFn: async () =>
+				new Response(null, { status, headers: { location } }),
+		})
+		expect(result).toMatchObject({ hostname, ok, status, reason, location })
+	},
+)
 
 test('checkCustomDomainHealth validates ok and expected commit', async () => {
 	const okResult = await checkCustomDomainHealth({
@@ -102,36 +125,6 @@ test('checkCustomDomainHealth validates ok and expected commit', async () => {
 		ok: false,
 		commit: 'def456',
 		reason: 'commit-mismatch',
-	})
-})
-
-test('checkCustomDomainHealth validates legacy host 308 redirect to canonical host', async () => {
-	const okLegacy = await checkCustomDomainHealth({
-		hostname: 'status.kody.codes',
-		expectedCommit: 'abc123',
-		expectedRedirectTarget: 'https://status.kody.build/health',
-		fetchFn: async () =>
-			new Response(null, {
-				status: 308,
-				headers: { location: 'https://status.kody.build/health' },
-			}),
-	})
-	expect(okLegacy).toMatchObject({ ok: true, status: 308, reason: 'ok' })
-
-	const shadowedLegacy = await checkCustomDomainHealth({
-		hostname: 'status.kody.codes',
-		expectedCommit: 'abc123',
-		expectedRedirectTarget: 'https://status.kody.build/health',
-		fetchFn: async () =>
-			new Response(null, {
-				status: 301,
-				headers: { location: 'https://kody.codes/health' },
-			}),
-	})
-	expect(shadowedLegacy).toMatchObject({
-		ok: false,
-		status: 301,
-		reason: 'redirect-shadowed',
 	})
 })
 
