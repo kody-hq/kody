@@ -395,6 +395,7 @@ test('lane failure isolation reports ordinary errors to Sentry and treats D1 loc
 
 		expect(consoleErrorSpy).toHaveBeenCalledWith(
 			'scheduled_lane_failed lane=reconcile_artifacts_pushes',
+			{ errorName: 'Error', errorMessage: 'reconcile exploded' },
 			expect.objectContaining({ message: 'reconcile exploded' }),
 		)
 		expect(withScope).toHaveBeenCalled()

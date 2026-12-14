@@ -11,9 +11,14 @@
  * unchanged. Shadow mode writes paced artifacts alongside it.
  */
 
+import {
+	isPacedD1PrimaryKey,
+	type PacedD1EncodedCell,
+} from './backup-d1-paced-encode.ts'
 import { isRecord } from './is-record.ts'
 
 export const pacedD1BackupSchemaVersion = 1 as const
+export const pacedD1PrimaryKeySchemaVersion = 2 as const
 
 /** Ephemeral / platform-internal tables never included in paced backups. */
 export const pacedD1BackupSkipTables: ReadonlySet<string> = new Set([
@@ -55,6 +60,7 @@ export type PacedD1SchemaExtra = {
 }
 
 export type PacedD1TableManifest = {
+	keyKind?: 'primary'
 	mode: PacedD1TableMode
 	schemaHash: string
 	sql: string
@@ -87,7 +93,9 @@ export type PacedD1NightStats = {
 }
 
 export type PacedD1NightManifest = {
-	schemaVersion: typeof pacedD1BackupSchemaVersion
+	schemaVersion:
+		| typeof pacedD1BackupSchemaVersion
+		| typeof pacedD1PrimaryKeySchemaVersion
 	databaseName: string
 	databaseId: string
 	day: string
@@ -107,7 +115,9 @@ export type PacedD1NightManifest = {
 }
 
 export type PacedD1ProgressCursor = {
-	schemaVersion: typeof pacedD1BackupSchemaVersion
+	schemaVersion:
+		| typeof pacedD1BackupSchemaVersion
+		| typeof pacedD1PrimaryKeySchemaVersion
 	day: string
 	databaseName: string
 	databaseId: string
@@ -122,6 +132,7 @@ export type PacedD1ProgressCursor = {
 	currentTable: string | null
 	/** Last rowid emitted for `currentTable` (keyset cursor). */
 	lastRowid: number | null
+	lastKey?: Array<PacedD1EncodedCell>
 	pageSize: number
 	partialUpserts: number
 	partialDeletes: number
@@ -395,6 +406,18 @@ function isTableManifest(value: unknown): value is PacedD1TableManifest {
 		value.pk.every((col) => typeof col === 'string') &&
 		Array.isArray(value.declaredPk) &&
 		value.declaredPk.every((col) => typeof col === 'string') &&
+		(value.keyKind === 'primary'
+			? value.pk.length > 0 &&
+				new Set(value.pk).size === value.pk.length &&
+				value.declaredPk.length === value.pk.length &&
+				value.pk.every(
+					(col, i) =>
+						col === (value.declaredPk as Array<unknown>)[i] &&
+						(value.cols as Array<unknown>).includes(col),
+				)
+			: value.keyKind === undefined &&
+				value.pk.length === 1 &&
+				value.pk[0] === 'rowid') &&
 		Number.isSafeInteger(value.count) &&
 		Number(value.count) >= 0 &&
 		typeof value.checksum === 'string' &&
@@ -413,7 +436,8 @@ export function parsePacedD1NightManifest(
 ): PacedD1NightManifest {
 	if (
 		!isRecord(value) ||
-		value.schemaVersion !== pacedD1BackupSchemaVersion ||
+		(value.schemaVersion !== pacedD1BackupSchemaVersion &&
+			value.schemaVersion !== pacedD1PrimaryKeySchemaVersion) ||
 		!isNonemptyString(value.databaseName) ||
 		!isNonemptyString(value.databaseId) ||
 		typeof value.day !== 'string' ||
@@ -438,6 +462,10 @@ export function parsePacedD1NightManifest(
 		!Array.isArray(value.sqliteSequence) ||
 		!isRecord(value.tables) ||
 		!Object.values(value.tables).every(isTableManifest) ||
+		(value.schemaVersion === pacedD1PrimaryKeySchemaVersion) !==
+			Object.values(value.tables).some(
+				(table) => isRecord(table) && table.keyKind === 'primary',
+			) ||
 		!isRecord(value.stats) ||
 		typeof value.shadow !== 'boolean'
 	) {
@@ -451,7 +479,8 @@ export function parsePacedD1ProgressCursor(
 ): PacedD1ProgressCursor {
 	if (
 		!isRecord(value) ||
-		value.schemaVersion !== pacedD1BackupSchemaVersion ||
+		(value.schemaVersion !== pacedD1BackupSchemaVersion &&
+			value.schemaVersion !== pacedD1PrimaryKeySchemaVersion) ||
 		typeof value.day !== 'string' ||
 		!dayPattern.test(value.day) ||
 		!isNonemptyString(value.databaseName) ||
@@ -474,6 +503,11 @@ export function parsePacedD1ProgressCursor(
 			(typeof value.lastRowid === 'number' &&
 				Number.isSafeInteger(value.lastRowid))
 		) ||
+		(value.lastKey !== undefined &&
+			(value.schemaVersion !== pacedD1PrimaryKeySchemaVersion ||
+				value.lastRowid !== null ||
+				!isNonemptyString(value.currentTable) ||
+				!isPacedD1PrimaryKey(value.lastKey))) ||
 		!Number.isSafeInteger(value.pageSize) ||
 		!Number.isSafeInteger(value.partialUpserts) ||
 		!Number.isSafeInteger(value.partialDeletes) ||
