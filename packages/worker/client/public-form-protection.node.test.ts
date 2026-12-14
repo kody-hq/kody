@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { parse } from 'acorn'
 import {
 	readPublicFormProtection,
 	renderLoginTurnstile,
@@ -332,6 +333,17 @@ test('login reports a challenge that never becomes interactive or returns a toke
 	}
 })
 
+function readAuthFallback() {
+	return readFileSync(
+		new URL('../public/auth-fallback.js', import.meta.url),
+		'utf8',
+	)
+}
+
+test('the plain sign-in fallback uses ES5 syntax', () => {
+	expect(() => parse(readAuthFallback(), { ecmaVersion: 5 })).not.toThrow()
+})
+
 test('the plain sign-in fallback shows help if Turnstile throws before rendering', () => {
 	const render = vi.fn(() => {
 		throw new Error('widget not available')
@@ -339,30 +351,24 @@ test('the plain sign-in fallback shows help if Turnstile throws before rendering
 	const boxAttributes = new Map([['data-sitekey', 'site-key']])
 	const showHelp = vi.fn()
 	const listen = vi.fn()
-	runInNewContext(
-		readFileSync(
-			new URL('../public/auth-fallback.js', import.meta.url),
-			'utf8',
-		),
-		{
-			window: { turnstile: { render } },
-			document: {
-				readyState: 'interactive',
-				documentElement: { getAttribute: () => null },
-				addEventListener: listen,
-				querySelectorAll: (selector: string) =>
-					selector === '[data-human-check-help]'
-						? [{ removeAttribute: showHelp }]
-						: [
-								{
-									getAttribute: boxAttributes.get.bind(boxAttributes),
-									setAttribute: boxAttributes.set.bind(boxAttributes),
-								},
-							],
-			},
-			setTimeout: (fn: () => void) => fn(),
+	runInNewContext(readAuthFallback(), {
+		window: { turnstile: { render } },
+		document: {
+			readyState: 'interactive',
+			documentElement: { getAttribute: () => null },
+			addEventListener: listen,
+			querySelectorAll: (selector: string) =>
+				selector === '[data-human-check-help]'
+					? [{ removeAttribute: showHelp }]
+					: [
+							{
+								getAttribute: boxAttributes.get.bind(boxAttributes),
+								setAttribute: boxAttributes.set.bind(boxAttributes),
+							},
+						],
 		},
-	)
+		setTimeout: (fn: () => void) => fn(),
+	})
 	expect(listen).not.toHaveBeenCalled()
 	expect(render).toHaveBeenCalledOnce()
 	expect(boxAttributes.has('data-turnstile-rendered')).toBe(false)

@@ -47,7 +47,8 @@
 					box.setAttribute('data-turnstile-rendered', 'true')
 					box.setAttribute('data-turnstile-fallback', 'true')
 					box.setAttribute('data-turnstile-widget-id', widgetId)
-				} catch {
+					// oxlint-disable-next-line no-unused-vars -- ES5 requires a catch binding.
+				} catch (error) {
 					showHelp()
 				}
 			}
