@@ -1048,7 +1048,7 @@ export async function runCredentialCopy(input: CopyInput) {
 		withAccountWriteLease({
 			db,
 			env,
-			stableUserId: ownerIdFromStored(orgId),
+			ownerId: ownerIdFromStored(orgId),
 			holder: 'admin-org-resource-copy',
 			write,
 		})

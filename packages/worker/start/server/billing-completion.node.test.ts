@@ -171,7 +171,7 @@ test.each([
 		})
 		expect(state.lease).toHaveBeenCalledWith(
 			expect.objectContaining({
-				stableUserId: 'person',
+				ownerId: 'person',
 				write: expect.any(Function),
 			}),
 		)

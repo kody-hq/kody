@@ -48,7 +48,7 @@ import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
@@ -116,7 +116,7 @@ export async function loadConnectedAppAgents({ env, user }: ConnectedAppsRead) {
 		.then((helpers) =>
 			loadInboundMcpConnectionState(
 				helpers,
-				personalOrgId(user.mcpUser.userId),
+				brandPersonKeyedOwner(user.mcpUser.userId),
 				{ env },
 			),
 		)
@@ -233,7 +233,7 @@ async function loadDisconnectableCredentials(input: {
 					grantId: input.grantId,
 					needKey: input.needKey,
 				})
-	const ownerId = personalOrgId(input.personId)
+	const ownerId = brandPersonKeyedOwner(input.personId)
 	const candidates: Array<DisconnectableCredential> = []
 	for (const id of new Set(credentialIds)) {
 		if (
@@ -295,7 +295,7 @@ async function deletePersonCredential(input: {
 	user: ConnectedAppsUser
 	credentialId: string
 }) {
-	const ownerId = personalOrgId(input.user.mcpUser.userId)
+	const ownerId = brandPersonKeyedOwner(input.user.mcpUser.userId)
 	const credential = await findPersonCredential({
 		env: input.env,
 		ownerId,
@@ -561,7 +561,7 @@ async function disconnectSelectedCredentials(input: {
 				credentialId,
 				grantId: input.grantId,
 				personId: input.user.mcpUser.userId,
-				personOrgId: personalOrgId(input.user.mcpUser.userId),
+				personOrgId: brandPersonKeyedOwner(input.user.mcpUser.userId),
 				needKey: input.needKey,
 			}),
 		deleteCredential: (credentialId) =>
@@ -587,7 +587,7 @@ export async function revokeAccountConnectedAppAgent({
 			503,
 		)
 	}
-	const personId = personalOrgId(user.mcpUser.userId)
+	const personId = brandPersonKeyedOwner(user.mcpUser.userId)
 	const revoked = await revokeConnectedMcpAgent({
 		helpers,
 		userId: personId,

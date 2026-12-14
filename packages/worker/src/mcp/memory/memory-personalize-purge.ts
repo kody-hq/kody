@@ -165,7 +165,7 @@ async function softDeleteTeamMemory(input: {
 	const now = new Date().toISOString()
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: ownerId,
+		ownerId: ownerId,
 		env: input.env,
 		async write() {
 			const updated = await updateMemory(

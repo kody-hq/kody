@@ -1,7 +1,7 @@
 import {
 	ownerIdFromStored,
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { entitlementEmailForOwner, ownerIdFromCaller } from './owner-id.ts'
@@ -26,7 +26,7 @@ test('a converted org keyed by its founder person id never gets the founder emai
 	// contexts) must not pair that org with the founder's email, or the plan
 	// lookup lands on the founder's new personal org.
 	const founder = personIdFromStored('a'.repeat(64))
-	const convertedOrg = personalOrgId(founder)
+	const convertedOrg = brandPersonKeyedOwner(founder)
 	expect(
 		entitlementEmailForOwner(
 			{ user: { userId: founder, email: 'founder@example.com' } },
@@ -48,21 +48,19 @@ test('a converted org keyed by its founder person id never gets the founder emai
 })
 
 test('usage metering keys off the request org, including team orgs', () => {
-	const userId = personIdFromStored('11111111-1111-4111-8111-111111111111')
 	const teamOrg = ownerIdFromStored('22222222-2222-4222-8222-222222222222')
 	expect(
 		ownerIdFromCaller({
 			request: { org: { id: teamOrg } },
-			user: { userId },
 		}),
 	).toBe(teamOrg)
-	expect(ownerIdFromCaller({ user: { userId } })).toBe(personalOrgId(userId))
 })
 
-test('ownerIdFromCaller and entitlement email prefer stamped personalOrgId', () => {
+test('ownerIdFromCaller uses request.org.id and entitlement email prefers stamped personalOrgId', () => {
 	const userId = personIdFromStored('a'.repeat(64))
 	const distinctOrg = ownerIdFromStored('b'.repeat(64))
 	const caller = {
+		request: { org: { id: distinctOrg } },
 		user: {
 			userId,
 			email: 'ada@example.com',
@@ -71,5 +69,7 @@ test('ownerIdFromCaller and entitlement email prefer stamped personalOrgId', () 
 	}
 	expect(ownerIdFromCaller(caller)).toBe(distinctOrg)
 	expect(entitlementEmailForOwner(caller, distinctOrg)).toBe('ada@example.com')
-	expect(entitlementEmailForOwner(caller, personalOrgId(userId))).toBeNull()
+	expect(
+		entitlementEmailForOwner(caller, brandPersonKeyedOwner(userId)),
+	).toBeNull()
 })

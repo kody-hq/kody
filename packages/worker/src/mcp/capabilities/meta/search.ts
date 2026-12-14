@@ -1,4 +1,4 @@
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -231,7 +231,7 @@ export const searchCapability = defineDomainCapability(
 			const conversationId = resolveConversationId(args.conversationId)
 			// person-keyed (not personal org): metering / conversation identity
 			const userId = ctx.callerContext.user
-				? personalOrgId(ctx.callerContext.user.userId)
+				? brandPersonKeyedOwner(ctx.callerContext.user.userId)
 				: null
 			const includeHiddenPackages = !!args.includeHiddenPackages
 			const startedAt = performance.now()

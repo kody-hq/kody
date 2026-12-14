@@ -1,5 +1,4 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
 import {
@@ -203,10 +202,7 @@ export async function loadAccountMemoriesData(input: {
 	includeDeleted: boolean
 	selectedMemoryId: string | null
 }): Promise<AccountMemoriesLoaderData> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const legacyReadOnly = !(await isPersonalOrg(input.env.APP_DB, userId))
 	const { query, includeDeleted } = input
 	const statuses = memoryStatusesForExport(includeDeleted)
@@ -290,10 +286,7 @@ export async function loadAccountMemoriesExport(input: {
 	user: AuthenticatedUser
 	includeDeleted: boolean
 }): Promise<AccountMemoriesExport | null> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const scope = await loadMemoryReadScope({
 		env: input.env,
 		user: input.user,

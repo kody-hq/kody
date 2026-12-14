@@ -327,6 +327,321 @@ export async function checkRepositoryMigrationFilenameReferences(
 	return checkMigrationFilenameReferences({ knownFilenames, files })
 }
 
+export const forbiddenNewOwnerColumnNames: ReadonlySet<string> = new Set([
+	'user_id',
+	'owner_user_id',
+	'owner_id',
+])
+
+/**
+ * First migration prefix subject to the owner-column naming rule (ADR 0060).
+ * Migrations below this prefix are grandfathered; new migrations must use
+ * `org_id` (org-owned `OwnerId`), `person_id` (acting `PersonId`), or
+ * `users_rowid` (INTEGER FK to `users.id`).
+ */
+export const ownerColumnNamingEnforcementStartPrefix = 415
+
+function stripSqlCommentsAndLiterals(sql: string): string {
+	let out = ''
+	let i = 0
+	while (i < sql.length) {
+		const ch = sql[i]
+		const next = sql[i + 1]
+		if (ch === '"' || ch === '`') {
+			const quote = ch
+			out += ch
+			i += 1
+			while (i < sql.length) {
+				if (sql[i] === quote && sql[i + 1] === quote) {
+					out += quote + quote
+					i += 2
+					continue
+				}
+				out += sql[i]
+				if (sql[i] === quote) {
+					i += 1
+					break
+				}
+				i += 1
+			}
+			continue
+		}
+		if (ch === '[') {
+			out += ch
+			i += 1
+			while (i < sql.length) {
+				out += sql[i]
+				if (sql[i] === ']') {
+					i += 1
+					break
+				}
+				i += 1
+			}
+			continue
+		}
+		if (ch === '-' && next === '-') {
+			while (i < sql.length && sql[i] !== '\n') i += 1
+			continue
+		}
+		if (ch === '/' && next === '*') {
+			i += 2
+			while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) {
+				if (sql[i] === '\n') out += '\n'
+				i += 1
+			}
+			i += 2
+			out += ' '
+			continue
+		}
+		if (ch === "'") {
+			const start = i
+			i += 1
+			while (i < sql.length) {
+				if (sql[i] === "'" && sql[i + 1] === "'") {
+					i += 2
+					continue
+				}
+				if (sql[i] === "'") {
+					i += 1
+					break
+				}
+				i += 1
+			}
+			const raw = sql.slice(start, i)
+			const inner = raw.slice(1, -1)
+			// Preserve bare single-quoted identifiers (SQLite accepts 'col' as a
+			// column name) while stripping arbitrary string literals that might
+			// contain SQL keywords or multi-word text.
+			out += /^[a-zA-Z_][a-zA-Z0-9_$]*$/.test(inner) ? raw : "''"
+			continue
+		}
+		out += ch
+		i += 1
+	}
+	return out
+}
+
+function unquoteSqlIdentifier(raw: string): string {
+	const trimmed = raw.trim()
+	if (
+		(trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+		(trimmed.startsWith('`') && trimmed.endsWith('`')) ||
+		(trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+		(trimmed.startsWith('[') && trimmed.endsWith(']'))
+	) {
+		return trimmed.slice(1, -1).toLowerCase()
+	}
+	return trimmed.toLowerCase()
+}
+
+const sqlIdentSource =
+	'(?:"(?:""|[^"])+"|`(?:``|[^`])+`|\'(?:\'\'|[^\'])+\'|\\[[^\\]]+\\]|[a-zA-Z_][a-zA-Z0-9_$]*)'
+
+const sqlTableConstraintKeywords = new Set([
+	'primary',
+	'unique',
+	'foreign',
+	'check',
+	'constraint',
+])
+
+function skipSqlQuoted(text: string, index: number): number {
+	const ch = text[index]
+	if (ch === '"' || ch === '`' || ch === "'") {
+		let i = index + 1
+		while (i < text.length) {
+			if (text[i] === ch && text[i + 1] === ch) {
+				i += 2
+				continue
+			}
+			if (text[i] === ch) return i
+			i += 1
+		}
+		return text.length - 1
+	}
+	if (ch === '[') {
+		let i = index + 1
+		while (i < text.length && text[i] !== ']') i += 1
+		return Math.min(i, text.length - 1)
+	}
+	return index
+}
+
+function splitTopLevelSqlCommaItems(body: string): Array<string> {
+	const items: Array<string> = []
+	let depth = 0
+	let start = 0
+	for (let i = 0; i < body.length; i += 1) {
+		const ch = body[i]
+		if (ch === '"' || ch === '`' || ch === "'" || ch === '[') {
+			i = skipSqlQuoted(body, i)
+			continue
+		}
+		if (ch === '(') depth += 1
+		else if (ch === ')') depth = Math.max(0, depth - 1)
+		else if (ch === ',' && depth === 0) {
+			items.push(body.slice(start, i))
+			start = i + 1
+		}
+	}
+	items.push(body.slice(start))
+	return items
+}
+
+function extractTopLevelSelectClause(sql: string, startIndex: number): string {
+	let depth = 0
+	for (let i = startIndex; i < sql.length; i += 1) {
+		const ch = sql[i]
+		if (ch === '"' || ch === '`' || ch === "'" || ch === '[') {
+			i = skipSqlQuoted(sql, i)
+			continue
+		}
+		if (ch === '(') {
+			depth += 1
+			continue
+		}
+		if (ch === ')') {
+			depth = Math.max(0, depth - 1)
+			continue
+		}
+		if (depth !== 0) continue
+		if (ch === ';') return sql.slice(startIndex, i)
+		if (
+			(i === startIndex || /\s/.test(sql[i - 1] ?? '')) &&
+			/^(?:FROM|WHERE|GROUP|ORDER|LIMIT|UNION|INTERSECT|EXCEPT|VALUES)\b/i.test(
+				sql.slice(i),
+			)
+		) {
+			return sql.slice(startIndex, i)
+		}
+	}
+	return sql.slice(startIndex)
+}
+
+export function collectIntroducedMigrationColumnNames(
+	sql: string,
+): Array<string> {
+	const cleaned = stripSqlCommentsAndLiterals(sql)
+	const introduced: Array<string> = []
+	const createTableRe = new RegExp(
+		`\\bCREATE\\s+(?:TEMP(?:ORARY)?\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:${sqlIdentSource}\\.)?${sqlIdentSource}\\s*\\(`,
+		'gi',
+	)
+	const leadingIdentRe = new RegExp(
+		`^(?<ident>${sqlIdentSource})(?=\\s|,|\\)|$)`,
+	)
+	for (const match of cleaned.matchAll(createTableRe)) {
+		const openParenIndex = match.index + match[0].length - 1
+		let depth = 0
+		let closeParenIndex = -1
+		for (let i = openParenIndex; i < cleaned.length; i += 1) {
+			const ch = cleaned[i]
+			if (ch === '"' || ch === '`' || ch === "'" || ch === '[') {
+				i = skipSqlQuoted(cleaned, i)
+				continue
+			}
+			if (ch === '(') depth += 1
+			else if (ch === ')') {
+				depth -= 1
+				if (depth === 0) {
+					closeParenIndex = i
+					break
+				}
+			}
+		}
+		if (closeParenIndex === -1) continue
+		const body = cleaned.slice(openParenIndex + 1, closeParenIndex)
+		for (const item of splitTopLevelSqlCommaItems(body)) {
+			const trimmed = item.trim()
+			if (!trimmed) continue
+			const identMatch = leadingIdentRe.exec(trimmed)
+			if (!identMatch?.groups?.ident) continue
+			const name = unquoteSqlIdentifier(identMatch.groups.ident)
+			if (sqlTableConstraintKeywords.has(name)) continue
+			introduced.push(name)
+		}
+	}
+
+	const createTableAsSelectRe = new RegExp(
+		`\\bCREATE\\s+(?:TEMP(?:ORARY)?\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:${sqlIdentSource}\\.)?${sqlIdentSource}\\s+AS\\s+SELECT\\s+(?:(?:DISTINCT|ALL)\\s+)?`,
+		'gi',
+	)
+	const selectAliasRe = new RegExp(
+		`\\s+AS\\s+(?<ident>${sqlIdentSource})\\s*$`,
+		'i',
+	)
+	const selectColumnRe = new RegExp(
+		`^(?:${sqlIdentSource}\\s*\\.\\s*)?(?<ident>${sqlIdentSource})$`,
+	)
+	for (const match of cleaned.matchAll(createTableAsSelectRe)) {
+		const selectList = extractTopLevelSelectClause(
+			cleaned,
+			match.index + match[0].length,
+		)
+		for (const item of splitTopLevelSqlCommaItems(selectList)) {
+			const trimmed = item.trim()
+			if (!trimmed || trimmed === '*') continue
+			const aliasMatch = selectAliasRe.exec(trimmed)
+			if (aliasMatch?.groups?.ident) {
+				introduced.push(unquoteSqlIdentifier(aliasMatch.groups.ident))
+				continue
+			}
+			if (trimmed.startsWith("'")) continue
+			const colMatch = selectColumnRe.exec(trimmed)
+			if (colMatch?.groups?.ident) {
+				introduced.push(unquoteSqlIdentifier(colMatch.groups.ident))
+			}
+		}
+	}
+
+	const alterAddRe = new RegExp(
+		`\\bALTER\\s+TABLE\\s+(?:${sqlIdentSource}\\.)?${sqlIdentSource}\\s+ADD\\s+(?:COLUMN\\s+)?(?<ident>${sqlIdentSource})(?=\\s|;|$)`,
+		'gi',
+	)
+	for (const match of cleaned.matchAll(alterAddRe)) {
+		if (match.groups?.ident) {
+			introduced.push(unquoteSqlIdentifier(match.groups.ident))
+		}
+	}
+
+	const alterRenameToRe = new RegExp(
+		`\\bALTER\\s+TABLE\\s+(?:${sqlIdentSource}\\.)?${sqlIdentSource}\\s+RENAME\\s+(?:COLUMN\\s+)?${sqlIdentSource}\\s+TO\\s+(?<ident>${sqlIdentSource})(?=\\s|;|$)`,
+		'gi',
+	)
+	for (const match of cleaned.matchAll(alterRenameToRe)) {
+		if (match.groups?.ident) {
+			introduced.push(unquoteSqlIdentifier(match.groups.ident))
+		}
+	}
+
+	return introduced
+}
+
+export function checkNewMigrationOwnerColumnNames(input: {
+	files: ReadonlyArray<{ filename: string; content: string }>
+	minPrefix?: number
+}): Array<string> {
+	const minPrefix = input.minPrefix ?? 0
+	const errors: Array<string> = []
+	for (const file of input.files) {
+		const parsed = parseMigrationFilename(file.filename)
+		if (parsed && Number(parsed.prefix) < minPrefix) {
+			continue
+		}
+		const seen = new Set<string>()
+		for (const column of collectIntroducedMigrationColumnNames(file.content)) {
+			if (!forbiddenNewOwnerColumnNames.has(column) || seen.has(column)) {
+				continue
+			}
+			seen.add(column)
+			errors.push(
+				`${file.filename} introduces forbidden owner column "${column}". Name org-owned columns "org_id", acting-person columns "person_id", and INTEGER references to users.id "users_rowid" (see ADR 0060).`,
+			)
+		}
+	}
+	return errors
+}
+
 export function checkMigrationFilenames(
 	filenames: ReadonlyArray<string>,
 ): MigrationFilenameCheckResult {
@@ -891,14 +1206,17 @@ export async function checkMigrationsDirectory(
 	const filenames = directoryEntries
 		.filter((entry) => entry.isFile())
 		.map(({ name }) => name)
-	const files = await Promise.all(
-		filenames.map(async (filename) => ({
-			filename,
-			sha256: hashMigrationContent(
-				await readFile(path.join(migrationsDir, filename)),
-			),
-		})),
+	const rawFiles = await Promise.all(
+		filenames.map(async (filename) => {
+			const content = await readFile(path.join(migrationsDir, filename))
+			return {
+				filename,
+				sha256: hashMigrationContent(content),
+				content: content.toString('utf8'),
+			}
+		}),
 	)
+	const files = rawFiles.map(({ filename, sha256 }) => ({ filename, sha256 }))
 	const ledger = await readMigrationLedger(ledgerDir)
 	const repairs = await readMigrationRepairs(repairsPath)
 	const trustedBase = await resolveTrustedMigrationBase()
@@ -911,8 +1229,16 @@ export async function checkMigrationsDirectory(
 		trustedHistory,
 		repairs,
 	)
+	const ownerColumnErrors = checkNewMigrationOwnerColumnNames({
+		files: rawFiles,
+		minPrefix: ownerColumnNamingEnforcementStartPrefix,
+	})
 	const referenceErrors = await checkRepositoryMigrationFilenameReferences()
-	const errors = [...ledgerResult.errors, ...referenceErrors]
+	const errors = [
+		...ledgerResult.errors,
+		...ownerColumnErrors,
+		...referenceErrors,
+	]
 	return {
 		...ledgerResult,
 		trustedFilenames: trustedHistory?.files.map((file) => file.filename) ?? [],

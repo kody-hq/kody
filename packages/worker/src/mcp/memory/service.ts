@@ -178,7 +178,7 @@ export async function acknowledgeSurfacedMemories(input: {
 }) {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.userId,
+		ownerId: input.userId,
 		env: input.env,
 		async write() {
 			const memoryIds = Array.from(
@@ -207,7 +207,7 @@ export async function upsertMemory(input: MemoryUpsertInput): Promise<{
 	await assertPersonalMemoryWritable(input.env.APP_DB, input.userId)
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.userId,
+		ownerId: input.userId,
 		env: input.env,
 		async write() {
 			const normalized = normalizeMemoryPayload(input)
@@ -380,7 +380,7 @@ export async function deleteMemory(
 	await assertPersonalMemoryWritable(input.env.APP_DB, input.userId)
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.userId,
+		ownerId: input.userId,
 		env: input.env,
 		async write() {
 			const existing = await getMemoryById(

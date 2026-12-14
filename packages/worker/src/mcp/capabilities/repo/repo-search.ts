@@ -1,10 +1,12 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { authorizeRepoSessionPackageRead } from './authorize-repo-session-package.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import {
 	isRepoSearchEmptyPatternMessage,
 	isRepoSearchInvalidRegexMessage,
@@ -32,7 +34,7 @@ export const repoSearchCapability = defineDomainCapability(
 		outputSchema: repoSearchOutputSchema,
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			await authorizeRepoSessionPackageRead({
 				env: ctx.env,
 				request: ctx.callerContext.request,

@@ -1,8 +1,10 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeIntegrationOrgWide } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import {
 	emptyCapabilityInputSchema,
@@ -47,11 +49,11 @@ export const integrationOauthAppListCapability = defineDomainCapability(
 			const [apps, joined] = await Promise.all([
 				listOauthApps({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 				}),
 				listJoinedIntegrations({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 				}),
 			])
 			const connectionsByAppSlug = new Map<

@@ -3,7 +3,7 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { z } from 'zod'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { localExecuteRanOnMetadata } from '#worker/run-records/run-location.ts'
 import {
 	beginRunRecord,
@@ -60,7 +60,7 @@ function requireLocalCaller(
 			'Execution-context runs already record their run. Only kody execute --local reports here.',
 		)
 	}
-	return ownerIdFromCaller(ctx.callerContext)
+	return requireMcpRequest(ctx.callerContext).org.id
 }
 
 function isLocalRun(metadata: Record<string, unknown>) {

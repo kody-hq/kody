@@ -125,7 +125,7 @@ export async function executeOrReplayScheduledJobRun(input: {
  * Use the blob stored on the job row. Execution rebinds identity to that
  * row's owner, so a legacy blob whose user is a member person (not the org
  * id) still runs. A missing blob stays missing.
- * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+ * Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
  */
 export function resolveScheduledJobCallerContext(input: {
 	callerContext: PersistedJobCallerContext | null

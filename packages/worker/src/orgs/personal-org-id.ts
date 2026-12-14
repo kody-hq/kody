@@ -1,8 +1,7 @@
 import {
+	brandPersonKeyedOwner,
 	mintPersonId,
 	ownerIdFromStored,
-	personIdFromStored,
-	personalOrgId,
 	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -10,12 +9,27 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
+const blankPersonalOrgFallbackSymbol = Symbol.for(
+	'kody.blankPersonalOrgIdFallback',
+)
+
+function allowBlankPersonalOrgFallback(): boolean {
+	return (
+		(globalThis as Record<symbol, unknown>)[blankPersonalOrgFallbackSymbol] ===
+		true
+	)
+}
+
 /**
  * Personal org id recorded on a `users` row.
  *
- * Prefer the column when present and non-empty. Blank rows fall back to the
- * equal-id brand for fixtures that still omit the column; production live rows
- * are asserted non-blank by migration 0146.
+ * Production live rows are asserted non-blank by migration 0146; blank values
+ * throw instead of silently falling back to the legacy equal-id shape (which
+ * would point a post-#3053 signup at the wrong org).
+ *
+ * Permanent: legacy equal-id orgs stay keyed at their stable user id
+ * indefinitely (ADR 0063); this helper reads `users.personal_org_id` for both
+ * legacy and post-#3053 rows.
  */
 export function personalOrgIdFromUserRow(row: {
 	personal_org_id?: string | null
@@ -23,14 +37,19 @@ export function personalOrgIdFromUserRow(row: {
 }): OwnerId {
 	const stored = row.personal_org_id?.trim() ?? ''
 	if (stored !== '') return ownerIdFromStored(stored)
-	return personalOrgId(personIdFromStored(row.stable_user_id))
+	if (allowBlankPersonalOrgFallback()) {
+		return brandPersonKeyedOwner(row.stable_user_id.trim() as PersonId)
+	}
+	throw new Error(
+		`Missing users.personal_org_id for person ${row.stable_user_id.trim() || '<empty>'}. Stamp personal_org_id on the users row instead of relying on an equal-id fallback.`,
+	)
 }
 
 /**
- * Personal org for an authenticated person. Prefer a stamped
- * `personalOrgId` loaded from `users.personal_org_id`; fall back to the
- * equal-id brand only when the stamp is absent (fixtures / pre-stamp callers).
- * Production auth always stamps the column.
+ * Personal org for an authenticated person, from the stamped `personalOrgId`
+ * loaded off `users.personal_org_id`. Throws when the stamp is blank instead
+ * of silently branding the person id (which is the wrong org for post-#3053
+ * signups).
  */
 export function personalOrgIdForPerson(user: {
 	userId: PersonId
@@ -40,7 +59,12 @@ export function personalOrgIdForPerson(user: {
 	if (typeof stamped === 'string' && stamped.trim() !== '') {
 		return ownerIdFromStored(stamped as string)
 	}
-	return personalOrgId(user.userId)
+	if (allowBlankPersonalOrgFallback()) {
+		return brandPersonKeyedOwner(user.userId)
+	}
+	throw new Error(
+		`Missing stamped personalOrgId for person ${user.userId}. Stamp personalOrgId from users.personal_org_id instead of relying on an equal-id fallback.`,
+	)
 }
 
 /**
@@ -131,7 +155,7 @@ async function readPersonalOrgIdForPerson(
 	if (!row) {
 		// Equal-id fixtures that provision an org without a users row still key
 		// storage at the person id. Production always has a live users row.
-		return personalOrgId(personId)
+		return brandPersonKeyedOwner(personId)
 	}
 	return personalOrgIdFromUserRow(row)
 }

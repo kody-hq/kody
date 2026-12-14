@@ -19,7 +19,6 @@ import {
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { OrgAppMemberConnectionsData } from '#universal/loader-data.ts'
 
 type WebsiteUser = NonNullable<
@@ -57,10 +56,7 @@ export async function loadOrgAppMemberConnections(input: {
 	user: WebsiteUser
 	appSlug: string
 }): Promise<OrgAppMemberConnectionsData> {
-	const orgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const orgId = input.user.request.org.id
 	if (await isPersonalOrg(input.env.APP_DB, orgId)) {
 		return {
 			teamOrg: false,
@@ -102,10 +98,7 @@ export async function revokeOrgAppMemberConnection(input: {
 	user: WebsiteUser
 	credentialId: string
 }) {
-	const orgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const orgId = input.user.request.org.id
 	const [connection] = await listPinnedConnectionsForOrg({
 		db: input.env.APP_DB,
 		pinnedOrgId: orgId,

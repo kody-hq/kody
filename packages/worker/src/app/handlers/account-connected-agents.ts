@@ -27,9 +27,8 @@ import type {
 } from '#worker/oauth-grants.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import { buildMcpServerUrl } from '#worker/onboarding-prompts.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -51,13 +50,10 @@ const agentRegistrationCreatedVia = 'agent-registration'
  */
 function connectedAgentsScope(user: ConnectedAgentsUser) {
 	// Grants are person-keyed (legacy OwnerId brand of the person id).
-	// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
-	const personId = personalOrgId(user.mcpUser.userId)
+	// Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
+	const personId = brandPersonKeyedOwner(user.mcpUser.userId)
 	const personalOrgOwnerId = personalOrgIdForPerson(user.mcpUser)
-	const orgId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const orgId = user.request.org.id
 	return {
 		personId,
 		orgId,

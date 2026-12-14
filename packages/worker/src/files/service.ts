@@ -376,7 +376,7 @@ export async function writeFile(
 			return withAccountWriteLease({
 				db: ctx.env.APP_DB,
 				env: ctx.env,
-				stableUserId: s.request.org.id,
+				ownerId: s.request.org.id,
 				holder: 'file-collaboration',
 				write: () =>
 					fileOperation(() =>
@@ -400,7 +400,7 @@ export async function writeFile(
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		stableUserId: s.request.org.id,
+		ownerId: s.request.org.id,
 		holder: 'files',
 		write: async () => {
 			const result = await fileOperation(() =>
@@ -473,7 +473,7 @@ export async function deleteFile(ctx: CapabilityContext, fileId: string) {
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		stableUserId: s.request.org.id,
+		ownerId: s.request.org.id,
 		holder: 'files',
 		write: async () => {
 			const deleted = await fileOperation(() =>
@@ -589,7 +589,7 @@ export async function manageFile(
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		stableUserId: s.request.org.id,
+		ownerId: s.request.org.id,
 		holder: 'files',
 		write: async () => {
 			const files = await s.store.list(s.request.org.id, true)
@@ -935,7 +935,7 @@ export async function commentOnFile(
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		stableUserId: s.request.org.id,
+		ownerId: s.request.org.id,
 		holder: 'file-comments',
 		write: () =>
 			withDeadline(

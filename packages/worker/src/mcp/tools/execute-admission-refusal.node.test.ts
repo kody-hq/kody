@@ -75,10 +75,14 @@ async function executeWithAdmission(admitExecuteCall: AdmitExecuteCall) {
 	await registerExecuteTool({
 		server: { registerTool } as never,
 		getEnv: () => createEnv(admitExecuteCall),
-		getCallerContext: () => ({
-			baseUrl: 'https://example.com',
-			user: { userId: testStableUserIdFromEmail(email), email },
-		}),
+		getCallerContext: () => {
+			const userId = testStableUserIdFromEmail(email)
+			return {
+				baseUrl: 'https://example.com',
+				user: { userId, personalOrgId: userId, email },
+				request: { org: { id: userId } },
+			}
+		},
 		requireDomain: vi.fn(),
 		getLoopbackExports: vi.fn(),
 	} as never)

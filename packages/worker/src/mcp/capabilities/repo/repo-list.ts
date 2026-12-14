@@ -9,7 +9,6 @@ import {
 	canReadPrivatePlainRepos,
 	computeEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { buildRepoIdentityIconUrl } from '#universal/identity-icon-urls.ts'
 import { listUserRepos } from '#worker/repo/user-repos.ts'
 
@@ -49,7 +48,10 @@ export const repoListCapability = defineDomainCapability(
 			const request = requireMcpRequest(ctx.callerContext)
 			const [access, repos] = await Promise.all([
 				computeEffectivePermissions({ env: ctx.env, request }),
-				listUserRepos(ctx.env.APP_DB, ownerIdFromCaller(ctx.callerContext)),
+				listUserRepos(
+					ctx.env.APP_DB,
+					requireMcpRequest(ctx.callerContext).org.id,
+				),
 			])
 			// A package:read grant on one package passes the surface check; it
 			// must not list every private plain repo in the org.

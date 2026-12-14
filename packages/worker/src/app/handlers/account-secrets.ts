@@ -123,10 +123,7 @@ import {
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	requireWebsitePermission,
 	requireWebsiteIntegrationPermission,
@@ -241,10 +238,7 @@ export async function saveAccountOAuthApp(input: {
 				confirmed: input.fields.replaceLiveConnection === true,
 				newConnection: input.fields.newConnection === true,
 			},
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			waitUntil,
 			clientSecret: input.fields.clientSecret,
 			config: {
@@ -482,10 +476,7 @@ export async function connectAccountOAuth(input: {
 		? (
 				await upsertPlatformIntegration({
 					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					platformAppSlug: platformApp.slug,
 					name: provider,
 					scopes,
@@ -497,10 +488,7 @@ export async function connectAccountOAuth(input: {
 				liveConnectionGuard: {
 					confirmed: input.fields.replaceLiveConnection === true,
 				},
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				provider,
 				appSlug: input.fields.appSlug,
 				tokenUrl,
@@ -525,10 +513,7 @@ export async function connectAccountOAuth(input: {
 					: null,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
 			})
-	const ownerId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const ownerId = input.user.request.org.id
 	await persistIntegrationTokens({
 		env: input.env,
 		userId: ownerId,
@@ -650,10 +635,7 @@ async function refuseUnconfirmedDeviceReplace(input: {
 	try {
 		await assertOauthAppReplaceConfirmed({
 			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			guard: { confirmed: fields.replaceLiveConnection === true },
 			config: {
 				name: fields.provider,
@@ -932,10 +914,7 @@ export async function exchangeAccountOAuthToken(input: {
 	if (flow === 'confidential') {
 		clientSecret = await resolveTokenEndpointClientSecret({
 			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			provider: input.fields.provider?.trim() ?? '',
 			appSlug: input.fields.appSlug,
 			clientId: new URLSearchParams(paramsRaw).get('client_id'),
@@ -1376,10 +1355,7 @@ async function handleApprovalAction(input: {
 			approval.scope === 'package'
 		) {
 			const packages = await listSavedPackagesByUserId(input.env.APP_DB, {
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 			})
 			if (
 				!packages.some(
@@ -1399,10 +1375,7 @@ async function handleApprovalAction(input: {
 				const savedPackages = await listSavedPackagesByUserId(
 					input.env.APP_DB,
 					{
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
+						userId: input.user.request.org.id,
 					},
 				)
 				if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
@@ -1413,10 +1386,7 @@ async function handleApprovalAction(input: {
 				}
 				const current = await listSecrets({
 					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					scope: 'user',
 				})
 				const byName = new Map(
@@ -1461,10 +1431,7 @@ async function handleApprovalAction(input: {
 					await setSecretsAllowedPackages({
 						env: input.env,
 						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
+						userId: input.user.request.org.id,
 						scope: 'user',
 						updates,
 						storageContext: null,
@@ -1483,10 +1450,7 @@ async function handleApprovalAction(input: {
 				const savedPackages = await listSavedPackagesByUserId(
 					input.env.APP_DB,
 					{
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
+						userId: input.user.request.org.id,
 					},
 				)
 				if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
@@ -1497,10 +1461,7 @@ async function handleApprovalAction(input: {
 				}
 				const current = await listSecrets({
 					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					scope: approval.scope,
 					storageContext: approval.storageContext,
 				})
@@ -1522,10 +1483,7 @@ async function handleApprovalAction(input: {
 				await setSecretAllowedPackages({
 					env: input.env,
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					name: approval.name,
 					scope: approval.scope,
 					allowedPackages: Array.from(
@@ -1556,10 +1514,7 @@ async function handleApprovalAction(input: {
 				}
 				const current = await listSecrets({
 					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					scope: approval.scope,
 					storageContext: approval.storageContext,
 				})
@@ -1581,10 +1536,7 @@ async function handleApprovalAction(input: {
 				await setSecretAllowedHosts({
 					env: input.env,
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					name: approval.name,
 					scope: approval.scope,
 					allowedHosts: hostsToGrant,
@@ -1615,10 +1567,7 @@ async function handleApprovalAction(input: {
 				}
 				const current = await listSecrets({
 					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					scope: approval.scope,
 					storageContext: approval.storageContext,
 				})
@@ -1663,10 +1612,7 @@ async function handleApprovalAction(input: {
 					await setSecretsAllowedHosts({
 						env: input.env,
 						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
+						userId: input.user.request.org.id,
 						scope: approval.scope,
 						updates,
 						storageContext: approval.storageContext,
@@ -1715,10 +1661,7 @@ export async function saveAccountSecretAccess(input: {
 	if (refused) return refused
 	await setSecretsAllowedPackages({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 		scope: 'user',
 		expectedCredentialId: input.credentialId,
@@ -1851,10 +1794,7 @@ export async function saveAccountSecret(input: {
 		if (parsed) {
 			const existing = await resolveSecret({
 				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				name: parsed.name,
 				scope: parsed.scope,
 				includeExpired: true,
@@ -1874,10 +1814,7 @@ export async function saveAccountSecret(input: {
 	}
 
 	const savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 	})
 	const packageOptions = toPackageOptions(savedPackages)
 	const packageId = readPackageIdForScope({
@@ -1963,10 +1900,7 @@ export async function saveAccountSecret(input: {
 	// save cannot leave the editor pointing at a name that no longer exists.
 	const willRenameInPlace = nameChanged && samePlacement
 
-	const orgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const orgId = input.user.request.org.id
 	let credential: SaveSecretCredential | null = null
 	// Without an explicit kind an existing opt-in credential keeps its hosts;
 	// Key host approvals below must not overwrite them.
@@ -2055,10 +1989,7 @@ export async function saveAccountSecret(input: {
 			const renamed = await renameSecret({
 				env: input.env,
 				audit: null,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				scope: currentSecret.scope,
 				fromName: currentSecret.name,
 				toName: name,
@@ -2111,10 +2042,7 @@ export async function saveAccountSecret(input: {
 	} else if (currentSecret && !samePlacement && credential == null) {
 		const source = await findSecret({
 			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			name: currentSecret.name,
 			scope: currentSecret.scope,
 			storageContext: getSecretContextForAccountSecret(currentSecret),
@@ -2134,6 +2062,7 @@ export async function saveAccountSecret(input: {
 		}
 	}
 
+	const ownerId = input.user.request.org.id
 	const secretCaller = {
 		request: input.user.request,
 		user: input.user.mcpUser,
@@ -2144,11 +2073,8 @@ export async function saveAccountSecret(input: {
 		saved = await saveSecret({
 			env: input.env,
 			audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			userId: ownerIdFromCaller(secretCaller),
-			userEmail: entitlementEmailForOwner(
-				secretCaller,
-				ownerIdFromCaller(secretCaller),
-			),
+			userId: ownerId,
+			userEmail: entitlementEmailForOwner(secretCaller, ownerId),
 			name,
 			value,
 			scope,
@@ -2178,10 +2104,7 @@ export async function saveAccountSecret(input: {
 		) {
 			const found = await findSecret({
 				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				name,
 				scope,
 				storageContext: getSecretContextForAccountSecret({
@@ -2208,10 +2131,7 @@ export async function saveAccountSecret(input: {
 			await setSecretAllowedHosts({
 				env: input.env,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				name,
 				scope,
 				allowedHosts: baseline
@@ -2229,10 +2149,7 @@ export async function saveAccountSecret(input: {
 		const updated = await setSecretAllowedPackages({
 			env: input.env,
 			audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			name,
 			scope,
 			allowedPackages,
@@ -2251,10 +2168,7 @@ export async function saveAccountSecret(input: {
 				await renameSecret({
 					env: input.env,
 					audit: null,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					userId: input.user.request.org.id,
 					scope: currentSecret.scope,
 					fromName: name,
 					toName: currentSecret.name,
@@ -2279,10 +2193,7 @@ export async function saveAccountSecret(input: {
 	}
 
 	if (renamedInPlace && currentSecret?.scope === 'user') {
-		const orgId = ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		})
+		const orgId = input.user.request.org.id
 		const stored = await findSecret({
 			env: input.env,
 			userId: orgId,
@@ -2312,10 +2223,7 @@ export async function saveAccountSecret(input: {
 		try {
 			const stored = await findSecret({
 				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				name,
 				scope,
 				includeExpired: true,
@@ -2327,10 +2235,7 @@ export async function saveAccountSecret(input: {
 			if (stored.credentialId) {
 				await updateCredentialFields({
 					db: input.env.APP_DB,
-					orgId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
+					orgId: input.user.request.org.id,
 					credentialId: stored.credentialId,
 					update: { provider: provider?.success ? provider.data : null },
 					audit: orgAuditWriterFromRequest(input.env, input.user.request),
@@ -2350,10 +2255,7 @@ export async function saveAccountSecret(input: {
 			await deleteSecret({
 				env: input.env,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				name: currentSecret.name,
 				scope: currentSecret.scope,
 				storageContext: getSecretContextForAccountSecret(currentSecret),
@@ -2437,10 +2339,7 @@ export async function deleteAccountSecret(input: {
 	const deleted = await deleteSecret({
 		env: input.env,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		name: secret.name,
 		scope: secret.scope,
 		storageContext: getSecretContextForAccountSecret(secret),
@@ -2485,10 +2384,7 @@ export async function disconnectAccountSecret(input: {
 	const disconnected = await disconnectSecret({
 		env: input.env,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		name: secret.name,
 		scope: secret.scope,
 		storageContext: getSecretContextForAccountSecret(secret),

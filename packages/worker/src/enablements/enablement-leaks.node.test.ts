@@ -13,7 +13,7 @@ import type * as CloudflareWorkers from 'cloudflare:workers'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -939,7 +939,7 @@ test("a member's paused email subscription waits on that member's own list, not 
 			user: {
 				userId: row!.id,
 				stableUserId: orgId,
-				actorStableUserId: personalOrgId(personId),
+				actorStableUserId: brandPersonKeyedOwner(personId),
 				personId,
 				email: `${person}@acme.example`,
 				username: t.people[person].username,
@@ -960,9 +960,9 @@ test("a member's paused email subscription waits on that member's own list, not 
 	])
 	expect(await waitingIds('cy')).toEqual([])
 	expect(await waitingIds('owner')).toEqual([])
-	expect(await waitingIds('bea', personalOrgId(t.people.bea.userId))).toEqual(
-		[],
-	)
+	expect(
+		await waitingIds('bea', brandPersonKeyedOwner(t.people.bea.userId)),
+	).toEqual([])
 
 	// Agents read the same queue for the org their connection is bound to.
 	const mcpWaitingIds = async (orgId: OwnerId | null) =>

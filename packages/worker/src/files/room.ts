@@ -745,7 +745,7 @@ export class FileRoom extends DurableObject<Env> {
 		this.leaseCheck ??= withAccountWriteLease({
 			db: this.env.APP_DB,
 			env: this.env,
-			stableUserId: ownerId,
+			ownerId: ownerId,
 			holder: 'file-socket',
 			write: async () => {},
 		})
@@ -991,7 +991,7 @@ export class FileRoom extends DurableObject<Env> {
 			await withAccountWriteLease({
 				db: this.env.APP_DB,
 				env: this.env,
-				stableUserId: state.ownerId,
+				ownerId: state.ownerId,
 				holder: 'file-socket',
 				write: () =>
 					withDeadline(
@@ -2653,7 +2653,7 @@ export class FileRoom extends DurableObject<Env> {
 		return withAccountWriteLease({
 			db: this.env.APP_DB,
 			env: this.env,
-			stableUserId: state.ownerId,
+			ownerId: state.ownerId,
 			holder: 'file-checkpoint',
 			write: () => this.persistCheckpoint(),
 		})
@@ -2738,7 +2738,7 @@ export class FileRoom extends DurableObject<Env> {
 				const receipt = await withAccountWriteLease({
 					db: this.env.APP_DB,
 					env: this.env,
-					stableUserId: state.ownerId,
+					ownerId: state.ownerId,
 					holder: 'file-socket',
 					write: () =>
 						this.update(
@@ -2759,7 +2759,7 @@ export class FileRoom extends DurableObject<Env> {
 				const receipt = await withAccountWriteLease({
 					db: this.env.APP_DB,
 					env: this.env,
-					stableUserId: state.ownerId,
+					ownerId: state.ownerId,
 					holder: 'file-comment-socket',
 					write: () =>
 						this.comment(attachment.request, state.fileId, message.command),

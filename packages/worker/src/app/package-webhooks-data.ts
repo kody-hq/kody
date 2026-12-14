@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -78,10 +77,7 @@ async function listWebhookItems(input: {
 		env: input.env,
 		request: input.user.request,
 		baseUrl,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		kodyId: input.kodyId,
 	})
 	return {

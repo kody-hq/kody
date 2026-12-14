@@ -1,5 +1,4 @@
 import { createServerOnlyFn } from '@tanstack/react-start'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { loadScopedCollection } from './collection-context.ts'
 import { searchMemoryMetadata } from '#mcp/memory/repo.ts'
 
@@ -10,10 +9,7 @@ export const loadCommandMemories = createServerOnlyFn(
 			section: 'memories',
 			returnTo: `/@${orgSlug}/-/memories`,
 		})
-		const ownerId = ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		})
+		const ownerId = user.request.org.id
 		return searchMemoryMetadata(bindings.APP_DB, ownerId, query, preferredIds)
 	},
 )

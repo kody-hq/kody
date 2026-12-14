@@ -1,11 +1,11 @@
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -134,7 +134,7 @@ export const secretSetManyCapability = defineDomainCapability(
 			}
 			await assertCanSetSecrets({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				baseUrl: ctx.callerContext.baseUrl,
 				orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
 				secrets: parsed.secrets.map((secret) => ({
@@ -155,10 +155,10 @@ export const secretSetManyCapability = defineDomainCapability(
 				audit: parsed.secrets.some((secret) => secret.scope === 'user')
 					? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
 					: null,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				userEmail: entitlementEmailForOwner(
 					ctx.callerContext,
-					ownerIdFromCaller(ctx.callerContext),
+					requireMcpRequest(ctx.callerContext).org.id,
 				),
 				secrets: parsed.secrets.map((secret) => ({
 					name: secret.name,

@@ -36,7 +36,12 @@ const ctx = {
 	env: { APP_DB: {} },
 	callerContext: {
 		baseUrl: 'https://heykody.dev',
-		user: { userId: ownerIdFromStored('user-1'), email: 'user@example.com' },
+		user: {
+			userId: ownerIdFromStored('user-1'),
+			personalOrgId: ownerIdFromStored('user-1'),
+			email: 'user@example.com',
+		},
+		request: { org: { id: ownerIdFromStored('user-1') } },
 		storageContext: null,
 	},
 	principal: { kind: 'mcp' },

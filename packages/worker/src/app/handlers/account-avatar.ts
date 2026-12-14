@@ -10,7 +10,7 @@ import {
 	processUserAvatar,
 	saveUserAvatar,
 } from '#worker/community/avatar.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 
 async function readFileBytes(file: File): Promise<Uint8Array> {
 	return new Uint8Array(await file.arrayBuffer())
@@ -28,7 +28,7 @@ export async function updateAccountAvatar({
 	avatar: File | null
 }) {
 	// Avatars belong to the person, not their personal org.
-	const stableUserId = personalOrgId(user.mcpUser.userId)
+	const stableUserId = brandPersonKeyedOwner(user.mcpUser.userId)
 	let avatarKey: string | null = null
 	if (avatar === null)
 		await deleteUserAvatar({ env, numericUserId: user.userId, stableUserId })

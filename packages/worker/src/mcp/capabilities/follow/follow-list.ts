@@ -1,10 +1,12 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { listFollowRecentUpdates } from '#worker/follow/repo.ts'
 import { listFollowsForOrg } from '#worker/follow/service.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { describeFollowRecentUpdate } from '#universal/follows.ts'
 import { followRecentUpdateSchema, followViewSchema } from './shared.ts'
 
@@ -41,7 +43,7 @@ export const followListCapability = defineDomainCapability(
 		}),
 		async handler(_args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			const followerOrgId = ownerIdFromCaller(ctx.callerContext)
+			const followerOrgId = requireMcpRequest(ctx.callerContext).org.id
 			const [follows, updates] = await Promise.all([
 				listFollowsForOrg({ db: ctx.env.APP_DB, followerOrgId }),
 				listFollowRecentUpdates(ctx.env.APP_DB, {
