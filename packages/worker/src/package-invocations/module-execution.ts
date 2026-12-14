@@ -181,6 +181,7 @@ export type SavedPackageModuleRunInput = {
 	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
 	sourceRevision?: PackageSourceRevisionOptions | null
+	disallowOfflineQueue?: boolean
 }
 
 async function requiredExecutorCredentialError(input: {
@@ -452,6 +453,16 @@ export async function runSavedPackageModuleOnce(
 								return routing
 									? {
 											...routing,
+											...(input.disallowOfflineQueue &&
+											routing.setting?.whenOffline === 'queue'
+												? {
+														setting: {
+															...routing.setting,
+															whenOffline: 'fail' as const,
+															queueMinutes: undefined,
+														},
+													}
+												: {}),
 											surfaceTimeoutMs:
 												executorTimeoutMs ?? defaultExecutorTimeoutMs,
 											parentRunRecord: parentHandle?.context ?? null,

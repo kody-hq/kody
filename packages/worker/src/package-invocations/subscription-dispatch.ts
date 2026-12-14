@@ -919,6 +919,7 @@ async function invokeSubscriptionOnce(
 		...(input.crossOrgEvent
 			? {
 					pinnedSubscriptionCommit: input.crossOrgEvent.subscriberCommit,
+					disallowOfflineQueue: true,
 				}
 			: {}),
 		waitUntil: input.waitUntil,

@@ -137,6 +137,10 @@ the subscription runner can be different people. A scoped topic without
 `sourceOrg` does not opt into cross-org delivery. Built-in platform topics do
 not use `sourceOrg`.
 
+Cross-org events do not wait in an offline execution context's queue. They still
+follow the configured routing and fallbacks; if no target can take the run now,
+it fails instead of waiting for reconnection.
+
 ### Declaring emitted topics
 
 Declare `package.json#kody.emits` with `@{username}/topic.name` (lower-dot-case,

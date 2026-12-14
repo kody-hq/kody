@@ -155,6 +155,7 @@ test('a cross-org event runs only as the enabled runner with current source memb
 				payload: { item: 'example' },
 			}),
 			pinnedSubscriptionCommit: 'subscriber-commit',
+			disallowOfflineQueue: true,
 			runtimeInvokeDepth: 1,
 		}),
 	)
