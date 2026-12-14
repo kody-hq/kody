@@ -203,9 +203,9 @@ is
 
 - `needs[]` (`PackageCredentialNeedView`): manifest fields (`kind` null when
   omitted, meaning any fetch-capable kind), `supplier` / `required` when
-  `package-credential-suppliers` is on, `from` for inherited needs,
-  `defaults: { org, mine }`, `effective` (an interactive run by the viewer),
-  `options` (what the viewer may pick), and an always-set `createUrl`.
+  applicable, `from` for inherited needs, `defaults: { org, mine }`, `effective`
+  (an interactive run by the viewer), `options` (what the viewer may pick), and
+  an always-set `createUrl`.
 - `triggers[]` (`PackageTriggerView`): `trigger`, `instanceId` (first webhook
   endpoint, job or package id; null for unminted webhooks), selected
   `enablement` (`on` | `paused` | `off`, `enabledByYou`), `canEdit` (viewer is

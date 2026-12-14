@@ -14,13 +14,24 @@ function setup() {
 			id, org_id, operator_user_id, name, public_key_jwk, thumbprint, created_at, revoked_at
 		) VALUES (?, 'org_acme', 'user_cole', ?, '{}', ?, '2026-10-29', ?)`,
 	)
+	sqlite.exec(`
+		INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
+			VALUES ('org_acme', 'acme', 0, '2026-10-29', '2026-10-29');
+		INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			VALUES ('org_acme', 'user_cole', 'member', '2026-10-29');
+	`)
 	insert.run('ec_revoked', 'coles-computer', 'thumb_revoked', '2026-10-29')
 	insert.run('ec_live', 'coles-computer-2', 'thumb_live', null)
 	insert.run('ec_laptop', 'laptop', 'thumb_laptop', null)
 	const caller = {
 		env: { APP_DB: createD1FromSqlite(sqlite) },
 		callerContext: {},
-		request: { actor: { username: 'cole' } },
+		request: {
+			actor: { userId: 'user_cole', username: 'cole' },
+			org: { id: 'org_acme', slug: 'acme' },
+			membership: { role: 'member' },
+			credential: { kind: 'session', id: null },
+		},
 		userId: 'user_cole',
 		orgId: 'org_acme',
 	} as unknown as ExecutionContextCaller

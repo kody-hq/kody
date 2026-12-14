@@ -142,10 +142,9 @@ kind, including the opt-in types (`url`, `login`, `signing`), is in
   that each name the source can build matches the key or the prefix); see
   [credentials](https://kody.codes/docs/credentials#declare-needs-in-kody.credentials).
   A typical need looks like
-  `"github": { "description": "Read PRs to summarize them" }`. When the
-  `package-credential-suppliers` flag is on, a need can also declare
-  `supplier: "publisher"` or `supplier: "executor"`, and executor needs may set
-  `required`. See
+  `"github": { "description": "Read PRs to summarize them" }`. A need can also
+  declare `supplier: "publisher"` or `supplier: "executor"`, and executor needs
+  may set `required`. See
   [Choose who supplies a package credential](../guides/credentials.md#choose-who-supplies-a-package-credential).
 - `kind: "secret-provider"` declares a custom secret provider package instead of
   a saved credential: `package` is required and names the saved provider package
@@ -302,18 +301,17 @@ are documented below and in
 An internet-visible app acts as its visitor for visitor-owned data: the
 signed-in person, or no one for a signed-out visitor or someone outside the org.
 A signed-in member with Use can still open org credentials they hold; a
-signed-out visitor and anyone without Use cannot. While the
-`package-credential-suppliers` flag is on, a signed-in visitor (inside or
+signed-out visitor and anyone without Use cannot. A signed-in visitor (inside or
 outside the org) fills an executor need with a credential they pick on consent
 and the app reads it with `credential.visitor(key)`. After Allow, someone
 outside the org gets a short-lived visit pass that only opens the executor
 credentials they approved; storage, capabilities and everything else still treat
 them as an anonymous visitor plus identity.
 
-`ownerCredentialForVisitors: true` still parses on a need as a legacy alias for
-`supplier: "publisher"`. Omit it on new packages. A visitor who needs their own
-credential should declare a `kody.app.visitorNeeds` entry and open it with
-`credential.visitor(need)`.
+Use `supplier: "publisher"` in authored manifests. Stored versions with the
+legacy `ownerCredentialForVisitors: true` still work; publish accepts it with a
+deprecation warning. Existing `kody.app.visitorNeeds` entries and their consent
+scopes are still supported.
 
 To list credential references that match the detect-only scan, run
 `repoRunChecks`. Its `credentials` result lists each file with the codemod 0010

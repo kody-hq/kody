@@ -9,7 +9,6 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { vi } from 'vitest'
 import type * as PackageSourceModule from '#worker/package-registry/source.ts'
-import type * as CredentialSuppliersFlag from '#worker/credentials/credential-suppliers-flag.ts'
 import { servePackageAppRequest } from './package-app-serve.ts'
 import {
 	createFixture,
@@ -46,13 +45,6 @@ const mockModule = vi.hoisted(() => ({
 	finishRunRecord: vi.fn(async (..._args: Array<unknown>) => true),
 	loadPublishedCredentialNeeds: vi.fn(
 		async (..._args: Array<unknown>) => [] as Array<unknown>,
-	),
-	isPackageCredentialSuppliersEnabled: vi.fn(
-		async (
-			_input: Parameters<
-				typeof CredentialSuppliersFlag.isPackageCredentialSuppliersEnabled
-			>[0],
-		) => false,
 	),
 	findLivePackageAppOauthGrant: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
@@ -130,14 +122,6 @@ vi.mock(
 			mockModule.loadPublishedCredentialNeeds(...args),
 	}),
 )
-
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: (
-		...args: Parameters<
-			typeof CredentialSuppliersFlag.isPackageCredentialSuppliersEnabled
-		>
-	) => mockModule.isPackageCredentialSuppliersEnabled(...args),
-}))
 
 vi.mock('#app/package-app-oauth-grants.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppOauthGrantsModule>()),
@@ -221,7 +205,6 @@ export { mockModule, cookieWarningMock }
 
 export function seedFixture(options?: FixtureOptions) {
 	const fixture = createFixture(options)
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(false)
 	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([])
 	mockModule.findLivePackageAppOauthGrant.mockResolvedValue(null)
 	mockModule.openCredentialClient.mockResolvedValue({

@@ -329,9 +329,6 @@ export function credentialSlotPrefixCoversName(key: string, name: string) {
 	)
 }
 
-const ownerCredentialForVisitorsValueMessage =
-	'kody.credentials ownerCredentialForVisitors is deprecated: it is a legacy alias for supplier "publisher", and apps already use the publisher’s credentials. If you still set it, it takes only true.'
-
 /**
  * Kinds that satisfy a need with no declared `kind`: any fetch-capable
  * credential for the provider (ADR 0068 amendment 2026-10-12).
@@ -384,14 +381,7 @@ const packageCredentialSlotSchema = z.strictObject({
 		.optional(),
 	/** Shown to callers choosing a credential for this need. */
 	description: z.string().trim().min(1).max(500),
-	/**
-	 * Deprecated no-op. Still parsed so existing manifests keep working.
-	 * Package apps already resolve needs as the publisher.
-	 */
-	ownerCredentialForVisitors: z
-		.literal(true, { error: ownerCredentialForVisitorsValueMessage })
-		.optional(),
-	/** Credential authority when the supplier feature is enabled. */
+	/** Credential authority for this need. */
 	supplier: z.enum(['publisher', 'executor']).optional(),
 	/** Executor needs default to required when omitted. */
 	required: z.boolean().optional(),
@@ -448,16 +438,6 @@ export const packageCredentialsSchema = z
 					message: `kody.credentials.${name}.required is only valid with supplier: "executor".`,
 				})
 			}
-			if (
-				slot.ownerCredentialForVisitors === true &&
-				slot.supplier === 'executor'
-			) {
-				ctx.addIssue({
-					code: 'custom',
-					path: [name, 'supplier'],
-					message: `kody.credentials.${name} cannot combine ownerCredentialForVisitors with supplier: "executor".`,
-				})
-			}
 		}
 	})
 
@@ -469,7 +449,6 @@ const secretProviderSlotOnlyFields = [
 	'provider',
 	'multiple',
 	'prefix',
-	'ownerCredentialForVisitors',
 	'supplier',
 	'required',
 	'placement',
@@ -1275,6 +1254,8 @@ type AuthoredPackageKody = Omit<
 	 * packageGet. Never read from package.json.
 	 */
 	invalidCredentialSlots?: Record<string, string>
+	/** Remove when: published manifests no longer use the deprecated publisher alias. */
+	storedPublisherAliasKeys?: Array<string>
 }
 
 export const authoredPackageJsonSchema = z.object({

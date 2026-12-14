@@ -51,7 +51,6 @@ import {
 	brandPersonKeyedOwner,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { deleteIntegration } from '#worker/integrations/service.ts'
 import { deleteMcpServer } from '#worker/mcp-client/settings-service.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
@@ -358,15 +357,7 @@ export async function loadConnectedAppDisconnectOptions({
 		env,
 		handle: parsed.orgUsername,
 	})
-	if (
-		!org ||
-		!(await isPackageCredentialSuppliersEnabled({
-			db: env.APP_DB,
-			orgId: org.userId,
-			request: user.request,
-		}))
-	)
-		return []
+	if (!org) return []
 	return loadDisconnectableCredentials({
 		env,
 		personId,
@@ -542,16 +533,7 @@ async function disconnectSelectedCredentials(input: {
 		env: input.env,
 		handle: input.appKey.orgUsername,
 	})
-	if (
-		!owner ||
-		!(await isPackageCredentialSuppliersEnabled({
-			db: input.env.APP_DB,
-			orgId: owner.userId,
-			request: input.user.request,
-		}))
-	) {
-		return
-	}
+	if (!owner) return
 	await deleteSelectedCredentials({
 		selectedCredentialIds: input.credentialIds,
 		mappedCredentialIds: new Set(input.credentialIds),

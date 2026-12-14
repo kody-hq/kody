@@ -1,3 +1,4 @@
+import { orgRoleMayCreatePackages } from '#universal/org-roles.ts'
 import {
 	accountRailGroups,
 	workspaceRailGroups,
@@ -100,7 +101,7 @@ export function commandCatalog(
 		kind: 'action',
 		icon: 'plus',
 	})
-	if (org?.role === 'owner' || org?.role === 'admin' || org?.role === 'member')
+	if (org && orgRoleMayCreatePackages(org.role))
 		commands.push(
 			{
 				id: `new-repo:${slug}`,

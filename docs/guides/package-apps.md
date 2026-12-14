@@ -224,8 +224,8 @@ export default {
 - A signed-in visitor without `app:execute` (for example Sign in with Kody on an
   internet-visible app) gets identity only while their grant is live. Storage,
   credentials and permissioned capabilities fail closed, except an executor
-  credential need with `package-credential-suppliers` on, which uses the
-  credential they picked at consent. Usage is still attributed to their user id.
+  credential need, which uses the credential they picked at consent. Usage is
+  still attributed to their user id.
 - Signed out: the call throws "Authenticated MCP user is required".
 
 The same identity arrives in the
@@ -358,9 +358,8 @@ Capability needs run as the visitor and re-read the live grant on every call.
 Executor credential needs come from `kody.credentials` suppliers, are required
 unless `required: false`, and the visitor picks the credential at consent
 ([supplier rules](./credentials.md#choose-who-supplies-a-package-credential)).
-With `package-credential-suppliers` on, republish so served apps see `supplier`
-and `required`. Neither path falls back to the runs-as person; publisher needs
-are not available through `credential.visitor()` or `kody.visitorNeed()`.
+Neither path falls back to the runs-as person; publisher needs are not available
+through `credential.visitor()` or `kody.visitorNeed()`.
 
 ```ts
 import { credential, hasScope } from 'kody:runtime'

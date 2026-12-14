@@ -72,10 +72,6 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 		mockModule.recordPackageAppPublish(input),
 }))
 
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: async () => false,
-}))
-
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		mockModule.getEntitySourceById(...args),

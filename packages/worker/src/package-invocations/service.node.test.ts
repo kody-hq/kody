@@ -127,7 +127,6 @@ const directPackageFixture = {
 }
 
 const supplierPreflightMocks = vi.hoisted(() => ({
-	isEnabled: vi.fn(async () => false),
 	needs: new Map(),
 }))
 
@@ -139,10 +138,6 @@ const openCredentialClientSpy = vi.spyOn(
 	credentialClientModule,
 	'openCredentialClient',
 )
-
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: () => supplierPreflightMocks.isEnabled(),
-}))
 
 const runMock = repoMockModule.runBundledModuleWithRegistry
 const fromDiscord = {
@@ -279,7 +274,6 @@ async function invokeAndDisconnect(
 }
 
 beforeEach(() => {
-	supplierPreflightMocks.isEnabled.mockReset()
 	supplierPreflightMocks.needs = new Map()
 	loadRunNeedsSpy
 		.mockReset()
@@ -332,7 +326,6 @@ test('a direct run blocks before execution when a required executor credential i
 			},
 		],
 	])
-	supplierPreflightMocks.isEnabled.mockResolvedValue(true)
 	openCredentialClientSpy.mockRejectedValue(
 		new CredentialClientError({
 			code: 'credential_unbound',
@@ -344,10 +337,6 @@ test('a direct run blocks before execution when a required executor credential i
 
 	const response = await invoke(db, directRunRequest('direct-required'), token)
 
-	expect(supplierPreflightMocks.isEnabled).toHaveBeenCalled()
-	expect(await supplierPreflightMocks.isEnabled.mock.results[0]?.value).toBe(
-		true,
-	)
 	expect(loadRunNeedsSpy).toHaveBeenCalled()
 	expect(response.status).toBe(409)
 	expect(response.body).toMatchObject({
@@ -377,7 +366,6 @@ test('a direct run proceeds when its required executor credential is available',
 			},
 		],
 	])
-	supplierPreflightMocks.isEnabled.mockResolvedValue(true)
 	openCredentialClientSpy.mockResolvedValue({} as never)
 	const token = directRunToken()
 
@@ -388,7 +376,6 @@ test('a direct run proceeds when its required executor credential is available',
 	)
 
 	expect(response.status).toBe(200)
-	expect(supplierPreflightMocks.isEnabled).toHaveBeenCalled()
 	expect(loadRunNeedsSpy).toHaveBeenCalled()
 	expect(openCredentialClientSpy).toHaveBeenCalledWith(
 		expect.objectContaining({ packageId: 'package-1' }),
@@ -414,41 +401,12 @@ test('optional executor needs do not block a direct run', async () => {
 			},
 		],
 	])
-	supplierPreflightMocks.isEnabled.mockResolvedValue(true)
 	const token = directRunToken()
 
 	const response = await invoke(db, directRunRequest('direct-optional'), token)
 
 	expect(response.status).toBe(200)
 	expect(loadRunNeedsSpy).toHaveBeenCalled()
-	expect(openCredentialClientSpy).not.toHaveBeenCalled()
-	expect(runMock).toHaveBeenCalledTimes(1)
-})
-
-test('supplier flag off leaves required executor needs out of the direct-run gate', async () => {
-	const db = createDatabase()
-	seedPackageResolution(directPackageFixture)
-	runMock.mockReset().mockResolvedValue({ result: { ok: true }, logs: [] })
-	supplierPreflightMocks.needs = new Map([
-		[
-			'calendar',
-			{
-				key: 'calendar',
-				provider: 'calendar',
-				description: 'Calendar access',
-				multiple: false,
-				supplier: 'executor',
-				required: true,
-			},
-		],
-	])
-	supplierPreflightMocks.isEnabled.mockResolvedValue(false)
-	const token = directRunToken()
-
-	const response = await invoke(db, directRunRequest('direct-flag-off'), token)
-
-	expect(response.status).toBe(200)
-	expect(loadRunNeedsSpy).not.toHaveBeenCalled()
 	expect(openCredentialClientSpy).not.toHaveBeenCalled()
 	expect(runMock).toHaveBeenCalledTimes(1)
 })

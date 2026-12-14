@@ -1,3 +1,4 @@
+import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import {
 	sqlSourcesOf,
 	nextState,
@@ -601,7 +602,7 @@ function rejectReasonForReferral(
 
 function referrerOrgHasVerifiedOwner(referrer: ReferrerOrg) {
 	return referrer.members.some(
-		(member) => member.role === 'owner' && Boolean(member.email_verified_at),
+		(member) => isOwnerRole(member.role) && Boolean(member.email_verified_at),
 	)
 }
 

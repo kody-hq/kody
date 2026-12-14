@@ -111,6 +111,12 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		const { fileCollaborationEnabled } =
 			await import('../../src/files/feature.ts')
 		if (!(await fileCollaborationEnabled(env, user.request))) throw notFound()
+		const { isAuthorizedOwner } =
+			await import('../../src/authorization/authorize.ts')
+		const canManageStorage = await isAuthorizedOwner(
+			{ env, request: user.request },
+			'file:manage_access',
+		)
 		const input = { env, request, user }
 		const [files, selected] = await Promise.all([
 			call(input, 'fileList', { include_trash: data.includeTrash }),
@@ -121,7 +127,7 @@ export const loadFilesPage = createServerFn({ method: 'GET' })
 		const embeds: Array<z.infer<typeof fileDocumentSchema>> = []
 		return {
 			...list,
-			canManageStorage: user.request.membership?.role === 'owner',
+			canManageStorage,
 			personId: user.request.actor?.userId ?? user.mcpUser.userId,
 			collaborationEnabled: true,
 			files: list.files.filter((file) => !file.trashedAt),

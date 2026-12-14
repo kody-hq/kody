@@ -99,8 +99,6 @@ import {
 	resolvePackageAppOrgOwnerByHandle,
 } from '#app/package-app-owner.ts'
 import { readPackageAppAdmission } from '#app/package-app-admission.ts'
-import { packageCredentialSuppliersFlagCacheVersion } from '#worker/credentials/credential-suppliers-flag.ts'
-import { parsePackageAppAssetRequestPath } from '#worker/package-runtime/package-app-assets.ts'
 import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import {
 	authorizePackageAppVisitorForOrg,
@@ -553,7 +551,6 @@ function createPackageAppAdmissionRead(input: {
 				revision: number
 				approvalVersion: number
 				sourceVersion: number
-				supplierFlagVersion: number
 				startedAt: number
 				result: ReturnType<typeof readPackageAppAdmission>
 		  }
@@ -576,7 +573,6 @@ function createPackageAppAdmissionRead(input: {
 						revision,
 						approvalVersion: approvedCommitCache.snapshotVersion(),
 						sourceVersion: sourceRowCacheVersion(),
-						supplierFlagVersion: packageCredentialSuppliersFlagCacheVersion(),
 						startedAt: Date.now(),
 						result: pushServerTiming(
 							packageAppServerTiming(),
@@ -586,10 +582,6 @@ function createPackageAppAdmissionRead(input: {
 									db: input.env.APP_DB,
 									handle: input.packagePath.username,
 									slug: input.packagePath.kodyId,
-									includeSupplierFlag:
-										parsePackageAppAssetRequestPath(
-											input.packagePath.restPath,
-										) === null,
 									...(input.boundPackageId && {
 										boundPackageId: input.boundPackageId,
 									}),
@@ -1276,89 +1268,80 @@ async function serveInternetVisiblePackageApp(input: {
 					: null
 			}
 		: undefined
-	const {
-		approvedPublishedCommit,
-		resolvedManifestSource,
-		admissionSupplierFlag,
-	} = await pushServerTiming(input.serverTiming, 'approvedCommit', async () => {
-		for (let attempt = 0; attempt < packageAppAdmissionAttempts; attempt++) {
-			const revision = approvedCommitRevision()
-			if (!admission || !readAdmissionForPackage) {
-				const approvedPublishedCommit =
-					await resolveInternetVisibleApprovedCommit({
-						env: input.env,
-						lookup,
-					})
-				return { approvedPublishedCommit }
-			}
-			if (!savedPackage.hasApp || !savedPackage.isInternetVisible) {
-				return { approvedPublishedCommit: null }
-			}
-			const cachedApproval =
-				!admission.current() && approvedCommitCache.get(savedPackage.id)
-			const cachedApprovedCommit = cachedApproval ? await cachedApproval : null
-			const cachedSource =
-				cachedApprovedCommit && !admission.current()
-					? await getCachedSourceRow({
-							userId: savedPackage.userId,
-							sourceId: savedPackage.sourceId,
+	const { approvedPublishedCommit, resolvedManifestSource } =
+		await pushServerTiming(input.serverTiming, 'approvedCommit', async () => {
+			for (let attempt = 0; attempt < packageAppAdmissionAttempts; attempt++) {
+				const revision = approvedCommitRevision()
+				if (!admission || !readAdmissionForPackage) {
+					const approvedPublishedCommit =
+						await resolveInternetVisibleApprovedCommit({
+							env: input.env,
+							lookup,
 						})
+					return { approvedPublishedCommit }
+				}
+				if (!savedPackage.hasApp || !savedPackage.isInternetVisible) {
+					return { approvedPublishedCommit: null }
+				}
+				const cachedApproval =
+					!admission.current() && approvedCommitCache.get(savedPackage.id)
+				const cachedApprovedCommit = cachedApproval
+					? await cachedApproval
 					: null
-			const current =
-				admission.current() ||
-				!cachedApproval ||
-				(cachedApprovedCommit && !cachedSource)
-					? await readAdmissionForPackage()
-					: null
-			if (revision !== approvedCommitRevision()) continue
-			const read = admission.current()
-			if (read) {
-				if (!current) return { approvedPublishedCommit: null }
-				const commit = current.source ? current.approvedCommit : null
-				const previous = approvedCommitCache.get(savedPackage.id)
-				const sameCommit = previous && commit === (await previous)
+				const cachedSource =
+					cachedApprovedCommit && !admission.current()
+						? await getCachedSourceRow({
+								userId: savedPackage.userId,
+								sourceId: savedPackage.sourceId,
+							})
+						: null
+				const current =
+					admission.current() ||
+					!cachedApproval ||
+					(cachedApprovedCommit && !cachedSource)
+						? await readAdmissionForPackage()
+						: null
 				if (revision !== approvedCommitRevision()) continue
-				if (
-					Date.now() - read.startedAt >= invokeContractFreshnessTtlMs ||
-					(!sameCommit &&
-						approvedCommitCache.wasWrittenAfter(
+				const read = admission.current()
+				if (read) {
+					if (!current) return { approvedPublishedCommit: null }
+					const commit = current.source ? current.approvedCommit : null
+					const previous = approvedCommitCache.get(savedPackage.id)
+					const sameCommit = previous && commit === (await previous)
+					if (revision !== approvedCommitRevision()) continue
+					if (
+						Date.now() - read.startedAt >= invokeContractFreshnessTtlMs ||
+						(!sameCommit &&
+							approvedCommitCache.wasWrittenAfter(
+								savedPackage.id,
+								read.approvalVersion,
+							))
+					) {
+						admission.discard()
+						continue
+					}
+					if (!sameCommit) {
+						approvedCommitCache.set(
 							savedPackage.id,
-							read.approvalVersion,
-						))
-				) {
-					admission.discard()
-					continue
-				}
-				if (!sameCommit) {
-					approvedCommitCache.set(
-						savedPackage.id,
-						Promise.resolve(commit),
-						read.startedAt,
-					)
-				}
-				if (commit && current.source) {
-					cacheSourceRow(current.source, read.sourceVersion, read.startedAt)
+							Promise.resolve(commit),
+							read.startedAt,
+						)
+					}
+					if (commit && current.source) {
+						cacheSourceRow(current.source, read.sourceVersion, read.startedAt)
+					}
+					return {
+						approvedPublishedCommit: commit,
+						resolvedManifestSource: current?.source ?? undefined,
+					}
 				}
 				return {
-					approvedPublishedCommit: commit,
-					resolvedManifestSource: current?.source ?? undefined,
-					admissionSupplierFlag: current.supplierFlag
-						? {
-								orgId: savedPackage.userId,
-								startedAt: read.startedAt,
-								cacheVersion: read.supplierFlagVersion,
-								value: current.supplierFlag,
-							}
-						: undefined,
+					approvedPublishedCommit: cachedApprovedCommit,
+					resolvedManifestSource: cachedSource || undefined,
 				}
 			}
-			return {
-				approvedPublishedCommit: cachedApprovedCommit,
-				resolvedManifestSource: cachedSource || undefined,
-			}
-		}
-		return { approvedPublishedCommit: null }
-	})
+			return { approvedPublishedCommit: null }
+		})
 	if (!approvedPublishedCommit) return null
 	// Only an app that will actually serve pays the identity lookup.
 	// The lookup only adds identity, so a failure serves the visitor anonymously.
@@ -1391,7 +1374,6 @@ async function serveInternetVisiblePackageApp(input: {
 		approvedPublishedCommit,
 		...(admission?.boundPackageId ? { resolvedSlug: lookup } : {}),
 		...(resolvedManifestSource && { resolvedManifestSource }),
-		...(admissionSupplierFlag && { admissionSupplierFlag }),
 		anonymousAssetRequest: input.anonymousAssetRequest,
 		packagePath:
 			org === hostOrg

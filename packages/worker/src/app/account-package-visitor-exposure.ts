@@ -1,4 +1,3 @@
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { loadCapabilityApprovalSummary } from '#worker/package-capabilities/capability-approval-service.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
@@ -85,16 +84,10 @@ async function loadExecutorNeedKeys(input: {
 	env: Env
 	record: SavedPackageRecord
 }) {
-	const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-		db: input.env.APP_DB,
-		orgId: input.record.userId,
-	})
-	if (!suppliersEnabled) return new Set<string>()
 	const needs = await loadPublishedCredentialNeeds({
 		env: input.env,
 		userId: input.record.userId,
 		sourceId: input.record.sourceId,
-		supplierSemanticsEnabled: true,
 	})
 	return new Set(
 		needs.flatMap((need) =>

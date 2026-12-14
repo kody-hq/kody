@@ -285,7 +285,7 @@ async function readNeeds(input: {
 	try {
 		const result = await readStoredPublishedCredentialNeeds({
 			...artifact,
-			supplierSemanticsEnabled: true,
+
 			loadManifest: () => (manifest ??= loadManifest()),
 		})
 		return { ...result, manifest: (await manifest) ?? null }

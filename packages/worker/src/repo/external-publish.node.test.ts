@@ -33,6 +33,9 @@ const mockModule = vi.hoisted(() => ({
 		typeof PublishedRuntimeArtifacts.deletePublishedSourceSnapshot
 	>(async () => undefined),
 	loadPublishedSourceSnapshot: vi.fn(),
+	loadPublishedSourceManifestSnapshot: vi.fn<
+		typeof PublishedRuntimeArtifacts.loadPublishedSourceManifestSnapshot
+	>(async () => null),
 	refreshSavedPackageProjection: vi.fn(),
 	refreshCommunityIconForPackagePublish: vi.fn<
 		typeof CommunityIcon.refreshCommunityIconForPackagePublish
@@ -145,6 +148,8 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 	) => mockModule.writePublishedPublishChecksVersion(...args),
 	loadPublishedSourceSnapshot: (...args: Array<unknown>) =>
 		mockModule.loadPublishedSourceSnapshot(...args),
+	loadPublishedSourceManifestSnapshot:
+		mockModule.loadPublishedSourceManifestSnapshot,
 	writePublishedSourceSnapshot: (
 		...args: Parameters<
 			typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot
@@ -559,6 +564,46 @@ test('returns no-op when commit is already current', async () => {
 			},
 		}),
 	).resolves.toEqual(alreadyPublished)
+	expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+})
+
+test('a current-check publish retry recovers the supplier alias warning from the published manifest', async () => {
+	setupPublish()
+	mockModule.loadPublishedSourceManifestSnapshot.mockResolvedValueOnce({
+		version: 1,
+		sourceId: 'source-1',
+		publishedCommit: 'commit-old',
+		manifestPath: 'package.json',
+		createdAt: '2026-05-04T00:00:00.000Z',
+		manifestContent: JSON.stringify({
+			...manifest,
+			kody: {
+				...manifest.kody,
+				credentials: {
+					calendar: {
+						description: 'Read calendar.',
+						ownerCredentialForVisitors: true,
+					},
+				},
+			},
+		}),
+	})
+
+	await expect(
+		publish({ newCommit: 'commit-old', files: {} }),
+	).resolves.toEqual({
+		status: 'already_published',
+		published_commit: 'commit-old',
+		credential_supplier_alias_notice: expect.stringContaining(
+			'ownerCredentialForVisitors is deprecated',
+		),
+	})
+	expect(mockModule.loadPublishedSourceManifestSnapshot).toHaveBeenCalledWith(
+		expect.objectContaining({
+			source: expect.objectContaining({ published_commit: 'commit-old' }),
+		}),
+	)
 	expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 })

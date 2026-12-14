@@ -216,11 +216,17 @@ test('owner credentials for visitors follow the declaring package through the cl
 	}
 	expect(
 		ownCredentialNeeds({
-			database: { description: 'Rooms.', ownerCredentialForVisitors: true },
+			database: { description: 'Rooms.', supplier: 'publisher' },
 			github: { description: 'Repos.' },
 		}),
 	).toEqual([
-		shared,
+		{
+			key: 'database',
+			provider: 'database',
+			description: 'Rooms.',
+			multiple: false,
+			supplier: 'publisher',
+		},
 		{
 			key: 'github',
 			provider: 'github',
@@ -234,18 +240,16 @@ test('owner credentials for visitors follow the declaring package through the cl
 		dependencies: [{ packageName: '@acme/rooms', needs: [shared] }],
 	})
 	expect(inherited.needs).toEqual([{ ...shared, from: '@acme/rooms' }])
-	expect(readStoredCredentialNeeds(inherited.needs)).toEqual(inherited.needs)
-	expect(
-		readStoredCredentialNeeds(inherited.needs, {
-			supplierSemanticsEnabled: true,
-		}),
-	).toEqual([{ ...shared, from: '@acme/rooms', supplier: 'publisher' }])
+	expect(readStoredCredentialNeeds(inherited.needs)).toEqual([
+		{ ...shared, from: '@acme/rooms', supplier: 'publisher' },
+	])
 
 	// A dependency cannot share a credential the package itself declares.
 	const ownWins = mergeCredentialNeeds({
 		own: ownCredentialNeeds({ database: { description: 'Mine.' } }),
 		dependencies: [{ packageName: '@acme/rooms', needs: [shared] }],
 	})
+	expect(ownWins.conflicts).toHaveLength(1)
 	expect(ownWins.needs).toEqual([
 		{
 			key: 'database',
@@ -270,29 +274,26 @@ test('owner credentials for visitors follow the declaring package through the cl
 			},
 		],
 	})
-	expect(ownShares.needs).toEqual([shared])
+	expect(ownShares.needs).toEqual([{ ...shared, supplier: 'publisher' }])
 })
 
-test('supplier aliases normalize and executor required defaults to true when enabled', () => {
+test('an executor need is required by default', () => {
 	expect(
-		ownCredentialNeeds(
-			{
-				publisher: {
-					description: 'Publisher access.',
-					ownerCredentialForVisitors: true,
-				},
-				executor: {
-					description: 'Visitor access.',
-					supplier: 'executor',
-				},
-				optional: {
-					description: 'Optional visitor access.',
-					supplier: 'executor',
-					required: false,
-				},
+		ownCredentialNeeds({
+			publisher: {
+				description: 'Publisher access.',
+				supplier: 'publisher',
 			},
-			{ supplierSemanticsEnabled: true },
-		),
+			executor: {
+				description: 'Visitor access.',
+				supplier: 'executor',
+			},
+			optional: {
+				description: 'Optional visitor access.',
+				supplier: 'executor',
+				required: false,
+			},
+		}),
 	).toEqual([
 		{
 			key: 'executor',
@@ -315,47 +316,7 @@ test('supplier aliases normalize and executor required defaults to true when ena
 			provider: 'publisher',
 			description: 'Publisher access.',
 			multiple: false,
-			ownerCredentialForVisitors: true,
 			supplier: 'publisher',
-		},
-	])
-})
-
-test('the flag-off closure merge ignores supplier metadata', () => {
-	const merged = mergeCredentialNeeds({
-		own: ownCredentialNeeds(
-			{
-				service: {
-					description: 'Publisher access.',
-					supplier: 'publisher',
-				},
-			},
-			{ supplierSemanticsEnabled: false },
-		),
-		dependencies: [
-			{
-				packageName: '@fixture/dependency',
-				needs: [
-					{
-						key: 'service',
-						provider: 'service',
-						description: 'Dependency access.',
-						multiple: false,
-						supplier: 'executor',
-					},
-				],
-			},
-		],
-		supplierSemanticsEnabled: false,
-	})
-
-	expect(merged.conflicts).toEqual([])
-	expect(merged.needs).toEqual([
-		{
-			key: 'service',
-			provider: 'service',
-			description: 'Publisher access.',
-			multiple: false,
 		},
 	])
 })
@@ -370,19 +331,16 @@ test('supplier closure permits publisher tightening and required tightening only
 		required: false,
 	}
 	const tightened = mergeCredentialNeeds({
-		own: ownCredentialNeeds(
-			{
-				service: {
-					description: 'Publisher access.',
-					supplier: 'publisher',
-				},
-				executor: {
-					description: 'Required access.',
-					supplier: 'executor',
-				},
+		own: ownCredentialNeeds({
+			service: {
+				description: 'Publisher access.',
+				supplier: 'publisher',
 			},
-			{ supplierSemanticsEnabled: true },
-		),
+			executor: {
+				description: 'Required access.',
+				supplier: 'executor',
+			},
+		}),
 		dependencies: [
 			{
 				packageName: '@fixture/dependency',
@@ -398,7 +356,6 @@ test('supplier closure permits publisher tightening and required tightening only
 				],
 			},
 		],
-		supplierSemanticsEnabled: true,
 	})
 	expect(tightened.conflicts).toEqual([])
 	expect(tightened.needs).toEqual(
@@ -413,20 +370,17 @@ test('supplier closure permits publisher tightening and required tightening only
 	)
 
 	const loosened = mergeCredentialNeeds({
-		own: ownCredentialNeeds(
-			{
-				service: {
-					description: 'Executor access.',
-					supplier: 'executor',
-				},
-				executor: {
-					description: 'Optional access.',
-					supplier: 'executor',
-					required: false,
-				},
+		own: ownCredentialNeeds({
+			service: {
+				description: 'Executor access.',
+				supplier: 'executor',
 			},
-			{ supplierSemanticsEnabled: true },
-		),
+			executor: {
+				description: 'Optional access.',
+				supplier: 'executor',
+				required: false,
+			},
+		}),
 		dependencies: [
 			{
 				packageName: '@fixture/publisher',
@@ -445,7 +399,6 @@ test('supplier closure permits publisher tightening and required tightening only
 				],
 			},
 		],
-		supplierSemanticsEnabled: true,
 	})
 	expect(loosened.conflicts).toHaveLength(2)
 	expect(loosened.conflicts.join('\n')).toContain('@fixture/publisher')
@@ -496,12 +449,15 @@ test('a stored closure that does not parse counts as not stored', () => {
 			description: 'Legacy publisher access.',
 			multiple: false,
 			ownerCredentialForVisitors: true,
+			supplier: 'publisher',
 		},
 		{
 			key: 'executor',
 			provider: 'executor',
 			description: 'Executor access.',
 			multiple: false,
+			supplier: 'executor',
+			required: true,
 		},
 	])
 })

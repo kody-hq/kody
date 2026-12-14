@@ -10,6 +10,7 @@ import {
 	checkPermission,
 	computeEffectivePermissions,
 	type EffectivePermissions,
+	hasOwnerAuthority,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import {
@@ -204,15 +205,30 @@ export async function viewerCanManageSavedPackageAccess(input: {
 	)
 }
 
-/** Org Owner or Admin role on the package's owning org (personal or team). */
-export async function viewerIsSavedPackageOrgOwner(input: {
+/**
+ * Adopting a community fork vouches for it with the org's credentials, so it
+ * takes Owner authority (Owner or Admin after narrowing), not a package grant.
+ */
+export function savedPackageViewerCanAdoptFork(
+	resolved: SavedPackageViewerAccess | null,
+	input: { ownerId: string; packageId: string },
+): boolean {
+	return (
+		resolved !== null &&
+		hasOwnerAuthority(resolved.access) &&
+		savedPackageViewerAllows(resolved, 'package:manage_access', input)
+	)
+}
+
+export async function viewerCanAdoptSavedPackageFork(input: {
 	env: Env
 	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
 	ownerId: string
+	packageId: string
 }): Promise<boolean> {
-	const resolved = await loadSavedPackageViewerAccess(input)
-	return (
-		resolved?.binding.role === 'owner' || resolved?.binding.role === 'admin'
+	return savedPackageViewerCanAdoptFork(
+		await loadSavedPackageViewerAccess(input),
+		input,
 	)
 }
 

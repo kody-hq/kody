@@ -33,7 +33,6 @@ import {
 	type ApiPrincipal,
 } from '#worker/open-api/context.ts'
 import { runCapabilityProxyCall } from '#worker/open-api/capability-proxy.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { servePackageAppRequest } from './package-app-serve.ts'
 import { buildPackageAppWorker } from './package-app.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
@@ -71,7 +70,7 @@ async function seedRealtimePackage() {
 	return { db, personId, email, packageId, packageName }
 }
 
-test.each(['inherited', 'secret-provider', 'empty', 'missing'])(
+test.each(['inherited', 'executor', 'secret-provider', 'empty', 'missing'])(
 	'anonymous HTTP and team-org realtime use the effective credential closure (%s)',
 	async (closure) => {
 		const app = await setupServedPackageApp({
@@ -112,17 +111,14 @@ test.each(['inherited', 'secret-provider', 'empty', 'missing'])(
 											description: 'Read the calendar',
 											multiple: false,
 											from: '@example/dependency',
+											...(closure === 'executor'
+												? { supplier: 'executor', required: false }
+												: {}),
 										},
 							],
 			})
 		}
 		const userId = ownerIdFromStored(app.appOwnerId)
-		expect(
-			await isPackageCredentialSuppliersEnabled({
-				db: env.APP_DB,
-				orgId: userId,
-			}),
-		).toBe(false)
 		const response = await servePackageAppRequest({
 			env,
 			request: new Request(

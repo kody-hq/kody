@@ -176,16 +176,6 @@ export const featureFlagDefinitions = [
 			'Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Requires an explicit user override; global disable overrides all user opt-ins.',
 	},
 	{
-		key: 'package-credential-suppliers',
-		removeWhen: 'The follow-up removes supplier aliases and legacy paths.',
-		reviewBy: '2027-01-15',
-		defaultEnabled: false,
-		description:
-			'Gate publisher- and executor-supplied package credentials, including visitor grant mappings. Off by default. Delete this flag after the follow-up removes supplier aliases and legacy paths.',
-		// Intentionally no successMetric: a credential authority boundary, not
-		// a product experiment.
-	},
-	{
 		key: 'execution-contexts',
 		removeWhen:
 			'Execution contexts ship to everyone; delete the flag and gate sites.',
@@ -271,9 +261,6 @@ export type FeatureFlagKey = (typeof featureFlagDefinitions)[number]['key']
 
 export const mcpEventsExtensionFlagKey =
 	'mcp-events-extension' satisfies FeatureFlagKey
-
-export const packageCredentialSuppliersFlagKey =
-	'package-credential-suppliers' satisfies FeatureFlagKey
 
 export const executionContextsFlagKey =
 	'execution-contexts' satisfies FeatureFlagKey

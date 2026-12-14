@@ -1,3 +1,4 @@
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -109,10 +110,6 @@ import {
 	PublishedCredentialNeedsMissingError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
-import {
-	isPackageCredentialSuppliersEnabled,
-	type PackageCredentialSuppliersAdmissionFlag,
-} from '#worker/credentials/credential-suppliers-flag.ts'
 import {
 	CredentialClientError,
 	openCredentialClient,
@@ -593,8 +590,7 @@ async function resolveUnpublishedChanges(input: {
 	username: string
 	kodyId: string
 }): Promise<UnpublishedChanges | null> {
-	const role = input.visitor?.role
-	if (role !== 'owner' && role !== 'admin') return null
+	if (!roleHasFullAccess(input.visitor?.role)) return null
 	if (input.synthetic || !input.repoId || !input.publishedCommit) return null
 	if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 		return null
@@ -1315,7 +1311,6 @@ async function servePackageAppRequestWithId(input: {
 	prewarmCommit?: string
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
-	admissionSupplierFlag?: PackageCredentialSuppliersAdmissionFlag
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1793,22 +1788,6 @@ async function servePackageAppRequestWithId(input: {
 			scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce, lazyVisit))
 	}
 	try {
-		// The supplier flag depends only on the owning org, so it runs beside
-		// the manifest and billing reads instead of after them.
-		const suppliersEnabledPending = input.prewarmCommit
-			? Promise.resolve(false)
-			: pushServerTiming(serverTiming, 'credentialSuppliers', () =>
-					isPackageCredentialSuppliersEnabled({
-						db: env.APP_DB,
-						orgId: owner.userId,
-						request,
-						...(input.admissionSupplierFlag && {
-							admissionFlag: input.admissionSupplierFlag,
-						}),
-					}),
-				)
-		// Settled below or abandoned on refusal; never an unhandled rejection.
-		suppliersEnabledPending.catch(() => {})
 		const refusal = refuseUnapprovedAnonymousServe({
 			visitor,
 			approvedPublishedCommit: anonymousCommit,
@@ -1836,6 +1815,7 @@ async function servePackageAppRequestWithId(input: {
 						userId: owner.userId,
 						savedPackage,
 						publishedCommit,
+						sourceRead,
 						manifest: manifestRead,
 						serverTiming,
 						runtime: {
@@ -1859,7 +1839,6 @@ async function servePackageAppRequestWithId(input: {
 							sourceId: savedPackage.sourceId,
 							source,
 							loadManifest: async () => (await manifestRead).manifest,
-							supplierSemanticsEnabled: true,
 							packageAppCache: true,
 						}),
 					),
@@ -1907,22 +1886,20 @@ async function servePackageAppRequestWithId(input: {
 			packageManifest.manifest,
 		)
 		appDescription = packageManifest.manifest.kody.description
-		const suppliersEnabled = await suppliersEnabledPending
-		const credentialNeeds =
-			suppliersEnabled || !visitor
-				? await needsRead.catch((error: unknown) => {
-						if (
-							!suppliersEnabled &&
-							error instanceof PublishedCredentialNeedsMissingError
-						)
-							return null
-						throw error
-					})
-				: []
+		const credentialNeeds = await needsRead.catch((error: unknown) => {
+			if (
+				!visitor &&
+				!identity &&
+				error instanceof PublishedCredentialNeedsMissingError
+			) {
+				return null
+			}
+			throw error
+		})
 		const visitorNeeds = savedCredentialNeeds(credentialNeeds ?? [])
-		const executorNeeds = suppliersEnabled
-			? visitorNeeds.filter((need) => need.supplier === 'executor')
-			: []
+		const executorNeeds = visitorNeeds.filter(
+			(need) => need.supplier === 'executor',
+		)
 		const requiredExecutorNeeds = executorNeeds.filter(
 			(need) => need.required !== false,
 		)

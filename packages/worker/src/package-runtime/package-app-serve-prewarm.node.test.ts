@@ -51,7 +51,6 @@ test.each([
 test('prewarming a required executor credential app does not read or open visitor credentials', async () => {
 	const kodyId = 'prewarm-required-executor'
 	seedFixture({ kodyId, app: { entry: './src/app.ts', prewarm: true } })
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
 	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
 		{
 			key: 'calendar',

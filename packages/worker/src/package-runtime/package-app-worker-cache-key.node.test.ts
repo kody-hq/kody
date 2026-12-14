@@ -51,7 +51,7 @@ test('createPackageAppWorkerCacheKey varies by mount and requires a published co
 	).toBe(null)
 })
 
-test('template index prefetch requires a manifest from the owning tenant and pinned commit', async () => {
+test('template index prefetch starts before the manifest only for the owning tenant and pinned commit', async () => {
 	const { savedPackage, source, manifestContent } = createFixture()
 	const db = createDatabase()
 	const env = {
@@ -60,7 +60,10 @@ test('template index prefetch requires a manifest from the owning tenant and pin
 	} as unknown as Env
 	const prepare = vi.spyOn(db, 'prepare')
 	const manifest = parseAuthoredPackageJson({ content: manifestContent })
-	const prefetch = (resolvedSource: typeof source) => {
+	const prefetch = async (
+		resolvedSource: typeof source,
+		expectedReads: number,
+	) => {
 		const pending = Promise.withResolvers<{
 			manifest: typeof manifest
 			source: typeof source
@@ -71,6 +74,7 @@ test('template index prefetch requires a manifest from the owning tenant and pin
 			userId: savedPackage.userId,
 			savedPackage,
 			publishedCommit: source.published_commit,
+			sourceRead: Promise.resolve(resolvedSource),
 			manifest: pending.promise,
 			runtime: {
 				servingUsername: 'demo-user',
@@ -79,6 +83,8 @@ test('template index prefetch requires a manifest from the owning tenant and pin
 			},
 		})
 		expect(build?.consumePublishedTemplate).toBeTypeOf('function')
+		await Promise.resolve()
+		expect(indexReads()).toHaveLength(expectedReads)
 		pending.resolve({ manifest, source: resolvedSource })
 		return build?.consumePublishedTemplate?.()
 	}
@@ -87,13 +93,13 @@ test('template index prefetch requires a manifest from the owning tenant and pin
 			sql.includes('FROM published_bundle_artifacts'),
 		)
 	await expect(
-		prefetch({ ...source, user_id: ownerIdFromStored('other-owner') }),
+		prefetch({ ...source, user_id: ownerIdFromStored('other-owner') }, 0),
 	).resolves.toBeUndefined()
 	await expect(
-		prefetch({ ...source, published_commit: 'other-commit' }),
+		prefetch({ ...source, published_commit: 'other-commit' }, 0),
 	).resolves.toBeUndefined()
 	expect(indexReads()).toHaveLength(0)
-	await prefetch(source)
+	await prefetch(source, 1)
 	expect(indexReads()).toHaveLength(1)
 })
 

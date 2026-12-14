@@ -44,7 +44,6 @@ import {
 } from '#worker/repo/published-source.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { stagedTransferPackageBySource } from '#worker/package-runtime/staged-transfer-overlay.ts'
-import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import {
 	mergeCredentialNeeds,
 	implicitWebhookCredentialNeeds,
@@ -111,7 +110,7 @@ type PublishedNeedsInput = {
 	 * re-query. Omit to read from D1.
 	 */
 	source?: EntitySourceRow | null
-	supplierSemanticsEnabled?: boolean
+
 	packageAppCache?: boolean
 	manifest?: AuthoredPackageJson
 	loadManifest?: () => Promise<AuthoredPackageJson>
@@ -131,17 +130,9 @@ async function publishedNeedsContext(input: PublishedNeedsInput) {
 	) {
 		return null
 	}
-	const supplierSemanticsEnabled =
-		input.supplierSemanticsEnabled ??
-		(await isPackageCredentialSuppliersEnabled({
-			db: input.env.APP_DB,
-			orgId: input.userId,
-			request: input.request,
-		}))
 	return {
 		source,
 		publishedCommit: source.published_commit,
-		supplierSemanticsEnabled,
 	}
 }
 
@@ -149,13 +140,12 @@ export async function readStoredPublishedCredentialNeeds(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
-	supplierSemanticsEnabled: boolean
+
 	packageAppCache?: boolean
 	loadManifest: () => Promise<AuthoredPackageJson | null>
 }) {
 	const stored = readStoredCredentialNeeds(
 		await readPublishedCredentialNeeds(input),
-		{ supplierSemanticsEnabled: input.supplierSemanticsEnabled },
 	)
 	if (!stored) throw new PublishedCredentialNeedsMissingError()
 	const manifest = await input.loadManifest()
@@ -183,12 +173,12 @@ async function loadStoredNeedsForSource(
 ): Promise<Array<CredentialNeed>> {
 	const context = await publishedNeedsContext(input)
 	if (!context) return []
-	const { source, publishedCommit, supplierSemanticsEnabled } = context
+	const { source, publishedCommit } = context
 	const { needs } = await readStoredPublishedCredentialNeeds({
 		env: input.env,
 		sourceId: source.id,
 		publishedCommit,
-		supplierSemanticsEnabled,
+
 		packageAppCache: input.packageAppCache,
 		loadManifest:
 			input.loadManifest ??
@@ -217,7 +207,7 @@ async function computeNeedsFromPublishedSource(
 ): Promise<Array<CredentialNeed>> {
 	const context = await publishedNeedsContext(input)
 	if (!context) return []
-	const { source, supplierSemanticsEnabled } = context
+	const { source } = context
 	const { manifest, recoveredFiles } = await loadPublishedEntityManifest({
 		env: input.env,
 		userId: input.userId,
@@ -270,9 +260,7 @@ async function computeNeedsFromPublishedSource(
 			throw new Error(
 				'Published credential needs source snapshot is unavailable.',
 			)
-		return ownManifestCredentialNeeds(manifest, {
-			supplierSemanticsEnabled,
-		})
+		return ownManifestCredentialNeeds(manifest)
 	}
 	const { needs, conflicts } = await computeCredentialNeedsClosure({
 		env: input.env,
@@ -280,7 +268,7 @@ async function computeNeedsFromPublishedSource(
 		manifest,
 		files: packageSourceFiles({ source, files }).files,
 		visiting: new Set([...(input.visiting ?? []), source.id]),
-		supplierSemanticsEnabled,
+
 		request: input.request,
 		storedDependenciesOnly: input.storedDependenciesOnly,
 		persistRecoveredSnapshots: input.persistRecoveredSnapshots,
@@ -321,7 +309,7 @@ async function loadDependencyCredentialNeeds(input: {
 	manifest: AuthoredPackageJson
 	files: Record<string, string>
 	visiting: ReadonlySet<string>
-	supplierSemanticsEnabled: boolean
+
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
 	storedDependenciesOnly?: boolean
@@ -384,7 +372,7 @@ async function loadDependencyCredentialNeeds(input: {
 				userId: entry.userId,
 				sourceId,
 				source: source ?? null,
-				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+
 				request: input.request,
 			}
 			const needs = await loadStoredNeedsForSource(
@@ -426,7 +414,7 @@ type ComputeCredentialNeedsInput = {
 	manifest: AuthoredPackageJson
 	files: Record<string, string>
 	visiting?: ReadonlySet<string>
-	supplierSemanticsEnabled?: boolean
+
 	request?: object | null
 	importNodesCache?: ModuleImportNodesCache
 	persistRecoveredSnapshots?: false
@@ -456,15 +444,12 @@ export async function preparePinnedStagedCredentialNeeds(input: {
 	rebuildExport?: RebuildCredentialExport
 	signal?: AbortSignal
 }) {
-	const supplierSemanticsEnabled = await isPackageCredentialSuppliersEnabled({
-		db: input.env.APP_DB,
-		orgId: input.source.user_id,
-	})
 	const verifiedDependencies = await verifyStagedCredentialImports({
+		computeNeeds: true,
 		env: input.env,
 		userId: input.source.user_id,
 		graphs: input.credentialImportGraphs ?? [],
-		supplierSemanticsEnabled,
+
 		sourceFallback: {
 			...packageSourceFiles(input),
 			stagedDependencyPins: input.stagedDependencyPins,
@@ -474,7 +459,7 @@ export async function preparePinnedStagedCredentialNeeds(input: {
 	})
 	const needs = await computePublishCredentialNeeds({
 		...input,
-		supplierSemanticsEnabled,
+
 		verifiedDependencies,
 		stagedTransfer: true,
 	})
@@ -506,7 +491,7 @@ async function verifyStagedCredentialImports(input: {
 	env: Env
 	userId: string
 	graphs: ReadonlyArray<ReadonlyArray<StagedCredentialImport>>
-	supplierSemanticsEnabled?: boolean
+	computeNeeds?: true
 	rebuildExport?: RebuildCredentialExport
 	signal?: AbortSignal
 	sourceFallback?: ReturnType<typeof packageSourceFiles> & {
@@ -611,13 +596,11 @@ async function verifyStagedCredentialImports(input: {
 		pin: StagedCredentialPin,
 		dependencies: Array<DependencyCredentialNeeds>,
 		label: string,
-		supplierSemanticsEnabled: boolean,
 	) {
 		const { manifest } = await load(pin, label)
 		const { needs, conflicts } = mergeCredentialNeeds({
-			own: ownManifestCredentialNeeds(manifest, input),
+			own: ownManifestCredentialNeeds(manifest),
 			dependencies,
-			supplierSemanticsEnabled,
 		})
 		if (conflicts.length > 0) throw badSnapshot(label)
 		return needs
@@ -800,15 +783,9 @@ async function verifyStagedCredentialImports(input: {
 		}
 		const dependency = {
 			packageName,
-			needs:
-				input.supplierSemanticsEnabled === undefined
-					? []
-					: await merge(
-							edge.pin,
-							dependencies,
-							packageName,
-							input.supplierSemanticsEnabled,
-						),
+			needs: input.computeNeeds
+				? await merge(edge.pin, dependencies, packageName)
+				: [],
 		}
 		if (complete) nestedEdges.memo.set(revisionExport, dependency)
 		return { dependency, complete }
@@ -944,29 +921,18 @@ async function computeCredentialNeedsClosure(
 		storedDependenciesOnly?: boolean
 	},
 ) {
-	const supplierSemanticsEnabled =
-		input.supplierSemanticsEnabled ??
-		(await isPackageCredentialSuppliersEnabled({
-			db: input.env.APP_DB,
-			orgId: input.userId,
-			request: input.request,
-		}))
-	const own = ownManifestCredentialNeeds(input.manifest, {
-		supplierSemanticsEnabled,
-	})
+	const own = ownManifestCredentialNeeds(input.manifest)
 	const dependencies = await loadDependencyCredentialNeeds({
 		...input,
 		visiting: input.visiting ?? new Set(),
-		supplierSemanticsEnabled,
+
 		request: input.request,
 	})
 	const merged = mergeCredentialNeeds({
 		own,
 		dependencies,
-		supplierSemanticsEnabled,
 	})
 
-	if (!supplierSemanticsEnabled) return merged
 	const publisherKeys = new Set(
 		merged.needs
 			.filter((need) => need.supplier === 'publisher')
@@ -993,7 +959,6 @@ async function computePublishCredentialNeeds(input: {
 	files: Record<string, string>
 	stagedTransfer?: true
 	verifiedDependencies?: Array<DependencyCredentialNeeds>
-	supplierSemanticsEnabled?: boolean
 }) {
 	const { files, manifestContent } = packageSourceFiles(input)
 	if (typeof manifestContent !== 'string')
@@ -1012,7 +977,6 @@ async function computePublishCredentialNeeds(input: {
 			visiting: new Set([input.source.id]),
 			requireResolvedDependencies: input.stagedTransfer,
 			verifiedDependencies: input.verifiedDependencies,
-			supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 		},
 	)
 	if (input.stagedTransfer && conflicts.length > 0)

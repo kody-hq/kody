@@ -211,9 +211,7 @@ async function inspectVersion(input: {
 		counts.visitorCapabilityCallScanUnchecked = Number(calls === null)
 	}
 
-	const closure = readStoredCredentialNeeds(rawClosure, {
-		supplierSemanticsEnabled: true,
-	})
+	const closure = readStoredCredentialNeeds(rawClosure)
 	counts.closureMissing = Number(rawClosure === null)
 	counts.closureInvalid = Number(rawClosure !== null && closure === null)
 	counts.closuresWithOwnerAlias =

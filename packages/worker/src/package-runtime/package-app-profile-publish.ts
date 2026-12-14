@@ -337,6 +337,7 @@ export async function reconcilePackageAppProfile(input: {
 	// Declared, not scanned: a scan can miss an aliased call, and the role is
 	// one coarse grant the declared names already cap.
 	const siteRoleCapabilities = declaredCapabilitiesOf(manifest).filter(
+		// raw-role-comparison: opt-out (site role, not an org role)
 		(name) => registry.capabilityMap[name]?.requiredRole === 'admin',
 	)
 	const siteRole = siteRoleCapabilities.length > 0 ? ('admin' as const) : null
