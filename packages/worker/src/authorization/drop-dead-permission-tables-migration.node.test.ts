@@ -74,18 +74,17 @@ test('grant deduplication keeps survivor expiries and never extends permissions 
 		) VALUES (?, 'org', 'credential', ?, 'user', 'person', 'use', 'person', 'now', 'now', ?, ?, ?)
 	`)
 	addGrant.run('expired-manual', 'finite', null, past, 1)
-	addGrant.run('finite', 'finite', 'first', future, 0)
-	addGrant.run('longer', 'finite', 'second', laterFuture, 1)
-	addGrant.run('expired', 'expired', null, past, 0)
-	addGrant.run('later-expired', 'expired', 'first', laterPast, 1)
+	addGrant.run('finite', 'finite', 'first', future, 1)
+	addGrant.run('longer', 'finite', 'second', laterFuture, 0)
+	addGrant.run('expired', 'expired', null, past, 1)
+	addGrant.run('later-expired', 'expired', 'first', laterPast, 0)
 	addGrant.run('indefinite', 'indefinite', null, null, 0)
 	addGrant.run('never-expires', 'indefinite', 'first', null, 0)
 	addGrant.run('finite-for-indefinite', 'indefinite', 'second', future, 1)
 	addGrant.run('manual', 'manual', null, laterFuture, 0)
 	addGrant.run('shorter', 'manual', 'first', future, 1)
 	addGrant.run('expired-duplicate', 'manual', 'second', past, 1)
-	addGrant.run('equal-expiry', 'manual', 'third', laterFuture, 0)
-	addGrant.run('unbounded', 'manual', 'fourth', null, 0)
+	addGrant.run('equal-expiry', 'manual', 'third', laterFuture, 1)
 	db.exec(`
 		INSERT INTO grant_permissions (grant_id, permission) VALUES
 			('expired-manual', 'secret:delete'),
@@ -99,8 +98,7 @@ test('grant deduplication keeps survivor expiries and never extends permissions 
 			('manual', 'secret:use'),
 			('shorter', 'secret:delete'),
 			('expired-duplicate', 'secret:edit'),
-			('equal-expiry', 'secret:read_local'),
-			('unbounded', 'secret:write');
+			('equal-expiry', 'secret:read_local');
 	`)
 
 	db.exec(readFileSync(new URL(migration, directory), 'utf8'))
@@ -112,10 +110,10 @@ test('grant deduplication keeps survivor expiries and never extends permissions 
 			)
 			.all(),
 	).toEqual([
-		{ id: 'expired', expires_at: past, lock_exception: 0 },
-		{ id: 'finite', expires_at: future, lock_exception: 1 },
 		{ id: 'indefinite', expires_at: null, lock_exception: 0 },
-		{ id: 'manual', expires_at: laterFuture, lock_exception: 0 },
+		{ id: 'later-expired', expires_at: laterPast, lock_exception: 0 },
+		{ id: 'longer', expires_at: laterFuture, lock_exception: 0 },
+		{ id: 'manual', expires_at: laterFuture, lock_exception: 1 },
 	])
 	expect(
 		db
@@ -126,15 +124,47 @@ test('grant deduplication keeps survivor expiries and never extends permissions 
 		`)
 			.all(),
 	).toEqual([
-		{ grant_id: 'expired', permission: 'secret:use' },
-		{ grant_id: 'finite', permission: 'secret:read_local' },
-		{ grant_id: 'finite', permission: 'secret:use' },
 		{ grant_id: 'indefinite', permission: 'secret:read_local' },
 		{ grant_id: 'indefinite', permission: 'secret:use' },
+		{ grant_id: 'later-expired', permission: 'secret:write' },
+		{ grant_id: 'longer', permission: 'secret:read_local' },
 		{ grant_id: 'manual', permission: 'secret:read_local' },
 		{ grant_id: 'manual', permission: 'secret:use' },
-		{ grant_id: 'manual', permission: 'secret:write' },
 	])
+})
+
+test('a permanent backfilled grant survives a temporary manual grant', () => {
+	using db = new DatabaseSync(':memory:')
+	applyAllMigrations(db, directory, { before: migration })
+	db.exec(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, backfill_source, expires_at,
+			allow_unmappable_credential_changes
+		) VALUES
+			('manual', 'org', 'credential', 'resource', 'user', 'person', 'use', 'person', '2026-01-01', '2026-01-01', NULL, '2999-01-01T00:00:00.000Z', 1),
+			('backfilled', 'org', 'credential', 'resource', 'user', 'person', 'use', 'person', '2026-02-01', '2026-02-01', 'first', NULL, 0);
+		INSERT INTO grant_permissions (grant_id, permission) VALUES
+			('manual', 'secret:use'),
+			('backfilled', 'secret:write');
+	`)
+
+	db.exec(readFileSync(new URL(migration, directory), 'utf8'))
+
+	expect(
+		db
+			.prepare(
+				'SELECT id, expires_at, allow_unmappable_credential_changes AS lock_exception FROM grants WHERE deleted_at IS NULL',
+			)
+			.all(),
+	).toEqual([{ id: 'backfilled', expires_at: null, lock_exception: 0 }])
+	expect(
+		db
+			.prepare(
+				"SELECT permission FROM grant_permissions WHERE grant_id = 'backfilled'",
+			)
+			.all(),
+	).toEqual([{ permission: 'secret:write' }])
 })
 
 test('retiring the permission cutover soft-deletes duplicate live grants and invalidates affected org access', () => {

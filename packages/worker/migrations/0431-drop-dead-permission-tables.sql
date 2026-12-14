@@ -23,7 +23,8 @@ WITH live_grants AS (
 	WINDOW grant_key AS (
 		PARTITION BY org_id, resource_type, resource_id, subject_type, subject_id
 	), survivor_order AS (
-		grant_key ORDER BY active DESC, (backfill_source IS NOT NULL), created_at, id
+		grant_key ORDER BY active DESC, (expires_at IS NULL) DESC, expires_at DESC,
+			(backfill_source IS NOT NULL), created_at, id
 	)
 )
 SELECT id, survivor_id, allow_unmappable_credential_changes,
