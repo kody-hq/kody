@@ -7,7 +7,7 @@ import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -35,7 +35,7 @@ import {
 	encryptUserOauthAccessToken,
 	encryptUserOauthRefreshToken,
 	userIntegrationCredentialContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { integrationGetCapability } from './integration-get.ts'
 import { readIntegrationRuntimeConfig } from './integration-runtime-config.ts'
 import { hostAuthorityFromKody } from '#worker/test-support/host-integration-authority.ts'
@@ -151,7 +151,7 @@ async function setup() {
 	}
 
 	async function savePersonalConnection(person: Username) {
-		const ownerId = personalOrgId(people[person].personId)
+		const ownerId = brandPersonKeyedOwner(people[person].personId)
 		const credentialId = await saveConnection({
 			ownerId,
 			apiBaseUrl: `https://${person}.example.com`,

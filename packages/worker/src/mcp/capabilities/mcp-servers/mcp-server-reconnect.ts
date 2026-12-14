@@ -1,8 +1,10 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeMcpServer } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -47,7 +49,7 @@ export const mcpServerReconnectCapability = defineDomainCapability(
 			requireMcpUser(ctx.callerContext)
 			const setting = await resolveMcpServerSetting({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				server: args.server,
 			})
 			await authorizeMcpServer(ctx, 'integration:write', setting)
@@ -55,7 +57,7 @@ export const mcpServerReconnectCapability = defineDomainCapability(
 				env: ctx.env,
 				requestUrl: ctx.callerContext.baseUrl,
 			})
-			const ownerOrgId = ownerIdFromCaller(ctx.callerContext)
+			const ownerOrgId = requireMcpRequest(ctx.callerContext).org.id
 			const hub = createMcpClientHubClient({
 				env: ctx.env,
 				userId: ownerOrgId,

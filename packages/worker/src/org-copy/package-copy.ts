@@ -1,6 +1,6 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import {
 	getApiTokenRecord,
@@ -405,7 +405,7 @@ export async function runPackageCopy(input: CopyInput) {
 	return await withAccountWriteLease({
 		db,
 		env,
-		stableUserId: userId,
+		ownerId: userId,
 		holder: 'adminPackageCopy',
 		async write() {
 			await assertWithinEntitlement({

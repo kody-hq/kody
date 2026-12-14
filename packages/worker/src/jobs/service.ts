@@ -27,7 +27,7 @@ import {
 	AccountDeletionInProgressError,
 	withAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	backgroundRunBilledActor,
 	parseRequestLineage,
@@ -162,10 +162,8 @@ import {
 	recordUsage,
 	usageErrorNameFromUnknown,
 } from '#worker/usage/record-usage.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	getEntitySourceById,
 	getEntitySourceByIdForUser,
@@ -548,7 +546,7 @@ class JobOrgAccessError extends Error {
  * org must be live, and a run-now actor or enabler must still hold access to
  * it. Legacy schedule runs carry no actor, so their binding has no role,
  * exactly as a fresh schedule tick derives it.
- * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+ * Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
  */
 async function resolveJobRunOrgBinding(input: {
 	db: D1Database
@@ -662,7 +660,7 @@ export async function syncPackageJobsForPackage(input: {
 }) {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.userId,
+		ownerId: input.userId,
 		env: input.env,
 		async write() {
 			const desiredJobs = input.manifest.kody.jobs ?? {}
@@ -973,10 +971,10 @@ export async function updateJob(input: {
 	const callerContext = requirePersistableJobCallerContext(input.callerContext)
 	// The job lives under the org the request is bound to (a team org for a
 	// team member), not under the caller's personal org.
-	const ownerId = ownerIdFromCaller(input.callerContext)
+	const ownerId = requireMcpRequest(input.callerContext).org.id
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: ownerId,
+		ownerId,
 		env: input.env,
 		async write() {
 			const existingRow = await jobsData(input.env).getJobById({
@@ -1159,7 +1157,7 @@ export async function executeJobOnce(input: {
 }): Promise<JobExecutionOutcome> {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.job.userId,
+		ownerId: input.job.userId,
 		env: input.env,
 		async write() {
 			const started = new Date()
@@ -1513,7 +1511,7 @@ export async function runJobNow(input: {
 }) {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.userId,
+		ownerId: input.userId,
 		env: input.env,
 		async write() {
 			const row = await jobsData(input.env).getJobById({
@@ -2112,7 +2110,7 @@ async function runDueJobsForUserUnderLease(
 ) {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.userId,
+		ownerId: input.userId,
 		env: input.env,
 		async write() {
 			const now = input.now ?? new Date()
@@ -2328,7 +2326,7 @@ export async function settleHungDueJobsForUser(input: {
 }> {
 	return await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: input.userId,
+		ownerId: input.userId,
 		env: input.env,
 		async write() {
 			const now = input.now ?? new Date()

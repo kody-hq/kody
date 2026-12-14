@@ -8,7 +8,7 @@ import { expect, test, vi } from 'vitest'
 import type * as sourceSafetyPolicyModule from '#worker/repo/source-safety-policy.ts'
 import type * as packageRegistryRepoModule from '#worker/package-registry/repo.ts'
 import type * as sourceSyncModule from '#worker/repo/source-sync.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { publishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
 import { filterUserCodeErrorSentryEvent } from '#worker/sentry-options.ts'
 import {

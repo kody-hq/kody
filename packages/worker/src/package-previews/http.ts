@@ -134,7 +134,7 @@ export async function handlePackagePreviewApi(
 		withAccountWriteLease({
 			db,
 			env,
-			stableUserId: personalOrgIdForPerson(ctx.callerContext.user),
+			ownerId: personalOrgIdForPerson(ctx.callerContext.user),
 			holder: `api:${operation}`,
 			write: run,
 		})

@@ -44,7 +44,7 @@ import {
 } from '#worker/orgs/signup-provision.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OauthProviderId } from '#app/oauth-providers.ts'
@@ -169,7 +169,7 @@ export async function createOauthSignupAccount(input: {
 			}
 			return { ok: false, reason: 'user_create_conflict' }
 		}
-		stableUserId = personalOrgId(allocated.stableUserId)
+		stableUserId = brandPersonKeyedOwner(allocated.stableUserId)
 		signupPersonalOrgId = mintPersonalOrgIdForSignup()
 		recordOnboardingFunnelEvent(env, {
 			stage: 'signup_started',

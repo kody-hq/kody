@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { buildMcpServerAuthorizeUrl } from '#worker/mcp-client/authorize-consent.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -43,7 +43,6 @@ import {
 	recordOrgAuditEvent,
 } from '#worker/orgs/org-audit.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -128,10 +127,7 @@ export function createAccountMcpServersOauthCallbackHandler(env: Env) {
 			)
 			return user.request
 		})
-		const ownerId = ownerIdFromCaller({
-			request: callbackRequest,
-			user: user.mcpUser,
-		})
+		const ownerId = callbackRequest.org.id
 		const hub = createMcpClientHubClient({
 			env,
 			userId: ownerId,
@@ -301,10 +297,7 @@ async function handleConnectionAction(input: {
 		})
 	}
 	const setting = await requireSetting(input)
-	const ownerOrgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const ownerOrgId = input.user.request.org.id
 	const hub = createMcpClientHubClient({
 		env: input.env,
 		userId: ownerOrgId,
@@ -314,10 +307,7 @@ async function handleConnectionAction(input: {
 	if (result.state === 'ready') {
 		await setMcpServerLastError({
 			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			id: setting.id,
 			lastError: null,
 		}).catch((error: unknown) => {
@@ -326,10 +316,7 @@ async function handleConnectionAction(input: {
 	} else if (result.lastError) {
 		await setMcpServerLastError({
 			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			id: setting.id,
 			lastError: result.lastError,
 		}).catch((error: unknown) => {
@@ -378,10 +365,7 @@ async function handleSetUsageAction(input: {
 		usageMode === 'packages' ? input.allowedPackageIds : []
 	const updated = await setMcpServerUsage({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		id: setting.id,
 		usageMode,
 		allowedPackageIds,
@@ -440,10 +424,7 @@ async function handleOAuthClientAction(input: {
 	}
 	const change = await setMcpServerPreRegisteredOAuthClient({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		personId: input.user.mcpUser.userId,
 		id: setting.id,
 		callbackUrl: resolveMcpServerOAuthClientUrls({
@@ -492,10 +473,7 @@ async function requireSetting(input: {
 	}
 	const setting = await getMcpServerSettingById({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		id,
 	})
 	if (!setting) {

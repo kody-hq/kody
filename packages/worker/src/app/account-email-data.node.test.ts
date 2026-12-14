@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -573,7 +573,7 @@ test('detail requires verified email before reading a personal inbox message', a
 	const { isAccountEmailVerified } = await import('#app/email-verification.ts')
 	vi.mocked(isAccountEmailVerified).mockResolvedValueOnce(false)
 	const db = await usersAndOrgsDb()
-	const orgId = personalOrgId(personIdFromStored('stable-user-1'))
+	const orgId = brandPersonKeyedOwner(personIdFromStored('stable-user-1'))
 	await db
 		.prepare(
 			`INSERT INTO users (stable_user_id, email, deleted_at, deleting_at)
@@ -654,7 +654,7 @@ test('readAccountEmailData hides a personal inbox until the account email is ver
 	vi.mocked(isAccountEmailVerified).mockResolvedValueOnce(false)
 	mocks.listOwnerEmailMessagesPage.mockClear()
 	const db = await usersAndOrgsDb()
-	const orgId = personalOrgId(personIdFromStored('stable-user-1'))
+	const orgId = brandPersonKeyedOwner(personIdFromStored('stable-user-1'))
 	await db
 		.prepare(
 			`INSERT INTO users (stable_user_id, email, deleted_at, deleting_at)

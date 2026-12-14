@@ -11,7 +11,6 @@ import {
 	manualEmailClassificationReason,
 	type EmailClassification,
 } from '#worker/email/types.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -43,10 +42,7 @@ export async function deleteAccountEmailMessage({
 	await authorize({ env, request: user.request }, 'email:delete')
 	if (!messageId.trim())
 		return operationResult({ ok: false, error: 'Message id is required.' }, 400)
-	const ownerId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const ownerId = user.request.org.id
 	const message = await authorizeEmailMessageChange({
 		env,
 		request: user.request,
@@ -98,10 +94,7 @@ export async function classifyAccountEmailMessage({
 			},
 			400,
 		)
-	const ownerId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const ownerId = user.request.org.id
 	if (ownerId === systemEmailOwnerId)
 		return operationResult(
 			{ ok: false, error: 'System inbox messages are triaged by admins.' },
@@ -171,10 +164,7 @@ export async function blockAccountEmailSender({
 	await authorizeOrgWide({ env, request: user.request }, 'email:write')
 	if (!messageId.trim())
 		return operationResult({ ok: false, error: 'Message id is required.' }, 400)
-	const ownerId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const ownerId = user.request.org.id
 	if (ownerId === systemEmailOwnerId)
 		return operationResult(
 			{ ok: false, error: 'System inbox sender rules are managed by admins.' },
@@ -243,7 +233,7 @@ export async function resumeAccountOutboundDelivery({
 	await authorizeOrgWide({ env, request: user.request }, 'email:write')
 	await clearOutboundDeliveryPause({
 		db: env.APP_DB,
-		ownerId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+		ownerId: user.request.org.id,
 	})
 	return operationResult({ ok: true as const })
 }

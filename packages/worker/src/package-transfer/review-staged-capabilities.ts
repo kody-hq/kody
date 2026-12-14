@@ -1,4 +1,4 @@
-import { listSecrets } from '#mcp/secrets/service.ts'
+import { listSecrets } from '#worker/secrets/service.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { loadAllCredentialMappingsForPackage } from '#worker/credentials/credential-mappings.ts'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'

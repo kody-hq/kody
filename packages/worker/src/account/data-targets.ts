@@ -219,7 +219,9 @@ export function getAccountExportExcludedD1Surfaces(): Array<{
  * purged while DROP TABLE waits for a later deploy. Deletion/export do not
  * inventory these leftovers. Empty when nothing is mid-drop.
  */
-export const accountUserDataPendingDropTables = [] as const
+export const accountUserDataPendingDropTables = [
+	'unified_permission_cutover_members',
+] as const
 
 export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'api_tokens' },
@@ -1012,7 +1014,6 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'db_user_id', table: 'user_mcp_oauth_clients' },
 	{ kind: 'db_user_id', table: 'oauth_connections' },
 	{ kind: 'user_id', table: 'handles' },
-	{ kind: 'user_id', table: 'unified_permission_cutover_members' },
 	{ kind: 'user_id', table: 'org_memberships' },
 	{
 		kind: 'replace_user_column',
@@ -1245,7 +1246,7 @@ export function resolveUserScopedTargetTable(
  * Distinct personal orgs (#3053) store some rows under the person id and some
  * under the org id; matching both cleans both without moving legacy equal-id
  * rows.
- * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+ * Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
  */
 function storageAndPersonIds(input: {
 	mcpUserId: string
@@ -1279,7 +1280,7 @@ export function buildUserScopedTargetMatch(input: {
 	 * Person id when it may differ from {@link mcpUserId} (storage / personal
 	 * org). Omitted or equal keeps single-id matching for legacy equal-id
 	 * accounts and team-org purge.
-	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+	 * Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
 	 */
 	personUserId?: string
 }): UserScopedTargetMatch {

@@ -4,7 +4,7 @@ import {
 	bytesToBase64Url,
 	utf8ToBase64Url,
 } from '@kody-internal/shared/base64.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { importPrivateKeyPem } from '#worker/credentials/private-key-pem.ts'
 
 export const jwtAlgorithms = [

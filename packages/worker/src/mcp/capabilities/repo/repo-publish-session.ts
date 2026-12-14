@@ -34,7 +34,7 @@ import {
 	pausedPublishBundleMessage,
 } from '#worker/approval-bundles/paused-publishes.ts'
 import { optionalApprovalViewerForCaller } from '#mcp/capabilities/packages/approval-bundle-shared.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { isDurableObjectIsolateResourceLimitResetError } from '#worker/durable-object-reset-retry.ts'
 import {
 	isPublishUserComputeLimitFailure,

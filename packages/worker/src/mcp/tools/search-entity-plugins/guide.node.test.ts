@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { importGuideCatalog } from '#worker/guide-catalog-modules.ts'
 
 import { guideSearchBodyBudget } from '../guide-search-budget.ts'

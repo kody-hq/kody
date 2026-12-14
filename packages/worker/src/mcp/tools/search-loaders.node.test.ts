@@ -51,7 +51,7 @@ vi.mock('#mcp/capabilities/registry.ts', () => ({
 	getCapabilityRegistryForContext: (...args: Array<unknown>) =>
 		mocks.getRegistry(...args),
 }))
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	listUserSecretsForSearch: (...args: Array<unknown>) =>
 		mocks.listSecrets(...args),
 }))

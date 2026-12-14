@@ -28,7 +28,7 @@ import {
 	encryptSecretValue,
 	userIntegrationCredentialContext,
 	userSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import {
 	loadCredentialMappings,

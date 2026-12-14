@@ -8,7 +8,7 @@ import type { PreparedExecuteTaskModule } from '#mcp/run-kody-registry.ts'
 import {
 	decryptMcpTaskArtifact,
 	encryptMcpTaskArtifact,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
 
 const maxArtifactBytes = 16 * 1024 * 1024

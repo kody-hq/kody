@@ -1,7 +1,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -292,7 +292,7 @@ export async function readOnboardingIndexDestination(
 	const progress = await loadOnboardingResumeProgress(
 		env,
 		personalOrgIdForPerson(user.mcpUser),
-		personalOrgId(user.mcpUser.userId),
+		brandPersonKeyedOwner(user.mcpUser.userId),
 	)
 	return onboardingIndexRedirectHref(search, progress)
 }
@@ -339,7 +339,7 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 		}
 	}
 	// Keep unverified callers' setup fields empty until verification succeeds.
-	const personId = personalOrgId(user.mcpUser.userId)
+	const personId = brandPersonKeyedOwner(user.mcpUser.userId)
 	const [chooser, agentState] = await Promise.all([
 		user.emailVerified
 			? pushServerTiming(serverTiming, 'listings', () =>

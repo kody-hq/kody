@@ -4,7 +4,7 @@ import {
 	transientOverloadHeader,
 } from '@kody-internal/shared/d1-retry.ts'
 import { expect, test } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	CommunityActionError,
 	CommunityForkInProgressError,

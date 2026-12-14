@@ -1,6 +1,6 @@
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	createCloudCallTiming,
 	timeCloudDispatch,
@@ -14,8 +14,8 @@ import { resolvePackageAppRunLocations } from '#worker/package-app-public-url.ts
 import {
 	createPackageSecretRefKey,
 	issuePackageSecretRef,
-} from '#mcp/secrets/package-secret-ref.ts'
-import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
+} from '#worker/secrets/package-secret-ref.ts'
+import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { billedOrgIdOf } from '@kody-internal/shared/request-context.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
@@ -66,11 +66,11 @@ import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import {
 	getSecretAuthorityScope,
 	resolveSecretAuthorityPackageId,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import {
 	createExecutionSecretRedactor,
 	type ExecutionSecretRedactor,
-} from '#mcp/secrets/execution-secret-redactor.ts'
+} from '#worker/secrets/execution-secret-redactor.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import {
 	assertCallerCanAccessCapability,
@@ -169,10 +169,8 @@ import {
 	iterateModuleSourceTexts,
 } from '#worker/package-runtime/runtime-source-modules.ts'
 import { createDynamicWorkerBillingId } from '#mcp/dynamic-worker-id.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { requestLineage } from '#worker/request-context/request-context.ts'
 import {
 	isDirectBundleDependency,
@@ -385,7 +383,7 @@ function createPackageSecretTools(input: {
 	) =>
 		resolveCredential({
 			env: input.env,
-			orgId: ownerIdFromCaller(input.callerContext),
+			orgId: requireMcpRequest(input.callerContext).org.id,
 			actor: input.callerContext.request,
 			packageStamp: attestedPackageStamp(
 				resolveAuthorityPackageId(requestedPackageId),
@@ -451,7 +449,7 @@ export function createWorkflowTools(input: {
 			// the person id here keyed workflows to an org that is not the
 			// caller's when the signup personal org id differs from the person
 			// id, or when the request acts in a team org.
-			const userId = ownerIdFromCaller(input.callerContext)
+			const userId = request.org.id
 			return await createDynamicCallableWorkflow({
 				env: input.env,
 				userId,
@@ -724,7 +722,7 @@ async function refreshMcpServerTools(
 	callerContext: McpCallerContext,
 	server: KodyMcpServerMetadata,
 ) {
-	const userId = ownerIdFromCaller(callerContext)
+	const userId = callerContext.request?.org.id ?? null
 	if (!userId || !server.status.connected) return false
 	try {
 		const result = await createMcpClientHubClient({
@@ -754,7 +752,7 @@ async function buildKodyMcpServerMetadata(input: {
 	callerContext: McpCallerContext
 	capabilityMap: Record<string, Capability>
 }): Promise<Array<KodyMcpServerMetadata>> {
-	const userId = ownerIdFromCaller(input.callerContext) || null
+	const userId = input.callerContext.request?.org.id ?? null
 	const servers = new Map<string, KodyMcpServerMetadata>()
 
 	if (userId) {
@@ -983,7 +981,7 @@ export async function runModuleWithRegistry(
 	}
 > {
 	const actorUserId = callerContext.user?.userId ?? ''
-	const packageOwnerUserId = ownerIdFromCaller(callerContext)
+	const packageOwnerUserId = callerContext.request?.org.id ?? null
 	const serverTiming: Array<{ name: string; durationMs: number }> = []
 	const reportProgress = options?.reportProgress
 	const isAdHocExecute = shouldRecordExecuteUsageForRun({
@@ -998,7 +996,7 @@ export async function runModuleWithRegistry(
 		options?.runRecordHandle ??
 		beginRunRecord({
 			env,
-			userId: ownerIdFromCaller(callerContext) || null,
+			userId: packageOwnerUserId,
 			context: options?.runRecord ?? null,
 			request: callerContext.request,
 			waitUntil: options?.waitUntil,
@@ -1300,7 +1298,7 @@ function createComputedPackageImportTools(input: {
 				)
 			}
 			const actorUserId = input.callerContext.user?.userId
-			const packageOwnerUserId = ownerIdFromCaller(input.callerContext)
+			const packageOwnerUserId = input.callerContext.request?.org.id ?? null
 			if (!packageOwnerUserId) {
 				throw new Error(
 					'Dynamic kody:@ package import requires an authenticated runtime. Use a static import (import fn from "kody:@scope/package/export") when the package name is known at write time.',
@@ -1504,7 +1502,7 @@ export async function runBundledModuleWithRegistry(
 		options?.runRecordHandle ??
 		beginRunRecord({
 			env,
-			userId: ownerIdFromCaller(callerContext) || null,
+			userId: callerContext.request?.org.id ?? null,
 			context: runRecordContext,
 			request: callerContext.request,
 			waitUntil,
@@ -1532,7 +1530,7 @@ export async function runBundledModuleWithRegistry(
 		if (usageRecorded) return
 		usageRecorded = true
 		if (options?.skipPackageExportUsage) return
-		const userId = ownerIdFromCaller(callerContext)
+		const userId = callerContext.request?.org.id ?? null
 		if (!options?.packageContext || !userId) return
 		const errorName =
 			outcome === 'error' ? usageErrorNameFromUnknown(error) : ''
@@ -1653,7 +1651,7 @@ export async function runBundledModuleWithRegistry(
 		const contextRunRecord = parentContext
 			? beginRunRecord({
 					env,
-					userId: ownerIdFromCaller(callerContext) || null,
+					userId: callerContext.request?.org.id ?? null,
 					context: {
 						...parentContext,
 						// Job counters count the automation's own record only.
@@ -1873,7 +1871,7 @@ export async function runBundledModuleWithRegistry(
 			: await hydrateKodyRuntimeModules({
 					env,
 					baseUrl: callerContext.baseUrl,
-					userId: ownerIdFromCaller(callerContext),
+					userId: callerContext.request?.org.id ?? null,
 					modules: bundle.modules,
 				})
 		preparingArtifact = false
@@ -1935,7 +1933,7 @@ export async function runBundledModuleWithRegistry(
 		// `caught` (alert math counts `error` only).
 		staticCallMeterTools = createPackageStaticCallMeterTools({
 			env,
-			userId: ownerIdFromCaller(callerContext) || null,
+			userId: callerContext.request?.org.id ?? null,
 			request: callerContext.request,
 			grantedPackageIds: new Set(
 				(bundle.dependencies ?? [])
@@ -2022,11 +2020,13 @@ export async function runBundledModuleWithRegistry(
 				workflowStepRunId: options?.workflowStepRunId ?? null,
 				baseUrl: callerContext.baseUrl,
 				legacyCredentialPicks: credentialCallMapToJson(pinnedCallMap),
-				userId: ownerIdFromCaller(callerContext) || null,
-				email: entitlementEmailForOwner(
-					callerContext,
-					ownerIdFromCaller(callerContext),
-				),
+				userId: callerContext.request?.org.id ?? null,
+				email: callerContext.request
+					? entitlementEmailForOwner(
+							callerContext,
+							callerContext.request.org.id,
+						)
+					: null,
 				request: callerContext.request,
 				storageContext: executorStorageContext,
 				grantedSecretAuthorityPackageIds: [...grantedPackageStorageIds],
@@ -2330,7 +2330,7 @@ ${runtimeHelperRuntimePropertySource}
 		if (taskPreparation) {
 			const request = callerContext.request
 			const billingWorkerId = await createDynamicWorkerBillingId({
-				userId: ownerIdFromCaller(callerContext) || null,
+				userId: callerContext.request?.org.id ?? null,
 				storageContext: executorStorageContext,
 				code: wrapped,
 				userModules: executeBillingModules(hydratedModules),

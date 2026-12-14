@@ -1,10 +1,12 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { addFollow } from '#worker/follow/service.ts'
 import { followTargetKinds } from '#worker/follow/types.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { followEventsSchema, followViewSchema } from './shared.ts'
 
 export const followAddCapability = defineDomainCapability(
@@ -50,7 +52,7 @@ export const followAddCapability = defineDomainCapability(
 			const user = requireMcpUser(ctx.callerContext)
 			const follow = await addFollow({
 				env: ctx.env,
-				followerOrgId: ownerIdFromCaller(ctx.callerContext),
+				followerOrgId: requireMcpRequest(ctx.callerContext).org.id,
 				creatorUserId: user.userId,
 				creatorProfileId:
 					ctx.callerContext.request?.credential.profileId ?? null,

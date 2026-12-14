@@ -7,7 +7,7 @@ import type * as PlatformFeedbackService from '#worker/platform-feedback/service
 import type * as PlatformFeedbackSubmitterMail from '#worker/platform-feedback/submitter-mail.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	PlatformFeedbackActiveQueueLimitError,

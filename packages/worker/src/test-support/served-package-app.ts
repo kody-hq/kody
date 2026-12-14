@@ -127,10 +127,10 @@ export async function setupServedPackageApp(input: {
 	await ensureUsersTestSchema({ db: env.APP_DB })
 	await ensureCommunityFlowSchema(env.APP_DB)
 	await env.APP_DB.prepare(
-		`INSERT INTO users (username, email, password_hash, stable_user_id)
-		 VALUES (?, ?, 'hash', ?)`,
+		`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
+		 VALUES (?, ?, 'hash', ?, ?)`,
 	)
-		.bind(username, `${username}@example.com`, ownerId)
+		.bind(username, `${username}@example.com`, ownerId, ownerId)
 		.run()
 	await ensurePersonalOrg(env.APP_DB, { stableUserId: ownerId, username })
 	// A team org app: the owner is an Owner member and the app runs as them.

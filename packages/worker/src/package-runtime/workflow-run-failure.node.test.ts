@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { durableObjectResetRetriesExhaustedMessage } from '#worker/durable-object-reset-retry.ts'
 import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'
 import {

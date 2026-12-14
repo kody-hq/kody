@@ -7,12 +7,12 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { isReservedSecretName } from '#mcp/secrets/name-guards.ts'
-import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
-import { findSecret } from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { isReservedSecretName } from '#worker/secrets/name-guards.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
+import { findSecret } from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	AuthorizationError,
 	authorize,
@@ -33,7 +33,6 @@ import {
 } from '#worker/credentials/fill-placement-opt-ins.ts'
 import type { CredentialFillPlacement } from '#worker/credentials/fill-placement.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	type CredentialPlacementApprovalView,
 	normalizePlacementApprovalParts,
@@ -171,10 +170,7 @@ export async function pinnedCredentialMismatchFor(input: {
 	if (names.length !== 1) return pinnedCredentialMismatch
 	const lookup = placementLookupFor(input.target)
 	if (!lookup) return pinnedCredentialMismatch
-	const orgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const orgId = input.user.request.org.id
 	const stored = await findPlacementCredential({
 		env: input.env,
 		orgId,
@@ -203,10 +199,7 @@ export async function loadCredentialPlacementApprovalView(input: {
 	if (parts.length === 0 || names.length === 0) return null
 	const lookup = placementLookupFor(input.target)
 	if (!lookup) throw new McpCallerError(unsupportedPlacementTarget)
-	const orgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const orgId = input.user.request.org.id
 	const view: CredentialPlacementApprovalView = {
 		parts,
 		credentials: [],
@@ -285,7 +278,7 @@ export async function approveCredentialPlacement(input: {
 		)
 	}
 	const request = input.user.request
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	const db = input.env.APP_DB
 	try {
 		const plans: Array<{

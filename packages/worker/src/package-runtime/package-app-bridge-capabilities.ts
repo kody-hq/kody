@@ -11,7 +11,7 @@ import {
 	runWithCurrentSecretAuthority,
 	runWithSecretAuthorityScope,
 	takeSecretAuthorityFromCapabilityArgs,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { loadPackageAppSpendCached } from '#worker/package-runtime/package-app-spend.ts'
 import {

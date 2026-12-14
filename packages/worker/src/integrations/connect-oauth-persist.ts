@@ -11,7 +11,6 @@ import {
 	orgAuditWriterFromRequest,
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { buildConnectOauthNextSteps } from '#worker/integrations/connect-oauth-next-steps.ts'
 import {
 	canonicalIntegrationName,
@@ -168,10 +167,7 @@ export async function persistConnectOauthTokens(
 			}
 		}
 	}
-	const ownerId = ownerIdFromCaller({
-		request: input.request,
-		user: input.mcpUser,
-	})
+	const ownerId = input.request.org.id
 	let integrationName: string
 	try {
 		integrationName = input.platformApp

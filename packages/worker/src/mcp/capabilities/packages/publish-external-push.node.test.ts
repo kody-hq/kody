@@ -1322,7 +1322,7 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 	expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(3)
 	expect(consoleWarn).toHaveBeenCalledTimes(3)
 
-	const { McpCallerError } = await import('#mcp/caller-error.ts')
+	const { McpCallerError } = await import('#worker/errors/caller-error.ts')
 	// A tree near the memory/CPU limit fails most attempts: fail fast with an
 	// actionable caller error instead of burning ~35s of retries.
 	for (const message of [

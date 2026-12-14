@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { mintStatusPushProof } from '@kody-internal/shared/status-push-proof.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,

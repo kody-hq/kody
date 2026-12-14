@@ -157,7 +157,7 @@ export async function postPackageAppRunConsent({
 	if (view.needsConsent) {
 		await withAccountWriteLease({
 			db: env.APP_DB,
-			stableUserId: personalOrgIdForPerson(view.user.mcpUser),
+			ownerId: personalOrgIdForPerson(view.user.mcpUser),
 			holder: 'website:package-app-run-consent',
 			env,
 			write: () =>

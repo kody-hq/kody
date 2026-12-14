@@ -47,7 +47,7 @@ import type {
 } from '@modelcontextprotocol/sdk/types.js'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	callerFeatureFlagEvaluationError,
 	callerFeatureFlagEvaluationFailure,
@@ -157,10 +157,7 @@ import {
 import { scheduleFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts'
 import { recordApiRequestProgress } from '#worker/open-api/request-progress.ts'
 import { executeRunProgressStep } from '@kody-internal/shared/api-request-progress.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	classifyExecuteFailure,
@@ -608,7 +605,7 @@ async function runExecuteToolCallUnobserved(input: {
 	async function attachExecuteUsage<
 		Response extends { structuredContent: Record<string, unknown> },
 	>(response: Response): Promise<Response> {
-		const ownerId = ownerIdFromCaller(callerContext)
+		const ownerId = callerContext.request?.org.id ?? null
 		if (!callerContext.user?.userId || !ownerId) return response
 		const now = new Date()
 		const usage =
@@ -738,11 +735,10 @@ async function runExecuteToolCallUnobserved(input: {
 		// Look up an existing keyed execute run before admission so
 		// transport-timeout retries can replay / report in-progress
 		// without spending the runaway brake or loading a worker.
-		const storageOwnerId = ownerIdFromCaller(callerContext)
-		const entitlementEmail = entitlementEmailForOwner(
-			callerContext,
-			storageOwnerId,
-		)
+		const storageOwnerId = callerContext.request?.org.id ?? null
+		const entitlementEmail = storageOwnerId
+			? entitlementEmailForOwner(callerContext, storageOwnerId)
+			: null
 		if (!taskDispatch && normalizedIdempotencyKey && storageOwnerId) {
 			const existing = await getRunRecordByIdempotencyKey({
 				env,
@@ -766,16 +762,17 @@ async function runExecuteToolCallUnobserved(input: {
 		// only after the read succeeds — an evaluation failure is
 		// fail-closed and must not consume quota.
 		const liveFlagsPromise = resolveCallerFeatureFlags(env, callerContext)
-		const entitlementPrefetch = callerContext.user?.userId
-			? getCachedUserEntitlement(env.APP_DB, {
-					userId: storageOwnerId,
-					email: entitlementEmail,
-				}).then(
-					() => undefined,
-					// Warm-up only: the entitlement reads after admission surface their own error.
-					() => {},
-				)
-			: null
+		const entitlementPrefetch =
+			callerContext.user?.userId && storageOwnerId
+				? getCachedUserEntitlement(env.APP_DB, {
+						userId: storageOwnerId,
+						email: entitlementEmail,
+					}).then(
+						() => undefined,
+						// Warm-up only: the entitlement reads after admission surface their own error.
+						() => {},
+					)
+				: null
 		const liveFlags = await liveFlagsPromise
 		const flagFailure = await callerFeatureFlagEvaluationFailure(
 			env,
@@ -837,7 +834,7 @@ async function runExecuteToolCallUnobserved(input: {
 		const deferAdmission =
 			Boolean(claimWorkerDay) && liveFlags[executionContextsFlagKey] === true
 		const startAdmission = async () =>
-			claimWorkerDay
+			claimWorkerDay && storageOwnerId
 				? admitHostedExecuteCall({
 						env,
 						ownerId: storageOwnerId,
@@ -2087,7 +2084,7 @@ async function resolveComputeIncludeHeadsUp(input: {
 	claimed: ClaimedExecuteUsage | null
 }): Promise<Array<string>> {
 	if (dailyFreshWorkersFromClaim(input.claimed?.usage) === null) return []
-	const ownerId = ownerIdFromCaller(input.callerContext)
+	const ownerId = input.callerContext.request?.org.id ?? null
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!ownerId || !kv) return []
 	try {
@@ -2167,7 +2164,7 @@ async function resolvePreferLocalExecuteNudges(input: {
 
 	let monthlyUniqueWorkerDays: number | null = null
 	let monthlyInclude: number | null = null
-	const ownerId = ownerIdFromCaller(input.callerContext)
+	const ownerId = input.callerContext.request?.org.id ?? null
 	if (
 		ownerId &&
 		!shouldTipPreferLocalExecuteNudge({

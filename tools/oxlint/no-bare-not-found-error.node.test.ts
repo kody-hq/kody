@@ -43,7 +43,7 @@ test('oxlint rejects a plain Error that says something was not found', async () 
 	expect(bare.status).not.toBe(0)
 
 	const typed = await lint([
-		"import { McpCallerError } from '#mcp/caller-error.ts'",
+		"import { McpCallerError } from '#worker/errors/caller-error.ts'",
 		'declare const id: string',
 		'export const a = new McpCallerError(`Thing "${id}" was not found.`)',
 		"export const b = new Error('Thing is unavailable.')",

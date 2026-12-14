@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { fileObjectReader } from '#worker/files/object-storage.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'

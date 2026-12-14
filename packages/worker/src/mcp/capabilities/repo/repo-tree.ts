@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { authorizeRepoSessionPackageRead } from './authorize-repo-session-package.ts'
 import {
 	getErrorCauseChain,
@@ -7,8 +6,11 @@ import {
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoSessionIdSchema } from './repo-shared.ts'
 import {
@@ -59,7 +61,7 @@ export const repoTreeCapability = defineDomainCapability(
 		outputSchema,
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			await authorizeRepoSessionPackageRead({
 				env: ctx.env,
 				request: ctx.callerContext.request,

@@ -58,7 +58,7 @@ export async function scheduleStripePlanRefreshBackstop(input: {
 		if (livePersonalUser) {
 			await withAccountWriteLease({
 				db: input.env.APP_DB,
-				stableUserId: userId,
+				ownerId: userId,
 				holder: 'stripe_plan_refresh_schedule',
 				env: input.env,
 				write: schedule,

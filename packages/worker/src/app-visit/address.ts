@@ -3,7 +3,7 @@
  * `@org/app` name or the app's hosted URL. The address names the owning org,
  * so a lookup never depends on the org the caller's connection is bound to.
  */
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { resolveVerifiedCustomHostnameIfEnabled } from '#app/package-app-origin.ts'
 import { parsePackageAppRequestHost } from '#worker/app-base-url.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'

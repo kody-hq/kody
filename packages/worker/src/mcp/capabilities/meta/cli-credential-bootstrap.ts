@@ -1,10 +1,10 @@
 import { retiredOrgPermissionNames } from '@kody-internal/shared/org-permissions.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	cliCredentialBootstrapPolicy,
 	mintCliCredentialBootstrap,
@@ -184,7 +184,7 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 			return mintCliCredentialBootstrap({
 				db: ctx.env.APP_DB,
 				// person-keyed (not personal org): api_tokens.user_id is the person
-				userId: personalOrgId(user.userId),
+				userId: brandPersonKeyedOwner(user.userId),
 				orgId: orgBoundParent
 					? orgBoundParent.org_id
 					: (ctx.callerContext.request?.org.id ?? personalOrgIdForPerson(user)),

@@ -10,7 +10,7 @@ import type {
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 

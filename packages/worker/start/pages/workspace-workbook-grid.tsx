@@ -178,6 +178,7 @@ import {
 	workbookRowHeight,
 	type WorkbookRowResize,
 } from '#universal/workspace-workbook.ts'
+import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import {
 	visuallyHiddenCss,
 	getButtonCss,
@@ -2308,16 +2309,9 @@ function WorkbookGrid(props: {
 		if (embeddedFilter)
 			return { sheet: embeddedFilter.sheet, ...embeddedFilter.filter }
 		if (!workbook || !embeddedRangeLink) return
-		const [sheetId, firstRow, firstColumn, lastRow, lastColumn] =
-			embeddedRangeLink.split(':')
-		if (!sheetId || !firstRow || !firstColumn || !lastRow || !lastColumn) return
-		const bounds = resolveWorkbookNamedRange(workbook, {
-			sheetId,
-			firstRow,
-			firstColumn,
-			lastRow,
-			lastColumn,
-		})
+		const range = parseWorkbookRangeLink(embeddedRangeLink)
+		if (!range) return
+		const bounds = resolveWorkbookNamedRange(workbook, range)
 		if (!bounds?.sheet.hidden) return bounds
 	}, [embeddedFilter, embeddedRangeLink, workbook])
 	const unhiddenSheets = workbook?.sheets.filter((item) => !item.hidden) ?? []
@@ -2688,11 +2682,10 @@ function WorkbookGrid(props: {
 			return
 		}
 		if (!workbook || !currentSheet || appliedRangeLink.current === link) return
-		const [sheetId, firstRow, firstColumn, lastRow, lastColumn] =
-			link.split(':')
-		if (!sheetId || !firstRow || !firstColumn || !lastRow || !lastColumn) return
+		const range = parseWorkbookRangeLink(link)
+		if (!range) return
 		appliedRangeLink.current = link
-		syncRangeLink({ sheetId, firstRow, firstColumn, lastRow, lastColumn })
+		syncRangeLink(range)
 	}, [props.rangeLink, props.embedded, workbook, currentSheet])
 
 	if (!workbook || !currentSheet) return <p>Workbook content is unavailable.</p>
@@ -4965,11 +4958,7 @@ function WorkbookGrid(props: {
 			)
 		)
 			return
-		const range = url.searchParams.get('workbookRange')?.split(':')
-		if (range?.length !== 5) return
-		const [sheetId, firstRow, firstColumn, lastRow, lastColumn] = range
-		if (!sheetId || !firstRow || !firstColumn || !lastRow || !lastColumn) return
-		return { sheetId, firstRow, firstColumn, lastRow, lastColumn }
+		return parseWorkbookRangeLink(url.searchParams.get('workbookRange'))
 	}
 
 	function followCellRangeLink(event: React.MouseEvent<HTMLAnchorElement>) {

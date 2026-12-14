@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -112,7 +111,7 @@ export const webhookSyntheticDispatchCapability = defineDomainCapability(
 			const dispatched = await dispatchSyntheticWebhookForUser({
 				env: ctx.env,
 				requestContext: requireMcpRequest(ctx.callerContext),
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				baseUrl: ctx.callerContext.baseUrl,
 				packageId: args.packageId,
 				kodyId: args.kodyId,

@@ -1,3 +1,4 @@
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -12,7 +13,6 @@ import {
 	requireStorageUser,
 } from './shared.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -42,7 +42,7 @@ export const storageExportCapability = defineDomainCapability(
 				capabilityName: 'storageExport',
 				storageId: args.storage_id,
 			})
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			await authorizePackageBucketAccess({
 				env: ctx.env,
 				callerContext: ctx.callerContext,

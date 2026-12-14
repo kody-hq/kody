@@ -13,10 +13,10 @@
  * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
  */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { getSecretProviderBinding } from '#mcp/secrets/secret-providers/repo.ts'
-import { secretProviderIdPattern } from '#mcp/secrets/secret-providers/types.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { getSecretProviderBinding } from '#worker/secrets/secret-providers/repo.ts'
+import { secretProviderIdPattern } from '#worker/secrets/secret-providers/types.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import { credentialNeedEnforcementFlagKey } from '#universal/feature-flags/registry.ts'
 import {
 	isFeatureGloballyEnabled,

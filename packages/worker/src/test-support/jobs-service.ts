@@ -1,7 +1,7 @@
 import {
 	personIdFromStored,
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 export * from './jobs-service-mocks.ts'
@@ -1238,7 +1238,7 @@ export async function insertPackageJob(input: {
 	const publishedCommit = input.body.publishedCommit ?? 'published-commit-1'
 	const timezone = input.body.timezone ?? 'UTC'
 	const ownerId =
-		input.ownerId ?? personalOrgId(input.callerContext.user.userId)
+		input.ownerId ?? brandPersonKeyedOwner(input.callerContext.user.userId)
 	const job: JobRecord = {
 		version: 1,
 		id: jobId,

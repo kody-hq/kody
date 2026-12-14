@@ -1,10 +1,10 @@
 import {
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi, afterEach } from 'vitest'
 import { getJobRowById, updateJobRow } from '@kody-internal/shared/jobs/repo.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import * as runRecords from '#worker/run-records/service.ts'
@@ -180,7 +180,7 @@ test('updateJob rejects another user trying to mutate a job by id', async () => 
 	)
 	const inspection = await getJobInspection({
 		env,
-		userId: personalOrgId(userId),
+		userId: brandPersonKeyedOwner(userId),
 		jobId: created.id,
 	})
 	expect(inspection.job).toMatchObject({ id: created.id, enabled: true })
@@ -191,7 +191,7 @@ test('missing job ids throw McpCallerError from get/inspect/run-now', async () =
 	const env = createJobServiceTestEnv({ APP_DB: createDatabase() })
 	const input = {
 		env,
-		userId: personalOrgId(createBaseCallerContext().user.userId),
+		userId: brandPersonKeyedOwner(createBaseCallerContext().user.userId),
 		jobId: 'missing-job-id',
 	}
 	for (const lookup of [getJob, getJobInspection, runJobNow]) {
@@ -247,7 +247,7 @@ test('updateJob saves why a job was turned off and clears it when the job turns 
 	expect(off.disabledReason).toBe('Paused for the migration.')
 	const stored = await getJob({
 		env,
-		userId: personalOrgId(userId),
+		userId: brandPersonKeyedOwner(userId),
 		jobId: created.id,
 	})
 	expect(stored.disabledReason).toBe('Paused for the migration.')
@@ -278,7 +278,7 @@ test('updateJob saves why a job was turned off and clears it when the job turns 
 test('insertJob refuses a job id that is not a package job', async () => {
 	const { env, callerContext, userId } = setup()
 	const created = await insertJob(env, callerContext, 'not-a-package-job')
-	const ownerId = personalOrgId(userId)
+	const ownerId = brandPersonKeyedOwner(userId)
 	const packageRow = await jobsData(env).getJobById({
 		userId: ownerId,
 		jobId: created.id,
@@ -316,7 +316,7 @@ test('updateJob updates package-owned job metadata without force-publishing the 
 	})
 	await syncPackageJobsForPackage({
 		env,
-		userId: personalOrgId(userId),
+		userId: brandPersonKeyedOwner(userId),
 		baseUrl: callerContext.baseUrl,
 		packageId,
 		sourceId,
@@ -362,7 +362,11 @@ test('updateJob updates package-owned job metadata without force-publishing the 
 	expect(updated.params).toEqual({ date: '2026-08-18' })
 	expect(repoMockModule.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 	expect(
-		await getJobInspection({ env, userId: personalOrgId(userId), jobId }),
+		await getJobInspection({
+			env,
+			userId: brandPersonKeyedOwner(userId),
+			jobId,
+		}),
 	).toMatchObject({
 		job: { id: jobId },
 	})
@@ -416,7 +420,7 @@ test('inspectJobsForUser returns persisted job fields with alarm debug state', a
 
 	const inspected = await inspectJobsForUser({
 		env,
-		userId: personalOrgId(userId),
+		userId: brandPersonKeyedOwner(userId),
 	})
 
 	expect(jobManagerMockModule.getJobManagerDebugState).toHaveBeenCalledWith({
@@ -458,7 +462,7 @@ test('getJobInspection reports alarm state, source code, and artifact gaps', asy
 
 	const inspected = await getJobInspection({
 		env,
-		userId: personalOrgId(userId),
+		userId: brandPersonKeyedOwner(userId),
 		jobId: created.id,
 	})
 
@@ -480,7 +484,7 @@ test('getJobInspection reports alarm state, source code, and artifact gaps', asy
 	const inspectCode = (jobId: string) =>
 		getJobInspection({
 			env,
-			userId: personalOrgId(userId),
+			userId: brandPersonKeyedOwner(userId),
 			jobId,
 			includeCode: true,
 		})

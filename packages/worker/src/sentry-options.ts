@@ -15,7 +15,7 @@ import {
 	isEntitlementLimitError,
 } from './entitlements/errors.ts'
 import { isIntegrationTokenRefreshCallerMessage } from './integrations/token-refresh-caller-error.ts'
-import { isMcpCallerError } from './mcp/caller-error.ts'
+import { isMcpCallerError } from './errors/caller-error.ts'
 import {
 	isArtifactsGitTransientErrorMessage,
 	isArtifactsGitTransientRemapError,

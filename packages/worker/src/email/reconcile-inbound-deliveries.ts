@@ -205,7 +205,7 @@ export async function sweepStaleInboundDeliveries(input: {
 					? await reconcileUser()
 					: await withAccountWriteLease({
 							db: input.env.APP_DB,
-							stableUserId: userId,
+							ownerId: userId,
 							env: input.env,
 							write: reconcileUser,
 						})

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireInteractiveMcpCaller } from '#mcp/capabilities/meta/require-interactive-caller.ts'
@@ -58,7 +58,7 @@ export const packagePreviewShareCapability = defineDomainCapability(
 				: withAccountWriteLease({
 						db: env.APP_DB,
 						env,
-						stableUserId: personalOrgIdForPerson(person),
+						ownerId: personalOrgIdForPerson(person),
 						holder: 'mcp:packagePreviewShare',
 						write: run,
 					})

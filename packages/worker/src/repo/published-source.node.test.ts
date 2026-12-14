@@ -1,7 +1,7 @@
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { wrapArtifactsGitHttpError } from './artifacts-git-retry.ts'
 
 const mockModule = vi.hoisted(() => ({

@@ -132,8 +132,10 @@ async function visit(search = '') {
 
 function signIn() {
 	mockModule.requirePageSession.mockResolvedValue(null)
+	const userId = ownerIdFromStored('user-1')
 	mockModule.readAuthenticatedAppUser.mockResolvedValue({
-		mcpUser: { userId: ownerIdFromStored('user-1') },
+		mcpUser: { userId, personalOrgId: userId },
+		request: { org: { id: userId } },
 	})
 }
 

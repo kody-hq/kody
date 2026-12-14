@@ -3,7 +3,10 @@ import {
 	readWorkspacePresentation,
 	workspacePresentationMediaType,
 } from '#universal/workspace-presentation.ts'
-import { sealFileShareValue, openFileShareValue } from '#mcp/secrets/crypto.ts'
+import {
+	sealFileShareValue,
+	openFileShareValue,
+} from '#worker/secrets/crypto.ts'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'
 import {

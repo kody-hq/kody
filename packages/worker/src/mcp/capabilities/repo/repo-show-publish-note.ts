@@ -6,7 +6,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { resolveOwnedPackageSource } from '#mcp/capabilities/packages/resolve-package-source.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import {

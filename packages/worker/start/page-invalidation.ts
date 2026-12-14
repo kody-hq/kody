@@ -14,10 +14,15 @@ export function usePageInvalidation(
 	{
 		refreshShell = false,
 		refreshRoute = false,
+		refetchType = 'active',
+		restartPendingReads = false,
 	}: {
 		refreshShell?: boolean
 		/** Token and protocol action loaders still belong to Router. */
 		refreshRoute?: boolean
+		/** A mutation that navigates can leave the destination read to its loader. */
+		refetchType?: 'active' | 'none'
+		restartPendingReads?: boolean
 	} = {},
 ) {
 	const queryClient = useQueryClient()
@@ -43,8 +48,9 @@ export function usePageInvalidation(
 			queryClient,
 			actorKey,
 			resources,
-			refreshCurrentRoute ? 'none' : 'active',
+			refreshCurrentRoute ? 'none' : refetchType,
 			orgSlug === null ? undefined : { orgSlug },
+			...(restartPendingReads ? ([{ restartPendingReads }] as const) : []),
 		)
 		await Promise.all([
 			refreshShell ? invalidateShellQueries(queryClient, actorKey) : undefined,
@@ -57,8 +63,11 @@ export function usePageInvalidation(
 							queryClient,
 							actorKey,
 							resources,
-							'active',
+							refetchType,
 							orgSlug === null ? undefined : { orgSlug },
+							...(restartPendingReads
+								? ([{ restartPendingReads }] as const)
+								: []),
 						)
 				: undefined,
 		])
@@ -70,6 +79,8 @@ export function usePageInvalidation(
 		resources,
 		refreshShell,
 		refreshRoute,
+		refetchType,
+		restartPendingReads,
 		href,
 	])
 }

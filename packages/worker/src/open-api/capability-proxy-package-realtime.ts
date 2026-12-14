@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { LocalExecutePackageBindingError } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { runVerifiedPackageRealtimeCall } from '#worker/package-runtime/package-run-realtime.ts'

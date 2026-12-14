@@ -29,7 +29,7 @@ export const workersRuntimeTestFiles: ReadonlyArray<string> = [
 	'packages/worker/src/identity/background-mcp-user.workers.test.ts',
 	'packages/worker/src/identity/stable-user-id.workers.test.ts',
 	'packages/worker/src/jobs/repo.workers.test.ts',
-	'packages/worker/src/mcp/secrets/echo-redaction.workers.test.ts',
+	'packages/worker/src/secrets/echo-redaction.workers.test.ts',
 	'packages/worker/src/oauth-device/oauth-device.workers.test.ts',
 	'packages/worker/src/oauth-helpers.workers.test.ts',
 	'packages/worker/src/og/harfbuzz-worker.workers.test.ts',

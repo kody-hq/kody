@@ -6,12 +6,12 @@ import {
 	fileCollaborationEnabled,
 } from './feature.ts'
 import { checkPermission } from '#worker/authorization/authorize.ts'
-import { listSecrets } from '#mcp/secrets/service.ts'
+import { listSecrets } from '#worker/secrets/service.ts'
 import { fileStoreRpc } from './client.ts'
 import type { FileStorageConfig } from '#universal/file-storage.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { storageEndpoint } from './object-storage.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 async function scope(ctx: CapabilityContext) {
 	const request = requireMcpRequest(ctx.callerContext)
 	if (!request.actor) throw new McpCallerError('Sign in to manage storage.')
@@ -97,7 +97,7 @@ export async function configureFileStorage(
 	return withAccountWriteLease({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		stableUserId: s.request.org.id,
+		ownerId: s.request.org.id,
 		holder: 'file-storage-settings',
 		write: () => s.store.configureStorage(s.request.org.id, config),
 	})

@@ -61,7 +61,7 @@ export async function withAccountRequestWriteLease<T>(
 	try {
 		return await withAccountWriteLease({
 			db: env.APP_DB,
-			stableUserId: personalOrgIdForPerson(auth.user.mcpUser),
+			ownerId: personalOrgIdForPerson(auth.user.mcpUser),
 			holder: `web:${request.method} ${url.pathname}`,
 			env,
 			write,

@@ -418,7 +418,7 @@ unlocking, or binding a new consumer is an owner action on the website: the
 agent surface returns `approval_required` with an `approval_url` and writes
 nothing. `resourceLock` integration and MCP server locks decide through
 `planPackageLock`, and the secret kinds always return the owner link
-([`allowed-packages.ts`](../../../packages/worker/src/mcp/secrets/allowed-packages.ts));
+([`allowed-packages.ts`](../../../packages/worker/src/secrets/allowed-packages.ts));
 the contract test in
 [`resource-lock.node.test.ts`](../../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)
 holds one row per kind. A new capability that changes who can use a resource

@@ -1,7 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { ecpGatewayHopTimingHeader } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { ApiError } from './errors.ts'
 import { nativeApiOperationDefinitions } from './native-operations.ts'
 import {
@@ -171,7 +171,12 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 				baseUrl: 'https://heykody.dev',
 				user: {
 					userId: ownerIdFromStored('user-1'),
+					personalOrgId: ownerIdFromStored('user-1'),
 					email: 'user@example.com',
+				},
+				request: {
+					org: { id: ownerIdFromStored('user-1') },
+					credential: { kind: 'api-token', id: null },
 				},
 				storageContext: null,
 			},
@@ -272,7 +277,12 @@ test('runCapabilityProxyGatewayFetchStream propagates missing-secret caller erro
 					baseUrl: 'https://heykody.dev',
 					user: {
 						userId: ownerIdFromStored('user-1'),
+						personalOrgId: ownerIdFromStored('user-1'),
 						email: 'user@example.com',
+					},
+					request: {
+						org: { id: ownerIdFromStored('user-1') },
+						credential: { kind: 'api-token', id: null },
 					},
 					storageContext: null,
 				},
@@ -316,7 +326,12 @@ function contextRunStream(
 				baseUrl: 'https://heykody.dev',
 				user: {
 					userId: ownerIdFromStored('user-1'),
+					personalOrgId: ownerIdFromStored('user-1'),
 					email: 'user@example.com',
+				},
+				request: {
+					org: { id: ownerIdFromStored('user-1') },
+					credential: { kind: 'api-token', id: null },
 				},
 				storageContext: null,
 			},

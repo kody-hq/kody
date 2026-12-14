@@ -12,7 +12,7 @@ import {
 } from '#worker/entitlements/user-meter-client.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { durableObjectInstanceInactiveCloseMessage } from '#worker/sentry-options.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	accountWriteLeaseHeartbeatMs,
 	endedRunWriteLeaseGraceMs,
@@ -173,11 +173,11 @@ function createLeaseHarness(
 		},
 		lease<T>(
 			write: () => Promise<T>,
-			input: { stableUserId?: OwnerId; holder?: string } = {},
+			input: { ownerId?: OwnerId; holder?: string } = {},
 		) {
 			return withAccountWriteLease({
 				db,
-				stableUserId: ownerIdFromStored('user-a'),
+				ownerId: ownerIdFromStored('user-a'),
 				env,
 				write,
 				...input,
@@ -186,7 +186,7 @@ function createLeaseHarness(
 		runLease<T>(write: () => Promise<T>, runKey = 'ec_1:run_1') {
 			return withRunAccountWriteLease({
 				db,
-				stableUserId: ownerIdFromStored('user-a'),
+				ownerId: ownerIdFromStored('user-a'),
 				runKey,
 				env,
 				write,
@@ -355,7 +355,7 @@ test('env is required: UserMeter authoritative for acquire/held/release with D1 
 	)
 	await expect(
 		h.lease(async () => 'ok', {
-			stableUserId: ownerIdFromStored('user-b'),
+			ownerId: ownerIdFromStored('user-b'),
 			holder: 'test:other-user',
 		}),
 	).resolves.toBe('ok')
@@ -461,7 +461,7 @@ test('nested lease for a different user and sequential siblings each acquire the
 					])
 				},
 				{
-					stableUserId: ownerIdFromStored('user-b'),
+					ownerId: ownerIdFromStored('user-b'),
 					holder: 'test:other-user',
 				},
 			)
@@ -591,7 +591,7 @@ test('USER_METER failures fail closed (missing binding throws)', async () => {
 	await expect(
 		withAccountWriteLease({
 			db: h.db,
-			stableUserId: ownerIdFromStored('user-a'),
+			ownerId: ownerIdFromStored('user-a'),
 			env: {},
 			async write() {
 				return 'blocked'
@@ -916,7 +916,7 @@ test('withAccountWriteLease leases package writes under a team org OwnerId', asy
 	const h = createLeaseHarness()
 	await expect(
 		h.lease(async () => 'saved', {
-			stableUserId: ownerIdFromStored('team-org-a'),
+			ownerId: ownerIdFromStored('team-org-a'),
 		}),
 	).resolves.toBe('saved')
 })
@@ -930,7 +930,7 @@ test('withAccountWriteLease drops a leftover team-org meter tombstone when the o
 	await meterOrg.markDeleting({ deletingAt: '2026-08-31 15:22:12' })
 	await expect(
 		h.lease(async () => 'saved', {
-			stableUserId: ownerIdFromStored('team-org-a'),
+			ownerId: ownerIdFromStored('team-org-a'),
 		}),
 	).resolves.toBe('saved')
 	expect(await meterOrg.readDeletionState()).toEqual({ deletingAt: null })
@@ -1217,7 +1217,7 @@ test('ending a run shortens its lease, so deletion proceeds after a short grace'
 		await h.runLease(async () => 'write', 'ec_1:run_9')
 		await endRunAccountWriteLease({
 			env: h.env,
-			stableUserId: ownerIdFromStored('user-a'),
+			ownerId: ownerIdFromStored('user-a'),
 			runKey: 'ec_1:run_9',
 		})
 		await vi.advanceTimersByTimeAsync(endedRunWriteLeaseGraceMs + 1_000)
@@ -1247,7 +1247,7 @@ test('a hop still writing when its run is cancelled keeps blocking deletion unti
 		await writing
 		await endRunAccountWriteLease({
 			env: h.env,
-			stableUserId: ownerIdFromStored('user-a'),
+			ownerId: ownerIdFromStored('user-a'),
 			runKey: 'ec_1:run_9',
 		})
 		await vi.advanceTimersByTimeAsync(

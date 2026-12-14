@@ -1,9 +1,9 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
-import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
+import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { sealToken } from '#worker/credentials/sealed-token.ts'
-import * as secretService from '#mcp/secrets/service.ts'
+import * as secretService from '#worker/secrets/service.ts'
 import {
 	isActiveOrgQuery,
 	isOrgBindingMembershipQuery,

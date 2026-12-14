@@ -906,7 +906,7 @@ test('repoPublishSession opens a request for protected package changes', async (
 })
 
 test('repoPublishSession reports a compute-limit reset as a caller error naming the limit', async () => {
-	const { McpCallerError } = await import('#mcp/caller-error.ts')
+	const { McpCallerError } = await import('#worker/errors/caller-error.ts')
 	const rawReset = new Error(
 		'Durable Object exceeded its CPU time limit and was reset.',
 	)

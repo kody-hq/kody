@@ -1,5 +1,4 @@
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { buildWaitingStatusItems } from '#universal/waiting.ts'
 import type { AccountWaitingLoaderData } from '#universal/loader-data.ts'
 import {
@@ -18,10 +17,7 @@ type AuthenticatedUser = NonNullable<
 function waitingActor(user: AuthenticatedUser): DeriveWaitingUser {
 	return {
 		userId: user.userId,
-		stableUserId: ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		}),
+		stableUserId: user.request.org.id,
 		actorStableUserId: personalOrgIdForPerson(user.mcpUser),
 		personId: user.mcpUser.userId,
 		email: user.email,

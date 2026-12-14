@@ -1,4 +1,4 @@
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import type { z } from 'zod'
 import {
 	assertLoginExchangeOnHosts,
@@ -15,15 +15,15 @@ import {
 	openSealedTokenForSave,
 	sealedTokenNameFromInput,
 } from '#worker/credentials/sealed-token.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	orgAuditWriterFromCaller,
 	orgAuditWriterFromRequest,
 } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 
 /** A sealed token fills a header or the body; its saved Key keeps that. */
 const sealedTokenKeyPlacement: CredentialFillPlacement = {
@@ -71,7 +71,7 @@ export async function saveSealedTokenSecret(
 			'sealed_token must be the sealed value a token request in this run returned (for example an access_token field).',
 		)
 	}
-	const orgId = ownerIdFromCaller(ctx.callerContext)
+	const orgId = requireMcpRequest(ctx.callerContext).org.id
 	const opened = await openSealedTokenForSave({
 		env: ctx.env,
 		name: sealedName,
@@ -190,7 +190,7 @@ async function saveSealedRefreshTokenLogin(
 	ctx: CapabilityContext,
 	input: {
 		name: string
-		orgId: ReturnType<typeof ownerIdFromCaller>
+		orgId: OwnerId
 		opened: Awaited<ReturnType<typeof openSealedTokenForSave>>
 		existing: Awaited<ReturnType<typeof readStoredCredentialPlacement>>
 		loginExchange: z.infer<typeof loginExchangeSchema>

@@ -14,7 +14,7 @@ import {
 	lockSecretToPackage,
 	saveSecret,
 	setSecretAllowedHosts,
-} from '#mcp/secrets/service.ts'
+} from '#worker/secrets/service.ts'
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { buildCredentialStamp } from '#worker/credentials/credential-stamp.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'

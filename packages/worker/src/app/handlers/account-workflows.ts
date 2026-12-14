@@ -1,10 +1,8 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { cancelWorkflowRunForUser } from '#worker/package-runtime/package-workflows.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
@@ -26,10 +24,7 @@ export async function cancelAccountWorkflowRun(input: {
 
 	const result = await cancelWorkflowRunForUser({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		workflowRunId: id,
 	})
 

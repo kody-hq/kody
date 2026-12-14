@@ -1,6 +1,6 @@
 import { authOperationResult } from './auth-operation-result.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -61,7 +61,7 @@ export async function resendWebsiteVerification({
 	try {
 		await assertAccountWritableDb(
 			env.APP_DB,
-			personalOrgId(user.mcpUser.userId),
+			brandPersonKeyedOwner(user.mcpUser.userId),
 		)
 	} catch (error) {
 		if (error instanceof AccountDeletionInProgressError) {

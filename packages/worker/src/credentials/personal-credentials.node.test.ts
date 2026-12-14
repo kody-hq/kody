@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -13,7 +13,7 @@ import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.t
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from './credential-ids.ts'
 import {
 	authorizePersonalCredentialUse,
@@ -96,7 +96,7 @@ async function setup() {
 		)
 		.bind(acmeId, people.ann.stableUserId, now)
 		.run()
-	const annOrgId = personalOrgId(people.ann.personId)
+	const annOrgId = brandPersonKeyedOwner(people.ann.personId)
 	await saveSecret({
 		env,
 		userId: annOrgId,
@@ -206,7 +206,7 @@ test('a grant needs the owner’s own live credential and a live binding to the 
 	).rejects.toThrow('already works in your personal org')
 	await saveSecret({
 		env: t.env,
-		userId: personalOrgId(t.people.cy.personId),
+		userId: brandPersonKeyedOwner(t.people.cy.personId),
 		scope: 'user',
 		name: 'cyToken',
 		value: 'cy-secret-value',
@@ -215,7 +215,7 @@ test('a grant needs the owner’s own live credential and a live binding to the 
 	const cyTokenId = (
 		await findCredentialIdsByLegacyName(
 			t.db,
-			personalOrgId(t.people.cy.personId),
+			brandPersonKeyedOwner(t.people.cy.personId),
 			{ type: 'secret', name: 'cyToken' },
 		)
 	)[0]!

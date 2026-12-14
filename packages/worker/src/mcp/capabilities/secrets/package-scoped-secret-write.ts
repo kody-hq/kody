@@ -1,10 +1,10 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-import { getSecretBindingKey } from '#mcp/secrets/secret-bindings.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import { getSecretBindingKey } from '#worker/secrets/secret-bindings.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 
 /**
  * Thrown before `authorizeSecretSet` / `secret:write` so local execute (and
@@ -58,7 +58,7 @@ export async function resolvePackageScopedSecretWriteContext(
 		)
 	}
 	const savedPackage = await getSavedPackageById(ctx.env.APP_DB, {
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		packageId: input.packageId,
 	})
 	if (!savedPackage) {

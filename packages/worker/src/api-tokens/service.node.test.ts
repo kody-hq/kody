@@ -5,7 +5,7 @@ import {
 	parseApiToken,
 	redactApiTokens,
 } from '@kody-internal/shared/api-token-format.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { apiTokenScopeIncludes, normalizeApiTokenScopes } from './scopes.ts'

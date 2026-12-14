@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -224,7 +224,7 @@ test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and 
 	})
 	expect(applied.warnings).toEqual([])
 	expect(applied.copied).toBe(1)
-	const personalId = personalOrgId(personIdFromStored(ada))
+	const personalId = brandPersonKeyedOwner(personIdFromStored(ada))
 	const copied = await db
 		.prepare(
 			`SELECT id, subject, source_uris_json FROM mcp_memories
@@ -353,7 +353,7 @@ test('runMemoryPersonalizeCopy resumes an org via memoryCursor when memoryLimitP
 	expect(third.nextMemoryCursor).toBeNull()
 	expect(third.nextOrgCursor).toBeNull()
 
-	const personalId = personalOrgId(personIdFromStored(ada))
+	const personalId = brandPersonKeyedOwner(personIdFromStored(ada))
 	const { results: personalRows } = await db
 		.prepare(`SELECT source_uris_json FROM mcp_memories WHERE user_id = ?`)
 		.bind(personalId)

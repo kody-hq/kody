@@ -3,7 +3,7 @@ import {
 	callCapabilityAsWebsite,
 	websiteCapabilityContext,
 } from '#app/website-capability.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { repoCreateCapability } from '#mcp/capabilities/repo/repo-create.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { compileAccessForRequests } from '#worker/authorization/access-compile.ts'

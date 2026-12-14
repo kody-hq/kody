@@ -1,5 +1,5 @@
 import type { McpServerRef } from '@kody-internal/shared/mcp-servers.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { orgSectionRestPath } from '#universal/org-section-hrefs.ts'
 import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import { getMcpServerSettingRowById } from './settings-repo.ts'

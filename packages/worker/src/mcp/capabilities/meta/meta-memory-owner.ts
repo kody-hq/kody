@@ -16,7 +16,7 @@ import {
 	type ResourceListScope,
 } from '#worker/authorization/authorize.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	personalMemoryOwnerId,
 	personalMemoryOwnerRequest,

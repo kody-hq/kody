@@ -5,7 +5,7 @@
  * same org audit event (admin, old and new values, reason).
  */
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	limitForOverrideKey,
 	limitOverrideKeyLabels,

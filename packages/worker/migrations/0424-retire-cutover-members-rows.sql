@@ -1,0 +1,1 @@
+DELETE FROM unified_permission_cutover_members;

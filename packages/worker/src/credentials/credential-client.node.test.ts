@@ -1,6 +1,6 @@
 import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
@@ -12,7 +12,7 @@ import {
 import { credentialClientToolNames } from '#mcp/execute-modules/credential-client-source.ts'
 import { createRunCredentialClientToolOptions } from '#mcp/run-kody-registry.ts'
 import type { CredentialClientToolOptions } from '#mcp/runtime-helper-manifest.ts'
-import { runWithCurrentSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import { runWithCurrentSecretAuthority } from '#worker/secrets/secret-authority.ts'
 import { createCapabilityProxyCredentialClientTools } from '#worker/open-api/capability-proxy.ts'
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
@@ -383,7 +383,7 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 		),
 	).resolves.toMatchObject({ body: { code: 'credential_denied' } })
 
-	const beaOrgId = personalOrgId(t.people.bea.personId)
+	const beaOrgId = brandPersonKeyedOwner(t.people.bea.personId)
 	await t.storeKey({ ownerId: beaOrgId, name: 'my-key' })
 	const personalPackageId = await t.savePackage({
 		ownerId: beaOrgId,

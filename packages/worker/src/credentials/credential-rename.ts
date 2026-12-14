@@ -5,14 +5,14 @@
  * picks) do not follow, and the result lists the ones Kody stores.
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	assertPlaceholderSecretName,
 	listKnownSecretNameReferences,
 	secretRenameNameReferencesNote,
 	type SecretNameReference,
-} from '#mcp/secrets/secret-name-references.ts'
-import { findSecret, renameSecret } from '#mcp/secrets/service.ts'
+} from '#worker/secrets/secret-name-references.ts'
+import { findSecret, renameSecret } from '#worker/secrets/service.ts'
 import { renameIntegrationConnection } from '#worker/integrations/credentials.ts'
 import { renameMcpServer } from '#worker/mcp-client/settings-service.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'

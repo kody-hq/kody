@@ -24,7 +24,8 @@ import { workspacePresentationMediaType } from '#universal/workspace-presentatio
 import { workspaceWorkbookMediaType } from '#universal/workspace-workbook.ts'
 import { WorkspacePresentationView } from '../pages/workspace-presentation-view.tsx'
 import { SyncedPageBlock } from '../pages/synced-page-block.tsx'
-import { WorkspaceWorkbookGrid } from '../pages/workspace-workbook-grid.tsx'
+import { WorkspaceWorkbookGrid } from '../pages/lazy-workspace-workbook-grid.tsx'
+import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import { FileViewer } from '../pages/file-viewers/file-viewer.tsx'
 import { HtmlPreview } from '../pages/file-viewers/html-file-viewer.tsx'
 import { CsvPreview } from '../pages/file-viewers/csv-file-viewer.tsx'
@@ -398,7 +399,7 @@ function PublicPreview({
 				embedded={depth > 0}
 				rangeLink={reference?.workbookRange}
 				filterViewId={reference?.workbookFilterView}
-				sheetLink={reference?.workbookRange?.split(':')[0]}
+				sheetLink={parseWorkbookRangeLink(reference?.workbookRange)?.sheetId}
 			/>
 		)
 	if (file.mediaType === workspaceDirectoryMediaType) return null
