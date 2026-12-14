@@ -24,6 +24,7 @@
 		},
 		"build": {
 			"executor": "nx:run-commands",
+			"cache": false,
 			"options": {
 				"command": "npm run build"
 			}
@@ -43,7 +44,11 @@
 			"executor": "nx:run-commands",
 			"outputs": ["{projectRoot}/.generated/start-types"],
 			"options": {
-				"command": "node tools/run-tsc.ts -p packages/worker/tsconfig-start-server.json"
+				"commands": [
+					"node -e \"require('node:fs').rmSync('packages/worker/.generated/start-types', { recursive: true, force: true })\"",
+					"node tools/run-tsc.ts -p packages/worker/tsconfig-start-server.json"
+				],
+				"parallel": false
 			}
 		},
 		"typecheck-start": {
@@ -104,12 +109,7 @@
 		},
 		"prepare-e2e-env": {
 			"executor": "nx:run-commands",
-			"inputs": [
-				"{workspaceRoot}/tools/prepare-e2e-env.ts",
-				"{workspaceRoot}/packages/worker/.env.example",
-				"{workspaceRoot}/packages/worker/.env"
-			],
-			"outputs": ["{workspaceRoot}/packages/worker/.env"],
+			"cache": false,
 			"options": {
 				"command": "node tools/prepare-e2e-env.ts"
 			}

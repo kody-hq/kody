@@ -3,7 +3,7 @@
  * hosts a credential's `hosts` allow, and the structured refusals their
  * resolvers throw. A refusal never carries a credential value.
  */
-import { normalizeHost } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
 
 const reservedPlacementHeaders = new Set([
 	'connection',

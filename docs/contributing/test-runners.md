@@ -67,6 +67,11 @@ other packages that share the root projects, for example
 
 ## Suite mechanics
 
+- Run the CLI integrations backed by real local Workers with
+  `npm run build -w @kodycodes/dev-runtime` followed by
+  `npm run test:cli-runtime`. CI runs this command in the built dev-runtime
+  lane; it fails rather than skipping if the runtime is missing.
+
 - Run full server/unit suites with `npm test`. The runner splits the available
   CPU worker slots between Node and Workers Vitest processes and merges their
   blob reports. `tools/unit-test-shard-weights.json` records measured test-body

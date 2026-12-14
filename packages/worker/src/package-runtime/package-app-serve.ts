@@ -1820,6 +1820,13 @@ async function servePackageAppRequestWithId(input: {
 			commit: anonymousCommit,
 			resolvedSource: input.resolvedManifestSource,
 		})
+		const manifestRead = pushServerTiming(serverTiming, 'manifest', async () =>
+			loadPackageManifestForSource({
+				env,
+				userId: owner.userId,
+				source: await sourceRead,
+			}),
+		)
 		const startBuildRead = (publishedCommit: string | null) =>
 			publishedCommit
 				? prefetchPackageAppBuild({
@@ -1828,6 +1835,8 @@ async function servePackageAppRequestWithId(input: {
 						userId: owner.userId,
 						savedPackage,
 						publishedCommit,
+						manifest: manifestRead,
+						serverTiming,
 						runtime: {
 							servingUsername: packagePath.username,
 							hostedOrigin: requestUrl.origin,
@@ -1839,13 +1848,6 @@ async function servePackageAppRequestWithId(input: {
 			? Promise.resolve(startBuildRead(anonymousCommit))
 			: sourceRead.then((source) => startBuildRead(source.published_commit))
 		buildRead.catch(() => {}) // Observed by the build if admitted.
-		const manifestRead = pushServerTiming(serverTiming, 'manifest', async () =>
-			loadPackageManifestForSource({
-				env,
-				userId: owner.userId,
-				source: await sourceRead,
-			}),
-		)
 		const needsRead = sourceRead.then((source) =>
 			pushServerTiming(serverTiming, 'credentialNeeds', () =>
 				loadPublishedCredentialNeeds({

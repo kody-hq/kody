@@ -43,7 +43,7 @@ import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { loadPackageAppProfileReview } from '#worker/package-runtime/package-app-profile.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { viewerCanManageSavedPackage } from '#app/package-viewer-access.ts'
+import { viewerCanManageSavedPackage } from '#worker/authorization/package-viewer-access.ts'
 import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { parseDependencySnapshotJson } from '#worker/package-capabilities/dependency-snapshot.ts'
 import {

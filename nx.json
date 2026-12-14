@@ -100,7 +100,7 @@
 			]
 		},
 		"prepare-e2e-env": {
-			"cache": true
+			"cache": false
 		},
 		"prepare-playwright": {
 			"cache": false

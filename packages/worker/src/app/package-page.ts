@@ -11,7 +11,7 @@ import {
 	viewerCanReadPrivatePlainRepos,
 	viewerCanReadSavedPackage,
 	type PackageSourceViewerToken,
-} from '#app/package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 import { checkOrgWide } from '#worker/authorization/authorize.ts'
 import { resolvePackageAppLinks } from '#app/package-repo-actions.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'

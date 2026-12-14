@@ -36,7 +36,7 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 				}
 			: null,
 }))
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanExecutePackageApp: async () => true,
 }))
 vi.mock('#app/package-app-run-consent.ts', () => ({

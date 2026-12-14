@@ -1,5 +1,5 @@
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { viewerCanAdoptSavedPackageFork } from '#app/package-viewer-access.ts'
+import { viewerCanAdoptSavedPackageFork } from '#worker/authorization/package-viewer-access.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { adoptCommunityFork } from '#worker/community/service.ts'
 import {

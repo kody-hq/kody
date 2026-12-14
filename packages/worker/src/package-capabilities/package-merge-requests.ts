@@ -11,7 +11,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { McpCallerError } from '#mcp/caller-error.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { writeD1OnViewIfChanged } from '#worker/d1-replica-reads.ts'
 import { buildMcpUserContextFromGrantProps } from '#worker/mcp-auth-user-context.ts'

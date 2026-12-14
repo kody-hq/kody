@@ -29,7 +29,7 @@ import { getUserEntitlement } from '#worker/entitlements/service.ts'
 import {
 	loadSavedPackageViewerAccess,
 	savedPackageViewerAllows,
-} from '#worker/app/package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 import { listHeldForApprovalPackages } from '#worker/package-capabilities/held-for-approval.ts'
 import { loadPackageAppRunsAs } from '#worker/package-runtime/package-app-authority.ts'
 import { listPackageAppProfileReviews } from '#worker/package-runtime/package-app-profile.ts'

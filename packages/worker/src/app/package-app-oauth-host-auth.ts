@@ -47,7 +47,7 @@ import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	packageAppSessionCredentialIsLive,
 	viewerCanExecutePackageApp,
-} from '#app/package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import {
 	isPackageAppOauthHostAuthPathname,

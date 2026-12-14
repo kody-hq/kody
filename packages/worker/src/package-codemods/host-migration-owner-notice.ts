@@ -3,7 +3,7 @@ import {
 	buildPackageAppSubdomainUrl,
 	isProfilePackage,
 } from '@kody-internal/shared/public-urls.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { renderTransactionalEmail } from '#app/email/template.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import {
