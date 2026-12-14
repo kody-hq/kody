@@ -25,9 +25,14 @@ const scanRoots = [
 const roleHomes = [
 	'packages/worker/src/authorization/',
 	'packages/worker/src/orgs/',
-	// Client-safe labels and link hints; grants no access.
-	'packages/worker/universal/org-roles.ts',
 ] as const
+
+/** Client-safe labels and link hints; grants no access. */
+const roleVocabularyFile = 'packages/worker/universal/org-roles.ts'
+
+function isRoleName(name: string) {
+	return name === 'role' || name.endsWith('Role')
+}
 
 const orgRoleLiterals = new Set(['owner', 'admin', 'member', 'billing'])
 
@@ -89,7 +94,7 @@ function unwrap(node: ts.Expression): ts.Expression {
 	return current
 }
 
-/** `x.role`, `x?.role`, `x['role']`, a bare `role`, or a `somethingRole`. */
+/** A `role` or `somethingRole`, bare or as `x.role`, `x?.role`, `x['role']`. */
 function roleOperandName(node: ts.Expression): string | null {
 	const operand = unwrap(node)
 	if (
@@ -100,18 +105,18 @@ function roleOperandName(node: ts.Expression): string | null {
 		return roleOperandName(operand.left)
 	}
 	if (ts.isPropertyAccessExpression(operand)) {
-		return operand.name.text === 'role' ? operand.getText() : null
+		return isRoleName(operand.name.text) ? operand.getText() : null
 	}
 	if (
 		ts.isElementAccessExpression(operand) &&
 		ts.isStringLiteralLike(operand.argumentExpression)
 	) {
-		return operand.argumentExpression.text === 'role' ? operand.getText() : null
+		return isRoleName(operand.argumentExpression.text)
+			? operand.getText()
+			: null
 	}
 	if (ts.isIdentifier(operand)) {
-		return operand.text === 'role' || operand.text.endsWith('Role')
-			? operand.text
-			: null
+		return isRoleName(operand.text) ? operand.text : null
 	}
 	return null
 }
@@ -127,8 +132,7 @@ function isRoleLiteralList(node: ts.Expression): boolean {
 	const list = unwrap(node)
 	return (
 		ts.isArrayLiteralExpression(list) &&
-		list.elements.length > 0 &&
-		list.elements.every((element) => orgRoleLiteral(element) != null)
+		list.elements.some((element) => orgRoleLiteral(element) != null)
 	)
 }
 
@@ -140,13 +144,16 @@ export async function scanRawRoleComparisons(
 		let files: Array<string>
 		try {
 			files = await listTypeScriptFiles(path.join(root, scanRoot))
-		} catch {
+		} catch (error) {
+			// Only a root that does not exist is skipped; an unreadable one fails.
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
 			continue
 		}
 		for (const absolute of files.sort()) {
 			const file = path.relative(root, absolute).replaceAll(path.sep, '/')
 			if (isTestFile(file)) continue
 			if (roleHomes.some((home) => file.startsWith(home))) continue
+			if (file === roleVocabularyFile) continue
 			const text = await readFile(absolute, 'utf8')
 			if (!text.includes('role') && !text.includes('Role')) continue
 			const source = ts.createSourceFile(

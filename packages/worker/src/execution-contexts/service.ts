@@ -22,7 +22,9 @@ import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import { bumpAccessEpochStatement } from '#worker/authorization/access-compile.ts'
 import {
 	checkOrgWide,
+	checkPermission,
 	computeEffectivePermissions,
+	orgResource,
 } from '#worker/authorization/authorize.ts'
 import {
 	ecpDefaultGrant,
@@ -30,6 +32,7 @@ import {
 	type EcpCancelReason,
 	type EcpGrant,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
+import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
@@ -253,7 +256,7 @@ async function formatContexts(
 	} = {},
 ) {
 	const db = caller.env.APP_DB
-	const org = await orgContextAccess(caller)
+	const orgAccessFor = await orgContextAccessResolver(caller)
 	const [handles, slugs, counts, chain, latestCli] = await Promise.all([
 		handlesFor(
 			db,
@@ -286,6 +289,7 @@ async function formatContexts(
 			const live = await liveStatus(caller.env, row)
 			const capabilities = parseCapabilities(row)
 			const manage = canManageContext(access)
+			const org = orgAccessFor(row.id)
 			return {
 				id: row.id,
 				name: row.name,
@@ -368,11 +372,13 @@ async function formatContexts(
 }
 
 /**
- * What the caller holds on every context in their org, from their role and
- * org-wide grants, narrowed by their credential (ADR 0062). Access to one
+ * What the caller holds on contexts in their org from their role and org
+ * grants, narrowed by their credential and connection profile (ADR 0062).
+ * With no `contextId` the answer is org-wide; with one it is for that context,
+ * so a profile scoped to a single context still reaches it. Access to one
  * context from its own shares is {@link ContextAccess}.
  */
-export async function orgContextAccess(caller: {
+export async function orgContextAccessResolver(caller: {
 	env: Env
 	request: RequestContext
 }) {
@@ -380,15 +386,35 @@ export async function orgContextAccess(caller: {
 		env: caller.env,
 		request: caller.request,
 	})
-	return {
-		/** See a context that is not shared with them. */
-		reads: checkOrgWide(access, 'execution_context:read').allowed,
-		/** Change its settings, pause it, read daemon detail. */
-		writes: checkOrgWide(access, 'execution_context:write').allowed,
-		/** See and change sharing, read the audit log, act on others' runs. */
-		managesAccess: checkOrgWide(access, 'execution_context:manage_access')
-			.allowed,
+	return (contextId?: string) => {
+		// A share on the context is ContextAccess's to answer, so only what the
+		// role holds org-wide counts here; the resource lets a profile or
+		// credential scoped to this one context keep it.
+		const holds = (permission: OrgPermission) =>
+			contextId
+				? (access.isOwner || access.permissions.has(permission)) &&
+					checkPermission(
+						access,
+						permission,
+						orgResource(caller.request, 'execution_context', contextId),
+					).allowed
+				: checkOrgWide(access, permission).allowed
+		return {
+			/** See a context that is not shared with them. */
+			reads: holds('execution_context:read'),
+			/** Change its settings, pause it, read daemon detail. */
+			writes: holds('execution_context:write'),
+			/** See and change sharing, read the audit log, act on others' runs. */
+			managesAccess: holds('execution_context:manage_access'),
+		}
 	}
+}
+
+export async function orgContextAccess(
+	caller: { env: Env; request: RequestContext },
+	contextId?: string,
+) {
+	return (await orgContextAccessResolver(caller))(contextId)
 }
 
 type OrgContextAccess = Awaited<ReturnType<typeof orgContextAccess>>
@@ -511,7 +537,7 @@ export async function listContexts(
 		Math.max(1, Math.floor(input.limit ?? executionContextListDefaultLimit)),
 	)
 	let after = input.cursor ? decodeListCursor(input.cursor) : null
-	const org = await orgContextAccess(caller)
+	const orgAccessFor = await orgContextAccessResolver(caller)
 	const visible: Array<ExecutionContextRow> = []
 	const accessById = new Map<string, ContextAccess>()
 	while (visible.length <= limit) {
@@ -523,7 +549,7 @@ export async function listContexts(
 		const access = await loadContextsAccess(db, batch, caller)
 		for (const row of batch) {
 			const rowAccess = access.get(row.id)!
-			if (!canSeeContext(rowAccess, org)) continue
+			if (!canSeeContext(rowAccess, orgAccessFor(row.id))) continue
 			visible.push(row)
 			accessById.set(row.id, rowAccess)
 		}
@@ -550,7 +576,7 @@ export async function getContextDetail(
 	if (
 		!access.isOperator &&
 		!access.granted &&
-		!(await orgContextAccess(caller)).reads
+		!(await orgContextAccess(caller, row.id)).reads
 	) {
 		notFound()
 	}
@@ -912,7 +938,7 @@ export async function updateContext(
 		maxConcurrent !== undefined &&
 		maxConcurrent !== parseGrant(row).limits.maxConcurrent &&
 		!canManageContext(access) &&
-		!(await orgContextAccess(caller)).writes
+		!(await orgContextAccess(caller, row.id)).writes
 	) {
 		throw new ExecutionContextError({
 			status: 403,
@@ -922,7 +948,10 @@ export async function updateContext(
 	}
 	const db = caller.env.APP_DB
 	if (input.teamId !== undefined) {
-		if (!canManageContext(access) && !(await orgContextAccess(caller)).writes) {
+		if (
+			!canManageContext(access) &&
+			!(await orgContextAccess(caller, row.id)).writes
+		) {
 			throw new ExecutionContextError({
 				status: 403,
 				code: 'not_granted',
@@ -1442,7 +1471,7 @@ async function requireSharingReader(
 	const loaded = await loadVisibleContext(caller, ref)
 	if (
 		!canManageContext(loaded.access) &&
-		!(await orgContextAccess(caller)).managesAccess
+		!(await orgContextAccess(caller, loaded.row.id)).managesAccess
 	) {
 		throw new ExecutionContextError({
 			status: 403,
@@ -1676,7 +1705,7 @@ export async function listRuns(
 	},
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	const org = await orgContextAccess(caller)
+	const org = await orgContextAccess(caller, row.id)
 	if (!access.granted && !access.isOperator && !org.reads && !org.managesAccess)
 		notFound()
 	const manager = canManageContext(access) || org.managesAccess
@@ -1728,7 +1757,7 @@ export async function cancelContextRun(
 	runId: string,
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	const org = await orgContextAccess(caller)
+	const org = await orgContextAccess(caller, row.id)
 	if (!access.granted && !access.isOperator && !org.reads && !org.managesAccess)
 		notFound()
 	const manager = canManageContext(access) || org.managesAccess
@@ -1900,7 +1929,7 @@ export async function listAudit(
 	const { row, access } = await loadVisibleContext(caller, ref)
 	if (
 		!canManageContext(access) &&
-		!(await orgContextAccess(caller)).managesAccess
+		!(await orgContextAccess(caller, row.id)).managesAccess
 	) {
 		throw new ExecutionContextError({
 			status: 403,
@@ -2116,18 +2145,19 @@ async function requireManage(
 	caller: ExecutionContextCaller,
 	access: ContextAccess,
 	what: string,
-	options: { orgAdmin?: boolean } = {},
+	options: { orgAdminOf?: string } = {},
 ) {
 	if (
 		access.isOperator ||
 		canManageContext(access) ||
-		(options.orgAdmin && (await orgContextAccess(caller)).writes)
+		(options.orgAdminOf !== undefined &&
+			(await orgContextAccess(caller, options.orgAdminOf)).writes)
 	)
 		return
 	throw new ExecutionContextError({
 		status: 403,
 		code: 'not_granted',
-		message: `${what} needs Manage on this context${options.orgAdmin ? ' (or org owner/admin)' : ''}.`,
+		message: `${what} needs Manage on this context${options.orgAdminOf !== undefined ? ' (or org owner/admin)' : ''}.`,
 	})
 }
 
@@ -2155,7 +2185,7 @@ export async function pauseContext(
 	input: { reason?: string | null; cancelRuns?: boolean } = {},
 ) {
 	const { row, access } = await liveContext(caller, ref)
-	await requireManage(caller, access, 'Pausing', { orgAdmin: true })
+	await requireManage(caller, access, 'Pausing', { orgAdminOf: row.id })
 	const reason = input.reason?.trim().slice(0, pauseReasonMax) || null
 	const db = caller.env.APP_DB
 	const at = row.paused_at ?? new Date().toISOString()
@@ -2298,7 +2328,7 @@ export async function daemonStatus(
 	const detailed =
 		access.isOperator ||
 		canManageContext(access) ||
-		(await orgContextAccess(caller)).writes
+		(await orgContextAccess(caller, row.id)).writes
 	let daemon: Record<string, unknown> | null = null
 	if (detailed && live.status === 'online') {
 		daemon = await daemonControl(caller, row, 'status').catch(

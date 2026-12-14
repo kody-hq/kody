@@ -44,6 +44,15 @@ test('org role comparisons are flagged only outside the role homes', async () =>
 				}
 			}
 		`,
+		'packages/worker/src/app/property.ts': `
+			export const j = (input: any) => input.targetRole !== 'owner'
+		`,
+		'packages/worker/src/app/mixed.ts': `
+			export const k = (role: string) => ['owner', 'guest'].includes(role)
+		`,
+		'packages/worker/universal/org-roles.tsx': `
+			export const l = (role: string) => role === 'owner'
+		`,
 		'packages/worker/src/app/fine.ts': `
 			export const e = (node: any, kind: string) =>
 				node.role === 'button' || kind === 'owner'
@@ -68,7 +77,10 @@ test('org role comparisons are flagged only outside the role homes', async () =>
 		'packages/worker/src/app/binding.ts',
 		'packages/worker/src/app/includes.ts',
 		'packages/worker/src/app/membership.ts',
+		'packages/worker/src/app/mixed.ts',
+		'packages/worker/src/app/property.ts',
 		'packages/worker/start/pages/switch.tsx',
+		'packages/worker/universal/org-roles.tsx',
 	])
 })
 

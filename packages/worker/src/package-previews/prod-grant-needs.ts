@@ -162,6 +162,7 @@ export async function computeProdPreviewGrantNeeds(input: {
 			),
 		}),
 		siteRole: declared.some(
+			// raw-role-comparison: opt-out (site role, not an org role)
 			(name) => registry.capabilityMap[name]?.requiredRole === 'admin',
 		)
 			? ('admin' as const)

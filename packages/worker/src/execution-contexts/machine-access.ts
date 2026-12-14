@@ -266,7 +266,8 @@ async function loadMachineAccessContext(
 	const { row, access } = await loadVisibleContext(caller, ref)
 	const manages =
 		!scope.withoutManageAccess &&
-		(canManageContext(access) || (await orgContextAccess(caller)).managesAccess)
+		(canManageContext(access) ||
+			(await orgContextAccess(caller, row.id)).managesAccess)
 	if (!manages && !access.granted) {
 		throw new ExecutionContextError({
 			status: 403,
