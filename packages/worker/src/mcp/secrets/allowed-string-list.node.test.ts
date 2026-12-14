@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest'
-import { parseAllowedHosts, stringifyAllowedHosts } from './allowed-hosts.ts'
+import {
+	parseAllowedHosts,
+	stringifyAllowedHosts,
+} from '#worker/secrets/allowed-hosts.ts'
 import {
 	parseAllowedPackages,
 	stringifyAllowedPackages,

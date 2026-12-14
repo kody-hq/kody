@@ -31,7 +31,7 @@ vi.mock('#worker/authorization/authorize.ts', () => ({
 	authorizeSurface: vi.fn(async () => undefined),
 	packageResource: () => ({}),
 }))
-vi.mock('#worker/app/package-merge-requests.ts', () => ({
+vi.mock('#worker/package-capabilities/package-merge-requests.ts', () => ({
 	closePackageMergeRequest: (...args: Array<unknown>) =>
 		mockModule.closePackageMergeRequest(...args),
 	getPackageMergeRequestForPackage: (...args: Array<unknown>) =>

@@ -101,7 +101,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	) => mockModule.getSavedPackageById(...args),
 }))
 
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanReadSavedPackage: async () => true,
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({

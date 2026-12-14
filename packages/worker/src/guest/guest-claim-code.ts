@@ -1,5 +1,5 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'

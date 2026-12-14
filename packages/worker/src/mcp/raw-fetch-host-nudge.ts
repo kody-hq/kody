@@ -1,4 +1,4 @@
-import { normalizeHost } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
 
 /** Cumulative raw-fetch count that tips a one-line host nudge. */
 export const rawFetchHostNudgeThreshold = 3

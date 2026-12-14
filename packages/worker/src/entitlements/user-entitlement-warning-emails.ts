@@ -11,7 +11,7 @@ import {
 	buildUserEntitlementWarningEmail,
 	type UserEntitlementWarningKind,
 } from '#app/email/messages.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { readAdminEntitlementConsumption } from '#worker/admin/entitlement-consumption.ts'
 import { readMonthlyComputeUsage } from '#worker/billing/compute-overage-usage.ts'
 import {

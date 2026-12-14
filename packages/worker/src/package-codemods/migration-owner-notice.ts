@@ -1,5 +1,5 @@
 import { renderTransactionalEmail } from '#app/email/template.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { noticeOneOwner } from './owner-notice.ts'
 

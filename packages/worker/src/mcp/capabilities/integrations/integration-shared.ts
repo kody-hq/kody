@@ -5,7 +5,7 @@ import {
 	connectionTroubleActors,
 	integrationAuthFailureReasons,
 } from '#universal/connection-trouble.ts'
-import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import {
 	isPublicCredentialEndpoint,
 	isSecureCredentialUrl,

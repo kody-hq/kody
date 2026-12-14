@@ -65,8 +65,6 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	feature_flag_org_overrides: keep(orgMembershipShape),
 	file_storage_quota_overrides: keep(usageHistory),
 	org_audit_outbox: keep('Audit events belong to the org where they occurred.'),
-	unified_permission_backfill_progress: keep(orgMembershipShape),
-	unified_permission_backfill_snapshots: keep(orgMembershipShape),
 	package_capability_approvals: keep(
 		'Internet-visible capability approvals are owner attestations. Rows for moved packages are deleted so the destination owner must re-approve; is_internet_visible is cleared on transfer.',
 	),
@@ -304,7 +302,6 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	org_invite_links: keep(orgMembershipShape),
 	org_limit_overrides: keep(orgMembershipShape),
 	org_memberships: keep(orgMembershipShape),
-	unified_permission_cutover_members: keep(orgMembershipShape),
 	org_user_budgets: keep(orgMembershipShape),
 	orgs: keep(orgMembershipShape),
 	package_codemod_run_items: keep(

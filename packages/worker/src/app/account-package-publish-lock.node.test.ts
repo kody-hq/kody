@@ -72,7 +72,7 @@ vi.mock('#app/account-package-write-access.ts', () => ({
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	setSavedPackageLockedAt: mockModule.setSavedPackageLockedAt,
 }))
-vi.mock('#worker/app/package-merge-requests.ts', () => ({
+vi.mock('#worker/package-capabilities/package-merge-requests.ts', () => ({
 	runProtectedMainMigrationForPackage:
 		mockModule.runProtectedMainMigrationForPackage,
 }))

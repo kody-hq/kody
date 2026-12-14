@@ -244,6 +244,7 @@ function getForbiddenPrefixes(boundary) {
 }
 
 function findBoundaryViolation(boundary, specifier) {
+	specifier = specifier.replace(/^#worker\/(app|mcp)\//u, '#$1/')
 	if (
 		boundary.neverAllowedPrefix &&
 		specifier.startsWith(boundary.neverAllowedPrefix)

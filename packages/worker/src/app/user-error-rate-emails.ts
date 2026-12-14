@@ -9,7 +9,7 @@ import {
 	sendGatedTransactionalEmail,
 	skippedByNotificationPreference,
 } from '#worker/email/transactional-send-policy.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { routes } from '#universal/routes.ts'
 import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'

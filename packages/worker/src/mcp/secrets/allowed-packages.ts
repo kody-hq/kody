@@ -1,7 +1,7 @@
 import {
 	normalizeAllowedStringList,
 	parseAllowedStringList,
-} from './allowed-string-list.ts'
+} from '#worker/secrets/allowed-string-list.ts'
 
 const compareAllowedPackages = (left: string, right: string) =>
 	left.localeCompare(right)

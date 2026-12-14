@@ -9,7 +9,7 @@ import {
 	backgroundRunBilledActor,
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
-import type { TransactionalEmailEnv } from '#app/email/sender-config.ts'
+import type { TransactionalEmailEnv } from '#worker/email/sender-config.ts'
 import { sendBudgetHitEmail } from '#worker/billing/org-budget-hit-emails.ts'
 import {
 	readOrgBudgetSettings,
