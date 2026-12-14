@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { listOrgCredentialsByIds } from './credential-ids.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const credentialsMigration = '0416-credentials-table.sql'
@@ -155,4 +157,37 @@ test('writes to the detail tables keep the identity rows in step', () => {
 		DELETE FROM secret_provider_bindings;
 	`)
 	expect(actualRows(db)).toEqual([])
+})
+
+test('credentials are read by id from the identity table, within their org', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, migrationsDirectory)
+	seed(sqlite)
+	sqlite.exec(`
+		INSERT INTO mcp_server_settings (id, user_id, name, url)
+			VALUES ('mcp-other', 'org-b', 'notion', 'https://mcp.example');
+		UPDATE user_integrations SET deleted_at = '2026-01-01T00:00:00Z'
+			WHERE name = 'github';
+	`)
+	const ids = actualRows(sqlite).map((row) => String(row['id']))
+
+	const credentials = await listOrgCredentialsByIds(
+		createD1FromSqlite(sqlite),
+		'org-a',
+		[...ids, 'missing'],
+	)
+
+	expect(
+		[...credentials.values()]
+			.map(({ kind, name, live }) => ({ kind, name, live }))
+			.toSorted((left, right) => left.kind.localeCompare(right.kind)),
+	).toEqual([
+		{ kind: 'integration', name: 'github', live: false },
+		{ kind: 'mcp-server', name: 'linear', live: true },
+		{ kind: 'secret', name: 'API_KEY', live: true },
+		{ kind: 'vault', name: 'onepassword', live: true },
+	])
+	expect([...credentials.keys()].toSorted()).toEqual(
+		ids.filter((id) => id !== 'mcp-other').toSorted(),
+	)
 })
