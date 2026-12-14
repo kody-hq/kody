@@ -24,11 +24,13 @@ import type * as SavedPackageRepo from '#worker/package-registry/repo.ts'
 import type * as CredentialNeedsApproval from '#worker/credentials/credential-needs-approval.ts'
 import type * as StorageBuckets from '#worker/storage-buckets/service.ts'
 import { loadStagedPublishWorkFiles } from './publish-work.ts'
+import { PackageServingUpdateQueue } from './package-serving-update.ts'
 import {
 	repoSessionMockModule as mockModule,
 	publishedBundleArtifactsRepoSessionMocks,
 	checkedPublishState,
 	createDurableObjectState,
+	createEnv,
 	createExternalClone,
 	createFakeRepoSessionBlobs,
 	setCommonSessionFixtures,
@@ -563,6 +565,44 @@ type RepoSessionInstance = InstanceType<typeof RepoSession>
 function repoSession(env: Env, state = createDurableObjectState()) {
 	return new RepoSession(state, env)
 }
+
+test('a successful serving promotion schedules prewarm without waiting for it', async () => {
+	const state = createDurableObjectState()
+	const repo = repoSession(createEnv(), state)
+	const update = {
+		kind: 'advance',
+		sourceId: 'source',
+		userId: session.userId,
+		commit: 'commit',
+	} as const
+	const promotion = vi.spyOn(PackageServingUpdateQueue.prototype, 'run')
+	const { promise, resolve } = Promise.withResolvers<{
+		advanced: boolean
+		packageId: string
+	}>()
+	promotion.mockResolvedValueOnce({ advanced: false, heldPackageId: 'pkg' })
+	promotion.mockReturnValueOnce(promise)
+	try {
+		await expect(repo.updatePackageServing(update)).resolves.toEqual({
+			advanced: false,
+			heldPackageId: 'pkg',
+		})
+		expect(state.waitUntil).not.toHaveBeenCalled()
+		const promoted = repo.updatePackageServing(update)
+		expect(state.waitUntil).not.toHaveBeenCalled()
+		resolve({ advanced: true, packageId: 'pkg' })
+		await expect(promoted).resolves.toEqual({
+			advanced: true,
+			packageId: 'pkg',
+		})
+		expect(state.waitUntil).toHaveBeenCalledExactlyOnceWith(expect.any(Promise))
+		await Promise.all(
+			vi.mocked(state.waitUntil).mock.calls.map(([work]) => work),
+		)
+	} finally {
+		promotion.mockRestore()
+	}
+})
 
 function recordHeavyMocks() {
 	offload.heavyCalls.length = 0

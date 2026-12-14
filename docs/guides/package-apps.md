@@ -79,6 +79,13 @@ conventions or a package to extend.
 
 A one-file fetch handler is a complete app.
 
+For an internet-visible app, set `"prewarm": true` inside `kody.app` in
+`package.json` to start its Worker after a publish becomes the serving revision.
+It is off by default. Prewarming uses the app's canonical Kody hostname and
+starts the isolate without calling the app's fetch handler. It is best effort:
+it does not keep isolates alive, warm every Cloudflare location, or warm custom
+domains.
+
 ## Publishes held for approval
 
 `held_for_approval` means the commit is built but not live. Open the returned

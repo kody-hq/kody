@@ -4,6 +4,10 @@ import {
 	runtimeWorkerHealthPath,
 } from '@kody-internal/shared/runtime-worker.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import {
+	packageAppPrewarmHeader,
+	packageAppPrewarmPath,
+} from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import { getWorkerSentryOptions } from './sentry-options.ts'
 import {
 	handlePackageAppRequest,
@@ -76,6 +80,15 @@ async function dispatchRuntimeWorkerRequest(
 		(request.method !== 'GET' || url.pathname !== runtimeWorkerHealthPath)
 	)
 		return new Response('Not Found', { status: 404 })
+
+	if (
+		url.pathname === packageAppPrewarmPath &&
+		request.headers.has(packageAppPrewarmHeader)
+	) {
+		const { handlePackageAppPrewarm } =
+			await import('#app/package-app-prewarm.ts')
+		return handlePackageAppPrewarm(request, env)
+	}
 
 	if (
 		url.pathname === runtimeWorkerHealthPath &&

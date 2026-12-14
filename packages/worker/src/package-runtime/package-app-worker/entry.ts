@@ -143,6 +143,8 @@ type RealtimePayload = {
 } & Record<string, unknown>
 
 class PackageAppWorker extends WorkerEntrypoint<PackageAppWorkerEnv> {
+	prewarm() {}
+
 	override async fetch(request: Request) {
 		const startedAt = timingNow()
 		traceAppPhase('kody.app.wrapper_entry', (span) => {

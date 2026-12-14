@@ -1308,6 +1308,7 @@ async function servePackageAppRequestWithId(input: {
 	consentPrincipal?: RuntimePackageAppIdentity | null
 	/** See `RuntimePackageAppServeInput.approvedPublishedCommit`. */
 	approvedPublishedCommit?: string | null
+	prewarmCommit?: string
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
 	anonymousAssetRequest?: boolean
@@ -1334,6 +1335,7 @@ async function servePackageAppRequestWithId(input: {
 	// One contract: local bridge, or RUNTIME_WORKER RPC — never construct here
 	// without either.
 	if (!hasLocalPackageAppRuntimeBridge()) {
+		if (input.prewarmCommit) return new Response(null, { status: 404 })
 		const runtime = getRuntimeWorkerService(input.env)
 		if (!runtime) {
 			return createPackageAppErrorResponse({
@@ -1827,18 +1829,20 @@ async function servePackageAppRequestWithId(input: {
 			? Promise.resolve(startBuildRead(anonymousCommit))
 			: sourceRead.then((source) => startBuildRead(source.published_commit))
 		buildRead.catch(() => {}) // Observed by the build if admitted.
-		const needsRead = sourceRead.then((source) =>
-			pushServerTiming(serverTiming, 'credentialNeeds', () =>
-				loadPublishedCredentialNeeds({
-					env,
-					userId: owner.userId,
-					sourceId: savedPackage.sourceId,
-					source,
-					loadManifest: async () => (await manifestRead).manifest,
-					packageAppCache: true,
-				}),
-			),
-		)
+		const needsRead = input.prewarmCommit
+			? Promise.resolve(null)
+			: sourceRead.then((source) =>
+					pushServerTiming(serverTiming, 'credentialNeeds', () =>
+						loadPublishedCredentialNeeds({
+							env,
+							userId: owner.userId,
+							sourceId: savedPackage.sourceId,
+							source,
+							loadManifest: async () => (await manifestRead).manifest,
+							packageAppCache: true,
+						}),
+					),
+				)
 		needsRead.catch(() => {}) // Observed below for supplier checks or an anonymous visit.
 		const [packageManifest, { callerContext, usageRead }] = await Promise.all([
 			manifestRead,
@@ -1869,6 +1873,14 @@ async function servePackageAppRequestWithId(input: {
 				new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 				serverTiming,
 			)
+		}
+		if (
+			input.prewarmCommit &&
+			(anonymousCommit !== input.prewarmCommit ||
+				packageManifest.source.published_commit !== input.prewarmCommit ||
+				packageManifest.manifest.kody.app?.prewarm !== true)
+		) {
+			return new Response(null, { status: 404 })
 		}
 		clientReadableCookieNames = getPackageAppClientReadableCookieNames(
 			packageManifest.manifest,
@@ -2131,11 +2143,22 @@ async function servePackageAppRequestWithId(input: {
 					executorVisit,
 					openedCredentialClientCount: requiredResults.length,
 					needsAnonymousCredentialVisit:
-						credentialNeeds === null || credentialNeeds.length > 0,
+						!input.prewarmCommit &&
+						(credentialNeeds === null || credentialNeeds.length > 0),
 					deferAnonymousTicket: true,
 				},
 			}),
 		)
+		if (input.prewarmCommit) {
+			const worker = appWorker.stub.getEntrypoint(
+				appWorker.entrypointName,
+			) as unknown as { prewarm(): Promise<void> }
+			await worker.prewarm()
+			return new Response(null, {
+				status: 204,
+				headers: { 'Cache-Control': 'no-store' },
+			})
+		}
 		visitNonce = appWorker.visit.nonce
 		lazyVisit = appWorker.visit
 		loaderCallback = appWorker.loaderCallback
