@@ -50,12 +50,6 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
 export type StartupBundleName = 'origin' | 'platform' | 'runtime'
 
-export const startupBundleBudgetPath = path.join(
-	repoRoot,
-	'tools',
-	'worker-startup-bundle-budget.json',
-)
-
 type StartupBundleDefinition = {
 	name: StartupBundleName
 	packageDir: string
@@ -186,9 +180,12 @@ export const startupBundles: ReadonlyArray<StartupBundleSpec> = [
 	},
 ]
 
-export async function readStartupBundleBudget(
-	budgetPath = startupBundleBudgetPath,
-): Promise<StartupBundleBudget> {
+async function readStartupBundleBudget(): Promise<StartupBundleBudget> {
+	const budgetPath = path.join(
+		repoRoot,
+		'tools',
+		'worker-startup-bundle-budget.json',
+	)
 	const parsed = JSON.parse(await readFile(budgetPath, 'utf8')) as unknown
 	if (!parsed || typeof parsed !== 'object') {
 		throw new Error(`Invalid startup bundle budget file at ${budgetPath}`)
@@ -211,7 +208,7 @@ export async function readStartupBundleBudget(
 	return resolved
 }
 
-export function collectStartupBundleOverages(
+function collectStartupBundleOverages(
 	results: ReadonlyArray<StartupEntrySizeResult>,
 ): Array<StartupBundleOverage> {
 	const overages: Array<StartupBundleOverage> = []

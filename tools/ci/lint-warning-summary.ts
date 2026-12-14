@@ -6,7 +6,7 @@ import { isExecutedDirectly } from '../node-runtime.ts'
  * writes every oxlint finding, counted by rule, to the step summary.
  * Input is `oxlint --format=unix` output.
  */
-export function lintWarningSummary(output: string) {
+function lintWarningSummary(output: string) {
 	const rules = new Map<string, { count: number; first: string }>()
 	let total = 0
 	for (const line of output.split('\n')) {
