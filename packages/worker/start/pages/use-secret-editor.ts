@@ -118,7 +118,10 @@ export function useSecretEditor(input: {
 		const submitted = editorState
 		return exclusive('Unable to save secret.', async () => {
 			const allowedHosts = normalizeAllowedHosts(
-				collectRepeatedTextRows(form, 'allowed-hosts'),
+				// A missing list means sites are bound to the value. An empty
+				// rendered list means the user removed the last site.
+				collectRepeatedTextRows(form, 'allowed-hosts') ??
+					submitted.allowedHosts,
 			)
 			const allowedPackages =
 				submitted.scope === 'user'

@@ -1,8 +1,9 @@
 /** @jsxImportSource @emotion/react */
 
+import { useCredentialFragment } from './credential-presentation.tsx'
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
-import { useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import {
 	defaultFillPlacementDraft,
 	type FillPlacementDraft,
@@ -38,22 +39,8 @@ const errorCss = css({
 	fontSize: typography.fontSize.sm,
 })
 
-function subscribeToHash(onChange: () => void) {
-	window.addEventListener('hashchange', onChange)
-	return () => window.removeEventListener('hashchange', onChange)
-}
-
-/** True when a `#fill-placement` deep link (refusal errors) opened this page. */
-function useFillPlacementAnchor() {
-	return useSyncExternalStore(
-		subscribeToHash,
-		() => window.location.hash === `#${fillPlacementAnchor}`,
-		() => false,
-	)
-}
-
 export function CredentialFillPlacementEditor(props: Props) {
-	const anchored = useFillPlacementAnchor()
+	const anchored = useCredentialFragment() === fillPlacementAnchor
 	const [editingState, setEditing] = useState<boolean | null>(null)
 	const [draftState, setDraft] = useState<FillPlacementDraft | null>(null)
 	const [error, setError] = useState<string | null>(null)

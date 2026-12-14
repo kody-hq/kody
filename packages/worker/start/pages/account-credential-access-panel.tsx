@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { toast } from '#client/toast.ts'
 import {
 	saveSecretAccess,
@@ -9,7 +9,11 @@ import {
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
-import { formatAccessSummary } from '../components/allowed-packages-state.ts'
+import { CredentialSection } from './credential-presentation.tsx'
+import {
+	formatAccessBadge,
+	formatAccessSummary,
+} from '../components/allowed-packages-state.ts'
 import { Button } from '../components/button.tsx'
 import type { ComboboxOption } from '../components/combobox.tsx'
 import { Inline, Section } from '../components/layout.tsx'
@@ -77,6 +81,7 @@ export function CredentialAccessPanel(props: {
 	packages: ReadonlyArray<CredentialAccessPackageOption>
 	packagesById: ReadonlyMap<string, { kodyId: string }>
 	editPinnedOAuth?: boolean
+	children: ReactNode
 }) {
 	const { credential, editOrgSlug, packages, packagesById } = props
 	const queryClient = useQueryClient()
@@ -154,15 +159,24 @@ export function CredentialAccessPanel(props: {
 		},
 	})
 
+	function renderSection(summary: string, content: ReactNode) {
+		return (
+			<CredentialSection title="Which packages can use it?" summary={summary}>
+				<Section title="Access" data-testid="credential-access-panel">
+					{content}
+				</Section>
+				{props.children}
+			</CredentialSection>
+		)
+	}
 	if (credential.packageId) {
 		const ownerName =
 			packagesById.get(credential.packageId)?.kodyId ?? credential.packageId
-		return (
-			<Section title="Access" data-testid="credential-access-panel">
-				<p css={summaryCss} data-testid="credential-access-summary">
-					Belongs to {ownerName}. Only that package&apos;s runs can use it.
-				</p>
-			</Section>
+		return renderSection(
+			ownerName,
+			<p css={summaryCss} data-testid="credential-access-summary">
+				Only {ownerName} can use this credential.
+			</p>,
 		)
 	}
 
@@ -202,12 +216,15 @@ export function CredentialAccessPanel(props: {
 		}
 	}
 
-	return (
-		<Section title="Access" data-testid="credential-access-panel">
+	return renderSection(
+		committed.length ? formatAccessBadge(committed.length) : 'Default access',
+		<>
 			{!editing ? (
 				<Inline gap="sm">
 					<p css={summaryCss} data-testid="credential-access-summary">
-						{formatAccessSummary(committed.length)}
+						{canEdit && !props.editPinnedOAuth && !committed.length
+							? 'Packages you created or adopted can use this credential. Other community packages need your approval.'
+							: formatAccessSummary(committed.length)}
 					</p>
 					{canEdit ? (
 						<Button
@@ -232,13 +249,22 @@ export function CredentialAccessPanel(props: {
 			) : null}
 			{canEdit && editing ? (
 				<>
+					{!props.editPinnedOAuth ? (
+						<p css={statusCss}>
+							Selecting packages blocks all others. A package you select can
+							also change or delete this credential.
+						</p>
+					) : null}
 					<AllowedPackagesPicker
+						defaultAccessLabel={
+							props.editPinnedOAuth ? undefined : 'Use default access'
+						}
 						id={`credential-access-${credential.id}`}
 						placeholder="Search packages to add"
 						options={options}
 						selected={draft}
 						unknownLabel="Unknown package"
-						emptyText="No packages selected yet. Add packages below, or switch back to any package in this org."
+						emptyText="No packages selected yet. Add packages below, or choose the first option to restore default access."
 						allSelectedText="Every package in this org is already selected."
 						noOptionsText="This org has no packages yet."
 						disabled={mutation.isPending}
@@ -287,6 +313,6 @@ export function CredentialAccessPanel(props: {
 					onChange={() => {}}
 				/>
 			) : null}
-		</Section>
+		</>,
 	)
 }

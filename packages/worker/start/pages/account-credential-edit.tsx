@@ -85,7 +85,11 @@ export function CredentialEditAction(props: {
 			</div>
 		)
 	}
-	return <CredentialSecretEditor {...props} onClose={() => setEditing(false)} />
+	return (
+		<div data-credential-editor="" css={{ flexBasis: '100%', minWidth: 0 }}>
+			<CredentialSecretEditor {...props} onClose={() => setEditing(false)} />
+		</div>
+	)
 }
 
 function CredentialSecretEditor(props: {

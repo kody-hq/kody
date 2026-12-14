@@ -2281,7 +2281,9 @@ export async function saveAccountSecret(input: {
 				? null
 				: (packageOptions.find((option) => option.id === packageId)?.title ??
 					null),
-		allowedHosts,
+		// Keys update their sites after saveSecret. Other kinds save them with the value.
+		allowedHosts: setsKeyHosts ? allowedHosts : saved.allowedHosts,
+		...(!setsKeyHosts ? { sitesBoundToValue: true } : {}),
 		allowedPackages,
 		createdAt: saved.createdAt,
 		updatedAt: saved.updatedAt,

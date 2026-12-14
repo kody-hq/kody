@@ -129,6 +129,9 @@ function GalleryPackageAccess({
 	return (
 		<AllowedPackagesPicker
 			id={`gallery-access-${mode}`}
+			defaultAccessLabel={
+				mode === 'selected' ? 'Use default access' : undefined
+			}
 			options={[
 				{ id: 'stripe', label: 'stripe' },
 				{ id: 'alerts', label: 'stripe-alerts' },

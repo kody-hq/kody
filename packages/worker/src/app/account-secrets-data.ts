@@ -6,8 +6,10 @@ import {
 	parseAccountSecretId,
 	parseAccountSecretPath,
 } from '@kody-internal/shared/account-secret-route.ts'
-import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
-import type { CredentialFillPlacementView } from '#universal/credential-fill-placement.ts'
+import type {
+	AccountSecretListItem,
+	AccountSecretsLoaderData,
+} from '#universal/loader-data.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { StorageContext } from '#worker/storage-context.ts'
 import {
@@ -15,7 +17,10 @@ import {
 	listSecrets,
 	resolveSecret,
 } from '#worker/secrets/service.ts'
-import type { SecretScope } from '#worker/secrets/types.ts'
+import type {
+	SecretScope,
+	StoredCredentialKind,
+} from '#worker/secrets/types.ts'
 import type { RejectedApprovalHost } from '#universal/approval-host-shape.ts'
 import { classifyBulkApprovalHosts } from '#worker/secrets/host-approval.ts'
 import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
@@ -36,8 +41,6 @@ type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-type AccountEditableSecretScope = Extract<SecretScope, 'package' | 'user'>
-
 type SavedPackageOption = {
 	id: string
 	title: string
@@ -49,25 +52,6 @@ type SavedPackageSummary = {
 	kodyId: string
 	name: string
 	updatedAt: string
-}
-
-type AccountSecretListItem = {
-	id: string
-	name: string
-	scope: AccountEditableSecretScope
-	description: string
-	packageId: string | null
-	packageTitle: string | null
-	allowedHosts: Array<string>
-	allowedPackages: Array<string>
-	createdAt: string
-	updatedAt: string
-	expiresAt: string | null
-	ttlMs: number | null
-	/** Null means anywhere. */
-	placement: CredentialFillPlacementView | null
-	/** True when Disconnect cleared the value; the row and placement remain. */
-	disconnected: boolean
 }
 
 type SecretApprovalView = {
@@ -613,6 +597,7 @@ export async function readAccountSecretValue(input: {
 
 function toAccountSecretListItem(
 	secret: {
+		kind?: StoredCredentialKind
 		name: string
 		scope: SecretScope
 		description: string
@@ -646,6 +631,9 @@ function toAccountSecretListItem(
 		packageTitle: secret.packageId
 			? (packageTitles.get(secret.packageId) ?? null)
 			: null,
+		...(secret.kind && secret.kind !== 'secret'
+			? { sitesBoundToValue: true }
+			: {}),
 		allowedHosts: secret.allowedHosts,
 		allowedPackages: secret.allowedPackages,
 		createdAt: secret.createdAt,

@@ -146,9 +146,9 @@ function coerceStringRows(list: Array<unknown>): Array<string> {
 export function collectRepeatedTextRows(
 	form: HTMLFormElement,
 	listName: 'allowed-hosts',
-): Array<string> {
+): Array<string> | null {
 	const root = form.querySelector(`[data-repeat-list="${listName}"]`)
-	if (!root) return []
+	if (!root) return null
 	const out: Array<string> = []
 	for (const row of root.children) {
 		if (!(row instanceof HTMLElement)) continue

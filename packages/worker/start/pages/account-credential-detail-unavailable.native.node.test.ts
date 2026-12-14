@@ -67,13 +67,57 @@ function render(input: {
 	)
 }
 
+test('a key without a separate site editor points to the full Edit form', async () => {
+	const html = await render({ detail: detail() })
+	expect(html).toContain('data-testid="credential-edit"')
+	expect(html).toContain('To add a site, select Edit')
+	expect(html).toContain('Allowed sites and advanced settings')
+	expect(html).not.toContain('data-testid="credential-hosts-edit"')
+})
+
+test.each(['url', 'login', 'signing'] as const)(
+	'%s requires replacement to change sites',
+	async (kind) => {
+		const html = await render({
+			credential: { ...credential, kind },
+			detail: detail(),
+		})
+		expect(html).toContain('use Add credential and replace')
+		expect(html).not.toContain('To add a site, select Edit')
+		expect(html).not.toContain('data-testid="credential-hosts-edit"')
+	},
+)
+
+test('an empty editable key points to the site editor', async () => {
+	const html = await render({
+		detail: detail({ hostSettings: { hosts: [], fixedHosts: [] } }),
+	})
+	expect(html).toContain('No sites added yet.')
+	expect(html).not.toContain('To add a site, select Edit')
+	expect(html).toContain('data-testid="credential-hosts-edit"')
+})
+
+test.each(['oauth', 'mcp'] as const)(
+	'%s does not point to the secret editor',
+	async (kind) => {
+		const html = await render({
+			credential: { ...credential, kind },
+			detail: detail(),
+		})
+		expect(html).not.toContain('To add a site, select Edit')
+		expect(html).not.toContain('data-testid="credential-edit"')
+	},
+)
+
 test('shared with says unavailable instead of "not granted" when grants failed', async () => {
 	const failed = await render({ detail: detail({ grantsUnavailable: true }) })
 	expect(failed).toContain('data-testid="shared-with-unavailable"')
-	expect(failed).not.toContain('No team orgs')
+	expect(failed).not.toContain(
+		'You haven’t shared this credential with any teams.',
+	)
 
 	const empty = await render({ detail: detail() })
-	expect(empty).toContain('No team orgs')
+	expect(empty).toContain('You haven’t shared this credential with any teams.')
 	expect(empty).not.toContain('shared-with-unavailable')
 })
 

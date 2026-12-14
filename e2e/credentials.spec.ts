@@ -58,7 +58,7 @@ test('both credential setup links let you review and edit a Key allowlist', asyn
 	).toHaveCount(0)
 })
 
-test('Credentials lists a key, filters by kind, and opens its detail pane without the value', async ({
+test('Credentials filters by kind and opens a key without exposing its value or legacy template', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -91,15 +91,17 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 		`/@${user.username}/-/credentials/new`,
 	)
 	await expect(
-		addCredential
-			.locator('xpath=..')
-			.getByRole('link', { name: 'Secret providers' }),
+		page.getByRole('main').getByRole('link', { name: 'Secret providers' }),
 	).toHaveAttribute('href', `/@${user.username}/-/secret-providers`)
 	await expect(
 		page.getByRole('link', { name: 'How credentials work' }),
 	).toHaveAttribute('href', '/docs/credentials')
 
-	// A filter changes only the displayed rows. Keep the same mounted table and
+	await expect(
+		page.getByRole('combobox', { name: 'Filter credentials by kind' }),
+	).toBeHidden()
+	await page.getByRole('button', { name: 'Filters', exact: true }).click()
+	// A filter changes only the displayed rows. Keep the same mounted list and
 	// do not invoke either a page loader or the session verifier.
 	const requests: Array<string> = []
 	const collectRequest = (request: { url(): string }) => {
@@ -117,7 +119,7 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 		.getByRole('combobox', { name: 'Filter credentials by kind' })
 		.click()
 	await expect(
-		page.getByRole('option', { name: 'Key', exact: true }),
+		page.getByRole('option', { name: 'API key', exact: true }),
 	).toHaveCount(0)
 	await page
 		.getByRole('combobox', { name: 'Filter credentials by kind' })
@@ -165,22 +167,26 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 		new RegExp(`/@${user.username}/-/credentials/[^/?]+\\?kind=secret$`),
 	)
 	const pane = page.getByRole('region', { name: 'DEMO_API_KEY details' })
-	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toBeHidden()
-	await pane.getByText('How filling works').click()
-	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toBeVisible()
+	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toHaveCount(0)
 	await expect(pane.getByText('api.example.com')).toBeVisible()
+	await expect(table).toHaveCount(0)
+	await expect(pane.getByText('Authorization: Bearer {value}')).toBeHidden()
+	await pane.getByText('Advanced settings').click()
 	await expect(pane.getByText('Authorization: Bearer {value}')).toBeVisible()
 	await expect(
 		pane.getByRole('button', { name: 'Edit', exact: true }),
 	).toBeVisible()
 	await expect(page.getByText(value)).toHaveCount(0)
 
-	// The open row collapses back to the list, keeping the filter.
-	await row.click()
+	// Return to the same filtered results.
+	await page.getByRole('link', { name: 'Back to credentials' }).click()
 	await expect(page).toHaveURL(
 		new RegExp(`/@${user.username}/-/credentials\\?kind=secret$`),
 	)
 	await expect(pane).toHaveCount(0)
+	await expect(row).toBeVisible()
+	await page.getByRole('button', { name: 'Clear all' }).click()
+	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/credentials$`))
 
 	// The indexes Credentials folds together redirect to it, filtered. The
 	// Integrations catalog and Secret providers keep their own pages.
@@ -407,6 +413,33 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 	const urlPane = page.getByRole('region', { name: 'BOT_URL details' })
 	await expect(urlPane.getByText('api.telegram.org')).toBeVisible()
 	await expect(page.getByText(urlValue)).toHaveCount(0)
+	await urlPane.getByTestId('credential-edit').click()
+	const advanced = urlPane.getByTestId('secret-editor-advanced')
+	await advanced.locator('summary').click()
+	await expect(advanced).toContainText('To change sites, use Add credential')
+	await expect(
+		advanced.locator('[data-repeat-list="allowed-hosts"]'),
+	).toHaveCount(0)
+	await expect(advanced.getByRole('button', { name: 'Add site' })).toHaveCount(
+		0,
+	)
+	await urlPane
+		.getByRole('textbox', { name: 'Description' })
+		.fill('URL metadata update')
+	const metadataSave = page.waitForRequest(
+		(request) =>
+			request.method() === 'POST' &&
+			request.url().includes('/_serverFn/') &&
+			request.postData()?.includes('URL metadata update') === true,
+	)
+	await urlPane.getByRole('button', { name: 'Save', exact: true }).click()
+	expect((await metadataSave).postData()?.includes('api.telegram.org')).toBe(
+		true,
+	)
+	await expect(urlPane.getByText('URL metadata update')).toBeVisible()
+	await page.reload()
+	await expect(urlPane.getByText('api.telegram.org')).toBeVisible()
+	await expect(urlPane.getByText('URL metadata update')).toBeVisible()
 
 	// A login link carries its exchange, so the person types only the fields
 	// the exchange body names.
@@ -711,4 +744,73 @@ export default async function main(input) {
 	expect(html).toContain('picker_mail')
 	expect(html).not.toContain('local-fixture-key')
 	await expect(page.getByTestId('credential-approval-approve')).toBeEnabled()
+})
+
+test('the access summary reflects a save before the credential refresh finishes', async ({
+	page,
+	seedE2eUser,
+	login,
+	baseURL,
+}) => {
+	test.setTimeout(90000)
+	const id = Date.now()
+	const user = await seedE2eUser({
+		email: `access-${id}@example.com`,
+		username: `access-${id}`,
+		password: 'credential-access-password',
+	})
+	await login({ ...user, mode: 'login' })
+	await createPreviewPackage({
+		origin: baseURL!,
+		email: user.email,
+		password: user.password,
+		kodyId: 'example',
+		headAhead: false,
+	})
+	await saveKeyThroughUi(page, {
+		name: 'ACCESS_KEY',
+		value: 'sample-value',
+		allowedHosts: ['api.example.com'],
+	})
+	await page.getByRole('link', { name: 'View credential' }).click()
+	const summary = page
+		.locator('summary')
+		.filter({ hasText: 'Which packages can use it?' })
+	await summary.click()
+	const panel = page.getByTestId('credential-access-panel')
+	await panel.getByRole('button', { name: 'Edit access' }).click()
+	await expect(panel.getByLabel('Use default access')).toBeChecked()
+	await panel.getByLabel('Only selected packages').check()
+	await panel.getByRole('button', { name: 'Add packages' }).click()
+	const picker = panel.getByRole('combobox', { name: 'Add allowed package' })
+	await picker.fill('exam')
+	await picker.press('ArrowDown')
+	await picker.press('Enter')
+	await expect(summary).toContainText('Default access')
+	let release!: () => void
+	const held = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	let refreshing = false
+	await page.route('**/_serverFn/**', async (route) => {
+		const path = new URL(route.request().url()).pathname
+		if (
+			Buffer.from(path.slice('/_serverFn/'.length), 'base64url')
+				.toString()
+				.includes('loadCredentialsPage')
+		) {
+			refreshing = true
+			await held
+		}
+		await route.continue()
+	})
+	try {
+		await panel.getByRole('button', { name: 'Save access' }).click()
+		await expect(panel.getByText('Access saved.')).toBeVisible()
+		await expect.poll(() => refreshing).toBe(true)
+		await expect(summary).toContainText('1 package')
+	} finally {
+		release()
+		await page.unrouteAll({ behavior: 'wait' })
+	}
 })

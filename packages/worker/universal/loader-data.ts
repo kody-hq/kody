@@ -2904,6 +2904,8 @@ export type AccountPackagesLoaderData = {
 }
 
 export type AccountSecretListItem = {
+	/** URL, login and signing credentials set their sites together with their value. */
+	sitesBoundToValue?: boolean
 	id: string
 	name: string
 	scope: 'package' | 'user'

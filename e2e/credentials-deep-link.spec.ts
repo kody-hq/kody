@@ -5,7 +5,7 @@ import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY))
 
-/** Closing a record or swapping the in-place editor can nudge scroll anchoring. */
+/** Swapping the in-place editor can nudge scroll anchoring. */
 const SCROLL_ANCHOR_NUDGE_PX = 40
 
 async function expectScrollNear(page: Page, expected: number) {
@@ -33,7 +33,7 @@ async function seedCredentials(page: Page, email: string, runId: number) {
 	)
 }
 
-test('a credential deep link scrolls to its record once; row clicks and Edit keep the scroll', async ({
+test('a deep link focuses one credential and Edit keeps the URL and scroll', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -55,41 +55,37 @@ test('a credential deep link scrolls to its record once; row clicks and Edit kee
 	const targetLink = table.getByRole('link', { name: /zz_TARGET_KEY/ })
 	const deepLink = await targetLink.getAttribute('href')
 	expect(deepLink).toBeTruthy()
-	const targetRow = page.locator('tr[data-record-focus]')
-
-	// First load of the deep link scrolls the record into view and flashes it.
-	await page.goto(deepLink!)
-	await waitForClientHydration(page)
-	await expect(targetRow).toHaveAttribute('data-record-highlight', 'true')
-	await expect(targetRow).toBeInViewport()
-	await expect.poll(() => scrollY(page)).toBeGreaterThan(0)
-	await expect(targetRow).not.toHaveAttribute('data-record-highlight')
-
-	// A hard reload of the same URL does it again.
-	await page.evaluate(() => window.scrollTo(0, 0))
-	await page.reload()
-	await waitForClientHydration(page)
-	await expect(targetRow).toBeInViewport()
-	await expect.poll(() => scrollY(page)).toBeGreaterThan(0)
-
-	// Clicking rows never moves the page.
-	await page.evaluate(() => window.scrollTo(0, 0))
-	await expect.poll(() => scrollY(page)).toBe(0)
-	await table.getByRole('link', { name: 'aa_FILLER_01' }).click()
-	await expect(page).toHaveURL(/\/credentials\/dl-/)
-	await page.waitForTimeout(500)
-	expect(await scrollY(page)).toBe(0)
-	await page.evaluate(() => window.scrollTo(0, 240))
-	await expect.poll(() => scrollY(page)).toBe(240)
-	await table.getByRole('link', { name: 'aa_FILLER_08' }).click()
-	await expect(page).toHaveURL(new RegExp(`/credentials/dl-${runId}-08`))
-	await page.waitForTimeout(500)
-	await expectScrollNear(page, 240)
-	await expect(page.locator('[data-record-highlight]')).toHaveCount(0)
-
-	// Edit opens the form in place; cancel and save keep the URL and scroll.
 	await targetLink.scrollIntoViewIfNeeded()
 	await targetLink.click()
+	const heading = page.getByRole('heading', {
+		name: 'zz_TARGET_KEY',
+		exact: true,
+	})
+	await expect(heading).toBeInViewport()
+	await expect(table).toHaveCount(0)
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(heading).toBeInViewport()
+	// Client navigation uses pushState, which skips native fragment reveal.
+	for (const anchor of ['local-reads', 'fill-placement']) {
+		await page.evaluate(
+			(hash) => window.history.pushState(null, '', hash),
+			'#' + anchor,
+		)
+		const target = page.locator('#' + anchor)
+		await expect(target).toBeVisible()
+		await expect(target).toBeInViewport()
+	}
+	await expect(page.locator('#fill-placement form')).toBeVisible()
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(
+		page.getByText('Fill placement', { exact: true }),
+	).toBeInViewport()
+	await page.goto(deepLink! + '#local-reads')
+	await expect(page.getByTestId('local-reads-toggle')).toBeInViewport()
+	await page.goto(deepLink!)
+	await waitForClientHydration(page)
 	const detail = page.getByRole('region', { name: 'zz_TARGET_KEY details' })
 	const edit = detail.getByTestId('credential-edit')
 	await edit.scrollIntoViewIfNeeded()
@@ -98,6 +94,14 @@ test('a credential deep link scrolls to its record once; row clicks and Edit kee
 	await edit.click()
 	const name = detail.getByRole('textbox', { name: 'Name', exact: true })
 	await expect(name).toHaveValue('zz_TARGET_KEY')
+	const expiry = detail.getByLabel('Expires (optional)')
+	await expect(expiry).toBeVisible()
+	expect(await expiry.evaluate((input) => input.clientWidth)).toBeLessThan(320)
+	await expect(
+		detail.getByText('Advanced settings', { exact: true }),
+	).toBeHidden()
+	await expect(detail.getByText('Delete', { exact: true })).toBeHidden()
+	await expect(detail.getByText('Disconnect or delete')).toBeVisible()
 	expect(page.url()).toBe(url)
 	await expectScrollNear(page, before)
 
@@ -117,42 +121,44 @@ test('a credential deep link scrolls to its record once; row clicks and Edit kee
 	await expectScrollNear(page, before)
 })
 
-test('with reduced motion the deep link jumps to the record without animating', async ({
-	browser,
+test('a narrow screen keeps the selected credential and filtered return link in view', async ({
+	page,
 	seedE2eUser,
 	login,
-	page,
-	baseURL,
 }) => {
-	test.setTimeout(process.env.CI ? 120_000 : 90_000)
 	const runId = Date.now()
 	const user = await seedE2eUser({
-		email: `deep-link-rm-${runId}@example.com`,
-		username: `deep-link-rm-${runId}`,
+		email: `mobile-cred-${runId}@example.com`,
+		username: `mobile-cred-${runId}`,
 		password: 'deep-link-password',
 	})
 	await login({ email: user.email, password: user.password, mode: 'login' })
 	await seedCredentials(page, user.email, runId)
-	await page.goto(`/@${user.username}/-/credentials`)
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+	await page.goto(`/@${user.username}/-/credentials?q=TARGET`)
 	await waitForClientHydration(page)
-	const deepLink = await page
-		.getByRole('link', { name: /zz_TARGET_KEY/ })
-		.getAttribute('href')
-
-	const context = await browser.newContext({
-		baseURL,
-		reducedMotion: 'reduce',
-		storageState: await page.context().storageState(),
-		viewport: { width: 1280, height: 720 },
-	})
-	const reduced = await context.newPage()
-	await reduced.goto(deepLink!)
-	await waitForClientHydration(reduced)
-	const targetRow = reduced.locator('tr[data-record-focus]')
-	await expect(targetRow).toHaveAttribute('data-record-highlight', 'true')
+	await page.getByRole('link', { name: /zz_TARGET_KEY/ }).click()
+	await expect(
+		page.getByRole('heading', { name: 'zz_TARGET_KEY' }),
+	).toBeInViewport()
+	await page.getByTestId('credential-edit').click()
+	await expect(page.getByLabel('Expires (optional)')).toBeVisible()
 	expect(
-		await targetRow.evaluate((row) => getComputedStyle(row).animationName),
-	).toBe('none')
-	await expect(targetRow).toBeInViewport()
-	await context.close()
+		await page.evaluate(() => document.documentElement.scrollWidth),
+	).toBeLessThanOrEqual(390)
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+	const access = page
+		.locator('summary')
+		.filter({ hasText: 'Which packages can use it?' })
+	await access.press('Enter')
+	await expect(page.getByTestId('credential-access-summary')).toBeVisible()
+	expect(
+		await page.evaluate(() => document.documentElement.scrollWidth),
+	).toBeLessThanOrEqual(390)
+	await page.getByRole('link', { name: 'Back to credentials' }).click()
+	await expect(
+		page.getByRole('searchbox', { name: 'Search credentials' }),
+	).toHaveValue('TARGET')
+	await expect(page.getByRole('link', { name: /aa_FILLER/ })).toHaveCount(0)
 })

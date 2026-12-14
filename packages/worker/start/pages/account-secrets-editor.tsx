@@ -7,9 +7,10 @@ import type { AccountSecretListItem } from '#universal/loader-data.ts'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
 import { Section } from '../components/layout.tsx'
-import { colors, mq, spacing, typography } from '#universal/styles/tokens.ts'
+import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { SecretEditorFields } from './secret-editor-fields.tsx'
 import {
+	accountDisclosureCss,
 	MetadataGrid,
 	TimestampValue,
 } from './account-management-components.tsx'
@@ -86,92 +87,92 @@ export function SecretEditor(props: SecretEditorProps) {
 		setAllowedPackages,
 		onCancel,
 	} = props
-	return (
-		<form
-			aria-busy={isMutating}
-			method="post"
-			{...passwordManagerIgnoreProps}
-			onSubmit={onSave}
-			css={recordBodyCss}
-		>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2
-					css={{
-						margin: 0,
-						fontSize: typography.fontSize.lg,
-						fontWeight: typography.fontWeight.semibold,
-						color: colors.text,
+	const removalActions = editorState.currentId ? (
+		<>
+			{disconnected ? null : (
+				<Button
+					type="button"
+					disabled={isMutating}
+					aria-label={
+						disconnectArmed
+							? `Confirm disconnect secret "${editorState.name}"`
+							: `Disconnect secret "${editorState.name}"`
+					}
+					title={
+						disconnectArmed
+							? `Click again to clear the value for "${editorState.name}" and keep the record`
+							: `Clear the value for "${editorState.name}" but keep the record and placement. Distinct from Delete.`
+					}
+					variant="secondary"
+					onBlur={onDisconnectReset}
+					onClick={() => {
+						if (disconnectArmed) {
+							onDisconnectReset()
+							onDisconnect()
+						} else onDisconnectArm()
 					}}
 				>
-					{isCreating ? 'New secret' : selectedSecret?.name}
-				</h2>
-				<p css={{ margin: 0, color: colors.textMuted }}>
-					{isCreating
-						? 'Create a new user or package secret.'
-						: disconnected
-							? 'Disconnected. Placement and other metadata remain. Save a value to reconnect into this same record.'
-							: 'Update the secret value and metadata for this entry.'}
-				</p>
-			</div>
-
-			<div
-				css={{
-					display: 'grid',
-					gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-					gap: spacing.md,
-					[mq.mobile]: {
-						gridTemplateColumns: '1fr',
-					},
+					{saveState === 'disconnecting'
+						? 'Disconnecting...'
+						: disconnectArmed
+							? 'Confirm disconnect'
+							: 'Disconnect'}
+				</Button>
+			)}
+			<Button
+				type="button"
+				disabled={isMutating}
+				aria-label={
+					deleteArmed
+						? `Confirm delete secret "${editorState.name}"`
+						: `Delete secret "${editorState.name}"`
+				}
+				title={
+					deleteArmed
+						? `Click again to permanently delete "${editorState.name}"`
+						: `Permanently delete "${editorState.name}" and every record of it, including placement. Distinct from Disconnect.`
+				}
+				variant="danger"
+				onBlur={onDeleteReset}
+				onClick={() => {
+					if (deleteArmed) {
+						onDeleteReset()
+						onDelete()
+					} else onDeleteArm()
 				}}
 			>
-				<Field
-					label="Name"
-					description={
-						selectedSecret &&
-						!isCreating &&
-						editorState.name.trim() !== selectedSecret.name &&
-						editorState.scope === selectedSecret.scope
-							? `Renaming keeps this secret's id, value, grants, package credential mappings, and history. References by name do not follow: update call-map picks and code that names "${selectedSecret.name}" to the new name.`
-							: undefined
-					}
+				{saveState === 'deleting'
+					? 'Deleting...'
+					: deleteArmed
+						? 'Confirm delete'
+						: 'Delete'}
+			</Button>
+		</>
+	) : null
+	const storageAndAccess = (
+		<>
+			{' '}
+			<Field label={onCancel ? 'Where to save it' : 'Scope'}>
+				<Select
+					value={editorState.scope}
+					onChange={(event) => {
+						const scope = event.currentTarget.value as SecretScope
+						setEditorState({
+							...editorState,
+							scope,
+							packageId:
+								scope === 'package'
+									? editorState.packageId || packageOptions[0]?.id || ''
+									: '',
+						})
+					}}
 				>
-					<Input
-						type="text"
-						required
-						value={editorState.name}
-						placeholder="api-token"
-						onInput={(event) => {
-							setEditorState({
-								...editorState,
-								name: event.currentTarget.value,
-							})
-						}}
-					/>
-				</Field>
-
-				<Field label="Scope">
-					<Select
-						value={editorState.scope}
-						onChange={(event) => {
-							const scope = event.currentTarget.value as SecretScope
-							setEditorState({
-								...editorState,
-								scope,
-								packageId:
-									scope === 'package'
-										? editorState.packageId || packageOptions[0]?.id || ''
-										: '',
-							})
-						}}
-					>
-						<option value="user">User</option>
-						{canCreatePackageSecrets ? (
-							<option value="package">Package</option>
-						) : null}
-					</Select>
-				</Field>
-			</div>
-
+					<option value="user">{onCancel ? 'Account' : 'User'}</option>
+					{canCreatePackageSecrets ? (
+						<option value="package">Package</option>
+					) : null}
+				</Select>
+			</Field>
 			{editorState.scope === 'package' ? (
 				<Combobox
 					key={`secret-editor-package:${editorState.packageId}`}
@@ -188,9 +189,93 @@ export function SecretEditor(props: SecretEditorProps) {
 					}}
 				/>
 			) : null}
+			{editorState.scope === 'user' ? (
+				<Section
+					title="Access"
+					description="By default, packages you created or adopted can use this secret. Selecting packages blocks all others and allows the selected packages to change or delete it."
+				>
+					<AllowedPackagesPicker
+						id="secret-allowed-package"
+						defaultAccessLabel="Use default access"
+						placeholder="Search saved packages"
+						options={packageSelectOptions}
+						selected={editorState.allowedPackages}
+						unknownLabel="Unknown package"
+						emptyText="Choose packages to limit access. An empty list restores default access."
+						allSelectedText="All saved packages are already allowed."
+						onChange={setAllowedPackages}
+					/>
+				</Section>
+			) : null}
+		</>
+	)
+	return (
+		<form
+			aria-busy={isMutating}
+			method="post"
+			{...passwordManagerIgnoreProps}
+			onSubmit={onSave}
+			css={[
+				recordBodyCss,
+				onCancel && {
+					width: '100%',
+					maxWidth: '36rem',
+					gridTemplateColumns: 'minmax(0, 1fr)',
+					padding: 0,
+					gap: spacing.sm,
+				},
+			]}
+		>
+			{!onCancel ? (
+				<div css={{ display: 'grid', gap: spacing.xs }}>
+					<h2
+						css={{
+							margin: 0,
+							fontSize: typography.fontSize.lg,
+							fontWeight: typography.fontWeight.semibold,
+							color: colors.text,
+						}}
+					>
+						{isCreating ? 'New secret' : selectedSecret?.name}
+					</h2>
+					<p css={{ margin: 0, color: colors.textMuted }}>
+						{isCreating
+							? 'Create a new user or package secret.'
+							: disconnected
+								? 'Disconnected. Placement and other metadata remain. Save a value to reconnect into this same record.'
+								: 'Update the secret value and metadata for this entry.'}
+					</p>
+				</div>
+			) : null}
+			<Field
+				label="Name"
+				description={
+					selectedSecret &&
+					!isCreating &&
+					editorState.name.trim() !== selectedSecret.name &&
+					editorState.scope === selectedSecret.scope
+						? 'Renaming keeps access and history. Update anything that looks up this secret by its old name.'
+						: undefined
+				}
+			>
+				<Input
+					type="text"
+					required
+					value={editorState.name}
+					placeholder="api-token"
+					onInput={(event) => {
+						setEditorState({
+							...editorState,
+							name: event.currentTarget.value,
+						})
+					}}
+				/>
+			</Field>
 
 			<SecretEditorFields
+				sitesBoundToValue={selectedSecret?.sitesBoundToValue === true}
 				autoFocusKey={secretValueAutofocusKey}
+				compact={Boolean(onCancel)}
 				description={editorState.description}
 				onDescriptionChange={(description) => {
 					setEditorState({
@@ -229,25 +314,19 @@ export function SecretEditor(props: SecretEditorProps) {
 				allowedHostsListName="allowed-hosts"
 			/>
 
-			{editorState.scope === 'user' ? (
-				<Section
-					title="Access"
-					description="Self-authored and adopted packages can already read and use this secret. Choose selected packages to grant an unadopted community fork, or to let a package update or delete this secret. Sending the secret to a site still needs a host under Advanced details."
+			{onCancel ? (
+				<details
+					css={[accountDisclosureCss, { fontSize: typography.fontSize.sm }]}
 				>
-					<AllowedPackagesPicker
-						id="secret-allowed-package"
-						placeholder="Search saved packages"
-						options={packageSelectOptions}
-						selected={editorState.allowedPackages}
-						unknownLabel="Unknown package"
-						emptyText="No extra package grants. Self-authored and adopted packages can still read and use this secret."
-						allSelectedText="All saved packages are already allowed."
-						onChange={setAllowedPackages}
-					/>
-				</Section>
-			) : null}
-
-			{selectedSecret ? (
+					<summary>Storage and package access</summary>
+					<div css={{ display: 'grid', gap: spacing.md }}>
+						{storageAndAccess}
+					</div>
+				</details>
+			) : (
+				storageAndAccess
+			)}
+			{selectedSecret && !onCancel ? (
 				<MetadataGrid
 					items={[
 						{
@@ -293,69 +372,22 @@ export function SecretEditor(props: SecretEditorProps) {
 						Cancel
 					</Button>
 				) : null}
-				{editorState.currentId ? (
-					<>
-						{disconnected ? null : (
-							<Button
-								type="button"
-								disabled={isMutating}
-								aria-label={
-									disconnectArmed
-										? `Confirm disconnect secret "${editorState.name}"`
-										: `Disconnect secret "${editorState.name}"`
-								}
-								title={
-									disconnectArmed
-										? `Click again to clear the value for "${editorState.name}" and keep the record`
-										: `Clear the value for "${editorState.name}" but keep the record and placement. Distinct from Delete.`
-								}
-								variant="secondary"
-								onBlur={onDisconnectReset}
-								onClick={() => {
-									if (disconnectArmed) {
-										onDisconnectReset()
-										onDisconnect()
-									} else onDisconnectArm()
-								}}
-							>
-								{saveState === 'disconnecting'
-									? 'Disconnecting...'
-									: disconnectArmed
-										? 'Confirm disconnect'
-										: 'Disconnect'}
-							</Button>
-						)}
-						<Button
-							type="button"
-							disabled={isMutating}
-							aria-label={
-								deleteArmed
-									? `Confirm delete secret "${editorState.name}"`
-									: `Delete secret "${editorState.name}"`
-							}
-							title={
-								deleteArmed
-									? `Click again to permanently delete "${editorState.name}"`
-									: `Permanently delete "${editorState.name}" and every record of it, including placement. Distinct from Disconnect.`
-							}
-							variant="danger"
-							onBlur={onDeleteReset}
-							onClick={() => {
-								if (deleteArmed) {
-									onDeleteReset()
-									onDelete()
-								} else onDeleteArm()
-							}}
-						>
-							{saveState === 'deleting'
-								? 'Deleting...'
-								: deleteArmed
-									? 'Confirm delete'
-									: 'Delete'}
-						</Button>
-					</>
-				) : null}
+				{!onCancel ? removalActions : null}
 			</div>
+			{onCancel && removalActions ? (
+				<details
+					css={[accountDisclosureCss, { fontSize: typography.fontSize.sm }]}
+				>
+					<summary>Disconnect or delete</summary>
+					<p>
+						Disconnecting clears the saved value and keeps your settings.
+						Deleting permanently removes this credential and its settings.
+					</p>
+					<div css={{ display: 'flex', flexWrap: 'wrap', gap: spacing.sm }}>
+						{removalActions}
+					</div>
+				</details>
+			) : null}
 		</form>
 	)
 }
