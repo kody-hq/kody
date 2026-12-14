@@ -374,8 +374,12 @@ export async function deliverPackageEvent(input: {
 				target.sourceOrg &&
 				response.status === 409 &&
 				readInvocationError(response).code === sourceRevisionChangedErrorCode
-			)
+			) {
+				retryableInfrastructureErrors.push(
+					new Error('The subscriber revision changed during event delivery.'),
+				)
 				continue
+			}
 			const retryableCode =
 				readPreExecutionPackageInvocationInfrastructureCode(response)
 			const deferral = input.deferInProgressInvocations

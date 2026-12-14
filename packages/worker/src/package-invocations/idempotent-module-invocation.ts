@@ -528,9 +528,7 @@ export async function invokeSavedPackageModule(input: {
 		notFoundCode: input.notFoundCode,
 		runtimeInvokeDepth: input.runtimeInvokeDepth,
 		disallowOfflineQueue: input.disallowOfflineQueue,
-		...(input.pinnedSubscriptionCommit
-			? { sourceRevision: { pinnedCommit: input.pinnedSubscriptionCommit } }
-			: {}),
+		pinnedSubscriptionCommit: input.pinnedSubscriptionCommit,
 		waitUntil: input.waitUntil,
 		preloadedModuleArtifact: input.preloadedModuleArtifact,
 		executorTimeoutMs: input.executorTimeoutMs,

@@ -168,6 +168,29 @@ test('a cross-org event without membership does not load the manifest or run a h
 	expect(mocks.invoke).not.toHaveBeenCalled()
 })
 
+test('a revision conflict retries delivery and discovers the new subscription', async () => {
+	const { addMembership, deliver } = await setup()
+	addMembership()
+	mocks.invoke.mockResolvedValueOnce({
+		status: 409,
+		body: { error: { code: 'source_revision_changed' } },
+	})
+	await expect(deliver()).rejects.toThrow(
+		'Package event dispatch was incomplete.',
+	)
+	mocks.loadServingManifest.mockResolvedValueOnce({
+		...(await mocks.loadServingManifest()),
+		source: { published_commit: 'new-commit' },
+	})
+	await expect(deliver()).resolves.toMatchObject({ delivered: 1 })
+	expect(mocks.invoke).toHaveBeenLastCalledWith(
+		expect.objectContaining({ pinnedSubscriptionCommit: 'new-commit' }),
+	)
+	expect(mocks.invoke.mock.calls[0]?.[0].idempotencyKey).toBe(
+		mocks.invoke.mock.calls[1]?.[0].idempotencyKey,
+	)
+})
+
 test('revocation after discovery prevents delivery and stays denied on redelivery', async () => {
 	const { addMembership, revokeMembership, deliver } = await setup()
 	addMembership()
