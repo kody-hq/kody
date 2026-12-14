@@ -10,6 +10,7 @@ import {
 	type OrgTransferFinding,
 } from '#worker/org-transfer/findings.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import {
 	resolveOrg,
 	runOrgResourceTransfer,
@@ -1532,6 +1533,13 @@ class OrgTransferApplyWorkflowBase extends WorkflowEntrypoint<
 	Env,
 	OrgTransferApplyPayload | PackageTransferDryRunPayload
 > {
+	constructor(ctx: ExecutionContext, env: Env) {
+		super(
+			ctx,
+			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+		)
+	}
+
 	override async run(
 		event: WorkflowEvent<
 			OrgTransferApplyPayload | PackageTransferDryRunPayload

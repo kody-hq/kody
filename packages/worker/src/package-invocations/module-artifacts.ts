@@ -106,6 +106,7 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 	slug: string
 	boundPackageId?: string
 	load?: () => Promise<PackageAppSlugLookup | null>
+	retainLoaded?: () => boolean
 }): Promise<PackageAppSlugLookup | null> {
 	// Routing, visit authorization, and serving each resolve the slug; the
 	// request memo shares one lookup, miss included, which the freshness cache
@@ -122,6 +123,7 @@ export async function resolveSavedPackageForPackageAppSlug(input: {
 				userId: input.userId,
 				slug: input.slug,
 				...(input.boundPackageId && { boundPackageId: input.boundPackageId }),
+				retainLoaded: input.retainLoaded,
 				load:
 					input.load ??
 					(async () => {

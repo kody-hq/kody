@@ -36,6 +36,7 @@ import {
 import { fetchPackagePreviewMock } from '#worker/package-previews/mock-outbound.ts'
 import { createPackageStorageAccessDeniedMessage } from '#worker/storage-runner.ts'
 import { gatewayErrorResponse } from '#mcp/sandbox-rpc-outcome.ts'
+import { withPackageAppAdmissionWrites } from './package-app-admission-writes.ts'
 
 export class PackageAppBridgeCore {
 	protected readonly ctx: ExecutionContext<PackageAppRuntimeBridgeProps>
@@ -43,7 +44,7 @@ export class PackageAppBridgeCore {
 
 	constructor(ctx: ExecutionContext, env: Env) {
 		this.ctx = ctx as ExecutionContext<PackageAppRuntimeBridgeProps>
-		this.env = env
+		this.env = withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work))
 	}
 
 	protected readonly credentialClientTools = new Map<

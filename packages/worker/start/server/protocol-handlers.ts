@@ -13,7 +13,7 @@ import {
 import { createAppleAppSiteAssociationHandler } from '#app/desktop-app-links.ts'
 import { createDesktopDownloadHandler } from '#app/handlers/desktop-download.ts'
 import { createHealthHandler } from '#app/handlers/health.ts'
-import { createHealthComponentsHandler } from '#app/handlers/health-components.ts'
+import { handleHealthComponentsRequest } from '#app/handlers/health-components.ts'
 import { createSentryTunnelHandler } from '#app/handlers/sentry-tunnel.ts'
 import { createOgPageImageHandler } from '#app/handlers/og-page-image.ts'
 import {
@@ -123,19 +123,8 @@ export const desktopDownloadHttp = async <T>({
 export const healthHttp = ({ request }: { request: Request; params: {} }) =>
 	createHealthHandler(getStartRequestEnv())({ request })
 
-const healthCollectors = new WeakMap<
-	Env,
-	ReturnType<typeof createHealthComponentsHandler>
->()
-export const healthComponentsHttp = () => {
-	const bindings = getStartRequestEnv()
-	let collector = healthCollectors.get(bindings)
-	if (!collector) {
-		collector = createHealthComponentsHandler(bindings)
-		healthCollectors.set(bindings, collector)
-	}
-	return collector()
-}
+export const healthComponentsHttp = () =>
+	handleHealthComponentsRequest(getStartRequestEnv())
 
 export const sentryTunnelHttp = ({
 	request,

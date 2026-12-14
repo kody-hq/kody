@@ -10,6 +10,12 @@ import type { ScheduledLaneMessage } from '@kody-internal/shared/jobs/scheduled-
 import type { PacedRestoreDrillCheckpoint } from '@kody-internal/shared/backup-d1-paced-drill-alert.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
+import {
+	flushPackageAppAdmissionInvalidations,
+	prunePackageAppAdmissionCacheKeys,
+} from '#worker/package-runtime/package-app-admission-invalidation.ts'
+import { deferWork, runWithDeferredWork } from '#worker/deferred-work.ts'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
 import { runScheduledLaneWithFailureIsolation } from '#worker/scheduled/scheduled-lanes.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
@@ -37,6 +43,13 @@ class JobsHostEntrypoint
 	extends WorkerEntrypoint<Env>
 	implements JobsHostContract
 {
+	constructor(ctx: ExecutionContext, env: Env) {
+		super(
+			ctx,
+			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+		)
+	}
+
 	async runDueJobsForUser(input: {
 		userId: OwnerId
 	}): Promise<RunDueJobsResult> {
@@ -89,6 +102,19 @@ class JobsHostEntrypoint
 	async runScheduledLane(
 		message: ScheduledLaneMessage,
 	): Promise<'completed' | 'd1_lock_contention' | 'failed'> {
+		if (message.lane === 'data_backfills' && this.env.BUNDLE_ARTIFACTS_KV) {
+			runWithDeferredWork(
+				(promise) => this.ctx.waitUntil(promise),
+				() =>
+					deferWork('package-app-admission-sweep-failed', async () => {
+						await flushPackageAppAdmissionInvalidations({
+							db: this.env.APP_DB,
+							kv: this.env.BUNDLE_ARTIFACTS_KV,
+						})
+						await prunePackageAppAdmissionCacheKeys(this.env.APP_DB)
+					}),
+			)
+		}
 		return runWithDynamicWorkerEvaluationBudget(
 			async () =>
 				await runScheduledLaneWithFailureIsolation({

@@ -10,6 +10,7 @@ import {
 	renderWithReplicaReads,
 } from '#worker/d1-replica-reads.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
@@ -954,29 +955,42 @@ function createProviderOwnedPathExceptionResponse(
 }
 
 const workerHandler = {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return runWithDynamicWorkerEvaluationBudget(() => {
-			const resolveCustomHostname = createVerifiedCustomHostnameResolver(
-				request,
-				env,
-			)
-			const serve = () =>
-				fetchWithDynamicWorkerBudget(request, env, ctx, resolveCustomHostname)
-			if (env.RUNTIME_WORKER) return serve()
-			return withPackageHostHttps({
-				request,
-				env,
-				isVerifiedCustomHostname: async () =>
-					Boolean(await resolveCustomHostname()),
-				serve,
-			})
-		})
+	async fetch(request: Request, bindings: Env, ctx: ExecutionContext) {
+		const env = withPackageAppAdmissionWrites(bindings)
+		return runWithDeferredWork(
+			(work) => ctx.waitUntil(work),
+			() =>
+				runWithDynamicWorkerEvaluationBudget(() => {
+					const resolveCustomHostname = createVerifiedCustomHostnameResolver(
+						request,
+						env,
+					)
+					const serve = () =>
+						fetchWithDynamicWorkerBudget(
+							request,
+							env,
+							ctx,
+							resolveCustomHostname,
+						)
+					if (env.RUNTIME_WORKER) return serve()
+					return withPackageHostHttps({
+						request,
+						env,
+						isVerifiedCustomHostname: async () =>
+							Boolean(await resolveCustomHostname()),
+						serve,
+					})
+				}),
+		)
 	},
 	async email(
 		message: ForwardableEmailMessage,
-		env: Env,
+		bindings: Env,
 		ctx: ExecutionContext,
 	) {
+		const env = withPackageAppAdmissionWrites(bindings, (work) =>
+			ctx.waitUntil(work),
+		)
 		await runWithDynamicWorkerEvaluationBudget(async () => {
 			// Let storage/transient failures throw so Email Routing does not
 			// acknowledge the message (retryable). Permanent rejects use
@@ -984,7 +998,14 @@ const workerHandler = {
 			await handleInboundEmail(message, env, ctx)
 		})
 	},
-	async queue(batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext) {
+	async queue(
+		batch: MessageBatch<unknown>,
+		bindings: Env,
+		ctx: ExecutionContext,
+	) {
+		const env = withPackageAppAdmissionWrites(bindings, (work) =>
+			ctx.waitUntil(work),
+		)
 		await runWithDynamicWorkerEvaluationBudget(
 			async () => await handleQueueBatch(batch, env, ctx),
 		)

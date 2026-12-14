@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	collectHealthComponents,
 	createHealthComponentsHandler,
+	handleHealthComponentsRequest,
 	healthComponentIds,
 	type HealthComponentsReport,
 } from '#app/handlers/health-components.ts'
@@ -222,6 +223,25 @@ test('health components handler memoizes, coalesces in-flight work, and returns 
 		'health-component-failed',
 		expect.any(String),
 	)
+})
+
+test('health components reuse a report across request proxies only for the same bindings and build', async () => {
+	let prepareCalls = 0
+	const bindings = createHealthyBindings({
+		APP_DB: d1(healthyQuery, () => prepareCalls++),
+	})
+	const request = (env: typeof bindings) =>
+		handleHealthComponentsRequest(new Proxy(env, {}))
+	const first = await request(bindings)
+	expect(await (await request(bindings)).json()).toEqual(await first.json())
+	expect(prepareCalls).toBe(1)
+
+	await request({ ...bindings, OAUTH_KV: kv(async () => null) })
+	expect(prepareCalls).toBe(2)
+
+	const newBuild = await request({ ...bindings, APP_COMMIT_SHA: 'def456' })
+	expect(await newBuild.json()).toMatchObject({ commitSha: 'def456' })
+	expect(prepareCalls).toBe(3)
 })
 
 test('hung execute-evidence KV read fails open as unknown and does not block components', async () => {

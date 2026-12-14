@@ -117,23 +117,32 @@ export async function resolveCurrentPackageAppOwner(input: {
 export async function resolvePackageAppOrgOwnerByHandle(input: {
 	env: Env
 	handle: string
-	load?: () => Promise<PackageAppOrgOwner | null>
+	load?: () => Promise<{ org: PackageAppOrgOwner | null; retain: boolean }>
 }): Promise<PackageAppOrgOwner | null> {
 	const cacheKey = input.handle.trim().toLowerCase()
+	const loadAdmission = input.load
 	// One package-app request resolves its handle from several steps (profile
 	// app check, retired slug redirect, serve). The request memo keeps a miss
 	// to one handle and org read per request.
 	return await memoizePerRequest({
 		key: `package-app-org-owner:${cacheKey}`,
 		load: () =>
-			packageAppOrgOwnerCache.getOrCreate({
-				cacheKey,
-				create: async () => {
-					const org = await (input.load?.() ?? loadPackageAppOrgOwner(input))
-					if (!org) packageAppOrgOwnerCache.delete(cacheKey)
-					return org
-				},
-			}),
+			loadAdmission
+				? packageAppOrgOwnerCache.getOrLoadSettled({
+						cacheKey,
+						load: async () => {
+							const { org, retain } = await loadAdmission()
+							return { value: org, retain: org !== null && retain }
+						},
+					})
+				: packageAppOrgOwnerCache.getOrCreate({
+						cacheKey,
+						create: async () => {
+							const org = await loadPackageAppOrgOwner(input)
+							if (!org) packageAppOrgOwnerCache.delete(cacheKey)
+							return org
+						},
+					}),
 	})
 }
 
