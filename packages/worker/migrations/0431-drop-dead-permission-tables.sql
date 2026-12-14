@@ -15,7 +15,7 @@ WITH live_grants AS (
 	FROM grants
 	WHERE deleted_at IS NULL
 ), ranked_grants AS (
-	SELECT id, expires_at, active, allow_unmappable_credential_changes,
+	SELECT id, expires_at, active, origin, allow_unmappable_credential_changes,
 		FIRST_VALUE(id) OVER survivor_order AS survivor_id,
 		FIRST_VALUE(expires_at) OVER survivor_order AS survivor_expires_at,
 		COUNT(*) OVER grant_key AS group_size
@@ -27,7 +27,7 @@ WITH live_grants AS (
 			(backfill_source IS NOT NULL), created_at, id
 	)
 )
-SELECT id, survivor_id, allow_unmappable_credential_changes,
+SELECT id, survivor_id, origin, allow_unmappable_credential_changes,
 	id <> survivor_id AND active
 		AND (expires_at IS NULL OR (survivor_expires_at IS NOT NULL AND expires_at >= survivor_expires_at)) AS contributes
 FROM ranked_grants
@@ -38,6 +38,15 @@ SELECT duplicate.survivor_id, gp.permission
 FROM __migration_duplicate_grants AS duplicate
 JOIN grant_permissions AS gp ON gp.grant_id = duplicate.id
 WHERE duplicate.contributes;
+
+-- Preserve the transfer blocker for manually granted access.
+UPDATE grants
+SET origin = 'manual', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE origin = 'created' AND id IN (
+	SELECT survivor_id
+	FROM __migration_duplicate_grants
+	WHERE contributes AND origin = 'manual'
+);
 
 UPDATE grants
 SET allow_unmappable_credential_changes = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')

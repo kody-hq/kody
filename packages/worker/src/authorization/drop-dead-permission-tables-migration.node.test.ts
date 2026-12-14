@@ -167,6 +167,42 @@ test('a permanent backfilled grant survives a temporary manual grant', () => {
 	).toEqual([{ permission: 'secret:write' }])
 })
 
+test('only contributing manual grants change a creator survivor to manual origin', () => {
+	using db = new DatabaseSync(':memory:')
+	applyAllMigrations(db, directory, { before: migration })
+	db.exec(`
+		INSERT INTO grants (
+			id, org_id, resource_type, resource_id, subject_type, subject_id,
+			preset, created_by_user_id, created_at, updated_at, origin, backfill_source, expires_at
+		) VALUES
+			('creator-mixed', 'org', 'package', 'mixed', 'user', 'person', 'manage', 'person', 'now', 'now', 'created', NULL, NULL),
+			('manual-mixed', 'org', 'package', 'mixed', 'user', 'person', NULL, 'person', 'now', 'now', 'manual', 'first', NULL),
+			('creator-only', 'org', 'package', 'creator-only', 'user', 'person', 'manage', 'person', 'now', 'now', 'created', NULL, NULL),
+			('manual-shorter', 'org', 'package', 'creator-only', 'user', 'person', NULL, 'person', 'now', 'now', 'manual', 'first', '2999-01-01T00:00:00.000Z');
+		INSERT INTO grant_permissions (grant_id, permission) VALUES
+			('creator-mixed', 'package:read'),
+			('manual-mixed', 'package:execute'),
+			('creator-only', 'package:read'),
+			('manual-shorter', 'package:execute');
+	`)
+
+	db.exec(readFileSync(new URL(migration, directory), 'utf8'))
+
+	expect(
+		db
+			.prepare(`
+				SELECT g.id, g.origin, gp.permission
+				FROM grants g JOIN grant_permissions gp ON gp.grant_id = g.id
+				WHERE g.deleted_at IS NULL ORDER BY g.id, gp.permission
+			`)
+			.all(),
+	).toEqual([
+		{ id: 'creator-mixed', origin: 'manual', permission: 'package:execute' },
+		{ id: 'creator-mixed', origin: 'manual', permission: 'package:read' },
+		{ id: 'creator-only', origin: 'created', permission: 'package:read' },
+	])
+})
+
 test('retiring the permission cutover soft-deletes duplicate live grants and invalidates affected org access', () => {
 	using db = new DatabaseSync(':memory:')
 	applyAllMigrations(db, directory, { before: migration })
