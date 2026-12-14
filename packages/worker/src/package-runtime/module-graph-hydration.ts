@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
