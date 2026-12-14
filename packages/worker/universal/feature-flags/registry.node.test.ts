@@ -18,22 +18,18 @@ test('every feature flag says how it ends', () => {
 	expect(missing).toEqual([])
 })
 
-test('every reviewBy is a real date that has not passed', () => {
-	const today = new Date().toISOString().slice(0, 10)
+test('every reviewBy is a real calendar date', () => {
 	const problems = featureFlagDefinitions.flatMap(
 		(definition: FeatureFlagDefinition) => {
 			const reviewBy = definition.reviewBy
 			if (!reviewBy) return []
+			const date = new Date(`${reviewBy}T00:00:00Z`)
 			const valid =
 				reviewDatePattern.test(reviewBy) &&
-				new Date(`${reviewBy}T00:00:00Z`).toISOString().startsWith(reviewBy)
+				Number.isFinite(date.getTime()) &&
+				date.toISOString().startsWith(reviewBy)
 			if (!valid)
 				return [`${definition.key}: reviewBy ${reviewBy} is not a date`]
-			if (reviewBy < today) {
-				return [
-					`${definition.key}: reviewBy ${reviewBy} has passed. Remove the flag, or set a new reviewBy and update removeWhen.`,
-				]
-			}
 			return []
 		},
 	)

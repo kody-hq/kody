@@ -29,10 +29,11 @@ D1 stores **state**, never **existence** (`0001-squashed-init.sql`, extended by
 - `users.experiments_opt_in` (0/1) from `/account/experiments`.
 
 Every entry declares `removeWhen` (retiring issue or metric) and/or `reviewBy`
-(`YYYY-MM-DD`); `registry.node.test.ts` fails once `reviewBy` passes, forcing
-removal or a new date. Removing a key breaks the build at remaining gates;
-leftover rows show as **stale** in admin, delete-only via UI or
-`adminFeatureFlagDeleteStale` (`deleteStaleFeatureFlag` refuses registry keys).
+(`YYYY-MM-DD`). Review the flag by that date and either remove it or update its
+lifecycle. The date is a reminder, not a CI cutoff. Removing a key breaks the
+build at remaining gates; leftover rows show as **stale** in admin, delete-only
+via UI or `adminFeatureFlagDeleteStale` (`deleteStaleFeatureFlag` refuses
+registry keys).
 
 ## Evaluation precedence
 

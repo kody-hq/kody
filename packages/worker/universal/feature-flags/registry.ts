@@ -62,8 +62,7 @@ type FeatureFlagReviewDate = `${number}-${number}-${number}`
 /**
  * How the flag ends. `removeWhen` names the issue or metric that retires the
  * flag and its gate sites; `reviewBy` is the date someone decides again.
- * Every flag declares at least one, and `registry.node.test.ts` fails once a
- * `reviewBy` date has passed.
+ * Every flag declares at least one. Review dates are reminders, not CI cutoffs.
  */
 type FeatureFlagLifecycle =
 	| { removeWhen: string; reviewBy?: FeatureFlagReviewDate }

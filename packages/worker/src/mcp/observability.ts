@@ -83,11 +83,6 @@ export type McpObservabilityPayload = {
 	 */
 	callerError?: boolean
 	registeredCapabilityCount?: number
-	/**
-	 * Names of input fields a capability call sent that its schema does not
-	 * know and dropped. Names only, never values.
-	 */
-	ignoredInputFields?: Array<string>
 	errorName?: string
 	errorMessage?: string
 	message?: string

@@ -79,11 +79,6 @@ plain objects (other schemas decide themselves). Rejections name the field,
 suggest the closest (`packageId is not a parameter; did you mean package_id?`)
 and list valid fields.
 
-- Read-only and `admin` capabilities reject unknown fields.
-- Others: before 2026-12-14 (America/Denver) the handler gets parsed input
-  without them and the success `mcp-event` records their names (not values) as
-  `ignoredInputFields`; from that date they are rejected.
-
 ### Role-gated capabilities
 
 Capabilities are public to authenticated callers by default; add `requiredRole`

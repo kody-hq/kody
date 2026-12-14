@@ -241,46 +241,31 @@ test('an admin capability that writes rejects an unknown input field', async () 
 	expect(handler).not.toHaveBeenCalled()
 })
 
-test('a writing capability logs dropped field names until the rejection date, then rejects', async () => {
+test('a writing capability rejects unknown fields without logging their values', async () => {
 	const { capability, handler } = defineUnknownFieldCapability({
 		readOnly: false,
 		domain: 'packages',
 	})
 	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
-	vi.useFakeTimers({ toFake: ['Date'] })
 	try {
-		vi.setSystemTime(new Date('2026-12-13T23:59:00-07:00'))
-		await expect(
-			capability.handler(
-				{ package_id: 'github', extra: 'secret-value' } as never,
-				createCapabilityContext(),
-			),
-		).resolves.toEqual({ package_id: 'github' })
-		expect(handler).toHaveBeenCalledWith(
-			{ package_id: 'github' },
-			expect.anything(),
-		)
-		const logged = info.mock.calls
-			.filter(([label]) => label === 'mcp-event')
-			.map(([, line]) => String(line))
-		expect(logged).toHaveLength(1)
-		expect(JSON.parse(logged[0] ?? '')).toMatchObject({
-			capabilityName: 'packageThing',
-			outcome: 'success',
-			ignoredInputFields: ['extra'],
-		})
-		expect(logged[0]).not.toContain('secret-value')
-
-		vi.setSystemTime(new Date('2026-12-14T00:00:00-07:00'))
 		await expect(
 			capability.handler(
 				{ package_id: 'github', extra: 'secret-value' } as never,
 				createCapabilityContext(),
 			),
 		).rejects.toThrow('extra is not a parameter.')
-		expect(handler).toHaveBeenCalledTimes(1)
+		expect(handler).not.toHaveBeenCalled()
+		const logged = info.mock.calls
+			.filter(([label]) => label === 'mcp-event')
+			.map(([, line]) => String(line))
+		expect(logged).toHaveLength(1)
+		expect(JSON.parse(logged[0] ?? '')).toMatchObject({
+			capabilityName: 'packageThing',
+			outcome: 'failure',
+			failurePhase: 'parse_input',
+		})
+		expect(logged[0]).not.toContain('secret-value')
 	} finally {
-		vi.useRealTimers()
 		info.mockRestore()
 	}
 })
