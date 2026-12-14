@@ -98,6 +98,7 @@ export type LogRecord = {
 	maxSourceBytes?: number
 	blobsVerified?: number
 	r2Calls?: number
+	elapsedMs?: number
 	maxStatementBytes?: number
 	oversizedStatementCount?: number
 	attempt?: number

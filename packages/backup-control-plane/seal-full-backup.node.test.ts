@@ -560,6 +560,105 @@ function scanLogs(spy: { mock: { calls: Array<Array<unknown>> } }) {
 		.filter((record) => record.event === 'full-backup-seal-scan-stopped')
 }
 
+test('a scan yields at ten minutes and the next quarter hour resumes from immutable copies', async () => {
+	const consoleLog = vi
+		.spyOn(console, 'log')
+		.mockImplementation(() => undefined)
+	const bucket = new MemoryBucket()
+	bucket.enableLockPolicy()
+	const day = '2026-07-22'
+	const seeded = await seedCompleteDay(bucket, day)
+	const keys = sealedDumpKeys(day)
+	const put = bucket.put.bind(bucket)
+	let elapsed = 0
+	const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+	bucket.put = async (key, value, options) => {
+		const result = await put(key, value, options)
+		if (key === keys.storage) elapsed = 600_000
+		return result
+	}
+	const get = vi.spyOn(bucket, 'get')
+
+	try {
+		await sealRecentCompleteDays(seeded.env, new Date(`${day}T08:30:00Z`), 1)
+		assert.equal(await seeded.sealedManifest(), null)
+		assert.ok(await bucket.head(keys.storage))
+		assert.equal(await bucket.head(keys.mailbox), null)
+		assert.deepEqual(scanLogs(consoleLog), [
+			{
+				event: 'full-backup-seal-scan-stopped',
+				status: 'success',
+				day,
+				errorCode: 'seal-scan-wall-budget-exhausted',
+				r2Calls: scanLogs(consoleLog)[0]?.r2Calls,
+				elapsedMs: 600_000,
+			},
+		])
+		get.mockClear()
+		await sealRecentCompleteDays(seeded.env, new Date(`${day}T08:45:00Z`), 1)
+		assert.equal((await seeded.sealedManifest())?.payload.day, day)
+		assert.ok(
+			!get.mock.calls.some(
+				([key]) => key === stagingStorageDumpKey(day, 'user-storage-1'),
+			),
+		)
+		assert.equal(
+			bucket.puts.filter(({ key }) => key === keys.storage).length,
+			1,
+		)
+	} finally {
+		clock.mockRestore()
+		get.mockRestore()
+		consoleLog.mockRestore()
+	}
+})
+
+test('the late full-seal alert starts at 09:00 without blocking a quarter-hour retry', async () => {
+	const consoleError = vi
+		.spyOn(console, 'error')
+		.mockImplementation(() => undefined)
+	const consoleLog = vi
+		.spyOn(console, 'log')
+		.mockImplementation(() => undefined)
+	const alert = vi.mocked(captureFullSealBlocked)
+	alert.mockClear()
+	const bucket = new MemoryBucket()
+	const day = '2026-07-22'
+	const seeded = await seedCompleteDay(bucket, day)
+	usePacedOnlySources(seeded.env)
+	await putPacedSeal(bucket, jobsSource, day)
+
+	try {
+		await sealRecentCompleteDays(seeded.env, new Date(`${day}T08:45:00Z`), 1)
+		assert.equal(alert.mock.calls.length, 0)
+		await sealRecentCompleteDays(seeded.env, new Date(`${day}T09:00:00Z`), 1)
+		assert.deepEqual(alert.mock.calls, [
+			[{ day, reason: 'full-seal-deadline-missed' }],
+		])
+		assert.ok(
+			consoleError.mock.calls.some(([line]) =>
+				String(line).includes('full-seal-deadline-missed'),
+			),
+		)
+		await putPacedSeal(bucket, auditSource, day)
+		await sealRecentCompleteDays(seeded.env, new Date(`${day}T09:15:00Z`), 1)
+		assert.equal((await seeded.sealedManifest())?.payload.day, day)
+		alert.mockClear()
+		const get = vi.spyOn(bucket, 'get')
+		await sealRecentCompleteDays(seeded.env, new Date(`${day}T10:00:00Z`), 1)
+		assert.equal(alert.mock.calls.length, 0)
+		assert.deepEqual(
+			get.mock.calls.map(([key]) => key),
+			[sealedFullManifestKey(day)],
+		)
+		get.mockRestore()
+	} finally {
+		alert.mockClear()
+		consoleError.mockRestore()
+		consoleLog.mockRestore()
+	}
+})
+
 test('a scan with more work than its R2 call budget stops cleanly and the next run finishes', async () => {
 	const consoleLog = vi
 		.spyOn(console, 'log')
@@ -583,7 +682,7 @@ test('a scan with more work than its R2 call budget stops cleanly and the next r
 	const bucket = new MemoryBucket()
 	const today = await seedCompleteDay(bucket, '2026-07-22')
 	const yesterday = await seedCompleteDay(bucket, '2026-07-21')
-	const scheduledAt = new Date('2026-07-22T13:00:00.000Z')
+	const scheduledAt = new Date('2026-07-22T08:00:00.000Z')
 	const budget = oneDayCalls + 3
 
 	await sealRecentCompleteDays(today.env, scheduledAt, 2, budget)

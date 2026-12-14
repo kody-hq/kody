@@ -74,7 +74,7 @@ export function captureFullSealBlocked(input: {
 }
 
 /**
- * The hourly seal scan hit the Workers per-invocation subrequest limit even
+ * The seal scan hit the Workers per-invocation subrequest limit even
  * though its own R2 call budget had room: the budget no longer fits under
  * `limits.subrequests` next to the rest of the invocation.
  */

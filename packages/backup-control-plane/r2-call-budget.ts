@@ -26,9 +26,11 @@ export type R2CallBudget = {
 export function createR2CallBudget(
 	bucket: R2Bucket,
 	limit: number,
+	beforeCall?: () => void,
 ): R2CallBudget {
 	let used = 0
 	const spend = () => {
+		beforeCall?.()
 		if (used >= limit) {
 			throw new BackupError(
 				'r2-call-budget-exhausted',

@@ -756,7 +756,7 @@ export async function sealFullBackupDay(
 		) {
 			throw error
 		}
-		// A concurrent seal (hourly cron and the operator workflow) can sign a
+		// A concurrent seal (cron and the operator workflow) can sign a
 		// different sealedAt for the same bytes. Keep the manifest that landed.
 		const winner = await readFullManifest(env.BACKUP_BUCKET, manifestKey)
 		if (
@@ -785,23 +785,22 @@ export async function sealFullBackupDay(
 }
 
 /**
- * How many UTC days (including today) the hourly seal scan covers. Must be
+ * How many UTC days (including today) the seal scan covers. Must be
  * ≥ `drExportCatchUpLookbackDays + 2` so the oldest catch-up day remains
- * eligible after midnight when a summary lands after the final `:45` scan
+ * eligible after midnight when a summary lands after the final scan
  * of the previous UTC day (lookback 14 → today+14 = 15 calendar days;
  * +1 more day covers that overnight gap).
  */
 export const sealRecentCompleteDayCount = 16
 
 /**
- * R2 calls one hourly scan may spend. A first-time seal of one production
- * day is under 10,000 calls (2026-11-18: 5,548 blob HEADs plus the dump
- * copies), so this fits at least one full day, and stays well under the
- * worker's `limits.subrequests`, which the freshness lane in the same
- * invocation shares. Sealing is resumable (copied objects are skipped by a
- * size HEAD), so a scan that runs out stops and the next hour continues.
+ * R2 calls one scan may spend, including retries. Completed immutable copies
+ * are skipped by size HEAD on the next run.
  */
 const sealScanR2CallBudget = 20_000
+// Leave five minutes for in-flight R2 calls and cleanup before the cron limit.
+const sealScanWallBudgetMs = 10 * 60_000
+const fullSealDeadlineUtcHour = 9
 
 /**
  * Seals unsealed days in the lookback, newest first. Pass the raw bucket:
@@ -813,14 +812,38 @@ export async function sealRecentCompleteDays(
 	dayCount = sealRecentCompleteDayCount,
 	r2CallBudget = sealScanR2CallBudget,
 ): Promise<void> {
-	const budget = createR2CallBudget(env.BACKUP_BUCKET, r2CallBudget)
+	const startedAt = performance.now()
+	const budget = createR2CallBudget(env.BACKUP_BUCKET, r2CallBudget, () => {
+		if (performance.now() - startedAt >= sealScanWallBudgetMs) {
+			throw new BackupError(
+				'seal-scan-wall-budget-exhausted',
+				'Full seal scan reached its elapsed-time budget',
+			)
+		}
+	})
 	const scanEnv = { ...env, BACKUP_BUCKET: retryingR2Bucket(budget.bucket) }
 	const errors: Array<unknown> = []
 	for (let offset = 0; offset < dayCount; offset += 1) {
 		const date = new Date(scheduledAt)
 		date.setUTCDate(date.getUTCDate() - offset)
 		const day = utcDay(date)
+		const checkDeadline =
+			offset === 0 &&
+			scheduledAt.getUTCHours() >= fullSealDeadlineUtcHour &&
+			scheduledAt.getUTCMinutes() === 0
 		try {
+			if (
+				checkDeadline &&
+				!(await scanEnv.BACKUP_BUCKET.head(sealedFullManifestKey(day)))
+			) {
+				safeLog({
+					event: 'full-backup-seal-skipped',
+					status: 'failure',
+					day,
+					errorCode: 'full-seal-deadline-missed',
+				})
+				captureFullSealBlocked({ day, reason: 'full-seal-deadline-missed' })
+			}
 			const result = await sealFullBackupDay(scanEnv, day, scheduledAt)
 			switch (result.kind) {
 				case 'sealed':
@@ -849,6 +872,17 @@ export async function sealRecentCompleteDays(
 				}
 			}
 		} catch (error) {
+			if (errorCode(error) === 'seal-scan-wall-budget-exhausted') {
+				safeLog({
+					event: 'full-backup-seal-scan-stopped',
+					status: 'success',
+					day,
+					errorCode: 'seal-scan-wall-budget-exhausted',
+					r2Calls: budget.used(),
+					elapsedMs: Math.round(performance.now() - startedAt),
+				})
+				break
+			}
 			if (errorCode(error) === 'r2-call-budget-exhausted') {
 				safeLog({
 					event: 'full-backup-seal-scan-stopped',

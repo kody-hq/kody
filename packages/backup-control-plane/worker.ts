@@ -15,7 +15,7 @@ export { ProductionDrRestoreWorkflow } from './restore-workflow.ts'
 export { ProductionSealDayWorkflow } from './seal-day-workflow.ts'
 export { PacedRestoreDrillWorkflow } from './paced-restore-drill-workflow.ts'
 
-export const SEAL_CRON = '45 * * * *'
+export const SEAL_CRON = '*/15 * * * *'
 
 async function scheduled(
 	controller: ScheduledController,
