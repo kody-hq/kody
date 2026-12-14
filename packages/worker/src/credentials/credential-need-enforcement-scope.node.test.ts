@@ -22,18 +22,19 @@ async function insertPerson(db: D1Database, personalOrgId: string) {
 
 async function insertGrant(
 	db: D1Database,
-	input: { orgId: string; deletedAt?: string },
+	input: { orgId: string; deletedAt?: string; subjectType?: string },
 ) {
 	await db
 		.prepare(
 			`INSERT INTO grants (
 				id, org_id, resource_type, resource_id, subject_type, subject_id,
 				preset, created_by_user_id, created_at, updated_at, deleted_at
-			) VALUES (?, ?, 'package', 'pkg', 'user', 'friend', 'use', ?, ?, ?, ?)`,
+			) VALUES (?, ?, 'package', 'pkg', ?, 'friend', 'use', ?, ?, ?, ?)`,
 		)
 		.bind(
 			crypto.randomUUID(),
 			input.orgId,
+			input.subjectType ?? 'user',
 			input.orgId,
 			'2026-10-15T00:00:00.000Z',
 			'2026-10-15T00:00:00.000Z',
@@ -74,6 +75,7 @@ test('scope keeps packages someone other than their author may run', async () =>
 		await insertPerson(db, org)
 	}
 	await insertGrant(db, { orgId: 'sharer' })
+	await insertGrant(db, { orgId: 'solo', subjectType: 'package' })
 	await insertGrant(db, {
 		orgId: 'revoked',
 		deletedAt: '2026-10-15T01:00:00.000Z',
