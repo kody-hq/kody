@@ -6,7 +6,7 @@ import { loadCollaboratorsScope } from '#app/handlers/package-collaborators.ts'
 import {
 	inviteLinkUrl,
 	readInviteLinkOptions,
-} from '#app/invite-link-options.ts'
+} from '#worker/orgs/invite-link-options.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
 	createOrgInviteLink,

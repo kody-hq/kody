@@ -1,5 +1,5 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
-import { viewerCanReadSavedPackage } from '#app/package-viewer-access.ts'
+import { viewerCanReadSavedPackage } from '#worker/authorization/package-viewer-access.ts'
 import {
 	type CommunityForkListRow,
 	countCommunityForksByListingIds,

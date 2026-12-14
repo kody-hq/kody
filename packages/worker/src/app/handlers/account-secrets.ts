@@ -44,7 +44,7 @@ import {
 	planOptInCredentialFieldsForOrg,
 	withCredentialAudit,
 } from '#mcp/capabilities/secrets/secret-set-opt-in.ts'
-import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import { isPublicCredentialEndpoint } from '#worker/integrations/secure-credential-url.ts'
 import { normalizeAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
 import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'

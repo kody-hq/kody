@@ -77,14 +77,14 @@ production until a PR flips the layout.
   to every index of the set; a builtin read uses the caller's index (index 0
   when there is no caller), so a search is still one query per kind.
 
-- **Bindings.** `CAPABILITY_VECTOR_INDEX_0..15` are declared in the worker,
-  runtime-worker, and platform-worker `wrangler.jsonc` for production and
-  preview. Deploy tooling drops them from the generated config while the layout
-  is `single`, so no extra index exists until the layout changes.
-  `tools/ci/production-resources.ts` creates the split indexes (same dimensions
-  and metadata indexes) when the committed layout is not `single` and then
-  requests the forced reindex. A preview creates them only for a PR labelled
-  `preview-vectorize-split`, which also sets the preview layout to `split`.
+- **Bindings.** The committed Wrangler configs declare only
+  `CAPABILITY_VECTOR_INDEX`. Deploy tooling generates
+  `CAPABILITY_VECTOR_INDEX_0..15` for the origin, runtime, and platform only
+  when the layout leaves `single`. `tools/ci/production-resources.ts` creates
+  the split indexes (same dimensions and metadata indexes) when the committed
+  layout is not `single` and then requests the forced reindex. A preview creates
+  them only for a PR labelled `preview-vectorize-split`, which also sets the
+  preview layout to `split`.
 - **Alerts** (`ops.alert`, one card per key, no person paged):
   `vectorize_accounts` (hourly lane `vectorize_account_alert`, counts
   `adminUserList.total` live person accounts) files a P2 warning at 2,500 and a

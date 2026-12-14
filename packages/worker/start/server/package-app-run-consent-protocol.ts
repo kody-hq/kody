@@ -13,7 +13,7 @@ import {
 	approvePackageAppRun,
 	needsPackageAppRunConsentForPerson,
 } from '#app/package-app-run-consent.ts'
-import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
+import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { normalizeRedirectTo } from '#universal/safe-redirect.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'

@@ -24,11 +24,16 @@ export type StorageSqlSchemaObject = {
 	tableName: string
 	sql: string
 	withoutRowid: boolean
+	/** AUTOINCREMENT high-water mark from `sqlite_sequence`, when the table has one. */
+	sequence?: number
 }
 
 export type StorageSqlRowsPage = {
+	/** Writable declared columns; generated columns are left for the target to compute. */
 	columns: Array<string>
 	rows: Array<Array<StorageSqlValue>>
+	/** Each row's intrinsic rowid for rowid tables; null for WITHOUT ROWID tables. */
+	rowids: Array<number> | null
 	/** Pass back as `cursor` for the next page; null when the table is done. */
 	nextCursor: number | null
 }
@@ -37,6 +42,8 @@ export type StorageSqlStagedTable = {
 	table: string
 	stagingTable: string
 	columns: Array<string>
+	/** Staged rows carry their source rowids. */
+	hasRowids?: boolean
 }
 
 const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
@@ -112,74 +119,185 @@ export function readStorageSqlSchema(
 	)
 }
 
-function requireUserTable(exec: StorageSqlExec, table: string) {
-	const object = readStorageSqlSchema(exec).find(
-		(entry) => entry.type === 'table' && entry.name === table,
-	)
-	if (!object) {
+/** Spellings SQLite accepts for a rowid table's intrinsic key. */
+const rowidNames = ['rowid', '_rowid_', 'oid']
+
+type StorageSqlTablePlan = {
+	name: string
+	sql: string
+	withoutRowid: boolean
+	columns: Array<string>
+	/** An intrinsic rowid spelling no declared column shadows; null for WITHOUT ROWID. */
+	rowidName: string | null
+	/** Result alias for the rowid that no declared column uses. */
+	rowidAlias: string
+}
+
+/**
+ * Validated table layouts per `exec`, reused across transfer pages while the
+ * table's `CREATE` statement is unchanged.
+ */
+const tablePlans = new WeakMap<
+	StorageSqlExec,
+	Map<string, StorageSqlTablePlan>
+>()
+
+function buildTablePlan(
+	exec: StorageSqlExec,
+	table: string,
+	sql: string,
+): StorageSqlTablePlan {
+	const listed = exec(
+		`SELECT type, wr FROM pragma_table_list(?) WHERE schema = 'main'`,
+		table,
+	).toArray()[0]
+	if (!listed || (listed.type !== 'table' && listed.type !== 'virtual')) {
 		throw new Error(`Storage SQL table ${table} does not exist.`)
 	}
-	return object
+	const withoutRowid = listed.type === 'table' && Number(listed.wr) === 1
+	const declared = exec(
+		`SELECT name, hidden FROM pragma_table_xinfo(?)`,
+		table,
+	).toArray()
+	const taken = new Set(declared.map((row) => String(row.name).toLowerCase()))
+	const rowidName = withoutRowid
+		? null
+		: (rowidNames.find((name) => !taken.has(name)) ?? null)
+	if (!withoutRowid && rowidName === null) {
+		throw new Error(
+			`Storage SQL table ${table} declares columns named rowid, _rowid_, and oid, so its rows cannot be copied with their identity.`,
+		)
+	}
+	let rowidAlias = '__kody_rowid'
+	for (let suffix = 1; taken.has(rowidAlias.toLowerCase()); suffix += 1) {
+		rowidAlias = `__kody_rowid_${suffix}`
+	}
+	return {
+		name: table,
+		sql,
+		withoutRowid,
+		columns: declared
+			.filter((row) => Number(row.hidden) === 0)
+			.map((row) => String(row.name)),
+		rowidName,
+		rowidAlias,
+	}
+}
+
+function requireTablePlan(exec: StorageSqlExec, table: string) {
+	const [master] = exec(
+		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+		table,
+	).toArray()
+	if (!master || master.sql === null || !isUserSchemaObjectName(table)) {
+		throw new Error(`Storage SQL table ${table} does not exist.`)
+	}
+	const sql = String(master.sql)
+	let plans = tablePlans.get(exec)
+	if (!plans) {
+		plans = new Map()
+		tablePlans.set(exec, plans)
+	}
+	const cached = plans.get(table)
+	if (cached?.sql === sql) return cached
+	const plan = buildTablePlan(exec, table, sql)
+	plans.set(table, plan)
+	return plan
+}
+
+function readSqlSequences(exec: StorageSqlExec) {
+	const sequences = new Map<string, number>()
+	const [table] = exec(
+		`SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'`,
+	).toArray()
+	if (!table) return sequences
+	for (const row of exec(`SELECT name, seq FROM sqlite_sequence`).toArray()) {
+		sequences.set(String(row.name), Number(row.seq))
+	}
+	return sequences
+}
+
+function declaresAutoincrement(sql: string) {
+	const code = sql.replace(
+		/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+		' ',
+	)
+	return /\bAUTOINCREMENT\b/i.test(code)
+}
+
+/**
+ * The schema to replay on a transfer target, with AUTOINCREMENT high-water
+ * marks. Validates every table's layout first, so an uncopyable table stops the
+ * transfer before anything is written.
+ */
+export function exportStorageSqlSchema(
+	exec: StorageSqlExec,
+): Array<StorageSqlSchemaObject> {
+	const objects = readStorageSqlSchema(exec)
+	const sequences = readSqlSequences(exec)
+	return objects.map((object) => {
+		if (object.type !== 'table') return object
+		requireTablePlan(exec, object.name)
+		const sequence = sequences.get(object.name)
+		// Only AUTOINCREMENT tables consult sqlite_sequence; other rows are stray.
+		return sequence === undefined || !declaresAutoincrement(object.sql)
+			? object
+			: { ...object, sequence }
+	})
 }
 
 /**
  * One page of a table's rows. Rowid tables page by rowid and keep it, so a
- * restore preserves INTEGER PRIMARY KEY values; WITHOUT ROWID tables page by
- * offset in primary-key order.
+ * restore preserves row identity and INTEGER PRIMARY KEY values; WITHOUT ROWID
+ * tables page by offset in primary-key order.
  */
 export function readStorageSqlRowsPage(
 	exec: StorageSqlExec,
 	input: { table: string; cursor: number | null; pageSize?: number },
 ): StorageSqlRowsPage {
-	const table = requireUserTable(exec, input.table)
+	const plan = requireTablePlan(exec, input.table)
 	const pageSize = Math.min(
 		Math.max(1, Math.trunc(input.pageSize ?? maxRowsPageSize)),
 		maxRowsPageSize,
 	)
-	const quoted = quoteIdentifier(table.name)
-	if (table.withoutRowid) {
+	const quoted = quoteIdentifier(plan.name)
+	const columns = plan.columns
+	const columnList = columns.map(quoteIdentifier).join(', ')
+	if (plan.rowidName === null) {
 		const offset = input.cursor ?? 0
-		const cursor = exec(
-			`SELECT * FROM ${quoted} LIMIT ? OFFSET ?`,
+		const records = exec(
+			`SELECT ${columnList} FROM ${quoted} LIMIT ? OFFSET ?`,
 			pageSize + 1,
 			offset,
-		)
-		const records = cursor.toArray()
-		const columns = [...cursor.columnNames]
+		).toArray()
 		const page = records.slice(0, pageSize)
 		return {
 			columns,
 			rows: page.map((record) =>
 				columns.map((column) => record[column] ?? null),
 			),
+			rowids: null,
 			nextCursor: records.length > pageSize ? offset + pageSize : null,
 		}
 	}
-	const cursor =
+	const rowid = plan.rowidName
+	const select = `SELECT ${rowid} AS ${quoteIdentifier(plan.rowidAlias)}${columns.length > 0 ? `, ${columnList}` : ''} FROM ${quoted}`
+	const records =
 		input.cursor === null
-			? exec(
-					`SELECT rowid AS "__kody_rowid", * FROM ${quoted} ORDER BY rowid LIMIT ?`,
-					pageSize + 1,
-				)
+			? exec(`${select} ORDER BY ${rowid} LIMIT ?`, pageSize + 1).toArray()
 			: exec(
-					`SELECT rowid AS "__kody_rowid", * FROM ${quoted} WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+					`${select} WHERE ${rowid} > ? ORDER BY ${rowid} LIMIT ?`,
 					input.cursor,
 					pageSize + 1,
-				)
-	const records = cursor.toArray()
-	const columns = cursor.columnNames.filter(
-		(column) => column !== '__kody_rowid',
-	)
+				).toArray()
 	const page = records.slice(0, pageSize)
-	const last = page.at(-1)
+	const rowids = page.map((record) => Number(record[plan.rowidAlias]))
+	const last = rowids.at(-1)
 	return {
-		columns: ['rowid', ...columns],
-		rows: page.map((record) => [
-			record.__kody_rowid ?? null,
-			...columns.map((column) => record[column] ?? null),
-		]),
-		nextCursor:
-			records.length > pageSize && last ? Number(last.__kody_rowid) : null,
+		columns,
+		rows: page.map((record) => columns.map((column) => record[column] ?? null)),
+		rowids,
+		nextCursor: records.length > pageSize && last !== undefined ? last : null,
 	}
 }
 
@@ -187,19 +305,49 @@ function stagedColumns(columns: Array<string>) {
 	return columns.map((_, index) => `c${index}`).join(', ')
 }
 
+/**
+ * Stage one page of a table's rows on the target. A staged rowid table keeps
+ * each source rowid as the staging row's own rowid (the `cN` staging columns
+ * never shadow it), so promotion can restore row identity.
+ */
 export function stageStorageSqlRows(
 	exec: StorageSqlExec,
-	input: StorageSqlStagedTable & { rows: Array<Array<StorageSqlValue>> },
+	input: StorageSqlStagedTable & {
+		rows: Array<Array<StorageSqlValue>>
+		rowids?: Array<number> | null
+	},
 ) {
+	const rowids = input.rowids ?? null
+	if (rowids && rowids.length !== input.rows.length) {
+		throw new Error(`Rowids do not match rows for ${input.table}.`)
+	}
 	const stagingTable = quoteIdentifier(input.stagingTable)
 	const columns = stagedColumns(input.columns)
 	exec(`CREATE TABLE IF NOT EXISTS ${stagingTable} (${columns})`)
-	const placeholders = input.columns.map(() => '?').join(', ')
-	for (const row of input.rows) {
+	const targets = rowids ? `rowid, ${columns}` : columns
+	const placeholders = [
+		...(rowids ? ['?'] : []),
+		...input.columns.map(() => '?'),
+	]
+	const statement = `INSERT INTO ${stagingTable} (${targets}) VALUES (${placeholders.join(', ')})`
+	for (const [index, row] of input.rows.entries()) {
 		if (row.length !== input.columns.length) {
 			throw new Error(`Row width does not match columns for ${input.table}.`)
 		}
-		exec(`INSERT INTO ${stagingTable} VALUES (${placeholders})`, ...row)
+		exec(statement, ...(rowids ? [rowids[index]!, ...row] : row))
+	}
+	return { rowidsStaged: rowids?.length ?? 0 }
+}
+
+function applySqlSequence(exec: StorageSqlExec, table: string, seq: number) {
+	const [current] = exec(
+		`SELECT seq FROM sqlite_sequence WHERE name = ?`,
+		table,
+	).toArray()
+	if (!current) {
+		exec(`INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)`, table, seq)
+	} else if (Number(current.seq) < seq) {
+		exec(`UPDATE sqlite_sequence SET seq = ? WHERE name = ?`, seq, table)
 	}
 }
 
@@ -229,10 +377,33 @@ export function finishStorageSqlImport(
 			if (object.type === type) exec(object.sql)
 		}
 	}
-	for (const { table, stagingTable, columns } of input.tables) {
+	for (const { table, stagingTable, columns, hasRowids } of input.tables) {
+		const plan = requireTablePlan(exec, table)
+		const writable = new Set(plan.columns)
+		for (const column of columns) {
+			if (!writable.has(column)) {
+				throw new Error(
+					`Storage SQL column ${column} of ${plan.name} is not writable.`,
+				)
+			}
+		}
+		if (hasRowids && plan.rowidName === null) {
+			throw new Error(`Storage SQL table ${plan.name} has no rowid.`)
+		}
+		// Rows staged without their rowids would be renumbered on promotion.
+		if (!hasRowids && plan.rowidName !== null) {
+			throw new Error(
+				`Storage SQL rows for ${plan.name} arrived without rowids.`,
+			)
+		}
 		const staged = quoteIdentifier(stagingTable)
-		const insert = `INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(', ')})
-			 SELECT ${stagedColumns(columns)} FROM ${staged}`
+		const targets = [
+			...(hasRowids && plan.rowidName ? [plan.rowidName] : []),
+			...columns.map(quoteIdentifier),
+		].join(', ')
+		const sources = `${hasRowids ? 'rowid, ' : ''}${stagedColumns(columns)}`
+		const insert = `INSERT INTO ${quoteIdentifier(plan.name)} (${targets})
+			 SELECT ${sources} FROM ${staged}`
 		// Reuse freed pages instead of holding two complete copies of a large table.
 		for (;;) {
 			const [batch] = exec(
@@ -240,14 +411,21 @@ export function finishStorageSqlImport(
 				promotionBatchSize - 1,
 			).toArray()
 			if (!batch) {
-				exec(insert)
+				exec(`${insert} ORDER BY rowid`)
 				break
 			}
 			const through = batch.rowid ?? null
-			exec(`${insert} WHERE rowid <= ?`, through)
+			exec(`${insert} WHERE rowid <= ? ORDER BY rowid`, through)
 			exec(`DELETE FROM ${staged} WHERE rowid <= ?`, through)
 		}
 		exec(`DROP TABLE ${staged}`)
+	}
+	let sequencesWritten = 0
+	for (const object of input.objects) {
+		if (object.type === 'table' && object.sequence !== undefined) {
+			applySqlSequence(exec, object.name, object.sequence)
+			sequencesWritten += 1
+		}
 	}
 	const [violation] = exec('PRAGMA foreign_key_check').toArray()
 	if (violation) {
@@ -261,6 +439,7 @@ export function finishStorageSqlImport(
 			if (object.type === type) exec(object.sql)
 		}
 	}
+	return { sequencesWritten }
 }
 
 /** Row count per user table, for verifying a copy. */

@@ -32,7 +32,7 @@ import {
 	buildPasswordResetConfirmedEmail,
 	buildPasswordResetEmail,
 } from '#app/email/messages.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import {
 	brandPersonKeyedOwner,

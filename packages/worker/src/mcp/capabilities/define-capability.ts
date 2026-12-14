@@ -156,6 +156,14 @@ export function defineCapability<
 			if (definition.requiresLivePerson === true) {
 				assertLivePerson(ctx.callerContext.request, definition.name)
 			}
+			const siteAccessTrigger = requiresSiteAccess(definition)
+				? siteAccessActorTriggerOf(ctx.callerContext)
+				: null
+			if (siteAccessTrigger && definition.allowTriggeredSiteAccess === false) {
+				throw new McpCallerError(
+					`Capability "${definition.name}" requires direct site access.`,
+				)
+			}
 			await assertCallerCanAccessCapability(ctx.callerContext, definition, {
 				env: ctx.env,
 			})
@@ -166,9 +174,6 @@ export function defineCapability<
 				readOnly: definition.readOnly === true,
 				args,
 			})
-			const siteAccessTrigger = requiresSiteAccess(definition)
-				? siteAccessActorTriggerOf(ctx.callerContext)
-				: null
 			if (siteAccessTrigger) {
 				await assertTriggeredRunCanAccessSiteCapability({
 					env: ctx.env,

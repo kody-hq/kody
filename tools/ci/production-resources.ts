@@ -1023,7 +1023,7 @@ async function ensureProductionResources(options: CliOptions) {
 		},
 	})
 
-	// Decision 0047 split: keep and ensure CAPABILITY_VECTOR_INDEX_<n> only
+	// Decision 0047 split: generate and ensure CAPABILITY_VECTOR_INDEX_<n> only
 	// once the committed layout leaves `single`. A newly created split index
 	// is empty, so it asks for the same forced reindex as a new metadata index.
 	const splitVectorIndexesCreated: Array<string> = []

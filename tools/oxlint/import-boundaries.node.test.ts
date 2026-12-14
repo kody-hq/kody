@@ -130,7 +130,21 @@ test('client and universal modules cannot import server layers', () => {
 	expect(
 		findImportBoundaryViolation(
 			clientTestFile,
-			'#mcp/secrets/allowed-hosts.ts',
+			'#worker/secrets/allowed-hosts.ts',
 		),
 	).toBe(null)
+})
+
+test('worker paths to app and MCP follow the same rules as their aliases', () => {
+	for (const [file, specifier] of [
+		[mcpFile, '#app/package-page.ts'],
+		[mcpFile, '#app/handlers/admin-users.ts'],
+		[packageRegistryFile, '#mcp/capabilities/webhooks/shared.ts'],
+	] as const) {
+		const violation = findImportBoundaryViolation(file, specifier)
+		expect(violation).not.toBe(null)
+		expect(
+			findImportBoundaryViolation(file, specifier.replace('#', '#worker/')),
+		).toBe(violation)
+	}
 })

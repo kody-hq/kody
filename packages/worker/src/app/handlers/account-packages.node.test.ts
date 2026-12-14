@@ -202,7 +202,7 @@ vi.mock('#worker/community/fork-listing-relation.ts', () => ({
 	}) => records,
 }))
 
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanReadSavedPackage: vi.fn(async () => true),
 	viewerCanManageSavedPackage: vi.fn(async () => true),
 }))
@@ -431,7 +431,7 @@ test('native package alias redirects accessible team packages to their owning or
 	})
 	const { loadOrgBindingForOrg } = await import('#worker/orgs/repo.ts')
 	const { viewerCanManageSavedPackage, viewerCanReadSavedPackage } =
-		await import('#app/package-viewer-access.ts')
+		await import('#worker/authorization/package-viewer-access.ts')
 	const binding = await loadOrgBindingForOrg(
 		{} as D1Database,
 		personIdFromStored('stable-user-1'),

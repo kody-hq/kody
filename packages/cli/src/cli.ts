@@ -216,8 +216,26 @@ function commandUsesStoredActiveOrg(input: {
 	}
 }
 
-function mcpUrlFrom(values: { mcpUrl?: string }): string {
-	return values.mcpUrl || process.env.KODY_MCP_URL || defaultMcpUrl
+/** Where one CLI invocation talks to: resolved once and shared by every command. */
+export type CliDestination = { mcpUrl: string; apiUrl: string }
+
+export function resolveCliDestination(
+	values: { 'mcp-url'?: unknown; 'api-url'?: unknown },
+	env: NodeJS.ProcessEnv = process.env,
+): CliDestination {
+	const mcpUrl =
+		(typeof values['mcp-url'] === 'string' && values['mcp-url']) ||
+		env.KODY_MCP_URL ||
+		defaultMcpUrl
+	const apiUrl = apiUrlFrom(
+		{
+			apiUrl:
+				typeof values['api-url'] === 'string' ? values['api-url'] : undefined,
+		},
+		env,
+		mcpUrl,
+	)
+	return { mcpUrl, apiUrl }
 }
 
 /**
@@ -473,22 +491,7 @@ export async function runCli(
 	resetActiveCliCredential()
 	try {
 		const parsed = resolveCommand(argv)
-		const helpMcpUrl = mcpUrlFrom({
-			mcpUrl:
-				typeof parsed.values['mcp-url'] === 'string'
-					? parsed.values['mcp-url']
-					: undefined,
-		})
-		const helpApiUrl = apiUrlFrom(
-			{
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			},
-			process.env,
-			helpMcpUrl,
-		)
+		const destination = resolveCliDestination(parsed.values)
 		if (
 			parsed.values.help &&
 			(parsed.command !== 'help' || argv[0] === 'help')
@@ -499,10 +502,7 @@ export async function runCli(
 						? parsed.positionals
 						: ['help']
 					: [parsed.command, ...parsed.positionals]
-			write(
-				buildCommandHelp(helpPath) ??
-					buildUsage({ mcpUrl: helpMcpUrl, apiUrl: helpApiUrl }),
-			)
+			write(buildCommandHelp(helpPath) ?? buildUsage(destination))
 			return 0
 		}
 		if (typeof parsed.values.account === 'string') {
@@ -512,17 +512,17 @@ export async function runCli(
 				)
 			}
 			const key = credentialAccountKey(
-				helpMcpUrl,
-				helpApiUrl,
+				destination.mcpUrl,
+				destination.apiUrl,
 				parsed.values.account,
 			)
 			return await withCredentialAccount(key, () =>
-				dispatch(parsed, write, writeErr, io.isTTY),
+				dispatch(parsed, destination, write, writeErr, io.isTTY),
 			)
 		}
 		if (parsed.values.account !== undefined)
 			throw new Error('Expected an account selector after `--account`.')
-		return await dispatch(parsed, write, writeErr, io.isTTY)
+		return await dispatch(parsed, destination, write, writeErr, io.isTTY)
 	} catch (error) {
 		const redacted = redactError(error)
 		if (jsonFlag) {
@@ -585,16 +585,12 @@ export function formatCliErrorJson(error: Error): CliErrorJson {
 
 async function dispatch(
 	parsed: ReturnType<typeof resolveCommand>,
+	destination: CliDestination,
 	write: (text: string) => void,
 	writeErr: (text: string) => void,
 	stdoutIsTTY?: boolean,
 ): Promise<number> {
-	const mcpUrl = mcpUrlFrom({
-		mcpUrl:
-			typeof parsed.values['mcp-url'] === 'string'
-				? parsed.values['mcp-url']
-				: undefined,
-	})
+	const { mcpUrl } = destination
 	const json = parsed.values.json === true
 	if (parsed.values['allow-private-network'] === true) {
 		const executeAllowsPrivateNetwork =
@@ -688,16 +684,7 @@ async function dispatch(
 	// Prefer --org / KODY_ORG without touching the keychain. Only open the
 	// credential store for activeOrg when a command actually uses that org.
 	const orgFromFlagOrEnv = resolveOrgSlug({ flag: orgFlag })
-	const earlyApiUrl = apiUrlFrom(
-		{
-			apiUrl:
-				typeof parsed.values['api-url'] === 'string'
-					? parsed.values['api-url']
-					: undefined,
-		},
-		process.env,
-		mcpUrl,
-	)
+	const earlyApiUrl = destination.apiUrl
 	if (parsed.command === 'account' && parsed.positionals[0] !== 'add') {
 		const [action, selector, ...rest] = parsed.positionals
 		if (action === 'list' && selector === undefined) {
@@ -890,16 +877,7 @@ async function dispatch(
 									: ('long' as const),
 						}
 					: {}
-			const loginApiUrl = apiUrlFrom(
-				{
-					apiUrl:
-						typeof parsed.values['api-url'] === 'string'
-							? parsed.values['api-url']
-							: undefined,
-				},
-				process.env,
-				mcpUrl,
-			)
+			const loginApiUrl = destination.apiUrl
 			if (parsed.values.device === true) {
 				const result = await loginWithDevice({
 					mcpUrl,
@@ -941,16 +919,7 @@ async function dispatch(
 			return 0
 		}
 		case 'logout': {
-			const apiUrl = apiUrlFrom(
-				{
-					apiUrl:
-						typeof parsed.values['api-url'] === 'string'
-							? parsed.values['api-url']
-							: undefined,
-				},
-				process.env,
-				mcpUrl,
-			)
+			const apiUrl = destination.apiUrl
 			const oauth = deleteCredentials(mcpUrl, undefined, undefined, {
 				...(orgFlagOnly ? { org: orgFlagOnly } : {}),
 				apiUrl,
@@ -1020,16 +989,7 @@ async function dispatch(
 			)
 		}
 		case 'status': {
-			const apiUrl = apiUrlFrom(
-				{
-					apiUrl:
-						typeof parsed.values['api-url'] === 'string'
-							? parsed.values['api-url']
-							: undefined,
-				},
-				process.env,
-				mcpUrl,
-			)
+			const apiUrl = destination.apiUrl
 			// Resolve first: adopting an old-slot token changes what the lines below
 			// show, and they must match what every command will send.
 			const inUse = resolveCliCredential({ mcpUrl, apiUrl })
@@ -1089,6 +1049,7 @@ async function dispatch(
 				return runAuthSetupGit({
 					values: parsed.values,
 					mcpUrl,
+					apiUrl: destination.apiUrl,
 					write,
 					...(org ? { org } : {}),
 				})
@@ -1097,6 +1058,7 @@ async function dispatch(
 				return runAuthOidc({
 					values: parsed.values,
 					mcpUrl,
+					apiUrl: destination.apiUrl,
 					write,
 					...(org ? { org } : {}),
 				})
@@ -1105,6 +1067,7 @@ async function dispatch(
 				return runAuthRemoveGit({
 					values: parsed.values,
 					mcpUrl,
+					apiUrl: destination.apiUrl,
 					write,
 				})
 			}
@@ -1149,16 +1112,7 @@ async function dispatch(
 					'--max-lifetime-seconds',
 				),
 			})
-			const apiUrl = apiUrlFrom(
-				{
-					apiUrl:
-						typeof parsed.values['api-url'] === 'string'
-							? parsed.values['api-url']
-							: undefined,
-				},
-				process.env,
-				mcpUrl,
-			)
+			const apiUrl = destination.apiUrl
 			if (code && scopes) {
 				throw new Error(
 					`--scopes cannot change a bootstrap code: its scopes are fixed when it is minted. From Kody MCP, call \`${cliBootstrapMintCall(scopes, bootstrapMintLifetimeFields(lifetime))}\` and redeem the new code, or drop --code to mint with the current kody login session or API token.`,
@@ -1221,12 +1175,7 @@ async function dispatch(
 			const output = await handleGitCredential({
 				action,
 				request: parseGitCredentialInput(raw),
-				apiUrl: apiUrlFrom({
-					apiUrl:
-						typeof parsed.values['api-url'] === 'string'
-							? parsed.values['api-url']
-							: undefined,
-				}),
+				apiUrl: destination.apiUrl,
 				mcpUrl,
 			})
 			if (output) process.stdout.write(output)
@@ -1242,12 +1191,7 @@ async function dispatch(
 						: undefined,
 			})
 			const tokenValues = tokenFlagValues(parsed.values)
-			let apiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			let apiUrl = destination.apiUrl
 			if (target === 'mock') {
 				const { ensureMockTarget } = await import('./mock/mock-server.js')
 				const mock = await ensureMockTarget({
@@ -1314,12 +1258,7 @@ async function dispatch(
 			})
 			const query = parsed.positionals.join(' ').trim()
 			const tokenValues = tokenFlagValues(parsed.values)
-			let apiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			let apiUrl = destination.apiUrl
 			let closeMock: (() => Promise<void>) | undefined
 			try {
 				if (target === 'mock') {
@@ -1535,12 +1474,7 @@ async function dispatch(
 						: undefined,
 				credentials,
 			})
-			const prodApiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			const prodApiUrl = destination.apiUrl
 			let apiUrl = prodApiUrl
 			const { parsePassthroughHosts } =
 				await import('./mock/mock-fetch-gateway.js')
@@ -1862,12 +1796,7 @@ async function dispatch(
 								...(orgFlagOnly ? { org: orgFlagOnly } : {}),
 							})
 						: null
-				const apiUrl = apiUrlFrom({
-					apiUrl:
-						typeof parsed.values['api-url'] === 'string'
-							? parsed.values['api-url']
-							: undefined,
-				})
+				const apiUrl = destination.apiUrl
 				const token = await accessTokenForOpenApi({
 					tokenValues: tokenFlagValues(parsed.values),
 					apiUrl,
@@ -1981,13 +1910,8 @@ async function dispatch(
 			const { runPreview } = await import('./preview.js')
 			const { terminalConfirm } =
 				await import('./execution-context/service-commands.js')
-			const apiUrlFlag = parsed.values['api-url']
 			const targetFlag = parsed.values.target
-			const apiUrl = apiUrlFrom(
-				{ apiUrl: typeof apiUrlFlag === 'string' ? apiUrlFlag : undefined },
-				process.env,
-				mcpUrl,
-			)
+			const apiUrl = destination.apiUrl
 			const result = await runPreview({
 				args: parsed.positionals,
 				dryRun: parsed.values['dry-run'] === true,
@@ -2055,12 +1979,7 @@ async function dispatch(
 			})
 			const { subcommand, rest } = parseDevSubcommand(parsed.positionals)
 			const tokenValues = tokenFlagValues(parsed.values)
-			const prodApiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			const prodApiUrl = destination.apiUrl
 			const io = { stdout: write, stderr: writeErr }
 			const bodyPath =
 				typeof parsed.values.body === 'string' ? parsed.values.body : undefined
@@ -2458,12 +2377,7 @@ async function dispatch(
 		}
 		case 'secret':
 		case 'run': {
-			const apiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			const apiUrl = destination.apiUrl
 			const local = await import('./local-secrets.js')
 			const token = () =>
 				accessTokenForOpenApi({
@@ -2535,12 +2449,7 @@ async function dispatch(
 					'Usage: kody api <operationId> [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 				)
 			}
-			const apiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			const apiUrl = destination.apiUrl
 			const tokenValues = tokenFlagValues(parsed.values)
 			const params = (await readParamsFlags(parsed.values)) ?? {}
 			const { callOpenApiOperation } = await import('./open-api-client.js')
@@ -2562,12 +2471,7 @@ async function dispatch(
 		}
 		case 'package': {
 			const action = parsed.positionals[0]
-			const apiUrl = apiUrlFrom({
-				apiUrl:
-					typeof parsed.values['api-url'] === 'string'
-						? parsed.values['api-url']
-						: undefined,
-			})
+			const apiUrl = destination.apiUrl
 			const tokenValues = tokenFlagValues(parsed.values)
 			if (isPackageCollaboratorAction(action)) {
 				const plan = parsePackageCollaboratorCommand({
@@ -2923,6 +2827,7 @@ function attachExecuteCommonArgs(
 async function runAuthOidc(input: {
 	values: ReturnType<typeof parseKnown>['values']
 	mcpUrl: string
+	apiUrl: string
 	write: (text: string) => void
 	org?: string
 }): Promise<number> {
@@ -2959,16 +2864,7 @@ async function runAuthOidc(input: {
 		org: input.org,
 		profile,
 		source,
-		apiUrl: apiUrlFrom(
-			{
-				apiUrl:
-					typeof input.values['api-url'] === 'string'
-						? input.values['api-url']
-						: undefined,
-			},
-			process.env,
-			input.mcpUrl,
-		),
+		apiUrl: input.apiUrl,
 		mcpUrl: input.mcpUrl,
 		...(audience ? { audience } : {}),
 	})
@@ -3004,16 +2900,12 @@ async function runAuthOidc(input: {
 async function runAuthSetupGit(input: {
 	values: ReturnType<typeof parseKnown>['values']
 	mcpUrl: string
+	apiUrl: string
 	write: (text: string) => void
 	org?: string
 }): Promise<number> {
 	const { authSetupGit } = await import('./setup-git.js')
-	const apiUrl = apiUrlFrom({
-		apiUrl:
-			typeof input.values['api-url'] === 'string'
-				? input.values['api-url']
-				: undefined,
-	})
+	const apiUrl = input.apiUrl
 	if (
 		typeof input.values.scopes === 'string' ||
 		typeof input.values.lifetime === 'string'
@@ -3048,16 +2940,12 @@ async function runAuthSetupGit(input: {
 async function runAuthRemoveGit(input: {
 	values: ReturnType<typeof parseKnown>['values']
 	mcpUrl: string
+	apiUrl: string
 	write: (text: string) => void
 }): Promise<number> {
 	const { authRemoveGit, formatAuthRemoveGitReport } =
 		await import('./setup-git.js')
-	const apiUrl = apiUrlFrom({
-		apiUrl:
-			typeof input.values['api-url'] === 'string'
-				? input.values['api-url']
-				: undefined,
-	})
+	const apiUrl = input.apiUrl
 	const result = await authRemoveGit({
 		apiUrl,
 		mcpUrl: input.mcpUrl,

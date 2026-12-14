@@ -1047,6 +1047,7 @@ export async function readPackageAppWorkerTemplate(input: {
 	appEntry: string
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
+	diagnostics?: Pick<Console, 'warn' | 'info'>
 	verify?: VerifyStoredBundleArtifact
 	verifyClient?: (pointer: { mainModule: string }) => Promise<boolean>
 }): Promise<PackageAppWorkerTemplateParts> {
@@ -1056,9 +1057,20 @@ export async function readPackageAppWorkerTemplate(input: {
 		publishedCommit: input.publishedCommit,
 	}
 	const appPending = (input.rawApp ?? readRawPackageAppWorkerTemplate(input))
-		.then((stored) => restoreLinkedArtifactGroups({ kv, stored }))
 		.then((stored) =>
-			parseStoredPublishedBundleArtifact(input.env, stored, input.verify),
+			restoreLinkedArtifactGroups({
+				kv,
+				stored,
+				diagnostics: input.diagnostics,
+			}),
+		)
+		.then((stored) =>
+			parseStoredPublishedBundleArtifact(
+				input.env,
+				stored,
+				input.verify,
+				input.diagnostics,
+			),
 		)
 	const clientPending = (async () => {
 		if (!input.clientEntry) return null
@@ -1102,6 +1114,7 @@ export async function readPublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
 	verify?: VerifyStoredBundleArtifact
+	diagnostics?: Pick<Console, 'warn' | 'info'>
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	return await parseStoredPublishedBundleArtifact(
@@ -1109,8 +1122,10 @@ export async function readPublishedBundleArtifact(input: {
 		await restoreLinkedArtifactGroups({
 			kv,
 			stored: await readPublishedPayloadJson(kv, input.kvKey),
+			diagnostics: input.diagnostics,
 		}),
 		input.verify,
+		input.diagnostics,
 	)
 }
 
@@ -1122,6 +1137,7 @@ async function parseStoredPublishedBundleArtifact(
 	env: Env,
 	stored: unknown,
 	verify?: VerifyStoredBundleArtifact,
+	diagnostics?: Pick<Console, 'warn' | 'info'>,
 ): Promise<PublishedBundleArtifact | null> {
 	if (!stored || typeof stored !== 'object') return null
 	const artifact = stored as StoredPublishedBundleArtifact
@@ -1164,7 +1180,8 @@ async function parseStoredPublishedBundleArtifact(
 	if (!isRepairableArtifactKind(loaded.kind)) return loaded
 	return repairInlinedFacadeBindingsInArtifact(
 		await repairGlobalObjectFetchReadsInArtifact(
-			await repairPreBindingPublishedArtifact(loaded),
+			await repairPreBindingPublishedArtifact(loaded, diagnostics),
+			diagnostics,
 		),
 	)
 }

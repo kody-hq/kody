@@ -91,7 +91,7 @@ test('createOrg and upsertGrant are visible when access is compiled', async () =
 	expect(compiled.orgPermissions.has('org:execute')).toBe(true)
 })
 
-test('old grant and invite readers tolerate migrated and backfilled permissions', async () => {
+test('grant and invite readers normalize legacy permissions', async () => {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = withAccessEpochWriteGuard(createD1FromSqlite(sqlite))
@@ -119,11 +119,6 @@ test('old grant and invite readers tolerate migrated and backfilled permissions'
 		createdByUserId: actorId,
 		audit,
 	})
-	sqlite
-		.prepare(
-			"UPDATE grants SET backfill_source = 'unified-resource-permissions' WHERE id = ?",
-		)
-		.run(grant.id)
 	sqlite
 		.prepare(
 			"UPDATE grant_permissions SET permission = 'secret:read' WHERE grant_id = ?",

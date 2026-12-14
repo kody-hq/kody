@@ -288,7 +288,7 @@ test('Read grant: grantee can read the source but cannot import or run it', asyn
 		loadSavedPackageViewerAccess,
 		savedPackageViewerAllows,
 		savedPackageViewerMayRunApp,
-	} = await import('#worker/app/package-viewer-access.ts')
+	} = await import('#worker/authorization/package-viewer-access.ts')
 	const viewerAccess = await loadSavedPackageViewerAccess({
 		env,
 		viewer: { userId: granteeId, username: 'rd-carol' } as Parameters<
