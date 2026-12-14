@@ -31,10 +31,6 @@
  * follow-ups equally in both cohorts, which keeps the on/off comparison fair.
  */
 
-export const searchCallsPerSessionMetric = 'search_calls_per_session'
-export const searchFollowupEntityLookupsMetric =
-	'search_followup_entity_lookups'
-
 type SearchMetricsCohort = 'on' | 'off'
 
 type SearchSessionState = {

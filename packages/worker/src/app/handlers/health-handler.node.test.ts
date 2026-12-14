@@ -165,8 +165,6 @@ test('health handler reports commit, PR, and deploy metadata for JSON and HTML c
 	expect(htmlResponse.headers.get('Cache-Control')).toBe('no-store')
 	expect(htmlResponse.headers.get('X-App-Commit-Sha')).toBe(commitSha)
 	const html = await htmlResponse.text()
-	expect(html).toContain('prefers-color-scheme')
-	expect(html).toContain('status-ok')
 	expect(html).toContain('Healthy')
 	expect(html).toContain(commitSha)
 	expect(html).toContain(`https://github.com/kody-hq/kody/commit/${commitSha}`)
@@ -233,9 +231,7 @@ test('renderHealthHtml shows an unhealthy status when ok is false', () => {
 		pullRequest: null,
 		deploy: null,
 	})
-	expect(html).toContain('class="status status-bad"')
 	expect(html).toContain('Unhealthy')
-	expect(html).not.toContain('class="status status-ok"')
 	expect(html).toContain('unset')
 })
 

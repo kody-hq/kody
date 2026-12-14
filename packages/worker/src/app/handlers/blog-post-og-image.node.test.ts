@@ -46,9 +46,7 @@ test('blog post OG image renders PNG for a catalog post and 404s unknown slugs',
 		'imageDataUri',
 	)
 
-	const withOgArt = listBlogPosts().find(
-		(candidate) => candidate.slug === 'openclaw-2-needs-a-home',
-	)
+	const withOgArt = listBlogPosts().find((candidate) => candidate.ogImage)
 	expect(withOgArt).toBeDefined()
 	const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])
 	const artHandler = createBlogPostOgImageHandler({

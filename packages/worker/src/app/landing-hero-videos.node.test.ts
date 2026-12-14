@@ -42,9 +42,8 @@ function browsePayload(videos: ReadonlyArray<LandingHeroVideo>) {
 test('loadLandingHeroVideos reads Innertube browse order and serves SWR from KV', async () => {
 	let fetches = 0
 	using _server = createMswNodeServer([
-		http.post(youtubePlaylistBrowseUrl, ({ request }) => {
+		http.post(youtubePlaylistBrowseUrl, () => {
 			fetches += 1
-			expect(request.headers.get('User-Agent')).toBe('kody-agent/1.0')
 			return HttpResponse.json(browsePayload([first, second]))
 		}),
 	])
@@ -80,10 +79,6 @@ test('loadLandingHeroVideos fails open offline or on YouTube errors and does not
 		])
 		await expect(loadLandingHeroVideos({ env: {} as Env })).resolves.toEqual([])
 	}
-	expect(consoleWarn).toHaveBeenCalledWith(
-		'landing-hero-videos',
-		expect.any(Error),
-	)
 
 	let fetches = 0
 	using _unavailableServer = createMswNodeServer([

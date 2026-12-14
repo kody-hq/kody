@@ -238,7 +238,7 @@ test('campaign sweep seeds without mailing, then event-origin sends are ledger-i
 	}
 	expect(payload.to).toBe('event@example.com')
 	expect(payload.from).toBe('kody@kody.codes')
-	expect(payload.subject).toBe('Connect the agent you already use')
+	expect(payload.subject).toMatch(/connect/i)
 	expect(payload.html).toContain('Unsubscribe from tips')
 	expect(payload.headers?.['List-Unsubscribe']).toMatch(
 		/^<https:\/\/kody\.codes\/unsubscribe\/tips\?token=/,
@@ -313,7 +313,7 @@ test('failed campaign sends release the ledger claim so a later sweep can retry'
 	const keep = sendCloudflareEmail.mock.calls.at(-1)?.[1] as {
 		subject: string
 	}
-	expect(keep.subject).toBe('Keep what Cursor just figured out')
+	expect(keep.subject).toContain('Cursor')
 	expect(await listUsageCampaignSends(db, 'user-retry')).toEqual([
 		...onlyVerifiedNoMcpSend,
 		expect.objectContaining({

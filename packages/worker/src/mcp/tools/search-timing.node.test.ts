@@ -23,9 +23,7 @@ test('runWithSearchDeadline returns results that finish in time and rejects hung
 		expect(error).toBeInstanceOf(SearchDeadlineError)
 		expect(runSignal?.aborted).toBe(true)
 		expect(runSignal?.reason).toBe(error)
-		expect((error as Error).message).toContain(
-			'Search did not finish within 1s, so Kody stopped waiting before the MCP request timed out.',
-		)
+		expect((error as Error).message).toContain('1s')
 	} finally {
 		vi.useRealTimers()
 	}

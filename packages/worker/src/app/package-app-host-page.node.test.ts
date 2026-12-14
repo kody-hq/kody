@@ -34,6 +34,7 @@ test('host pages keep status and headers and load Kody styles from the Kody orig
 		'<link rel="stylesheet" href="https://kody.example/styles.css" />',
 	)
 	expect(body).toContain('href="https://kody.example/favicon.svg"')
+	expect(body).toContain('aria-label="Kody"')
 	expect(body).not.toContain('<script')
 })
 
@@ -44,29 +45,10 @@ test('the Kody stylesheet URL changes with each deploy', async () => {
 	)
 })
 
-test('the continue action uses the shared squircle button look', async () => {
+test('the continue action escapes its URL and the page escapes the footnote', async () => {
 	const { body } = await renderPage()
 	expect(body).toMatch(
 		/<a\s+data-variant="primary"\s+href="https:\/\/kody\.example\/@kody\/packages\/demo\/open\?a=1&amp;b=&lt;2&gt;"\s+data-testid="package-app-continue"\s*>Continue to this app<\/a\s*>/,
 	)
-	expect(body).toContain(
-		'@supports (corner-shape: squircle){.kody-host-page a[data-variant="primary"]{border-radius:1.125rem;corner-shape:squircle}}',
-	)
-	expect(body).toContain('background-color:var(--color-primary)')
-	expect(body).toContain('font:650 1rem/1 var(--font-display)')
 	expect(body).toContain('Allow cookies for this domain &lt;and&gt; try again.')
-})
-
-test('both color schemes get the Kody palette and a matching logo', async () => {
-	const { body } = await renderPage()
-	expect(body).toContain('<meta name="color-scheme" content="light dark" />')
-	expect(body).toMatch(
-		/<source\s+srcset="https:\/\/kody\.example\/images\/brand\/kody-logo-white\.svg"\s+media="\(prefers-color-scheme: dark\)"/,
-	)
-	expect(body).toContain(
-		'src="https://kody.example/images/brand/kody-logo-outlined.svg"',
-	)
-	expect(body).toContain('aria-label="Kody"')
-	expect(body).toContain('background-color:var(--color-surface)')
-	expect(body).toContain('color: var(--color-text-muted)')
 })

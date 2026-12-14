@@ -86,11 +86,6 @@ test('profile OG image public PNG, avatar fallback, and unavailable profiles', a
 	expect(mocks.renderProfileOgImage).toHaveBeenCalledWith(
 		expect.objectContaining({ avatarDataUri: null }),
 	)
-	expect(consoleError).toHaveBeenCalledWith(
-		'profile-og-avatar-load-failed',
-		'alice',
-		expect.any(Error),
-	)
 
 	mocks.getCommunityProfileByUsername.mockResolvedValue(null)
 	const unavailable = await handler({

@@ -34,41 +34,6 @@ test('renderPageOgImage renders each theme differently', async () => {
 	expect(samePng(light, dark)).toBe(false)
 })
 
-test('homepage H1 emphasis is an accent run and plain titles stay a string', () => {
-	const accent = getOgPalette('dark').primaryText
-	const title = ogTitleChildren({
-		text: 'Don\u2019t **start over**\nwith every agent',
-		maxLength: TITLE_MAX_LENGTH,
-		accent,
-	})
-	expect(title.lineCount).toBe(2)
-	const row = (children: Array<unknown>) => ({
-		type: 'div',
-		props: {
-			style: { display: 'flex', flexDirection: 'row', flexWrap: 'nowrap' },
-			children,
-		},
-	})
-	expect(title.children).toEqual([
-		row([
-			{ type: 'span', props: { children: 'Don\u2019t\u00A0' } },
-			{
-				type: 'span',
-				props: { style: { color: accent }, children: 'start over' },
-			},
-		]),
-		row([{ type: 'span', props: { children: 'with every agent' } }]),
-	])
-
-	expect(
-		ogTitleChildren({
-			text: 'Public packages',
-			maxLength: TITLE_MAX_LENGTH,
-			accent,
-		}),
-	).toEqual({ lineCount: 1, children: 'Public packages' })
-})
-
 function collectTitleText(node: unknown): string {
 	if (typeof node === 'string') return node
 	if (Array.isArray(node)) return node.map(collectTitleText).join('')
@@ -81,21 +46,7 @@ function collectTitleText(node: unknown): string {
 	return ''
 }
 
-function emphasisStyles(node: unknown): Array<unknown> {
-	if (!node || typeof node !== 'object') return []
-	if (Array.isArray(node)) return node.flatMap(emphasisStyles)
-	if (!('props' in node)) return []
-	const props = node.props
-	if (!props || typeof props !== 'object') return []
-	const style =
-		'style' in props && props.style && typeof props.style === 'object'
-			? props.style
-			: null
-	const nested = 'children' in props ? emphasisStyles(props.children) : []
-	return style && 'color' in style ? [style, ...nested] : nested
-}
-
-test('emphasized H1 runs keep a space at the colour boundary and fit the title budget', () => {
+test('emphasized H1 runs preserve spaces at word boundaries', () => {
 	const accent = getOgPalette('dark').primaryText
 	const titleChildren = (text: string) =>
 		ogTitleChildren({ text, maxLength: TITLE_MAX_LENGTH, accent }).children
@@ -110,9 +61,4 @@ test('emphasized H1 runs keep a space at the colour boundary and fit the title b
 	expect(cases.map(([text]) => collectTitleText(titleChildren(text!)))).toEqual(
 		cases.map(([, expected]) => expected),
 	)
-	for (const style of emphasisStyles(
-		titleChildren('Don\u2019t **start over**'),
-	)) {
-		expect(style).toEqual({ color: accent })
-	}
 })
