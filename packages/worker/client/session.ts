@@ -1,3 +1,4 @@
+import { parseOrgRole } from '#universal/org-roles.ts'
 import {
 	type EmailVerificationDelivery,
 	parseEmailVerificationDelivery,
@@ -118,13 +119,7 @@ function readOrganizations(value: unknown): Array<OrganizationSummary> {
 		if (!item || typeof item !== 'object') continue
 		const row = item as Record<string, unknown>
 		if (typeof row.slug !== 'string' || !row.slug.trim()) continue
-		const role =
-			row.role === 'owner' ||
-			row.role === 'admin' ||
-			row.role === 'member' ||
-			row.role === 'billing'
-				? row.role
-				: null
+		const role = parseOrgRole(row.role)
 		organizations.push({
 			slug: row.slug,
 			displayName: typeof row.displayName === 'string' ? row.displayName : null,

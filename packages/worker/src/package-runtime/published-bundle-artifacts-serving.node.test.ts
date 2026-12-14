@@ -20,6 +20,7 @@ import {
 	loadPublishedBundleArtifactByIdentity,
 	loadPublishedPackageAppWorkerTemplate,
 	persistPublishedBundleArtifact,
+	prefetchPublishedPackageAppTemplateIndex,
 	rebuildPublishedPackageArtifacts,
 } from './published-bundle-artifacts.ts'
 import {
@@ -197,7 +198,7 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 		packageContext: null,
 	})
 	const read = () => loadPublishedBundleArtifactByIdentity(identity)
-	const template = () =>
+	const template = (prefetch = false) =>
 		loadPublishedPackageAppWorkerTemplate({
 			env,
 			userId,
@@ -205,11 +206,20 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 			publishedCommit: 'commit-1',
 			appEntry: identity.entryPoint,
 			clientEntry: null,
+			prefetchedIndex: prefetch
+				? prefetchPublishedPackageAppTemplateIndex({
+						env,
+						userId,
+						sourceId,
+						publishedCommit: 'commit-1',
+					})
+				: undefined,
 		})
 	const current = await read()
 	expect(current?.artifact?.dependencies).toEqual(dependencies('D2'))
 	expect((await template()).app?.dependencies).toEqual(dependencies('D2'))
 	expect((await template()).app?.modules[linkedModule]).toBe(linkedSource)
+	expect((await template(true)).app?.modules[linkedModule]).toBe(linkedSource)
 	if (!current?.artifact) throw new Error('Expected the D2 artifact.')
 
 	// The late write changes the pin without changing the module digest.
@@ -220,6 +230,7 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 	})
 	expect((await read())?.artifact).toBeNull()
 	expect((await template()).app).toBeNull()
+	expect((await template(true)).app).toBeNull()
 
 	// An overwrite of module bytes alone is also rejected.
 	const late = await bundleFor('late-D1')()
@@ -235,6 +246,7 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 	})
 	expect((await read())?.artifact).toBeNull()
 	expect((await template()).app).toBeNull()
+	expect((await template(true)).app).toBeNull()
 })
 
 test('indexed app readers verify the stored digest before repairing legacy modules', async () => {
@@ -395,14 +407,22 @@ test('a cold app and its client share one owner-scoped index read and retain dig
 			...(await bundleFor(kind)()),
 		})
 	}
-	const template = (owner: string) =>
+	const template = (owner: string, prefetch = false, appEntry = 'app.ts') =>
 		loadPublishedPackageAppWorkerTemplate({
 			env,
 			userId: owner,
 			sourceId,
 			publishedCommit: 'commit-1',
-			appEntry: 'app.ts',
+			appEntry,
 			clientEntry: 'app-client.ts',
+			prefetchedIndex: prefetch
+				? prefetchPublishedPackageAppTemplateIndex({
+						env,
+						userId: owner,
+						sourceId,
+						publishedCommit: 'commit-1',
+					})
+				: undefined,
 		})
 	const prepare = vi.spyOn(env.APP_DB, 'prepare')
 	try {
@@ -418,6 +438,13 @@ test('a cold app and its client share one owner-scoped index read and retain dig
 			app: null,
 			client: undefined,
 		})
+		const prefetched = await template(userId, true)
+		expect(prefetched).toEqual(parts)
+		expect(await template('other-owner', true)).toMatchObject({
+			app: null,
+			client: undefined,
+		})
+		expect((await template(userId, true, 'other-app.ts')).app).toBeNull()
 		const current = await loadPublishedBundleArtifactByIdentity({
 			env,
 			userId,
@@ -433,6 +460,7 @@ test('a cold app and its client share one owner-scoped index read and retain dig
 		})
 		const stale = await template(userId)
 		expect(stale.client).toBeUndefined()
+		expect((await template(userId, true)).client).toBeUndefined()
 		expect(stale.app?.mainModule).toBe('dist/entry.js')
 	} finally {
 		prepare.mockRestore()

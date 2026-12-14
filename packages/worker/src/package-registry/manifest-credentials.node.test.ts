@@ -3,7 +3,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import { readRootPackage } from '#worker/package-runtime/module-graph-workspace.ts'
-import { parseAuthoredPackageJson } from './manifest.ts'
+import {
+	credentialSupplierAliasPublishNotice,
+	parseAuthoredPackageJson,
+} from './manifest.ts'
 
 function manifestWithCredentials(credentials: unknown) {
 	return JSON.stringify({
@@ -172,7 +175,7 @@ test('a slot covers key-purpose names only with prefix: true on a name-filled ki
 	).toMatch(/kody\.credentials\.vault\.prefix does not apply/)
 })
 
-test('a need opts in to owner credentials for visitors only with true', () => {
+test('published manifests translate the legacy publisher alias and publishing warns without rejecting', () => {
 	const credentials = {
 		database: {
 			description: 'Rooms database.',
@@ -181,17 +184,30 @@ test('a need opts in to owner credentials for visitors only with true', () => {
 		github: { description: 'Repos.' },
 	}
 	expect(
-		parseAuthoredPackageJson({ content: manifestWithCredentials(credentials) })
-			.kody.credentials,
-	).toEqual(credentials)
+		parseAuthoredPackageJson({
+			content: manifestWithCredentials(credentials),
+			mode: 'published',
+		}).kody.credentials,
+	).toEqual({
+		database: { description: 'Rooms database.', supplier: 'publisher' },
+		github: { description: 'Repos.' },
+	})
+	const authored = parseAuthoredPackageJson({
+		content: manifestWithCredentials(credentials),
+	})
+	expect(authored.kody.credentials).toEqual({
+		database: { description: 'Rooms database.', supplier: 'publisher' },
+		github: { description: 'Repos.' },
+	})
+	expect(credentialSupplierAliasPublishNotice(authored)).toContain(
+		'ownerCredentialForVisitors is deprecated',
+	)
 	for (const value of [false, 'true', 1]) {
 		expect(
 			publishError({
 				database: { description: 'x', ownerCredentialForVisitors: value },
 			}),
-		).toMatch(
-			/ownerCredentialForVisitors is deprecated: it is a legacy alias for supplier "publisher"[\s\S]*kody\.credentials\.database\.ownerCredentialForVisitors/,
-		)
+		).toMatch(/ownerCredentialForVisitors/)
 	}
 	expect(
 		publishError({

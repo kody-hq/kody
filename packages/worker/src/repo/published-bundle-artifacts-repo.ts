@@ -433,6 +433,27 @@ export async function listPublishedBundleArtifactsBySourceId(
 	return (result.results ?? []).map(mapRow)
 }
 
+export async function listPublishedPackageAppTemplateIndexRows(
+	db: D1Database,
+	input: { userId: string; sourceId: string },
+) {
+	const result = await db
+		.prepare(
+			`SELECT * FROM published_bundle_artifacts
+			WHERE user_id = ? AND source_id = ?
+				AND artifact_kind IN ('app', 'app-client')
+				AND COALESCE(artifact_name, '') = ''`,
+		)
+		.bind(input.userId, input.sourceId)
+		.all<Record<string, unknown>>()
+	return new Map(
+		(result.results ?? []).map((row) => {
+			const mapped = mapRow(row)
+			return [publishedBundleArtifactIdentityKey(mapped), mapped]
+		}),
+	)
+}
+
 export type PublishedBundleArtifactProvenanceRow = {
 	artifactKind: string
 	artifactName: string | null

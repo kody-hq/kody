@@ -20,6 +20,7 @@ import {
 	listPackageSubscriptions,
 	normalizePackageWorkspacePath,
 	parseAuthoredPackageJson,
+	credentialSupplierAliasPublishNotice,
 } from '#worker/package-registry/manifest.ts'
 import { checkOidcWebhookPublish } from '#worker/package-registry/oidc-webhook-publish.ts'
 import {
@@ -2145,7 +2146,13 @@ export async function runRepoChecks(input: {
 		{
 			kind: 'manifest',
 			ok: true,
-			message: `Validated ${input.manifestPath}.${oidcNotice ? `\n${oidcNotice}` : ''}`,
+			message: [
+				`Validated ${input.manifestPath}.`,
+				oidcNotice,
+				credentialSupplierAliasPublishNotice(manifest),
+			]
+				.filter(Boolean)
+				.join('\n'),
 		},
 	]
 

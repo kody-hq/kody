@@ -324,6 +324,7 @@ export type RepoExternalPublishResult =
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
+			credential_supplier_alias_notice?: string
 	  }
 	| {
 			status: 'not_fast_forward'
@@ -353,6 +354,7 @@ export type RepoExternalPublishResult =
 			 */
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
+			credential_supplier_alias_notice?: string
 	  }
 	| {
 			status: 'protected'
@@ -365,6 +367,7 @@ export type RepoExternalPublishResult =
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
+			credential_supplier_alias_notice?: string
 	  }
 	| {
 			status: 'approval_required'
@@ -375,6 +378,7 @@ export type RepoExternalPublishResult =
 			secret_mount_compat?: string | null
 			allowed_packages_publish_notice?: string | null
 			oidc_webhook_publish_notice?: string
+			credential_supplier_alias_notice?: string
 	  }
 
 export type RepoSourceBootstrapResult = {

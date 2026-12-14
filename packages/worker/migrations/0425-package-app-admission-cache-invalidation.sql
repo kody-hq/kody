@@ -8,7 +8,6 @@ CREATE TABLE package_app_admission_cache_keys (
 	package_org_id TEXT NOT NULL,
 	package_id TEXT NOT NULL,
 	source_id TEXT NOT NULL,
-	include_supplier_flag INTEGER NOT NULL,
 	expires_at_ms INTEGER NOT NULL,
 	invalidated INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
@@ -20,7 +19,6 @@ CREATE INDEX package_app_admission_cache_package ON package_app_admission_cache_
 CREATE INDEX package_app_admission_cache_source ON package_app_admission_cache_keys (source_id);
 CREATE INDEX package_app_admission_cache_expiry ON package_app_admission_cache_keys (expires_at_ms);
 CREATE INDEX package_app_admission_cache_invalidated ON package_app_admission_cache_keys (invalidated) WHERE invalidated = 1;
-CREATE INDEX package_app_admission_cache_supplier_flag ON package_app_admission_cache_keys (include_supplier_flag) WHERE invalidated = 0;
 
 CREATE TABLE package_app_admission_cache_revision (
 	id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -248,151 +246,4 @@ BEGIN
 	UPDATE package_app_admission_cache_keys
 		SET invalidated = 1
 		WHERE invalidated = 0 AND (((package_id = OLD.package_id)));
-END;
-
-CREATE TRIGGER package_app_admission_org_memberships_insert
-AFTER INSERT ON org_memberships
-WHEN (NEW.role = 'owner')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((NEW.role = 'owner') AND (include_supplier_flag = 1 AND package_org_id = NEW.org_id)));
-END;
-
-CREATE TRIGGER package_app_admission_org_memberships_update
-AFTER UPDATE OF user_id, org_id, role, deleted_at ON org_memberships
-WHEN (OLD.role = 'owner') OR (NEW.role = 'owner')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.role = 'owner') AND (include_supplier_flag = 1 AND package_org_id = OLD.org_id)) OR ((NEW.role = 'owner') AND (include_supplier_flag = 1 AND package_org_id = NEW.org_id)));
-END;
-
-CREATE TRIGGER package_app_admission_org_memberships_delete
-AFTER DELETE ON org_memberships
-WHEN (OLD.role = 'owner')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.role = 'owner') AND (include_supplier_flag = 1 AND package_org_id = OLD.org_id)));
-END;
-
-CREATE TRIGGER package_app_admission_users_insert
-AFTER INSERT ON users
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_users_update
-AFTER UPDATE OF id, stable_user_id, experiments_opt_in, deleted_at ON users
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((include_supplier_flag = 1)) OR ((include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_users_delete
-AFTER DELETE ON users
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flags_insert
-AFTER INSERT ON feature_flags
-WHEN (NEW.key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((NEW.key = 'package-credential-suppliers') AND (include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flags_update
-AFTER UPDATE ON feature_flags
-WHEN (OLD.key = 'package-credential-suppliers') OR (NEW.key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.key = 'package-credential-suppliers') AND (include_supplier_flag = 1)) OR ((NEW.key = 'package-credential-suppliers') AND (include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flags_delete
-AFTER DELETE ON feature_flags
-WHEN (OLD.key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.key = 'package-credential-suppliers') AND (include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flag_user_overrides_insert
-AFTER INSERT ON feature_flag_user_overrides
-WHEN (NEW.flag_key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((NEW.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flag_user_overrides_update
-AFTER UPDATE ON feature_flag_user_overrides
-WHEN (OLD.flag_key = 'package-credential-suppliers') OR (NEW.flag_key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1)) OR ((NEW.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flag_user_overrides_delete
-AFTER DELETE ON feature_flag_user_overrides
-WHEN (OLD.flag_key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flag_org_overrides_insert
-AFTER INSERT ON feature_flag_org_overrides
-WHEN (NEW.flag_key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((NEW.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1 AND package_org_id = NEW.org_id)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flag_org_overrides_update
-AFTER UPDATE ON feature_flag_org_overrides
-WHEN (OLD.flag_key = 'package-credential-suppliers') OR (NEW.flag_key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1 AND package_org_id = OLD.org_id)) OR ((NEW.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1 AND package_org_id = NEW.org_id)));
-END;
-
-CREATE TRIGGER package_app_admission_feature_flag_org_overrides_delete
-AFTER DELETE ON feature_flag_org_overrides
-WHEN (OLD.flag_key = 'package-credential-suppliers')
-BEGIN
-	UPDATE package_app_admission_cache_revision SET revision = revision + 1 WHERE id = 1;
-	UPDATE package_app_admission_cache_keys
-		SET invalidated = 1
-		WHERE invalidated = 0 AND (((OLD.flag_key = 'package-credential-suppliers') AND (include_supplier_flag = 1 AND package_org_id = OLD.org_id)));
 END;

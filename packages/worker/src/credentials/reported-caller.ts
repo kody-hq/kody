@@ -79,9 +79,9 @@ export function runWithReportedCaller<T>(
 								content: snapshot.manifestContent,
 								mode: 'published',
 							})
-							declaredKeyMatch = ownManifestCredentialNeeds(manifest, {
-								supplierSemanticsEnabled: true,
-							}).some((need) => need.key === credentialKey)
+							declaredKeyMatch = ownManifestCredentialNeeds(manifest).some(
+								(need) => need.key === credentialKey,
+							)
 						}
 					} catch {
 						// Do not report parse errors: they may contain manifest content.

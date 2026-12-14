@@ -1,7 +1,10 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
-import { buildPublishedSourceManifestSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	buildPublishedCredentialNeedsKvKey,
+	buildPublishedSourceManifestSnapshotKvKey,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	clearRunRecords,
 	exportRunRecords,
@@ -93,6 +96,13 @@ async function seedSubscribedPackage(input: {
 			},
 		},
 	}
+	input.bundleKv.set(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId,
+			publishedCommit: 'commit-1',
+		}),
+		'[]',
+	)
 	input.bundleKv.set(
 		buildPublishedSourceManifestSnapshotKvKey({
 			sourceId,

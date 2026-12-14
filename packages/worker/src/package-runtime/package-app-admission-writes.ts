@@ -2,7 +2,7 @@ import { deferWork, runWithDeferredWork } from '#worker/deferred-work.ts'
 import { flushPackageAppAdmissionInvalidations } from './package-app-admission-invalidation.ts'
 
 const admissionTables =
-	'handles|orgs|saved_packages|entity_sources|package_slug_redirects|package_kody_id_redirects|package_owner_redirects|package_capability_approvals|org_memberships|users|feature_flags|feature_flag_user_overrides|feature_flag_org_overrides'
+	'handles|orgs|saved_packages|entity_sources|package_slug_redirects|package_kody_id_redirects|package_owner_redirects|package_capability_approvals'
 const admissionWrite = new RegExp(
 	String.raw`\b(?:update(?:\s+or\s+\w+)?|(?:insert(?:\s+or\s+\w+)?|replace)\s+into|delete\s+from)\s+(?:main\s*\.\s*)?["\x60\[]?(?:${admissionTables})\b`,
 	'i',

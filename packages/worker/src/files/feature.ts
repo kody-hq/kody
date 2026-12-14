@@ -76,8 +76,10 @@ export async function fileEffectivePermissions(
 ) {
 	const { computeEffectivePermissions } =
 		await import('#worker/authorization/authorize.ts')
+	const { isMemberRole } = await import('#worker/orgs/admin-role-rules.ts')
 	const effective = await computeEffectivePermissions({ env, request })
-	return request.membership?.role === 'member' && (await collaborationEnabled())
+	return isMemberRole(request.membership?.role) &&
+		(await collaborationEnabled())
 		? {
 				...effective,
 				permissions: new Set([...effective.permissions, 'file:read' as const]),

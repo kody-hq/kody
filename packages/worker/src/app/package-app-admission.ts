@@ -1,8 +1,5 @@
 import type { PackageAppOrgOwner } from '#app/package-app-owner.ts'
-import { packageCredentialSuppliersFlagKey } from '#universal/feature-flags/registry.ts'
-import { packageCredentialSuppliersFlagSql } from '#worker/credentials/credential-suppliers-flag.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
-import { isMissingFeatureFlagsTable } from '#worker/feature-flags/service.ts'
 import {
 	getUsernameFormatValidationError,
 	normalizeUsername,
@@ -40,7 +37,6 @@ type PackageAppAdmission = {
 	lookup: PackageAppSlugLookup | null
 	approvedCommit: string | null
 	source: EntitySourceRow | null
-	supplierFlag: string | null
 	snapshotStartedAt?: number
 }
 
@@ -58,13 +54,12 @@ export async function readPackageAppAdmission(input: {
 	handle: string
 	slug: string
 	boundPackageId?: string
-	includeSupplierFlag?: boolean
 	snapshotKv?: KVNamespace
 }): Promise<PackageAppAdmission | null> {
 	const handle = normalizeUsername(input.handle.trim())
 	if (!handle || getUsernameFormatValidationError(handle)) return null
 	const slug = input.slug.trim().toLowerCase()
-	const read = (includeSupplierFlag: boolean, includeRevision: boolean) =>
+	const read = (includeRevision: boolean) =>
 		runOnD1Primary(() =>
 			input.db
 				.prepare(
@@ -106,11 +101,6 @@ export async function readPackageAppAdmission(input: {
 				SELECT package.*, target.id AS owner_id, target.handle AS owner_handle,
 					target.slug AS owner_slug, target.display_name AS owner_display_name,
 					(SELECT published_commit FROM approved) AS approved_commit,
-					${
-						includeSupplierFlag
-							? `CASE WHEN (SELECT published_commit FROM approved) IS NOT NULL THEN ${packageCredentialSuppliersFlagSql('package.user_id', '?4')} END`
-							: 'NULL'
-					} AS supplier_flag,
 					CASE WHEN source.id IS NOT NULL THEN json_object(${sourceJsonFields}) END AS source_json
 					${includeRevision ? ', (SELECT revision FROM package_app_admission_cache_revision WHERE id = 1) AS cache_revision' : ''}
 				FROM target LEFT JOIN package ON package.id = target.package_id
@@ -121,15 +111,11 @@ export async function readPackageAppAdmission(input: {
 					handle,
 					kodyPackageIdPattern.test(slug) ? slug : null,
 					input.boundPackageId ?? null,
-					...(includeSupplierFlag ? [packageCredentialSuppliersFlagKey] : []),
 				)
 				.first<Record<string, unknown>>(),
 		)
-	const includeSupplierFlag = input.includeSupplierFlag === true
 	const load = (includeRevision: boolean): ReturnType<typeof read> =>
-		read(includeSupplierFlag, includeRevision).catch((error: unknown) => {
-			if (includeSupplierFlag && isMissingFeatureFlagsTable(error))
-				return read(false, false)
+		read(includeRevision).catch((error: unknown) => {
 			if (
 				includeRevision &&
 				String(error).includes(
@@ -144,7 +130,6 @@ export async function readPackageAppAdmission(input: {
 	const key = packageAppAdmissionSnapshotKey({
 		handle,
 		slug,
-		includeSupplierFlag,
 	})
 	const snapshot = await readPackageAppAdmissionSnapshot({
 		kv: input.snapshotKv,
@@ -172,7 +157,6 @@ export async function readPackageAppAdmission(input: {
 				packageOrgId: String(value['user_id']),
 				packageId: String(value['id']),
 				sourceId: String(value['source_id']),
-				includeSupplierFlag,
 				readStartedAt,
 				revision: Number(value['cache_revision']),
 			}),
@@ -211,8 +195,6 @@ function mapAdmission(
 			: null,
 		approvedCommit:
 			row['approved_commit'] == null ? null : String(row['approved_commit']),
-		supplierFlag:
-			typeof row['supplier_flag'] === 'string' ? row['supplier_flag'] : null,
 		source:
 			typeof row['source_json'] === 'string'
 				? mapEntitySourceRow(JSON.parse(row['source_json']))

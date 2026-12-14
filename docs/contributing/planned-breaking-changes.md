@@ -83,14 +83,12 @@ subscribers.
 
 ## `ownerCredentialForVisitors`
 
-Package apps run as their publisher. `kody.credentials` slots may still declare
-`ownerCredentialForVisitors: true`. The field parses and stays in the capability
-fingerprint so existing approvals do not churn. Runtime reads it only as a
-legacy alias for `supplier: "publisher"`.
+Publish accepts `ownerCredentialForVisitors: true` with a deprecation warning.
+Use `supplier: "publisher"` instead. Stored manifests and closures still read
+the alias.
 
 **Ready when:** published manifests and capability-set rows no longer need the
-field, and a dedicated removal PR can drop it from the schema without a fleet
-codemod.
+field, and the stored-data read shim can be removed.
 
 **Introduced as leftover by:** the change that removed the visitor-authority
 path and retired the opt-in.

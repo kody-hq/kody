@@ -214,9 +214,9 @@ credential resolution.
 Package apps resolve publisher-supplied `kody.credentials` needs as the
 publisher (ADR 0068). In a package-app visitor run, executor-supplied needs use
 the visitor's pick via `credential.visitor`; direct and trigger runs keep their
-existing resolution order. `ownerCredentialForVisitors: true` still parses as a
-leftover alias for `supplier: "publisher"` and stays in the capability
-fingerprint so existing approvals stay stable. Omit it on new packages. See
+existing resolution order. Stored versions can still read the old
+`ownerCredentialForVisitors: true` alias. Publish still accepts the alias with a
+deprecation warning. Use `supplier: "publisher"` instead. See
 [Packages](../use/packages.md#publisher-supplied-credentials-in-apps).
 
 ## ADR 0001 exception

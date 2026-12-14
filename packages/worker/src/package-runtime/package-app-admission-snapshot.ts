@@ -7,12 +7,10 @@ const snapshotRepurgeDelayMs = 5_000
 export function packageAppAdmissionSnapshotKey(input: {
 	handle: string
 	slug: string
-	includeSupplierFlag: boolean
 }) {
 	return `package-app-admission:v1:${JSON.stringify([
 		input.handle,
 		input.slug,
-		input.includeSupplierFlag,
 	])}`
 }
 

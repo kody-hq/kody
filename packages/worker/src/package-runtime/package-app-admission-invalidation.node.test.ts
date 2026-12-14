@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
-import { packageCredentialSuppliersFlagKey } from '#universal/feature-flags/registry.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
@@ -76,24 +75,6 @@ const mutations = [
 		"INSERT INTO package_owner_redirects VALUES ('host', 'old-slug', 'app')",
 	],
 	['owner transfer redirect release', 'DELETE FROM package_owner_redirects'],
-	[
-		'owner membership reassignment',
-		"UPDATE org_memberships SET role = 'member' WHERE org_id = 'target'",
-	],
-	['experiment opt-in', 'UPDATE users SET experiments_opt_in = 1'],
-	['owner deleted', "UPDATE users SET deleted_at = 'now'"],
-	[
-		'global supplier flag',
-		"INSERT INTO feature_flags VALUES ('package-credential-suppliers')",
-	],
-	[
-		'user supplier override',
-		"INSERT INTO feature_flag_user_overrides VALUES ('package-credential-suppliers')",
-	],
-	[
-		'org supplier override',
-		"INSERT INTO feature_flag_org_overrides VALUES ('package-credential-suppliers', 'target')",
-	],
 ] as const
 
 function openDb() {
@@ -107,11 +88,6 @@ function openDb() {
 		CREATE TABLE package_slug_redirects (user_id TEXT, old_slug TEXT, package_id TEXT);
 		CREATE TABLE package_kody_id_redirects (user_id TEXT, old_kody_id TEXT, package_id TEXT);
 		CREATE TABLE package_owner_redirects (old_owner_id TEXT, old_slug TEXT, package_id TEXT);
-		CREATE TABLE org_memberships (user_id TEXT, org_id TEXT, role TEXT, deleted_at TEXT);
-		CREATE TABLE users (id INTEGER, stable_user_id TEXT, experiments_opt_in INTEGER, deleted_at TEXT);
-		CREATE TABLE feature_flags (key TEXT);
-		CREATE TABLE feature_flag_user_overrides (flag_key TEXT);
-		CREATE TABLE feature_flag_org_overrides (flag_key TEXT, org_id TEXT);
 		INSERT INTO handles VALUES ('old', 'host');
 		INSERT INTO orgs VALUES ('host', 'old', 'Host', NULL, NULL), ('target', 'target', 'Target', 'deleted', NULL);
 		INSERT INTO saved_packages VALUES ('app', 'target', 'app', NULL, 1, 1);
@@ -120,8 +96,6 @@ function openDb() {
 		INSERT INTO package_slug_redirects VALUES ('host', 'old-slug', 'app');
 		INSERT INTO package_kody_id_redirects VALUES ('host', 'old-slug', 'app');
 		INSERT INTO package_owner_redirects VALUES ('host', 'old-slug', 'app');
-		INSERT INTO org_memberships VALUES ('person', 'target', 'owner', NULL);
-		INSERT INTO users VALUES (1, 'person', 0, NULL);
 	`)
 	sqlite.exec(migration)
 	const db = createD1FromSqlite(sqlite)
@@ -135,32 +109,11 @@ function openDb() {
 			packageOrgId: 'target',
 			packageId: 'app',
 			sourceId: 'source',
-			includeSupplierFlag: true,
 			readStartedAt: Date.now(),
 			revision,
 		})
 	return { db, sqlite, register }
 }
-
-test('supplier policy invalidation can find active snapshots using its partial index', () => {
-	const { sqlite } = openDb()
-	try {
-		const plan = sqlite
-			.prepare(`EXPLAIN QUERY PLAN
-				UPDATE package_app_admission_cache_keys SET invalidated = 1
-				WHERE invalidated = 0 AND include_supplier_flag = 1`)
-			.all()
-		expect(plan).toEqual([
-			expect.objectContaining({
-				detail: expect.stringContaining(
-					'USING INDEX package_app_admission_cache_supplier_flag',
-				),
-			}),
-		])
-	} finally {
-		sqlite.close()
-	}
-})
 
 test('does not advertise D1 prepare when the underlying binding lacks it', () => {
 	const env = {
@@ -217,12 +170,7 @@ test.each(mutations)(
 				{ APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env,
 				(promise) => work.push(promise),
 			)
-			await env.APP_DB.prepare(
-				sql.replaceAll(
-					'package-credential-suppliers',
-					packageCredentialSuppliersFlagKey,
-				),
-			).run()
+			await env.APP_DB.prepare(sql).run()
 			expect(await register()).toBe(false)
 			await work[0]
 			expect(deleteKey).toHaveBeenCalledExactlyOnceWith('cached')

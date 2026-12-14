@@ -16,7 +16,6 @@ import {
 	findPendingCommunityForkForLookup,
 } from '#worker/community/pending-fork-lookup.ts'
 import { describePackageCredentialNeeds } from '#worker/credentials/package-credential-needs.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { buildPackageSearchProjection } from '#worker/package-registry/manifest.ts'
 import { packageMachineNeedsFor } from '#worker/package-registry/types.ts'
@@ -169,21 +168,12 @@ export const getPackageCapability = defineDomainCapability(
 			const packageSecrets = (packageSecretsById.get(saved.id) ?? []).map(
 				(secret) => toSecretCapabilityOutput(secret),
 			)
-			const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-				db: ctx.env.APP_DB,
-				orgId: owner.ownerUserId,
-				request,
-			}).catch((flagError: unknown) => {
-				reportHandledError('package-get-credential-suppliers-flag', flagError)
-				return false
-			})
 			const credentialNeeds = await describePackageCredentialNeeds({
 				env: ctx.env,
 				request,
 				ownerUserId: owner.ownerUserId,
 				sourceId: saved.sourceId,
 				packageId: saved.id,
-				supplierSemanticsEnabled: suppliersEnabled,
 				...(held ? { source: loaded.source } : {}),
 			})
 			const publishedCommit = loaded.source.published_commit ?? null
@@ -297,7 +287,7 @@ export const getPackageCapability = defineDomainCapability(
 					invalidSlots: Object.entries(
 						loaded.manifest.kody.invalidCredentialSlots ?? {},
 					).map(([key, message]) => ({ key, message })),
-					suppliersEnabled,
+					suppliersEnabled: true,
 				},
 				machine: {
 					needs: Object.keys(loaded.manifest.kody.machine ?? {}).flatMap(

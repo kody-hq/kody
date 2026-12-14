@@ -13,7 +13,6 @@ export async function registerPackageAppAdmissionSnapshot(input: {
 	packageOrgId: string
 	packageId: string
 	sourceId: string
-	includeSupplierFlag: boolean
 	readStartedAt: number
 	revision: number
 }) {
@@ -23,11 +22,11 @@ export async function registerPackageAppAdmissionSnapshot(input: {
 			.prepare(
 				`INSERT INTO package_app_admission_cache_keys (
 					cache_key, host_handle, host_slug, host_org_id, package_org_id,
-					package_id, source_id, include_supplier_flag, expires_at_ms
+					package_id, source_id, expires_at_ms
 				)
-				SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+				SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
 				FROM package_app_admission_cache_revision
-				WHERE id = 1 AND revision = ?10
+				WHERE id = 1 AND revision = ?9
 				ON CONFLICT (cache_key) DO UPDATE SET
 					host_handle = excluded.host_handle,
 					host_slug = excluded.host_slug,
@@ -35,10 +34,9 @@ export async function registerPackageAppAdmissionSnapshot(input: {
 					package_org_id = excluded.package_org_id,
 					package_id = excluded.package_id,
 					source_id = excluded.source_id,
-					include_supplier_flag = excluded.include_supplier_flag,
 					expires_at_ms = MAX(package_app_admission_cache_keys.expires_at_ms, excluded.expires_at_ms),
 					invalidated = 0
-				WHERE invalidated = 0 OR package_app_admission_cache_keys.expires_at_ms <= ?11
+				WHERE invalidated = 0 OR package_app_admission_cache_keys.expires_at_ms <= ?10
 				RETURNING cache_key`,
 			)
 			.bind(
@@ -49,7 +47,6 @@ export async function registerPackageAppAdmissionSnapshot(input: {
 				input.packageOrgId,
 				input.packageId,
 				input.sourceId,
-				Number(input.includeSupplierFlag),
 				expiresAt,
 				input.revision,
 				Date.now(),

@@ -4,7 +4,6 @@ const mocks = vi.hoisted(() => ({
 	needs: vi.fn(),
 	mappings: vi.fn(),
 	credentials: vi.fn(),
-	suppliersEnabled: vi.fn(),
 	approval: vi.fn(),
 	sources: vi.fn(),
 }))
@@ -24,10 +23,6 @@ vi.mock('#worker/credentials/credential-mappings.ts', () => ({
 vi.mock('#worker/credentials/credential-ids.ts', () => ({
 	listOrgCredentialsByIds: (...args: Array<unknown>) =>
 		mocks.credentials(...args),
-}))
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: (...args: Array<unknown>) =>
-		mocks.suppliersEnabled(...args),
 }))
 vi.mock('#worker/package-capabilities/capability-approvals-repo.ts', () => ({
 	getLatestPackageCapabilityApproval: (...args: Array<unknown>) =>
@@ -62,7 +57,6 @@ beforeEach(() => {
 	mocks.sources.mockResolvedValue([
 		{ id: 'src-1', published_commit: 'commit-1' },
 	])
-	mocks.suppliersEnabled.mockResolvedValue(true)
 	mocks.mappings.mockResolvedValue([])
 	mocks.credentials.mockResolvedValue(new Map())
 	mocks.approval.mockResolvedValue(null)
@@ -76,13 +70,10 @@ const load = () =>
 		packageId: 'pkg-1',
 	})
 
-test('a publisher-supplied need is unmappable only while suppliers are on; visitor sharing always is', () => {
-	expect(isUnmappableNeed({ supplier: 'publisher' }, true)).toBe(true)
-	expect(isUnmappableNeed({ supplier: 'publisher' }, false)).toBe(false)
-	expect(isUnmappableNeed({ supplier: 'executor' }, true)).toBe(false)
-	expect(isUnmappableNeed({ ownerCredentialForVisitors: true }, false)).toBe(
-		true,
-	)
+test('publisher-supplied needs and stored visitor-sharing aliases are unmappable', () => {
+	expect(isUnmappableNeed({ supplier: 'publisher' })).toBe(true)
+	expect(isUnmappableNeed({ supplier: 'executor' })).toBe(false)
+	expect(isUnmappableNeed({ ownerCredentialForVisitors: true })).toBe(true)
 })
 
 test('names the org-mapped credential of a publisher-supplied need, never its id', async () => {
@@ -115,10 +106,8 @@ test('names the org-mapped credential of a publisher-supplied need, never its id
 })
 
 test('a need shared with visitors names the credentials the current approval shares', async () => {
-	mocks.suppliersEnabled.mockResolvedValue(false)
 	mocks.needs.mockResolvedValue([
 		{ key: 'calendar', ownerCredentialForVisitors: true },
-		{ key: 'rooms-db', supplier: 'publisher' },
 	])
 	mocks.approval.mockResolvedValue({
 		publishedCommit: 'commit-1',

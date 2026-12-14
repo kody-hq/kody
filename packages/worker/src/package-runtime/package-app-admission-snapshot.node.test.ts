@@ -22,7 +22,6 @@ function setUp() {
 	const key = packageAppAdmissionSnapshotKey({
 		handle: 'owner',
 		slug: 'app',
-		includeSupplierFlag: false,
 	})
 	const read = (load: () => Promise<string | null>) =>
 		readPackageAppAdmissionSnapshot({

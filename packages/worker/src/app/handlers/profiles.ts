@@ -12,6 +12,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	canSeeResource,
 	computeEffectivePermissions,
+	hasOwnerAuthority,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
@@ -435,10 +436,16 @@ export async function loadProfilesPageData(
 	const db = input.env.APP_DB
 	const org = scope.binding.org
 	const userId = input.user.mcpUser.userId
+	const scopedRequest = scope.ctx.callerContext.request
 	const isOwner =
 		scope.personal ||
-		scope.binding.role === 'owner' ||
-		scope.binding.role === 'admin'
+		(scopedRequest !== null &&
+			hasOwnerAuthority(
+				await computeEffectivePermissions({
+					env: input.env,
+					request: scopedRequest,
+				}),
+			))
 	const allMembers = input.allMembers && isOwner && !scope.personal
 	const viewer = { userId, username: input.user.username, isOwner }
 	try {
