@@ -23,6 +23,7 @@ const builtins = new Set(builtinModules)
 const packagingDependencies = ['electron', 'electron-builder']
 
 function isShipFile(file) {
+	if (file === 'packages/shared/package.json') return true
 	if (file.startsWith(`${desktopDir}/`)) {
 		const rel = file.slice(desktopDir.length + 1)
 		if (rel.endsWith('.md') || rel.startsWith('test/')) return false

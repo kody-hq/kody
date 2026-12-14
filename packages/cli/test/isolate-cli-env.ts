@@ -21,6 +21,12 @@ if (process.platform === 'darwin') {
 }
 process.env.XDG_CONFIG_HOME = isolatedConfigDir
 process.env.APPDATA = isolatedConfigDir
+if (process.platform === 'win32') {
+	process.env.KODY_CLI_CREDENTIAL_STORE = 'file'
+	process.env.KODY_DEV_STUB_RUNTIME = '1'
+	process.env.KODY_SKIP_SKILL_REFRESH = '1'
+	process.env.KODY_SKIP_GIT_HELPER_REFRESH = '1'
+}
 delete process.env.KODY_API_TOKEN
 delete process.env.KODY_ORG
 

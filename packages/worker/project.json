@@ -44,7 +44,11 @@
 			"executor": "nx:run-commands",
 			"outputs": ["{projectRoot}/.generated/start-types"],
 			"options": {
-				"command": "node tools/run-tsc.ts -p packages/worker/tsconfig-start-server.json"
+				"commands": [
+					"node -e \"require('node:fs').rmSync('packages/worker/.generated/start-types', { recursive: true, force: true })\"",
+					"node tools/run-tsc.ts -p packages/worker/tsconfig-start-server.json"
+				],
+				"parallel": false
 			}
 		},
 		"typecheck-start": {
