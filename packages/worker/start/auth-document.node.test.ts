@@ -192,3 +192,21 @@ test('signed-out OAuth document offers log in, sign up, and Try it out', async (
 	expect(text).toContain('Try it out')
 	expect(html).not.toContain('data-testid="oauth-authorize-form"')
 })
+
+test('signed-out org-scoped OAuth requires an account instead of offering a guest org', async () => {
+	const html = await renderStartPage(
+		createElement(OAuthAuthorizeRoute, {
+			data: {
+				...authorization(null),
+				orgs: [],
+				selectedOrgSlug: 'ada',
+				requiredOrgSlug: 'ada',
+			},
+			session: null,
+			authProviders: authConfig,
+		}),
+		`${authorizePath}&org=ada`,
+	)
+	expect(html).toContain('data-testid="oauth-authorize-login"')
+	expect(html).not.toContain('data-testid="oauth-authorize-try-it-out"')
+})

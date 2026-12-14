@@ -1012,7 +1012,9 @@ export function OAuthAuthorizeRoute({
 					signupHref={buildAuthLink('/signup', readOAuthResumeTarget())}
 					disabled={!formReady || Boolean(submittingDecision)}
 					tryingOut={submittingDecision === 'guest'}
-					onTryItOut={() => void submitDecision('guest')}
+					onTryItOut={
+						requiredOrgSlug ? undefined : () => void submitDecision('guest')
+					}
 				/>
 			) : null}
 			{showAuthorizeForm ? (
