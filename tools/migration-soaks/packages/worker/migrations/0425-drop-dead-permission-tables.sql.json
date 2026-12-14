@@ -1,6 +1,6 @@
 {
 	"startedAt": "2026-12-14T05:06:08Z",
-	"endedAt": "2026-12-14T05:06:19Z",
-	"dualAccept": "Migration 0424 emptied unified_permission_cutover_members but kept its schema, so the previous Worker can still query it for account export and deletion during rollout. The deployed Worker at 0e51927e68ca6dbe508381fe81c0fe94fcfa37e9 has no runtime references to access_write_guard, unified_permission_cutover, unified_permission_backfill_progress, unified_permission_backfill_snapshots, unified_permission_cutover_members, or grants.backfill_source, and works with those tables and the column still present or removed.",
-	"evidence": "https://github.com/kody-hq/kody/actions/runs/49216177967"
+	"endedAt": "2026-12-14T05:53:40Z",
+	"dualAccept": "Migration 0424 emptied unified_permission_cutover_members but kept its schema, so the previous Worker can still query it for account export and deletion during rollout. The deployed Worker at 0e51927e68ca6dbe508381fe81c0fe94fcfa37e9 has no runtime references to access_write_guard, unified_permission_cutover, unified_permission_backfill_progress, unified_permission_backfill_snapshots, unified_permission_cutover_members, or grants.backfill_source, and works with those tables and the column still present or removed. Production served 0e51927 from 05:06:08Z until the next deploy (f5e4f71, 05:49:54Z, which contains it) replaced every Worker that predates 0424, with no rollback in between.",
+	"evidence": "https://github.com/kody-hq/kody/actions/runs/49221800662"
 }
