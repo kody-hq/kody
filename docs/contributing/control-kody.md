@@ -235,7 +235,17 @@ unavailable or exceeds its read budget.
 
 Use `adminPackageCredentialSupplierClosureBackfill` to fill missing supplier
 fields in existing serving and latest closures from stored manifests. Page the
-default dry run to completion and check the aggregate against the inventory.
+default dry run to completion and check the aggregate against the inventory. Sum
+`supplierVersionsWithIncompleteClosure` across pages to compare distinct serving
+and latest versions against the inventory's per-side counts. The backfill counts
+each version once per package even when it appears on both sides. This count
+includes readable closures that disagree with the stored manifest even when they
+cannot be safely repaired. `supplierMismatchUnchecked` counts readable closures
+without a readable manifest for comparison. `errorReasons` breaks down all
+errors; `supplierMismatchErrorReasons` counts just the errors on versions that
+also had a supplier mismatch. Both maps contain only reason codes and version
+counts.
+
 Start apply with `dryRun: false` and no cursor, then page to completion and
 verify that a fresh dry run reports zero updates. Apply logs counts only and
 does not recover snapshots or modify credential mapping rows. The backfill only

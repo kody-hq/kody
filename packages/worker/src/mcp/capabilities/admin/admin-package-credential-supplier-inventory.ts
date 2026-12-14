@@ -23,6 +23,11 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { adminCapabilityAccess } from './admin-shared.ts'
+import {
+	explicitCredentialSuppliers,
+	hasCredentialSupplierMismatch,
+	parseSupplierInventoryManifest,
+} from './credential-supplier-inventory-counts.ts'
 
 const maxSourceBytes = 1024 * 1024
 const count = z.number().int().nonnegative()
@@ -65,17 +70,6 @@ function emptyVersionCounts(): VersionCounts {
 function addVersionCounts(total: VersionCounts, counts: VersionCounts) {
 	for (const key of Object.keys(total) as Array<keyof VersionCounts>) {
 		total[key] += counts[key]
-	}
-}
-
-function parseManifest(content: string | null | undefined) {
-	if (typeof content !== 'string') return null
-	try {
-		const parsed: unknown = JSON.parse(content)
-		return isRecord(parsed) ? parsed : null
-	} catch (error) {
-		if (error instanceof SyntaxError) return null
-		throw error
 	}
 }
 
@@ -143,7 +137,9 @@ async function inspectVersion(input: {
 		readAvailable(() => readPublishedSourceManifestSnapshot(input)),
 		readAvailable(() => readPublishedCredentialNeeds(input)),
 	])
-	let manifest = parseManifest(manifestSnapshot?.manifestContent)
+	let manifest = parseSupplierInventoryManifest(
+		manifestSnapshot?.manifestContent,
+	)
 	let files: Record<string, string> | null = null
 	const readFiles = async () => {
 		const snapshot = await readAvailable(() =>
@@ -161,7 +157,7 @@ async function inspectVersion(input: {
 	}
 	if (!manifest) {
 		const source = await readFiles()
-		manifest = parseManifest(source?.manifestContent)
+		manifest = parseSupplierInventoryManifest(source?.manifestContent)
 		files = source?.files ?? null
 	}
 	const counts = emptyVersionCounts()
@@ -169,10 +165,7 @@ async function inspectVersion(input: {
 	counts.manifestUnavailable = Number(!manifest)
 	const kody = isRecord(manifest?.kody) ? manifest.kody : null
 	const slots = isRecord(kody?.credentials) ? kody.credentials : {}
-	const explicitSuppliers = new Map<
-		string,
-		{ supplier: 'publisher' | 'executor'; required: boolean }
-	>()
+	const explicitSuppliers = explicitCredentialSuppliers(slots)
 	const publisherKeys = new Set<string>()
 	for (const [key, slot] of Object.entries(slots)) {
 		if (!isRecord(slot)) continue
@@ -180,17 +173,13 @@ async function inspectVersion(input: {
 			counts.ownerAliasNeeds++
 			publisherKeys.add(key)
 		}
-		if (slot.supplier === 'publisher' || slot.supplier === 'executor') {
-			explicitSuppliers.set(key, {
-				supplier: slot.supplier,
-				required: slot.required !== false,
-			})
-			if (slot.supplier === 'publisher') {
-				counts.publisherNeeds++
-				publisherKeys.add(key)
-			} else {
-				counts.executorNeeds++
-			}
+	}
+	for (const [key, { supplier }] of explicitSuppliers) {
+		if (supplier === 'publisher') {
+			counts.publisherNeeds++
+			publisherKeys.add(key)
+		} else {
+			counts.executorNeeds++
 		}
 	}
 	counts.versionsWithExplicitSuppliers = Number(explicitSuppliers.size > 0)
@@ -223,17 +212,8 @@ async function inspectVersion(input: {
 		if (need.supplier === 'publisher') publisherKeys.add(need.key)
 	}
 	if (closure && Array.isArray(rawClosure)) {
-		const storedNeeds = new Map(
-			rawClosure.filter(isRecord).map((need) => [need.key, need]),
-		)
 		counts.supplierVersionsWithIncompleteClosure = Number(
-			[...explicitSuppliers].some(([key, { supplier, required }]) => {
-				const stored = storedNeeds.get(key)
-				return (
-					stored?.supplier !== supplier ||
-					(supplier === 'executor' && (stored.required !== false) !== required)
-				)
-			}),
+			hasCredentialSupplierMismatch(rawClosure, explicitSuppliers),
 		)
 	}
 	return { counts, publisherKeys }

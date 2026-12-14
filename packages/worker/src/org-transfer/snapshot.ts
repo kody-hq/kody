@@ -148,7 +148,7 @@ export async function readOrgTransferGrants(
 			 LEFT JOIN email_inboxes ei ON g.resource_type = 'email' AND ei.id = g.resource_id AND ei.user_id = g.org_id
 			 LEFT JOIN execution_contexts ec ON g.resource_type = 'execution_context' AND ec.id = g.resource_id AND ec.org_id = g.org_id
 			 LEFT JOIN machine_capabilities mc ON g.resource_type = 'machine_capability' AND mc.id = g.resource_id AND mc.org_id = g.org_id
-			 WHERE g.org_id = ?1 ${restrictions}`,
+			 WHERE g.org_id = ?1 AND g.subject_type != 'package' ${restrictions}`,
 		)
 		.bind(
 			ownerId,

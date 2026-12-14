@@ -115,10 +115,18 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 		'import "kody:@fixture/dependency"',
 	)
 	const before = new Map(store)
-	await expect(repair()).resolves.toEqual({
+	await expect(repair()).resolves.toMatchObject({
 		complete: true,
 		nextCursor: null,
-		counts: { scanned: 2, wouldUpdate: 1, updated: 0, skipped: 1, errors: 0 },
+		counts: {
+			scanned: 2,
+			wouldUpdate: 1,
+			updated: 0,
+			skipped: 1,
+			errors: 0,
+			supplierVersionsWithIncompleteClosure: 1,
+			supplierMismatchUnchecked: 0,
+		},
 	})
 	expect(store).toEqual(before)
 	expect(put).not.toHaveBeenCalled()
@@ -131,7 +139,12 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	expect(JSON.parse(String(store.get(latestKey)))).toEqual([updated, legacy])
 	expect(store.get(servingKey)).toBe(before.get(servingKey))
 	await expect(repair(false)).resolves.toMatchObject({
-		counts: { updated: 0, skipped: 2, errors: 0 },
+		counts: {
+			updated: 0,
+			skipped: 2,
+			errors: 0,
+			supplierVersionsWithIncompleteClosure: 0,
+		},
 	})
 	expect(put).toHaveBeenCalledTimes(1)
 	expect(remove).not.toHaveBeenCalled()
@@ -168,10 +181,107 @@ test('reports inherited omissions and potentially shared keys without rewriting 
 	const expected = {
 		complete: true,
 		nextCursor: null,
-		counts: { scanned: 2, wouldUpdate: 0, updated: 0, skipped: 0, errors: 2 },
+		counts: {
+			scanned: 2,
+			wouldUpdate: 0,
+			updated: 0,
+			skipped: 0,
+			errors: 2,
+			supplierVersionsWithIncompleteClosure: 1,
+			errorReasons: {
+				unverifiedInheritedNeeds: 1,
+				repairBlockedByProvenance: 1,
+			},
+			supplierMismatchErrorReasons: {
+				unverifiedInheritedNeeds: 0,
+				repairBlockedByProvenance: 1,
+			},
+		},
 	}
-	await expect(repair()).resolves.toEqual(expected)
-	await expect(repair(false)).resolves.toEqual(expected)
+	await expect(repair()).resolves.toMatchObject(expected)
+	await expect(repair(false)).resolves.toMatchObject(expected)
+	expect(store).toEqual(before)
+	expect(put).not.toHaveBeenCalled()
+	expect(remove).not.toHaveBeenCalled()
+})
+
+test('counts valid mismatches despite an earlier guard and separates invalid and unreadable closures', async () => {
+	const { repair, put, remove, store, seedVersion } = setupBackfill()
+	const need = {
+		key: 'calendar',
+		provider: 'calendar',
+		description: 'Read calendar.',
+		multiple: false,
+	}
+	const credentials = {
+		calendar: { description: need.description, supplier: 'publisher' },
+	}
+	const inherited = { ...need, key: 'other', from: '@fixture/dependency' }
+	seedVersion('latest', credentials, [need, inherited])
+	const invalid = seedVersion('serving', credentials, [{}])
+	await expect(repair()).resolves.toMatchObject({
+		counts: {
+			errors: 2,
+			supplierVersionsWithIncompleteClosure: 1,
+			errorReasons: {
+				invalidClosure: 1,
+				closureReadError: 0,
+				unverifiedInheritedNeeds: 1,
+			},
+			supplierMismatchErrorReasons: {
+				unverifiedInheritedNeeds: 1,
+				invalidClosure: 0,
+			},
+		},
+	})
+	store.set(invalid, 'not valid JSON')
+	await expect(repair()).resolves.toMatchObject({
+		counts: {
+			errors: 2,
+			errorReasons: {
+				invalidClosure: 0,
+				closureReadError: 1,
+				unverifiedInheritedNeeds: 1,
+			},
+		},
+	})
+	expect(put).not.toHaveBeenCalled()
+	expect(remove).not.toHaveBeenCalled()
+})
+
+test('reports supplier conflicts and counts a fallback manifest mismatch without relaxing the read guard', async () => {
+	const { repair, put, remove, store, seedVersion } = setupBackfill()
+	const need = {
+		key: 'calendar',
+		provider: 'calendar',
+		description: 'Read calendar.',
+		multiple: false,
+	}
+	const credentials = {
+		calendar: { description: need.description, supplier: 'publisher' },
+	}
+	seedVersion('latest', credentials, [{ ...need, supplier: 'executor' }])
+	seedVersion('serving', credentials, [need])
+	store.set(
+		buildPublishedSourceManifestSnapshotKvKey({
+			sourceId: 'source',
+			publishedCommit: 'serving',
+		}),
+		'not valid JSON',
+	)
+	const before = new Map(store)
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: {
+			updated: 0,
+			errors: 2,
+			supplierVersionsWithIncompleteClosure: 2,
+			errorReasons: { supplierConflict: 1, manifestReadError: 1 },
+			supplierMismatchErrorReasons: {
+				supplierConflict: 1,
+				manifestReadError: 1,
+			},
+		},
+	})
 	expect(store).toEqual(before)
 	expect(put).not.toHaveBeenCalled()
 	expect(remove).not.toHaveBeenCalled()

@@ -19970,7 +19970,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPackageCredentialSupplierClosureBackfill",
 					"domain": "admin",
-					"description": "Repairs missing supplier fields in existing serving and latest credential closures using stored manifests only. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts only.",
+					"description": "Repairs missing supplier fields in existing serving and latest credential closures using stored manifests only. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.",
 					"keywords": [
 						"admin",
 						"credentials",
@@ -20055,6 +20055,102 @@ export const capabilityManifest = {
 										"type": "integer",
 										"minimum": 0,
 										"maximum": 9007199254740991
+									},
+									"supplierVersionsWithIncompleteClosure": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"supplierMismatchUnchecked": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"errorReasons": {
+										"type": "object",
+										"propertyNames": {
+											"type": "string",
+											"enum": [
+												"invalidClosure",
+												"closureReadError",
+												"unverifiedInheritedNeeds",
+												"manifestReadError",
+												"invalidManifest",
+												"invalidCredentialSlots",
+												"ambiguousClosureEntry",
+												"supplierConflict",
+												"requiredConflict",
+												"repairBlockedByProvenance",
+												"sourceReadError",
+												"importScanError",
+												"writeError",
+												"unexpectedError"
+											]
+										},
+										"additionalProperties": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"required": [
+											"invalidClosure",
+											"closureReadError",
+											"unverifiedInheritedNeeds",
+											"manifestReadError",
+											"invalidManifest",
+											"invalidCredentialSlots",
+											"ambiguousClosureEntry",
+											"supplierConflict",
+											"requiredConflict",
+											"repairBlockedByProvenance",
+											"sourceReadError",
+											"importScanError",
+											"writeError",
+											"unexpectedError"
+										]
+									},
+									"supplierMismatchErrorReasons": {
+										"type": "object",
+										"propertyNames": {
+											"type": "string",
+											"enum": [
+												"invalidClosure",
+												"closureReadError",
+												"unverifiedInheritedNeeds",
+												"manifestReadError",
+												"invalidManifest",
+												"invalidCredentialSlots",
+												"ambiguousClosureEntry",
+												"supplierConflict",
+												"requiredConflict",
+												"repairBlockedByProvenance",
+												"sourceReadError",
+												"importScanError",
+												"writeError",
+												"unexpectedError"
+											]
+										},
+										"additionalProperties": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 9007199254740991
+										},
+										"required": [
+											"invalidClosure",
+											"closureReadError",
+											"unverifiedInheritedNeeds",
+											"manifestReadError",
+											"invalidManifest",
+											"invalidCredentialSlots",
+											"ambiguousClosureEntry",
+											"supplierConflict",
+											"requiredConflict",
+											"repairBlockedByProvenance",
+											"sourceReadError",
+											"importScanError",
+											"writeError",
+											"unexpectedError"
+										]
 									}
 								},
 								"required": [
@@ -20062,7 +20158,11 @@ export const capabilityManifest = {
 									"wouldUpdate",
 									"updated",
 									"skipped",
-									"errors"
+									"errors",
+									"supplierVersionsWithIncompleteClosure",
+									"supplierMismatchUnchecked",
+									"errorReasons",
+									"supplierMismatchErrorReasons"
 								],
 								"additionalProperties": false
 							}
@@ -20075,7 +20175,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCredentialSupplierClosureBackfillInput = {\n\tcursor?: number\n\tlimit?: number\n\tdryRun?: boolean\n}",
-					"outputTypeDefinition": "type AdminPackageCredentialSupplierClosureBackfillOutput = {\n\tcomplete: boolean\n\tnextCursor: number | null\n\tcounts: {\n\tscanned: number\n\twouldUpdate: number\n\tupdated: number\n\tskipped: number\n\terrors: number\n}\n}"
+					"outputTypeDefinition": "type AdminPackageCredentialSupplierClosureBackfillOutput = {\n\tcomplete: boolean\n\tnextCursor: number | null\n\tcounts: {\n\tscanned: number\n\twouldUpdate: number\n\tupdated: number\n\tskipped: number\n\terrors: number\n\tsupplierVersionsWithIncompleteClosure: number\n\tsupplierMismatchUnchecked: number\n\terrorReasons: Record<string, number>\n\tsupplierMismatchErrorReasons: Record<string, number>\n}\n}"
 				},
 				{
 					"name": "adminPackageScopedSecretReport",

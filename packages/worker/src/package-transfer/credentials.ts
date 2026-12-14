@@ -511,6 +511,7 @@ async function reviewCredentialTransferRows(input: {
 			db,
 			`SELECT id, resource_id, subject_type, subject_id FROM grants
 			 WHERE org_id = ?1 AND resource_type = 'credential' AND deleted_at IS NULL
+			   AND subject_type != 'package'
 			   AND ${inJson('resource_id', '?2')}
 			 ORDER BY resource_id, id`,
 			from.id,
