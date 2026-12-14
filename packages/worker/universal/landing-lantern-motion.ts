@@ -26,7 +26,7 @@ const landingLanternAspect =
  * Inner glass the orbs may swim in, as fractions of width. Inset from the
  * leader-fade circle so a disc does not cross the metal rim.
  */
-export const landingLanternCavity = {
+const landingLanternCavity = {
 	x: landingLanternGlass.x,
 	y: landingLanternGlass.y * landingLanternAspect,
 	r: 0.448,
@@ -37,7 +37,7 @@ export const landingLanternCavity = {
  * measured from the neutral metal in the shell: bottom of the cap, top of
  * the base. A disc centre may not cross them.
  */
-export const landingLanternAperture = {
+const landingLanternAperture = {
 	top: 0.304,
 	bottom: 0.845,
 } as const
