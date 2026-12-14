@@ -83,8 +83,9 @@ const handWrittenSubjectMatches: Record<
 			"Profile subject identity (ADR 0092): checks the profile's own live creator grant.",
 	},
 	'org-transfer/snapshot.ts': {
-		count: 1,
-		reason: 'Joins profile metadata for transfer planning and reporting.',
+		count: 2,
+		reason:
+			'Joins profile metadata for transfer planning and reporting, and leaves out package-subject grants, which the destination mirrors for itself.',
 	},
 	'org-transfer/files-apply.ts': {
 		count: 1,
@@ -109,6 +110,16 @@ const handWrittenSubjectMatches: Record<
 		count: 3,
 		reason:
 			"Profile subject identity (ADR 0092): loads and counts a profile chain's own grants and finds one profile grant by id.",
+	},
+	'credentials/credential-need-enforcement-scope.ts': {
+		count: 1,
+		reason:
+			'Leaves out package-subject grants: a package using a credential is not a person with access to the org.',
+	},
+	'package-transfer/credentials.ts': {
+		count: 1,
+		reason:
+			'Leaves out package-subject grants: they mirror a credential package list and are not grants to people that block a transfer.',
 	},
 	'orgs/offboarding.ts': {
 		count: 1,
