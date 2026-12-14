@@ -10,6 +10,8 @@ import { operationResult } from '#app/operation-result.ts'
 import {
 	AuthorizationError,
 	authorize,
+	computeEffectivePermissions,
+	hasOwnerAuthority,
 } from '#worker/authorization/authorize.ts'
 import {
 	credentialResource,
@@ -88,12 +90,11 @@ async function canWrite(
 }
 
 /** The owner: an Owner or Admin of the org holding it, on a website session. */
-function isWebsiteOwner(request: RequestContext) {
-	const role = request.membership?.role
+async function isWebsiteOwner(env: Env, request: RequestContext) {
 	return (
 		request.credential.kind === 'session' &&
 		request.actor !== null &&
-		(role === 'owner' || role === 'admin')
+		hasOwnerAuthority(await computeEffectivePermissions({ env, request }))
 	)
 }
 
@@ -148,7 +149,7 @@ export async function loadCredentialRawSigningView(input: {
 	return {
 		credentialId: credential.id,
 		enabled: setting?.enabled ?? false,
-		canChange: writer && isWebsiteOwner(request),
+		canChange: writer && (await isWebsiteOwner(env, request)),
 		manageHref: null,
 		lastSignedAt: setting?.lastSignedAt ?? null,
 		signatures: writer ? await signatures() : null,
@@ -211,7 +212,7 @@ export async function setCredentialRawSigning(input: {
 			'secret:write',
 			credentialResource(request.org.id, credential),
 		)
-		if (!isWebsiteOwner(request)) {
+		if (!(await isWebsiteOwner(input.env, request))) {
 			return operationResult(
 				{
 					ok: false,

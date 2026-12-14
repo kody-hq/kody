@@ -89,6 +89,7 @@ import {
 import {
 	normalizePackageWorkspacePath,
 	parseAuthoredPackageJson,
+	credentialSupplierAliasPublishNotice,
 } from '#worker/package-registry/manifest.ts'
 import { loadLockedSavedPackage } from '#worker/package-registry/package-publish-lock.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -5196,6 +5197,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					secretMountCompat,
 					allowedPackagesPublishNotice,
 					oidc?.notice,
+					credentialSupplierAliasPublishNotice(sessionManifest),
 				]
 					.filter((notice): notice is string => Boolean(notice))
 					.join('\n\n') || null

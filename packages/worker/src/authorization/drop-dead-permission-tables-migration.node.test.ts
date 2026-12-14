@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 
 const directory = new URL('../../migrations/', import.meta.url)
-const migration = '0425-drop-dead-permission-tables.sql'
+const migration = '0431-drop-dead-permission-tables.sql'
 
 test('retiring the permission cutover preserves grants and restores live grant uniqueness per org', () => {
 	using db = new DatabaseSync(':memory:')

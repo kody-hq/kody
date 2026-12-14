@@ -7,6 +7,8 @@ const packages = fileURLToPath(new URL('../../../', import.meta.url))
 const workerSource = join(packages, 'worker', 'src')
 const closure = 'credentials/credential-needs-closure.ts'
 const backfill = 'credentials/credential-needs-backfill.ts'
+const supplierBackfill =
+	'mcp/capabilities/admin/admin-package-credential-supplier-closure-backfill.ts'
 const artifacts = 'package-runtime/published-runtime-artifacts.ts'
 
 const allowedSymbols = {
@@ -38,6 +40,7 @@ const allowedSymbols = {
 		backfill,
 		// The read-only inventory inspects raw closures without recovering snapshots.
 		'mcp/capabilities/admin/admin-package-credential-supplier-inventory.ts',
+		supplierBackfill,
 	],
 	storePublishedCredentialNeeds: [
 		closure,
@@ -48,7 +51,12 @@ const allowedSymbols = {
 		'repo/source-sync.ts',
 		'package-transfer/stage-release.ts',
 	],
-	writePublishedCredentialNeeds: [artifacts, closure, backfill],
+	writePublishedCredentialNeeds: [
+		artifacts,
+		closure,
+		backfill,
+		supplierBackfill,
+	],
 	moveEntitySourcePublishedCommit: [
 		'repo/entity-sources.ts',
 		'repo/artifact-repo-fork.ts',

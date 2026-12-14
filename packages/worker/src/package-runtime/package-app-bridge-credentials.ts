@@ -29,7 +29,7 @@ import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { withPackageAppVisitTicket } from './package-app-visit-ticket.ts'
 import {
 	createPackageAppCredentialAuthority,
-	createPackageAppVisitorCredentialRequest,
+	createPackageAppVisitorPersonalRequest,
 	PackageAppVisitorConsentError,
 } from './package-app-authority.ts'
 import { gatewayErrorResponse } from '#mcp/sandbox-rpc-outcome.ts'
@@ -311,10 +311,8 @@ export class PackageAppCredentialsBridge extends PackageAppStorageBridge {
 			const visitorCredentialRequest =
 				(opener.mode === 'visitor-need' && opener.executorNeed) ||
 				visit?.executorOnly
-					? await createPackageAppVisitorCredentialRequest({
+					? await createPackageAppVisitorPersonalRequest({
 							db: this.env.APP_DB,
-							orgId: this.ctx.props.userId,
-							callerRequest: callerContext.request,
 							visitor: visit?.visitor ?? null,
 						})
 					: visitorContext.request

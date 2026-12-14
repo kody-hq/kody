@@ -3,7 +3,14 @@ import {
 	fileTreePermission,
 	loadFileAncestors,
 } from '#worker/files/tree-access.ts'
-import { inviteRoleDenial, isSeatRole } from '#worker/orgs/admin-role-rules.ts'
+import {
+	inviteRevokeDenial,
+	inviteRoleDenial,
+	isOwnerRole,
+	isSeatRole,
+	roleActor,
+	roleHasFullAccess,
+} from '#worker/orgs/admin-role-rules.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
 	type GrantPreset,
@@ -246,7 +253,12 @@ async function assertInviterStillValid(
 	db: D1Database,
 	invite: StoredInvite,
 ) {
-	const requireOwner = invite.kind === 'membership' && invite.role === 'owner'
+	const requireOwner = invite.kind === 'membership' && isOwnerRole(invite.role)
+	const requireOwnerAuthority =
+		invite.kind === 'membership' &&
+		invite.role !== null &&
+		!requireOwner &&
+		inviteRoleDenial({ actor: roleActor('member'), role: invite.role }) !== null
 	const inviter = await db
 		.prepare(
 			`SELECT role FROM org_memberships
@@ -255,18 +267,15 @@ async function assertInviterStillValid(
 		.bind(invite.orgId, invite.invitedByUserId)
 		.first<{ role: string }>()
 	if (requireOwner) {
-		if (!inviter || inviter.role !== 'owner') {
+		if (!isOwnerRole(inviter?.role)) {
 			throw new McpCallerError(
 				'This owner invite is no longer valid because the inviter is not an Owner.',
 			)
 		}
 		return
 	}
-	if (
-		invite.kind === 'membership' &&
-		(invite.role === 'admin' || invite.role === 'billing')
-	) {
-		if (!inviter || (inviter.role !== 'owner' && inviter.role !== 'admin')) {
+	if (requireOwnerAuthority) {
+		if (!roleHasFullAccess(inviter?.role)) {
 			throw new McpCallerError(
 				`This ${invite.role} invite is no longer valid because the inviter is not an Owner or Admin.`,
 			)
@@ -451,7 +460,7 @@ async function acceptStoredInvite(input: {
 		input.db,
 		invite,
 	)
-	if (invite.kind === 'membership' && (invite.role ?? 'member') === 'owner') {
+	if (invite.kind === 'membership' && isOwnerRole(invite.role)) {
 		await assertCanAcceptFreeOrgOwnership({
 			db: input.db,
 			orgId: invite.orgId,
@@ -903,24 +912,16 @@ export const inviteRevokeCapability = defineDomainCapability(
 				switch (kind) {
 					case 'membership': {
 						await authorize({ env: ctx.env, request }, 'member:write')
-						if (
-							invite.role &&
-							inviteRoleDenial({
-								actor: await computeEffectivePermissions({
-									env: ctx.env,
-									request,
-								}),
-								role: invite.role,
-							})
-						) {
-							throw new McpCallerError(
-								invite.role === 'owner'
-									? 'Only an Owner can revoke an Owner invite.'
-									: invite.role === 'admin'
-										? 'Only an Owner or Admin can revoke an Admin invite.'
-										: 'Only an Owner or Admin can revoke a Billing invite.',
-							)
-						}
+						const revokeDenial = invite.role
+							? inviteRevokeDenial({
+									actor: await computeEffectivePermissions({
+										env: ctx.env,
+										request,
+									}),
+									role: invite.role,
+								})
+							: null
+						if (revokeDenial) throw new McpCallerError(revokeDenial)
 						break
 					}
 					case 'grant': {

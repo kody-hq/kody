@@ -14,7 +14,6 @@ import {
 	viewerCanManageSavedPackageAccess,
 	viewerCanPublishSavedPackage,
 	viewerCanReadPrivatePlainRepos,
-	viewerIsSavedPackageOrgOwner,
 } from '#worker/authorization/package-viewer-access.ts'
 
 const ownerId = personIdFromStored('person-owner')
@@ -185,7 +184,6 @@ test('the package page viewer checks compile access once per request', async () 
 			viewerCanPublishSavedPackage(input),
 			viewerCanDeleteSavedPackage(input),
 			viewerCanManageSavedPackageAccess(input),
-			viewerIsSavedPackageOrgOwner(input),
 			viewerCanExecutePackageApp({ ...input, appId: input.packageId }),
 		])
 
@@ -193,7 +191,7 @@ test('the package page viewer checks compile access once per request', async () 
 		new Request('https://kody.test/acme/pkg'),
 		checks,
 	)
-	expect(results).toEqual([false, false, false, false, false, true])
+	expect(results).toEqual([false, false, false, false, true])
 	expect(counts).toEqual({ epoch: 1, cache: 1 })
 
 	// A new request re-reads the epoch, so a bump is never hidden across requests.

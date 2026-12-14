@@ -33,7 +33,6 @@ import {
 } from './credential-candidates.ts'
 import { loadCredentialDetail } from './credential-detail.ts'
 import * as needsClosure from './credential-needs-closure.ts'
-import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
@@ -235,17 +234,7 @@ async function setup(packageCount: number) {
 	}
 
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockImplementation(
-		async (input) => {
-			// Mirror the real closure: resolve the supplier flag when callers
-			// omit a precomputed value (the KODY-BV N+1 path).
-			const supplierSemanticsEnabled =
-				input.supplierSemanticsEnabled ??
-				(await isPackageCredentialSuppliersEnabled({
-					db: input.env.APP_DB,
-					orgId: input.userId,
-					request: input.request,
-				}))
-			void supplierSemanticsEnabled
+		async () => {
 			return [
 				{
 					key: 'openai',
@@ -376,7 +365,7 @@ test('loadCredentialDetail usage across packages does not scale mcp lookups with
 	expect(t.queries.filter(isPackageBoundSecretListLookup)).toHaveLength(1)
 })
 
-test('loadCredentialDetail usage issues at most one org-owner lookup (KODY-BV)', async () => {
+test('loadCredentialDetail usage does not look up the org owner', async () => {
 	const small = await setup(3)
 	small.queries.length = 0
 	await loadCredentialDetail({
@@ -410,9 +399,8 @@ test('loadCredentialDetail usage issues at most one org-owner lookup (KODY-BV)',
 	const largeOwners = large.queries.filter(isOrgOwnerLookup).length
 
 	expect(detail.usage).toHaveLength(6)
-	expect(smallOwners).toBe(1)
-	expect(largeOwners).toBe(1)
-	expect(largeOwners).toBe(smallOwners)
+	expect(smallOwners).toBe(0)
+	expect(largeOwners).toBe(0)
 })
 
 test('package-bound Key batch chunks under maxD1BoundParameters (KODY-BD)', async () => {

@@ -628,7 +628,6 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 			sourceId: savedPackage.sourceId,
 			source: packageSource.source,
 			manifest: packageSource.manifest,
-			supplierSemanticsEnabled: false,
 			packageAppCache: true,
 		}).then(
 			(needs) => needs.length > 0,

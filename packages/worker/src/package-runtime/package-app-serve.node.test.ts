@@ -11,7 +11,6 @@ import { kodyDevErrorHeader } from '@kody-internal/shared/kody-dev-error.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageSourceModule from '#worker/package-registry/source.ts'
 import { PublishedCredentialNeedsMissingError } from '#worker/credentials/credential-needs-closure.ts'
-import type * as CredentialSuppliersFlag from '#worker/credentials/credential-suppliers-flag.ts'
 import {
 	consoleError,
 	consoleWarn,
@@ -69,13 +68,6 @@ const mockModule = vi.hoisted(() => ({
 	finishRunRecord: vi.fn(async (..._args: Array<unknown>) => true),
 	loadPublishedCredentialNeeds: vi.fn(
 		async (..._args: Array<unknown>) => [] as Array<unknown>,
-	),
-	isPackageCredentialSuppliersEnabled: vi.fn(
-		async (
-			_input: Parameters<
-				typeof CredentialSuppliersFlag.isPackageCredentialSuppliersEnabled
-			>[0],
-		) => false,
 	),
 	findLivePackageAppOauthGrant: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
@@ -153,14 +145,6 @@ vi.mock(
 			mockModule.loadPublishedCredentialNeeds(...args),
 	}),
 )
-
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: (
-		...args: Parameters<
-			typeof CredentialSuppliersFlag.isPackageCredentialSuppliersEnabled
-		>
-	) => mockModule.isPackageCredentialSuppliersEnabled(...args),
-}))
 
 vi.mock('#app/package-app-oauth-grants.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppOauthGrantsModule>()),
@@ -242,7 +226,6 @@ vi.mock('#worker/package-runtime/package-app.ts', () => ({
 
 function seedFixture(options?: FixtureOptions) {
 	const fixture = createFixture(options)
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(false)
 	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([])
 	mockModule.findLivePackageAppOauthGrant.mockResolvedValue(null)
 	mockModule.openCredentialClient.mockResolvedValue({
@@ -433,7 +416,6 @@ test('an unconfirmed outside visitor cannot start an app request or realtime ses
 
 function optionalOnlyExecutorNeeds() {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
 	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
 		{
 			key: 'calendar',
@@ -481,7 +463,6 @@ test.each([
 	'required executor credentials redirect $mount visitors to consent before serving app content',
 	async ({ mount, host, returnTo }) => {
 		seedFixture()
-		mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
 		mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
 			{
 				key: 'calendar',
@@ -518,7 +499,6 @@ test.each([
 
 test('optional-only executor needs send a member without a grant to consent once', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
 	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
 		{
 			key: 'calendar',
@@ -609,7 +589,6 @@ test('a signed-out visitor with optional-only executor needs is served without c
 
 test('an agent visit gets the consent link, or a profile grant error when the need opens for the person alone', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
 	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
 		{
 			key: 'calendar',
@@ -668,7 +647,6 @@ test('an agent visit gets the consent link, or a profile grant error when the ne
 
 test('required executor credential failures do not redirect non-GET requests', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
 	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
 		{
 			key: 'calendar',
@@ -1684,7 +1662,6 @@ test('author 200 responses that set the runtime-error header stay successful', a
 test('missing stored credential needs block the app with a republish message', async () => {
 	consoleError.mockImplementation(() => {})
 	seedFixture({ kodyId: 'needs-republish-app' })
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
 	mockModule.loadPublishedCredentialNeeds.mockRejectedValue(
 		new PublishedCredentialNeedsMissingError(),
 	)

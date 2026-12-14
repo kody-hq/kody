@@ -89,7 +89,7 @@ export async function describePackageCredentialNeeds(input: {
 	/** Saved package id so Keys bound to this package can fill its needs. */
 	packageId: string
 	/** The caller's already-read flag result, so the needs agree with it. */
-	supplierSemanticsEnabled?: boolean
+
 	/**
 	 * The source row to read the needs at, for a caller that describes a
 	 * commit other than the latest publish (the serving commit while a publish
@@ -105,7 +105,6 @@ export async function describePackageCredentialNeeds(input: {
 				sourceId: input.sourceId,
 				...(input.source ? { source: input.source } : {}),
 				request: input.request,
-				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 			}),
 		)
 		if (needs.length === 0) return []

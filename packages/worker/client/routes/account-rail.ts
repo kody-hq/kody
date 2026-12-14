@@ -1,3 +1,4 @@
+import { orgRoleReadsTeams } from '#universal/org-roles.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import {
 	orgBillingPath,
@@ -189,7 +190,7 @@ export function workspaceSwitchHref(
 	].includes(section)
 	if (management && org.personal && section !== 'grants')
 		return workspaceHomeHref(org)
-	if (section === 'teams' && org.role === 'billing')
+	if (section === 'teams' && !orgRoleReadsTeams(org.role))
 		return workspaceHomeHref(org)
 	return `/@${org.slug}/-/${section}${rest ? `/${rest}` : ''}`
 }
@@ -315,11 +316,7 @@ export function teamOrgManagementItems(input: {
 		},
 	]
 	// Billing has member:read but not team:read.
-	if (
-		input.role === 'owner' ||
-		input.role === 'admin' ||
-		input.role === 'member'
-	) {
+	if (orgRoleReadsTeams(input.role)) {
 		items.push({
 			href: orgTeamsPath(orgSlug),
 			id: 'teams',
@@ -505,7 +502,7 @@ function grantsRailItem(orgSlug: string | null | undefined): AccountRailItem {
 function membersRailItem(orgSlug: string, role: OrgRole): AccountRailItem {
 	const tabs: Array<AccountRailTab> = [
 		{ href: orgMembersPath(orgSlug), id: 'members', label: 'Members' },
-		...(role === 'owner' || role === 'admin' || role === 'member'
+		...(orgRoleReadsTeams(role)
 			? [{ href: orgTeamsPath(orgSlug), id: 'teams', label: 'Teams' }]
 			: []),
 		{

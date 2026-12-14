@@ -32,14 +32,6 @@ import { isRepoSessionRebaseStoppedMessage } from './repo-session-caller-error.t
 
 const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
 
-vi.mock(
-	'#worker/credentials/credential-suppliers-flag.ts',
-	async (importOriginal) => ({
-		...(await importOriginal<object>()),
-		isPackageCredentialSuppliersEnabled: async () => false,
-	}),
-)
-
 vi.mock('./transfer-branch-lag.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./transfer-branch-lag.ts')>()),
 	hasUnreconciledTransfer: async () => false,

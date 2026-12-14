@@ -2,13 +2,12 @@
  * Unmappable package credentials: credentials a package resolves for whoever
  * runs or visits it that nobody can swap for their own, so they always act as
  * the owning org. A need is unmappable when it declares
- * `ownerCredentialForVisitors: true`, or `supplier: "publisher"` while the
- * `package-credential-suppliers` flag is on for the org. While a package's
+ * `supplier: "publisher"` (including the stored legacy alias). While a package's
  * published closure has one, only org Owners may change or publish it (see
  * `docs/guides/package-sharing.md#unmappable-credentials`).
+ * Remove when: no stored closure or approval needs the legacy alias.
  */
 import * as Sentry from '@sentry/cloudflare'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import type { CredentialNeed } from '#worker/credentials/credential-needs.ts'
 import { getLatestPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { visitorCredentialIdsByNeedKey } from '#worker/package-capabilities/capability-set.ts'
@@ -46,11 +45,9 @@ export function isUnmappableCredentialLockedPermission(
 
 export function isUnmappableNeed(
 	need: Pick<CredentialNeed, 'ownerCredentialForVisitors' | 'supplier'>,
-	suppliersEnabled: boolean,
 ) {
 	return (
-		need.ownerCredentialForVisitors === true ||
-		(suppliersEnabled && need.supplier === 'publisher')
+		need.ownerCredentialForVisitors === true || need.supplier === 'publisher'
 	)
 }
 
@@ -93,7 +90,6 @@ async function describePackage(input: {
 	orgId: string
 	packageId: string
 	source: EntitySource | null
-	suppliersEnabled: boolean
 	request?: object | null
 }): Promise<Array<UnmappableCredential>> {
 	const { env, orgId, packageId, source } = input
@@ -107,12 +103,9 @@ async function describePackage(input: {
 		userId: orgId,
 		sourceId: source.id,
 		source,
-		supplierSemanticsEnabled: input.suppliersEnabled,
 		request: input.request,
 	})
-	const unmappable = needs.filter((need) =>
-		isUnmappableNeed(need, input.suppliersEnabled),
-	)
+	const unmappable = needs.filter(isUnmappableNeed)
 	if (unmappable.length === 0) return []
 	const keys = new Set(unmappable.map((need) => need.key))
 	const idsByNeed = new Map<string, Set<string>>()
@@ -193,7 +186,6 @@ export async function loadPackageUnmappableCredentials(input: {
 		load: async () => {
 			let rows: Array<PackageRow>
 			let sources: Map<string, EntitySource>
-			let suppliersEnabled: boolean
 			try {
 				rows = await loadPackageRows(input.env.APP_DB, input.orgId, packageIds)
 				if (rows.length === 0) return locks
@@ -207,11 +199,6 @@ export async function loadPackageUnmappableCredentials(input: {
 						).listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 					).map((source) => [source.id, source]),
 				)
-				suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-					db: input.env.APP_DB,
-					orgId: input.orgId,
-					request: input.request,
-				})
 			} catch (error) {
 				Sentry.captureException(error, {
 					tags: { scope: 'packages.unmappable-credentials' },
@@ -233,7 +220,6 @@ export async function loadPackageUnmappableCredentials(input: {
 							source: row.source_id
 								? (sources.get(row.source_id) ?? null)
 								: null,
-							suppliersEnabled,
 							request: input.request,
 						})
 						if (credentials.length > 0) locks.set(row.id, credentials)

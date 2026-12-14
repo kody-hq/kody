@@ -24,6 +24,7 @@ import {
 import {
 	type ExecutionContextCaller,
 	loadVisibleContext,
+	orgContextAccess,
 	recordContextAudit,
 } from './service.ts'
 import { readShellCommandUse, summarizeShellUse } from './shell-suggestions.ts'
@@ -263,10 +264,10 @@ async function loadMachineAccessContext(
 	scope: MachineAccessScope,
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
-	const role = caller.request.membership?.role
 	const manages =
 		!scope.withoutManageAccess &&
-		(canManageContext(access) || role === 'owner' || role === 'admin')
+		(canManageContext(access) ||
+			(await orgContextAccess(caller, row.id)).managesAccess)
 	if (!manages && !access.granted) {
 		throw new ExecutionContextError({
 			status: 403,

@@ -104,18 +104,11 @@ short:
 Stored data stays in the owning org either way. There is no platform per-visitor
 limit, so a public app with expensive calls needs its own rate limit.
 
-## What's available today, and what's conditional
+## When visitors supply their own credentials
 
 Kody's design includes a mode where each visitor connects their own credential
-and the app uses that, with no fallback to the publisher's. That depends on a
-feature that is off by default. `packageGet` reports it as
-`credentials.suppliersEnabled`. When that is `false`, the supplier settings in a
-package's manifest are ignored. When I checked packages in two orgs I use, it
-was `false` in both.
-
-So I'm not going to walk you through visitor credentials here. If your audit
-shows `suppliersEnabled: false`, treat the app as running on the owning org's
-credentials, as above.
+and the app uses that, with no fallback to the publisher's. In `packageGet`,
+look for `supplier: "executor"` on the credential need.
 
 ## Pick the least surprising route
 
@@ -142,7 +135,7 @@ change grants, credentials, runs-as, visibility, or billing.
 2. Who does its app run as (packageAppRunsAsGet), and is that source explicit
    or the last publisher?
 3. For each credential need in packageGet, give the key, status, source, and
-   autoPick name. Report credentials.suppliersEnabled.
+   autoPick name and supplier.
 4. Who has access (packageCollaboratorList), with presets, and does anyone have
    a separate grant on the app?
 5. Based on the visit billing rules, who pays when a member, an outside

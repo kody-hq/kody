@@ -5,6 +5,7 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	AuthorizationError,
 	authorize,
+	isAuthorizedOwner,
 } from '#worker/authorization/authorize.ts'
 import {
 	credentialFillPlacementSchema,
@@ -38,7 +39,7 @@ export async function setCredentialRequestProfile(input: {
 	profile: string | null
 }) {
 	const { request } = input.user
-	if (request.membership?.role !== 'owner')
+	if (!(await isAuthorizedOwner({ env: input.env, request }, 'secret:write')))
 		return operationResult(
 			{ ok: false, error: 'Only the owner can approve a request profile.' },
 			403,

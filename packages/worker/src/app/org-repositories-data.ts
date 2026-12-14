@@ -1,3 +1,4 @@
+import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { toPublicProfilePackageItem } from '#app/community-public.ts'
 import {
@@ -174,7 +175,7 @@ export async function loadOrgRepositoriesData(
 			ownerStableUserId: orgId,
 			ownerUsername: slug,
 			...(limit != null && query ? { query } : {}),
-			...(limit != null && input.binding.role === 'owner' ? { limit } : {}),
+			...(limit != null && isOwnerRole(input.binding.role) ? { limit } : {}),
 			includePrivate: true,
 			includeSignifierCounts: input.includeSignifierCounts,
 		}),

@@ -10,10 +10,15 @@ import {
 } from '#worker/package-invocations/idempotency.ts'
 import type * as PackageInvocationServiceModule from '#worker/package-invocations/service.ts'
 import {
+	buildPublishedSourceManifestSnapshotKvKey,
+	writePublishedCredentialNeeds,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
 	parseAuthoredPackageJson,
 	type PackageWebhookManifestEntry,
 } from '#worker/package-registry/manifest.ts'
 import { clearRunRecords, listRunRecords } from '#worker/run-records/service.ts'
+import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 import {
 	buildWebhookTimestampBodyPayload,
 	computeWebhookHmacSignature,
@@ -155,6 +160,7 @@ function createHashedIdempotencyExportMock() {
 
 async function ensureSchema(db: D1Database) {
 	await ensureUsersTestSchema({ db })
+	await db.prepare(entitySourcesTableSql).run()
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS saved_packages (
@@ -313,12 +319,64 @@ async function mintWebhook(input: {
 	return enablement
 }
 
+async function seedWebhookPackageSource(input: {
+	sourceId: string
+	packageId: string
+	userId: string
+	name: string
+	kodyId: string
+}) {
+	const { sourceId, packageId, userId, name, kodyId } = input
+	const publishedCommit = 'commit-1'
+	const manifestPath = 'package.json'
+	const now = '2026-07-24T00:00:00.000Z'
+	await env.APP_DB.prepare(
+		`INSERT INTO entity_sources (
+			id, user_id, entity_kind, entity_id, repo_id, published_commit,
+			manifest_path, created_at, updated_at
+		) VALUES (?, ?, 'package', ?, ?, ?, ?, ?, ?)`,
+	)
+		.bind(
+			sourceId,
+			userId,
+			packageId,
+			sourceId,
+			publishedCommit,
+			manifestPath,
+			now,
+			now,
+		)
+		.run()
+	await env.BUNDLE_ARTIFACTS_KV.put(
+		buildPublishedSourceManifestSnapshotKvKey({ sourceId, publishedCommit }),
+		JSON.stringify({
+			version: 1,
+			sourceId,
+			publishedCommit,
+			manifestPath,
+			manifestContent: JSON.stringify({
+				name,
+				exports: { '.': './src/index.ts' },
+				kody: { id: kodyId, description: 'Webhook fixture' },
+			}),
+			createdAt: now,
+		}),
+	)
+	await writePublishedCredentialNeeds({
+		env,
+		sourceId,
+		publishedCommit,
+		needs: [],
+	})
+}
+
 async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	await ensureSchema(env.APP_DB)
 	await ensureOrgsTestSchema(env.APP_DB)
 	for (const table of [
 		'webhook_endpoints',
 		'saved_packages',
+		'entity_sources',
 		'users',
 		'handles',
 		'org_memberships',
@@ -355,6 +413,13 @@ async function setupOwnerWithWebhooks(webhookNames: Array<string>) {
 	)
 		.bind(userId)
 		.run()
+	await seedWebhookPackageSource({
+		sourceId: 'src-1',
+		packageId: 'pkg-1',
+		userId,
+		name: '@alice/sentry-bridge',
+		kodyId: 'sentry-bridge',
+	})
 	await clearRunRecords({ env, userId: ownerIdFromStored(userId) })
 	for (const webhookName of webhookNames) {
 		await mintWebhook({ userId, webhookName })
@@ -2303,6 +2368,13 @@ test('a GitHub ping to the URL webhookUrlApply registered for a team-org package
 			)`,
 		).bind(teamOrgId, now, now),
 	])
+	await seedWebhookPackageSource({
+		sourceId: 'src-team',
+		packageId: 'pkg-team',
+		userId: teamOrgId,
+		name: '@kody/kody-factory',
+		kodyId: 'kody-factory',
+	})
 	await clearRunRecords({ env, userId: ownerIdFromStored(teamOrgId) })
 	mocks.loadPackageManifestBySourceId.mockResolvedValue({
 		manifest: {

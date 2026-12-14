@@ -227,10 +227,6 @@ vi.mock('#worker/package-runtime/package-app.ts', () => ({
 		mockModule.buildPackageAppWorker(...args),
 }))
 
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: async () => false,
-}))
-
 vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 	packageRealtimeSessionRpc: (..._args: Array<unknown>) => ({
 		connect: (...args: [request: Request, facet?: string | null]) =>
