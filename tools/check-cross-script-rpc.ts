@@ -221,6 +221,9 @@ function collectRpcTypes(program: ts.Program, root: string) {
 				for (const member of type.getProperties()) {
 					visitType(checker.getTypeOfSymbol(member))
 				}
+				for (const index of checker.getIndexInfosOfType(type)) {
+					visitType(index.type)
+				}
 			}
 		}
 	}

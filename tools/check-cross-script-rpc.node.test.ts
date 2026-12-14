@@ -97,6 +97,39 @@ test('changing a nested RPC payload type changes the manifest even when the meth
 	expect(before.types).not.toEqual(after.types)
 })
 
+test.each(['[key: string]', 'first'])(
+	'changing the payload of an inferred object with %s changes the RPC manifest',
+	(property) => {
+		const manifest = (id: string) =>
+			readRpcContract(
+				createProgram(`
+					type Row = { id: ${id} }
+					declare const table: { ${property}: Row }
+					export class Ledger {
+						read() { return table }
+					}
+				`),
+				path.dirname(entry),
+				[
+					{
+						entry: 'rpc-entry.ts',
+						exportName: 'Ledger',
+						kind: 'service',
+						caller: 'origin',
+						script: 'platform',
+						binding: 'LEDGER',
+						environment: 'production',
+					},
+				],
+			)
+		const before = manifest('string')
+		const after = manifest('number')
+		expect(before.contracts).toEqual(after.contracts)
+		expect(before.types['rpc-entry.ts:Row']?.[0]).toContain('id: string')
+		expect(after.types['rpc-entry.ts:Row']?.[0]).toContain('id: number')
+	},
+)
+
 test('changing an inferred schema behind a typeof query changes the RPC manifest', () => {
 	const manifest = (key: string) =>
 		readRpcContract(
