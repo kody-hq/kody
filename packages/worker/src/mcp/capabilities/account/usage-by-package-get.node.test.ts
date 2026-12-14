@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
@@ -409,4 +410,33 @@ test('usageByPackageGet on a team-bound connection attributes the team org packa
 		{ name: 'Team Bot', href: `/@${teamSlug}/team-bot`, share: 1 },
 	)
 	expect(result.rows.some((row) => row.packageId === 'pkg-alpha')).toBe(false)
+	const team = await resolveBackgroundMcpUser(env.APP_DB, teamOrgId)
+	const background = createMcpCallerContext({
+		baseUrl: 'https://example.com',
+		executionOrigin: 'background',
+		user: team,
+		source: {
+			kind: 'schedule',
+			jobId: 'job-1',
+			enablement: {
+				id: 'enablement-1',
+				enabler: { userId: personIdFromStored(stableUserId), username },
+				role: 'owner',
+			},
+		},
+	})
+	const key = Symbol.for('kody.blankPersonalOrgIdFallback')
+	const store = globalThis as Record<symbol, unknown>
+	const previous = store[key]
+	store[key] = false
+	try {
+		await expect(
+			usageByPackageGetCapability.handler(
+				{},
+				{ env, callerContext: background },
+			),
+		).resolves.toEqual(result)
+	} finally {
+		store[key] = previous
+	}
 })

@@ -15,6 +15,7 @@ import { readAccountComputeOverage } from '#worker/billing/compute-overage-accou
 import { getUserEntitlement } from '#worker/entitlements/service.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
+import { getBackgroundTeamOrgBinding } from '#worker/request-context/request-context.ts'
 import { loadCreditAttributionBreakdown } from '#worker/usage/credit-attribution.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
@@ -142,6 +143,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 			const now = new Date()
 			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			const teamSlug =
+				getBackgroundTeamOrgBinding(user)?.org.id !== ownerId &&
 				ownerId === personalOrgIdForPerson(user)
 					? null
 					: ctx.callerContext.request?.org.slug?.trim() || null

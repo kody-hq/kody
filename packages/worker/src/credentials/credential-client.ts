@@ -26,7 +26,10 @@ import {
 	packageCredentialKindValues,
 	type PackageCredentialKind,
 } from '#worker/package-registry/types.ts'
-import { enablementIdOf } from '#worker/request-context/request-context.ts'
+import {
+	enablementIdOf,
+	getBackgroundTeamOrgBinding,
+} from '#worker/request-context/request-context.ts'
 import {
 	buildCredentialCreateUrl,
 	type CredentialCreateLinkInput,
@@ -424,13 +427,16 @@ async function createUrlForNeed(
 async function assertNamedAllowed(ctx: CredentialClientContext) {
 	if (!ctx.packageId) return
 	const request = requireActorRequest(ctx)
+	const user = ctx.callerContext.user
 	// Equal-id fixtures and stamped distinct signup orgs both count as personal.
 	const personal =
-		request.org.id ===
+		getBackgroundTeamOrgBinding(user)?.org.id !== request.org.id &&
+		(request.org.id ===
 			personalOrgIdForPerson({
 				userId: request.actor!.userId,
 				personalOrgId: ctx.callerContext.user?.personalOrgId,
-			}) || (await isPersonalOrg(ctx.env.APP_DB, request.org.id))
+			}) ||
+			(await isPersonalOrg(ctx.env.APP_DB, request.org.id)))
 	const listed = personal
 		? await ctx.env.APP_DB.prepare(
 				`SELECT 1 AS listed FROM community_listings

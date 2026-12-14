@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import {
 	assignAdminRole,
@@ -10,17 +10,50 @@ import {
 	AccountSuspendedError,
 	accountSuspendedMessage,
 } from '#worker/account/account-suspension.ts'
-import { createMcpCallerContext } from '#mcp/context.ts'
+import {
+	createMcpCallerContext,
+	createMcpCallerContextWire,
+	parseMcpCallerContext,
+	parseMcpCallerContextWire,
+} from '#mcp/context.ts'
 import { resolveBackgroundMcpUser } from './background-mcp-user.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	backgroundTeamOrgBinding,
 	deriveRequestContext,
+	getBackgroundTeamOrgBinding,
 	inheritRequest,
+	requestLineage,
 } from '#worker/request-context/request-context.ts'
-import { resolveScheduledJobRunRequest } from '#worker/jobs/execution-safety.ts'
+import { resolveScheduledJobRunRequestForOwner } from '#worker/jobs/execution-safety.ts'
+import {
+	packageOwnerEntitlementEmail,
+	resolvePackageOwnerContext,
+} from '#worker/package-registry/package-owner.ts'
+import { durablePublishWorkflowCode } from '#worker/package-runtime/durable-publish-result.ts'
+import {
+	DynamicCallableWorkflowBase,
+	type DynamicCallableWorkflowPayload,
+} from '#worker/package-runtime/package-workflows.ts'
+import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
+import { executionContextsFlagKey } from '#worker/execution-contexts/flag.ts'
+import { publishOffloadFlagKey } from '#universal/feature-flags/registry.ts'
+import type * as ArtifactFile from '#worker/repo/artifact-file.ts'
+
+vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof ArtifactFile>()),
+	readArtifactFileAtCommit: async () =>
+		new TextEncoder().encode(
+			JSON.stringify({
+				kody: { publish: { execution: { context: 'cloud' } } },
+			}),
+		),
+}))
 
 async function withoutBlankStampFallback(run: () => Promise<void>) {
 	const key = Symbol.for('kody.blankPersonalOrgIdFallback')
@@ -145,11 +178,39 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 
 	await withoutBlankStampFallback(async () => {
 		const org = { id: orgId, slug }
+		const wireInput = {
+			baseUrl: 'https://example.com',
+			executionOrigin: 'background',
+			user,
+		} as const
+		const serialized = JSON.parse(
+			JSON.stringify(createMcpCallerContextWire(wireInput)),
+		)
+		const parsed = parseMcpCallerContextWire(serialized)
+		expect(parsed.orgBinding).toEqual({ org, role: 'owner' })
+		expect(getBackgroundTeamOrgBinding(parsed.user)).toBeUndefined()
+		expect(parsed.user?.personalOrgId).toBeUndefined()
+		expect(
+			parseMcpCallerContext(serialized, { kind: 'schedule', jobId: 'job-1' })
+				.request,
+		).toMatchObject({ org, actor: null })
+		expect(
+			createMcpCallerContextWire({
+				...wireInput,
+				orgBinding: { org, role: 'member' },
+			}).orgBinding,
+		).toEqual({ org, role: 'member' })
 		const enabler = {
 			userId: personIdFromStored('webhook-enabler'),
 			username: 'enabler',
 		}
 		const enablement = { id: 'enablement-1', enabler, role: 'member' } as const
+		await env.APP_DB.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+		)
+			.bind(orgId, enabler.userId, now)
+			.run()
 		const webhook = deriveRequestContext({
 			user,
 			source: { kind: 'webhook', sourceId: 'hook-1', enablement },
@@ -173,13 +234,31 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 			membership: { role: 'member' },
 		})
 		expect(publish.user?.personalOrgId).toBeUndefined()
+		const owner = await resolvePackageOwnerContext(env, {
+			user: publish.user!,
+			request: publish.request!,
+		})
+		expect(owner).toMatchObject({
+			ownerUserId: orgId,
+			ownerScope: slug,
+			actorPersonalOrgId: null,
+		})
+		expect(packageOwnerEntitlementEmail(owner)).toBeNull()
+		const { [backgroundTeamOrgBinding]: _binding, ...unstamped } = user
+		await expect(
+			resolvePackageOwnerContext(env, {
+				user: unstamped,
+				request: publish.request!,
+			}),
+		).rejects.toThrow(/Missing stamped personalOrgId/)
 
 		const storedJobUser: typeof user = JSON.parse(JSON.stringify(user))
 		expect(storedJobUser[backgroundTeamOrgBinding]).toBeUndefined()
-		const jobRequest = resolveScheduledJobRunRequest({
+		const jobRequest = await resolveScheduledJobRunRequestForOwner({
+			db: env.APP_DB,
+			ownerId: ownerIdFromStored(orgId),
 			callerContext: { ...caller, user: storedJobUser },
 			source: { kind: 'schedule', jobId: 'job-1', enablement },
-			orgBinding: user[backgroundTeamOrgBinding],
 		})
 		expect(jobRequest).toMatchObject({
 			org,
@@ -187,8 +266,135 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 			membership: { role: 'member' },
 			credential: { kind: 'schedule', orgId },
 		})
+		await expect(
+			resolveScheduledJobRunRequestForOwner({
+				db: env.APP_DB,
+				ownerId: ownerIdFromStored(orgId),
+				callerContext: null,
+				source: { kind: 'schedule', jobId: 'job-1', enablement },
+			}),
+		).resolves.toEqual(jobRequest)
 	})
 })
+
+async function expectTeamPublishRoute(offloadEnabled: boolean) {
+	const db = env.APP_DB
+	await ensureUsersTestSchema({
+		db,
+		columns: ['email_verified_at'],
+	})
+	await ensureOrgsTestSchema(db)
+	const email = `bg-publish-${crypto.randomUUID()}@example.com`
+	const personId = testStableUserIdFromEmail(email)
+	const username = `publisher-${crypto.randomUUID().slice(0, 8)}`
+	await seedAccount({
+		db,
+		email,
+		username,
+		stableUserId: personId,
+		plan: 'max',
+	})
+	const orgId = ownerIdFromStored(crypto.randomUUID())
+	const slug = `team-${crypto.randomUUID().slice(0, 8)}`
+	const sourceId = crypto.randomUUID()
+	const packageId = crypto.randomUUID()
+	const now = new Date().toISOString()
+	await db.prepare(entitySourcesTableSql).run()
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO orgs (id, slug, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+			)
+			.bind(orgId, slug, now, now),
+		db
+			.prepare(
+				`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'admin', ?)`,
+			)
+			.bind(orgId, personId, now),
+		db
+			.prepare(`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, created_at, updated_at)
+			VALUES (?, ?, 'package', ?, 'repo-1', ?, ?)`)
+			.bind(sourceId, orgId, packageId, now, now),
+	])
+	if (offloadEnabled) {
+		await db.batch([
+			db.prepare(
+				`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT)`,
+			),
+			db.prepare(
+				`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (flag_key TEXT, org_id TEXT, enabled INTEGER)`,
+			),
+			db.prepare(
+				`CREATE TABLE IF NOT EXISTS feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER)`,
+			),
+			db
+				.prepare(`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
+				SELECT ?, id, 1 FROM users WHERE stable_user_id = ?
+				UNION ALL
+				SELECT ?, id, 1 FROM users WHERE stable_user_id = ?`)
+				.bind(
+					executionContextsFlagKey,
+					personId,
+					publishOffloadFlagKey,
+					personId,
+				),
+		])
+	}
+	const lineage = requestLineage(
+		deriveRequestContext({
+			user: { userId: personIdFromStored(personId), username },
+			orgBinding: { org: { id: orgId, slug }, role: 'admin' },
+			source: { kind: 'cli' },
+		}),
+	)
+	const payload = {
+		version: 3,
+		sourceType: 'inline',
+		userId: orgId,
+		packageContext: { packageId, kodyId: 'demo', sourceId },
+		workflowName: 'packagePublishExternalPush',
+		code: durablePublishWorkflowCode,
+		idempotencyKey: 'test-publish-route',
+		runAt: now,
+		planDate: null,
+		params: { package_id: packageId, baseline_published_commit: null },
+		lineage,
+		enqueuedCommit: 'a'.repeat(40),
+	} satisfies DynamicCallableWorkflowPayload
+	const route = DynamicCallableWorkflowBase.prototype as unknown as {
+		withRoutedPublishBuild(
+			this: { env: Env },
+			payload: DynamicCallableWorkflowPayload,
+			step: {
+				do(
+					name: string,
+					config: unknown,
+					callback: () => Promise<unknown>,
+				): Promise<unknown>
+			},
+		): Promise<DynamicCallableWorkflowPayload>
+	}
+	await withoutBlankStampFallback(async () => {
+		const routed = await route.withRoutedPublishBuild.call(
+			{ env },
+			JSON.parse(JSON.stringify(payload)),
+			{
+				async do(name, _config, callback) {
+					expect(name).toBe('route publish build')
+					return await callback()
+				},
+			},
+		)
+		expect(routed.params?.publish_build_routing).toMatchObject({
+			reason: offloadEnabled ? 'bound_cloud' : 'flags_off',
+		})
+	})
+}
+
+test.each([false, true])(
+	'team publish routes serialized lineage (offload: %s)',
+	expectTeamPublishRoute,
+)
 
 test('background person callers still require a personal org stamp', async () => {
 	await ensureUsersTestSchema({ db: env.APP_DB })
@@ -215,6 +421,22 @@ test('background person callers still require a personal org stamp', async () =>
 			deriveRequestContext({
 				user: { userId: personIdFromStored(stableUserId) },
 				source: { kind: 'schedule', jobId: 'job-1' },
+			}),
+		).toThrow(/Missing stamped personalOrgId/)
+		const wire = createMcpCallerContextWire({
+			baseUrl: 'https://example.com',
+			executionOrigin: 'background',
+			user: {
+				userId: personIdFromStored(stableUserId),
+				email,
+				displayName: 'Unstamped person',
+			},
+		})
+		expect(wire.orgBinding).toBeNull()
+		expect(() =>
+			parseMcpCallerContext(JSON.parse(JSON.stringify(wire)), {
+				kind: 'schedule',
+				jobId: 'job-1',
 			}),
 		).toThrow(/Missing stamped personalOrgId/)
 	})

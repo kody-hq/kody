@@ -1,6 +1,10 @@
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { backgroundTeamOrgBinding } from '#worker/request-context/request-context.ts'
 
 const mockModule = vi.hoisted(() => ({
 	searchMemoryRecords: vi.fn(),
@@ -17,11 +21,61 @@ vi.mock('#mcp/memory/service.ts', () => ({
 }))
 
 const {
+	acknowledgeToolMemories,
 	automaticMemorySingleListRankOneScore,
 	formatSurfacedMemoriesMarkdown,
 	loadRelevantMemoriesForTool,
 	searchMemorySurfaceMinVectorScore,
+	surfaceToolMemories,
 } = await import('./memory-tool-context.ts')
+
+test('automatic memory does not read or acknowledge team-owned memory', async () => {
+	const org = { id: ownerIdFromStored('team'), slug: 'team-slug' }
+	const user = {
+		userId: personIdFromStored(String(org.id)),
+		email: '',
+		displayName: 'Team',
+		[backgroundTeamOrgBinding]: { org, role: 'owner' as const },
+	}
+	const input = {
+		env: {} as Env,
+		callerContext: createMcpCallerContext({
+			baseUrl: 'https://example.com',
+			executionOrigin: 'background',
+			user,
+			source: { kind: 'schedule', jobId: 'job-1' },
+		}),
+		conversationId: 'conversation-1',
+	}
+	const key = Symbol.for('kody.blankPersonalOrgIdFallback')
+	const store = globalThis as Record<symbol, unknown>
+	const previous = store[key]
+	store[key] = false
+	try {
+		await expect(
+			loadRelevantMemoriesForTool({
+				...input,
+				memoryContext: { query: 'example' },
+			}),
+		).resolves.toBeNull()
+		await expect(
+			surfaceToolMemories({
+				...input,
+				retrievalQuery: 'example',
+			}),
+		).resolves.toBeNull()
+		await expect(
+			acknowledgeToolMemories({
+				...input,
+				memoryIds: ['memory-1'],
+			}),
+		).resolves.toBeUndefined()
+		expect(mockModule.searchMemoryRecords).not.toHaveBeenCalled()
+		expect(mockModule.acknowledgeSurfacedMemories).not.toHaveBeenCalled()
+	} finally {
+		store[key] = previous
+	}
+})
 
 const callerContext = createMcpCallerContext({
 	source: { kind: 'mcp-oauth' },

@@ -1,4 +1,8 @@
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
+import { backgroundTeamOrgBinding } from '#worker/request-context/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
 import * as SearchRateLimit from '#worker/search-rate-limit.ts'
@@ -376,6 +380,35 @@ test('executeSearchList pairs team org OwnerId with blank entitlement email', as
 	expect(mockModule.consumeSearchRateLimit).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: teamOrgId, email: null }),
 	)
+})
+
+test('executeSearchList uses the bound slug for a synthetic team caller without a person stamp', async () => {
+	const org = { id: ownerIdFromStored('team'), slug: 'team-slug' }
+	const key = Symbol.for('kody.blankPersonalOrgIdFallback')
+	const store = globalThis as Record<symbol, unknown>
+	const previous = store[key]
+	store[key] = false
+	try {
+		const result = await search(
+			{ APP_DB: {}, WRANGLER_IS_LOCAL_DEV: 'true' } as unknown as Env,
+			{
+				userId: org.id,
+				callerContext: {
+					baseUrl: 'https://example.com',
+					user: {
+						userId: personIdFromStored(String(org.id)),
+						email: '',
+						displayName: 'Team',
+						[backgroundTeamOrgBinding]: { org, role: 'owner' },
+					},
+					request: { org },
+				} as never,
+			},
+		)
+		expect(result.username).toBe(org.slug)
+	} finally {
+		store[key] = previous
+	}
 })
 
 test('executeSearchList overlaps the rate-limit write with identity reads and rejects before any embedding', async () => {

@@ -1,5 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { getBackgroundTeamOrgBinding } from '#worker/request-context/request-context.ts'
 import type { ContentBlock } from '@modelcontextprotocol/sdk/types.js'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -19,6 +20,12 @@ export type MemoryToolSummary = {
 	}>
 	suppressedCount: number
 	retrievalQuery: string
+}
+
+function automaticMemoryOwner(caller: McpCallerContext): OwnerId | null {
+	const user = caller.user
+	if (!user || getBackgroundTeamOrgBinding(user)) return null
+	return personalOrgIdForPerson(user)
 }
 
 /** Single-list RRF rank-1 at k=60 is 1/61. Used by tests as the inject floor. */
@@ -122,9 +129,7 @@ export async function loadRelevantMemoriesForTool(input: {
 	acknowledgeSurfaced?: boolean
 	embedText?: EmbedTextFn
 }): Promise<MemoryToolSummary | null> {
-	const userId = input.callerContext.user
-		? personalOrgIdForPerson(input.callerContext.user)
-		: null
+	const userId = automaticMemoryOwner(input.callerContext)
 	if (!userId) return null
 	const retrievalQuery = buildMemoryRetrievalQuery(input.memoryContext)
 	if (!retrievalQuery) return null
@@ -152,9 +157,7 @@ export async function acknowledgeToolMemories(input: {
 	conversationId: string
 	memoryIds: Array<string>
 }) {
-	const userId = input.callerContext.user
-		? personalOrgIdForPerson(input.callerContext.user)
-		: null
+	const userId = automaticMemoryOwner(input.callerContext)
 	if (!userId || input.memoryIds.length === 0) return
 	await acknowledgeSurfacedMemories({
 		env: input.env,
@@ -171,9 +174,7 @@ export async function surfaceToolMemories(input: {
 	retrievalQuery: string
 	limit?: number
 }) {
-	const userId = input.callerContext.user
-		? personalOrgIdForPerson(input.callerContext.user)
-		: null
+	const userId = automaticMemoryOwner(input.callerContext)
 	if (!userId) return null
 	const retrievalQuery = input.retrievalQuery.trim()
 	if (!retrievalQuery) return null

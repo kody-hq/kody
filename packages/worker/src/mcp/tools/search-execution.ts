@@ -1,5 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { getBackgroundTeamOrgBinding } from '#worker/request-context/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
 	callerHasRole,
@@ -122,7 +123,8 @@ export async function executeSearchList(
 	const boundToTeamOrg =
 		Boolean(boundOrg?.slug?.trim()) &&
 		Boolean(actor) &&
-		boundOrg!.id !== personalOrgIdForPerson(actor!)
+		(getBackgroundTeamOrgBinding(actor)?.org.id === boundOrg!.id ||
+			boundOrg!.id !== personalOrgIdForPerson(actor!))
 	const username = boundToTeamOrg
 		? boundOrg!.slug!.trim()
 		: await resolvePublicUsername({

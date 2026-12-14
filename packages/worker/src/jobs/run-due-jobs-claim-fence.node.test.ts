@@ -12,6 +12,7 @@ import type * as JobsRepo from '@kody-internal/shared/jobs/repo.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
 import type * as EntitySources from '#worker/repo/entity-sources.ts'
 import type * as PackageRegistryRepo from '#worker/package-registry/repo.ts'
+import type * as OrgsRepo from '#worker/orgs/repo.ts'
 
 const withAccountWriteLease = vi.fn(
 	async (input: { write: () => Promise<unknown> }) => input.write(),
@@ -60,6 +61,18 @@ vi.mock('./job-auto-disabled-notice.ts', () => ({
 
 vi.mock('#worker/enablements/run-gate.ts', () => ({
 	planEnablementRuns: () => planEnablementRuns(),
+}))
+
+vi.mock('#worker/orgs/repo.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof OrgsRepo>()),
+	loadOrgBindingForOrg: async (
+		_db: D1Database,
+		_actor: string,
+		orgId: string,
+	) => ({
+		org: { id: ownerIdFromStored(orgId), slug: 'test-org' },
+		role: 'owner',
+	}),
 }))
 
 vi.mock('#worker/account/deletion-state.ts', () => ({

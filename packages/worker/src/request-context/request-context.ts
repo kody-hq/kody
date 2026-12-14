@@ -102,6 +102,12 @@ type RequestPerson = Pick<
 
 export const backgroundTeamOrgBinding = Symbol('backgroundTeamOrgBinding')
 
+export function getBackgroundTeamOrgBinding(
+	user: RequestPerson | null | undefined,
+): RequestOrgBinding | undefined {
+	return user?.[backgroundTeamOrgBinding]
+}
+
 export type RequestOrgBinding = {
 	org: RequestOrg
 	/** Null for grant-only outside collaborators. */
