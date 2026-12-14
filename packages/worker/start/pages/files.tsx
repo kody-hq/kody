@@ -469,14 +469,8 @@ export function FilesPage({
 		item: PageData['files'][number]
 		action: 'rename' | 'move' | 'trash' | 'details'
 	} | null>(null)
-	const selectedName = selected?.file.name ?? ''
-	const [previousName, setPreviousName] = useState(selectedName)
-	const [newName, setNewName] = useState(selectedName)
-	if (selectedName !== previousName) {
-		setPreviousName(selectedName)
-		if (newName === previousName) setNewName(selectedName)
-	}
-	const [pendingTitle, setPendingTitle] = useState<string | null>(null)
+	const [titleDraft, setTitleDraft] = useState<{ value: string } | null>(null)
+	const [pendingTitle, setPendingTitle] = useState<typeof titleDraft>(null)
 	const pendingManage = useRef<{ key: string; id: string } | null>(null)
 	const [olderHistory, setOlderHistory] = useState<
 		Record<
@@ -706,7 +700,7 @@ export function FilesPage({
 				setPendingWrite(null)
 				setMessage('')
 				if (creating) {
-					setNewName(result.file.name)
+					setName(result.file.name)
 					setCreating(false)
 					await invalidateBeforeNavigation()
 					await router.navigate({
@@ -747,14 +741,18 @@ export function FilesPage({
 		// oxlint-disable-next-line react/exhaustive-deps -- each edit restarts the autosave delay
 	}, [autoSave, dirty, draft, name, busy, message, base])
 
-	const renameToPendingTitle = useEffectEvent((title: string) => {
-		if (!selected) return
-		setPendingTitle(null)
-		void manage(selected.file, 'rename', { name: title })
-	})
+	const renameToPendingTitle = useEffectEvent(
+		async (title: NonNullable<typeof pendingTitle>) => {
+			if (!selected) return
+			setPendingTitle(null)
+			if (await manage(selected.file, 'rename', { name: title.value.trim() })) {
+				setTitleDraft((current) => (current === title ? null : current))
+			}
+		},
+	)
 	useExternalInstanceSync(() => {
 		if (!pendingTitle || busy) return
-		renameToPendingTitle(pendingTitle)
+		void renameToPendingTitle(pendingTitle)
 	}, [pendingTitle, busy])
 
 	async function manage(
@@ -1719,27 +1717,29 @@ export function FilesPage({
 					<Input
 						aria-label="Page title"
 						placeholder="Untitled"
-						value={creating ? name : newName}
+						value={
+							creating
+								? name
+								: (titleDraft?.value ?? selected?.file.name ?? name)
+						}
 						maxLength={200}
 						autoFocus={creating}
 						onChange={(event) =>
 							creating
 								? setName(event.target.value)
-								: setNewName(event.target.value)
+								: setTitleDraft({ value: event.target.value })
 						}
 						onBlur={() => {
-							if (
-								!creating &&
-								selected &&
-								newName.trim() &&
-								newName.trim() !== selected.file.name
-							)
-								setPendingTitle(newName.trim())
+							if (creating || !selected || !titleDraft) return
+							const title = titleDraft.value.trim()
+							if (title && title !== selected.file.name)
+								setPendingTitle(titleDraft)
+							else setTitleDraft(null)
 						}}
 						onKeyDown={(event) => {
 							if (event.key === 'Enter') event.currentTarget.blur()
 							if (event.key === 'Escape' && !creating) {
-								setNewName(selected?.file.name ?? '')
+								setTitleDraft(null)
 								event.preventDefault()
 							}
 						}}

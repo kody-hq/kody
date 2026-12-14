@@ -42,6 +42,32 @@ test('focusing and leaving an inline page title does not undo a rename', async (
 	await title.focus()
 	await title.blur()
 	await expect(title).toHaveValue('Renamed title')
+
+	await title.fill('  Trimmed title  ')
+	await title.blur()
+	await expect(
+		columns.getByRole('link', { name: 'Trimmed title', exact: true }),
+	).toBeVisible()
+	await page.getByRole('button', { name: 'More actions', exact: true }).click()
+	await page.getByRole('button', { name: 'Rename', exact: true }).click()
+	const trimmedDialog = page.getByRole('dialog', {
+		name: 'Rename Trimmed title',
+	})
+	await trimmedDialog
+		.getByRole('textbox', { name: 'New name' })
+		.fill('Final title')
+	await trimmedDialog
+		.getByRole('button', { name: 'Rename', exact: true })
+		.click()
+	await expect(
+		columns.getByRole('link', { name: 'Final title', exact: true }),
+	).toBeVisible()
+	await title.focus()
+	await title.blur()
+	await expect(title).toHaveValue('Final title', { timeout: 1500 })
+	await expect(
+		columns.getByRole('link', { name: 'Final title', exact: true }),
+	).toBeVisible()
 })
 
 test('switching workspace files keeps the previous file readable while the next one loads', async ({
