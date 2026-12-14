@@ -1,6 +1,6 @@
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { listOrgBillingRecipientUserIds } from '#worker/orgs/billing.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 

@@ -13,7 +13,7 @@ import {
 import { accountCreditsPath } from '#universal/compute-overage.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import { formatCents, formatMicroUsd } from '#universal/credits.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { kodyDiscordInviteUrl } from '#universal/community-links.ts'
 
 const userAccountEmailKvKeyPrefix = 'account-email-user:v1'

@@ -1,7 +1,7 @@
 import * as Sentry from '@sentry/cloudflare'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { buildPlatformFeedbackAcknowledgementEmail } from '#app/email/messages.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { normalizeRfcMessageId } from './email-threading.ts'
 import { setPlatformFeedbackAcknowledgementMessageId } from './repo.ts'
 import {

@@ -147,7 +147,6 @@ import { adminCredentialInventoryScanCapability } from './admin-credential-inven
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
 import { adminCredentialAllowedPackagesWouldBlockReportCapability } from './admin-credential-allowed-packages-would-block-report.ts'
-import { adminCredentialAllowedPackagesGrandfatherCapability } from './admin-credential-allowed-packages-grandfather.ts'
 import { adminCreatorAccessBackfillCapability } from './admin-creator-access-backfill.ts'
 import { adminPreBindingArtifactRebuildCapability } from './admin-pre-binding-artifact-rebuild.ts'
 import { adminCredentialAttributionLogReportCapability } from './admin-credential-attribution-log-report.ts'
@@ -156,6 +155,7 @@ import { adminDrSealStatusCapability } from './admin-dr-seal-status.ts'
 import { adminListedPackageCredentialUseDetailCapability } from './admin-listed-package-credential-use-detail.ts'
 import { adminPackageAppCapabilityMigrationReportCapability } from './admin-package-app-capability-migration-report.ts'
 import { adminPackageCredentialSupplierReportCapability } from './admin-package-credential-supplier-report.ts'
+import { adminPackageCredentialSupplierInventoryCapability } from './admin-package-credential-supplier-inventory.ts'
 import { adminPackageScopedSecretReportCapability } from './admin-package-scoped-secret-report.ts'
 import { adminPackageAppUnknownPublisherReportCapability } from './admin-package-app-unknown-publisher-report.ts'
 import { adminUnmappableCredentialLockReportCapability } from './admin-unmappable-credential-lock-report.ts'
@@ -299,10 +299,10 @@ export const adminDomain = defineDomain({
 		adminLegacyCredentialUsageCapability,
 		adminCredentialPathSegmentImpactCapability,
 		adminCredentialAllowedPackagesWouldBlockReportCapability,
-		adminCredentialAllowedPackagesGrandfatherCapability,
 		adminCreatorAccessBackfillCapability,
 		adminPackageAppCapabilityMigrationReportCapability,
 		adminPackageCredentialSupplierReportCapability,
+		adminPackageCredentialSupplierInventoryCapability,
 		adminPackageScopedSecretReportCapability,
 		adminPackageAppUnknownPublisherReportCapability,
 		adminUnmappableCredentialLockReportCapability,

@@ -56,7 +56,7 @@ vi.mock('../../src/package-registry/repo.ts', () => ({
 		kodyId: 'digest',
 	}),
 }))
-vi.mock('../../src/app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanReadSavedPackage: async () => true,
 }))
 vi.mock('../../src/orgs/repo.ts', () => ({

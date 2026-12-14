@@ -1,7 +1,7 @@
 import {
 	normalizeHost,
 	normalizeAllowedHosts,
-} from '#mcp/secrets/allowed-hosts.ts'
+} from '#worker/secrets/allowed-hosts.ts'
 
 export function normalizeProviderHosts(hosts: Array<string>) {
 	return normalizeAllowedHosts(hosts).filter((host) => host.length > 0)

@@ -42,7 +42,9 @@ function bridgeWith(env: Partial<Env>) {
 }
 
 test('kody dev returns placeholders and never reads the secret store', async () => {
-	const { bridge, resolveMount } = bridgeWith({ KODY_DEV_MOCK_SECRETS: 'true' })
+	const { bridge, resolveMount } = bridgeWith({
+		KODY_DEV_MOCK_SECRETS: 'true',
+	})
 	await expect(
 		bridge.packageSecretGet({ alias: 'STRIPE_KEY' }),
 	).resolves.toEqual({ value: buildKodyDevMockSecret('STRIPE_KEY') })

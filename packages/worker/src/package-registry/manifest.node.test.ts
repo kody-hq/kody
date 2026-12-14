@@ -6,7 +6,6 @@ import {
 } from '@kody-internal/shared/webhook-signed-payload.ts'
 import type { PackageWebhookListItem } from '#universal/loader-data.ts'
 import type { WebhookVerificationConfig } from '#worker/webhooks/types.ts'
-import { webhookVerificationPublicSchema } from '#worker/mcp/capabilities/webhooks/shared.ts'
 import {
 	buildPackageSearchProjection,
 	getPackageAppAssetsDeclaration,
@@ -23,6 +22,7 @@ import {
 	KODY_DESCRIPTION_MAX_LENGTH,
 	packageWebhookDefinitionSchema,
 	packageWebhookHmacVerificationSchema,
+	webhookVerificationPublicSchema,
 } from './types.ts'
 
 const parser = await loadModuleSourceParser()

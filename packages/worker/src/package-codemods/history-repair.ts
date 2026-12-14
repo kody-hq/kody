@@ -1,6 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { openKodyPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
+import { openKodyPackageMergeRequest } from '#worker/package-capabilities/package-merge-requests.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isSavedPackageLocked } from '#worker/package-registry/package-publish-lock.ts'
 import { refreshSavedPackageProjection } from '#worker/package-registry/service.ts'

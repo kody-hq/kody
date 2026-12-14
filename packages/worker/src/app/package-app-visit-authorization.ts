@@ -9,7 +9,7 @@ import type { ParsedPackageAppSession } from '#app/package-app-session.ts'
 import {
 	packageAppSessionCredentialIsLive,
 	visitSessionRequestFor,
-} from '#app/package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 import { authorizeAppVisit } from '#worker/app-visit/authorize.ts'
 import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
 import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'

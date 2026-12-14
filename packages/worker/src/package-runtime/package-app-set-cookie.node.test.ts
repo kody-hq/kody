@@ -3,7 +3,6 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
 	filterPackageAppSetCookies,
 	logPackageAppSetCookieNamesDropped,
-	createPackageAppSetCookieScrubHostSource,
 	logPackageAppSetCookieDomainStripped,
 	normalizeSetCookieDomain,
 	rewritePackageAppSetCookieHeader,
@@ -194,19 +193,6 @@ test('logPackageAppSetCookieDomainStripped warns only when cookies were stripped
 	consoleWarn.mockReset()
 })
 
-test('createPackageAppSetCookieScrubHostSource embeds apexes and the scrub helpers', () => {
-	const source = createPackageAppSetCookieScrubHostSource({
-		packageAppApexHostnames: ['kody.run', 'legacy.example'],
-		cookiePrefix: '__kapp_123456789abc_',
-	})
-	expect(source).toContain('"kody.run"')
-	expect(source).toContain('"legacy.example"')
-	expect(source).toContain('__kodyScrubPackageAppSetCookieDomains')
-	expect(source).toContain('__kodyShouldStripPackageAppSetCookieDomain')
-	expect(source).toContain('__kodyPackageAppCookiePrefix')
-	expect(source).toContain('__kodyIsPackageAppOwnCookieName')
-})
-
 test('package app cookie prefixes follow the saved package id', async () => {
 	const original = await packageAppCookiePrefix('package-one')
 	expect(await packageAppCookiePrefix('package-one')).toBe(original)
@@ -256,47 +242,6 @@ test('logPackageAppSetCookieNamesDropped logs names without values', () => {
 	)
 	expect(JSON.stringify(consoleWarn.mock.calls[0]?.[1])).not.toContain('=1')
 	consoleWarn.mockReset()
-})
-
-test('generated package-app scrubber strips unsafe cookie domains', () => {
-	const source = createPackageAppSetCookieScrubHostSource({
-		packageAppApexHostnames: ['kody.run', 'legacy.example'],
-	})
-	const scrub = new Function(
-		`${source}; return __kodyScrubPackageAppSetCookieDomains;`,
-	)() as (
-		response: Response,
-		responseHostname: string,
-	) => {
-		response: Response
-		stripped: Array<{ cookieName: string; domain: string }>
-	}
-
-	const result = scrub(
-		new Response(null, {
-			headers: {
-				'Set-Cookie': 'toss=1; Domain=kody.run; Path=/',
-			},
-		}),
-		'alice.kody.run',
-	)
-
-	expect(result.stripped).toEqual([{ cookieName: 'toss', domain: 'kody.run' }])
-	expect(result.response.headers.getSetCookie()).toEqual(['toss=1; Path=/'])
-})
-
-test('generated package-app scrubber returns dropped names for untouched responses', () => {
-	const source = createPackageAppSetCookieScrubHostSource({
-		packageAppApexHostnames: [],
-	})
-	const scrub = new Function(
-		`${source}; return __kodyScrubPackageAppSetCookieDomains;`,
-	)() as (
-		response: Response,
-		responseHostname: string,
-	) => { response: Response; dropped: Array<string> }
-
-	expect(scrub(new Response('ok'), 'alice.kody.run').dropped).toEqual([])
 })
 
 test('legacy package-app apex list also strips Domain under that apex', () => {

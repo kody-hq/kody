@@ -146,7 +146,7 @@ vi.mock('@sentry/cloudflare', async (importOriginal) => ({
 	captureException: (...args: Array<unknown>) =>
 		callMock(mockModule.captureException, args),
 }))
-vi.mock('#app/email/sender-config.ts', () => ({
+vi.mock('#worker/email/sender-config.ts', () => ({
 	resolveTransactionalEmailConfig: (...args: Array<unknown>) =>
 		callMock(mockModule.resolveTransactionalEmailConfig, args),
 }))
@@ -252,7 +252,7 @@ const {
 	openPackageMergeRequest,
 	rejectPackageMergeRequest,
 	updatePackageMergeRequest,
-} = await import('./package-merge-requests.ts')
+} = await import('#worker/package-capabilities/package-merge-requests.ts')
 
 const denied = () =>
 	new AuthorizationError({
