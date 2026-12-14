@@ -38,11 +38,6 @@ const testEnv = env as Env & {
 beforeAll(async () => {
 	await applyD1Migrations(testEnv.APP_DB, testEnv.TEST_MIGRATIONS)
 	await applyD1Migrations(testEnv.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
-	await env.APP_DB.prepare(
-		`INSERT INTO feature_flags (key, enabled, note, audience, updated_at)
-		 VALUES ('package-credential-suppliers', 1, '', 'everyone', CURRENT_TIMESTAMP)
-		 ON CONFLICT(key) DO UPDATE SET enabled = 1, audience = 'everyone'`,
-	).run()
 	const mutableEnv = env as unknown as Record<string, string | undefined>
 	mutableEnv.APP_BASE_URL = 'https://app.kody.test:8788'
 	mutableEnv.PACKAGE_APP_BASE_URL = 'https://packages.isolated.test'
@@ -382,7 +377,7 @@ test(
 			counting.statements.filter((sql) =>
 				sql.includes('LEFT JOIN feature_flags global_flag'),
 			),
-		).toEqual([expect.stringMatching(/^WITH owner AS .* AS supplier_flag/)])
+		).toEqual([])
 		expect(JSON.parse(text)).toMatchObject({
 			handle: {
 				scope: 'org',

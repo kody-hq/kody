@@ -7,7 +7,6 @@ import {
 	computeAppEntryCredentialNeeds,
 	readStoredPublishedCredentialNeeds,
 } from '#worker/credentials/credential-needs-closure.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -53,10 +52,6 @@ export async function computeProdPreviewGrantNeeds(input: {
 			commit: dependency.publishedCommit,
 		})
 	const computeReviewSet = async () => {
-		const supplierSemanticsEnabled = await isPackageCredentialSuppliersEnabled({
-			db: env.APP_DB,
-			orgId,
-		})
 		const verifiedDependencies = await Promise.all(
 			dependencies
 				.filter((dependency) => dependency.transitive !== true)
@@ -65,7 +60,6 @@ export async function computeProdPreviewGrantNeeds(input: {
 						env,
 						sourceId: dependency.sourceId,
 						publishedCommit: dependency.publishedCommit,
-						supplierSemanticsEnabled,
 						loadManifest: async () =>
 							(await loadDependency(dependency)).manifest,
 					})
@@ -86,7 +80,6 @@ export async function computeProdPreviewGrantNeeds(input: {
 			manifest,
 			files: reachable?.reachableFiles ?? sourceFiles,
 			importNodesCache,
-			supplierSemanticsEnabled,
 			verifiedDependencies,
 		})
 		if (root.conflicts.length) {

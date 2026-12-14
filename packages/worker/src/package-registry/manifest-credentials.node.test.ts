@@ -172,7 +172,7 @@ test('a slot covers key-purpose names only with prefix: true on a name-filled ki
 	).toMatch(/kody\.credentials\.vault\.prefix does not apply/)
 })
 
-test('a need opts in to owner credentials for visitors only with true', () => {
+test('published manifests translate the legacy publisher alias; authoring rejects it', () => {
 	const credentials = {
 		database: {
 			description: 'Rooms database.',
@@ -181,17 +181,20 @@ test('a need opts in to owner credentials for visitors only with true', () => {
 		github: { description: 'Repos.' },
 	}
 	expect(
-		parseAuthoredPackageJson({ content: manifestWithCredentials(credentials) })
-			.kody.credentials,
-	).toEqual(credentials)
-	for (const value of [false, 'true', 1]) {
+		parseAuthoredPackageJson({
+			content: manifestWithCredentials(credentials),
+			mode: 'published',
+		}).kody.credentials,
+	).toEqual({
+		database: { description: 'Rooms database.', supplier: 'publisher' },
+		github: { description: 'Repos.' },
+	})
+	for (const value of [true, false, 'true', 1]) {
 		expect(
 			publishError({
 				database: { description: 'x', ownerCredentialForVisitors: value },
 			}),
-		).toMatch(
-			/ownerCredentialForVisitors is deprecated: it is a legacy alias for supplier "publisher"[\s\S]*kody\.credentials\.database\.ownerCredentialForVisitors/,
-		)
+		).toMatch(/ownerCredentialForVisitors/)
 	}
 	expect(
 		publishError({

@@ -1,14 +1,15 @@
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
-import * as suppliersFlag from '#worker/credentials/credential-suppliers-flag.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
 import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
 import { upsertIntegration } from '#worker/integrations/service.ts'
 import {
 	ownCredentialNeeds,
+	ownManifestCredentialNeeds,
 	type CredentialNeed,
 } from '#worker/credentials/credential-needs.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
@@ -60,12 +61,18 @@ async function setup(input: {
 		name: '@acme/digest',
 		kody: { id: 'digest', description: 'digest', ...input.kody },
 	}
-	mocks.loadPackageManifestBySourceId.mockResolvedValue({ manifest })
+	const parsedManifest = input.kody?.credentials
+		? parseAuthoredPackageJson({
+				content: JSON.stringify(manifest),
+				mode: 'published',
+			})
+		: null
+	mocks.loadPackageManifestBySourceId.mockResolvedValue({
+		manifest: parsedManifest ?? manifest,
+	})
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
 		input.closure ??
-			ownCredentialNeeds(
-				input.kody?.credentials as Parameters<typeof ownCredentialNeeds>[0],
-			),
+			(parsedManifest ? ownManifestCredentialNeeds(parsedManifest) : []),
 	)
 	if (input.files !== null) {
 		const source = await getEntitySourceById(t.db, t.savedPackage.sourceId)
@@ -108,68 +115,60 @@ test('a package that declares nothing reaches no credentials and no storage, eve
 })
 
 test('a visitor-supplied OAuth need declares no publisher credential access', async () => {
-	const flag = vi.spyOn(suppliersFlag, 'isPackageCredentialSuppliersEnabled')
-	flag.mockResolvedValue(true)
-	try {
-		const t = await setup({
-			kody: {
-				app: { entry: 'app/router.ts' },
-				credentials: {
-					calendar: {
-						kind: 'oauth',
-						provider: 'google',
-						description: 'Read the visitor’s calendar',
-						supplier: 'executor',
-					},
+	const t = await setup({
+		kody: {
+			app: { entry: 'app/router.ts' },
+			credentials: {
+				calendar: {
+					kind: 'oauth',
+					provider: 'google',
+					description: 'Read the visitor’s calendar',
+					supplier: 'executor',
 				},
 			},
-		})
-		for (const name of ['google-one', 'google-two']) {
-			await upsertIntegration({
-				env: t.env,
-				userId: t.acmeId,
-				config: {
-					name,
-					clientId: 'test-client',
-					flow: 'pkce',
-					tokenUrl: 'https://oauth2.googleapis.com/token',
-					authorization: {
-						authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-						scopes: ['openid'],
-					},
-					requiredHosts: ['www.googleapis.com'],
-				},
-				audit: null,
-			})
-			await persistIntegrationTokens({
-				env: t.env,
-				userId: t.acmeId,
+		},
+	})
+	for (const name of ['google-one', 'google-two']) {
+		await upsertIntegration({
+			env: t.env,
+			userId: t.acmeId,
+			config: {
 				name,
-				accessToken: 'fixture-token',
-				refreshPolicy: 'not_applicable',
-				audit: null,
-			})
-		}
-		const reachable = await listOrgReachableCredentials({
-			db: t.db,
-			orgId: t.acmeId,
+				clientId: 'test-client',
+				flow: 'pkce',
+				tokenUrl: 'https://oauth2.googleapis.com/token',
+				authorization: {
+					authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+					scopes: ['openid'],
+				},
+				requiredHosts: ['www.googleapis.com'],
+			},
+			audit: null,
 		})
-		expect(
-			reachable
-				.filter(
-					({ kind, provider }) => kind === 'oauth' && provider === 'google',
-				)
-				.map(({ name }) => name)
-				.sort(),
-		).toEqual(['google-one', 'google-two'])
-		const { capabilitySet, declarations } = await t.compute()
-		expect(capabilitySet.entries).toEqual([])
-		expect(declarations.credentialNeeds).toEqual([
-			expect.objectContaining({ needKey: 'calendar', provider: 'google' }),
-		])
-	} finally {
-		flag.mockRestore()
+		await persistIntegrationTokens({
+			env: t.env,
+			userId: t.acmeId,
+			name,
+			accessToken: 'fixture-token',
+			refreshPolicy: 'not_applicable',
+			audit: null,
+		})
 	}
+	const reachable = await listOrgReachableCredentials({
+		db: t.db,
+		orgId: t.acmeId,
+	})
+	expect(
+		reachable
+			.filter(({ kind, provider }) => kind === 'oauth' && provider === 'google')
+			.map(({ name }) => name)
+			.sort(),
+	).toEqual(['google-one', 'google-two'])
+	const { capabilitySet, declarations } = await t.compute()
+	expect(capabilitySet.entries).toEqual([])
+	expect(declarations.credentialNeeds).toEqual([
+		expect.objectContaining({ needKey: 'calendar', provider: 'google' }),
+	])
 })
 
 test('a declared credential need lists only the credentials that fill it', async () => {
@@ -394,12 +393,23 @@ test('mergeOwnNeedsOntoClosure keeps a live manifest visitor opt-in over a stale
 	const closure = ownCredentialNeeds({
 		database: { description: 'Rooms.' },
 	})
-	const own = ownCredentialNeeds({
-		database: {
-			description: 'Rooms.',
-			ownerCredentialForVisitors: true,
-		},
-	})
+	const own = ownManifestCredentialNeeds(
+		parseAuthoredPackageJson({
+			content: JSON.stringify({
+				name: '@acme/rooms',
+				kody: {
+					description: 'Rooms.',
+					credentials: {
+						database: {
+							description: 'Rooms.',
+							ownerCredentialForVisitors: true,
+						},
+					},
+				},
+			}),
+			mode: 'published',
+		}),
+	)
 	expect(mergeOwnNeedsOntoClosure({ closure, own })).toEqual([
 		expect.objectContaining({
 			key: 'database',

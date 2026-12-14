@@ -1,8 +1,5 @@
 import type { PackageAppOrgOwner } from '#app/package-app-owner.ts'
-import { packageCredentialSuppliersFlagKey } from '#universal/feature-flags/registry.ts'
-import { packageCredentialSuppliersFlagSql } from '#worker/credentials/credential-suppliers-flag.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
-import { isMissingFeatureFlagsTable } from '#worker/feature-flags/service.ts'
 import {
 	getUsernameFormatValidationError,
 	normalizeUsername,
@@ -35,7 +32,6 @@ type PackageAppAdmission = {
 	lookup: PackageAppSlugLookup | null
 	approvedCommit: string | null
 	source: EntitySourceRow | null
-	supplierFlag: string | null
 }
 
 const sourceJsonFields = Object.keys(entitySourceRowSchema.shape)
@@ -52,16 +48,14 @@ export async function readPackageAppAdmission(input: {
 	handle: string
 	slug: string
 	boundPackageId?: string
-	includeSupplierFlag?: boolean
 }): Promise<PackageAppAdmission | null> {
 	const handle = normalizeUsername(input.handle.trim())
 	if (!handle || getUsernameFormatValidationError(handle)) return null
 	const slug = input.slug.trim().toLowerCase()
-	const read = (includeSupplierFlag: boolean) =>
-		runOnD1Primary(() =>
-			input.db
-				.prepare(
-					`WITH owner AS (
+	const row = await runOnD1Primary(() =>
+		input.db
+			.prepare(
+				`WITH owner AS (
 					SELECT h.handle AS handle, o.id, o.slug, o.display_name, 0 AS priority
 					FROM handles h JOIN orgs o ON o.id = h.org_id
 					WHERE h.handle = ?1${andActiveOrgSql('o')}
@@ -99,30 +93,18 @@ export async function readPackageAppAdmission(input: {
 				SELECT package.*, target.id AS owner_id, target.handle AS owner_handle,
 					target.slug AS owner_slug, target.display_name AS owner_display_name,
 					(SELECT published_commit FROM approved) AS approved_commit,
-					${
-						includeSupplierFlag
-							? `CASE WHEN (SELECT published_commit FROM approved) IS NOT NULL THEN ${packageCredentialSuppliersFlagSql('package.user_id', '?4')} END`
-							: 'NULL'
-					} AS supplier_flag,
 					CASE WHEN source.id IS NOT NULL THEN json_object(${sourceJsonFields}) END AS source_json
 				FROM target LEFT JOIN package ON package.id = target.package_id
 				LEFT JOIN entity_sources source ON source.id = package.source_id
 					AND source.user_id = package.user_id${andLiveDeletedAtSql('source')}`,
-				)
-				.bind(
-					handle,
-					kodyPackageIdPattern.test(slug) ? slug : null,
-					input.boundPackageId ?? null,
-					...(includeSupplierFlag ? [packageCredentialSuppliersFlagKey] : []),
-				)
-				.first<Record<string, unknown>>(),
-		)
-	const includeSupplierFlag = input.includeSupplierFlag === true
-	const row = await read(includeSupplierFlag).catch((error: unknown) => {
-		if (includeSupplierFlag && isMissingFeatureFlagsTable(error))
-			return read(false)
-		throw error
-	})
+			)
+			.bind(
+				handle,
+				kodyPackageIdPattern.test(slug) ? slug : null,
+				input.boundPackageId ?? null,
+			)
+			.first<Record<string, unknown>>(),
+	)
 	if (!row) return null
 	const savedPackage = row['id'] == null ? null : mapSavedPackageRow(row)
 	return {
@@ -141,8 +123,6 @@ export async function readPackageAppAdmission(input: {
 			: null,
 		approvedCommit:
 			row['approved_commit'] == null ? null : String(row['approved_commit']),
-		supplierFlag:
-			typeof row['supplier_flag'] === 'string' ? row['supplier_flag'] : null,
 		source:
 			typeof row['source_json'] === 'string'
 				? mapEntitySourceRow(JSON.parse(row['source_json']))

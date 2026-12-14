@@ -21,7 +21,6 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { approveWentPublicRequest } from '#app/account-package-approval-requests.ts'
 import { computePublishedSourceCredentialNeedsForPublish } from '#worker/credentials/credential-needs-closure.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -78,12 +77,6 @@ async function evaluateTreePackage(
 	env: Env,
 	sourceId: string,
 	pinnedCommit: string,
-	/**
-	 * Shared memo key for the package-credential-suppliers flag across the
-	 * dependency tree (KODY-BT). The flag is per org; without this each
-	 * package re-runs owner lookup + feature-flag reads.
-	 */
-	flagMemo: object,
 ): Promise<TreePackageResult> {
 	const source = await getEntitySourceById(env.APP_DB, sourceId)
 	if (!source?.published_commit) {
@@ -131,20 +124,12 @@ async function evaluateTreePackage(
 				description: '',
 			})),
 		]
-		// With the flag off, `supplier` is ignored and nothing is visitor-supplied.
-		const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-			db: env.APP_DB,
-			orgId: source.user_id,
-			request: flagMemo,
-		})
-		const executorNeedCount = suppliersEnabled
-			? slots.filter(
-					(slot) =>
-						typeof slot === 'object' &&
-						slot !== null &&
-						(slot as { supplier?: unknown }).supplier === 'executor',
-				).length
-			: 0
+		const executorNeedCount = slots.filter(
+			(slot) =>
+				typeof slot === 'object' &&
+				slot !== null &&
+				(slot as { supplier?: unknown }).supplier === 'executor',
+		).length
 		return {
 			blocker: 'declares_credentials',
 			reasons: [
@@ -175,7 +160,6 @@ async function evaluateTreePackage(
 		env,
 		userId: source.user_id,
 		sourceId,
-		request: flagMemo,
 	})
 	if (needs.length > 0) {
 		const executorNeedCount = needs.filter(
@@ -290,16 +274,8 @@ export async function evaluateSelfPublish(input: {
 				[dependency.sourceId, dependency.publishedCommit] as const,
 		),
 	])
-	// One memo object for the whole tree so same-org packages share one
-	// package-credential-suppliers evaluation (KODY-BT).
-	const flagMemo = {}
 	for (const [sourceId, commit] of pinned) {
-		const result = await evaluateTreePackage(
-			input.env,
-			sourceId,
-			commit,
-			flagMemo,
-		)
+		const result = await evaluateTreePackage(input.env, sourceId, commit)
 		if (result.blocker) {
 			return {
 				eligible: false,

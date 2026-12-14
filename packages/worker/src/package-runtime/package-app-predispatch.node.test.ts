@@ -6,7 +6,6 @@ import { createFixture } from './package-app-serve.test.support.ts'
 
 const mocks = vi.hoisted(() => ({
 	manifest: vi.fn(),
-	suppliers: vi.fn(),
 	needs: vi.fn(),
 	open: vi.fn(),
 	buildRead: vi.fn(),
@@ -20,9 +19,6 @@ vi.mock('#worker/runtime-worker-service.ts', async (original) => ({
 vi.mock('#worker/repo/published-source.ts', async (original) => ({
 	...(await original<Record<string, unknown>>()),
 	loadPublishedEntityManifest: mocks.manifest,
-}))
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: mocks.suppliers,
 }))
 vi.mock(
 	'#worker/credentials/credential-needs-closure.ts',
@@ -54,7 +50,6 @@ function setup(kodyId: string) {
 		return null
 	})
 	mocks.manifest.mockResolvedValue(manifest)
-	mocks.suppliers.mockResolvedValue(true)
 	mocks.build.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
 		visit: { ticket: null, nonce: null },
@@ -102,12 +97,10 @@ function setup(kodyId: string) {
 	}
 }
 
-test('signed-in prefetches do not wait for the manifest or supplier flag', async () => {
+test('signed-in prefetches do not wait for the manifest', async () => {
 	const app = setup('parallel-needs-app')
-	const suppliers = Promise.withResolvers<boolean>()
 	const manifest = Promise.withResolvers<typeof app.manifest>()
 	const needsStarted = Promise.withResolvers<void>()
-	mocks.suppliers.mockReturnValueOnce(suppliers.promise)
 	mocks.manifest.mockReturnValueOnce(manifest.promise)
 	mocks.needs.mockImplementationOnce(
 		async (input: { loadManifest: () => Promise<unknown> }) => {
@@ -127,7 +120,6 @@ test('signed-in prefetches do not wait for the manifest or supplier flag', async
 		'json',
 	)
 	manifest.resolve(app.manifest)
-	suppliers.resolve(true)
 	expect((await response).status).toBe(200)
 })
 

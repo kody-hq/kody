@@ -254,9 +254,7 @@ default. Edit existing placement on the credential page.
 
 ### Choose who supplies a package credential
 
-Check `packageGet.credentials.suppliersEnabled`. When false, `supplier` and
-`required` are ignored. Without a supplier, ordinary
-[mapping order](#picking-a-credential) applies.
+Without a supplier, ordinary [mapping order](#picking-a-credential) applies.
 
 | `supplier`  | Who maps it                                                      | App code                    |
 | ----------- | ---------------------------------------------------------------- | --------------------------- |
@@ -283,9 +281,10 @@ Key stored for that package, not an org Key locked to it.
 
 ### Publisher-supplied credentials in apps
 
-`ownerCredentialForVisitors: true` is the legacy publisher alias.
-Publisher-supplied credentials always act as the owning org and cannot be
-substituted by a visitor. See
+Use `supplier: "publisher"` in authored manifests. Stored versions with the
+legacy `ownerCredentialForVisitors: true` still work. Publisher-supplied
+credentials always act as the owning org and cannot be substituted by a visitor.
+See
 [sharing restrictions and overrides](./package-sharing.md#unmappable-credentials).
 
 ## Renaming a credential

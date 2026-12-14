@@ -13,14 +13,13 @@ export async function requireStagedTransferCredentialNeeds(input: {
 	env: Env
 	sourceId: string
 	commit: string
-	supplierSemanticsEnabled?: boolean
 }) {
 	try {
 		return (
 			await readStoredPublishedCredentialNeeds({
 				...input,
 				publishedCommit: input.commit,
-				supplierSemanticsEnabled: input.supplierSemanticsEnabled ?? true,
+
 				loadManifest: async () => null,
 			})
 		).needs

@@ -22,7 +22,6 @@ import {
 } from '#app/package-app-oauth-grants.ts'
 import { packageAppVisitorNeedScope } from '#app/package-app-oauth-scopes.ts'
 import type { PackageAppCredentialAuthority } from '#worker/credentials/credential-client.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
@@ -793,26 +792,5 @@ export async function createPackageAppVisitorPersonalRequest(input: {
 		profileId: narrowing?.profileId ?? null,
 		profileChain: narrowing?.profileChain ?? null,
 		profileOrgId: narrowing?.profileOrgId ?? null,
-	})
-}
-
-export async function createPackageAppVisitorCredentialRequest(input: {
-	db: D1Database
-	orgId: OwnerId
-	callerRequest: RequestContext | null
-	visitor: Pick<
-		RuntimePackageAppVisitor,
-		'userId' | 'username' | 'credential'
-	> | null
-}) {
-	const suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-		db: input.db,
-		orgId: input.orgId,
-		request: input.callerRequest,
-	})
-	if (!suppliersEnabled) return input.callerRequest
-	return await createPackageAppVisitorPersonalRequest({
-		db: input.db,
-		visitor: input.visitor,
 	})
 }

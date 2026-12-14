@@ -21,7 +21,6 @@ const mocks = vi.hoisted(() => ({
 		expired: boolean
 	}>,
 	usableByPackageError: null as Error | null,
-	suppliersFlag: vi.fn(async () => false),
 }))
 
 vi.mock('./credential-needs-closure.ts', () => ({
@@ -29,12 +28,6 @@ vi.mock('./credential-needs-closure.ts', () => ({
 		if (input.sourceId === 'broken') throw new Error('closure unreadable')
 		return mocks.needs.get(input.sourceId) ?? []
 	},
-}))
-
-vi.mock('./credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: (
-		...args: Parameters<typeof mocks.suppliersFlag>
-	) => mocks.suppliersFlag(...args),
 }))
 
 vi.mock('./credential-candidates.ts', async (importOriginal) => ({
@@ -93,7 +86,6 @@ beforeEach(() => {
 	mocks.needs.clear()
 	mocks.usable = []
 	mocks.usableByPackageError = null
-	mocks.suppliersFlag.mockReset().mockResolvedValue(false)
 })
 
 test('a usable-credentials failure marks usage unreadable without failing detail', async () => {
@@ -133,22 +125,6 @@ test('a usable-credentials failure marks usage unreadable without failing detail
 	expect(detail.usage).toEqual([])
 	expect(detail.usageUnreadable).toBe(2)
 	expect(detail.grants).toEqual([])
-	expect(detail.placeholder).toBe('{{secret:OPENAI}}')
-})
-
-test('a suppliers-flag failure marks usage unreadable without failing detail', async () => {
-	const { env } = setup()
-	mocks.suppliersFlag.mockRejectedValue(new Error('flag lookup failed'))
-	const detail = await loadCredentialDetail({
-		env,
-		request: {} as RequestContext,
-		orgId: 'org-1',
-		ownedByViewer: false,
-		credential: item({ id: 'openai-1', name: 'OPENAI', provider: 'openai' }),
-		packages: [pkg('triage'), pkg('digest')],
-	})
-	expect(detail.usage).toEqual([])
-	expect(detail.usageUnreadable).toBe(2)
 	expect(detail.placeholder).toBe('{{secret:OPENAI}}')
 })
 

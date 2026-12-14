@@ -48,9 +48,6 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 	loadPublishedEntityManifest: (...args: Array<unknown>) =>
 		mockModule.loadPublishedEntityManifest(...args),
 }))
-vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: async () => true,
-}))
 vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
 	computePublishedSourceCredentialNeedsForPublish: (...args: Array<unknown>) =>
 		mockModule.computePublishedSourceCredentialNeedsForPublish(...args),
@@ -200,20 +197,14 @@ test('a tree that declares nothing is eligible, checked per package owner with t
 		expect.objectContaining({
 			userId: 'owner-of-source-root',
 			sourceId: 'source-root',
-			request: expect.any(Object),
 		}),
 	])
 	expect(depCall).toEqual([
 		expect.objectContaining({
 			userId: 'owner-of-source-dep',
 			sourceId: 'source-dep',
-			request: expect.any(Object),
 		}),
 	])
-	// Same memo object so same-org packages share one suppliers-flag eval (KODY-BT).
-	expect((rootCall?.[0] as { request: object }).request).toBe(
-		(depCall?.[0] as { request: object }).request,
-	)
 })
 
 test('self-publish is blocked when the capability set has entries or the tree declares credentials or capabilities', async () => {

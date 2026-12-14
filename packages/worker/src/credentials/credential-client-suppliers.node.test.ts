@@ -17,6 +17,7 @@ import {
 import * as needsClosure from './credential-needs-closure.ts'
 import {
 	ownCredentialNeeds,
+	readStoredCredentialNeeds,
 	savedCredentialNeeds,
 	type CredentialNeed,
 	type SavedCredentialNeed,
@@ -147,20 +148,16 @@ const savePackage = async (
 	return id
 }
 
-test('flag-off runtime resolution still uses a legacy org mapping', async () => {
+test('a need without an explicit supplier still uses a legacy org mapping', async () => {
 	const t = await setup()
 	const credentialId = await t.storeKey('legacy-mail', 'resend')
 	const packageId = t.savedPackage.id
-	const needs = ownCredentialNeeds(
-		{
-			mail: {
-				provider: 'resend',
-				description: 'Mail access.',
-				supplier: 'publisher',
-			},
+	const needs = ownCredentialNeeds({
+		mail: {
+			provider: 'resend',
+			description: 'Mail access.',
 		},
-		{ supplierSemanticsEnabled: false },
-	)
+	})
 	expect(needs[0]).not.toHaveProperty('supplier')
 	mockNeeds(needs)
 	await mapCredential(t, {
@@ -207,17 +204,16 @@ test('call maps cannot select publisher-supplied credentials', async () => {
 			'Credential need "mail" is supplied by the publisher. Only the org-level mapping can set it.',
 	})
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		ownCredentialNeeds(
+		readStoredCredentialNeeds([
 			{
-				mail: {
-					kind: 'secret',
-					provider: 'resend',
-					description: 'Publisher email.',
-					ownerCredentialForVisitors: true,
-				},
+				key: 'mail',
+				kind: 'secret',
+				provider: 'resend',
+				description: 'Publisher email.',
+				multiple: false,
+				ownerCredentialForVisitors: true,
 			},
-			{ supplierSemanticsEnabled: true },
-		),
+		])!,
 	)
 	await expect(
 		rejection(
@@ -251,15 +247,9 @@ test('ownerCredentialForVisitors has the same publisher visitor refusal as suppl
 		supplier: 'publisher',
 	}
 	const alias = savedCredentialNeeds(
-		ownCredentialNeeds(
-			{
-				database: {
-					description: 'Database access.',
-					ownerCredentialForVisitors: true,
-				},
-			},
-			{ supplierSemanticsEnabled: true },
-		),
+		readStoredCredentialNeeds([
+			{ ...canonical, supplier: undefined, ownerCredentialForVisitors: true },
+		])!,
 	)[0]!
 	const authority: NonNullable<CredentialClientContext['packageAppAuthority']> =
 		{
@@ -503,7 +493,7 @@ test('executor visitor credentials are isolated by grant and filtered against th
 	).resolves.toMatchObject({ name: 'publisher-db' })
 })
 
-test('flag-off legacy visitor handles still require live consent after grant revoke', async () => {
+test('legacy visitor handles still require live consent after grant revoke', async () => {
 	const t = await setup()
 	const credentialId = await t.storeKey('publisher-db', 'database')
 	await mapCredential(t, {

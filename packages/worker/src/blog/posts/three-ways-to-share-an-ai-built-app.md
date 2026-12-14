@@ -110,11 +110,7 @@ for those visits.
 
 There is a further design for apps to use the **visitor's own** credentials,
 chosen by the visitor on the consent screen, with no fallback to the publisher's
-keys. It is gated behind a feature. Before planning around it, check
-`packageGet` on one of your packages: when `credentials.suppliersEnabled` is
-`false`, the supplier settings are ignored and none of this applies. Where it is
-not available, the working way for someone to use their own keys is the first
-option: fork.
+keys. Set the need's supplier to `executor` to use this design.
 
 ## Choosing between them
 
@@ -135,7 +131,7 @@ not change anything until you approve.
 
 ```text
 Look at my package release-checklist in Kody. Do not change anything yet.
-1. List its credential needs and check credentials.suppliersEnabled.
+1. List its credential needs and their suppliers.
 2. Tell me who its app runs as and why.
 3. List who currently has access, with their preset.
 For each of these people, recommend fork, grant, or Sign in with Kody, and

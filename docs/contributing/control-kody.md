@@ -233,6 +233,11 @@ closures are counted separately. The static scan counts direct
 need. It does not resolve aliases or dynamic calls, and reports when source is
 unavailable or exceeds its read budget.
 
+Supplier rollout hold: size the incomplete-closure backfill from these counts
+before deploying unconditional supplier behavior. The backfill must cover the
+affected serving and latest commits, not just missing closures, and must not
+modify credential mapping rows. No incomplete-closure backfill is wired up yet.
+
 ## Daily garden
 
 `@kentcdodds/verification-skill-maintain` runs every day at 06:00

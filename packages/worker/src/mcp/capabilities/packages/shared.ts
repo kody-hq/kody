@@ -305,7 +305,7 @@ const packageCredentialNeedSchema = z.object({
 		.enum(['publisher', 'executor'])
 		.optional()
 		.describe(
-			'Who supplies the credential when the package-credential-suppliers flag is on: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior.',
+			'Who supplies the credential: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior.',
 		),
 	required: z
 		.boolean()
@@ -317,7 +317,7 @@ const packageCredentialNeedSchema = z.object({
 		.literal(true)
 		.optional()
 		.describe(
-			'Older alias for supplier: "publisher". Still accepted in manifests.',
+			'Legacy publisher alias, returned only for stored credential needs that still use it.',
 		),
 	from: z
 		.string()
@@ -463,7 +463,7 @@ export const packageDetailSchema =
 				suppliersEnabled: z
 					.boolean()
 					.describe(
-						'Whether the package-credential-suppliers early-access flag is on for the org that owns this package. When false, `supplier` and `required` in its manifest are ignored and executor needs behave like ordinary needs.',
+						'Deprecated compatibility field. Always true; credential supplier behavior is enabled for all packages.',
 					),
 			})
 			.describe(
