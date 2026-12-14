@@ -6,11 +6,7 @@ import type {
 import { beforeEach, expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import {
-	getLiveGrant,
-	listLiveGrantsForResource,
-	listLiveGrantsForSubject,
-} from './grants.ts'
+import { getLiveGrant, listLiveGrantsForResource } from './grants.ts'
 import {
 	getLiveOrg,
 	getLiveOrgMembershipRecord,
@@ -123,16 +119,6 @@ test('grants are scoped by owner and skip expired rows', async () => {
 			(g) => g.id,
 		),
 	).toEqual(['g-live'])
-	expect(
-		(
-			await listLiveGrantsForSubject(
-				db,
-				ownerA,
-				{ subjectType: 'user', subjectId: bob },
-				now,
-			)
-		).map((g) => g.id),
-	).toEqual([])
 	await expect(getLiveGrant(db, ownerB, 'g-live', now)).resolves.toBeNull()
 })
 

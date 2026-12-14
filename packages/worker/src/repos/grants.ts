@@ -96,21 +96,3 @@ export async function listLiveGrantsForResource(
 		.all<GrantRow>()
 	return (results ?? []).map(mapGrantRow)
 }
-
-export async function listLiveGrantsForSubject(
-	db: D1Database,
-	ownerId: OwnerId,
-	subject: { subjectType: string; subjectId: string },
-	now = new Date().toISOString(),
-): Promise<Array<GrantRecord>> {
-	const { results } = await db
-		.prepare(
-			`SELECT ${grantColumns} FROM grants
-			WHERE org_id = ? AND subject_type = ? AND subject_id = ?
-				AND ${unexpiredSql}${andLiveDeletedAtSql()}
-			ORDER BY created_at ASC, id ASC`,
-		)
-		.bind(ownerId, subject.subjectType, subject.subjectId, now)
-		.all<GrantRow>()
-	return (results ?? []).map(mapGrantRow)
-}
