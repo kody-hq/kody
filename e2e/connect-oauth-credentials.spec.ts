@@ -68,11 +68,7 @@ test('OAuth callback exchanges and persists a connection with its required hosts
 	const credentialLink = page
 		.getByRole('region', { name: 'Credentials', exact: true })
 		.getByRole('link', { name: new RegExp(provider) })
-	const row = page
-		.getByRole('region', { name: 'Credentials', exact: true })
-		.getByRole('row')
-		.filter({ hasText: provider })
-	await expect(row).toContainText(new URL(mock.origin).hostname)
+	await expect(credentialLink).toContainText(new URL(mock.origin).hostname)
 	await credentialLink.click()
 	await expect(
 		page.getByRole('heading', { name: provider, exact: true }),
@@ -123,19 +119,21 @@ test('a team Member connects through the org app and edits their allowed hosts',
 	).toBeVisible({ timeout: 20_000 })
 
 	await page.goto(`/@${org}/-/credentials?kind=oauth`)
-	const row = page.getByRole('row').filter({ hasText: provider })
-	await row.getByRole('link').click()
+	await page
+		.getByRole('region', { name: 'Credentials', exact: true })
+		.getByRole('link', { name: new RegExp(provider) })
+		.click()
 	await waitForClientHydration(page)
 	await expect(
 		page.getByRole('link', { name: 'View OAuth app' }),
 	).toHaveAttribute('href', `/@${org}/-/integrations/apps/${provider}`)
-	await page.getByRole('button', { name: 'Edit hosts' }).click()
+	await page.getByRole('button', { name: 'Edit sites' }).click()
 	await page
-		.getByRole('textbox', { name: 'Host to allow' })
+		.getByRole('textbox', { name: 'Site to allow' })
 		.fill('uploads.example.com')
-	await page.getByRole('button', { name: 'Add host' }).click()
-	await page.getByRole('button', { name: 'Save hosts' }).click()
-	await expect(page.getByText('Hosts saved.', { exact: true })).toBeVisible()
+	await page.getByRole('button', { name: 'Add site' }).click()
+	await page.getByRole('button', { name: 'Save sites' }).click()
+	await expect(page.getByText('Sites saved.', { exact: true })).toBeVisible()
 	await page.reload()
 	await expect(
 		page.getByText('uploads.example.com', { exact: true }),
