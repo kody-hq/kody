@@ -362,7 +362,7 @@ export function adaptPacedPageSize(input: {
 	const maxBytes = input.maxBytes ?? pacedD1BackupDefaultMaxPageBytes
 	let page = input.page
 	if (input.durationMs > targetMs * 1.5 || input.pageBytes > maxBytes) {
-		page = Math.max(minPage, Math.floor(page / 2))
+		page = Math.min(page, Math.max(minPage, Math.floor(page / 2)))
 	} else if (
 		input.durationMs < targetMs / 2 &&
 		input.pageBytes * 2 < maxBytes
