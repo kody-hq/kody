@@ -1,9 +1,9 @@
 {
-	"commit": "f5e4f718c34fc67b8a32a9d2c85890ba72f09969",
+	"commit": "88398a842d7d672e531d800a5df996dad2e126c3",
 	"versions": {
-		"platform": "10de444e-1f9c-4740-8327-1ad71ae9b1e9",
-		"runtime": "1f9c3a96-e366-4f76-8caa-a7df86f9daf8",
-		"origin": "065c2e5d-bdfa-407c-99f4-b1fa7241de1c"
+		"platform": "5553699f-03cf-44e4-a471-76a9d36e34c6",
+		"runtime": "537d3a02-9934-4616-a330-ba7cf1e96ecb",
+		"origin": "ada2814d-0716-479e-a0c5-9dd6f3c093cf"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "b3e826b380aa6375fcb811210c226249562a1777:0424-retire-cutover-members-rows.sql",
