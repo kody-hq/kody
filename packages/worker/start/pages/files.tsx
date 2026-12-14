@@ -474,7 +474,7 @@ export function FilesPage({
 	const [newName, setNewName] = useState(selectedName)
 	if (selectedName !== previousName) {
 		setPreviousName(selectedName)
-		setNewName(selectedName)
+		if (newName === previousName) setNewName(selectedName)
 	}
 	const [pendingTitle, setPendingTitle] = useState<string | null>(null)
 	const pendingManage = useRef<{ key: string; id: string } | null>(null)
