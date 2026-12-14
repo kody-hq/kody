@@ -32,6 +32,8 @@ export const workerBundlerSourceEntries = {
 	'module-source-parser.mjs': 'src/module-source-parser-module.ts',
 	'disposable-email-domains.mjs':
 		'src/identity/disposable-email-domains-module.ts',
+	'package-app-worker-source.mjs':
+		'src/package-runtime/package-app-worker/entry.ts',
 } as const
 
 export const kodyGeneratedEsModuleNames = [

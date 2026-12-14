@@ -527,7 +527,11 @@ export async function servePackageAppAssetRequest(input: {
 		let asset =
 			currentContent == null
 				? null
-				: { path: sourcePath, content: currentContent, commit: publishedCommit }
+				: {
+						path: sourcePath,
+						content: currentContent,
+						commit: publishedCommit,
+					}
 		if (!asset && immutable && publishedCommit && !input.sealedClient) {
 			asset = await findPreviouslyServedAsset({
 				...input,

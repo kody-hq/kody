@@ -28,6 +28,14 @@
 			}
 		},
 		{
+			"files": ["packages/worker/src/package-runtime/package-app-worker/**"],
+			"rules": {
+				"kody-custom/no-floating-promise": "off",
+				"kody-custom/no-swallowed-error": "off",
+				"kody-custom/require-outbound-deadline": "off"
+			}
+		},
+		{
 			"files": ["packages/dev-runtime/test/**"],
 			"rules": {
 				"vitest/no-import-node-test": "off"

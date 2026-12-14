@@ -201,6 +201,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	credential_inventory_runs: keep(
 		'Credential inventory results stay with the run that recorded them.',
 	),
+	credentials: keep(
+		'Never written directly: each identity row follows its secret, integration, MCP server, or vault row through database triggers when the transfer re-points that row.',
+	),
 	credential_mappings: keep(
 		'Mappings name source-org credentials and people; rows for moved packages stay behind unmatched and the target org maps its own.',
 	),
