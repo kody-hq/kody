@@ -67,16 +67,23 @@ function render(input: {
 	)
 }
 
-test.each(['secret', 'url', 'login', 'signing'] as const)(
-	'%s points to the full Edit form when there is no separate site editor',
+test('a key without a separate site editor points to the full Edit form', async () => {
+	const html = await render({ detail: detail() })
+	expect(html).toContain('data-testid="credential-edit"')
+	expect(html).toContain('To add a site, select Edit')
+	expect(html).toContain('Allowed sites and advanced settings')
+	expect(html).not.toContain('data-testid="credential-hosts-edit"')
+})
+
+test.each(['url', 'login', 'signing'] as const)(
+	'%s requires replacement to change sites',
 	async (kind) => {
 		const html = await render({
 			credential: { ...credential, kind },
 			detail: detail(),
 		})
-		expect(html).toContain('data-testid="credential-edit"')
-		expect(html).toContain('To add a site, select Edit')
-		expect(html).toContain('Allowed sites and advanced settings')
+		expect(html).toContain('use Add credential and replace')
+		expect(html).not.toContain('To add a site, select Edit')
 		expect(html).not.toContain('data-testid="credential-hosts-edit"')
 	},
 )

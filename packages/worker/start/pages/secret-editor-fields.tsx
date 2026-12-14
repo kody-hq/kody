@@ -16,6 +16,7 @@ import { CredentialFillPlacementFields } from './credential-fill-placement-field
 import { Input, Textarea } from '../components/input.tsx'
 
 type SecretEditorFieldsProps = {
+	sitesBoundToValue: boolean
 	compact?: boolean
 	autoFocusKey?: string
 	description: string
@@ -166,57 +167,64 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 
 			<details css={advancedDetailsCss} data-testid="secret-editor-advanced">
 				<summary>
-					{props.compact
+					{props.compact && !props.sitesBoundToValue
 						? 'Allowed sites and advanced settings'
 						: 'Advanced details'}
 				</summary>
 				<div css={{ display: 'grid', gap: spacing.lg }}>
-					<div css={{ display: 'grid', gap: spacing.sm }}>
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							<span css={fieldLabelCss}>Where this secret can be sent</span>
-							<p css={{ margin: 0, color: colors.textMuted }}>
-								Enter only sites you trust, one address at a time. Leave this
-								empty to require approval first.
-							</p>
-						</div>
-						<div
-							data-repeat-list={props.allowedHostsListName}
-							css={{ display: 'grid', gap: spacing.sm }}
-						>
-							{props.allowedHosts.map((host, index) => (
-								<div key={index} css={repeatedRowCss}>
-									<Input
-										type="text"
-										value={typeof host === 'string' ? host : ''}
-										placeholder="api.example.com"
-										onInput={(event) => {
-											props.onUpdateAllowedHost(
-												index,
-												event.currentTarget.value,
-											)
-										}}
-									/>
-
-									<Button
-										type="button"
-										onClick={() => props.onRemoveAllowedHost(index)}
-										variant="secondary"
-									>
-										Remove
-									</Button>
-								</div>
-							))}
-						</div>
-						<div>
-							<Button
-								type="button"
-								onClick={() => props.onAddAllowedHost()}
-								variant="secondary"
+					{props.sitesBoundToValue ? (
+						<p css={{ margin: 0 }}>
+							To change sites, use Add credential and replace this credential
+							with the same name. You’ll need to enter its value again.
+						</p>
+					) : (
+						<div css={{ display: 'grid', gap: spacing.sm }}>
+							<div css={{ display: 'grid', gap: spacing.xs }}>
+								<span css={fieldLabelCss}>Where this secret can be sent</span>
+								<p css={{ margin: 0, color: colors.textMuted }}>
+									Enter only sites you trust, one address at a time. Leave this
+									empty to require approval first.
+								</p>
+							</div>
+							<div
+								data-repeat-list={props.allowedHostsListName}
+								css={{ display: 'grid', gap: spacing.sm }}
 							>
-								{props.compact ? 'Add site' : 'Add host'}
-							</Button>
+								{props.allowedHosts.map((host, index) => (
+									<div key={index} css={repeatedRowCss}>
+										<Input
+											type="text"
+											value={typeof host === 'string' ? host : ''}
+											placeholder="api.example.com"
+											onInput={(event) => {
+												props.onUpdateAllowedHost(
+													index,
+													event.currentTarget.value,
+												)
+											}}
+										/>
+
+										<Button
+											type="button"
+											onClick={() => props.onRemoveAllowedHost(index)}
+											variant="secondary"
+										>
+											Remove
+										</Button>
+									</div>
+								))}
+							</div>
+							<div>
+								<Button
+									type="button"
+									onClick={() => props.onAddAllowedHost()}
+									variant="secondary"
+								>
+									{props.compact ? 'Add site' : 'Add host'}
+								</Button>
+							</div>
 						</div>
-					</div>
+					)}
 					{props.compact ? placement : null}
 				</div>
 			</details>

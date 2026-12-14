@@ -413,6 +413,24 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 	const urlPane = page.getByRole('region', { name: 'BOT_URL details' })
 	await expect(urlPane.getByText('api.telegram.org')).toBeVisible()
 	await expect(page.getByText(urlValue)).toHaveCount(0)
+	await urlPane.getByTestId('credential-edit').click()
+	const advanced = urlPane.getByTestId('secret-editor-advanced')
+	await advanced.locator('summary').click()
+	await expect(advanced).toContainText('To change sites, use Add credential')
+	await expect(
+		advanced.locator('[data-repeat-list="allowed-hosts"]'),
+	).toHaveCount(0)
+	await expect(advanced.getByRole('button', { name: 'Add site' })).toHaveCount(
+		0,
+	)
+	await urlPane
+		.getByRole('textbox', { name: 'Description' })
+		.fill('URL metadata update')
+	await urlPane.getByRole('button', { name: 'Save', exact: true }).click()
+	await expect(urlPane.getByText('URL metadata update')).toBeVisible()
+	await page.reload()
+	await expect(urlPane.getByText('api.telegram.org')).toBeVisible()
+	await expect(urlPane.getByText('URL metadata update')).toBeVisible()
 
 	// A login link carries its exchange, so the person types only the fields
 	// the exchange body names.

@@ -273,6 +273,7 @@ export function SecretEditor(props: SecretEditorProps) {
 			</Field>
 
 			<SecretEditorFields
+				sitesBoundToValue={selectedSecret?.sitesBoundToValue === true}
 				autoFocusKey={secretValueAutofocusKey}
 				compact={Boolean(onCancel)}
 				description={editorState.description}

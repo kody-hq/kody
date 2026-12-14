@@ -295,13 +295,13 @@ function hostsHint(credential: CredentialListItem, hasSiteEditor: boolean) {
 	if (credential.hosts.length > 0) return null
 	switch (credential.kind) {
 		case 'secret':
-		case 'url':
-		case 'login':
-		case 'signing':
-			// Without the dedicated site editor, these kinds still have the full Edit form.
 			return hasSiteEditor
 				? 'No sites added yet.'
 				: 'To add a site, select Edit, then “Allowed sites and advanced settings”.'
+		case 'url':
+		case 'login':
+		case 'signing':
+			return 'No sites added. To set sites, use Add credential and replace this credential with the same name.'
 		case 'oauth':
 			return 'Kody doesn’t know which sites this service uses yet.'
 		case 'mcp':
