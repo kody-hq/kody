@@ -11,7 +11,7 @@ export const landingLoopTeaser = {
 } as const
 
 /** Act header plus the first user turn — matches the SSR teaser. */
-export const landingLoopTeaserBeatCount = 2
+const landingLoopTeaserBeatCount = 2
 
 export type LandingLoopToggleLabel = 'Restart' | 'Play' | 'Pause'
 

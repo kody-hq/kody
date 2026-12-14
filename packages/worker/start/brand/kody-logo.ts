@@ -3,7 +3,6 @@ import {
 	kodyMarkOutlinedNosePathD,
 	kodyMarkOutlinedRightEyePathD,
 	kodyMarkOutlinedRingPathD,
-	kodyMarkPathD,
 	kodyMarkPathTransform,
 	kodyMarkViewBox,
 } from './kody-mark-path.ts'
@@ -20,10 +19,7 @@ import {
  */
 const kodyLogoHeight = 34
 const kodyLogoWidth = 123.76
-export const kodyLogoViewBox = `0 0 ${kodyLogoWidth} ${kodyLogoHeight}`
-
-/** Natural width÷height of the logo viewBox. */
-export const kodyLogoAspectRatio = kodyLogoWidth / kodyLogoHeight
+const kodyLogoViewBox = `0 0 ${kodyLogoWidth} ${kodyLogoHeight}`
 
 /** "Kody" outlined in Bricolage Grotesque, in logo viewBox units. */
 export const kodyWordmarkPathD =
@@ -46,20 +42,6 @@ const kodyLogoMarkTransform = `translate(0 ${round(markOffsetY, 4)}) scale(${rou
 function round(value: number, digits: number) {
 	const factor = 10 ** digits
 	return Math.round(value * factor) / factor
-}
-
-/**
- * Dark-mode logo: solid mark + wordmark in white. There is no solid black
- * logo; light surfaces use {@link kodyLogoOutlinedSvgMarkup}.
- */
-export function kodyLogoSvgMarkup(fill = '#ffffff'): string {
-	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${kodyLogoViewBox}" role="img" aria-label="Kody">
-  <g transform="${kodyLogoMarkTransform}">
-    <path fill="${fill}" fill-rule="evenodd" transform="${kodyMarkPathTransform}" d="${kodyMarkPathD}"/>
-  </g>
-  <path fill="${fill}" d="${kodyWordmarkPathD}"/>
-</svg>
-`
 }
 
 /** Light-mode logo: outlined filled-path mark + wordmark. */
