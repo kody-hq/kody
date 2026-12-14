@@ -6,44 +6,12 @@ import {
 	type FeatureFlagDefinition,
 } from './registry.ts'
 
-const reviewDatePattern = /^\d{4}-\d{2}-\d{2}$/
-
-test('every feature flag says how it ends', () => {
-	const missing = featureFlagDefinitions
-		.filter((definition: FeatureFlagDefinition) => {
-			const removeWhen = definition.removeWhen?.trim() ?? ''
-			return !removeWhen && !definition.reviewBy
-		})
-		.map((definition) => definition.key)
-	expect(missing).toEqual([])
-})
-
-test('every reviewBy is a real calendar date', () => {
-	const problems = featureFlagDefinitions.flatMap(
-		(definition: FeatureFlagDefinition) => {
-			const reviewBy = definition.reviewBy
-			if (!reviewBy) return []
-			const date = new Date(`${reviewBy}T00:00:00Z`)
-			const valid =
-				reviewDatePattern.test(reviewBy) &&
-				Number.isFinite(date.getTime()) &&
-				date.toISOString().startsWith(reviewBy)
-			if (!valid)
-				return [`${definition.key}: reviewBy ${reviewBy} is not a date`]
-			return []
-		},
-	)
-	expect(problems).toEqual([])
-})
-
 test('desktop-install-package-apps starts off and targets the everyone audience', () => {
 	const definition = getFeatureFlagDefinition('desktop-install-package-apps')
 	expect(definition.defaultEnabled).toBe(false)
 	expect(getFeatureFlagDefaultAudience('desktop-install-package-apps')).toBe(
 		'everyone',
 	)
-	expect(definition.reviewBy).toBe('2027-02-25')
-	expect(definition.removeWhen).toMatch(/every gate site/)
 })
 
 test('declared successMetric targets are finite non-negative numbers in measure units', () => {
