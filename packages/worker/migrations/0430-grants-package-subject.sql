@@ -60,7 +60,7 @@ SELECT id, org_id, resource_type, resource_id, subject_type, subject_id,
 FROM grants;
 
 INSERT INTO __migration_assertions (message)
-SELECT 'grants_next does not match grants; aborting 0423.'
+SELECT 'grants_next does not match grants; aborting 0430.'
 WHERE EXISTS (
 	SELECT id, org_id, resource_type, resource_id, subject_type, subject_id,
 		preset, created_by_user_id, created_at, updated_at, deleted_at, origin,

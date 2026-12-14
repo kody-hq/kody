@@ -200,7 +200,7 @@ test('a grant held by a package as its subject is revoked when the package is de
 test('the package-subject migration keeps every existing grant row', () => {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, migrationsDirectory, {
-		before: '0423-grants-package-subject.sql',
+		before: '0430-grants-package-subject.sql',
 	})
 	sqlite.exec(`
 		INSERT INTO grants (
@@ -217,7 +217,7 @@ test('the package-subject migration keeps every existing grant row', () => {
 	const before = read()
 	sqlite.exec(
 		readFileSync(
-			new URL('0423-grants-package-subject.sql', migrationsDirectory),
+			new URL('0430-grants-package-subject.sql', migrationsDirectory),
 			'utf8',
 		),
 	)
