@@ -19,7 +19,7 @@ if (!run) throw new Error('Missing Worker bundle skew step.')
 
 function checkSkew(input: {
 	broken?: string
-	bundler?: 'vite' | 'wrangler'
+	diagnostic?: 'unloadable' | 'vite-unresolved' | 'wrangler-unresolved'
 	installFailure?: boolean
 	checkFailure?: boolean
 	deployed?: string
@@ -38,7 +38,7 @@ function checkSkew(input: {
 				GITHUB_OUTPUT: output,
 				MIGRATION_VALIDATION_BASE: base,
 				BROKEN: input.broken ?? '',
-				BUNDLER: input.bundler ?? 'vite',
+				DIAGNOSTIC: input.diagnostic ?? 'unloadable',
 				INSTALL_FAILURE: String(input.installFailure ?? false),
 				CHECK_FAILURE: String(input.checkFailure ?? false),
 				DEPLOYED: input.deployed ?? '',
@@ -66,15 +66,19 @@ node() {
     tools/check-worker-startup-bundles.ts)
       echo "build $KODY_APP_COMMIT_SHA"
       if [[ "$CHECK_FAILURE" == true ]]; then
+        echo '  ▲ [WARNING] Could not resolve "./optional"' >&2
         echo "Error: origin startup bundle emitted a malformed source map." >&2
         return 1
       fi
       if [[ " $BROKEN " == *" $KODY_APP_COMMIT_SHA "* ]]; then
-        if [[ "$BUNDLER" == wrangler ]]; then
-          printf '✘ \\033[31m[ERROR] \\033[0mCould not resolve "./missing"\\n' >&2
-        else
-          printf '\\033[31m[UNLOADABLE_DEPENDENCY] \\033[0mCould not load a Worker module\\n' >&2
-        fi
+        case "$DIAGNOSTIC" in
+          wrangler-unresolved)
+            printf 'Build failed with 1 error:\\n\\n  ✘ \\033[31m[ERROR] \\033[0mCould not resolve "./missing"\\n' >&2 ;;
+          vite-unresolved)
+            printf 'Build failed with 1 error:\\n\\n  Error: [vite]: Rolldown failed to resolve import "missing-worker-skew-fixture" from "entry.ts".\\n' >&2 ;;
+          unloadable)
+            printf '\\033[31m[UNLOADABLE_DEPENDENCY] \\033[0mCould not load packages/worker/src/app/package-viewer-access.ts\\n' >&2 ;;
+        esac
         return 1
       fi ;;
     --input-type=module)
@@ -111,15 +115,18 @@ test('compares against the deployed checkout when the base build fails', () => {
 	expect(result.outputs).toBe('')
 })
 
-test('recognizes a Wrangler module-resolution error', () => {
-	const result = checkSkew({
-		broken: base,
-		deployed: live,
-		bundler: 'wrangler',
-	})
-	expect(result.status).toBe(0)
-	expect(result.stdout).toContain(`compare against ${live}`)
-})
+test.each(['wrangler-unresolved', 'vite-unresolved'] as const)(
+	'recognizes the indented %s module-resolution error',
+	(diagnostic) => {
+		const result = checkSkew({
+			broken: base,
+			deployed: live,
+			diagnostic,
+		})
+		expect(result.status).toBe(0)
+		expect(result.stdout).toContain(`compare against ${live}`)
+	},
+)
 
 test('fails without fallback when the base install fails', () => {
 	const result = checkSkew({ installFailure: true, deployed: live })

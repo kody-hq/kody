@@ -399,7 +399,7 @@ jobs:
             # Historical checkers also enforce post-build assertions. Only
             # recognized fatal module-resolution diagnostics justify fallback.
             if [[ "$build_status" != 1 ]] || ! sed -E $'s/\x1b\\[[0-9;]*m//g' "$build_log" |
-              grep -E '^\[UNLOADABLE_DEPENDENCY\] Could not load |^✘ \[ERROR\] Could not resolve ' >/dev/null; then
+              grep -E '^[[:blank:]]*(\[UNLOADABLE_DEPENDENCY\] Could not load |✘ \[ERROR\] Could not resolve |(Error: )?\[vite\]: Rolldown failed to resolve import ")' >/dev/null; then
               echo "::error::Startup bundle check failed for base $base without a recognized module-resolution error; not falling back."
               exit "$build_status"
             fi
