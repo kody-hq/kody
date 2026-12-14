@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import * as moduleSource from '#worker/module-source.ts'
 import {
-	createNullPackagesInvokeRewriteHostSource,
 	createUnboundRuntimeHelperMessage,
 	findUnboundRuntimeHelperAccess,
 	modulesContainUnboundPackagesInvokeAccess,
@@ -236,49 +235,6 @@ export default async () => await packages.invoke('kody:@owner/pkg/export', { par
 	expect(
 		await modulesContainUnboundPackagesInvokeAccess(unrelatedInvokeModules),
 	).toBe(false)
-})
-
-test('createNullPackagesInvokeRewriteHostSource mirrors rewrite when enabled', async () => {
-	const packagesInvokeModules = {
-		'entry.js': `import { packages } from 'kody:runtime'
-export default async () => await packages.invoke('kody:@owner/pkg/export', { params: {} })`,
-	}
-	const hostSource = createNullPackagesInvokeRewriteHostSource({
-		enabled: await modulesContainUnboundPackagesInvokeAccess(
-			packagesInvokeModules,
-		),
-	})
-	const runner = new Function(
-		'exports',
-		`${hostSource}\nexports.rewrite = rewriteNullPackagesInvokeErrorMessage;\nexports.enrich = enrichUnboundPackagesInvokeError;`,
-	)
-	const exports: {
-		rewrite?: (message: string) => string | null
-		enrich?: (error: unknown) => Error
-	} = {}
-	runner(exports)
-	const bare = "Cannot read properties of null (reading 'invoke')"
-	const rewritten = exports.rewrite?.(bare) ?? ''
-	expect(parseUnboundRuntimeHelperMessage(rewritten)).toBe('packages')
-	expect(rewritten).toContain(bare)
-	expect(rewritten).toContain('packages.invoke')
-	const enriched = exports.enrich?.(new TypeError(bare))
-	expect(enriched).toBeInstanceOf(Error)
-	expect(parseUnboundRuntimeHelperMessage(enriched?.message ?? '')).toBe(
-		'packages',
-	)
-	expect(enriched?.message).toContain(bare)
-	const disabledHost = createNullPackagesInvokeRewriteHostSource({
-		enabled: false,
-	})
-	const disabledExports: {
-		rewrite?: (message: string) => string | null
-	} = {}
-	new Function(
-		'exports',
-		`${disabledHost}\nexports.rewrite = rewriteNullPackagesInvokeErrorMessage;`,
-	)(disabledExports)
-	expect(disabledExports.rewrite?.(bare)).toBeNull()
 })
 
 test('packages.invoke detection parses only modules with a possible property access', async () => {
