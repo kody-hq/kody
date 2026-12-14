@@ -30,7 +30,7 @@ test.describe('shared form controls', () => {
 			'Enter a valid email address.',
 		)
 		await page.getByText('Default', { exact: true }).click()
-		await expect(page.getByLabel('Default')).toBeFocused()
+		await expect(page.getByLabel('Default', { exact: true })).toBeFocused()
 	})
 
 	test('Checkbox shows mixed state for a partly selected group', async ({
