@@ -28,7 +28,7 @@ import {
 	isRepoSessionEmptyBaseMovedMessage,
 	isRepoSessionSourceBranchMismatchMessage,
 } from './repo-session-caller-error.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 
 const mockIsDescendent = vi.hoisted(() => vi.fn(async () => true))
 const mockLoadLockedSavedPackage = vi.hoisted(() =>

@@ -7,8 +7,8 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test, vi } from 'vitest'
 import type * as memoryRepo from '#mcp/memory/repo.ts'
 import type { McpMemoryRow } from '#mcp/memory/types.ts'
-import type * as secretsService from '#mcp/secrets/service.ts'
-import type { ListedSecret } from '#mcp/secrets/types.ts'
+import type * as secretsService from '#worker/secrets/service.ts'
+import type { ListedSecret } from '#worker/secrets/types.ts'
 import type * as guildMembership from '#worker/discord/guild-membership.ts'
 import type * as packageViewerAccess from '#worker/authorization/package-viewer-access.ts'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
@@ -131,7 +131,7 @@ vi.mock('#worker/integrations/service.ts', async (importOriginal) => {
 	}
 })
 
-vi.mock('#mcp/secrets/service.ts', async (importOriginal) => {
+vi.mock('#worker/secrets/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof secretsService>()
 	return {
 		...actual,

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
@@ -14,7 +14,7 @@ import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.t
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import { findCredentialIdsByLegacyName } from './credential-ids.ts'
 import { listCredentialsForViewer } from './credential-list.ts'
@@ -125,7 +125,7 @@ async function setup() {
 		)
 		.run(acmeId)
 
-	const annOrgId = personalOrgId(ann.personId)
+	const annOrgId = brandPersonKeyedOwner(ann.personId)
 	await saveSecret({
 		env,
 		userId: annOrgId,

@@ -1,6 +1,5 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -68,7 +67,7 @@ export const workflowCancelCapability = defineDomainCapability(
 				await import('#worker/package-runtime/package-workflows.ts')
 			const result = await cancelWorkflowRunForUser({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				workflowRunId: args.id,
 			})
 			switch (result.outcome) {

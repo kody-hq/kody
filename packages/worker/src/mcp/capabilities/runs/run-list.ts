@@ -3,7 +3,6 @@ import {
 	listScopeIncludes,
 	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -186,7 +185,7 @@ export const runListCapability = defineDomainCapability(
 			}
 			const page = await listRunRecords({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				filter: {
 					surface: args.surface ?? null,
 					status: args.status ?? null,

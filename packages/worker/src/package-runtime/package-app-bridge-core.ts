@@ -11,7 +11,7 @@ import type { AdditionalKodyTools } from '#worker/mcp/runtime-helper-manifest.ts
 import {
 	createExecutionSecretRedactor,
 	type ExecutionSecretRedactor,
-} from '#mcp/secrets/execution-secret-redactor.ts'
+} from '#worker/secrets/execution-secret-redactor.ts'
 import {
 	type PackageAppVerifiedVisit,
 	verifyPackageAppVisitTicket,
@@ -85,6 +85,9 @@ export class PackageAppBridgeCore {
 			executionOrigin: 'background',
 			user: {
 				userId: runsAs.personId,
+				...(runsAs.personalOrgId
+					? { personalOrgId: runsAs.personalOrgId }
+					: {}),
 				email: runsAs.email,
 				username: runsAs.username,
 				displayName: runsAs.displayName,

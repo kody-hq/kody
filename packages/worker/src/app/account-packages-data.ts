@@ -11,7 +11,6 @@ import {
 	listPackageAppCookieWarnings,
 	type PackageAppCookieWarningView,
 } from '#worker/package-runtime/package-app-cookie-httponly.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	buildForkListingDiffHref,
 	buildListingAheadPrompt,
@@ -802,10 +801,7 @@ export async function loadAccountPackagesData(input: {
 	selectedPackageOwnerUserId?: OwnerId
 	selectedPackageOwnerUsername?: string
 }): Promise<AccountPackagesLoaderData> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const selectedOwnerUserId = input.selectedPackageOwnerUserId ?? userId
 	const selectedOwnerUsername =
 		input.selectedPackageOwnerUsername ?? input.user.username

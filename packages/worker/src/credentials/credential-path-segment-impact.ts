@@ -9,9 +9,12 @@ import {
 	ownerIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { decryptSecretValue, userSecretContext } from '#mcp/secrets/crypto.ts'
-import { isDisconnectedSecretEncryptedValue } from '#mcp/secrets/disconnected.ts'
-import { credentialValueHasPathRoutingCharacters } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import {
+	decryptSecretValue,
+	userSecretContext,
+} from '#worker/secrets/crypto.ts'
+import { isDisconnectedSecretEncryptedValue } from '#worker/secrets/disconnected.ts'
+import { credentialValueHasPathRoutingCharacters } from '#worker/secrets/path-segment-encoding-warning.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	getCredentialInventoryReport,

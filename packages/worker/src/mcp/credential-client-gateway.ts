@@ -16,8 +16,8 @@ import {
 	type CredentialClientPlacement,
 } from '#worker/credentials/credential-client.ts'
 import { createPackageAppCredentialAuthority } from '#worker/package-runtime/package-app-authority.ts'
-import { withLanding } from './secrets/echo-redaction.ts'
-import type { FetchGatewayProps } from './fetch-gateway.ts'
+import { withLanding } from '#worker/secrets/echo-redaction.ts'
+import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 
 /** Response header naming the inject shape (never a value) on a 401 / 403 / 429. */
 export const credentialClientHintHeaderName = 'x-kody-credential-hint'

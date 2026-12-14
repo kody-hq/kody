@@ -1,5 +1,5 @@
 import { runD1WithRetry } from '#worker/d1-retry.ts'
-import { parseMcpCallerContext, type McpServerProps } from './context.ts'
+import { parseMcpCallerContextWire, type McpServerProps } from './context.ts'
 
 export type McpAgentSession = {
 	doId: string
@@ -58,8 +58,7 @@ export async function readPersistedMcpAgentOwner(input: {
 	return {
 		doId: input.doId,
 		userId: props
-			? (parseMcpCallerContext(props, { kind: 'mcp-oauth' }).user?.userId ??
-				null)
+			? (parseMcpCallerContextWire(props).user?.userId ?? null)
 			: null,
 	}
 }

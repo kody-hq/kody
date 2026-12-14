@@ -16,7 +16,6 @@ import {
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadConnectOauthChooser } from '#app/connect-oauth-chooser.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { waitUntil } from 'cloudflare:workers'
 import {
 	rotateAccountOauthAppCredentials,
@@ -41,10 +40,7 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 						ok: true,
 						chooser: await loadConnectOauthChooser({
 							env,
-							userId: ownerIdFromCaller({
-								request: user.request,
-								user: user.mcpUser,
-							}),
+							userId: user.request.org.id,
 						}),
 					})
 				}

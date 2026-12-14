@@ -1,6 +1,6 @@
 import type { PublishBuildPlan } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { collectPackageTypecheckTargets } from '#worker/repo/checks.ts'

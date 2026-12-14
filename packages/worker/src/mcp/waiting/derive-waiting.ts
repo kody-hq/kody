@@ -4,7 +4,7 @@ import {
 } from '#worker/execution-contexts/notices.ts'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -14,7 +14,7 @@ import {
 	readOnboardingChecklistDismissed,
 } from '#mcp/onboarding-checklist.ts'
 import { listMemoriesByUserId } from '#mcp/memory/repo.ts'
-import { listSecrets } from '#mcp/secrets/service.ts'
+import { listSecrets } from '#worker/secrets/service.ts'
 import { getCachedMcpClientHubServers } from '#worker/mcp-client/hub-client.ts'
 import type { McpClientHubSnapshot } from '#worker/mcp-client/types.ts'
 import { listMcpServerSettings } from '#worker/mcp-client/settings-service.ts'
@@ -131,7 +131,7 @@ export async function deriveWaitingItemsForStableUser(input: {
 			}>()
 		if (!userRow) return []
 		// person-keyed (not personal org): agent OAuth grants and similar
-		const actorStableUserId = personalOrgId(input.personId)
+		const actorStableUserId = brandPersonKeyedOwner(input.personId)
 		const orgId =
 			input.orgId ??
 			(await loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId))

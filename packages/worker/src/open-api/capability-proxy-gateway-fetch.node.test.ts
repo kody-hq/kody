@@ -7,7 +7,7 @@ import {
 import { ApiError } from './errors.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { capabilityProxyAuthenticatedFetchMaxBodyBytes } from './capability-proxy-authenticated-fetch.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 const authorizeLocalExecutePackageBinding = vi.hoisted(() => vi.fn())
 const executeGatewayFetch = vi.hoisted(() => vi.fn())
@@ -106,7 +106,12 @@ test('runCapabilityProxyGatewayFetch verifies package stamp but does not grant s
 				baseUrl: 'https://heykody.dev',
 				user: {
 					userId: ownerIdFromStored('user-1'),
+					personalOrgId: ownerIdFromStored('user-1'),
 					email: 'user@example.com',
+				},
+				request: {
+					org: { id: ownerIdFromStored('user-1') },
+					credential: { kind: 'api-token', id: null },
 				},
 				storageContext: null,
 			},
@@ -160,7 +165,12 @@ test('runCapabilityProxyGatewayFetch propagates missing-secret caller errors fro
 					baseUrl: 'https://heykody.dev',
 					user: {
 						userId: ownerIdFromStored('user-1'),
+						personalOrgId: ownerIdFromStored('user-1'),
 						email: 'user@example.com',
+					},
+					request: {
+						org: { id: ownerIdFromStored('user-1') },
+						credential: { kind: 'api-token', id: null },
 					},
 					storageContext: null,
 				},
@@ -197,7 +207,12 @@ test('runCapabilityProxyGatewayFetch without packageId does not grant secret aut
 				baseUrl: 'https://heykody.dev',
 				user: {
 					userId: ownerIdFromStored('user-1'),
+					personalOrgId: ownerIdFromStored('user-1'),
 					email: 'user@example.com',
+				},
+				request: {
+					org: { id: ownerIdFromStored('user-1') },
+					credential: { kind: 'api-token', id: null },
 				},
 				storageContext: null,
 			},

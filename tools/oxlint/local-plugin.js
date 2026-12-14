@@ -214,6 +214,17 @@ export const importBoundaries = [
 		neverAllowedMessage: null,
 	},
 	{
+		id: 'primitives-to-mcp',
+		filePattern: /(^|\/)packages\/worker\/src\/(secrets|errors)\/.+$/,
+		forbiddenPrefixes: ['#mcp/'],
+		forbiddenSpecifierPattern: /(^|\/)mcp\//,
+		message:
+			'#worker/secrets/* and #worker/errors/* are shared primitives and must not import from #mcp/*. Extract the shared code into a neutral #worker/* or #universal/* module (see docs/contributing/import-boundaries.md).',
+		allowedSpecifiers: [],
+		neverAllowedPrefix: null,
+		neverAllowedMessage: null,
+	},
+	{
 		id: 'client-to-server',
 		filePattern: /(^|\/)packages\/worker\/(client|universal)\/.+$/,
 		forbiddenPrefixes: ['#app/', '#worker/', '#mcp/'],

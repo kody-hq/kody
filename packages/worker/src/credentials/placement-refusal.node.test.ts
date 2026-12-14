@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { SecretPlacementError } from '#mcp/secrets/secret-placement.ts'
+import { SecretPlacementError } from '#worker/secrets/secret-placement.ts'
 import {
 	buildCredentialPlacementRefusedWebhookError,
 	formatCredentialPlacementRefusalTag,

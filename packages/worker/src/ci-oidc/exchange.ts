@@ -457,7 +457,7 @@ export async function exchangeCiOidcToken(input: {
 	const lifetime = matched.token_lifetime_seconds
 	const minted = await withAccountWriteLease({
 		db,
-		stableUserId: actingUserId as OwnerId,
+		ownerId: actingUserId as OwnerId,
 		holder: 'api:oidcTokenExchange',
 		env,
 		write: () =>

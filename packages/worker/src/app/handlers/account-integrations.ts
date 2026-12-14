@@ -14,7 +14,6 @@ import {
 } from '#worker/integrations/service.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireWebsiteIntegrationPermission } from '#app/handlers/website-integration-access.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
 import { credentialResource } from '#worker/credentials/credential-ids.ts'
@@ -61,12 +60,7 @@ export async function setAccountIntegrationUsage(
 		input.usageMode === 'packages' ? (input.allowedPackageIds ?? []) : []
 	const updated = await setIntegrationUsage({
 		env: input.env,
-		userId:
-			pinned?.orgId ??
-			ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+		userId: pinned?.orgId ?? input.user.request.org.id,
 		name: pinned?.credential.name ?? input.name,
 		pinned: pinned
 			? { id: pinned.credential.id, appOwnerId: pinned.pinnedOrgId }
@@ -98,10 +92,7 @@ export async function approveAccountIntegrationPackage(
 		action: 'change connection access',
 		connectionName: input.name,
 	})
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const savedPackage = (
 		await listSavedPackagesByUserId(input.env.APP_DB, {
 			userId,
@@ -147,10 +138,7 @@ export async function disconnectAccountIntegration(input: {
 	})
 	const deleted = await deleteIntegration({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		name: input.name,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 	})
@@ -171,10 +159,7 @@ export async function deleteAccountOauthApp(input: {
 		permission: 'integration:delete',
 		action: 'delete OAuth apps',
 	})
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const existing = await getOauthApp({
 		env: input.env,
 		userId,
@@ -211,10 +196,7 @@ export async function rotateAccountOauthAppCredentials(
 		permission: 'integration:write',
 		action: 'rotate OAuth app credentials',
 	})
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const existing = await getOauthApp({
 		env: input.env,
 		userId,

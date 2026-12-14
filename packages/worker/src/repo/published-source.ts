@@ -1,6 +1,6 @@
 import { memoizeReadPerRequest } from '#worker/request-context.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { PackageSourceNotPublishedError } from '#worker/repo/source-not-published-error.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'

@@ -10,6 +10,7 @@ import {
 	packageAppSessionCredentialIsLive,
 	visitSessionRequestFor,
 } from '#worker/authorization/package-viewer-access.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { authorizeAppVisit } from '#worker/app-visit/authorize.ts'
 import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
 import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'
@@ -80,9 +81,14 @@ export async function authorizePackageAppVisitorForOrg(input: {
 		return { kind: 'session-required' }
 	}
 
+	const viewerUserId = personIdFromStored(input.stableUserId)
 	const viewer = {
-		userId: personIdFromStored(input.stableUserId),
+		userId: viewerUserId,
 		username: person.username,
+		personalOrgId: await loadPersonalOrgIdForPerson(
+			input.env.APP_DB,
+			viewerUserId,
+		),
 	}
 	const visit = await authorizeAppVisit({
 		env: input.env,

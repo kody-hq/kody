@@ -1,3 +1,4 @@
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
@@ -5,7 +6,7 @@ import {
 	normalizePackageExportKey,
 	resolvePackageExportPath,
 } from '#worker/package-registry/manifest.ts'
-import { assertNotSealedSecretProviderExport } from '#mcp/secrets/secret-providers/sealed-export.ts'
+import { assertNotSealedSecretProviderExport } from '#worker/secrets/secret-providers/sealed-export.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import type { PublishedBundleArtifact } from './published-runtime-artifacts.ts'
@@ -170,7 +171,7 @@ export type HydratedKodyRuntimeModules = {
 export async function hydrateKodyRuntimeModules(input: {
 	env: Env
 	baseUrl: string
-	userId: string
+	userId: string | null
 	modules: WorkerLoaderModules
 }): Promise<HydratedKodyRuntimeModules> {
 	const modules = await refreshKodyRuntimeModules(input.modules)
@@ -197,6 +198,11 @@ export async function hydrateKodyRuntimeModules(input: {
 		]
 		await Promise.all(
 			unresolvedSpecifiers.map(async (specifier) => {
+				if (!input.userId) {
+					throw new McpCallerError(
+						`Authenticated user is required to import Kody package "${specifier}".`,
+					)
+				}
 				const artifact = await resolveCurrentDynamicPackageArtifact({
 					env: input.env,
 					baseUrl: input.baseUrl,

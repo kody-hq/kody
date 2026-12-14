@@ -9,7 +9,7 @@ import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	createAccountRecoveryCookie,
@@ -322,7 +322,9 @@ export async function restoreDeletedAccount(input: {
 
 	const headers = new Headers()
 	headers.append('Set-Cookie', clearRecovery)
-	const stableUserId = personalOrgId(personIdFromStored(account.stableUserId))
+	const stableUserId = brandPersonKeyedOwner(
+		personIdFromStored(account.stableUserId),
+	)
 	if (
 		session.proof !== 'passkey' &&
 		(await isTwoFactorEnabled(env.APP_DB, account.id))

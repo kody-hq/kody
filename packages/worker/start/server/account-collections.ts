@@ -4,7 +4,6 @@ import type { OrgBillingCheckoutLoaderData } from '#universal/loader-data.ts'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import { z } from 'zod'
 import { routes } from '#universal/routes.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { notFound, redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { readJsonRecord } from './json-value.ts'
@@ -988,7 +987,7 @@ export const loadSecretProvidersPage = createServerFn({ method: 'GET' })
 			throw notFound()
 		const payload = await loadAccountSecretProvidersData({
 			env: bindings,
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			userId: user.request.org.id,
 			email: user.email,
 			includeBindingOptions: false,
 			approval: data,
@@ -1031,10 +1030,7 @@ export const loadSecretProviderBindingOptions = createServerFn({
 			}))
 		)
 			throw notFound()
-		const userId = ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		})
+		const userId = user.request.org.id
 		if (data.kind === 'door-secret') {
 			const { listProviderDoorSecrets } =
 				await import('../../src/app/account-secret-providers-data.ts')
@@ -1186,7 +1182,7 @@ export const loadIntegrationPlatformCatalog = createServerFn({ method: 'GET' })
 		})
 		return loadPlatformIntegrationCatalog({
 			env: bindings,
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			userId: user.request.org.id,
 		})
 	})
 

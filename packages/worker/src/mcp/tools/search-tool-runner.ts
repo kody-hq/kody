@@ -2,7 +2,7 @@ import { observeSessionToolCall } from '#worker/session-analytics/record.ts'
 import { attachGuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import { recordSkillFileRead } from '#worker/package-registry/skill-read-events.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -22,7 +22,7 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { entitlementStructuredContent } from '#mcp/entitlement-metadata.ts'
 import { rateLimitStructuredContent } from '#mcp/rate-limit-metadata.ts'
 import {
@@ -242,7 +242,9 @@ async function runSearchToolWithoutGuestBlock(input: {
 	// org. Stamps and onboarding still use the acting person's users row
 	// (team orgs have no users row for activation columns). Team detection
 	// compares the bound org to the stamped personal org id (#3053).
-	const personOwnerId = callerUserId ? personalOrgId(callerUserId) : null
+	const personOwnerId = callerUserId
+		? brandPersonKeyedOwner(callerUserId)
+		: null
 	function observeSearchMetrics(
 		kind: 'ranked' | 'entity',
 		confidentMatchDetail?: boolean,

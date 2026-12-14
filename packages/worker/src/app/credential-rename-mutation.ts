@@ -1,6 +1,6 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	AuthorizationError,
 	authorize,
@@ -13,7 +13,6 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { renameOrgCredential } from '#worker/credentials/credential-rename.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 
 /** Website rename of a credential by id; needs Write on it. */
@@ -24,7 +23,7 @@ export async function renameCredentialFromWebsite(input: {
 	name: string
 }) {
 	const { request } = input.user
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	try {
 		const id = input.credentialId
 		const orgCredential = await getOrgCredential(input.env.APP_DB, orgId, id)

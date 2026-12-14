@@ -41,7 +41,7 @@ import {
 
 const packageEventsDispatchRetryDelaySeconds = 30
 /** Matches this consumer's `max_retries` in wrangler.jsonc. */
-const packageEventsDispatchMaxRetries = 3
+export const packageEventsDispatchMaxRetries = 3
 /** Leave room for metadata under the Queue's 256 KB sendBatch limit. */
 const packageEventsRequeueBatchBodyBytes = 240 * 1024
 

@@ -15,7 +15,10 @@ import { repoCheckKinds } from '#worker/repo/checks.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { resolveHostedPackageAppUrl } from '@kody-internal/shared/public-urls.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
-import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	McpCallerError,
+	isMcpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { readLastCheckStep } from '#worker/repo/isolated-check-phases.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -84,11 +87,11 @@ import {
 	type PublishPhaseTimings,
 } from '#worker/repo/publish-phase-timing.ts'
 import { destructiveOverwriteConfirmationDescription } from '#worker/repo/source-safety-policy.ts'
-import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
+import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
 import {
 	buildPendingPackageSecretApprovalsSummary,
 	type PendingPackageSecretApprovalsSummary,
-} from '#mcp/secrets/pending-package-secret-approvals.ts'
+} from '#worker/secrets/pending-package-secret-approvals.ts'
 import { buildCredentialAllowedPackagesPublishWarningNotice } from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
 import { loadPublishedEntitySource } from '#worker/repo/published-source.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'

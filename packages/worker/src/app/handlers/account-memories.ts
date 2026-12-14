@@ -5,8 +5,6 @@ import { operationResult } from '#app/operation-result.ts'
 import { memoryLegacyWriteFrozenMessage } from '#mcp/memory/memory-owner.ts'
 import { deleteMemory } from '#mcp/memory/service.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
@@ -24,10 +22,7 @@ async function handleDeleteAction(input: {
 	const force = input.force
 	const deleted = await deleteMemory({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		memoryId,
 		force,
 		audit: optionalOrgAuditWriter(input.env, input.user.request),
@@ -50,10 +45,7 @@ export async function deleteAccountMemoryRecord({
 	force: boolean
 }) {
 	try {
-		const ownerId = ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		})
+		const ownerId = user.request.org.id
 		if (!(await isPersonalOrg(env.APP_DB, ownerId))) {
 			return operationResult(
 				{ ok: false, error: memoryLegacyWriteFrozenMessage },

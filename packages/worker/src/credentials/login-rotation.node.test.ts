@@ -1,5 +1,5 @@
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
-import type * as CryptoModule from '#mcp/secrets/crypto.ts'
+import type * as CryptoModule from '#worker/secrets/crypto.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -20,7 +20,7 @@ import {
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { credentialClientHeaderName } from './credential-client-header.ts'
 import { signCredentialClientHandle } from './credential-client-handle.ts'
@@ -46,7 +46,7 @@ vi.mock('cloudflare:workers', async (importOriginal) => ({
 	},
 }))
 
-vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
+vi.mock('#worker/secrets/crypto.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof CryptoModule>()
 	return {
 		...actual,

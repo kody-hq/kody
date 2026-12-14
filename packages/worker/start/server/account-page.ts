@@ -1,6 +1,6 @@
 import { getStartRequestEnv } from './request-env.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { redirect } from '@tanstack/react-router'
 import { accountReturnLocation } from './auth-return-location.ts'
@@ -98,7 +98,7 @@ export const loadAccountOnboardingBanner = createServerFn({
 	const { bindings, user } = await loadPersonalCollection('/account')
 	if (!user.emailVerified) return null
 	const orgId = personalOrgIdForPerson(user.mcpUser)
-	const personId = personalOrgId(user.mcpUser.userId)
+	const personId = brandPersonKeyedOwner(user.mcpUser.userId)
 	const progress = await loadOnboardingResumeProgress(bindings, orgId, personId)
 	const checklist = await loadChecklist(
 		bindings,

@@ -1,10 +1,12 @@
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeRepoSessionPackageWrite } from './authorize-repo-session-package.ts'
 import {
 	isRepoSessionEmptyBaseMovedMessage,
@@ -41,7 +43,7 @@ export const repoRebaseSessionCapability = defineDomainCapability(
 		outputSchema,
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			await authorizeRepoSessionPackageWrite({
 				env: ctx.env,
 				request: ctx.callerContext.request,

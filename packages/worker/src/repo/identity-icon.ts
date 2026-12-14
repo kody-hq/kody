@@ -112,7 +112,7 @@ export async function getIdentityIconObject(input: {
 				if (typeof input.env.APP_DB.prepare === 'function') {
 					await withAccountWriteLease({
 						db: input.env.APP_DB,
-						stableUserId: input.ownerUserId,
+						ownerId: input.ownerUserId,
 						env: input.env,
 						write,
 					})
@@ -326,7 +326,7 @@ async function createIdentityIconDescriptor(input: {
 	return typeof input.env.APP_DB.prepare === 'function'
 		? await withAccountWriteLease({
 				db: input.env.APP_DB,
-				stableUserId: input.ownerUserId,
+				ownerId: input.ownerUserId,
 				env: input.env,
 				write,
 			})

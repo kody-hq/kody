@@ -10,7 +10,7 @@ import {
 	createGuestErrorResponse,
 	guestErrorPayload,
 } from '#worker/guest/guest-errors.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	insufficientScope,
@@ -618,7 +618,7 @@ export async function handleMcpRequest({
 		packageIdentityParam: classification.packageIdentityParam,
 		eventsSupport: classification.eventsSupport,
 		// person-keyed (not personal org)
-		userId: personalOrgId(mcpUser.userId),
+		userId: brandPersonKeyedOwner(mcpUser.userId),
 		requestHost: (() => {
 			try {
 				return new URL(request.url).hostname
@@ -634,16 +634,16 @@ export async function handleMcpRequest({
 			const before = await env.APP_DB.prepare(
 				`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
 			)
-				.bind(personalOrgId(mcpUser.userId))
+				.bind(brandPersonKeyedOwner(mcpUser.userId))
 				.first<{ first_mcp_connected_at: string | null }>()
 			await stampFirstMcpConnected(env.APP_DB, {
-				stableUserId: personalOrgId(mcpUser.userId),
+				stableUserId: brandPersonKeyedOwner(mcpUser.userId),
 				clientName: classification.clientName || null,
 			})
 			if (!before?.first_mcp_connected_at) {
 				scheduleKitSubscriberSync({
 					env,
-					stableUserId: personalOrgId(mcpUser.userId),
+					stableUserId: brandPersonKeyedOwner(mcpUser.userId),
 					email: mcpUser.email,
 				})
 			}
@@ -657,7 +657,7 @@ export async function handleMcpRequest({
 			runOnD1Primary(() =>
 				recordInboundMcpConnectionLastUsed({
 					env,
-					userId: personalOrgId(mcpUser.userId),
+					userId: brandPersonKeyedOwner(mcpUser.userId),
 					clientId: inboundClientId,
 				}),
 			).catch((error) => {
@@ -735,7 +735,7 @@ export async function handleMcpRequest({
 		if (mcpParsedBodyNeedsAccountWriteLease(classification.parsedBody)) {
 			return await withAccountWriteLease({
 				db: env.APP_DB,
-				stableUserId: personalOrgIdForPerson(mcpUser),
+				ownerId: personalOrgIdForPerson(mcpUser),
 				holder: `mcp:${request.method} ${url.pathname}`,
 				env,
 				write: serveMcp,

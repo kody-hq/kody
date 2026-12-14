@@ -6,10 +6,10 @@ import {
 import { env } from 'cloudflare:workers'
 import {
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import { buildKodyModuleBundle } from '#worker/package-runtime/module-graph.ts'
@@ -190,7 +190,7 @@ test(
 		const stableUserId = testStableUserIdFromEmail(email)
 		await seedAccount({ db: env.APP_DB, email, username, stableUserId })
 		const personId = personIdFromStored(stableUserId)
-		const userId = personalOrgId(personId)
+		const userId = brandPersonKeyedOwner(personId)
 		const callerContext = createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl,

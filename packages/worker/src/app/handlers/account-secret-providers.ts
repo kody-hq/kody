@@ -5,9 +5,8 @@ import {
 	grantSecretProviderToPackage,
 	revokeSecretProviderGrant,
 	unbindSecretProvider,
-} from '#mcp/secrets/secret-providers/service.ts'
+} from '#worker/secrets/secret-providers/service.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { createVaultItemCredential } from '#worker/credentials/vault-item-credential.ts'
 
@@ -31,10 +30,7 @@ export async function createAccountVaultItemCredential(input: {
 	)
 	await createVaultItemCredential({
 		...input,
-		ownerId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		ownerId: input.user.request.org.id,
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 	})
 	return operationResult({ ok: true })
@@ -57,10 +53,7 @@ export async function bindAccountSecretProvider(input: {
 	const bound = await bindSecretProvider({
 		env: input.env,
 		baseUrl: new URL(input.requestUrl).origin,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		providerId: input.provider.trim(),
 		packageId: input.packageId.trim(),
 		doorCredentialId: input.doorCredentialId,
@@ -82,10 +75,7 @@ export async function unbindAccountSecretProvider(input: {
 	)
 	await unbindSecretProvider({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		providerId: input.provider.trim(),
 		audit: orgAuditWriterFromRequest(input.env, input.user.request),
 	})
@@ -105,10 +95,7 @@ export async function grantAccountSecretProvider(input: {
 	)
 	const granted = await grantSecretProviderToPackage({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		providerId: input.provider.trim(),
 		ref: input.ref.trim(),
 		packageId: input.packageId.trim(),
@@ -130,10 +117,7 @@ export async function revokeAccountSecretProvider(input: {
 	)
 	await revokeSecretProviderGrant({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
+		userId: input.user.request.org.id,
 		providerId: input.provider.trim(),
 		ref: input.ref.trim(),
 		packageId: input.packageId.trim(),

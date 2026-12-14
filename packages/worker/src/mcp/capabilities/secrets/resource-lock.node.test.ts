@@ -4,7 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import * as integrationService from '#worker/integrations/service.ts'
@@ -13,13 +13,13 @@ import {
 	listSecrets,
 	lockSecretToPackage,
 	saveSecret,
-} from '#mcp/secrets/service.ts'
+} from '#worker/secrets/service.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import type { PackageLockOutcome } from '#mcp/secrets/allowed-packages.ts'
-import { inspectSecretProviderPackageGrant } from '#mcp/secrets/secret-providers/service.ts'
+import type { PackageLockOutcome } from '#worker/secrets/allowed-packages.ts'
+import { inspectSecretProviderPackageGrant } from '#worker/secrets/secret-providers/service.ts'
 import { resourceLockCapability } from './resource-lock.ts'
 
 const migrationsDirectory = new URL('../../../../migrations/', import.meta.url)

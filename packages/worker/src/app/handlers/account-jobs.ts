@@ -5,8 +5,6 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { authorize, orgResource } from '#worker/authorization/authorize.ts'
 import { runJobNowViaManager } from '#worker/jobs/manager-client.ts'
 import { updateJob } from '#worker/jobs/service.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-
 type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
@@ -74,10 +72,7 @@ export async function runAccountJobNow(input: {
 	)
 	const result = await runJobNowViaManager({
 		env: input.env,
-		userId: ownerIdFromCaller({
-			request,
-			user: input.user.mcpUser,
-		}),
+		userId: request.org.id,
 		jobId: id,
 		callerContext: buildCallerContext(input),
 	})

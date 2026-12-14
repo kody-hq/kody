@@ -1,7 +1,7 @@
 import {
 	ownerIdFromStored,
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -18,7 +18,10 @@ import {
 	executeBundleTimeoutMs,
 	runModuleWithRegistry,
 } from './run-kody-registry.ts'
-import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	McpCallerError,
+	isMcpCallerError,
+} from '#worker/errors/caller-error.ts'
 import {
 	executeBundleResourceLimitMessage,
 	executeLocallyCommand,
@@ -34,8 +37,8 @@ import * as packageAppProfileHost from '#worker/package-app-profile-host.ts'
 import * as executeInterpretable from '#mcp/execute-interpretable.ts'
 import { createStableDynamicWorkerId } from '#mcp/dynamic-worker-id.ts'
 import { createDynamicWorkerCompatibilityOptions } from '#worker/dynamic-worker-compatibility.ts'
-import { PackageSecretMountError } from '#mcp/secrets/package-access.ts'
-import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
+import { PackageSecretMountError } from '#worker/secrets/package-access.ts'
+import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import * as credentialDoor from '#worker/credentials/resolve-credential.ts'
 import type { JobRecord } from '#worker/jobs/types.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
@@ -618,7 +621,7 @@ test('buildKodyFns updates package jobs through production-shaped bindings', asy
 	const job: JobRecord = {
 		version: 1,
 		id: jobId,
-		userId: personalOrgId(userId),
+		userId: brandPersonKeyedOwner(userId),
 		name: 'hrv-discord-reaction-poller',
 		sourceId: 'job-source-1',
 		publishedCommit: 'published-commit-1',
@@ -867,7 +870,7 @@ test('packageStorage keys StorageRunner by the bound org, not the caller person'
 		JSON.stringify(['team-org-1', 'package:pkg-1']),
 	)
 	expect(await storageNameFor(null)).toBe(
-		JSON.stringify([personalOrgId(user.userId), 'package:pkg-1']),
+		JSON.stringify([brandPersonKeyedOwner(user.userId), 'package:pkg-1']),
 	)
 })
 

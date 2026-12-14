@@ -8,7 +8,7 @@ import {
 	isDeadlineExceededError,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	packageSourceFiles,

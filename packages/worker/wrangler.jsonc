@@ -567,7 +567,8 @@
 					// Dead-letter queues (including the jobs worker's scheduled
 					// dispatch DLQ) are parked in APP_DB for the admin DLQ
 					// capabilities (docs/contributing/dead-letter-queues.md). A
-					// message that cannot be parked retries for ~100 minutes.
+					// message that cannot be parked retries for ~71 hours with
+					// exponential backoff (inside the default 4-day retention).
 					{
 						"queue": "kody-email-delivery-dlq",
 						"max_batch_size": 10,

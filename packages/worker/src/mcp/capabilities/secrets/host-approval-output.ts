@@ -4,13 +4,13 @@ import {
 	buildSecretHostBulkApprovalUrl,
 	classifyBulkApprovalHosts,
 	maxBulkHostApprovalHosts,
-} from '#mcp/secrets/host-approval.ts'
+} from '#worker/secrets/host-approval.ts'
 import {
 	normalizeBulkPackageSecretApprovalNames,
 	secretPageOrgSlugFromCaller,
-} from '#mcp/secrets/package-approval-url.ts'
-import type { SecretMetadata } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+} from '#worker/secrets/package-approval-url.ts'
+import type { SecretMetadata } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 
 export const requestedHostsSchema = z
 	.array(z.string().trim().min(1))

@@ -10,7 +10,7 @@ import {
 	decryptMcpEventSubscriptionSecret,
 	encryptMcpEventSubscriptionSecret,
 	userMcpEventSubscriptionSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	andActiveOrgSql,

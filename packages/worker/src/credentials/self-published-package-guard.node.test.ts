@@ -1,13 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import * as featureFlags from '#worker/feature-flags/service.ts'
 import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
@@ -67,7 +67,7 @@ async function setup() {
 		username: 'bea',
 		createdAt: now,
 	})
-	const orgId: OwnerId = personalOrgId(personId)
+	const orgId: OwnerId = brandPersonKeyedOwner(personId)
 	await saveSecret({
 		env,
 		userId: orgId,

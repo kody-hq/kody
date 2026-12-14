@@ -6,8 +6,14 @@ import {
 	readWorkspaceWorkbook,
 	workspaceWorkbookMediaType,
 } from '#universal/workspace-workbook.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
-import { openFileShareValue, sealFileShareValue } from '#mcp/secrets/crypto.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
+import {
+	openFileShareValue,
+	sealFileShareValue,
+} from '#worker/secrets/crypto.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { FileAssetSettings } from '#universal/file-assets.ts'

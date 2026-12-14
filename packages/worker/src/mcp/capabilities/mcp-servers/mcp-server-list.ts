@@ -1,8 +1,10 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { loadIntegrationListScope } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
 import {
@@ -62,11 +64,11 @@ export const mcpServerListCapability = defineDomainCapability(
 			const [allSettings, hubSnapshot, scope] = await Promise.all([
 				listMcpServerSettings({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 				}),
 				loadMcpClientHubSnapshotOrNull({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					waitUntil: ctx.waitUntil,
 				}),
 				loadIntegrationListScope(ctx, 'integration:read'),
@@ -82,7 +84,7 @@ export const mcpServerListCapability = defineDomainCapability(
 						) ?? null
 					return persistMcpServerLastErrorIfChanged({
 						env: ctx.env,
-						userId: ownerIdFromCaller(ctx.callerContext),
+						userId: requireMcpRequest(ctx.callerContext).org.id,
 						id: setting.id,
 						state: snapshot?.state ?? 'disconnected',
 						lastError: snapshot?.lastError ?? null,

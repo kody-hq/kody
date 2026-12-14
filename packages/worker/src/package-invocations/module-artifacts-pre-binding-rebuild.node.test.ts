@@ -24,7 +24,7 @@ import {
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { durableObjectIsolateMemoryResetMessage } from '#worker/sentry-options.ts'
 
 vi.mock('#worker/repo/source-service.ts', async () =>

@@ -1,9 +1,11 @@
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { authorizeMcpServer } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { setMcpServerEnabled } from '#worker/mcp-client/settings-service.ts'
@@ -39,13 +41,13 @@ export const mcpServerSetEnabledCapability = defineDomainCapability(
 			requireMcpUser(ctx.callerContext)
 			const setting = await resolveMcpServerSetting({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				server: args.server,
 			})
 			await authorizeMcpServer(ctx, 'integration:write', setting)
 			const updated = await setMcpServerEnabled({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				id: setting.id,
 				enabled: args.enabled,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),

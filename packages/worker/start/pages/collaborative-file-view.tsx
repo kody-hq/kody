@@ -39,7 +39,7 @@ import { actorColor } from '#universal/collaboration-color.ts'
 import { WorkspacePageEditor } from './workspace-page-editor.tsx'
 import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
-import { WorkspaceWorkbookGrid } from './workspace-workbook-grid.tsx'
+import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
 import {
 	appendWorkbookLines,
 	insertWorkbookLines,

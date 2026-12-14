@@ -16,10 +16,10 @@ import {
 	applyHostApprovalScopeParams,
 	buildConnectSecretsUrl,
 	classifyBulkApprovalHosts,
-} from '#mcp/secrets/host-approval.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
-import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
+} from '#worker/secrets/host-approval.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
 
 /**
  * `/@{org}/-/connect/secrets?name=…&placement=body[&hosts=…][&credential=…]`. Hosts already

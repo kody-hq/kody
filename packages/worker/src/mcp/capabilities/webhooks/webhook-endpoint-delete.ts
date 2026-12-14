@@ -6,7 +6,6 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { deleteOrphanedWebhookEndpointForUser } from '#worker/webhooks/service.ts'
 import { requirePackageRef, webhookPackageRefSchema } from './shared.ts'
 
@@ -79,7 +78,7 @@ export const webhookEndpointDeleteCapability = defineDomainCapability(
 					env: ctx.env,
 					request: requireMcpRequest(ctx.callerContext),
 					baseUrl: ctx.callerContext.baseUrl,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					packageId: args.packageId,
 					kodyId: args.kodyId,
 					endpointId: args.endpointId,

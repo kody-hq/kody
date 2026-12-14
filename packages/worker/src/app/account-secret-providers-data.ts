@@ -1,12 +1,12 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { listSecrets } from '#mcp/secrets/service.ts'
+import { listSecrets } from '#worker/secrets/service.ts'
 import {
 	inspectSecretProviderPackageGrant,
 	listAccountSecretProviderGrants,
 	listBoundSecretProviders,
-} from '#mcp/secrets/secret-providers/service.ts'
-import { tryCanonicalizeProviderRef } from '#mcp/secrets/secret-providers/canonicalize.ts'
-import { SecretProviderError } from '#mcp/secrets/secret-providers/errors.ts'
+} from '#worker/secrets/secret-providers/service.ts'
+import { tryCanonicalizeProviderRef } from '#worker/secrets/secret-providers/canonicalize.ts'
+import { SecretProviderError } from '#worker/secrets/secret-providers/errors.ts'
 import {
 	listSavedPackagesByIds,
 	listSavedPackagesByUserId,

@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type {
@@ -8,10 +8,7 @@ import type {
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { createPackageEventTools } from '#worker/package-invocations/subscription-dispatch.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	createPackageStorageAccessDeniedMessage,
 	createPackageStorageKodyTools,
@@ -54,7 +51,7 @@ async function authorizeLocalExecutePackageId(input: {
 	callerContext: McpCallerContext
 	packageBinding: unknown
 }) {
-	const orgUserId = ownerIdFromCaller(input.callerContext)
+	const orgUserId = input.callerContext.request?.org.id ?? null
 	if (!orgUserId) {
 		throw new Error(
 			'packageStorage / packageSecrets require an authenticated user.',
@@ -179,7 +176,7 @@ export async function createCapabilityProxyPackageHostTools(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AdditionalKodyTools> {
-	const orgUserId = ownerIdFromCaller(input.callerContext)
+	const orgUserId = input.callerContext.request?.org.id ?? null
 	if (!orgUserId) return {}
 
 	const storageToolsByPackageId = new Map<

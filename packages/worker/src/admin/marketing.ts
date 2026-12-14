@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { newsletterSignupState } from '#worker/newsletter/signup-state.ts'
 import type { EmailDeliveryStatus } from '#worker/email/types.ts'

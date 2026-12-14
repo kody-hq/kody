@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { workbookRangeLinkSchema } from '#universal/workspace-workbook.ts'
+import { workbookRangeLinkSchema } from '#universal/workbook-range-link.ts'
 import { fileIdSchema } from '#universal/files.ts'
 import { fileDocumentHead } from '#universal/document-head.ts'
 import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
@@ -171,7 +171,10 @@ function Page() {
 		trash,
 	} = Route.useSearch()
 	const { actorKey, pageQueryInput } = Route.useRouteContext()
-	const data = usePageQuery(filesPageQuery(actorKey, pageQueryInput)).data
+	const data = usePageQuery({
+		...filesPageQuery(actorKey, pageQueryInput),
+		refetchOnMount: false,
+	}).data
 	const byId = new Map(data.files.map((item) => [item.id, item]))
 	const ancestors: Array<string> = []
 	const seen = new Set<string>()

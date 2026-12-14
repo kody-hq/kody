@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
 import type * as DeploymentEnv from '#app/deployment-env.ts'
@@ -158,7 +158,7 @@ async function seedTarget(sqlite: DatabaseSync) {
 		.prepare(`SELECT stable_user_id, personal_org_id FROM users WHERE id = 900`)
 		.get() as { stable_user_id: string; personal_org_id: string | null }
 	const orgId =
-		row.personal_org_id ?? personalOrgId(row.stable_user_id as never)
+		row.personal_org_id ?? brandPersonKeyedOwner(row.stable_user_id as never)
 	// Same kody_id as a guest package: the merge renames it.
 	sqlite.exec(`
 		INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)

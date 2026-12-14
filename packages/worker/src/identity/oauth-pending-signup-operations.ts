@@ -44,7 +44,7 @@ import {
 } from '#worker/identity/username.ts'
 import {
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 
 function appendCookies(headers: Headers, cookies: Array<string>) {
@@ -223,7 +223,7 @@ async function finishOauthPendingSignup({
 	const postLoginPath =
 		resolvePostAuthLandingPath(rawPostLoginPath) ?? rawPostLoginPath
 	const destination = withAccountCreatedQuery(postLoginPath)
-	const stableUserId = personalOrgId(
+	const stableUserId = brandPersonKeyedOwner(
 		personIdFromStored(created.user.stable_user_id),
 	)
 

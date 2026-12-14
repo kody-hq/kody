@@ -1,7 +1,7 @@
 import {
 	parseBasicAuthSecretPlaceholders,
 	parseSecretPlaceholders,
-} from '#mcp/secrets/placeholders.ts'
+} from '#worker/secrets/placeholders.ts'
 import { readPublishedPayloadStream } from '#worker/package-runtime/published-payload-kv.ts'
 
 const decodeWindowBytes = 64 * 1024

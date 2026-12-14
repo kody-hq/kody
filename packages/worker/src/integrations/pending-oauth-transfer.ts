@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
-import { userIntegrationCredentialContext } from '#mcp/secrets/crypto.ts'
+import { userIntegrationCredentialContext } from '#worker/secrets/crypto.ts'
 import { resealOAuthCredential } from '#worker/org-transfer/reencrypt.ts'
 import { isOrgActive } from '#worker/orgs/repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'

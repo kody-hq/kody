@@ -1,5 +1,4 @@
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	authorize,
 	authorizeOrgWide,
@@ -11,9 +10,9 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { findSecret } from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import { findSecret } from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 
 type SecretPermission = Extract<OrgPermission, `secret:${string}`>
 
@@ -44,7 +43,7 @@ export async function authorizeSecret(
 	const name = input.name.trim()
 	const found = await findSecret({
 		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		name,
 		scope: input.scope ?? undefined,
 		storageContext: input.storageContext ?? null,
@@ -71,7 +70,7 @@ export async function authorizeSecretSet(
 	const name = input.name.trim()
 	const existing = await findSecret({
 		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		name,
 		scope: input.scope,
 		storageContext: input.storageContext,

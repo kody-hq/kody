@@ -15,6 +15,7 @@ import { createIsomorphicFn } from '@tanstack/react-start'
 import type { ResolvedDocumentHead } from '#universal/document-head.ts'
 import { getRequestContext } from '#worker/request-context.ts'
 import { isPermissionDeniedError } from '#universal/permission-denied.ts'
+import { readThroughPageInvalidation } from './page-invalidation-cache.ts'
 
 export type PageQueryPolicy<TInput = unknown> = {
 	/** How long Query considers the data fresh. */
@@ -22,6 +23,8 @@ export type PageQueryPolicy<TInput = unknown> = {
 	gcTime?: number
 	/** Entry requires a recent server read for this query key. */
 	freshAuthorization?: boolean | ((input: TInput) => boolean)
+	/** Keep loader promises shared while replacing reads invalidated by a write. */
+	restartPendingReads?: boolean
 }
 
 type PageSectionQueryOptions = Pick<
@@ -99,10 +102,15 @@ export function createPageQuery<TInput, TData>(
 	return (actorKey: string | null, input: TInput) =>
 		queryOptions({
 			queryKey: ['page', actorKey, resource, input] as const,
-			queryFn: ({ signal, client, queryKey }) =>
-				trackPageRead(client, queryKey, signal, () =>
-					read({ data: input, signal }),
-				),
+			queryFn: ({ signal, client, queryKey }) => {
+				const load = () =>
+					trackPageRead(client, queryKey, signal, () =>
+						read({ data: input, signal }),
+					)
+				return policy.restartPendingReads
+					? readThroughPageInvalidation(client, queryKey, signal, load)
+					: load()
+			},
 			staleTime: policy.staleTime ?? 30_000,
 			gcTime: policy.gcTime ?? 5 * 60_000,
 			meta: {

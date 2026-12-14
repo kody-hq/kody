@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	ExecutionContextsUnavailableError,
 	normalizeAuditEvent,

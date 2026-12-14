@@ -50,7 +50,7 @@ warning; one click approves both, and nothing changes on decline.
 The org in `/@<org-slug>/-/connect/secrets` selects the approval workspace. See
 [legacy approval links](#legacy-approval-links) for links without an org.
 
-[`buildConnectSecretsUrl`](../../packages/worker/src/mcp/secrets/host-approval.ts)
+[`buildConnectSecretsUrl`](../../packages/worker/src/secrets/host-approval.ts)
 puts the credential's org in the path when an org slug is supplied. The
 [connection scope checks](../../packages/worker/start/server/connect-org-scope.node.test.ts)
 reject unknown orgs and orgs the viewer can access only through a grant.

@@ -1,7 +1,6 @@
 import { loadAccountSecretProvidersData } from '#app/account-secret-providers-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	bindAccountSecretProvider,
 	unbindAccountSecretProvider,
@@ -20,10 +19,7 @@ export function testAccountSecretProvidersApiHandler(env: Env) {
 				return operationResult(
 					await loadAccountSecretProvidersData({
 						env,
-						userId: ownerIdFromCaller({
-							request: user.request,
-							user: user.mcpUser,
-						}),
+						userId: user.request.org.id,
 						email: user.email,
 						approval: {
 							provider:

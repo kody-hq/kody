@@ -6,12 +6,10 @@ import {
 import { createAuthenticatedFetch } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { createHostIntegrationAuthority } from '#mcp/capabilities/integrations/host-integration-authority.ts'
-import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
 import { claimedPackageStamp } from '#worker/credentials/package-stamp.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
 import { capabilityProxyWorkflowStepRunId } from './capability-proxy-workflow-step-run.ts'
 import type { ApiInvocationContext } from './context.ts'
@@ -164,11 +162,12 @@ async function authorizeAuthenticatedFetchPackageId(input: {
 	ctx: ApiInvocationContext
 	packageId: string
 }) {
+	const request = requireMcpRequest(input.ctx.callerContext)
 	return await authorizeLocalExecutePackageBinding({
 		db: input.ctx.env.APP_DB,
 		env: input.ctx.env,
-		request: input.ctx.callerContext.request,
-		orgUserId: ownerIdFromCaller(input.ctx.callerContext),
+		request,
+		orgUserId: request.org.id,
 		packageBinding: input.packageId,
 	})
 }
@@ -178,7 +177,7 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 	args: ReadonlyArray<unknown>
 }): Promise<CapabilityProxyAuthenticatedFetchResult> {
 	const call = parseCapabilityProxyAuthenticatedFetchArgs(input.args)
-	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
+	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
 		? await authorizeAuthenticatedFetchPackageId({
 				ctx: input.ctx,

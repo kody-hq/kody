@@ -2,7 +2,7 @@ import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import {
 	decryptMcpServerOAuthClientSecret,
 	mcpServerOAuthClientSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import type * as HubClient from '#worker/mcp-client/hub-client.ts'
 import type { SealedMcpPreRegisteredOAuthClient } from '#worker/mcp-client/preregistered-oauth-client.ts'
 import type { McpServerOAuthClientChange } from '#worker/mcp-client/types.ts'

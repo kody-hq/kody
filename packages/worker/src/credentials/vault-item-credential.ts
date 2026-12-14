@@ -1,20 +1,23 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { decryptSecretValue, encryptSecretValue } from '#mcp/secrets/crypto.ts'
-import { assertPlaceholderSecretName } from '#mcp/secrets/secret-name-references.ts'
-import { tryCanonicalizeProviderRef } from '#mcp/secrets/secret-providers/canonicalize.ts'
-import { providerHostsAllowRequestHost } from '#mcp/secrets/secret-providers/hosts.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	decryptSecretValue,
+	encryptSecretValue,
+} from '#worker/secrets/crypto.ts'
+import { assertPlaceholderSecretName } from '#worker/secrets/secret-name-references.ts'
+import { tryCanonicalizeProviderRef } from '#worker/secrets/secret-providers/canonicalize.ts'
+import { providerHostsAllowRequestHost } from '#worker/secrets/secret-providers/hosts.ts'
 import {
 	listSecretProviderBindings,
 	getSecretProviderBinding,
-} from '#mcp/secrets/secret-providers/repo.ts'
-import { invokeSealedSecretProvider } from '#mcp/secrets/secret-providers/sealed-invoke.ts'
-import { resolveProviderSecret } from '#mcp/secrets/secret-providers/service.ts'
-import { saveSecret, type StoredCredential } from '#mcp/secrets/service.ts'
+} from '#worker/secrets/secret-providers/repo.ts'
+import { invokeSealedSecretProvider } from '#worker/secrets/secret-providers/sealed-invoke.ts'
+import { resolveProviderSecret } from '#worker/secrets/secret-providers/service.ts'
+import { saveSecret, type StoredCredential } from '#worker/secrets/service.ts'
 import {
 	readVaultItemConfig,
 	vaultItemRefContext,
-} from '#mcp/secrets/vault-item-config.ts'
+} from '#worker/secrets/vault-item-config.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
 	credentialHostsSchema,

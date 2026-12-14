@@ -12,7 +12,7 @@ import type { CredentialClientToolOptions } from '#mcp/runtime-helper-manifest.t
 import {
 	createExecutionSecretRedactor,
 	type ExecutionSecretRedactor,
-} from '#mcp/secrets/execution-secret-redactor.ts'
+} from '#worker/secrets/execution-secret-redactor.ts'
 import {
 	credentialCallMapSchema,
 	type CredentialCallMap,
@@ -28,7 +28,7 @@ import {
 	isLocalExecutePackageBindingToken,
 	verifyLocalExecutePackageBindingClaims,
 } from '#worker/package-runtime/local-execute-package-binding.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import {
 	toCapabilityOpenApiPrincipal,
@@ -194,7 +194,7 @@ export function createCapabilityProxyCredentialClientTools(
 					db: ctx.env.APP_DB,
 					env: ctx.env,
 					request,
-					orgUserId: ownerIdFromCaller(ctx.callerContext),
+					orgUserId: request.org.id,
 					packageBinding: packageId,
 				})
 			} catch (error) {
@@ -216,7 +216,7 @@ export function createCapabilityProxyCredentialClientTools(
 				env: ctx.env,
 				token: requested,
 				subject: {
-					org: ownerIdFromCaller(ctx.callerContext),
+					org: request.org.id,
 					actor: request.actor?.userId ?? null,
 				},
 			}).catch((error: unknown) => {
@@ -259,11 +259,12 @@ async function authorizeLocalMcpPackageBinding(
 	}
 	const { packageBinding } = options as { packageBinding?: unknown }
 	if (packageBinding === undefined) return null
+	const request = requireMcpRequest(ctx.callerContext)
 	const packageId = await authorizeLocalExecutePackageBinding({
 		db: ctx.env.APP_DB,
 		env: ctx.env,
-		request: ctx.callerContext.request,
-		orgUserId: ownerIdFromCaller(ctx.callerContext),
+		request,
+		orgUserId: request.org.id,
 		packageBinding,
 	})
 	return { kind: 'claimed', packageId }
@@ -277,7 +278,7 @@ async function refreshMcpServerTools(
 	ctx: ApiInvocationContext,
 	serverId: string,
 ) {
-	const userId = ownerIdFromCaller(ctx.callerContext)
+	const userId = ctx.callerContext.request?.org.id ?? null
 	if (!userId) return false
 	try {
 		const result = await createMcpClientHubClient({
@@ -319,7 +320,7 @@ async function resolveContextRunWorkflowPackageContext(
 	if (!ctx.principal.byOperator) return null
 	const packageName = ctx.principal.automationPackageName
 	if (!packageName) return null
-	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	const ownerId = ctx.callerContext.request?.org.id ?? null
 	if (!ownerId) return null
 	const cacheKey = JSON.stringify([
 		ctx.principal.ecid,

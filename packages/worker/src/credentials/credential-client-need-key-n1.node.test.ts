@@ -13,7 +13,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { createCredentialClientKodyTools } from '#mcp/credential-client-tools.ts'
 import { credentialClientToolNames } from '#mcp/execute-modules/credential-client-source.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'

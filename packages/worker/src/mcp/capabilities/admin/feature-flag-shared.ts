@@ -6,7 +6,7 @@ import {
 } from '#universal/feature-flags/registry.ts'
 import { usageEventTypes } from '#universal/usage-event-types.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { stableUserIdSchema } from './admin-shared.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 

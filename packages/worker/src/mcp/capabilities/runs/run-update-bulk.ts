@@ -1,5 +1,4 @@
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -7,7 +6,7 @@ import {
 	requireMcpRequest,
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { bulkUpdateRunErrorTriage } from '#worker/run-records/service.ts'
 import {
 	runErrorTriageFilterSchema,
@@ -123,7 +122,7 @@ export const runUpdateBulkCapability = defineDomainCapability(
 			const errorTriage = args.triage === 'open' ? null : args.triage
 			const result = await bulkUpdateRunErrorTriage({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				triagedBy: request.actor?.userId ?? null,
 				runIds: args.run_ids ?? null,
 				filter: args.filter

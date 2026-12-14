@@ -23,7 +23,7 @@ import {
 	type OrgResource,
 	type SurfacePermission,
 } from '#worker/authorization/authorize.ts'
-import { McpCallerError } from '#worker/mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getActiveStableUserRolesAndPermissions } from '#worker/identity/permissions-db.ts'
 import {
 	type RoleName,

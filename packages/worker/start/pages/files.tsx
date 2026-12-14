@@ -5,7 +5,7 @@ import { WorkspacePageTemplateDialog } from './workspace-page-template-dialog.ts
 import { WorkspacePresentationView } from './workspace-presentation-view.tsx'
 import { SyncedPageBlock } from './synced-page-block.tsx'
 import { useFileRevisionObserver } from './file-revision-observer.ts'
-import { WorkspaceWorkbookGrid } from './workspace-workbook-grid.tsx'
+import { WorkspaceWorkbookGrid } from './lazy-workspace-workbook-grid.tsx'
 import { presentationSlideFromLayout } from '#universal/presentation-slide-layouts.ts'
 import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
 import {
@@ -88,6 +88,15 @@ import {
 import { isNotFound, useBlocker, useRouter } from '@tanstack/react-router'
 import { loadWorkspaceRepoFiles } from '#start/server/package-files'
 import { useMatchedPageScope } from '../use-matched-page-scope.ts'
+import { usePageInvalidation } from '../page-invalidation.ts'
+import {
+	filesAccessResources,
+	filesDocumentQuery,
+	filesEmbedQuery,
+	filesPageResources,
+	withLatestFileMetadata,
+} from '../files-query.ts'
+import { parseWorkbookRangeLink } from '#universal/workbook-range-link.ts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
 	loadFilesPage,
@@ -312,6 +321,12 @@ export function FilesPage({
 	const [storageOpen, setStorageOpen] = useState(false)
 	const queryClient = useQueryClient()
 	const { actorKey } = useMatchedPageScope()
+	const refresh = usePageInvalidation(filesPageResources)
+	const refreshAccess = usePageInvalidation(filesAccessResources)
+	const invalidateBeforeNavigation = usePageInvalidation(filesPageResources, {
+		refetchType: 'none',
+		restartPendingReads: true,
+	})
 	const storageUsage = useQuery({
 		queryKey: ['file-storage-usage', actorKey, data.orgSlug],
 		queryFn: async () =>
@@ -454,8 +469,8 @@ export function FilesPage({
 		item: PageData['files'][number]
 		action: 'rename' | 'move' | 'trash' | 'details'
 	} | null>(null)
-	const [newName, setNewName] = useState(selected?.file.name ?? '')
-	const [pendingTitle, setPendingTitle] = useState<string | null>(null)
+	const [titleDraft, setTitleDraft] = useState<{ value: string } | null>(null)
+	const [pendingTitle, setPendingTitle] = useState<typeof titleDraft>(null)
 	const pendingManage = useRef<{ key: string; id: string } | null>(null)
 	const [olderHistory, setOlderHistory] = useState<
 		Record<
@@ -512,13 +527,6 @@ export function FilesPage({
 		enableBeforeUnload: dirty,
 	})
 
-	async function refresh() {
-		await queryClient.invalidateQueries({
-			predicate: (query) =>
-				query.queryKey[0] === 'page' && query.queryKey[2] === 'loadFilesPage',
-		})
-		await router.invalidate()
-	}
 	async function createOfficeFile(
 		kind: 'workbook' | 'presentation',
 		destination?: string,
@@ -572,6 +580,7 @@ export function FilesPage({
 				},
 			})
 			if (!result.ok) throw new Error('Workbook creation failed.')
+			await invalidateBeforeNavigation()
 			await router.navigate({ href: `/@${data.orgSlug}/-/files?file=${id}` })
 			return true
 		} catch {
@@ -625,6 +634,7 @@ export function FilesPage({
 				content: JSON.stringify(content),
 			},
 		})
+		await invalidateBeforeNavigation()
 		await router.navigate({
 			href: `/@${data.orgSlug}/-/files?file=${fileId}&workbookSheet=${sheetId}`,
 		})
@@ -690,14 +700,14 @@ export function FilesPage({
 				setPendingWrite(null)
 				setMessage('')
 				if (creating) {
-					setNewName(result.file.name)
+					setName(result.file.name)
 					setCreating(false)
+					await invalidateBeforeNavigation()
 					await router.navigate({
 						href: `/@${data.orgSlug}/-/files?file=${fileId}`,
 						ignoreBlocker: true,
 					})
-				}
-				await refresh()
+				} else await refresh()
 				return true
 			} else if (result.code === 'revision_conflict') {
 				setConflict({
@@ -731,14 +741,18 @@ export function FilesPage({
 		// oxlint-disable-next-line react/exhaustive-deps -- each edit restarts the autosave delay
 	}, [autoSave, dirty, draft, name, busy, message, base])
 
-	const renameToPendingTitle = useEffectEvent((title: string) => {
-		if (!selected) return
-		setPendingTitle(null)
-		void manage(selected.file, 'rename', { name: title })
-	})
+	const renameToPendingTitle = useEffectEvent(
+		async (title: NonNullable<typeof pendingTitle>) => {
+			if (!selected) return
+			setPendingTitle(null)
+			if (await manage(selected.file, 'rename', { name: title.value.trim() })) {
+				setTitleDraft((current) => (current === title ? null : current))
+			}
+		},
+	)
 	useExternalInstanceSync(() => {
 		if (!pendingTitle || busy) return
-		renameToPendingTitle(pendingTitle)
+		void renameToPendingTitle(pendingTitle)
 	}, [pendingTitle, busy])
 
 	async function manage(
@@ -776,12 +790,13 @@ export function FilesPage({
 			}
 			pendingManage.current = null
 			setContextAction(null)
-			if (action === 'trash')
+			if (action === 'trash') {
+				await invalidateBeforeNavigation()
 				await router.navigate({
 					href: `/@${data.orgSlug}/-/files?trash=1`,
 					ignoreBlocker: true,
 				})
-			await refresh()
+			} else await refresh()
 			return true
 		} catch {
 			setMessage('Could not update this item. Try again.')
@@ -819,6 +834,7 @@ export function FilesPage({
 			return
 		}
 		uploads.enqueue(files, {
+			actorKey,
 			org: data.orgSlug,
 			parentId: destinationId,
 			destination:
@@ -874,6 +890,7 @@ export function FilesPage({
 		if (!selected || !isPage || !editable || historical) return
 		const completed = uploads.jobs.filter(
 			(job) =>
+				job.actorKey === actorKey &&
 				job.org === data.orgSlug &&
 				job.parentId === selected.file.id &&
 				job.embed &&
@@ -907,6 +924,7 @@ export function FilesPage({
 		// oxlint-disable-next-line react/exhaustive-deps -- new uploads or page state can complete an embed
 	}, [
 		uploads.jobs,
+		actorKey,
 		data.files,
 		selected?.file.id,
 		isPage,
@@ -1085,6 +1103,7 @@ export function FilesPage({
 				},
 			})
 			if (!result.ok) throw new Error('Could not duplicate this Page.')
+			await invalidateBeforeNavigation()
 			await router.navigate({ href: fileHref(result.file.id) })
 			return true
 		} catch (error) {
@@ -1245,6 +1264,7 @@ export function FilesPage({
 					.filter(Boolean)
 					.join(' ')
 
+			await invalidateBeforeNavigation()
 			await router.navigate({ href: fileHref(result.file.id) })
 			if (note) toast.info(note)
 		} catch (error) {
@@ -1293,6 +1313,7 @@ export function FilesPage({
 			})
 			if (!result.ok)
 				throw new Error('The presentation changed during import. Try again.')
+			await invalidateBeforeNavigation()
 			await router.navigate({ href: fileHref(result.file.id) })
 		} catch (error) {
 			setMessage(
@@ -1696,27 +1717,29 @@ export function FilesPage({
 					<Input
 						aria-label="Page title"
 						placeholder="Untitled"
-						value={creating ? name : newName}
+						value={
+							creating
+								? name
+								: (titleDraft?.value ?? selected?.file.name ?? name)
+						}
 						maxLength={200}
 						autoFocus={creating}
 						onChange={(event) =>
 							creating
 								? setName(event.target.value)
-								: setNewName(event.target.value)
+								: setTitleDraft({ value: event.target.value })
 						}
 						onBlur={() => {
-							if (
-								!creating &&
-								selected &&
-								newName.trim() &&
-								newName.trim() !== selected.file.name
-							)
-								setPendingTitle(newName.trim())
+							if (creating || !selected || !titleDraft) return
+							const title = titleDraft.value.trim()
+							if (title && title !== selected.file.name)
+								setPendingTitle(titleDraft)
+							else setTitleDraft(null)
 						}}
 						onKeyDown={(event) => {
 							if (event.key === 'Enter') event.currentTarget.blur()
 							if (event.key === 'Escape' && !creating) {
-								setNewName(selected?.file.name ?? '')
+								setTitleDraft(null)
 								event.preventDefault()
 							}
 						}}
@@ -3283,7 +3306,7 @@ export function FilesPage({
 						orgSlug={data.orgSlug}
 						onClose={() => setContextAction(null)}
 						onAccessChange={() => {
-							void router.invalidate()
+							void refreshAccess()
 						}}
 					/>
 				</Suspense>
@@ -4429,19 +4452,20 @@ function WorkspaceDocumentPanel({
 	data: PageData
 	metadata: FileMetadata
 }) {
+	const { actorKey } = useMatchedPageScope()
 	const query = useQuery({
-		queryKey: [
-			'workspace-document',
-			data.orgSlug,
-			metadata.id,
-			metadata.revisionId,
-		],
-		queryFn: () =>
-			readFilePreview({ data: { orgSlug: data.orgSlug, fileId: metadata.id } }),
+		...filesDocumentQuery(actorKey, {
+			orgSlug: data.orgSlug,
+			fileId: metadata.id,
+			version: metadata.revisionId,
+		}),
 		// The previous file stays readable until the next one arrives, instead
 		// of a blank column behind a loading indicator.
 		placeholderData: (previous, previousQuery) =>
-			previousQuery?.queryKey[1] === data.orgSlug ? previous : undefined,
+			previousQuery?.queryKey[1] === actorKey &&
+			previousQuery.queryKey[3].orgSlug === data.orgSlug
+				? previous
+				: undefined,
 		retry: false,
 	})
 	if (query.isPending) return <LoadingIndicator label="Loading file" />
@@ -4481,7 +4505,13 @@ function WorkspaceDocumentPanel({
 				<FilesPage
 					key={query.data.file.id}
 					embedded
-					data={{ ...data, selected: query.data }}
+					data={{
+						...data,
+						selected: {
+							...query.data,
+							file: withLatestFileMetadata(query.data.file, metadata),
+						},
+					}}
 					collapsed={new Set()}
 					onToggleBranch={() => {}}
 				/>
@@ -4508,6 +4538,7 @@ function FileEmbed({
 	canEditSource?: boolean
 }) {
 	const { workbookRange, sourceBlockId, workbookFilterView } = reference ?? {}
+	const { actorKey } = useMatchedPageScope()
 	const element = useRef<HTMLElement>(null)
 	const [active, setActive] = useState(false)
 	const [unavailableId, setUnavailableId] = useState<string>()
@@ -4536,11 +4567,13 @@ function FileEmbed({
 		refetch,
 	} = useQuery({
 		enabled: active,
-		queryKey: ['workspace-embed', orgSlug, metadata.id, metadata.revisionId],
-		queryFn: async () =>
-			(await readFilePreview({ data: { orgSlug, fileId: metadata.id } })).file,
+		...filesEmbedQuery(actorKey, {
+			orgSlug,
+			fileId: metadata.id,
+			version: metadata.revisionId,
+			embed: true,
+		}),
 		initialData: initial,
-		staleTime: 0,
 		retry: false,
 	})
 	useFileRevisionObserver({
@@ -4655,7 +4688,7 @@ function FileEmbed({
 					embedded={chrome}
 					rangeLink={workbookRange}
 					filterViewId={workbookFilterView}
-					sheetLink={workbookRange?.split(':')[0]}
+					sheetLink={parseWorkbookRangeLink(workbookRange)?.sheetId}
 					fill={!chrome}
 				/>
 			) : visible &&

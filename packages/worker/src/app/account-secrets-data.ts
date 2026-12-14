@@ -1,7 +1,6 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	buildAccountSecretId,
 	parseAccountSecretId,
@@ -10,16 +9,16 @@ import {
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import type { CredentialFillPlacementView } from '#universal/credential-fill-placement.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	listPackageSecretsByPackageIds,
 	listSecrets,
 	resolveSecret,
-} from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
+} from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import type { RejectedApprovalHost } from '#universal/approval-host-shape.ts'
-import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
-import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
+import { classifyBulkApprovalHosts } from '#worker/secrets/host-approval.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { authorizeSecret } from '#mcp/capabilities/secrets/authorize-secret.ts'
@@ -141,10 +140,7 @@ export async function loadAccountSecretsSelection(input: {
 						appId: null,
 					}
 				: null
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const savedPackages = Promise.resolve(
 		input.savedPackages ??
 			listSavedPackagesByUserId(input.env.APP_DB, { userId }),
@@ -255,10 +251,7 @@ async function listAccountSecrets(input: {
 	user: AuthenticatedUser
 	packageOptions: Array<SavedPackageOption> | Promise<Array<SavedPackageOption>>
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const packageOptionsRead = Promise.resolve(input.packageOptions)
 	const [userSecrets, packageSecrets, packageOptions] = await Promise.all([
 		listSecrets({ env: input.env, userId, scope: 'user' }),
@@ -577,10 +570,7 @@ export async function readAccountSecretValue(input: {
 }) {
 	const parsed = parseAccountSecretId(input.secretId)
 	if (!parsed) return null
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const packageOptions = listSavedPackagesByUserId(input.env.APP_DB, {
 		userId,
 	}).then(toPackageOptions)

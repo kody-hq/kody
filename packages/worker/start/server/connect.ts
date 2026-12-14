@@ -68,7 +68,7 @@ export const readConnectSecrets = createServerOnlyFn(
 			import('../../src/app/account-secrets-data.ts'),
 			import('../../src/app/credential-placement-approval.ts'),
 			import('../../src/app/secret-approval-other-orgs.ts'),
-			import('../../src/mcp/secrets/package-approval-url.ts'),
+			import('../../src/secrets/package-approval-url.ts'),
 		])
 		const [selection, placement] = await Promise.all([
 			loadAccountSecretsSelection({
@@ -201,7 +201,7 @@ export const resolveLegacyConnectSecrets = createServerFn({ method: 'GET' })
 			{ normalizeBulkPackageSecretApprovalNames },
 		] = await Promise.all([
 			import('../../src/app/secret-approval-other-orgs.ts'),
-			import('../../src/mcp/secrets/package-approval-url.ts'),
+			import('../../src/secrets/package-approval-url.ts'),
 		])
 		const owners = await findApprovalSecretOwnerOrgs({
 			env: bindings,

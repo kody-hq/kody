@@ -1,4 +1,4 @@
-import { getSecretAuthorityScope } from '#mcp/secrets/secret-authority.ts'
+import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	pushServerTiming,
