@@ -1,5 +1,4 @@
 import { isAuthorized } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { listLiveOrgExecutionContexts } from '#worker/execution-contexts/store.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { runLocationFromMetadata } from '#worker/run-records/run-location.ts'
@@ -310,10 +309,7 @@ export async function loadAccountActivitySupplement(input: {
 	now?: Date
 	cursor?: string | null
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const cursor = input.cursor ?? null
 	const [toggleChanges, packageAppPerformance] = await Promise.all([
 		loadToggleChanges({
@@ -332,10 +328,7 @@ export async function loadActivityExecutionContexts(input: {
 	env: Env
 	user: AuthenticatedUser
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const rows = await listLiveOrgExecutionContexts(input.env.APP_DB, userId)
 	return rows.map(({ id, name }) => ({ id, name }))
 }
@@ -346,10 +339,7 @@ export async function loadAccountActivityRun(input: {
 	runId: string
 	serverTiming?: Array<ServerTimingEntry>
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const record = await withDeadline(
 		{ label: 'run_log.get_run', timeoutMs: outboundTimeoutMs.durableObject },
 		() => getRunRecord({ env: input.env, userId, runId: input.runId }),
@@ -369,10 +359,7 @@ export async function loadAccountActivityRows(input: {
 	cursor: string | null
 	now?: Date
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const { statusFilter, surfaceFilter, triageFilter, cursor } = input
 	const ranOnFilter = input.ranOnFilter ?? 'all'
 	const page = await listRunRecords({
@@ -399,10 +386,7 @@ export async function loadAccountActivitySummary(input: {
 	user: AuthenticatedUser
 	now?: Date
 }): Promise<AccountActivitySummary> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const { since, total, errors, ignored, resolved, running } =
 		await summarizeRunRecords({
 			env: input.env,

@@ -44,13 +44,14 @@ export async function seedPackageCollaborators() {
 	for (const [username, person] of Object.entries(collaboratorPeople)) {
 		sqlite
 			.prepare(
-				`INSERT INTO users (id, username, email, password_hash, stable_user_id, display_name)
-				 VALUES (?, ?, ?, 'x', ?, ?)`,
+				`INSERT INTO users (id, username, email, password_hash, stable_user_id, personal_org_id, display_name)
+				 VALUES (?, ?, ?, 'x', ?, ?, ?)`,
 			)
 			.run(
 				person.id,
 				username,
 				`${username}@example.com`,
+				person.personId,
 				person.personId,
 				username === 'bob' ? 'Bob Builder' : null,
 			)

@@ -3,7 +3,6 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { buildDomainIndexMatches } from '#mcp/tools/search-domain-index.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 
 const capabilitySummarySchema = z.object({
@@ -125,10 +124,10 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 				callerContext: ctx.callerContext,
 			})
 			// Match registry synthesis: MCP servers are org-owned, so visibility
-			// must use the bound org (ownerIdFromCaller), not the personal org.
+			// must use the bound org (request.org.id), not the personal org.
 			// Otherwise team tools appear in the runtime registry but get filtered
 			// out of metaListCapabilities / discovery.
-			const ownerId = ownerIdFromCaller(ctx.callerContext) || null
+			const ownerId = ctx.callerContext.request?.org.id ?? null
 			const registry = ownerId
 				? filterCapabilityRegistryMcpServersForCaller(
 						runtimeRegistry,

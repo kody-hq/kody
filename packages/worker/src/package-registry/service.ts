@@ -314,7 +314,7 @@ export async function refreshSavedPackageProjection(input: {
 	try {
 		return await withAccountWriteLease({
 			db: input.env.APP_DB,
-			stableUserId: input.userId,
+			ownerId: input.userId,
 			env: input.env,
 			async write() {
 				const shouldRebuildArtifacts = input.rebuildArtifacts ?? true
@@ -807,7 +807,7 @@ export async function deleteSavedPackageProjection(input: {
 	try {
 		return await withAccountWriteLease({
 			db: input.env.APP_DB,
-			stableUserId: input.userId,
+			ownerId: input.userId,
 			env: input.env,
 			async write() {
 				const savedPackage = await getSavedPackageById(input.env.APP_DB, {

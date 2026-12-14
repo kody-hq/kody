@@ -1,8 +1,10 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { resolveOwnedUserRepo } from './resolve-user-repo.ts'
 import {
@@ -61,7 +63,7 @@ export const repoGetCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			const { userRepo, source } = await resolveOwnedUserRepo({
 				db: ctx.env.APP_DB,
 				userId: ownerId,

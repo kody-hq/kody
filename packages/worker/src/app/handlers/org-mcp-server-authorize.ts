@@ -25,7 +25,6 @@ import { getMcpServerSettingById } from '#worker/mcp-client/settings-service.ts'
 import type { McpServerPendingAuthorization } from '#worker/mcp-client/types.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { waitUntil } from 'cloudflare:workers'
 
 type AuthorizeParams = { orgSlug: string; serverId: string }
@@ -86,10 +85,7 @@ export async function loadConsentContext(input: {
 			orgBinding: resolution,
 		}),
 	}
-	const ownerId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const ownerId = user.request.org.id
 	const setting = await getMcpServerSettingById({
 		env,
 		userId: ownerId,

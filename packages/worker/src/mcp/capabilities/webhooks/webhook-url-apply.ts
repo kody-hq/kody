@@ -1,4 +1,4 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -141,7 +141,7 @@ function assertInteractiveHttpApplyCaller(callerContext: {
 
 async function assertHttpApplyDestinationApproved(input: {
 	env: Env
-	userId: ReturnType<typeof ownerIdFromCaller>
+	userId: OwnerId
 	orgSlug: string | null
 	handle: string
 	destination: HttpApplyDestinationInput
@@ -211,7 +211,7 @@ export const webhookUrlApplyCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			const user = requireMcpUser(ctx.callerContext)
 			assertInteractiveHttpApplyCaller(ctx.callerContext)
-			const userId = ownerIdFromCaller(ctx.callerContext)
+			const userId = requireMcpRequest(ctx.callerContext).org.id
 			const approved = await assertHttpApplyDestinationApproved({
 				env: ctx.env,
 				userId,

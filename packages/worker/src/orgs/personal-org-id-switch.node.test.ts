@@ -136,7 +136,6 @@ test('stamped personalOrgId drives request org, owner key, and write fence', asy
 	expect(
 		ownerIdFromCaller({
 			request,
-			user: { userId: personId, personalOrgId: stamped },
 		}),
 	).toBe(personalOrgId)
 	await expect(assertAccountWritableDb(db, stamped)).resolves.toBeUndefined()

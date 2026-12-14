@@ -68,7 +68,7 @@ export function createAccountPackagesApiHandler(env: Env) {
 
 		return withAccountWriteLease({
 			db: env.APP_DB,
-			stableUserId: personalOrgIdForPerson(user.mcpUser),
+			ownerId: personalOrgIdForPerson(user.mcpUser),
 			holder: 'website:account-packages-json',
 			env,
 			write: async () => {

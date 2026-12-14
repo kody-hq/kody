@@ -340,7 +340,7 @@ async function copyOneMemoryToPerson(input: {
 
 	await withAccountWriteLease({
 		db: input.env.APP_DB,
-		stableUserId: toOrgId,
+		ownerId: toOrgId,
 		env: input.env,
 		async write() {
 			const email = await personEmailForEntitlement(

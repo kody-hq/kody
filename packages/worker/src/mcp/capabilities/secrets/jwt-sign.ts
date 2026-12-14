@@ -1,7 +1,10 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createUnresolvedSecretMessage } from '#worker/secrets/unresolved-secret.ts'
@@ -9,7 +12,6 @@ import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-ur
 import { parseSecretNameOrPlaceholder } from '#worker/secrets/placeholders.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	sealToken,
 	sealedTokenMinter,
@@ -126,7 +128,7 @@ export const jwtSignCapability = defineDomainCapability(
 			const secretName = referenced.name
 			const secretScope =
 				args.private_key_secret_scope ?? referenced.scope ?? undefined
-			const secretUserId = ownerIdFromCaller(ctx.callerContext)
+			const secretUserId = requireMcpRequest(ctx.callerContext).org.id
 			const resolved = await resolveCredential({
 				env: ctx.env,
 				orgId: secretUserId,

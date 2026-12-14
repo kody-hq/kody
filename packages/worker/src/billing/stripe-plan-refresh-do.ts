@@ -71,7 +71,7 @@ class StripePlanRefreshBase extends DurableObject<Env> {
 			if (user?.id != null) {
 				await withAccountWriteLease({
 					db: this.env.APP_DB,
-					stableUserId: billingSubjectId,
+					ownerId: billingSubjectId,
 					holder: 'stripe_plan_refresh_alarm',
 					env: this.env,
 					write: async () => {

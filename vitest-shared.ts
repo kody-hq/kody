@@ -71,6 +71,10 @@ export const sharedProjectConfig = {
 		mockReset: true,
 		setupFiles: [
 			resolve(rootDir, 'packages/worker/src/test-support/console-spies.ts'),
+			resolve(
+				rootDir,
+				'packages/worker/src/test-support/personal-org-id-fixture-fallback.ts',
+			),
 			// Records evaluated modules for pre-push selection (tools/test-module-map.ts).
 			...(process.env.KODY_TEST_MODULE_MAP_OUT
 				? [resolve(rootDir, 'tools/vitest-module-map-setup.ts')]

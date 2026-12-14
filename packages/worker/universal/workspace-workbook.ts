@@ -9,16 +9,6 @@ import { z } from 'zod'
 export const workspaceWorkbookMediaType = 'application/vnd.kody.workbook+json'
 
 const lineId = z.string().uuid()
-export const workbookRangeLinkSchema = z
-	.string()
-	.length(184)
-	.refine((value) => {
-		const parts = value.split(':')
-		return (
-			parts.length === 5 &&
-			parts.every((part) => lineId.safeParse(part).success)
-		)
-	})
 
 const cellKey = z.string().refine((key) => {
 	const [row, column, extra] = key.split(':')

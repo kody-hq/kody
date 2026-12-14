@@ -12,13 +12,10 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
 import { admitHostedExecuteCall } from '#mcp/execute-admission.ts'
 import { runModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { walletGuardActorUserId } from '#worker/wallet-guard/enforce.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
 	conversationIdInputField,
@@ -146,7 +143,7 @@ export const executeCapability = defineDomainCapability(
 			const idempotencyKey = args.idempotencyKey?.trim() || null
 			// person-keyed (not personal org): metering / run records
 			const userId = callerContext.user
-				? personalOrgId(callerContext.user.userId)
+				? brandPersonKeyedOwner(callerContext.user.userId)
 				: null
 			const existingStorageId = callerContext.storageContext?.storageId || null
 
@@ -195,7 +192,7 @@ export const executeCapability = defineDomainCapability(
 				}
 			}
 
-			const ownerId = ownerIdFromCaller(callerContext)
+			const ownerId = callerContext.request?.org.id ?? null
 
 			let claimedRunHandle: RunRecordHandle | null = null
 			const executeRunMetadata = {

@@ -1116,10 +1116,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		kodyId: validated.client.kodyId,
 		ownerId: validated.org.userId,
 		appId: validated.savedPackage.id,
-		viewer: {
-			userId: user.mcpUser.userId,
-			username: user.username,
-		},
+		viewer: user.mcpUser,
 		scopes: validated.scopes,
 	})
 	if (

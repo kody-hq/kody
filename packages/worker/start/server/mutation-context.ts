@@ -98,7 +98,7 @@ export async function withWebsiteMutation<T>(
 	if (guestError) throw guestError
 	return withAccountWriteLease({
 		db: env.APP_DB,
-		stableUserId: personalOrgIdForPerson(user.mcpUser),
+		ownerId: personalOrgIdForPerson(user.mcpUser),
 		holder: 'website:server-function',
 		env,
 		write: () => write(context),

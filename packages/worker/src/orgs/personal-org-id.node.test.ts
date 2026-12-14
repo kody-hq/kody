@@ -29,18 +29,35 @@ test('personalOrgIdFromUserRow prefers a stored personal org id', () => {
 	).toBe(distinctOrgId)
 })
 
-test('personalOrgIdFromUserRow falls back to the person id while the column is empty', () => {
-	for (const personalOrgIdValue of [null, undefined, '', '   ']) {
-		expect(
-			personalOrgIdFromUserRow({
-				personal_org_id: personalOrgIdValue,
-				stable_user_id: `  ${personId}  `,
-			}),
-		).toBe(personId)
+const blankPersonalOrgFallbackSymbol = Symbol.for(
+	'kody.blankPersonalOrgIdFallback',
+)
+
+function withoutBlankStampFallback<T>(fn: () => T): T {
+	const store = globalThis as Record<symbol, unknown>
+	const previous = store[blankPersonalOrgFallbackSymbol]
+	store[blankPersonalOrgFallbackSymbol] = false
+	try {
+		return fn()
+	} finally {
+		store[blankPersonalOrgFallbackSymbol] = previous
 	}
+}
+
+test('personalOrgIdFromUserRow throws outside tests when the column is empty', () => {
+	withoutBlankStampFallback(() => {
+		for (const personalOrgIdValue of [null, undefined, '', '   ']) {
+			expect(() =>
+				personalOrgIdFromUserRow({
+					personal_org_id: personalOrgIdValue,
+					stable_user_id: `  ${personId}  `,
+				}),
+			).toThrow(/Missing users\.personal_org_id/)
+		}
+	})
 })
 
-test('personalOrgIdForPerson prefers a stamped personalOrgId', () => {
+test('personalOrgIdForPerson uses a stamped personalOrgId and throws outside tests when unstamped', () => {
 	const userId = personIdFromStored(personId)
 	expect(
 		personalOrgIdForPerson({
@@ -48,7 +65,14 @@ test('personalOrgIdForPerson prefers a stamped personalOrgId', () => {
 			personalOrgId: distinctOrgId as never,
 		}),
 	).toBe(distinctOrgId)
-	expect(personalOrgIdForPerson({ userId })).toBe(userId)
+	withoutBlankStampFallback(() => {
+		expect(() => personalOrgIdForPerson({ userId })).toThrow(
+			/Missing stamped personalOrgId/,
+		)
+		expect(() =>
+			personalOrgIdForPerson({ userId, personalOrgId: null }),
+		).toThrow(/Missing stamped personalOrgId/)
+	})
 })
 
 test('loadPersonalOrgIdForPerson reads users.personal_org_id', async () => {

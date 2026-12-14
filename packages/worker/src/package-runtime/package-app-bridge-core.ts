@@ -85,6 +85,9 @@ export class PackageAppBridgeCore {
 			executionOrigin: 'background',
 			user: {
 				userId: runsAs.personId,
+				...(runsAs.personalOrgId
+					? { personalOrgId: runsAs.personalOrgId }
+					: {}),
 				email: runsAs.email,
 				username: runsAs.username,
 				displayName: runsAs.displayName,

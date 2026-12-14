@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	AuthorizationError,
 	authorizeOrgWide,
@@ -372,10 +371,7 @@ export async function loadIntegrationPackageOptions(
 	user: AuthenticatedUser,
 	packageId?: string,
 ) {
-	const userId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const userId = user.request.org.id
 	const [packages, scope] = await Promise.all([
 		packageId
 			? listSavedPackagesByIds(env.APP_DB, {
@@ -417,10 +413,7 @@ export async function loadAccountIntegrationsData(
 	} | null
 	platformCatalog: Array<PlatformIntegrationCatalogItem>
 }> {
-	const userId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const userId = user.request.org.id
 	// The built-in catalog sees every connection: a name an unreadable
 	// connection holds cannot be connected again, so it is not offered.
 	const reads = {
@@ -529,10 +522,7 @@ export async function loadAccountOauthAppBySlug(
 	user: AuthenticatedUser,
 	slug: string,
 ): Promise<AccountOauthAppRecord | null> {
-	const userId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const userId = user.request.org.id
 	const app = await getOauthApp({ env, userId, slug })
 	if (!app) return null
 	const [joined, scope, marks] = await Promise.all([
@@ -594,7 +584,7 @@ async function resolveAccountIntegrationByName(
 	// a bring-your-own connection that already holds the name.
 	const joined = await getManagedJoinedIntegration({
 		env,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+		userId: user.request.org.id,
 		name,
 	})
 	if (joined) {
@@ -622,7 +612,7 @@ async function resolveAccountIntegrationByName(
 	if (options?.appSlug) {
 		const app = await getOauthApp({
 			env,
-			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			userId: user.request.org.id,
 			slug: options.appSlug,
 		})
 		if (app) {
@@ -631,10 +621,7 @@ async function resolveAccountIntegrationByName(
 		const [allSiblings, scope] = await Promise.all([
 			listJoinedIntegrations({
 				env,
-				userId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
+				userId: user.request.org.id,
 			}),
 			loadIntegrationReadScope(env, user),
 		])
@@ -654,7 +641,7 @@ async function resolveAccountIntegrationByName(
 	// client id across github/github-kent, shared google app, etc.).
 	const prefill = await findOauthAppForProviderSetup({
 		env,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+		userId: user.request.org.id,
 		name,
 	})
 	if (prefill) {
@@ -688,7 +675,7 @@ export async function loadExistingConnectionSummary(
 ): Promise<ConnectOauthExistingConnection | null> {
 	const joined = await getManagedJoinedIntegration({
 		env,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+		userId: user.request.org.id,
 		name,
 	})
 	if (!joined || !(await canReadConnection(env, user, joined))) return null
@@ -732,7 +719,7 @@ export async function hasStoredConnectClientSecret(
 	if (!record?.appSlug || record.platform) return false
 	const app = await getOauthAppBySlug({
 		db: env.APP_DB,
-		userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+		userId: user.request.org.id,
 		slug: record.appSlug,
 	})
 	return app?.hasClientSecret ?? false

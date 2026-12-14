@@ -1,6 +1,6 @@
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -295,7 +295,7 @@ async function* personalDeliveryChunks(input: {
 	const { subscriber, message, now, result } = input
 	const db = input.env.APP_DB
 	const subscriberPersonId = personIdFromStored(subscriber.stable_user_id)
-	const subscriptionUserId = personalOrgId(subscriberPersonId)
+	const subscriptionUserId = brandPersonKeyedOwner(subscriberPersonId)
 
 	// Read-only on the hot path: expired rows are filtered here and pruned by
 	// events/subscribe, which keeps each principal's row count bounded.

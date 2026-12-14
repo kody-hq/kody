@@ -7,7 +7,6 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import {
 	assertScopesAllowedForPlatformApp,
@@ -172,10 +171,7 @@ export async function startIntegrationDeviceConnect(
 		}
 	}
 
-	const ownerId = ownerIdFromCaller({
-		request: input.request,
-		user: input.mcpUser,
-	})
+	const ownerId = input.request.org.id
 	let clientSecret: string | null = null
 	const tokenExchangeStyle = resolveTokenExchangeStyle({
 		tokenUrl,
@@ -241,10 +237,7 @@ export async function pollIntegrationDeviceConnect(
 			httpStatus: 400,
 		}
 	}
-	const ownerId = ownerIdFromCaller({
-		request: input.request,
-		user: input.mcpUser,
-	})
+	const ownerId = input.request.org.id
 
 	// Completion receipt: persist already succeeded; a lost response retries here.
 	const existing = await loadDevicePendingSession({

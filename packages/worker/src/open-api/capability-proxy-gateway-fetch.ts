@@ -6,10 +6,8 @@ import {
 	credentialCallMapToJson,
 	type CredentialCallMap,
 } from '#worker/credentials/credential-call-map.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	capabilityProxyAuthenticatedFetchMaxBodyBytes,
 	serializeAuthenticatedFetchResponse,
@@ -150,7 +148,7 @@ export async function runCapabilityProxyGatewayFetch(input: {
 	callMap?: CredentialCallMap | null
 }): Promise<CapabilityProxyAuthenticatedFetchResult> {
 	const call = parseCapabilityProxyGatewayFetchArgs(input.args)
-	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
+	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
 		? await authorizeLocalExecutePackageBinding({
 				db: input.ctx.env.APP_DB,

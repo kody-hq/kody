@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -183,7 +183,7 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 						serveLocalExecutePackageGraph({
 							env: ctx.env,
 							baseUrl: ctx.callerContext.baseUrl,
-							userId: ownerIdFromCaller(ctx.callerContext),
+							userId: requireMcpRequest(ctx.callerContext).org.id,
 							actorUserId: ctx.callerContext.request?.actor?.userId ?? null,
 							code,
 							request: ctx.callerContext.request,

@@ -1965,7 +1965,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				.first<{ personal_org_id: string | null }>()
 			await endRunAccountWriteLease({
 				env: this.env,
-				stableUserId: personalOrgIdForPerson({
+				ownerId: personalOrgIdForPerson({
 					userId: lease.requester.userId as PersonId,
 					personalOrgId: (person?.personal_org_id ?? null) as OwnerId | null,
 				}),

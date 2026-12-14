@@ -104,7 +104,11 @@ test('connected agents API lists unique inbound clients and revokes every grant 
 		mockModule.readAuthenticatedAppUser.mockResolvedValue({
 			email: userOneSession.email,
 			emailVerified,
-			mcpUser: { userId: userOneSession.stableUserId },
+			mcpUser: {
+				userId: userOneSession.stableUserId,
+				personalOrgId: userOneSession.stableUserId,
+			},
+			request: { org: { id: userOneSession.stableUserId } },
 		})
 	signIn(true)
 	const cookie = await createAuthCookie(userOneSession, false)

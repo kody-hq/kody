@@ -30,7 +30,6 @@ import {
 	orgAuditWriterFromRequest,
 	recordOrgAuditEvent,
 } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type {
 	CredentialRawSignatureView,
 	CredentialRawSigningView,
@@ -177,7 +176,7 @@ export async function setCredentialRawSigning(input: {
 			403,
 		)
 	}
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	try {
 		const credential = await getOrgCredential(
 			input.env.APP_DB,

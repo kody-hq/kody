@@ -2,7 +2,7 @@ import { ProtocolError } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -102,7 +102,7 @@ export function requireMcpEventsSubscriptionScope(
 	// person-keyed (not personal org): subscription rows key on the OAuth
 	// principal (person id branded as OwnerId), not the personal org.
 	return {
-		userId: personalOrgId(user.userId),
+		userId: brandPersonKeyedOwner(user.userId),
 		teamOrgId:
 			request.org.id === personalOrgIdForPerson(user) ? null : request.org.id,
 	}

@@ -3,7 +3,7 @@ import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type { OrgGrantResourceType } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as MemoryService from '#mcp/memory/service.ts'
@@ -339,7 +339,7 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 	)
 	expect(mocks.searchMemoryRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
-			userId: personalOrgId(collaboratorPersonId),
+			userId: brandPersonKeyedOwner(collaboratorPersonId),
 			scope: { kind: 'all' },
 		}),
 	)
@@ -347,7 +347,7 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 	await metaMemorySearchCapability.handler({ query: 'q', limit: 5 }, owner)
 	expect(mocks.searchMemoryRecords).toHaveBeenLastCalledWith(
 		expect.objectContaining({
-			userId: personalOrgId(ownerPersonId),
+			userId: brandPersonKeyedOwner(ownerPersonId),
 			scope: { kind: 'all' },
 		}),
 	)
@@ -360,7 +360,7 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 	expect(got?.id).toBe(grantedMemoryId)
 	expect(mocks.getMemory).toHaveBeenLastCalledWith(
 		expect.objectContaining({
-			userId: personalOrgId(collaboratorPersonId),
+			userId: brandPersonKeyedOwner(collaboratorPersonId),
 		}),
 	)
 
