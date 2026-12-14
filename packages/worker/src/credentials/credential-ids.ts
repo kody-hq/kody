@@ -76,49 +76,15 @@ export function missingCredentialResource(
 
 type CredentialRow = {
 	id: string
+	kind: CredentialKind
 	name: string
 	live: number
 }
 
-const credentialQueries: ReadonlyArray<{
-	kind: CredentialKind
-	sql: (placeholders: string) => string
-}> = [
-	{
-		kind: 'secret',
-		sql: (placeholders) =>
-			`SELECT e.id AS id, e.name AS name,
-				(e.deleted_at IS NULL AND b.deleted_at IS NULL) AS live
-			FROM secret_entries e
-			JOIN secret_buckets b ON b.id = e.bucket_id
-			WHERE b.user_id = ? AND e.id IN (${placeholders})`,
-	},
-	{
-		kind: 'integration',
-		sql: (placeholders) =>
-			`SELECT id, name, (deleted_at IS NULL) AS live
-			FROM user_integrations
-			WHERE user_id = ? AND id IN (${placeholders})`,
-	},
-	{
-		kind: 'mcp-server',
-		sql: (placeholders) =>
-			`SELECT id, name, (deleted_at IS NULL) AS live
-			FROM mcp_server_settings
-			WHERE user_id = ? AND id IN (${placeholders})`,
-	},
-	{
-		kind: 'vault',
-		sql: (placeholders) =>
-			`SELECT id, provider_id AS name, (deleted_at IS NULL) AS live
-			FROM secret_provider_bindings
-			WHERE user_id = ? AND id IN (${placeholders})`,
-	},
-]
-
 /**
- * Credentials of `orgId` by id, live or soft-deleted. Ids that name no
- * credential in the org are absent. Throws when one id names two rows.
+ * Credentials of `orgId` by id, live or soft-deleted, read from the
+ * `credentials` identity table (migration 0416). Ids that name no credential
+ * in the org are absent.
  */
 export async function listOrgCredentialsByIds(
 	db: D1Database,
@@ -128,28 +94,21 @@ export async function listOrgCredentialsByIds(
 	const credentials = new Map<string, OrgCredential>()
 	const unique = [...new Set(ids.filter(Boolean))]
 	for (const chunk of chunkArray(unique, maxD1BoundParameters - 1)) {
-		const placeholders = chunk.map(() => '?').join(', ')
-		const results = await Promise.all(
-			credentialQueries.map(async (query) => {
-				const result = await db
-					.prepare(query.sql(placeholders))
-					.bind(orgId, ...chunk)
-					.all<CredentialRow>()
-				return { kind: query.kind, rows: result.results ?? [] }
-			}),
-		)
-		for (const { kind, rows } of results) {
-			for (const row of rows) {
-				if (credentials.has(row.id)) {
-					throw new Error(`Credential id ${row.id} names more than one row.`)
-				}
-				credentials.set(row.id, {
-					id: row.id,
-					kind,
-					name: row.name,
-					live: Boolean(row.live),
-				})
-			}
+		const result = await db
+			.prepare(
+				`SELECT id, kind, name, (deleted_at IS NULL) AS live
+				FROM credentials
+				WHERE org_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`,
+			)
+			.bind(orgId, ...chunk)
+			.all<CredentialRow>()
+		for (const row of result.results ?? []) {
+			credentials.set(row.id, {
+				id: row.id,
+				kind: row.kind,
+				name: row.name,
+				live: Boolean(row.live),
+			})
 		}
 	}
 	return credentials
