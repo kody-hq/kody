@@ -2,6 +2,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
 	pacedD1BackupSchemaVersion,
+	pacedD1PrimaryKeySchemaVersion,
 	pacedD1ForceFullBaseRequestKey,
 	pacedD1ForcesFullBase,
 	type PacedD1NightManifest,
@@ -27,11 +28,13 @@ import {
 	sha256HexOfBytes,
 	sha256HexOfText,
 	type PacedD1IndexEntry,
+	type PacedD1EncodedCell,
 } from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import {
 	buildPacedD1NightManifest,
 	createMemoryPacedD1IndexReader,
 	discoverPacedD1Schema,
+	pacedD1WalkColumns,
 	resolvePacedD1TableMode,
 	summarizePacedQueryMs,
 	walkPacedD1Table,
@@ -1084,14 +1087,22 @@ async function workSourceTick(input: {
 		remainingTables.length > 0 && progress.walkComplete
 	delete progress.readyManifestSha256
 	if (invalidateWalkComplete) delete progress.walkComplete
+	const currentTable = remainingTables.find(
+		(table) => table.name === progress.currentTable,
+	)
 	if (
 		progress.currentTable &&
-		!remainingTables.some((table) => table.name === progress.currentTable)
+		(!currentTable ||
+			((currentTable.keyKind === 'primary' ||
+				progress.currentTableSchemaHash !== undefined) &&
+				currentTable.schemaHash !== progress.currentTableSchemaHash))
 	) {
 		progress = {
 			...progress,
 			currentTable: null,
+			currentTableSchemaHash: undefined,
 			lastRowid: null,
+			lastKey: undefined,
 			partialUpserts: 0,
 			partialDeletes: 0,
 			partialCount: 0,
@@ -1167,7 +1178,9 @@ async function workSourceTick(input: {
 			...progress,
 			completedTables: [...progress.completedTables, name],
 			currentTable: null,
+			currentTableSchemaHash: undefined,
 			lastRowid: null,
+			lastKey: undefined,
 			partialUpserts: 0,
 			partialDeletes: 0,
 			partialCount: 0,
@@ -1262,6 +1275,7 @@ async function workSourceTick(input: {
 		}
 
 		const prevTable = prev?.manifest.tables[table.name]
+		const primary = table.keyKind === 'primary'
 		const mode = resolvePacedD1TableMode({
 			day: input.day,
 			tableSchemaHash: table.schemaHash,
@@ -1269,13 +1283,16 @@ async function workSourceTick(input: {
 			forceFullBase: meta.forceFullBase,
 		})
 
-		// Mid-table resume: lastRowid set. Walk-complete-pending-finalize:
-		// currentTable set, lastRowid null, partCount > 0 (before-finalize
+		// Mid-table resume: keyset cursor set. Walk-complete-pending-finalize:
+		// currentTable set, no keyset cursor, partCount > 0 (before-finalize
 		// flushed trailing deletes; must not re-walk or those D lines duplicate).
 		const sameTable = progress.currentTable === table.name
+		const hasCursor =
+			sameTable &&
+			(progress.lastRowid !== null || progress.lastKey !== undefined)
 		const walkCompletePendingFinalize =
-			sameTable && progress.lastRowid === null && progress.partCount > 0
-		const resuming = sameTable && progress.lastRowid !== null
+			sameTable && !hasCursor && progress.partCount > 0
+		const resuming = hasCursor
 		let partCount = sameTable ? progress.partCount : 0
 		const writer = createTickTableWriter()
 		const resumePrevIndexPart = resuming ? progress.prevIndexPart : 0
@@ -1289,6 +1306,7 @@ async function workSourceTick(input: {
 		const flushBufferedPart = async (
 			cursor: {
 				lastRowid: number | null
+				lastKey?: Array<PacedD1EncodedCell>
 				pageSize: number
 				count: number
 				checksum: string
@@ -1312,13 +1330,18 @@ async function workSourceTick(input: {
 			partCount += 1
 			tickBytesFlushed += partBytes
 			writer.clear()
-			// Persist after every part. Mid-walk keeps lastRowid for resume.
-			// before-finalize clears lastRowid so a crash cannot re-emit the
+			// Persist after every part. Mid-walk keeps the resume cursor.
+			// before-finalize clears the cursor so a crash cannot re-emit the
 			// trailing delete lines already in this part.
 			progress = {
 				...progress,
+				schemaVersion: primary
+					? pacedD1PrimaryKeySchemaVersion
+					: progress.schemaVersion,
 				currentTable: table.name,
+				currentTableSchemaHash: primary ? table.schemaHash : undefined,
 				lastRowid: persistMode === 'walk-complete' ? null : cursor.lastRowid,
+				lastKey: persistMode === 'walk-complete' ? undefined : cursor.lastKey,
 				pageSize: cursor.pageSize,
 				partialCount: cursor.count,
 				partialChecksum: cursor.checksum,
@@ -1343,13 +1366,14 @@ async function workSourceTick(input: {
 				table: table.name,
 				partCount,
 			})
-			const selCols = ['__rowid', ...table.cols]
+			const selCols = pacedD1WalkColumns(table)
 			const tableManifest: PacedD1TableManifest = {
 				mode,
 				schemaHash: table.schemaHash,
 				sql: table.sql,
 				cols: selCols,
-				pk: ['rowid'],
+				pk: table.pk,
+				...(table.keyKind ? { keyKind: table.keyKind } : {}),
 				declaredPk: table.declaredPk,
 				count: progress.partialCount,
 				checksum: progress.partialChecksum,
@@ -1374,6 +1398,9 @@ async function workSourceTick(input: {
 		}
 
 		const hostWalkerOpts = input.walkerOpts ?? {}
+		let pageSize = sameTable
+			? progress.pageSize
+			: (hostWalkerOpts.minPage ?? 50)
 		const result = await walkPacedD1Table({
 			db: input.db as PacedD1Database,
 			table,
@@ -1396,6 +1423,7 @@ async function workSourceTick(input: {
 					: null,
 			writer,
 			startAfterRowid: resuming ? progress.lastRowid : null,
+			startAfterKey: resuming ? progress.lastKey : undefined,
 			initialPageSize: sameTable ? progress.pageSize : undefined,
 			partial: resuming
 				? {
@@ -1411,7 +1439,23 @@ async function workSourceTick(input: {
 				budgetBytes: hostWalkerOpts.budgetBytes ?? tickByteBudget,
 				shouldStop: () =>
 					stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
+				onQueryError: (info) => {
+					pageSize = info.pageSize
+					hostWalkerOpts.onQueryError?.(info)
+					if (info.deferred) {
+						console.warn('dr_d1_paced_walk_deferred', {
+							binding: input.source.binding,
+							table: table.name,
+							pageSize,
+							errorMessage:
+								info.error instanceof Error
+									? info.error.message
+									: String(info.error),
+						})
+					}
+				},
 				onPage: async (info) => {
+					pageSize = info.pageSize
 					await hostWalkerOpts.onPage?.(info)
 					const overCap = writer.bufferedBytes >= partMaxBytes
 					const beforeFinalize = info.phase === 'before-finalize'
@@ -1421,7 +1465,7 @@ async function workSourceTick(input: {
 						await flushBufferedPart(info, 'walk-complete')
 						return
 					}
-					if (info.lastRowid !== null) {
+					if (info.lastRowid !== null || info.lastKey) {
 						await flushBufferedPart(info, 'resume')
 						return
 					}
@@ -1430,6 +1474,12 @@ async function workSourceTick(input: {
 					await flushBufferedPart(info, 'walk-complete')
 				},
 			},
+		}).catch((error: unknown) => {
+			if (error instanceof D1PacedBackupLeaseLostError) throw error
+			throw new Error(
+				`paced D1 walk failed: source=${input.source.binding} table=${table.name} pageSize=${pageSize}: ${error instanceof Error ? error.message : String(error)}`,
+				{ cause: error },
+			)
 		})
 
 		meta.queries += result.queries
@@ -1451,6 +1501,7 @@ async function workSourceTick(input: {
 						}
 					: {
 							lastRowid: result.lastRowid,
+							lastKey: result.lastKey,
 							pageSize: result.pageSize,
 							count: result.count,
 							checksum: result.checksum,
@@ -1466,8 +1517,13 @@ async function workSourceTick(input: {
 			// retry). Progress is the resume commit point and must land after.
 			progress = {
 				...progress,
+				schemaVersion: primary
+					? pacedD1PrimaryKeySchemaVersion
+					: progress.schemaVersion,
 				currentTable: table.name,
+				currentTableSchemaHash: primary ? table.schemaHash : undefined,
 				lastRowid: result.lastRowid,
+				lastKey: result.lastKey,
 				pageSize: result.pageSize,
 				partialCount: result.count,
 				partialChecksum: result.checksum,

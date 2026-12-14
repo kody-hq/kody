@@ -1,5 +1,6 @@
 import {
 	addPacedD1Checksum,
+	bindPacedD1PrimaryKey,
 	comparePacedD1Key,
 	encodePacedD1Cell,
 	formatPacedD1DeleteLine,
@@ -8,6 +9,7 @@ import {
 	hashPacedD1RowLine,
 	parsePacedD1IndexLine,
 	pacedD1RowLine,
+	pacedD1ArtifactKey,
 	sha256HexOfText,
 	type PacedD1EncodedCell,
 	type PacedD1IndexEntry,
@@ -23,6 +25,7 @@ import {
 	pacedD1BackupDefaultTargetPageMs,
 	pacedD1BackupSchemaVersion,
 	pacedD1BackupSkipTables,
+	pacedD1PrimaryKeySchemaVersion,
 	pacedD1ForcesFullBase,
 	pacedD1RetentionTierForDay,
 	type PacedD1NightManifest,
@@ -31,11 +34,19 @@ import {
 	type PacedD1TableManifest,
 	type PacedD1TableMode,
 } from './backup-d1-paced.ts'
+import { isRetryableD1StorageUnavailabilityError } from './d1-retry.ts'
+import { maxD1BoundParameters } from './chunk.ts'
 import { quoteSqlIdentifier } from './sql-literals.ts'
 
 export type PacedD1QueryMeta = {
 	duration?: number
 	rows_read?: number
+}
+
+export function pacedD1KeysetPredicate(order: string, values: Array<string>) {
+	return values.length === 1
+		? `${order} > ${values[0]}`
+		: `(${order}) > (${values.join(', ')})`
 }
 
 export type PacedD1QueryResult = {
@@ -60,9 +71,13 @@ export type PacedD1DiscoveredTable = {
 	sql: string
 	cols: Array<string>
 	declaredPk: Array<string>
-	/** Always `['rowid']` — sidesteps nullable / composite declared PKs. */
-	pk: Array<'rowid'>
+	pk: Array<string>
+	keyKind?: 'primary'
 	schemaHash: string
+}
+
+export function pacedD1WalkColumns(table: PacedD1DiscoveredTable) {
+	return table.keyKind === 'primary' ? table.cols : ['__rowid', ...table.cols]
 }
 
 export type PacedD1SchemaSnapshot = {
@@ -89,6 +104,7 @@ export type PacedD1WalkPageCursor = {
 	rows: number
 	page: number
 	lastRowid: number | null
+	lastKey?: Array<PacedD1EncodedCell>
 	pageSize: number
 	count: number
 	checksum: string
@@ -115,6 +131,12 @@ export type PacedD1WalkerOptions = {
 	sleep?: (ms: number) => Promise<void>
 	now?: () => number
 	onPage?: (info: PacedD1WalkPageCursor) => void | Promise<void>
+	onQueryError?: (info: {
+		table: string
+		pageSize: number
+		error: unknown
+		deferred: boolean
+	}) => void
 	/** Checked between pages; when true, return a resumable partial result. */
 	shouldStop?: () => boolean
 }
@@ -131,6 +153,7 @@ export type PacedD1TableWalkInput = {
 	writer: PacedD1TableArtifactWriter
 	/** Resume after this rowid (exclusive). */
 	startAfterRowid?: number | null
+	startAfterKey?: Array<PacedD1EncodedCell>
 	initialPageSize?: number
 	partial?: {
 		count: number
@@ -153,7 +176,8 @@ export type PacedD1TableWalkResult =
 	  }
 	| {
 			done: false
-			lastRowid: number
+			lastRowid: number | null
+			lastKey?: Array<PacedD1EncodedCell>
 			pageSize: number
 			count: number
 			checksum: string
@@ -184,6 +208,16 @@ export async function discoverPacedD1Schema(
 		.bind()
 		.all()
 	const tables: Array<PacedD1DiscoveredTable> = []
+	const withoutRowid = new Set(
+		(
+			await db
+				.prepare(
+					"SELECT name FROM pragma_table_list WHERE schema = 'main' AND wr = 1",
+				)
+				.bind()
+				.all()
+		).results.map((row) => String(row.name)),
+	)
 	for (const row of master.results) {
 		if (row.type !== 'table') continue
 		const name = String(row.name)
@@ -198,12 +232,62 @@ export async function discoverPacedD1Schema(
 			.sort((a, b) => Number(a.pk) - Number(b.pk))
 			.map((col) => String(col.name))
 		const sql = String(row.sql)
+		const primary = withoutRowid.has(name)
+		if (primary) {
+			if (!name.length || declaredPk.length >= maxD1BoundParameters)
+				throw new Error(
+					`paced D1 cannot page primary key for table ${JSON.stringify(name)}`,
+				)
+			const order = (
+				await db
+					.prepare(
+						`SELECT x.name, x.coll, x."desc" AS descending
+				 FROM pragma_index_list(?) AS i JOIN pragma_index_xinfo(i.name) AS x
+				 WHERE i.origin = 'pk' AND x."key" = 1 ORDER BY x.seqno`,
+					)
+					.bind(name)
+					.all()
+			).results
+			if (
+				!declaredPk.length ||
+				order.length !== declaredPk.length ||
+				order.some(
+					(key, index) =>
+						key.name !== declaredPk[index] ||
+						key.coll !== 'BINARY' ||
+						key.descending !== 0,
+				)
+			)
+				throw new Error(`paced D1 unsupported primary key order: ${name}`)
+			if (/\bCOLLATE\b/i.test(sql)) {
+				const order = declaredPk.map(quoteSqlIdentifier).join(', ')
+				const placeholders = declaredPk.map(() => '?')
+				const plan = await db
+					.prepare(
+						`EXPLAIN QUERY PLAN SELECT 1 FROM ${quoteSqlIdentifier(name)} WHERE ${pacedD1KeysetPredicate(order, placeholders)} ORDER BY ${order} LIMIT 1`,
+					)
+					.bind(...placeholders.map(() => null))
+					.all()
+				if (
+					!plan.results.some((row) =>
+						/USING PRIMARY KEY/i.test(String(row.detail)),
+					) ||
+					plan.results.some((row) =>
+						/\b(?:SCAN|TEMP B-TREE)\b/i.test(String(row.detail)),
+					)
+				)
+					throw new Error(
+						`paced D1 primary key cannot be paged in index order: ${name}`,
+					)
+			}
+		}
 		tables.push({
 			name,
 			sql,
 			cols,
 			declaredPk,
-			pk: ['rowid'],
+			pk: primary ? declaredPk : ['rowid'],
+			...(primary ? { keyKind: 'primary' as const } : {}),
 			schemaHash: await hashPacedD1Text(sql),
 		})
 	}
@@ -340,6 +424,17 @@ export async function walkPacedD1Table(
 	let upserts = input.partial?.upserts ?? 0
 	let deletes = input.partial?.deletes ?? 0
 	let lastRowid = input.startAfterRowid ?? null
+	let lastKey = input.startAfterKey
+	const primaryKey =
+		input.table.keyKind === 'primary' ? input.table.pk : undefined
+	if (lastKey) {
+		if (!primaryKey)
+			throw new Error('primary-key cursor on paced D1 rowid table')
+		pacedD1ArtifactKey(lastKey, primaryKey)
+	}
+	if (primaryKey && lastRowid !== null)
+		throw new Error('rowid cursor on paced D1 primary-key table')
+	const cursorKey = () => lastKey ?? (lastRowid === null ? null : [lastRowid])
 	let page = input.initialPageSize ?? minPage
 	let queries = 0
 	let rowsRead = 0
@@ -351,19 +446,21 @@ export async function walkPacedD1Table(
 	// (the host seeks to the persisted part). Keys at or below the cursor were
 	// already merge-joined (matched or deleted) in the earlier partial; skip
 	// them without emitting another D line.
-	if (input.mode === 'delta' && lastRowid !== null) {
+	const resumeKey = cursorKey()
+	if (input.mode === 'delta' && resumeKey !== null) {
 		while (true) {
 			const prev = await idx.peek()
 			if (!prev) break
-			const prevRowid = Number(prev.k[0])
-			if (!(prevRowid <= lastRowid)) break
+			if (primaryKey) pacedD1ArtifactKey(prev.k, primaryKey)
+			if (comparePacedD1Key(prev.k, resumeKey) > 0) break
 			idx.take()
 		}
 	}
 
-	const selCols = ['__rowid', ...input.table.cols]
+	const selCols = pacedD1WalkColumns(input.table)
+	const keyIndexes = primaryKey?.map((col) => selCols.indexOf(col))
 	const colList = [
-		`rowid AS __rowid`,
+		...(primaryKey ? [] : [`rowid AS __rowid`]),
 		...input.table.cols.map((col) => quoteSqlIdentifier(col)),
 	].join(', ')
 
@@ -377,7 +474,8 @@ export async function walkPacedD1Table(
 		{ done: false }
 	> => ({
 		done: false,
-		lastRowid: lastRowid!,
+		lastRowid,
+		...(lastKey ? { lastKey } : {}),
 		pageSize: page,
 		count,
 		checksum,
@@ -392,7 +490,7 @@ export async function walkPacedD1Table(
 
 	while (true) {
 		if (
-			lastRowid !== null &&
+			cursorKey() !== null &&
 			((opts.budgetMs !== undefined && now() - started >= opts.budgetMs) ||
 				(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
 				opts.shouldStop?.() === true)
@@ -400,15 +498,33 @@ export async function walkPacedD1Table(
 			return partialResult()
 		}
 
-		const sql =
-			lastRowid === null
-				? `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table.name)} ORDER BY rowid LIMIT ?`
-				: `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table.name)} WHERE rowid > ? ORDER BY rowid LIMIT ?`
-		const bound =
-			lastRowid === null
-				? input.db.prepare(sql).bind(page)
-				: input.db.prepare(sql).bind(lastRowid, page)
-		const res = await bound.all()
+		const key = cursorKey()
+		const order = primaryKey?.map(quoteSqlIdentifier).join(', ') ?? 'rowid'
+		const where = key
+			? ` WHERE ${pacedD1KeysetPredicate(
+					order,
+					key.map(() => '?'),
+				)}`
+			: ''
+		const sql = `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table.name)}${where} ORDER BY ${order} LIMIT ?`
+		let res: PacedD1QueryResult
+		try {
+			res = await input.db
+				.prepare(sql)
+				.bind(...(key ? bindPacedD1PrimaryKey(key) : []), page)
+				.all()
+		} catch (error) {
+			const deferred = isRetryableD1StorageUnavailabilityError(error)
+			opts.onQueryError?.({
+				table: input.table.name,
+				pageSize: page,
+				error,
+				deferred,
+			})
+			if (!deferred) throw error
+			page = Math.max(1, Math.floor(page / 2))
+			return partialResult()
+		}
 		queries++
 		const durationMs = res.meta?.duration ?? 0
 		d1RowsRead += res.meta?.rows_read ?? 0
@@ -419,7 +535,10 @@ export async function walkPacedD1Table(
 
 		for (const obj of rows) {
 			const vals = selCols.map((col) => encodePacedD1Cell(obj[col]))
-			const k: Array<PacedD1EncodedCell> = [vals[0]!]
+			const k = keyIndexes
+				? keyIndexes.map((index) => vals[index]!)
+				: [vals[0]!]
+			if (primaryKey) pacedD1ArtifactKey(k, primaryKey)
 			const line = pacedD1RowLine(vals)
 			pageBytes += line.length
 			const h = await hashPacedD1RowLine(line)
@@ -431,6 +550,7 @@ export async function walkPacedD1Table(
 			while (true) {
 				const prev = await idx.peek()
 				if (!prev) break
+				if (primaryKey) pacedD1ArtifactKey(prev.k, primaryKey)
 				const cmp = comparePacedD1Key(prev.k, k)
 				if (cmp < 0) {
 					await emitDelete(idx.take().k)
@@ -448,7 +568,8 @@ export async function walkPacedD1Table(
 				upserts++
 				bytesOut += line.length
 			}
-			lastRowid = Number(vals[0])
+			if (primaryKey) lastKey = k
+			else lastRowid = Number(vals[0])
 		}
 
 		await opts.onPage?.({
@@ -457,6 +578,7 @@ export async function walkPacedD1Table(
 			rows: rows.length,
 			page,
 			lastRowid,
+			...(lastKey ? { lastKey } : {}),
 			pageSize: page,
 			count,
 			checksum,
@@ -466,7 +588,7 @@ export async function walkPacedD1Table(
 		})
 
 		if (
-			lastRowid !== null &&
+			cursorKey() !== null &&
 			((opts.budgetMs !== undefined && now() - started >= opts.budgetMs) ||
 				(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
 				opts.shouldStop?.() === true)
@@ -476,7 +598,9 @@ export async function walkPacedD1Table(
 
 		if (rows.length < page) {
 			while (await idx.peek()) {
-				await emitDelete(idx.take().k)
+				const key = idx.take().k
+				if (primaryKey) pacedD1ArtifactKey(key, primaryKey)
+				await emitDelete(key)
 			}
 			// Allow the host to flush the last part before finalize hashes the
 			// (hopefully empty/small) residual buffer.
@@ -486,6 +610,7 @@ export async function walkPacedD1Table(
 				rows: rows.length,
 				page,
 				lastRowid,
+				...(lastKey ? { lastKey } : {}),
 				pageSize: page,
 				count,
 				checksum,
@@ -501,7 +626,8 @@ export async function walkPacedD1Table(
 					schemaHash: input.table.schemaHash,
 					sql: input.table.sql,
 					cols: selCols,
-					pk: ['rowid'],
+					pk: input.table.pk,
+					...(input.table.keyKind ? { keyKind: input.table.keyKind } : {}),
 					declaredPk: input.table.declaredPk,
 					count,
 					checksum,
@@ -580,7 +706,11 @@ export async function buildPacedD1NightManifest(input: {
 	shadow: boolean
 }): Promise<{ manifest: PacedD1NightManifest; sha256: string }> {
 	const manifest: PacedD1NightManifest = {
-		schemaVersion: pacedD1BackupSchemaVersion,
+		schemaVersion: Object.values(input.tables).some(
+			(table) => table.keyKind === 'primary',
+		)
+			? pacedD1PrimaryKeySchemaVersion
+			: pacedD1BackupSchemaVersion,
 		databaseName: input.databaseName,
 		databaseId: input.databaseId,
 		day: input.day,

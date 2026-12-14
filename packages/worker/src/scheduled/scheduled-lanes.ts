@@ -488,7 +488,23 @@ export async function runScheduledLaneWithFailureIsolation(input: {
 			)
 			return 'd1_lock_contention'
 		}
-		console.error(`scheduled_lane_failed lane=${input.message.lane}`, error)
+		console.error(
+			`scheduled_lane_failed lane=${input.message.lane}`,
+			{
+				errorName: error instanceof Error ? error.name : 'Unknown',
+				errorMessage:
+					error instanceof Error ||
+					(error !== null &&
+						typeof error === 'object' &&
+						'message' in error &&
+						typeof error.message === 'string')
+						? error.message
+						: typeof error === 'string'
+							? error
+							: 'Unknown thrown value',
+			},
+			error,
+		)
 		Sentry.withScope((scope) => {
 			scope.setTag('scheduled.lane', input.message.lane)
 			scope.setContext('scheduled', {

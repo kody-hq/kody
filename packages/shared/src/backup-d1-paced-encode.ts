@@ -18,6 +18,53 @@ export type PacedD1IndexEntry = {
 	k: Array<PacedD1EncodedCell>
 }
 
+export function isPacedD1PrimaryKey(
+	value: unknown,
+): value is Array<PacedD1EncodedCell> {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.every(
+			(cell: unknown) =>
+				typeof cell === 'string' ||
+				(typeof cell === 'number' &&
+					Number.isFinite(cell) &&
+					(!Number.isInteger(cell) || Number.isSafeInteger(cell))) ||
+				(typeof cell === 'object' &&
+					cell !== null &&
+					'$b' in cell &&
+					typeof cell.$b === 'string' &&
+					/^([A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+						cell.$b,
+					)),
+		)
+	)
+}
+
+export function pacedD1ArtifactKey(
+	key: Array<PacedD1EncodedCell>,
+	primaryKey?: ReadonlyArray<string>,
+): number | string {
+	if (primaryKey) {
+		if (key.length !== primaryKey.length || !isPacedD1PrimaryKey(key))
+			throw new Error('invalid paced D1 primary key')
+		return JSON.stringify(key)
+	}
+	if (
+		key.length !== 1 ||
+		typeof key[0] !== 'number' ||
+		!Number.isSafeInteger(key[0])
+	)
+		throw new Error('invalid paced D1 rowid key')
+	return key[0]
+}
+
+export function bindPacedD1PrimaryKey(key: Array<PacedD1EncodedCell>) {
+	return key.map((cell) =>
+		typeof cell === 'object' && cell !== null ? base64ToBytes(cell.$b) : cell,
+	)
+}
+
 function rank(value: PacedD1EncodedCell): number {
 	if (value === null) return 0
 	if (typeof value === 'number' || typeof value === 'bigint') return 1

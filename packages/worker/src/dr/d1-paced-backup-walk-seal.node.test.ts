@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import {
 	pacedD1RetentionTierForDay,
@@ -8,11 +9,24 @@ import {
 	pacedD1StagingProgressKey,
 	pacedD1StagingManifestKey,
 	parsePacedD1NightManifest,
+	parsePacedD1ProgressCursor,
 } from '@kody-internal/shared/backup-d1-paced.ts'
 import {
 	loadVerifiedPacedD1NightChain,
 	streamSealedPacedD1TableLines,
 } from '@kody-internal/shared/backup-d1-paced-read.ts'
+import {
+	pacedD1TargetPageSql,
+	planPacedD1Restore,
+	runPacedD1RestoreUnit,
+	scanPacedD1TargetPage,
+	type PacedD1TargetScan,
+} from '@kody-internal/shared/backup-d1-paced-materialize.ts'
+import {
+	createMemoryPacedD1TableWriter,
+	discoverPacedD1Schema,
+	walkPacedD1Table,
+} from '@kody-internal/shared/backup-d1-paced-walker.ts'
 import {
 	d1PacedBackupRunTimeBudgetMs,
 	d1PacedBackupTickByteBudget,
@@ -20,6 +34,8 @@ import {
 	runD1PacedBackupWatchdogTick,
 } from '#worker/dr/d1-paced-backup.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { readSealedPacedNight } from '../../../backup-control-plane/seal-full-backup.ts'
 import {
 	appId,
@@ -33,9 +49,263 @@ import {
 	createAppD1,
 	sourcesJson,
 	seedNarrowItems,
+	runNightToSeal,
 } from './d1-paced-backup.test-support.ts'
 
 const sunday = '2026-10-25'
+
+test('resumes a composite key after D1 overload and restores full plus delta', async () => {
+	consoleWarn.mockImplementation(() => {})
+	const { client } = createMemoryS3()
+	using sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`
+		CREATE TABLE entries (
+			tenant TEXT, id INTEGER, payload TEXT, PRIMARY KEY (tenant, id)
+		) WITHOUT ROWID;
+		INSERT INTO entries VALUES ('a', 1, 'delete'), ('a', 2, 'old'), ('b', 1, 'keep');
+	`)
+	const db = createAppD1(sqlite)
+	const prepare = db.prepare.bind(db)
+	let fail = true
+	let deterministic = false
+	const pageSizes: Array<unknown> = []
+	vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (!sql.includes('FROM "entries"')) return statement
+		const bind = statement.bind.bind(statement)
+		return Object.assign(statement, {
+			bind(...params: Array<unknown>) {
+				pageSizes.push(params.at(-1))
+				if (deterministic) throw new Error('D1_ERROR: no such column: test')
+				if (fail && pageSizes.length === 2)
+					throw new Error(
+						'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+					)
+				return bind(...params)
+			},
+		})
+	})
+	const env = createEnv({ APP_DB: db })
+	const tick = {
+		env,
+		day: sunday,
+		now: new Date(`${sunday}T01:10:00Z`),
+		s3: client,
+		walkerOpts: { ...fastWalker, minPage: 2, maxPage: 2 },
+	}
+	await expect(runD1PacedBackupTick(tick)).resolves.toMatchObject({
+		nightsSealed: 0,
+	})
+	const progress = await client.getText(
+		pacedD1StagingProgressKey(sunday, 'kody'),
+	)
+	expect(parsePacedD1ProgressCursor(JSON.parse(progress!.text))).toMatchObject({
+		schemaVersion: 2,
+		currentTable: 'entries',
+		lastRowid: null,
+		lastKey: ['a', 2],
+		partialCount: 2,
+		pageSize: 1,
+	})
+	expect(pageSizes).toEqual([2, 2])
+	expect(consoleWarn).toHaveBeenCalledWith('dr_d1_paced_walk_deferred', {
+		binding: 'APP_DB',
+		table: 'entries',
+		pageSize: 2,
+		errorMessage:
+			'D1_ERROR: D1 DB is overloaded. Requests queued for too long.',
+	})
+	fail = false
+	deterministic = true
+	await expect(runD1PacedBackupTick(tick)).rejects.toThrow(
+		'paced D1 walk failed: source=APP_DB table=entries pageSize=1: D1_ERROR: no such column: test',
+	)
+	expect(
+		await client.getText(pacedD1StagingManifestKey(sunday, 'kody')),
+	).toBeNull()
+	deterministic = false
+	await runNightToSeal({ env, client, day: sunday })
+	expect(pageSizes.slice(2, 4)).toEqual([1, 1])
+
+	sqlite.exec(`
+		DELETE FROM entries WHERE tenant = 'a' AND id = 1;
+		UPDATE entries SET payload = 'updated' WHERE tenant = 'a' AND id = 2;
+		INSERT INTO entries VALUES ('b', 2, 'insert');
+	`)
+	const monday = '2026-10-26'
+	await runNightToSeal({ env, client, day: monday })
+	const source = { name: 'kody', id: appId }
+	const chain = await loadVerifiedPacedD1NightChain({
+		reader: client,
+		source,
+		day: monday,
+	})
+	expect(
+		chain.map(({ manifest }) => [
+			manifest.schemaVersion,
+			manifest.tables.entries!.mode,
+		]),
+	).toEqual([
+		[2, 'full'],
+		[2, 'delta'],
+	])
+	const tip = chain[1]!.manifest.tables.entries!
+	expect(tip).toMatchObject({ pk: ['tenant', 'id'], upserts: 2, deletes: 1 })
+	expect(() =>
+		parsePacedD1NightManifest({ ...chain[1]!.manifest, schemaVersion: 1 }),
+	).toThrow('invalid versioned shape')
+	expect(() =>
+		parsePacedD1NightManifest({
+			...chain[1]!.manifest,
+			tables: { entries: { ...tip, pk: ['tenant'] } },
+		}),
+	).toThrow('invalid versioned shape')
+
+	using target = new DatabaseSync(':memory:')
+	const units = await planPacedD1Restore({
+		reader: client,
+		source,
+		chain,
+		partsPerUnit: 1,
+	})
+	for (const unit of units) {
+		await runPacedD1RestoreUnit({
+			reader: client,
+			source,
+			chain,
+			unit,
+			maxChunkBytes: 50_000,
+			importChunk: async (sql) => {
+				target.exec(sql)
+			},
+		})
+	}
+	expect(
+		target.prepare('SELECT * FROM entries ORDER BY tenant, id').all(),
+	).toEqual([
+		{ tenant: 'a', id: 2, payload: 'updated' },
+		{ tenant: 'b', id: 1, payload: 'keep' },
+		{ tenant: 'b', id: 2, payload: 'insert' },
+	])
+	let scan: PacedD1TargetScan = {
+		count: 0,
+		checksum: '0'.repeat(16),
+		done: false,
+		lastRowid: null,
+	}
+	for (let page = 0; page < 4 && !scan.done; page += 1) {
+		const rows = target
+			.prepare(
+				pacedD1TargetPageSql({
+					table: 'entries',
+					cols: tip.cols,
+					afterRowid: null,
+					afterKey: scan.lastKey,
+					primaryKey: tip.pk,
+					limit: 1,
+				}),
+			)
+			.all()
+		scan = await scanPacedD1TargetPage({
+			cols: tip.cols,
+			primaryKey: tip.pk,
+			scan,
+			rows,
+			limit: 1,
+		})
+	}
+	expect(scan).toMatchObject({
+		done: true,
+		count: tip.count,
+		checksum: tip.checksum,
+	})
+})
+
+test('a changed primary key restarts a partial table, including a quoted whitespace name', async () => {
+	const { client } = createMemoryS3()
+	using sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`
+		CREATE TABLE " " (a INTEGER, b INTEGER, PRIMARY KEY(a, b)) WITHOUT ROWID;
+		INSERT INTO " " VALUES (1, 2), (2, 1);
+	`)
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	await runD1PacedBackupTick({
+		env,
+		s3: client,
+		now: new Date(`${sunday}T01:10:00Z`),
+		walkerOpts: { ...fastWalker, minPage: 1, maxPage: 1, budgetMs: 0 },
+	})
+	const progress = await client.getText(
+		pacedD1StagingProgressKey(sunday, 'kody'),
+	)
+	expect(parsePacedD1ProgressCursor(JSON.parse(progress!.text))).toMatchObject({
+		currentTable: ' ',
+		currentTableSchemaHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+		lastKey: [1, 2],
+		partCount: 1,
+	})
+	sqlite.exec(`
+		ALTER TABLE " " RENAME TO entries_old;
+		CREATE TABLE " " (a INTEGER, b INTEGER, PRIMARY KEY(b, a)) WITHOUT ROWID;
+		INSERT INTO " " SELECT a, b FROM entries_old;
+		DROP TABLE entries_old;
+	`)
+	await runNightToSeal({ env, client, day: sunday })
+	const source = { name: 'kody', id: appId }
+	const [base] = await loadVerifiedPacedD1NightChain({
+		reader: client,
+		source,
+		day: sunday,
+	})
+	const tableManifest = base!.manifest.tables[' ']!
+	expect(tableManifest).toMatchObject({ pk: ['b', 'a'], count: 2 })
+	const lines: Array<string> = []
+	await streamSealedPacedD1TableLines({
+		reader: client,
+		source,
+		day: sunday,
+		table: ' ',
+		tableManifest,
+		onLine: (line) => lines.push(line),
+	})
+	expect(lines.map((line) => line.split('\t').at(-1))).toEqual([
+		'[2,1]',
+		'[1,2]',
+	])
+})
+
+test('the paced walker rejects keys that exceed the D1 continuation binding limit', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const cols = Array.from({ length: 100 }, (_, i) => `c${i}`)
+	sqlite.exec(
+		`CREATE TABLE wide (${cols.join(', ')}, PRIMARY KEY (${cols.join(', ')})) WITHOUT ROWID`,
+	)
+	await expect(
+		discoverPacedD1Schema(createD1FromSqlite(sqlite)),
+	).rejects.toThrow('paced D1 cannot page primary key for table "wide"')
+})
+
+test('the paced walker can query every included APP_DB migration table', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	const db = createD1FromSqlite(sqlite)
+	const { tables } = await discoverPacedD1Schema(db)
+	expect(tables.length).toBeGreaterThan(0)
+	for (const table of tables) {
+		const result = await walkPacedD1Table({
+			db,
+			table,
+			mode: 'full',
+			prev: null,
+			writer: createMemoryPacedD1TableWriter(),
+			opts: fastWalker,
+		})
+		expect({ table: table.name, done: result.done }).toEqual({
+			table: table.name,
+			done: true,
+		})
+	}
+})
 
 /**
  * Replays a Sunday on the 5 minute cron from 00:00 to the 07:00 DR health

@@ -152,6 +152,15 @@ test('adaptive page size and duty-cycle gap', () => {
 	).toBe(200)
 	expect(
 		adaptPacedPageSize({
+			page: 25,
+			durationMs: 50,
+			pageBytes: 1000,
+			targetMs: 25,
+			minPage: 50,
+		}),
+	).toBe(25)
+	expect(
+		adaptPacedPageSize({
 			page: 100,
 			durationMs: 5,
 			pageBytes: 100,
