@@ -53,6 +53,11 @@ test('org role comparisons are flagged only outside the role homes', async () =>
 		'packages/worker/universal/org-roles.tsx': `
 			export const l = (role: string) => role === 'owner'
 		`,
+		'packages/worker/src/app/fallback.ts': `
+			export const m = (cached: any, membership: any) =>
+				(cached ?? membership.role) === 'owner' ||
+				['owner', 'admin'].includes(membership.role, 0)
+		`,
 		'packages/worker/src/app/fine.ts': `
 			export const e = (node: any, kind: string) =>
 				node.role === 'button' || kind === 'owner'
@@ -75,6 +80,8 @@ test('org role comparisons are flagged only outside the role homes', async () =>
 	expect(violations.map((violation) => violation.file).sort()).toEqual([
 		'packages/worker/src/app/binding.ts',
 		'packages/worker/src/app/binding.ts',
+		'packages/worker/src/app/fallback.ts',
+		'packages/worker/src/app/fallback.ts',
 		'packages/worker/src/app/includes.ts',
 		'packages/worker/src/app/membership.ts',
 		'packages/worker/src/app/mixed.ts',

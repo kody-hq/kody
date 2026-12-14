@@ -179,15 +179,15 @@ async function loadToggleChanges(input: {
 	cursor: string | null
 }): Promise<Array<AccountToggleChange> | null> {
 	if (input.cursor) return null
-	if (
-		!(await isAuthorized(
-			{ env: input.env, request: input.user.request },
-			'audit:read',
-		))
-	) {
-		return null
-	}
 	try {
+		if (
+			!(await isAuthorized(
+				{ env: input.env, request: input.user.request },
+				'audit:read',
+			))
+		) {
+			return null
+		}
 		const entries = await listToggleAudit({
 			env: input.env,
 			orgId: input.orgId,

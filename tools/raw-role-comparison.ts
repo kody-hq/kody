@@ -102,7 +102,7 @@ function roleOperandName(node: ts.Expression): string | null {
 		(operand.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
 			operand.operatorToken.kind === ts.SyntaxKind.BarBarToken)
 	) {
-		return roleOperandName(operand.left)
+		return roleOperandName(operand.left) ?? roleOperandName(operand.right)
 	}
 	if (ts.isPropertyAccessExpression(operand)) {
 		return isRoleName(operand.name.text) ? operand.getText() : null
@@ -191,7 +191,7 @@ export async function scanRawRoleComparisons(
 					ts.isCallExpression(node) &&
 					ts.isPropertyAccessExpression(node.expression) &&
 					node.expression.name.text === 'includes' &&
-					node.arguments.length === 1 &&
+					node.arguments.length >= 1 &&
 					isRoleLiteralList(node.expression.expression)
 				) {
 					const operand = roleOperandName(node.arguments[0]!)
