@@ -346,16 +346,25 @@ test('storage page checkpoints resume through KV, multiple SQL pages, and finish
 			value: new Map([['binary', new ArrayBuffer(1100 * 1024)]]),
 		})
 	await source.sqlQuery({
-		query: 'CREATE TABLE notes (id INTEGER PRIMARY KEY)',
+		query:
+			'CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, doubled INTEGER GENERATED ALWAYS AS (id * 2) STORED)',
 		writable: true,
 	})
 	await source.sqlQuery({
 		query:
-			'WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 49) INSERT INTO notes SELECT id FROM ids',
+			'WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 49) INSERT INTO notes (id) SELECT id FROM ids',
 		writable: true,
 	})
 	await source.sqlQuery({
-		query: 'CREATE VIEW note_view AS SELECT id FROM notes',
+		query: 'INSERT INTO notes (id) VALUES (100)',
+		writable: true,
+	})
+	await source.sqlQuery({
+		query: 'DELETE FROM notes WHERE id = 100',
+		writable: true,
+	})
+	await source.sqlQuery({
+		query: 'CREATE VIEW note_view AS SELECT id, doubled FROM notes',
 		writable: true,
 	})
 	const checkpoints: Array<string> = []
@@ -406,6 +415,12 @@ test('storage page checkpoints resume through KV, multiple SQL pages, and finish
 	).toMatchObject({
 		rows: Array.from({ length: 49 }, (_, index) => ({ id: index + 1 })),
 	})
+	expect(
+		await target.sqlQuery({
+			query: 'INSERT INTO notes DEFAULT VALUES RETURNING id, doubled',
+			writable: true,
+		}),
+	).toMatchObject({ rows: [{ id: 101, doubled: 202 }] })
 })
 
 test('a restored terminal hold is removed without deleting restored user data', async () => {

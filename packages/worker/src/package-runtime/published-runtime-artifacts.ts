@@ -1456,12 +1456,10 @@ export async function readRawPackageAppWorkerTemplate(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
-	transferId?: string | null
+	publication?: Promise<string | undefined>
 }) {
-	const transferId =
-		input.transferId === undefined
-			? await readTransferArtifactPublication(input.env.APP_DB, input)
-			: (input.transferId ?? undefined)
+	const transferId = await (input.publication ??
+		readTransferArtifactPublication(input.env.APP_DB, input))
 	const stored = await readPublishedPayloadJson(
 		getBundleArtifactsKv(input.env),
 		transferArtifactKey(buildPackageAppWorkerTemplateKvKey(input), transferId),
@@ -1518,6 +1516,7 @@ export async function readPackageAppWorkerTemplate(input: {
 	appEntry: string
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
+	publication?: Promise<string | undefined>
 	diagnostics?: Pick<Console, 'warn' | 'info'>
 	verify?: VerifyStoredBundleArtifact
 	verifyClient?: (pointer: { mainModule: string }) => Promise<boolean>
@@ -1527,11 +1526,9 @@ export async function readPackageAppWorkerTemplate(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	}
-	const publication = readTransferArtifactPublication(
-		input.env.APP_DB,
-		identity,
-	)
-	publication.catch(() => {})
+	const publication =
+		input.publication ??
+		readTransferArtifactPublication(input.env.APP_DB, identity)
 	const appPending = (async () => {
 		const transferId = await publication
 		const prefetched = await input.rawApp
@@ -1543,7 +1540,7 @@ export async function readPackageAppWorkerTemplate(input: {
 					: (
 							await readRawPackageAppWorkerTemplate({
 								...input,
-								transferId: transferId ?? null,
+								publication,
 							})
 						).stored
 		return { raw, transferId }

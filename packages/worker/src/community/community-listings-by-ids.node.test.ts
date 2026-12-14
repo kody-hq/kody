@@ -21,8 +21,8 @@ import type { CommunityListingStatus } from './types.ts'
 async function createListingsDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	for (const migration of [
-		'0417-org-transfer-staging.sql',
-		'0418-org-transfer-artifacts.sql',
+		'0436-org-transfer-staging.sql',
+		'0437-org-transfer-artifacts.sql',
 	]) {
 		sqlite.exec(
 			readFileSync(

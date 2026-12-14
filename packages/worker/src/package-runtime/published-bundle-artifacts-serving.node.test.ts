@@ -550,7 +550,16 @@ test('a missing server template falls back with a client pointer and a pending i
 		await vi.waitFor(() =>
 			expect(fallback).toHaveBeenCalledWith({ app: null, client: undefined }),
 		)
-		expect(prepare).toHaveBeenCalledOnce()
+		expect(
+			prepare.mock.calls.filter(([sql]) =>
+				sql.includes('FROM published_bundle_artifacts'),
+			),
+		).toHaveLength(1)
+		expect(
+			prepare.mock.calls.filter(([sql]) =>
+				sql.includes('FROM committed_org_transfer_artifact_publications'),
+			),
+		).toHaveLength(1)
 		expect(get.mock.calls.map(([key]) => key)).toContain(
 			buildPackageAppClientPointerKvKey(identity),
 		)
@@ -582,8 +591,10 @@ test('an index failure only rejects a template that needs verification', async (
 		...(await bundleFor('app-client')()),
 	})
 	const error = new Error('Index unavailable')
-	const prepare = vi.spyOn(env.APP_DB, 'prepare').mockImplementation(() => {
-		throw error
+	const originalPrepare = env.APP_DB.prepare.bind(env.APP_DB)
+	const prepare = vi.spyOn(env.APP_DB, 'prepare').mockImplementation((sql) => {
+		if (sql.includes('FROM published_bundle_artifacts')) throw error
+		return originalPrepare(sql)
 	})
 	const load = (publishedCommit: string) =>
 		loadPublishedPackageAppWorkerTemplate({

@@ -87,7 +87,8 @@ test('returns one large row without folding in the next row', () => {
 		cursor: null,
 		maxBytes: 2 * 1024 * 1024,
 	})
-	expect(first.rows).toEqual([[1, body]])
+	expect(first.rows).toEqual([[body]])
+	expect(first.rowids).toEqual([1])
 	expect(first.nextCursor).toBe(1)
 	expect(
 		readStorageSqlRowsPage(exec, {
@@ -95,7 +96,7 @@ test('returns one large row without folding in the next row', () => {
 			cursor: first.nextCursor,
 			maxBytes: 2 * 1024 * 1024,
 		}),
-	).toMatchObject({ rows: [[2, 'next']], nextCursor: null })
+	).toMatchObject({ rows: [['next']], rowids: [2], nextCursor: null })
 })
 
 test('copies tables, indexes, triggers, and rows with stable rowids', () => {
