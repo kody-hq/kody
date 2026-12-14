@@ -165,6 +165,8 @@ export async function invokeSavedPackageModule(input: {
 	topic: string | null
 	notFoundCode: 'export_not_found' | 'subscription_not_found'
 	runtimeInvokeDepth?: number
+	pinnedSubscriptionCommit?: string
+	disallowOfflineQueue?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 	/**
 	 * Artifact already prepared by a host invoke check phase moments
@@ -525,6 +527,8 @@ export async function invokeSavedPackageModule(input: {
 		topic: input.topic,
 		notFoundCode: input.notFoundCode,
 		runtimeInvokeDepth: input.runtimeInvokeDepth,
+		disallowOfflineQueue: input.disallowOfflineQueue,
+		pinnedSubscriptionCommit: input.pinnedSubscriptionCommit,
 		waitUntil: input.waitUntil,
 		preloadedModuleArtifact: input.preloadedModuleArtifact,
 		executorTimeoutMs: input.executorTimeoutMs,

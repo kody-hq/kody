@@ -76102,6 +76102,9 @@ export const capabilityManifest = {
 													"type": "null"
 												}
 											]
+										},
+										"source_org": {
+											"type": "string"
 										}
 									},
 									"required": [
@@ -76124,7 +76127,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageSubscriptionsListInput = {\n\t/** Optional exact event topic filter such as \"email.message.received\", \"repo.pushed\", \"run.error.recorded\", \"integration.auth.failed\", \"integration.auth.succeeded\", \"mcp.server.disconnected\", \"community.fork.upstream_updated\", \"follow.published\", \"follow.pushed\", \"credential.rotated\", \"package.updated\", \"membership.created\", \"platform.feedback.submitted\", \"community.activity.recorded\", \"community.listing.published\", \"status.incident.opened\", \"fleet.package_owner_error_spike\", \"fleet.users_affected.elevated\", \"fleet.users_affected.resolved\", \"fleet.entitlement.crossed\", \"session.stuck_pattern.crossed\", \"session.category.merged\", \"auth.denial.burst\", \"email.delivery.burst\", \"d1.replica_reads.alert\", \"ops.alert\", \"user.created\", \"user.deleted\", \"user.guest_claimed\", \"user.email_verification.failed\", \"user.email_verification.stalled\", \"user.email_outbound.paused\", or \"email.system-message.sent\". */\n\ttopic?: string\n}",
-					"outputTypeDefinition": "type PackageSubscriptionsListOutput = {\n\tsubscriptions: Array<{\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf (same value as `kody_id`). */\n\tslug: string\n\tname: string\n\ttopic: string\n\thandler: string\n\tdescription: string | null\n\tfilters: Record<string, unknown> | null\n}>\n}"
+					"outputTypeDefinition": "type PackageSubscriptionsListOutput = {\n\tsubscriptions: Array<{\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). */\n\tkody_id: string\n\t/** Package name leaf (same value as `kody_id`). */\n\tslug: string\n\tname: string\n\ttopic: string\n\thandler: string\n\tdescription: string | null\n\tfilters: Record<string, unknown> | null\n\tsource_org?: string\n}>\n}"
 				},
 				{
 					"name": "appFetch",

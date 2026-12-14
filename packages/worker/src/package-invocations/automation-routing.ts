@@ -11,6 +11,7 @@ import {
 	declaredAutomationHandler,
 } from '#worker/execution-contexts/automation-handler.ts'
 import { normalizePackageExportKey } from '#worker/package-registry/manifest.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { loadInvokeManifestBySourceId } from './module-artifacts.ts'
 
 /** The automation as its manifest declares it (cached invoke manifest). */
@@ -19,12 +20,17 @@ export async function loadDeclaredAutomation(input: {
 	orgId: string
 	sourceId: string
 	target: Exclude<AutomationExecutionTarget, { kind: 'workflow' }>
+	manifest?: AuthoredPackageJson
 }) {
-	const { manifest } = await loadInvokeManifestBySourceId({
-		env: input.env,
-		userId: input.orgId,
-		sourceId: input.sourceId,
-	})
+	const manifest =
+		input.manifest ??
+		(
+			await loadInvokeManifestBySourceId({
+				env: input.env,
+				userId: input.orgId,
+				sourceId: input.sourceId,
+			})
+		).manifest
 	return {
 		...declaredAutomationHandler(manifest, input.target),
 		packageName: manifest.name,
@@ -42,6 +48,7 @@ export async function resolvePackageAutomationRouting(input: {
 	packageId: string
 	sourceId: string
 	target: AutomationExecutionTarget
+	manifest?: AuthoredPackageJson
 }): Promise<AutomationRouting | null> {
 	if (input.target.kind === 'workflow') {
 		if (!automationExecutionUsesContext(input.target.execution)) return null
@@ -67,6 +74,7 @@ export async function resolvePackageAutomationRouting(input: {
 		orgId: input.orgId,
 		sourceId: input.sourceId,
 		target: input.target,
+		manifest: input.manifest,
 	})
 	return await resolveAutomationRouting({
 		db: input.env.APP_DB,

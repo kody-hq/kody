@@ -18,6 +18,7 @@ import type {
 import { withRunStartedBy } from '#worker/run-records/service.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
+import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import {
 	getEmailAttachmentById,
 	getEmailMessageWithAttachmentsById,
@@ -181,6 +182,8 @@ export type SavedPackageModuleRunInput = {
 	workflowStepRunId?: string | null
 	/** Report, and optionally pin, the commit this run resolves. */
 	sourceRevision?: PackageSourceRevisionOptions | null
+	disallowOfflineQueue?: boolean
+	pinnedSubscriptionCommit?: string
 }
 
 async function requiredExecutorCredentialError(input: {
@@ -237,11 +240,36 @@ export async function runSavedPackageModuleOnce(
 			input.env.APP_DB,
 			input.actor.orgId,
 		)
+		const subscriptionManifest = input.pinnedSubscriptionCommit
+			? await loadServingPackageManifestBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.actor.orgId,
+					sourceId: input.savedPackage.sourceId,
+				})
+			: undefined
+		const subscriptionCommit = subscriptionManifest?.source.published_commit
+		if (
+			subscriptionManifest &&
+			subscriptionCommit !== input.pinnedSubscriptionCommit
+		) {
+			return {
+				kind: 'pre-execution-denied',
+				response: buildJsonErrorResponse({
+					status: 409,
+					code: sourceRevisionChangedErrorCode,
+					message:
+						'The subscriber was republished during event delivery. Resolve its subscription again before retrying.',
+					idempotencyKey: input.idempotencyKey ?? undefined,
+				}),
+			}
+		}
 		const { artifact, source: sourceRow } =
 			input.preloadedModuleArtifact ??
 			(await ensureModuleArtifact({
 				env: input.env,
 				baseUrl: input.baseUrl,
+				packageManifest: subscriptionManifest,
 				savedPackage: input.savedPackage,
 				selector: input.moduleSelector,
 				userId: input.actor.orgId,
@@ -259,7 +287,10 @@ export async function runSavedPackageModuleOnce(
 			artifact.publishedCommit ??
 			(repoSource ? servingCommitForSource(repoSource) : null)
 		input.sourceRevision?.onResolved?.(resolvedPublishedCommit)
-		const pinnedCommit = input.sourceRevision?.pinnedCommit ?? null
+		const pinnedCommit =
+			input.pinnedSubscriptionCommit ??
+			input.sourceRevision?.pinnedCommit ??
+			null
 		if (pinnedCommit && pinnedCommit !== resolvedPublishedCommit) {
 			return {
 				kind: 'pre-execution-denied',
@@ -445,6 +476,7 @@ export async function runSavedPackageModuleOnce(
 												packageId: input.savedPackage.id,
 												sourceId: input.savedPackage.sourceId,
 												target: executionTarget,
+												manifest: subscriptionManifest?.manifest,
 											})
 										: null)
 								const parentHandle =
@@ -452,6 +484,16 @@ export async function runSavedPackageModuleOnce(
 								return routing
 									? {
 											...routing,
+											...(input.disallowOfflineQueue &&
+											routing.setting?.whenOffline === 'queue'
+												? {
+														setting: {
+															...routing.setting,
+															whenOffline: 'fail' as const,
+															queueMinutes: undefined,
+														},
+													}
+												: {}),
 											surfaceTimeoutMs:
 												executorTimeoutMs ?? defaultExecutorTimeoutMs,
 											parentRunRecord: parentHandle?.context ?? null,

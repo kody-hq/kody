@@ -1,6 +1,8 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as packageSourceModule from '#worker/package-registry/source.ts'
+import type { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
+import { invokeSavedPackageModule } from './idempotent-module-invocation.ts'
 import {
 	consoleError,
 	consoleWarn,
@@ -384,6 +386,69 @@ test('package subscription deliveries get five minutes on cloud and on an execut
 		}),
 	).resolves.toMatchObject({ delivered: 1, failed: 0 })
 	expect(budgets).toEqual({ cloud: 300_000, context: 300_000 })
+})
+
+test('cross-org delivery cannot queue on an offline execution context', async () => {
+	const db = createDatabase()
+	const seed = seedRuntimeDispatchPackages()
+	const { subscriber } = seed
+	patchSeededManifest(seed, subscriber.sourceId, {
+		subscriptions: {
+			[messageCreated]: {
+				handler: './src/handle-discord-message-created.ts',
+				execution: {
+					context: 'build-box',
+					whenOffline: 'queue',
+					queueMinutes: 10,
+				},
+			},
+		},
+	})
+	const settings: Array<unknown> = []
+	const ownerId = ownerIdFromStored(subscriber.userId)
+	const savedPackage = {
+		...subscriber,
+		userId: ownerId,
+		hasSkills: false,
+		lockedAt: null,
+	}
+	repoMockModule.runBundledModuleWithRegistry.mockImplementation(
+		async (
+			_env,
+			_caller,
+			_bundle,
+			_params,
+			options: Parameters<typeof runBundledModuleWithRegistry>[4],
+		) => {
+			settings.push((await options?.resolveExecutionRouting?.())?.setting)
+			return { result: { handled: true }, logs: [] }
+		},
+	)
+	for (const disallowOfflineQueue of [false, true]) {
+		const response = await invokeSavedPackageModule({
+			env: createEnv(db),
+			baseUrl: 'https://kody.dev',
+			actor: {
+				orgId: ownerId,
+				sourceId: 'test',
+				request: { kind: 'platform-event', sourceId: 'test' },
+			},
+			savedPackage,
+			invocationName: `subscription:${messageCreated}`,
+			moduleSelector: { kind: 'subscription', topic: messageCreated },
+			idempotencyKey: `offline-queue:${disallowOfflineQueue}`,
+			source: 'package:emitter',
+			topic: messageCreated,
+			notFoundCode: 'subscription_not_found',
+			executionTarget: { kind: 'subscription', name: messageCreated },
+			disallowOfflineQueue,
+		})
+		expect(response.status).toBe(200)
+	}
+	expect(settings).toEqual([
+		{ context: 'build-box', whenOffline: 'queue', queueMinutes: 10 },
+		{ context: 'build-box', whenOffline: 'fail' },
+	])
 })
 
 test('package events deliver with filters, idempotent replay, and retryable failures', async () => {

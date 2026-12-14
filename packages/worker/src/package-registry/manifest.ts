@@ -40,6 +40,12 @@ const packageManifestPath = 'package.json'
 const customPackageEventTopicPattern =
 	/^@[a-z0-9][a-z0-9._-]*\/[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/
 
+export function packageEventTopicScope(topic: string) {
+	return customPackageEventTopicPattern.test(topic)
+		? getPackageNameScope(topic)
+		: null
+}
+
 function isScopedPackageName(name: string) {
 	const trimmed = name.trim()
 	if (!trimmed.startsWith('@')) {
@@ -247,6 +253,18 @@ export function parseAuthoredPackageJson(input: {
 		manifest: authored,
 		manifestPath: input.manifestPath,
 	})
+	for (const [topic, subscription] of Object.entries(
+		authored.kody.subscriptions ?? {},
+	)) {
+		if (
+			subscription.sourceOrg !== undefined &&
+			packageEventTopicScope(topic) !== subscription.sourceOrg
+		) {
+			throw new Error(
+				`Invalid ${input.manifestPath ?? packageManifestPath}: kody.subscriptions["${topic}"].sourceOrg must match the scope of a package-emitted topic, for example "acme" for "@acme/redesign.queued".`,
+			)
+		}
+	}
 	assertPackageWebhooks({
 		manifest: authored,
 		manifestPath: input.manifestPath,
@@ -569,6 +587,9 @@ export function listPackageSubscriptions(manifest: AuthoredPackageJson) {
 			handler: normalizePackageWorkspacePath(subscription.handler),
 			description: subscription.description?.trim() || null,
 			filters: subscription.filters ?? null,
+			...(subscription.sourceOrg === undefined
+				? {}
+				: { sourceOrg: subscription.sourceOrg }),
 		}))
 		.sort((left, right) => left.topic.localeCompare(right.topic))
 }
@@ -770,6 +791,7 @@ export type PackageSearchProjection = {
 		handler: string
 		description: string | null
 		filters: Record<string, unknown> | null
+		sourceOrg?: string
 	}>
 	emits?: Array<{
 		topic: string

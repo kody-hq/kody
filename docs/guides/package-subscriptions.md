@@ -46,6 +46,8 @@ subscriptions, jobs, workflows and webhooks: [Triggers](./triggers.md). Videos:
 - `handler` (required): package-local module path.
 - `description` (optional): shown in package detail and listings.
 - `filters` (optional): topic-specific dispatcher metadata.
+- `sourceOrg` (optional): the emitting org's slug for a package-emitted topic.
+  Omit it for same-org delivery only.
 
 Checks normalize handler paths and build handler artifacts. Dispatch runs the
 handler on the normal package path with context, storage, secrets and
@@ -54,13 +56,14 @@ handler on the normal package path with context, storage, secrets and
 ## Discovery
 
 `packageSubscriptionsList({ "topic": "email.message.received" })` lists scoped
-`name`, `package_id`, topic, handler, description and filters for the signed-in
-user. Check it before debugging dispatch or adding fan-out.
+`name`, `package_id`, topic, handler, description, filters and `source_org`
+(when declared) for the bound org. Check it before debugging dispatch or adding
+fan-out.
 
-Wake paths read a per-user KV cache of the topic-to-package map, refreshed on
-publish and unpublish; the manifest stays the source of truth. Prefer that
-pattern (normalized source, computed cache invalidated on write, no TTL) over a
-denormalized index table.
+Same-org wake paths read a per-org KV cache of the topic-to-package map,
+refreshed on publish and unpublish. Cross-org delivery finds candidates by topic
+in the enablement index and checks their serving manifests. The manifest stays
+the source of truth.
 
 ## Local testing before publish
 
@@ -109,8 +112,34 @@ starter per topic; poll a `dispatched` publish to completion first.
 
 ## Package-emitted topics (`@scope/...`)
 
-A package can emit its own topics; other packages saved by the same user that
-subscribe receive them. No cross-user delivery.
+A package can emit its own topics. By default only subscriptions in the same org
+are considered. To subscribe from another org, set `sourceOrg` to the source
+org's slug, without the `@`. It must match the scope of the topic:
+
+```json
+{
+	"kody": {
+		"subscriptions": {
+			"@acme/redesign.queued": {
+				"handler": "./src/on-redesign-queued.ts",
+				"sourceOrg": "acme"
+			}
+		}
+	}
+}
+```
+
+Turn on the subscription in the destination org with `enablementEnable`. The
+handler runs as the person who enabled it, only while that person has access to
+run the package in the destination org and is a current member of the source
+org. Membership is checked for each delivery, including retries. The emitter and
+the subscription runner can be different people. A scoped topic without
+`sourceOrg` does not opt into cross-org delivery. Built-in platform topics do
+not use `sourceOrg`.
+
+Cross-org events do not wait in an offline execution context's queue. They still
+follow the configured routing and fallbacks; if no target can take the run now,
+it fails instead of waiting for reconnection.
 
 ### Declaring emitted topics
 
@@ -183,8 +212,8 @@ Queue binding (local, preview) or on enqueue failure it
 with `status: "delivered_inline"`. Status is the path, not handler success;
 check subscriber runs.
 
-The consumer resolves the emitting org's subscribers at delivery time and calls
-each `subscription:@scope/topic` handler with:
+The consumer resolves same-org and eligible cross-org subscriptions at delivery
+time and calls each `subscription:@scope/topic` handler with:
 
 ```ts
 type PackageEventEnvelope = {
