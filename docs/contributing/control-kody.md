@@ -238,7 +238,11 @@ fields in existing serving and latest closures from stored manifests. Page the
 default dry run to completion and check the aggregate against the inventory.
 Start apply with `dryRun: false` and no cursor, then page to completion and
 verify that a fresh dry run reports zero updates. Apply logs counts only and
-does not recover snapshots or modify credential mapping rows.
+does not recover snapshots or modify credential mapping rows. The backfill only
+repairs own needs when stored source proves there are no static package
+dependencies. It counts unverified inherited needs and ambiguous repairs as
+errors without writing those closures. Republish affected versions to rebuild
+their closures rather than applying an ambiguous repair.
 
 ## Daily garden
 

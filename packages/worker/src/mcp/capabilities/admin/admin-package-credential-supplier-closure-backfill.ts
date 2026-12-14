@@ -9,6 +9,7 @@ import {
 	readPublishedSourceSnapshot,
 	writePublishedCredentialNeeds,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -20,25 +21,46 @@ import {
 
 type Version = { env: Env; sourceId: string; publishedCommit: string }
 
+async function readStoredSourceFiles(input: Version) {
+	const snapshot = await readPublishedSourceSnapshot({
+		...input,
+		maxBytes: 1024 * 1024,
+	})
+	if (
+		!snapshot ||
+		!isRecord(snapshot.files) ||
+		Object.values(snapshot.files).some((file) => typeof file !== 'string')
+	)
+		return null
+	return packageSourceFiles({
+		source: {
+			manifest_path: snapshot.manifestPath,
+			source_root: snapshot.sourceRoot,
+		},
+		files: snapshot.files,
+	})
+}
+
 async function repairVersion(input: Version, dryRun: boolean) {
+	const raw = await readPublishedCredentialNeeds(input)
+	if (raw === null) return 'skipped'
+	const stored = readStoredCredentialNeeds(raw)
+	if (!Array.isArray(raw) || !stored) return 'errors'
+	// Remove when: the supplier closure backfill is retired. A declaring package
+	// name alone cannot show which revision supplied an inherited need.
+	if (
+		stored.some(
+			(need) => need.from && !need.supplier && need.kind !== 'secret-provider',
+		)
+	)
+		return 'errors'
+
 	const manifestSnapshot = await readPublishedSourceManifestSnapshot(input)
-	let content = manifestSnapshot?.manifestContent
-	if (!content) {
-		const snapshot = await readPublishedSourceSnapshot({
-			...input,
-			maxBytes: 1024 * 1024,
-		})
-		if (snapshot) {
-			content =
-				packageSourceFiles({
-					source: {
-						manifest_path: snapshot.manifestPath,
-						source_root: snapshot.sourceRoot,
-					},
-					files: snapshot.files,
-				}).manifestContent ?? undefined
-		}
-	}
+	const storedSource = manifestSnapshot?.manifestContent
+		? null
+		: await readStoredSourceFiles(input)
+	const content =
+		manifestSnapshot?.manifestContent || storedSource?.manifestContent
 	if (!content) return 'skipped'
 	const parsed: unknown = JSON.parse(content)
 	if (
@@ -55,12 +77,11 @@ async function repairVersion(input: Version, dryRun: boolean) {
 				: [],
 	)
 	if (explicitKeys.length === 0) return 'skipped'
-	const { kody } = parseAuthoredPackageJson({ content, mode: 'published' })
+	const { kody, name } = parseAuthoredPackageJson({
+		content,
+		mode: 'published',
+	})
 	if (kody.invalidCredentialSlots) return 'errors'
-	const raw = await readPublishedCredentialNeeds(input)
-	if (raw === null) return 'skipped'
-	if (!Array.isArray(raw) || !readStoredCredentialNeeds(raw)) return 'errors'
-
 	const patch = new Map<
 		string,
 		{ supplier: 'publisher' | 'executor'; required?: boolean }
@@ -100,6 +121,16 @@ async function repairVersion(input: Version, dryRun: boolean) {
 		})
 	}
 	if (patch.size === 0) return 'skipped'
+	// An own need can absorb the same key from a dependency without keeping
+	// its provenance. Only a dependency-free source proves the patch is safe.
+	const source = storedSource ?? (await readStoredSourceFiles(input))
+	if (
+		source?.manifestContent !== content ||
+		(await collectStaticKodyPackageImportsFromFiles(source.files)).some(
+			(imported) => imported.packageName !== name,
+		)
+	)
+		return 'errors'
 	if (dryRun) return 'wouldUpdate'
 	const needs = raw.map((entry: unknown) => {
 		if (!isRecord(entry) || typeof entry.key !== 'string') return entry
