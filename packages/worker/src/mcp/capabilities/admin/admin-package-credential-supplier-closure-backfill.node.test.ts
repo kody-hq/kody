@@ -205,6 +205,55 @@ test('reports inherited omissions and potentially shared keys without rewriting 
 	expect(remove).not.toHaveBeenCalled()
 })
 
+test('repairs snapshots above one MiB but refuses snapshots over the source budget', async () => {
+	const { repair, put, remove, store, seedVersion } = setupBackfill()
+	const need = {
+		key: 'calendar',
+		provider: 'calendar',
+		description: 'Read calendar.',
+		multiple: false,
+	}
+	const credentials = {
+		calendar: { description: need.description, supplier: 'publisher' },
+	}
+	const source = (bytes: number) => `/*${' '.repeat(bytes)}*/ export {}`
+	const latestKey = seedVersion(
+		'latest',
+		credentials,
+		[need],
+		source(13 * 1024 * 1024),
+	)
+	const servingKey = seedVersion(
+		'serving',
+		credentials,
+		[need],
+		source(16 * 1024 * 1024),
+	)
+	const before = new Map(store)
+	const counts = {
+		scanned: 2,
+		skipped: 0,
+		errors: 1,
+		supplierVersionsWithIncompleteClosure: 2,
+		errorReasons: { sourceReadError: 1 },
+		supplierMismatchErrorReasons: { sourceReadError: 1 },
+	}
+	await expect(repair(true)).resolves.toMatchObject({
+		counts: { ...counts, wouldUpdate: 1, updated: 0 },
+	})
+	expect(store).toEqual(before)
+	expect(put).not.toHaveBeenCalled()
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { ...counts, wouldUpdate: 0, updated: 1 },
+	})
+	expect(put).toHaveBeenCalledTimes(1)
+	expect(JSON.parse(String(store.get(latestKey)))).toEqual([
+		{ ...need, supplier: 'publisher' },
+	])
+	expect(store.get(servingKey)).toBe(before.get(servingKey))
+	expect(remove).not.toHaveBeenCalled()
+})
+
 test('counts valid mismatches despite an earlier guard and separates invalid and unreadable closures', async () => {
 	const { repair, put, remove, store, seedVersion } = setupBackfill()
 	const need = {
