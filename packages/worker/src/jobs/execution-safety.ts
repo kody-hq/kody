@@ -5,6 +5,7 @@ import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
 import { isStorageEstimateReadError } from '#worker/storage-estimate-error.ts'
 import {
 	deriveRequestContext,
+	type RequestOrgBinding,
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import type { RunRecord, RunRecordHandle } from '#worker/run-records/types.ts'
@@ -142,6 +143,7 @@ export function resolveScheduledJobCallerContext(input: {
 export function resolveScheduledJobRunRequest(input: {
 	callerContext: PersistedJobCallerContext | null
 	source: RequestSource
+	orgBinding?: RequestOrgBinding
 }): RequestContext | null {
 	const caller = resolveScheduledJobCallerContext({
 		callerContext: input.callerContext,
@@ -153,5 +155,6 @@ export function resolveScheduledJobRunRequest(input: {
 	return deriveRequestContext({
 		user: person,
 		source: input.source,
+		orgBinding: input.orgBinding,
 	})
 }

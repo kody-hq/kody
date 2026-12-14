@@ -98,7 +98,9 @@ export type RequestSource =
 type RequestPerson = Pick<
 	McpUserContext,
 	'userId' | 'username' | 'personalOrgId'
->
+> & { [backgroundTeamOrgBinding]?: RequestOrgBinding }
+
+export const backgroundTeamOrgBinding = Symbol('backgroundTeamOrgBinding')
 
 export type RequestOrgBinding = {
 	org: RequestOrg
@@ -107,12 +109,12 @@ export type RequestOrgBinding = {
 }
 
 /**
- * Which org a person acts in, and with which role. Prefer a stamped
- * `personalOrgId`; fall back to the identity cast for callers that have not
- * loaded `users.personal_org_id` yet. DB-backed paths pass `orgBinding`
- * from membership instead.
+ * Default to the background team's binding or the person's stamped personal
+ * org. An explicit binding from the caller takes precedence.
  */
 function resolveOrgBinding(user: RequestPerson): RequestOrgBinding {
+	const teamBinding = user[backgroundTeamOrgBinding]
+	if (teamBinding) return teamBinding
 	return {
 		org: {
 			id: personalOrgIdForPerson(user),

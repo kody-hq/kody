@@ -14,6 +14,25 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { resolveBackgroundMcpUser } from './background-mcp-user.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	backgroundTeamOrgBinding,
+	deriveRequestContext,
+	inheritRequest,
+} from '#worker/request-context/request-context.ts'
+import { resolveScheduledJobRunRequest } from '#worker/jobs/execution-safety.ts'
+
+async function withoutBlankStampFallback(run: () => Promise<void>) {
+	const key = Symbol.for('kody.blankPersonalOrgIdFallback')
+	const store = globalThis as Record<symbol, unknown>
+	const previous = store[key]
+	store[key] = false
+	try {
+		await run()
+	} finally {
+		store[key] = previous
+	}
+}
 
 test('resolveBackgroundMcpUser loads admin roles only for assigned accounts', async () => {
 	await ensureUsersTestSchema({ db: env.APP_DB })
@@ -50,6 +69,7 @@ test('resolveBackgroundMcpUser loads admin roles only for assigned accounts', as
 	const user = await resolveBackgroundMcpUser(env.APP_DB, userStableUserId)
 	expect(user.userId).toBe(userStableUserId)
 	expect(user.roles ?? []).not.toContain('admin')
+	expect(user[backgroundTeamOrgBinding]).toBeUndefined()
 })
 
 test('resolveBackgroundMcpUser fails closed for suspended accounts and recovers after unsuspend', async () => {
@@ -112,6 +132,7 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 		displayName: 'Write Lease Org',
 		roles: ['user'],
 		permissions: [],
+		[backgroundTeamOrgBinding]: { org: { id: orgId, slug }, role: 'owner' },
 	})
 	const caller = createMcpCallerContext({
 		baseUrl: 'https://example.com',
@@ -121,6 +142,82 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 	})
 	expect(caller.request?.org).toEqual({ id: orgId, slug })
 	expect(caller.request?.actor).toBeNull()
+
+	await withoutBlankStampFallback(async () => {
+		const org = { id: orgId, slug }
+		const enabler = {
+			userId: personIdFromStored('webhook-enabler'),
+			username: 'enabler',
+		}
+		const enablement = { id: 'enablement-1', enabler, role: 'member' } as const
+		const webhook = deriveRequestContext({
+			user,
+			source: { kind: 'webhook', sourceId: 'hook-1', enablement },
+		})
+		expect(webhook).toMatchObject({
+			org,
+			actor: enabler,
+			membership: { role: 'member' },
+			credential: { kind: 'webhook', orgId },
+		})
+
+		const publish = createMcpCallerContext({
+			baseUrl: 'https://example.com',
+			executionOrigin: 'background',
+			user,
+			source: inheritRequest(webhook),
+		})
+		expect(publish.request).toMatchObject({
+			org,
+			actor: enabler,
+			membership: { role: 'member' },
+		})
+		expect(publish.user?.personalOrgId).toBeUndefined()
+
+		const storedJobUser: typeof user = JSON.parse(JSON.stringify(user))
+		expect(storedJobUser[backgroundTeamOrgBinding]).toBeUndefined()
+		const jobRequest = resolveScheduledJobRunRequest({
+			callerContext: { ...caller, user: storedJobUser },
+			source: { kind: 'schedule', jobId: 'job-1', enablement },
+			orgBinding: user[backgroundTeamOrgBinding],
+		})
+		expect(jobRequest).toMatchObject({
+			org,
+			actor: enabler,
+			membership: { role: 'member' },
+			credential: { kind: 'schedule', orgId },
+		})
+	})
+})
+
+test('background person callers still require a personal org stamp', async () => {
+	await ensureUsersTestSchema({ db: env.APP_DB })
+	const email = `bg-unstamped-${crypto.randomUUID()}@example.com`
+	const stableUserId = testStableUserIdFromEmail(email)
+	await seedAccount({
+		db: env.APP_DB,
+		email,
+		username: `bgunstamped-${crypto.randomUUID().slice(0, 8)}`,
+		stableUserId,
+		plan: 'max',
+	})
+	await env.APP_DB.prepare(
+		`UPDATE users SET personal_org_id = '' WHERE stable_user_id = ?`,
+	)
+		.bind(stableUserId)
+		.run()
+
+	await withoutBlankStampFallback(async () => {
+		await expect(
+			resolveBackgroundMcpUser(env.APP_DB, stableUserId),
+		).rejects.toThrow(/Missing users\.personal_org_id/)
+		expect(() =>
+			deriveRequestContext({
+				user: { userId: personIdFromStored(stableUserId), personalOrgId: null },
+				source: { kind: 'schedule', jobId: 'job-1' },
+			}),
+		).toThrow(/Missing stamped personalOrgId/)
+	})
 })
 
 test('resolveBackgroundMcpUser fails closed for a missing owner and a deleted, deleting, or suspended org', async () => {
