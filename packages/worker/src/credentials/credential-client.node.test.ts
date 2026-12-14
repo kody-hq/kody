@@ -17,6 +17,7 @@ import { createCapabilityProxyCredentialClientTools } from '#worker/open-api/cap
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
+import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
 import { credentialClientHeaderName } from './credential-client-header.ts'
@@ -412,6 +413,39 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 	await expect(
 		rejection(openCredentialClient(inPersonal, { name: 'my-key' })),
 	).resolves.toMatchObject({ body: { code: 'credential_denied' } })
+})
+
+test('a team-owned background package is denied named credentials without a person stamp', async () => {
+	const t = await setup()
+	const packageId = await t.savePackage({
+		ownerId: t.acmeId,
+		name: '@acme/tool',
+	})
+	const ctx = t.contextFor({ request: t.requestAs('bea', 'owner'), packageId })
+	const user = await resolveBackgroundMcpUser(t.db, t.acmeId)
+	const key = Symbol.for('kody.blankPersonalOrgIdFallback')
+	const store = globalThis as Record<symbol, unknown>
+	const previous = store[key]
+	store[key] = false
+	try {
+		await expect(
+			rejection(
+				openCredentialClient(
+					{
+						...ctx,
+						callerContext: {
+							...ctx.callerContext,
+							executionOrigin: 'background',
+							user,
+						},
+					},
+					{ name: 'some-key' },
+				),
+			),
+		).resolves.toMatchObject({ body: { code: 'credential_denied' } })
+	} finally {
+		store[key] = previous
+	}
 })
 
 test('a handle is refused when forged, expired, or used by another actor', async () => {

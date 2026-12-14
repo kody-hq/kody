@@ -3,13 +3,17 @@ import { isRetryableD1LockError } from '#worker/d1-retry.ts'
 import { isStorageMovingError } from '#worker/package-invocations/infrastructure-codes.ts'
 import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
 import { isStorageEstimateReadError } from '#worker/storage-estimate-error.ts'
+import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
+import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import {
+	backgroundTeamOrgBinding,
 	deriveRequestContext,
 	type RequestOrgBinding,
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
 import type { RunRecord, RunRecordHandle } from '#worker/run-records/types.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { JobExecutionOutcome, PersistedJobCallerContext } from './types.ts'
 
 const jobRetryBaseDelayMs = 5_000
@@ -157,4 +161,38 @@ export function resolveScheduledJobRunRequest(input: {
 		source: input.source,
 		orgBinding: input.orgBinding,
 	})
+}
+
+export async function resolveScheduledJobRunRequestForOwner(input: {
+	db: D1Database
+	ownerId: OwnerId
+	callerContext: PersistedJobCallerContext | null
+	source: RequestSource
+}): Promise<RequestContext | null> {
+	const storedUser = input.callerContext?.user
+	const enablement =
+		input.source.kind === 'schedule' ? input.source.enablement : undefined
+	try {
+		if (!storedUser && enablement) {
+			const binding = await loadOrgBindingForOrg(
+				input.db,
+				enablement.enabler.userId,
+				input.ownerId,
+			)
+			if (!binding) return null
+			return resolveScheduledJobRunRequest({ ...input, orgBinding: binding })
+		}
+		const backgroundUser =
+			storedUser?.email === '' &&
+			!storedUser.personalOrgId &&
+			String(storedUser.userId) === String(input.ownerId)
+				? await resolveBackgroundMcpUser(input.db, input.ownerId)
+				: null
+		return resolveScheduledJobRunRequest({
+			...input,
+			orgBinding: backgroundUser?.[backgroundTeamOrgBinding],
+		})
+	} catch (error) {
+		throw markPreExecutionTransientError(error)
+	}
 }

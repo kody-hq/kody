@@ -30,7 +30,6 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	backgroundRunBilledActor,
-	backgroundTeamOrgBinding,
 	parseRequestLineage,
 	type RequestOrgBinding,
 	type RequestSource,
@@ -104,7 +103,7 @@ import {
 	markPreExecutionTransientError,
 	pendingJobBundleRetryWindowMs,
 	resolveScheduledJobCallerContext,
-	resolveScheduledJobRunRequest,
+	resolveScheduledJobRunRequestForOwner,
 	TransientJobExecutionError,
 } from './execution-safety.ts'
 import {
@@ -1959,24 +1958,11 @@ async function executeClaimedScheduledJobRun(input: {
 	}).catch((error: unknown) => {
 		throw markPreExecutionTransientError(error)
 	})
-	// Stored callers have no in-memory team binding. Re-resolve synthetic
-	// callers for attribution without treating a blank person stamp as valid.
-	const storedUser = input.row.callerContext?.user
-	const backgroundUser =
-		storedUser?.email === '' &&
-		!storedUser.personalOrgId &&
-		String(storedUser.userId) === String(input.row.record.userId)
-			? await resolveBackgroundMcpUser(
-					input.env.APP_DB,
-					input.row.record.userId,
-				).catch((error: unknown) => {
-					throw markPreExecutionTransientError(error)
-				})
-			: null
-	const jobRequest = resolveScheduledJobRunRequest({
+	const jobRequest = await resolveScheduledJobRunRequestForOwner({
+		db: input.env.APP_DB,
+		ownerId: input.row.record.userId,
 		callerContext: input.row.callerContext,
 		source: input.source,
-		orgBinding: backgroundUser?.[backgroundTeamOrgBinding],
 	})
 	const claim = await claimRunRecord({
 		env: input.env,
