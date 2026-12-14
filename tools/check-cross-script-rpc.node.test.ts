@@ -112,6 +112,54 @@ test('changing a nested RPC payload type changes the manifest even when the meth
 	expect(before.types).not.toEqual(after.types)
 })
 
+test('records the resolved target of each RPC type reference', () => {
+	const manifest = (source: string) =>
+		readRpcContract(
+			createProgram(
+				`
+					import type { Row } from './${source}.ts'
+					import type { Row as FirstRow } from './first.ts'
+					import type { Row as SecondRow } from './second.ts'
+					type Reply = { row: Row }
+					export class Ledger {
+						read(): Reply { throw new Error() }
+						write(row: Row) {}
+						keepFirst(row: FirstRow) {}
+						keepSecond(row: SecondRow) {}
+					}
+				`,
+				{
+					'first.ts': 'export type Row = { id: number }',
+					'second.ts': 'export type Row = { id: string }',
+				},
+			),
+			path.dirname(entry),
+			[
+				{
+					entry: 'rpc-entry.ts',
+					exportName: 'Ledger',
+					kind: 'service',
+					caller: 'origin',
+					script: 'platform',
+					binding: 'LEDGER',
+					environment: 'production',
+				},
+			],
+		)
+	const before = manifest('first')
+	const after = manifest('second')
+	expect(before.types['first.ts:Row']).toEqual(after.types['first.ts:Row'])
+	expect(before.types['second.ts:Row']).toEqual(after.types['second.ts:Row'])
+	expect(before.types['rpc-entry.ts:Reply']?.[0]).toContain('first.ts:Row')
+	expect(after.types['rpc-entry.ts:Reply']?.[0]).toContain('second.ts:Row')
+	expect(before.contracts['rpc-entry.ts:Ledger']?.write?.[0]).toContain(
+		'first.ts:Row',
+	)
+	expect(after.contracts['rpc-entry.ts:Ledger']?.write?.[0]).toContain(
+		'second.ts:Row',
+	)
+})
+
 test.each(['[key: string]', 'first'])(
 	'changing the payload of an inferred object with %s changes the RPC manifest',
 	(property) => {

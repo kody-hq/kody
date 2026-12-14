@@ -105,6 +105,12 @@ const durableObjectHooks = new Set([
 	'webSocketError',
 ])
 
+function withTypeReferences(text: string, references: Array<string>) {
+	return references.length
+		? `${text} /* resolves: ${references.join(', ')} */`
+		: text
+}
+
 function collectRpcTypes(program: ts.Program, root: string) {
 	// The same signature text can point to a changed project-owned payload type.
 	const checker = program.getTypeChecker()
@@ -144,15 +150,25 @@ function collectRpcTypes(program: ts.Program, root: string) {
 		if (!symbol || !first || !declarations) return
 		const key = projectSymbolKey(symbol, first)
 		if (!key) return
-		if (types.has(key)) return
-		types.set(
-			key,
-			declarations.map((node) =>
-				printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile()),
-			),
-		)
-		for (const declaration of declarations)
-			ts.forEachChild(declaration, visitNode)
+		if (!types.has(key)) {
+			const snapshots: Array<string> = []
+			types.set(key, snapshots)
+			for (const declaration of declarations) {
+				const references: Array<string> = []
+				ts.forEachChild(declaration, (node) => visitNode(node, references))
+				snapshots.push(
+					withTypeReferences(
+						printer.printNode(
+							ts.EmitHint.Unspecified,
+							declaration,
+							declaration.getSourceFile(),
+						),
+						references,
+					),
+				)
+			}
+		}
+		return key
 	}
 
 	function valueQueryKey(name: ts.EntityName): string | undefined {
@@ -168,15 +184,18 @@ function collectRpcTypes(program: ts.Program, root: string) {
 		}
 	}
 
-	function visitNode(node: ts.Node) {
+	function visitNode(node: ts.Node, references: Array<string>) {
 		if (ts.isTypeReferenceNode(node)) {
-			visitSymbol(checker.getSymbolAtLocation(node.typeName))
+			const key = visitSymbol(checker.getSymbolAtLocation(node.typeName))
+			if (key) references.push(key)
 		} else if (ts.isExpressionWithTypeArguments(node)) {
-			visitSymbol(checker.getSymbolAtLocation(node.expression))
+			const key = visitSymbol(checker.getSymbolAtLocation(node.expression))
+			if (key) references.push(key)
 		} else if (ts.isTypeQueryNode(node)) {
 			const name = valueQueryKey(node.exprName)
 			if (name) {
 				const key = `typeof ${name}`
+				references.push(key)
 				if (!types.has(key)) {
 					const type = checker.getTypeAtLocation(node)
 					const constructors = type.getConstructSignatures()
@@ -200,7 +219,7 @@ function collectRpcTypes(program: ts.Program, root: string) {
 				}
 			}
 		}
-		ts.forEachChild(node, visitNode)
+		ts.forEachChild(node, (child) => visitNode(child, references))
 	}
 
 	function visitType(type: ts.Type) {
@@ -229,10 +248,14 @@ function collectRpcTypes(program: ts.Program, root: string) {
 	}
 
 	function visitSignature(signature: ts.Signature) {
+		const references: Array<string> = []
 		const declaration = signature.getDeclaration()
-		if (declaration?.type) visitNode(declaration.type)
+		if (declaration?.type) visitNode(declaration.type, references)
 		for (const parameter of declaration?.parameters ?? []) {
-			if (parameter.type) visitNode(parameter.type)
+			if (parameter.type) visitNode(parameter.type, references)
+		}
+		for (const parameter of declaration?.typeParameters ?? []) {
+			visitNode(parameter, references)
 		}
 		signature
 			.getParameters()
@@ -242,6 +265,7 @@ function collectRpcTypes(program: ts.Program, root: string) {
 			const constraint = parameter.getConstraint()
 			if (constraint) visitType(constraint)
 		})
+		return references
 	}
 
 	return {
@@ -288,7 +312,7 @@ export function readRpcMethods(
 	entry: string,
 	exportName: string,
 	kind: RpcKind,
-	visitSignature?: (signature: ts.Signature) => void,
+	visitSignature?: (signature: ts.Signature) => Array<string>,
 ) {
 	const checker = program.getTypeChecker()
 	const module = program.getSourceFile(entry)
@@ -349,12 +373,14 @@ export function readRpcMethods(
 					[
 						member.name,
 						signatures.map((signature) => {
-							visitSignature?.(signature)
-							return checker.signatureToString(
-								signature,
-								method,
-								ts.TypeFormatFlags.NoTruncation |
-									ts.TypeFormatFlags.WriteTypeArgumentsOfSignature,
+							return withTypeReferences(
+								checker.signatureToString(
+									signature,
+									method,
+									ts.TypeFormatFlags.NoTruncation |
+										ts.TypeFormatFlags.WriteTypeArgumentsOfSignature,
+								),
+								visitSignature?.(signature) ?? [],
 							)
 						}),
 					] as const,
