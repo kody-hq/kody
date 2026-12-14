@@ -1,5 +1,5 @@
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { viewerCanManageSavedPackageAccess } from '#app/package-viewer-access.ts'
+import { viewerCanAdoptSavedPackageFork } from '#app/package-viewer-access.ts'
 import { CommunityActionError } from '#worker/community/errors.ts'
 import { adoptCommunityFork } from '#worker/community/service.ts'
 import {
@@ -32,7 +32,7 @@ export async function adoptAccountPackageFork(input: {
 	)
 	if (
 		!savedPackage ||
-		!(await viewerCanManageSavedPackageAccess({
+		!(await viewerCanAdoptSavedPackageFork({
 			env: input.env,
 			viewer: input.user.mcpUser,
 			ownerId: savedPackage.userId,

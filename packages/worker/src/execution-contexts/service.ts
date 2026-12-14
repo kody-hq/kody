@@ -1677,7 +1677,8 @@ export async function listRuns(
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
 	const org = await orgContextAccess(caller)
-	if (!access.granted && !access.isOperator && !org.reads) notFound()
+	if (!access.granted && !access.isOperator && !org.reads && !org.managesAccess)
+		notFound()
 	const manager = canManageContext(access) || org.managesAccess
 	const page = await withDeadline(
 		{
@@ -1728,7 +1729,8 @@ export async function cancelContextRun(
 ) {
 	const { row, access } = await loadVisibleContext(caller, ref)
 	const org = await orgContextAccess(caller)
-	if (!access.granted && !access.isOperator && !org.reads) notFound()
+	if (!access.granted && !access.isOperator && !org.reads && !org.managesAccess)
+		notFound()
 	const manager = canManageContext(access) || org.managesAccess
 	const result = await withDeadline(
 		{

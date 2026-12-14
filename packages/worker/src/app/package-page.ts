@@ -6,6 +6,7 @@ import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	loadSavedPackageViewerAccess,
 	savedPackageViewerAllows,
+	savedPackageViewerCanAdoptFork,
 	savedPackageViewerMayRunApp,
 	viewerCanReadPrivatePlainRepos,
 	viewerCanReadSavedPackage,
@@ -585,7 +586,10 @@ async function resolvePackagePageForViewer(
 		const viewerCanPublish = allows('package:publish')
 		const viewerCanDelete = allows('package:delete')
 		const viewerCanManageAccess = allows('package:manage_access')
-		const viewerCanAdoptCommunityFork = viewerCanManageAccess
+		const viewerCanAdoptCommunityFork = savedPackageViewerCanAdoptFork(
+			viewerAccess,
+			{ ownerId, packageId },
+		)
 		const viewerMayRun = savedPackageViewerMayRunApp(viewerAccess, {
 			ownerId,
 			appId: packageId,
