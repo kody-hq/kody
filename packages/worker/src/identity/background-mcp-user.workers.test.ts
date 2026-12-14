@@ -213,7 +213,7 @@ test('background person callers still require a personal org stamp', async () =>
 		).rejects.toThrow(/Missing users\.personal_org_id/)
 		expect(() =>
 			deriveRequestContext({
-				user: { userId: personIdFromStored(stableUserId), personalOrgId: null },
+				user: { userId: personIdFromStored(stableUserId) },
 				source: { kind: 'schedule', jobId: 'job-1' },
 			}),
 		).toThrow(/Missing stamped personalOrgId/)
