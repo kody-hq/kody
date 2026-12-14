@@ -188,6 +188,10 @@ const entityExplainerDefinitions = [
 		],
 		learnMore: [
 			{
+				href: docHref('execution-contexts'),
+				label: 'Execution contexts',
+			},
+			{
 				href: docHref('how-kody-works'),
 				label: 'How Kody works',
 			},
