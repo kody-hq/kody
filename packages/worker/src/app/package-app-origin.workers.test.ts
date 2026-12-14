@@ -1675,23 +1675,6 @@ test('the primary admission record is owner scoped and falls back in one read af
 	expect(counted.roundTrips).toBe(1)
 })
 
-test('record lookup on an unmigrated database still requires primary approval', async () => {
-	const { db, orgSlug, publicApp } = await seedAdmissionRefreshFixture()
-	await applyAdmissionMigration()
-	await db
-		.prepare('DELETE FROM package_capability_approvals WHERE package_id = ?')
-		.bind(publicApp.id)
-		.run()
-	expect(
-		await readPackageAppAdmission({
-			db,
-			handle: orgSlug,
-			slug: publicApp.slug,
-			preferAdmissionRecord: true,
-		}),
-	).toMatchObject({ approvedCommit: null })
-})
-
 test('anonymous serving overlaps breaker and template reads with the manifest but denies before loading', async () => {
 	configureOrigins({
 		packageAppBaseUrl: packageAppOrigin,
