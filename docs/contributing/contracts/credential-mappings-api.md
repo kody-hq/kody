@@ -5,7 +5,7 @@ credentials list, package Credentials / Default mappings / Triggers tabs,
 approval page). Builds on
 [ADR 0068](../decisions/0068-credentials-own-placement-scoped-clients.md) and
 its
-[credential mappings amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-10-13-credential-mappings).
+[credential mappings amendment](../architecture/credentials.md#amendment-2026-10-13-credential-mappings).
 Types, URL codecs and sample payloads:
 [`credential-contracts.ts`](../../../packages/worker/universal/credential-contracts.ts).
 "Credentials" covers Keys (secrets), OAuth integrations, MCP servers, and the
@@ -20,7 +20,7 @@ opt-in `url`, `login` and `signing` kinds.
 - Agents only **propose**; a signed-in person must click Approve.
 - Legacy secret placeholders resolve the mapped credential ID first, then the
   name; legacy integration-token placeholders resolve by name
-  ([sunset amendment](../decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
+  ([sunset amendment](../architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset)).
 - Hosted and `--local` runs resolve identically on the host; values never reach
   the local machine.
 - Supplier-aware needs (`supplier: "publisher" | "executor"`, `required` valid
