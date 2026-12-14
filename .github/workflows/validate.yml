@@ -227,6 +227,7 @@ jobs:
       deploy_rehearsal_reason:
         ${{ steps.deploy_rehearsal_filter.outputs.reason }}
       release_tree: ${{ steps.worker_bundles.outputs.tree }}
+      skew_checked_base: ${{ steps.worker_skew.outputs.checked_base }}
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
@@ -364,6 +365,7 @@ jobs:
           tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
 
       - name: Check both Worker bundle skew directions
+        id: worker_skew
         if: steps.worker_bundles.outcome == 'success'
         env:
           PRODUCTION_URL: ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
@@ -377,6 +379,7 @@ jobs:
           old="$RUNNER_TEMP/worker-skew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git worktree add --detach "$old" "$base"
           trap 'git worktree remove --force "$old"' EXIT
+          comparison_base="$base"
           build_previous() (
             cd "$old" && npm ci --prefer-offline &&
               KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')" &&
@@ -401,8 +404,12 @@ jobs:
               echo "::error::Cannot build Worker bundles from deployed production commit $deployed; cannot check Worker bundle skew."
               exit 1
             fi
+            comparison_base="$deployed"
           fi
           node tools/ci/worker-skew.ts .tmp/worker-release "$old" "$old/.tmp/worker-release"
+          if [[ "$comparison_base" == "$base" ]]; then
+            echo "checked_base=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload tested worker bundles
         if: steps.worker_bundles.outcome == 'success'
@@ -1838,10 +1845,12 @@ jobs:
 
       # Same-repo PRs only: fork PR tokens cannot write statuses, and the main
       # lookup also rejects fork heads and stamps not created by this workflow.
+      # Production fallback is not a tree input; revalidate instead of stamping.
       - name: 🌳 Stamp tested tree
         if: >-
-          steps.passed.outcome == 'success' && github.event_name ==
-          'pull_request' && github.event.pull_request.head.repo.full_name ==
+          steps.passed.outcome == 'success' &&
+          needs.static.outputs.skew_checked_base == 'true' && github.event_name
+          == 'pull_request' && github.event.pull_request.head.repo.full_name ==
           github.repository
         continue-on-error: true
         env:
@@ -1853,7 +1862,9 @@ jobs:
         run: node tools/ci/tested-tree.ts stamp
 
       - name: 🌳 Stamp merge queue tree
-        if: github.event_name == 'merge_group'
+        if: >-
+          github.event_name == 'merge_group' && (needs.tested_tree.outputs.skip
+          == 'true' || needs.static.outputs.skew_checked_base == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -23,13 +23,16 @@ function checkSkew(input: {
 	available?: boolean
 }) {
 	const tmp = mkdtempSync(join(tmpdir(), 'worker-skew-workflow-'))
+	const output = join(tmp, 'output')
 	try {
-		return spawnSync('bash', [], {
+		writeFileSync(output, '')
+		const result = spawnSync('bash', [], {
 			env: {
 				...process.env,
 				RUNNER_TEMP: tmp,
 				GITHUB_RUN_ID: 'test',
 				GITHUB_RUN_ATTEMPT: '1',
+				GITHUB_OUTPUT: output,
 				MIGRATION_VALIDATION_BASE: base,
 				BROKEN: input.broken ?? '',
 				DEPLOYED: input.deployed ?? '',
@@ -62,6 +65,7 @@ ${run}
 `,
 			encoding: 'utf8',
 		})
+		return { ...result, outputs: readFileSync(output, 'utf8') }
 	} finally {
 		rmSync(tmp, { recursive: true, force: true })
 	}
@@ -72,6 +76,7 @@ test('compares against a buildable base without checking live production', () =>
 	expect(result.status).toBe(0)
 	expect(result.stdout).toContain(`compare against ${base}`)
 	expect(result.stderr).not.toContain('read production health')
+	expect(result.outputs).toBe('checked_base=true\n')
 })
 
 test('compares against the deployed checkout when the base build fails', () => {
@@ -80,6 +85,21 @@ test('compares against the deployed checkout when the base build fails', () => {
 	expect(result.stdout).toContain(`build ${base}`)
 	expect(result.stdout).toContain(`build ${live}`)
 	expect(result.stdout).toContain(`compare against ${live}`)
+	expect(result.outputs).toBe('')
+})
+
+test('both tested-tree stamps require a successful comparison against the normal base', () => {
+	expect(workflow).toContain(
+		'skew_checked_base: ${{ steps.worker_skew.outputs.checked_base }}',
+	)
+	const stampConditions = ['Stamp tested tree', 'Stamp merge queue tree'].map(
+		(name) => workflow.split(name)[1]?.split('        env:')[0],
+	)
+	for (const condition of stampConditions) {
+		expect(condition).toContain(
+			"needs.static.outputs.skew_checked_base == 'true'",
+		)
+	}
 })
 
 test.each([
