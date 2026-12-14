@@ -7,9 +7,10 @@ test('client optimizeDeps prebundles events so first PowerPoint export cannot re
 	const config = await readFile(new URL('vite.config.ts', repoRoot), 'utf8')
 	const clientOptimize =
 		/exclude:\s*\['pptxgenjs'\],\s*include:\s*\[([^\]]+)\]/.exec(config)
-	expect(clientOptimize).toBeTruthy()
-	if (!clientOptimize) return
-	const include = clientOptimize[1]
+	const listed = clientOptimize?.[1]
+	expect(listed).toBeTruthy()
+	if (!listed) return
+	const include = listed
 		.split(',')
 		.map((entry) => entry.replaceAll(/[\s']/g, ''))
 		.filter(Boolean)
