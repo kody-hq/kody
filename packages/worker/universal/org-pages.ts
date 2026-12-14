@@ -223,14 +223,6 @@ export function orgOverviewPath(slug: string) {
 	return `/@${slug}/${orgPageSeparator}/overview`
 }
 
-/**
- * Roles whose preset includes `billing:write`. Only decides which links to
- * show; the billing routes authorize every request.
- */
-export function orgRoleManagesBilling(role: OrgRole | null) {
-	return role === 'owner' || role === 'admin' || role === 'billing'
-}
-
 /** Slug of `/@slug` or `/@slug/...`, when the first segment is a handle. */
 export function orgSlugFromPathname(pathname: string) {
 	const match = /^\/@([^/]+)(?:\/|$)/.exec(pathname)
@@ -470,24 +462,7 @@ export function orgSwitcherEntries(
 	]
 }
 
-export function orgRoleLabel(role: OrgRole | null) {
-	switch (role) {
-		case 'owner':
-			return 'Owner'
-		case 'admin':
-			return 'Admin'
-		case 'member':
-			return 'Member'
-		case 'billing':
-			return 'Billing'
-		case null:
-			return 'Collaborator'
-		default: {
-			const exhaustive: never = role
-			return exhaustive
-		}
-	}
-}
+export { orgRoleLabel, orgRoleManagesBilling } from './org-roles.ts'
 
 /**
  * Organizations to list for a signed-in person. A session that has not loaded

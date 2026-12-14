@@ -1,3 +1,4 @@
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import { isPackagePreviewRunnable } from '#worker/package-previews/prod-review.ts'
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -593,8 +594,7 @@ async function resolveUnpublishedChanges(input: {
 	username: string
 	kodyId: string
 }): Promise<UnpublishedChanges | null> {
-	const role = input.visitor?.role
-	if (role !== 'owner' && role !== 'admin') return null
+	if (!roleHasFullAccess(input.visitor?.role)) return null
 	if (input.synthetic || !input.repoId || !input.publishedCommit) return null
 	if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 		return null

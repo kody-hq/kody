@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgRoleAccessSummary } from '#universal/org-roles.ts'
 import { Field } from '../components/field.tsx'
 import {
 	fieldLabelCss,
@@ -23,7 +24,6 @@ import {
 	orgWideManagePermissionsFor,
 } from '#universal/org-wide-manage-access.ts'
 import { colors, radius, spacing } from '#universal/styles/tokens.ts'
-import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { renderIcon } from '../components/icon.tsx'
@@ -114,15 +114,6 @@ function memberCountLabel(count: number) {
 	return `${count} ${count === 1 ? 'member' : 'members'}`
 }
 
-/** Owners and Admins hold access through their role, not through grants. */
-function roleAccessSummary(role: OrgRole | null) {
-	if (role === 'owner') return 'Full access'
-	if (role === 'admin') {
-		return 'Full access except deleting the organization or changing Owners'
-	}
-	return null
-}
-
 function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 	const [query, setQuery] = useState('')
 	const [kind, setKind] = useState<'' | GrantSubjectKind>('')
@@ -190,7 +181,7 @@ function OrgGrantsPeopleTable({ data }: { data: OrgGrantsLoaderData }) {
 		return [
 			...subjects.map((subject) => {
 				const grants = byUser.get(subject.userId) ?? []
-				const roleSummary = roleAccessSummary(subject.role)
+				const roleSummary = orgRoleAccessSummary(subject.role)
 				return row({
 					id: `user:${subject.userId}`,
 					name: subject.label,
@@ -385,7 +376,7 @@ function OrgWideAccessSection({
 						orgSlug={data.org.slug}
 						subjects={orgWideAccess.subjects}
 						queryKey={queryKey}
-						canEdit={data.org.role === 'owner' || data.org.role === 'admin'}
+						canEdit={data.canManageOrgWide}
 					/>
 					<OrgWideAccessForm
 						kind="create"

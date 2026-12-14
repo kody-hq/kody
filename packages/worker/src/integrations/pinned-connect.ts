@@ -6,6 +6,8 @@
  * from the app row, never from the request, so a member cannot point the
  * org's secret at another token URL, and never sees it.
  */
+import { isAuthorized } from '#worker/authorization/authorize.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -143,12 +145,16 @@ export async function resolvePinnedConnectOrg(input: {
 	}
 	// Members, Admins, and Owners may connect their own account: the connection is
 	// theirs, usable only in their own runs here. Billing and outside
-	// collaborators may not (ADR 0068 amendment 2026-10-29).
-	if (
-		binding.role !== 'owner' &&
-		binding.role !== 'admin' &&
-		binding.role !== 'member'
-	) {
+	// collaborators may not (ADR 0068 amendment 2026-10-29). `profile:manage`
+	// is the permission for acting as yourself in an org, which those roles hold.
+	const request =
+		input.request ??
+		deriveRequestContext({
+			user: input.mcpUser,
+			source: { kind: 'session' },
+			orgBinding: binding,
+		})
+	if (!(await isAuthorized({ env: input.env, request }, 'profile:manage'))) {
 		return {
 			ok: false,
 			error:

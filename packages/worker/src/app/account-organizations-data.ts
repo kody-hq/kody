@@ -1,3 +1,4 @@
+import { parseOrgRole } from '#universal/org-roles.ts'
 import { grantPresets } from '@kody-internal/shared/grant-presets.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type {
@@ -50,14 +51,7 @@ function inviteLinkLabel(link: PendingInviteLinkSummary) {
 }
 
 function storedRoleLabel(role: string | null) {
-	switch (role) {
-		case 'owner':
-		case 'member':
-		case 'billing':
-			return orgRoleLabel(role)
-		default:
-			return orgRoleLabel('member')
-	}
+	return orgRoleLabel(parseOrgRole(role) ?? 'member')
 }
 
 function storedPresetLabel(preset: string | null) {

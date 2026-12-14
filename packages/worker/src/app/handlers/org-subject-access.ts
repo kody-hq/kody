@@ -1,3 +1,4 @@
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import type {
 	AuthenticatedAppUser,
 	readAuthenticatedAppUser,
@@ -260,8 +261,7 @@ async function loadPersonAccess(input: {
 	}
 	const options =
 		canManage &&
-		subject.role !== 'owner' &&
-		subject.role !== 'admin' &&
+		!roleHasFullAccess(subject.role) &&
 		input.includeOptions !== false
 			? await loadGrantOptions(
 					input,
@@ -568,7 +568,7 @@ async function resolveGrantTarget(
 				'Choose a member or someone who already has access in this organization. Invite new people first.',
 		}
 	}
-	if (subject.role === 'owner' || subject.role === 'admin') {
+	if (roleHasFullAccess(subject.role)) {
 		return {
 			ok: false,
 			error: 'Owners and Admins already have full access to this organization.',

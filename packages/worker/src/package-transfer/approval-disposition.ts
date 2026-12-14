@@ -1,3 +1,4 @@
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import type { OrgTransferOrphan } from '#worker/org-transfer/plan.ts'
 import type { OrgTransferRow } from '#worker/org-transfer/snapshot.ts'
 
@@ -66,7 +67,7 @@ export function planTransferredPackageApprovals(input: {
 		: {}
 	const transferResetReason = stagingFailure
 		? 'release_cannot_be_staged'
-		: input.targetRole !== 'owner' && input.targetRole !== 'admin'
+		: !roleHasFullAccess(input.targetRole)
 			? 'applier_cannot_approve'
 			: null
 	let hadServingApproval = false

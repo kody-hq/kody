@@ -1,3 +1,4 @@
+import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import { z } from 'zod'
 import {
 	isOrgPermission,
@@ -161,11 +162,12 @@ async function readApprovedPreviewProfile(
 		!profile.expires_at ||
 		profile.expires_at <= new Date().toISOString() ||
 		profile.expires_at > row.expires_at ||
-		reviewer?.membership?.role !== 'owner' ||
+		!isOwnerRole(reviewer?.membership?.role) ||
 		!publisher?.membership ||
 		!reviewerIdentity ||
 		!publisherIdentity ||
 		siteRole !== review.siteRole ||
+		// raw-role-comparison: opt-out (site role, not an org role)
 		(siteRole === 'admin' &&
 			(!reviewerIdentity.roles.includes(siteRole) ||
 				!publisherIdentity.roles.includes(siteRole)))
@@ -242,10 +244,10 @@ export async function decideProdPreviewReview(input: {
 	if (!row || row.org_id !== orgId) throw notFound('Preview not found.')
 	if (
 		!ownerId ||
-		caller.membership?.role !== 'owner' ||
 		caller.credential.profileId ||
 		caller.credential.kind !== 'api-token' ||
-		(await getLiveOrgMembership(db, orgId, ownerId))?.role !== 'owner'
+		!(await computeEffectivePermissions({ env, request: caller })).isOwner ||
+		!isOwnerRole((await getLiveOrgMembership(db, orgId, ownerId))?.role)
 	) {
 		throw new ApiError({
 			status: 403,

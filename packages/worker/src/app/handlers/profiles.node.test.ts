@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	capability: vi.fn(),
 	operation: vi.fn(),
 	request: null as unknown,
+	ownerAuthority: true,
 	packageRows: [] as Array<{ id: string; name: string }>,
 	visible: new Set<string>(),
 }))
@@ -27,7 +28,10 @@ vi.mock('#app/website-capability.ts', () => ({
 	) => mocks.capability(capability.name, args),
 }))
 vi.mock('#worker/authorization/authorize.ts', () => ({
-	computeEffectivePermissions: async () => ({}),
+	computeEffectivePermissions: async () => ({
+		isOwner: mocks.ownerAuthority,
+	}),
+	hasOwnerAuthority: (access: { isOwner: boolean }) => access.isOwner,
 	packageResource: (pkg: { id: string }) => ({ type: 'package', id: pkg.id }),
 	canSeeResource: (_access: unknown, resource: { id: string }) =>
 		mocks.visible.has(resource.id),
@@ -99,7 +103,8 @@ function profileRow(id: string, parent: string | null, status: string) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.request = null
+	mocks.request = { org: { id: 'org_acme' } }
+	mocks.ownerAuthority = true
 	mocks.packageRows = []
 	mocks.visible = new Set()
 	mocks.binding.mockResolvedValue({
@@ -174,6 +179,7 @@ test('Owners asking for every member pass all_members; members cannot', async ()
 		org: { id: 'org_acme', slug: 'acme' },
 		role: 'member',
 	})
+	mocks.ownerAuthority = false
 	const member = await loadProfilesPageData({ ...base, allMembers: true })
 	expect(mocks.capability).toHaveBeenLastCalledWith('profileList', {})
 	expect(member).toMatchObject({

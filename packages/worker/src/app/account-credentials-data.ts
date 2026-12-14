@@ -12,6 +12,7 @@ import {
 import {
 	canSeeResource,
 	computeEffectivePermissions,
+	isAuthorizedOwner,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { listLocalReadSettings } from '#worker/credentials/local-read-store.ts'
@@ -141,11 +142,14 @@ export async function loadAccountCredentialsData(input: {
 						: {}),
 				})
 			})()
-				.then((detail) =>
+				.then(async (detail) =>
 					detail &&
 					selectedItem.kind === 'secret' &&
 					selectedItem.scope === 'org' &&
-					input.user.request.membership?.role === 'owner'
+					(await isAuthorizedOwner(
+						{ env: input.env, request: input.user.request },
+						'secret:write',
+					))
 						? { ...detail, canApproveRequestProfile: true }
 						: detail,
 				)
