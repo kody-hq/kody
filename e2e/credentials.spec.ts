@@ -58,7 +58,7 @@ test('both credential setup links let you review and edit a Key allowlist', asyn
 	).toHaveCount(0)
 })
 
-test('Credentials lists a key, filters by kind, and opens its detail pane without the value', async ({
+test('Credentials filters by kind and opens a key without exposing its value or legacy template', async ({
 	page,
 	seedE2eUser,
 	login,
@@ -91,15 +91,17 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 		`/@${user.username}/-/credentials/new`,
 	)
 	await expect(
-		addCredential
-			.locator('xpath=..')
-			.getByRole('link', { name: 'Secret providers' }),
+		page.getByRole('main').getByRole('link', { name: 'Secret providers' }),
 	).toHaveAttribute('href', `/@${user.username}/-/secret-providers`)
 	await expect(
 		page.getByRole('link', { name: 'How credentials work' }),
 	).toHaveAttribute('href', '/docs/credentials')
 
-	// A filter changes only the displayed rows. Keep the same mounted table and
+	await expect(
+		page.getByRole('combobox', { name: 'Filter credentials by kind' }),
+	).toBeHidden()
+	await page.getByRole('button', { name: 'Filters', exact: true }).click()
+	// A filter changes only the displayed rows. Keep the same mounted list and
 	// do not invoke either a page loader or the session verifier.
 	const requests: Array<string> = []
 	const collectRequest = (request: { url(): string }) => {
@@ -117,7 +119,7 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 		.getByRole('combobox', { name: 'Filter credentials by kind' })
 		.click()
 	await expect(
-		page.getByRole('option', { name: 'Key', exact: true }),
+		page.getByRole('option', { name: 'API key', exact: true }),
 	).toHaveCount(0)
 	await page
 		.getByRole('combobox', { name: 'Filter credentials by kind' })
@@ -165,22 +167,26 @@ test('Credentials lists a key, filters by kind, and opens its detail pane withou
 		new RegExp(`/@${user.username}/-/credentials/[^/?]+\\?kind=secret$`),
 	)
 	const pane = page.getByRole('region', { name: 'DEMO_API_KEY details' })
-	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toBeHidden()
-	await pane.getByText('How filling works').click()
-	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toBeVisible()
+	await expect(pane.getByText('{{secret:DEMO_API_KEY}}')).toHaveCount(0)
 	await expect(pane.getByText('api.example.com')).toBeVisible()
+	await expect(table).toHaveCount(0)
+	await expect(pane.getByText('Authorization: Bearer {value}')).toBeHidden()
+	await pane.getByText('Advanced settings').click()
 	await expect(pane.getByText('Authorization: Bearer {value}')).toBeVisible()
 	await expect(
 		pane.getByRole('button', { name: 'Edit', exact: true }),
 	).toBeVisible()
 	await expect(page.getByText(value)).toHaveCount(0)
 
-	// The open row collapses back to the list, keeping the filter.
-	await row.click()
+	// Return to the same filtered results.
+	await page.getByRole('link', { name: 'Back to credentials' }).click()
 	await expect(page).toHaveURL(
 		new RegExp(`/@${user.username}/-/credentials\\?kind=secret$`),
 	)
 	await expect(pane).toHaveCount(0)
+	await expect(row).toBeVisible()
+	await page.getByRole('button', { name: 'Clear all' }).click()
+	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/credentials$`))
 
 	// The indexes Credentials folds together redirect to it, filtered. The
 	// Integrations catalog and Secret providers keep their own pages.

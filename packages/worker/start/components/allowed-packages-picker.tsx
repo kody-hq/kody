@@ -149,6 +149,7 @@ export function AllowedPackagesPicker(props: {
 	/** Show the "Any package in this org" vs "Only selected packages" radios. */
 	showScopeRadios?: boolean
 	scopeLegend?: string
+	defaultAccessLabel?: string
 	onScopeChange?: (restricted: boolean) => void
 	radioName?: string
 	disabled?: boolean
@@ -427,7 +428,7 @@ export function AllowedPackagesPicker(props: {
 						disabled={props.disabled}
 						onChange={handleSelectAny}
 					/>
-					<span>Any package in this org</span>
+					<span>{props.defaultAccessLabel ?? 'Any package in this org'}</span>
 				</label>
 				<label css={radioRowCss}>
 					<Radio

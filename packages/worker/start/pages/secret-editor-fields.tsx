@@ -16,6 +16,7 @@ import { CredentialFillPlacementFields } from './credential-fill-placement-field
 import { Input, Textarea } from '../components/input.tsx'
 
 type SecretEditorFieldsProps = {
+	compact?: boolean
 	autoFocusKey?: string
 	description: string
 	onDescriptionChange: (value: string) => void
@@ -45,6 +46,13 @@ function focusSecretValueInput(root: Element) {
 }
 
 export function SecretEditorFields(props: SecretEditorFieldsProps) {
+	const placement = (
+		<CredentialFillPlacementFields
+			draft={props.fillPlacement}
+			onChange={props.onFillPlacementChange}
+		/>
+	)
+
 	const valueId = useId()
 	const valueField = useRef<HTMLDivElement>(null)
 	const autoFocusKey = props.autoFocusKey ?? ''
@@ -61,7 +69,8 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 			<Field label="Description">
 				<Textarea
 					value={props.description}
-					rows={3}
+					rows={props.compact ? 2 : 3}
+					css={props.compact && { minHeight: 'auto' }}
 					placeholder="What this secret is used for"
 					onInput={(event) => {
 						props.onDescriptionChange(event.currentTarget.value)
@@ -69,15 +78,14 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 				/>
 			</Field>
 
-			<CredentialFillPlacementFields
-				draft={props.fillPlacement}
-				onChange={props.onFillPlacementChange}
-			/>
-
-			<label css={fieldCss}>
-				<span css={fieldLabelCss}>Expires</span>
+			{props.compact ? null : placement}
+			<Field
+				label="Expires (optional)"
+				description="Kody stops using this secret then. The service may expire it sooner."
+			>
 				<Input
 					type="datetime-local"
+					css={{ width: 'fit-content', justifySelf: 'start' }}
 					value={toDatetimeLocalValue(props.expiresAt || null)}
 					onInput={(event) => {
 						try {
@@ -89,12 +97,7 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 						}
 					}}
 				/>
-				<p css={{ margin: 0, color: colors.textMuted }}>
-					Optional. Leave this empty and Kody keeps the secret until you delete
-					it. This is Kody’s cutoff, separate from the provider’s own
-					expiration.
-				</p>
-			</label>
+			</Field>
 
 			<div css={fieldCss}>
 				<label htmlFor={valueId} css={fieldLabelCss}>
@@ -162,14 +165,18 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 			</div>
 
 			<details css={advancedDetailsCss} data-testid="secret-editor-advanced">
-				<summary>Advanced details</summary>
+				<summary>
+					{props.compact
+						? 'Allowed sites and advanced settings'
+						: 'Advanced details'}
+				</summary>
 				<div css={{ display: 'grid', gap: spacing.lg }}>
 					<div css={{ display: 'grid', gap: spacing.sm }}>
 						<div css={{ display: 'grid', gap: spacing.xs }}>
 							<span css={fieldLabelCss}>Where this secret can be sent</span>
 							<p css={{ margin: 0, color: colors.textMuted }}>
-								Leave this empty to ask before Kody sends this secret to a site.
-								Self-authored packages do not skip host approval.
+								Enter only sites you trust, one address at a time. Leave this
+								empty to require approval first.
 							</p>
 						</div>
 						<div
@@ -206,10 +213,11 @@ export function SecretEditorFields(props: SecretEditorFieldsProps) {
 								onClick={() => props.onAddAllowedHost()}
 								variant="secondary"
 							>
-								Add host
+								{props.compact ? 'Add site' : 'Add host'}
 							</Button>
 						</div>
 					</div>
+					{props.compact ? placement : null}
 				</div>
 			</details>
 		</>

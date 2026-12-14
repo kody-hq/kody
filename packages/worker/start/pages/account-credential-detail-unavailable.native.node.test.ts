@@ -70,10 +70,12 @@ function render(input: {
 test('shared with says unavailable instead of "not granted" when grants failed', async () => {
 	const failed = await render({ detail: detail({ grantsUnavailable: true }) })
 	expect(failed).toContain('data-testid="shared-with-unavailable"')
-	expect(failed).not.toContain('No team orgs')
+	expect(failed).not.toContain(
+		'You haven’t shared this credential with any teams.',
+	)
 
 	const empty = await render({ detail: detail() })
-	expect(empty).toContain('No team orgs')
+	expect(empty).toContain('You haven’t shared this credential with any teams.')
 	expect(empty).not.toContain('shared-with-unavailable')
 })
 

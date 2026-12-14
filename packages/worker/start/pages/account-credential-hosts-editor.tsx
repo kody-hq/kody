@@ -137,7 +137,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 			})
 			setTyped('')
 			setEditing(false)
-			setStatus(result.changed ? 'Hosts saved.' : 'No changes to save.')
+			setStatus(result.changed ? 'Sites saved.' : 'No changes to save.')
 		} catch (caught) {
 			setError(
 				caught instanceof Error ? caught.message : 'Could not save the hosts.',
@@ -154,10 +154,11 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					<Button
 						type="button"
 						data-testid="credential-hosts-edit"
-						variant="secondary"
+						variant="ghost"
+						size="sm"
 						onClick={startEditing}
 					>
-						Edit hosts
+						Edit sites
 					</Button>
 				</div>
 				{status ? (
@@ -172,14 +173,19 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 		<div
 			id={credentialEditHostsAnchor}
 			data-testid="credential-hosts-editor"
-			css={css({ display: 'grid', gap: spacing.sm })}
+			css={css({
+				display: 'grid',
+				gap: spacing.sm,
+				flexBasis: '100%',
+				minWidth: 0,
+			})}
 		>
 			<p css={css(fieldDescriptionCss)}>
-				Kody places this credential only on HTTPS requests to these hosts. Enter
-				each host name, such as api.example.com. Wildcards, ports, and paths are
-				not allowed.
+				Only add sites you trust. Kody can send this credential to each site you
+				allow. Enter the exact address, like api.example.com, without https://
+				or anything after the first slash.
 			</p>
-			<ul aria-label={`Hosts for ${credentialName}`} css={listCss}>
+			<ul aria-label={`Allowed sites for ${credentialName}`} css={listCss}>
 				{settings.fixedHosts.map((host) => (
 					<li key={`fixed:${host}`} css={rowCss}>
 						<span css={hostCss}>{host}</span>
@@ -205,7 +211,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					type="text"
 					name="host"
 					data-testid="credential-hosts-input"
-					aria-label="Host to allow"
+					aria-label="Site to allow"
 					placeholder="api.example.com"
 					autoComplete="off"
 					spellCheck={false}
@@ -213,7 +219,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					onChange={(event) => setTyped(event.currentTarget.value)}
 				/>
 				<Button type="submit" variant="secondary">
-					Add host
+					Add site
 				</Button>
 			</form>
 			{error ? (
@@ -229,7 +235,7 @@ export function CredentialHostsEditor(props: CredentialHostsEditorProps) {
 					variant="primary"
 					onClick={() => void save()}
 				>
-					{saving ? 'Saving…' : 'Save hosts'}
+					{saving ? 'Saving…' : 'Save sites'}
 				</Button>
 				<Button
 					type="button"

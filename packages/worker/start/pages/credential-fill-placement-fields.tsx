@@ -80,10 +80,8 @@ export function CredentialFillPlacementFields(
 				<span css={fieldLabelCss}>Fill placement</span>
 			)}
 			<p css={hintCss}>
-				Where Kody may fill this credential&apos;s placeholders on an outbound
-				request. New credentials default to headers only. Distinct from inject,
-				which only steers a scoped <code>credential()</code> client. Kody
-				refuses a fill anywhere else.
+				Choose where Kody may place this credential on an outbound request. New
+				credentials default to headers only.
 			</p>
 			<ul css={listCss}>
 				{fillPlacementPartIds.map((part) => (

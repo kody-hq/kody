@@ -160,7 +160,7 @@ export function CredentialAccessPanel(props: {
 		return (
 			<Section title="Access" data-testid="credential-access-panel">
 				<p css={summaryCss} data-testid="credential-access-summary">
-					Belongs to {ownerName}. Only that package&apos;s runs can use it.
+					Only {ownerName} can use this credential.
 				</p>
 			</Section>
 		)
@@ -207,7 +207,9 @@ export function CredentialAccessPanel(props: {
 			{!editing ? (
 				<Inline gap="sm">
 					<p css={summaryCss} data-testid="credential-access-summary">
-						{formatAccessSummary(committed.length)}
+						{canEdit && !props.editPinnedOAuth && !committed.length
+							? 'Packages you created or adopted can use this credential. Other community packages need your approval.'
+							: formatAccessSummary(committed.length)}
 					</p>
 					{canEdit ? (
 						<Button
@@ -232,13 +234,22 @@ export function CredentialAccessPanel(props: {
 			) : null}
 			{canEdit && editing ? (
 				<>
+					{!props.editPinnedOAuth ? (
+						<p css={statusCss}>
+							Selecting packages blocks all others. A package you select can
+							also change or delete this credential.
+						</p>
+					) : null}
 					<AllowedPackagesPicker
+						defaultAccessLabel={
+							props.editPinnedOAuth ? undefined : 'Use default access'
+						}
 						id={`credential-access-${credential.id}`}
 						placeholder="Search packages to add"
 						options={options}
 						selected={draft}
 						unknownLabel="Unknown package"
-						emptyText="No packages selected yet. Add packages below, or switch back to any package in this org."
+						emptyText="No packages selected yet. Add packages below, or choose the first option to restore default access."
 						allSelectedText="Every package in this org is already selected."
 						noOptionsText="This org has no packages yet."
 						disabled={mutation.isPending}

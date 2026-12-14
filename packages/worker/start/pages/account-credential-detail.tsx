@@ -21,7 +21,13 @@ import {
 import { CredentialEditAction } from './account-credential-edit.tsx'
 import { CredentialRenameEditor } from './account-credential-rename.tsx'
 import { CredentialFillPlacementEditor } from './account-credential-fill-placement-editor.tsx'
-import { RecordChips, recordBodyCss } from './record-table.tsx'
+import { RecordChips } from './record-table.tsx'
+import {
+	CredentialStatus,
+	credentialTypeLabel,
+	CredentialSection,
+} from './credential-presentation.tsx'
+import { formatAccessBadge } from '../components/allowed-packages-state.ts'
 import {
 	CredentialLocalReadsIneligible,
 	CredentialLocalReadsSection,
@@ -45,17 +51,15 @@ import type {
 	CredentialListItem,
 	CredentialPlacementOriginView,
 } from '#universal/credential-contracts.ts'
-import {
-	type AccountCredentialDetail,
-	type CredentialFillPlacementObservationView,
-	type CredentialLocalReadsView,
-	type CredentialRawSigningView,
-	type CredentialNeedFit,
-	credentialKindLabel,
-	credentialStatusLabel,
+import type {
+	AccountCredentialDetail,
+	CredentialFillPlacementObservationView,
+	CredentialLocalReadsView,
+	CredentialRawSigningView,
+	CredentialNeedFit,
 } from '#universal/credentials-list.ts'
 import {
-	cardTitleCss,
+	pageTitleCss,
 	descriptionCss,
 	fieldCss,
 	fieldLabelCss,
@@ -161,17 +165,17 @@ function CredentialRequestProfileEditor(props: {
 function kindLede(kind: CredentialListItem['kind']) {
 	switch (kind) {
 		case 'secret':
-			return 'A key. Kody places its value on requests to the hosts below, so code never sees it.'
+			return 'Kody uses this key to connect to a service on your behalf.'
 		case 'oauth':
-			return 'An OAuth connection. Kody keeps its token fresh and places it on requests to the provider’s hosts.'
+			return 'You signed in to this service so Kody can connect on your behalf.'
 		case 'mcp':
-			return 'An MCP server. Kody connects to it and offers its tools to agents and packages.'
+			return 'This connection lets your agents use tools from another service.'
 		case 'url':
-			return 'A secret URL, such as a webhook URL with a token in it. Requests go only to that URL.'
+			return 'Kody can send information to this private web address.'
 		case 'login':
-			return 'A login. Kody exchanges it for a session token and places the token on requests.'
+			return 'Kody uses your sign-in details to connect to this service.'
 		case 'signing':
-			return 'A signing key. Kody signs requests with it inside the platform; the key never goes on the wire.'
+			return 'Kody uses this key to prove a request came from you.'
 		default: {
 			const exhaustive: never = kind
 			return exhaustive
@@ -294,11 +298,11 @@ function hostsHint(credential: CredentialListItem) {
 		case 'secret':
 		case 'url':
 		case 'login':
-			return 'No hosts approved yet. Kody sends it nowhere until a host is approved.'
+			return 'Choose a site before Kody can use this credential.'
 		case 'signing':
-			return 'No hosts approved yet. Kody signs nothing until a host is approved.'
+			return 'Choose a site before Kody can sign requests for it.'
 		case 'oauth':
-			return 'The provider’s API hosts are not known yet.'
+			return 'Kody doesn’t know which sites this service uses yet.'
 		case 'mcp':
 			return null
 		default: {
@@ -447,6 +451,13 @@ export function renderCredentialDetail(input: {
 		input.packages ??
 		Array.from(packagesById, ([id, pkg]) => ({ id, kodyId: pkg.kodyId }))
 	const hint = hostsHint(credential)
+	const sharingSummary = !detail
+		? undefined
+		: detail.grantsUnavailable
+			? 'Could not load'
+			: detail.grants.length
+				? `${detail.grants.length} ${detail.grants.length === 1 ? 'team' : 'teams'}`
+				: 'Not shared'
 	const hasExpiry = credential.kind !== 'oauth' && credential.kind !== 'mcp'
 	const localReads =
 		input.localReads && input.localReads.credentialId === credential.id
@@ -467,198 +478,209 @@ export function renderCredentialDetail(input: {
 				? 'Not available'
 				: null
 	return (
-		<section aria-label={`${credential.name} details`} css={recordBodyCss}>
-			<div css={{ display: 'grid', gap: spacing.xs }}>
-				<h2 css={cardTitleCss}>{credential.name}</h2>
-				<details css={descriptionCss}>
-					<summary>About this credential</summary>
-					{kindLede(credential.kind)}
-					<MetadataGrid
-						items={[
-							{
-								label: 'Created',
-								value: <TimestampValue value={credential.createdAt} />,
-							},
-							{
-								label: 'Updated',
-								value: <TimestampValue value={credential.updatedAt} />,
-							},
-							{
-								label: 'Credential id',
-								value: <IdValue value={credential.id} label="credential id" />,
-							},
+		<section
+			aria-label={`${credential.name} details`}
+			css={{
+				minWidth: 0,
+				'&:has([data-credential-editor]) > details, &:has([data-credential-editor]) [data-credential-overview]':
+					{ display: 'none' },
+			}}
+		>
+			<div
+				css={{
+					display: 'grid',
+					gap: spacing.md,
+					marginBottom: spacing.lg,
+					gridTemplateColumns: 'minmax(0,1fr)',
+				}}
+			>
+				<div
+					css={{
+						display: 'flex',
+						gap: spacing.sm,
+						alignItems: 'center',
+						flexWrap: 'wrap',
+						color: colors.textMuted,
+						fontSize: typography.fontSize.sm,
+					}}
+				>
+					<CredentialStatus credential={credential} /> ·{' '}
+					<span>{credentialTypeLabel(credential.kind)}</span>
+					{credential.provider && credential.provider !== credential.name ? (
+						<>
+							{' '}
+							· <span>{credential.provider}</span>
+						</>
+					) : null}
+					{input.teamOrg ? (
+						<>
+							{' '}
+							·{' '}
+							{credential.scope === 'personal'
+								? 'Personal (shared with this team)'
+								: 'Team'}
+						</>
+					) : null}
+					{hasExpiry && credential.expiresAt ? (
+						<span>
+							{' '}
+							· Expires <TimestampValue value={credential.expiresAt} />
+						</span>
+					) : null}
+				</div>
+				<div
+					css={{
+						display: 'flex',
+						alignItems: 'center',
+						gap: spacing.sm,
+						flexWrap: 'wrap',
+					}}
+				>
+					<h1
+						css={[
+							pageTitleCss,
+							{ overflowWrap: 'anywhere', flex: '1 1 12rem' },
 						]}
+					>
+						{credential.name}
+					</h1>
+					<CredentialEditAction
+						key={credential.id}
+						credential={credential}
+						editOrgSlug={input.editOrgSlug}
+						manageHref={input.manageHref}
+						listHref={input.listHref}
+						label={
+							detail?.pinned ? 'View OAuth app' : editLabel(credential.kind)
+						}
 					/>
-				</details>
-				{credential.description ? (
-					<p css={{ margin: 0, color: colors.text }}>
-						{credential.description}
+				</div>
+				<div
+					data-credential-overview=""
+					css={{ display: 'grid', gap: spacing.md, minWidth: 0 }}
+				>
+					<p css={descriptionCss}>
+						{credential.description || kindLede(credential.kind)}
 					</p>
-				) : null}
-			</div>
-
-			<MetadataGrid
-				items={[
-					{ label: 'Kind', value: credentialKindLabel(credential.kind) },
-					{
-						label: 'Owner',
-						value:
-							credential.scope === 'personal'
-								? 'Personal (yours, granted to this org)'
-								: input.teamOrg
-									? 'Org'
-									: 'Personal',
-					},
-					{ label: 'Provider', value: credential.provider ?? 'None' },
-					{
-						label: 'Status',
-						value: credential.statusMessage
-							? `${credentialStatusLabel(credential.status)}: ${credential.statusMessage}`
-							: credentialStatusLabel(credential.status),
-					},
-					...(hasExpiry
-						? [
-								{
-									label: 'Expires',
-									value: credential.expiresAt ? (
-										<TimestampValue value={credential.expiresAt} />
-									) : (
-										'Never'
-									),
-								},
-							]
-						: []),
-					...(localReadsState
-						? [
-								{
-									label: 'Local reads',
-									value: <LocalReadsStateLink state={localReadsState} />,
-								},
-							]
-						: []),
-				]}
-			/>
-
-			{credential.mcp
-				? renderField(
-						'Server URL',
-						<code css={codeCss}>{credential.mcp.url}</code>,
-					)
-				: null}
-
-			{renderField(
-				'Hosts',
-				<div css={css({ display: 'grid', gap: spacing.sm })}>
-					{hint ? (
-						<p css={mutedCss}>{hint}</p>
-					) : (
-						<RecordChips items={credential.hosts} empty="—" />
-					)}
-					{detail?.hostSettings ? (
-						<CredentialHostsEditor
-							key={credential.id}
+					{credential.statusMessage ? (
+						<p
+							css={{
+								margin: 0,
+								color:
+									credential.status === 'ok' ? colors.textMuted : colors.error,
+							}}
+						>
+							{credential.statusMessage}
+						</p>
+					) : null}
+					{(credential.kind === 'oauth' || credential.kind === 'mcp') &&
+					(!detail?.pinned || detail.pinned.canWrite) &&
+					!detail?.renameUnavailable ? (
+						<CredentialRenameEditor
+							key={`rename-${credential.id}`}
 							credentialId={credential.id}
-							credentialName={credential.name}
-							settings={detail.hostSettings}
-							orgSlug={input.orgSlug}
+							orgSlug={input.editOrgSlug}
+							name={credential.name}
+							kind={credential.kind}
 						/>
 					) : null}
-				</div>,
-			)}
 
-			{renderField(
-				'Inject',
-				<div css={{ display: 'grid', gap: spacing.xs }}>
-					<code css={codeCss}>{injectSummary(credential)}</code>
-					{credential.kind === 'secret' && detail?.canApproveRequestProfile ? (
-						<CredentialRequestProfileEditor
-							key={credential.id}
-							credentialId={credential.id}
-							orgSlug={input.orgSlug}
-							approved={
-								credential.inject?.kind === 'body' ||
-								credential.inject?.kind === 'path' ||
-								credential.inject?.kind === 'composition'
-							}
-						/>
-					) : null}
-				</div>,
-			)}
+					{credential.mcp
+						? renderField(
+								'Server address',
+								<code css={codeCss}>{credential.mcp.url}</code>,
+							)
+						: null}
 
-			{showsFillPlacement(credential.kind)
-				? renderField(
-						'Fill placement',
-						<div css={{ display: 'grid', gap: spacing.xs }}>
-							{credential.scope === 'org' || detail?.pinned?.canWrite ? (
-								<CredentialFillPlacementEditor
-									key={`${credential.id}:placement`}
+					{credential.hosts.length || hint || detail?.hostSettings ? (
+						<div
+							css={{
+								display: 'flex',
+								alignItems: 'center',
+								gap: spacing.sm,
+								flexWrap: 'wrap',
+							}}
+						>
+							<span css={fieldLabelCss}>Allowed sites</span>
+							<div css={{ flex: '1 1 10rem', minWidth: 0 }}>
+								{hint ? (
+									<p css={mutedCss}>{hint}</p>
+								) : (
+									<RecordChips items={credential.hosts} empty="—" />
+								)}
+							</div>
+							{detail?.hostSettings ? (
+								<CredentialHostsEditor
+									key={credential.id}
 									credentialId={credential.id}
-									placement={credential.placement}
+									credentialName={credential.name}
+									settings={detail.hostSettings}
 									orgSlug={input.orgSlug}
 								/>
-							) : (
-								<>
-									<code css={codeCss}>
-										{formatFillPlacementSummary(credential.placement)}
-									</code>
-									<p css={mutedCss}>
-										Where placeholders may be filled. Edit this in the personal
-										org that owns the credential.
-									</p>
-								</>
-							)}
-							<details>
-								<summary>How filling works</summary>
+							) : null}
+						</div>
+					) : null}
+				</div>
+			</div>
+			<CredentialSection
+				title="Which packages can use it?"
+				summary={
+					credential.packageId
+						? packageName(credential.packageId, packagesById)
+						: credential.lockedToPackageIds.length
+							? formatAccessBadge(credential.lockedToPackageIds.length)
+							: 'Default access'
+				}
+			>
+				<CredentialAccessPanel
+					key={`${credential.id}:access`}
+					credential={credential}
+					editOrgSlug={input.editOrgSlug}
+					packages={accessPackages}
+					packagesById={packagesById}
+					editPinnedOAuth={detail?.pinned?.canWrite}
+				/>
+				{detail ? (
+					<>
+						{detail.usage.length > 0 ? (
+							<div css={fieldCss}>
+								<span css={fieldLabelCss}>Matching packages</span>
 								<p css={mutedCss}>
-									Kody only fills placeholders in the allowed request parts over
-									HTTPS on approved hosts.
+									These packages ask for a matching service. A match doesn’t
+									mean a package has used this credential.
 								</p>
-								{credential.packageId ? (
-									<p css={mutedCss}>
-										Package defaults apply on first connect. Your edits survive
-										disconnecting and reconnecting.
-									</p>
-								) : null}
-								{placementOriginNote(credential.placementOrigin) ? (
-									<p css={mutedCss}>
-										{placementOriginNote(credential.placementOrigin)}
-									</p>
-								) : null}
-								{renderFillPlacementObservation(
-									detail?.fillPlacementObservation ?? null,
-								)}
-								{detail?.placeholder ? (
-									<p css={mutedCss}>
-										Placeholder: <code css={codeCss}>{detail.placeholder}</code>
-									</p>
-								) : null}
-							</details>
-						</div>,
-						fillPlacementAnchor,
-					)
-				: null}
+								{usageGroups(detail)}
+							</div>
+						) : (
+							<p css={mutedCss}>
+								Kody found no matching packages
+								{credential.status === 'ok'
+									? '.'
+									: '. Check again when this credential is ready.'}
+							</p>
+						)}
+						{renderUsageGaps(detail)}
+					</>
+				) : (
+					<LoadingIndicator label="Checking packages…" />
+				)}
+			</CredentialSection>
 
-			<CredentialAccessPanel
-				key={`${credential.id}:access`}
-				credential={credential}
-				editOrgSlug={input.editOrgSlug}
-				packages={accessPackages}
-				packagesById={packagesById}
-				editPinnedOAuth={detail?.pinned?.canWrite}
-			/>
-
-			{credential.scope === 'personal' || !input.teamOrg
-				? renderField(
+			{credential.scope === 'personal' || !input.teamOrg ? (
+				<CredentialSection title="Team sharing" summary={sharingSummary}>
+					{renderField(
 						'Shared with',
 						detail === null ? (
 							<LoadingIndicator label="Loading…" />
 						) : detail.grantsUnavailable ? (
 							<p css={mutedCss} data-testid="shared-with-unavailable">
-								Kody could not load which team orgs this is shared with right
-								now. Reload to try again.
+								Kody could not check which teams have access right now. Reload
+								to try again.
 							</p>
 						) : detail.grants.length === 0 ? (
-							<p css={mutedCss}>No team orgs</p>
+							<p css={mutedCss}>
+								You haven’t shared this credential with any teams.
+							</p>
 						) : (
 							<ul css={listCss}>
 								{detail.grants.map((grant) => (
@@ -669,80 +691,168 @@ export function renderCredentialDetail(input: {
 								))}
 							</ul>
 						),
-					)
-				: null}
+					)}
+				</CredentialSection>
+			) : null}
 
-			{renderField(
-				'Used by',
-				detail === null ? (
-					<LoadingIndicator label="Loading…" />
-				) : credential.packageId && detail.usage.length === 0 ? (
-					<p css={mutedCss}>
-						{packageName(credential.packageId, packagesById)} only
-					</p>
-				) : detail.usage.length === 0 ? (
+			{localReadsState ? (
+				<CredentialSection
+					title="Copying to a computer"
+					summary={localReadsState}
+				>
+					{localReads ? (
+						<CredentialLocalReadsSection
+							key={`${credential.id}:local-reads`}
+							view={localReads}
+							orgSlug={input.orgSlug}
+							vault={false}
+						/>
+					) : localReadsUnavailable ? (
+						<CredentialLocalReadsUnavailable />
+					) : localReadsIneligible ? (
+						<CredentialLocalReadsIneligible
+							ineligibility={localReadsIneligible}
+						/>
+					) : null}
+				</CredentialSection>
+			) : null}
+			{input.rawSigning?.credentialId === credential.id ||
+			input.rawSigningUnavailableFor === credential.id ? (
+				<CredentialSection
+					title="Signing custom data"
+					summary={
+						input.rawSigning?.credentialId === credential.id
+							? input.rawSigning.enabled
+								? 'On'
+								: 'Off'
+							: 'Could not load'
+					}
+				>
+					{input.rawSigning &&
+					input.rawSigning.credentialId === credential.id ? (
+						<CredentialRawSigningSection
+							key={`${credential.id}:raw-signing`}
+							view={input.rawSigning}
+							orgSlug={input.orgSlug}
+						/>
+					) : input.rawSigningUnavailableFor === credential.id ? (
+						<CredentialRawSigningUnavailable />
+					) : null}
+				</CredentialSection>
+			) : null}
+			<CredentialSection title="Advanced settings">
+				{renderField(
+					'Inject',
 					<div css={{ display: 'grid', gap: spacing.xs }}>
+						<code css={codeCss}>{injectSummary(credential)}</code>
 						<p css={mutedCss}>
-							No matching package needs
-							{credential.status === 'ok'
-								? '.'
-								: ' while it needs attention. Fix it and runs can pick it again.'}
+							Packages call <code css={codeCss}>credential(key)</code> with the
+							key declared in <code css={codeCss}>kody.credentials</code>.
 						</p>
-						{renderUsageGaps(detail)}
-					</div>
-				) : (
-					<div css={{ display: 'grid', gap: spacing.xs }}>
-						{usageGroups(detail)}
-						{renderUsageGaps(detail)}
-					</div>
-				),
-			)}
+						{credential.kind === 'secret' &&
+						detail?.canApproveRequestProfile ? (
+							<CredentialRequestProfileEditor
+								key={credential.id}
+								credentialId={credential.id}
+								orgSlug={input.orgSlug}
+								approved={
+									credential.inject?.kind === 'body' ||
+									credential.inject?.kind === 'path' ||
+									credential.inject?.kind === 'composition'
+								}
+							/>
+						) : null}
+					</div>,
+				)}
 
-			{localReads ? (
-				<CredentialLocalReadsSection
-					key={`${credential.id}:local-reads`}
-					view={localReads}
-					orgSlug={input.orgSlug}
-					vault={false}
+				{showsFillPlacement(credential.kind)
+					? renderField(
+							'Fill placement',
+							<div css={{ display: 'grid', gap: spacing.xs }}>
+								{credential.scope === 'org' || detail?.pinned?.canWrite ? (
+									<>
+										<CredentialFillPlacementEditor
+											key={`${credential.id}:placement`}
+											credentialId={credential.id}
+											placement={credential.placement}
+											orgSlug={input.orgSlug}
+										/>
+										{credential.packageId ? (
+											<p css={mutedCss}>
+												A package can set the initial placement. Disconnecting
+												keeps your settings. Deleting and reconnecting starts
+												over.
+											</p>
+										) : null}
+									</>
+								) : (
+									<>
+										<code css={codeCss}>
+											{formatFillPlacementSummary(credential.placement)}
+										</code>
+										<p css={mutedCss}>
+											Edit request placement in the personal org that owns the
+											credential.
+										</p>
+									</>
+								)}
+								{placementOriginNote(credential.placementOrigin) ? (
+									<p css={mutedCss}>
+										{placementOriginNote(credential.placementOrigin)}
+									</p>
+								) : null}
+								{renderFillPlacementObservation(
+									detail?.fillPlacementObservation ?? null,
+								)}
+							</div>,
+							fillPlacementAnchor,
+						)
+					: null}
+
+				<MetadataGrid
+					items={[
+						{
+							label: 'Owner',
+							value:
+								input.teamOrg && credential.scope === 'org'
+									? 'Org'
+									: 'Personal',
+						},
+						...(hasExpiry
+							? [
+									{
+										label: 'Expires',
+										value: credential.expiresAt ? (
+											<TimestampValue value={credential.expiresAt} />
+										) : (
+											'Never'
+										),
+									},
+								]
+							: []),
+						...(localReadsState
+							? [
+									{
+										label: 'Local reads',
+										value: <LocalReadsStateLink state={localReadsState} />,
+									},
+								]
+							: []),
+						{
+							label: 'Created',
+							value: <TimestampValue value={credential.createdAt} />,
+						},
+						{
+							label: 'Updated',
+							value: <TimestampValue value={credential.updatedAt} />,
+						},
+						{
+							label: 'Credential id',
+							value: <IdValue value={credential.id} label="credential id" />,
+						},
+					]}
 				/>
-			) : localReadsUnavailable ? (
-				<CredentialLocalReadsUnavailable />
-			) : localReadsIneligible ? (
-				<CredentialLocalReadsIneligible ineligibility={localReadsIneligible} />
-			) : null}
-
-			{input.rawSigning && input.rawSigning.credentialId === credential.id ? (
-				<CredentialRawSigningSection
-					key={`${credential.id}:raw-signing`}
-					view={input.rawSigning}
-					orgSlug={input.orgSlug}
-				/>
-			) : input.rawSigningUnavailableFor === credential.id ? (
-				<CredentialRawSigningUnavailable />
-			) : null}
-
-			<p css={mutedCss}>Values never appear here.</p>
-
-			{(credential.kind === 'oauth' || credential.kind === 'mcp') &&
-			(!detail?.pinned || detail.pinned.canWrite) &&
-			!detail?.renameUnavailable ? (
-				<CredentialRenameEditor
-					key={`rename-${credential.id}`}
-					credentialId={credential.id}
-					orgSlug={input.editOrgSlug}
-					name={credential.name}
-					kind={credential.kind}
-				/>
-			) : null}
-
-			<CredentialEditAction
-				key={credential.id}
-				credential={credential}
-				editOrgSlug={input.editOrgSlug}
-				manageHref={input.manageHref}
-				listHref={input.listHref}
-				label={detail?.pinned ? 'View OAuth app' : editLabel(credential.kind)}
-			/>
+			</CredentialSection>
 		</section>
 	)
 }

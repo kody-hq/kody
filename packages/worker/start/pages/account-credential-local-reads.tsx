@@ -23,8 +23,8 @@ const mutedCss = css({ margin: 0, color: colors.textMuted })
 
 function localReadsExplanation(vault: boolean) {
 	return vault
-		? 'While local reads are on, anyone who can use this secret provider can read every value it returns on their own machine with kody secret get or kody run. Kody fetches each value from the provider at read time.'
-		: 'While local reads are on, anyone who can use this secret can read its value on their own machine with kody secret get or kody run. Agents need a token that allows local reads.'
+		? 'Turning this on lets anyone who can use this provider copy every secret it returns to their computer. Kody gets the current value each time.'
+		: 'Turning this on lets anyone who can use this secret copy its value to their computer. Agents also need permission to read secrets locally. Turning this off won’t erase copies already made.'
 }
 
 function commandLabel(command: 'run' | 'get') {
