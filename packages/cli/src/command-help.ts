@@ -1,6 +1,6 @@
 import { readPackageVersion } from './package-info.js'
 
-export type CommandHelpNode = {
+type CommandHelpNode = {
 	name: string
 	summary: string
 	usage: Array<string>
@@ -53,7 +53,7 @@ const remoteFlag: [string, string] = [
 const remoteNote =
 	'Goes through Kody with --remote, or when --context names a context that is not registered on this machine.'
 
-export const commandHelpTree: Array<CommandHelpNode> = [
+const commandHelpTree: Array<CommandHelpNode> = [
 	{
 		name: 'login',
 		summary: 'Sign in to Kody in the browser (or with a device code)',

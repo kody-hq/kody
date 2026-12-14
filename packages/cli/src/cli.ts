@@ -351,7 +351,7 @@ const cliFlagOptions = {
 	reveal: { type: 'boolean' },
 } as const
 
-export const cliFlagNames = Object.keys(cliFlagOptions)
+const cliFlagNames = Object.keys(cliFlagOptions)
 
 function parseKnown(args: Array<string>) {
 	const { tokens, values, positionals } = parseArgs({
