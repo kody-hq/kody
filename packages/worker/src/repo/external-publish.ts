@@ -22,11 +22,10 @@ import {
 	writePublishedPublishChecksVersion,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
+import { loadPublishedEntityManifest } from './published-source.ts'
 import { credentialSupplierAliasPublishNotice } from '#worker/package-registry/manifest.ts'
-import {
-	buildOidcWebhookPublishNotice,
-	loadPublishedOidcWebhookNotice,
-} from '#worker/package-registry/oidc-webhook-publish.ts'
+import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	claimEntitySourcePublishAttempt,
 	getEntitySourceById,
@@ -512,21 +511,31 @@ export async function publishFromExternalRef(input: {
 			publishedCommit: input.newCommit,
 		})
 		if (checksCurrent && !appProfileStale) {
-			const oidcNotice =
+			const published =
 				source.entity_kind === 'package'
-					? await loadPublishedOidcWebhookNotice({
+					? await loadPublishedEntityManifest({
 							env: input.env,
 							userId: input.userId,
 							sourceId: source.id,
 							source,
+						}).catch((error: unknown) => {
+							reportHandledError('load-external-publish-retry-notices', error)
+							return null
 						})
 					: null
+			const oidcNotice =
+				published && buildOidcWebhookPublishNotice(published.manifest)
+			const supplierAliasNotice =
+				published && credentialSupplierAliasPublishNotice(published.manifest)
 			await input.beforeFinalize?.()
 			await input.releaseCloneGitObjects?.()
 			return {
 				status: 'already_published',
 				published_commit: source.published_commit,
 				...(oidcNotice ? { oidc_webhook_publish_notice: oidcNotice } : {}),
+				...(supplierAliasNotice
+					? { credential_supplier_alias_notice: supplierAliasNotice }
+					: {}),
 			}
 		}
 		// Tip matches HEAD but the commit was sealed under an older checker, or
