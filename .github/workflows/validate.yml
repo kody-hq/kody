@@ -443,6 +443,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run soft-delete-read-filter:check
 
+      - name: 🔐 Raw role comparisons
+        if: ${{ !cancelled() }}
+        run: npm run raw-role-comparison:check
+
       - name: 🩹 Error agent prompt
         if: ${{ !cancelled() }}
         run: npm run error-agent-prompt:check

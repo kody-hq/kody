@@ -119,6 +119,7 @@
     "nx:show-projects": "nx show projects",
     "audit:prod": "node tools/ci/audit-gate.ts",
     "soft-delete-read-filter:check": "node tools/soft-delete-read-filter.ts",
+    "raw-role-comparison:check": "node tools/raw-role-comparison.ts",
     "typecheck:start": "node tools/run-nx.ts run-many -p worker -t typecheck-start typecheck-start-tests typecheck-start-server-tests",
     "desktop:dev": "npm run build --workspace @kodycodes/cli && npm start --workspace @kodycodes/desktop",
     "desktop:pack": "npm run build --workspace @kodycodes/cli && npm run pack --workspace @kodycodes/desktop",

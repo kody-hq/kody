@@ -1,3 +1,4 @@
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -223,7 +224,7 @@ async function resolveCollaboratorSubject(
 	}
 	const userId = await resolvePersonId(db, { userId: userIdInput, username })
 	const membership = await getLiveOrgMembership(db, orgId, userId)
-	if (membership?.role === 'owner' || membership?.role === 'admin') {
+	if (roleHasFullAccess(membership?.role)) {
 		throw new McpCallerError(
 			'Owners and Admins already have full access to every package in this organization.',
 		)

@@ -203,18 +203,6 @@ export async function viewerCanManageSavedPackageAccess(input: {
 	)
 }
 
-/** Org Owner or Admin role on the package's owning org (personal or team). */
-export async function viewerIsSavedPackageOrgOwner(input: {
-	env: Env
-	viewer: Pick<McpUserContext, 'userId' | 'username'> | null
-	ownerId: string
-}): Promise<boolean> {
-	const resolved = await loadSavedPackageViewerAccess(input)
-	return (
-		resolved?.binding.role === 'owner' || resolved?.binding.role === 'admin'
-	)
-}
-
 /**
  * Whether a signed-in person may run a hosted package app owned by this org,
  * asked as the person themselves (a session: no profile, no token scopes)

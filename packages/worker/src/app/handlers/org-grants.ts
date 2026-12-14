@@ -22,7 +22,12 @@ import type {
 	OrgGrantTeamView,
 	OrgWideReadSubjectView,
 } from '#universal/loader-data.ts'
-import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import {
+	AuthorizationError,
+	computeEffectivePermissions,
+	hasOwnerAuthority,
+} from '#worker/authorization/authorize.ts'
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import {
 	getGrantById,
 	isGrantResourceType,
@@ -100,6 +105,14 @@ export async function loadOrgGrantsData(input: {
 		ok: true,
 		org: input.org,
 		canManage,
+		canManageOrgWide:
+			canManage &&
+			hasOwnerAuthority(
+				await computeEffectivePermissions({
+					env: input.env,
+					request: input.user.request,
+				}),
+			),
 		orgWideRead:
 			canManage && !input.org.personal && input.includeOrgWideAccess !== false
 				? {
@@ -239,7 +252,7 @@ async function listGrantPeople(
 	])
 	return [
 		...members
-			.filter((member) => member.role !== 'owner' && member.role !== 'admin')
+			.filter((member) => !roleHasFullAccess(member.role))
 			.map((member) => ({
 				userId: member.userId,
 				label: memberLabel(member),
@@ -449,7 +462,7 @@ async function listOrgWideReadSubjects(
 	])
 	const subjects: Array<OrgWideReadSubjectView> = []
 	for (const member of members) {
-		if (member.role === 'owner' || member.role === 'admin') continue
+		if (roleHasFullAccess(member.role)) continue
 		const key = subjectKey({ type: 'user', id: member.userId })
 		subjects.push({
 			key,
@@ -489,7 +502,7 @@ async function resolveOrgWideReadSubject(
 			)
 			.bind(orgId, id)
 			.first<{ role: string }>()
-		if (!row || row.role === 'owner' || row.role === 'admin') return null
+		if (!row || roleHasFullAccess(row.role)) return null
 		return { type: 'user', id }
 	}
 	if (type === 'team') {

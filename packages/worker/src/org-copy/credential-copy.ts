@@ -1,3 +1,4 @@
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -15,6 +16,8 @@ import { withoutAccessCacheWrites } from '#worker/authorization/access-compile.t
 import {
 	authorizeOrgWide,
 	AuthorizationError,
+	computeEffectivePermissions,
+	hasOwnerAuthority,
 } from '#worker/authorization/authorize.ts'
 import { readCredentialInject } from '#worker/credentials/credential-fields.ts'
 import { listOrgCredentialsByIds } from '#worker/credentials/credential-ids.ts'
@@ -140,14 +143,15 @@ function asFinding(
 	}
 }
 
-async function canRevealCopySource(db: D1Database, request: RequestContext) {
+async function canRevealCopySource(env: Env, request: RequestContext) {
 	// Switch to unified Reveal when #5916 lands.
 	return (
 		request.actor !== null &&
 		!request.credential.profileId &&
-		(request.membership?.role === 'owner' ||
-			request.membership?.role === 'admin') &&
-		(await isActiveSiteAdmin(db, request.actor.userId))
+		// Owner authority, not `secret:read`: a device token's scopes leave
+		// reveal out, and this reads the value only to copy it.
+		hasOwnerAuthority(await computeEffectivePermissions({ env, request })) &&
+		(await isActiveSiteAdmin(env.APP_DB, request.actor.userId))
 	)
 }
 
@@ -230,7 +234,7 @@ async function planCredentialCopy(
 	const canReveal =
 		!fromPrivate &&
 		sourceRequest &&
-		(await canRevealCopySource(db, sourceRequest))
+		(await canRevealCopySource(env, sourceRequest))
 	if (fromPrivate) {
 		findings.push(
 			asFinding(
@@ -865,7 +869,7 @@ export async function runCredentialCopy(input: CopyInput) {
 					},
 				}),
 			)
-			if (targetRole && targetRole !== 'owner' && targetRole !== 'admin') {
+			if (targetRole && !roleHasFullAccess(targetRole)) {
 				const grant = await planGrantUpsert({
 					db,
 					orgId: targetOwner,
@@ -930,7 +934,7 @@ export async function runCredentialCopy(input: CopyInput) {
 			}
 			if (!finalize) {
 				if (source.app_slug) clonedApps.add(app.slug)
-				if (targetRole && targetRole !== 'owner' && targetRole !== 'admin') {
+				if (targetRole && !roleHasFullAccess(targetRole)) {
 					const grant = await planGrantUpsert({
 						db,
 						orgId: targetOwner,

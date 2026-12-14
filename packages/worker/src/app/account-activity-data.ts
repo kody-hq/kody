@@ -1,3 +1,4 @@
+import { isAuthorized } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { listLiveOrgExecutionContexts } from '#worker/execution-contexts/store.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -179,8 +180,14 @@ async function loadToggleChanges(input: {
 	cursor: string | null
 }): Promise<Array<AccountToggleChange> | null> {
 	if (input.cursor) return null
-	const role = input.user.request.membership?.role
-	if (role !== 'owner' && role !== 'admin') return null
+	if (
+		!(await isAuthorized(
+			{ env: input.env, request: input.user.request },
+			'audit:read',
+		))
+	) {
+		return null
+	}
 	try {
 		const entries = await listToggleAudit({
 			env: input.env,

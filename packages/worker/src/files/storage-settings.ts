@@ -5,7 +5,10 @@ import {
 	fileEffectivePermissions,
 	fileCollaborationEnabled,
 } from './feature.ts'
-import { checkPermission } from '#worker/authorization/authorize.ts'
+import {
+	checkOwnerOnly,
+	checkPermission,
+} from '#worker/authorization/authorize.ts'
 import { listSecrets } from '#mcp/secrets/service.ts'
 import { fileStoreRpc } from './client.ts'
 import type { FileStorageConfig } from '#universal/file-storage.ts'
@@ -26,8 +29,7 @@ async function scope(ctx: CapabilityContext) {
 	}
 	const access = await fileEffectivePermissions(ctx.env, fresh)
 	if (
-		binding?.role !== 'owner' ||
-		!checkPermission(access, 'file:manage_access').allowed ||
+		!checkOwnerOnly(access, 'file:manage_access') ||
 		!(await fileCollaborationEnabled(ctx.env, fresh))
 	)
 		throw new McpCallerError('Only a workspace owner can manage file storage.')

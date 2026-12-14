@@ -9,7 +9,7 @@ import {
 import type {
 	OrgInviteLinkView,
 	OrgInviteView,
-	OrgMemberView,
+	OrgMembersPageMember,
 	OrgMembersLoaderData,
 } from '#universal/loader-data.ts'
 import { orgRoleLabel } from '#universal/org-pages.ts'
@@ -19,8 +19,15 @@ import {
 } from '#app/invite-link-options.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import {
+	demotesOwner,
+	inviteRevokeDenial,
 	inviteRoleDenial,
+	isOwnerRole,
 	isSeatRole,
+	lockedRolesFor,
+	memberLockReason,
+	promotesToOwner,
+	roleHasFullAccess,
 	removalDenial,
 	roleChangeDenial,
 } from '#worker/orgs/admin-role-rules.ts'
@@ -86,8 +93,20 @@ function inviteAcceptPrompt(input: { orgSlug: string; token: string }) {
 	return `You are invited to the ${input.orgSlug} organization. Call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`
 }
 
-function toMemberView(member: ListedOrgMember): OrgMemberView {
+function toMemberView(
+	member: ListedOrgMember,
+	viewer: {
+		actor: { isOwner: boolean; isAdmin?: boolean }
+		ownerCount: number
+	},
+): OrgMembersPageMember {
 	return {
+		lastOwner: isOwnerRole(member.role) && viewer.ownerCount <= 1,
+		lockedReason: memberLockReason({
+			actor: viewer.actor,
+			targetRole: member.role,
+		}),
+		hasFullAccess: roleHasFullAccess(member.role),
 		userId: member.userId,
 		username: member.username,
 		displayName: member.displayName,
@@ -190,10 +209,18 @@ export async function loadOrgMembersData(input: {
 		includeInvites ? listTeams(input.env.APP_DB, input.org.id) : [],
 	])
 	const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
+	const actor = await computeEffectivePermissions({
+		env: input.env,
+		request: input.user.request,
+	})
+	const ownerCount = members.filter((member) => isOwnerRole(member.role)).length
 	return {
 		ok: true,
 		org: input.org,
-		members: members.map(toMemberView),
+		lockedRoles: lockedRolesFor(actor),
+		members: members.map((member) =>
+			toMemberView(member, { actor, ownerCount }),
+		),
 		invites: invites.map(toInviteView),
 		inviteLinks: inviteLinks.flatMap((link) =>
 			toInviteLinkView(link, teamNamesById),
@@ -274,7 +301,7 @@ export async function setOrganizationMemberRole({
 	if (roleDenial) {
 		return operationResult({ ok: false, error: roleDenial }, 403)
 	}
-	const demotingOwner = membership.role === 'owner' && role !== 'owner'
+	const demotingOwner = demotesOwner(membership.role, role)
 	if (demotingOwner) {
 		const owners = await countLiveOwners(env.APP_DB, access.org.id)
 		if (owners <= 1) {
@@ -285,7 +312,7 @@ export async function setOrganizationMemberRole({
 		}
 	}
 	try {
-		if (role === 'owner' && membership.role !== 'owner') {
+		if (promotesToOwner(membership.role, role)) {
 			await assertCanAcceptFreeOrgOwnership({
 				db: env.APP_DB,
 				orgId: access.org.id,
@@ -365,8 +392,7 @@ export async function removeOrganizationMember({
 	if (removeDenial) {
 		return operationResult({ ok: false, error: removeDenial }, 403)
 	}
-	const removingOwner = membership.role === 'owner'
-	if (removingOwner) {
+	if (isOwnerRole(membership.role)) {
 		const owners = await countLiveOwners(env.APP_DB, access.org.id)
 		if (owners <= 1) {
 			return operationResult(
@@ -524,7 +550,9 @@ export async function createOrganizationInviteLink({
 	if (access.org.personal) return personalOrgMembershipWriteResponse()
 
 	if (fields.role !== undefined && !isInviteLinkRole(fields.role)) {
-		if (fields.role === 'owner' || fields.role === 'admin') {
+		if (
+			roleHasFullAccess(typeof fields.role === 'string' ? fields.role : null)
+		) {
 			return operationResult(
 				{
 					ok: false,
@@ -702,25 +730,20 @@ export async function revokeOrganizationMemberInvite({
 			404,
 		)
 	}
-	if (
-		invite.role &&
-		inviteRoleDenial({
-			actor: {
-				isOwner: access.org.role === 'owner',
-				isAdmin: access.org.role === 'admin',
-			},
-			role: invite.role,
-		})
-	) {
+	const revokeDenial = invite.role
+		? inviteRevokeDenial({
+				actor: await computeEffectivePermissions({
+					env,
+					request: user.request,
+				}),
+				role: invite.role,
+			})
+		: null
+	if (revokeDenial) {
 		return operationResult(
 			{
 				ok: false,
-				error:
-					invite.role === 'owner'
-						? 'Only an Owner can revoke an Owner invite.'
-						: invite.role === 'admin'
-							? 'Only an Owner or Admin can revoke an Admin invite.'
-							: 'Only an Owner or Admin can revoke a Billing invite.',
+				error: revokeDenial,
 			},
 			403,
 		)

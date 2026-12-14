@@ -1,3 +1,4 @@
+import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import {
 	listNoticesForViewer,
 	noticePayload,
@@ -326,7 +327,7 @@ export async function collectWaitingSignals(input: {
 				user.personId,
 				user.stableUserId,
 			)
-			return binding?.role === 'owner' ? apps : []
+			return isOwnerRole(binding?.role) ? apps : []
 		} catch (error) {
 			reportHandledError('waiting-app-owner-read', error)
 			return []

@@ -1,3 +1,4 @@
+import { orgRoleLabel } from '#universal/org-roles.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import type { AccountCreditsLedgerItem } from '#universal/loader-data.ts'
 
@@ -17,13 +18,7 @@ export function formatAdminEntitlementLadder(ladder: 'public' | 'legacy') {
 }
 
 export function formatAdminOrganizationRole(role: OrgRole) {
-	return role === 'owner'
-		? 'Owner'
-		: role === 'admin'
-			? 'Admin'
-			: role === 'billing'
-				? 'Billing'
-				: 'Member'
+	return orgRoleLabel(role)
 }
 
 export function formatAdminPlanLabel(plan: string) {

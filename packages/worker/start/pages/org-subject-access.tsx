@@ -1,4 +1,8 @@
 /** @jsxImportSource @emotion/react */
+import {
+	orgRoleAccessDescription,
+	orgRoleHasFullAccess,
+} from '#universal/org-roles.ts'
 import { Field } from '../components/field.tsx'
 import {
 	fieldLabelCss,
@@ -141,16 +145,7 @@ function subjectNote(subject: AccessSubject, orgSlug: string) {
 	if (subject.kind === 'org') {
 		return `${memberCountLabel(subject.memberCount)}. Every member of @${orgSlug} gets these grants, now and when they join. Outside collaborators do not.`
 	}
-	switch (subject.role) {
-		case 'owner':
-			return `Owner of @${orgSlug}. Owners can use and manage everything in this organization, so there is nothing to grant.`
-		case 'member':
-			return 'Member. Their role and organization settings can also let them create their own packages and credentials.'
-		case 'billing':
-			return 'Billing member. They only get what is granted here, plus billing.'
-		default:
-			return 'Outside collaborator. They are not a member, so only grants made here reach them.'
-	}
+	return orgRoleAccessDescription(subject.role, orgSlug)
 }
 
 const typeGroups = [
@@ -223,7 +218,8 @@ function OrgSubjectAccessContent({
 	const { actorKey } = useMatchedPageScope()
 	const { observeSection, shouldLoad } = usePageSectionVisibility()
 	const canAddAccess =
-		data.canManage && (subject.kind !== 'user' || subject.role !== 'owner')
+		data.canManage &&
+		(subject.kind !== 'user' || !orgRoleHasFullAccess(subject.role))
 	const accessOptions = useQuery({
 		...subjectAccessOptionsQuery(actorKey, {
 			slug: data.org.slug,

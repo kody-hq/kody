@@ -1,3 +1,4 @@
+import { isOwnerRole } from '#worker/orgs/admin-role-rules.ts'
 import { AwsClient } from 'aws4fetch'
 import { z } from 'zod'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
@@ -81,7 +82,7 @@ export async function providerObjectStore(
 		: null
 	if (
 		!person ||
-		binding?.role !== 'owner' ||
+		!isOwnerRole(binding?.role) ||
 		!credential?.live ||
 		credential.kind !== 'secret'
 	)

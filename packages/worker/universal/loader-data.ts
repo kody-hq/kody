@@ -1467,6 +1467,16 @@ export type OrgMemberView = {
 	roleLabel: string
 }
 
+/** A member on the Members page, with what the viewer may do to them. */
+export type OrgMembersPageMember = OrgMemberView & {
+	/** The org's only Owner: cannot be demoted or removed. */
+	lastOwner: boolean
+	/** Why the viewer may not change or remove this member, or null. */
+	lockedReason: string | null
+	/** Owner or Admin: holds everything by role, so has no access page. */
+	hasFullAccess: boolean
+}
+
 export type OrgInviteView = {
 	id: string
 	kind: string
@@ -1503,11 +1513,13 @@ type OrgMembersTeamOption = {
 export type OrgMembersLoaderData = {
 	ok: true
 	org: OrgManagementOrg
-	members: Array<OrgMemberView>
+	members: Array<OrgMembersPageMember>
 	invites: Array<OrgInviteView>
 	inviteLinks: Array<OrgInviteLinkView>
 	teams: Array<OrgMembersTeamOption>
 	canManage: boolean
+	/** Roles the viewer may not assign, invite, or move a member off. */
+	lockedRoles: Array<OrgRole>
 }
 
 /** What accepting an invite link gives, as the join page describes it. */
@@ -1648,6 +1660,8 @@ export type OrgGrantsLoaderData = {
 		}
 	>
 	canManage: boolean
+	/** The viewer may hand out org-wide manage permissions (Owner authority). */
+	canManageOrgWide: boolean
 	/**
 	 * Owner-facing form for organization grants that carry read-only resource
 	 * permissions. Null when the viewer cannot grant them (no `member:write`)

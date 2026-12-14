@@ -1077,6 +1077,48 @@ export async function authorize(
 	if (!decision.allowed) throw decision.error
 }
 
+/** `authorize` as a yes or no, for a surface that hides what it would refuse. */
+export async function isAuthorized(
+	ctx: { env: Env; request: RequestContext | null },
+	permission: OrgPermission,
+	resource?: OrgResource,
+): Promise<boolean> {
+	try {
+		await authorize(ctx, permission, resource)
+		return true
+	} catch (error) {
+		if (error instanceof AuthorizationError) return false
+		throw error
+	}
+}
+
+/**
+ * `checkPermission` for a gate only an Owner passes (approving a request
+ * profile, choosing file storage). No grant reaches it, and the credential's
+ * scopes and profile chain still narrow it.
+ */
+export function checkOwnerOnly(
+	access: EffectivePermissions,
+	permission: OrgPermission,
+	resource?: OrgResource,
+): boolean {
+	return access.isOwner && checkPermission(access, permission, resource).allowed
+}
+
+/** `checkOwnerOnly` for a request, false when signed out. */
+export async function isAuthorizedOwner(
+	ctx: { env: Env; request: RequestContext | null },
+	permission: OrgPermission,
+	resource?: OrgResource,
+): Promise<boolean> {
+	if (!ctx.request) return false
+	const access = await computeEffectivePermissions({
+		env: ctx.env,
+		request: ctx.request,
+	})
+	return checkOwnerOnly(access, permission, resource)
+}
+
 /**
  * Checks only what the request credential allows, for a write the actor makes
  * on their own data rather than on the request's org: a personal credential's

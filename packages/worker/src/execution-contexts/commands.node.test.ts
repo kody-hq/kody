@@ -33,10 +33,16 @@ const profileAccess = vi.hoisted(() => ({
 	current: null as EffectivePermissions | null,
 }))
 
-vi.mock('#worker/authorization/authorize.ts', async (original) => ({
-	...(await original<object>()),
-	computeEffectivePermissions: async () => profileAccess.current,
-}))
+vi.mock('#worker/authorization/authorize.ts', async (original) => {
+	const actual =
+		await original<typeof import('#worker/authorization/authorize.ts')>()
+	return {
+		...actual,
+		computeEffectivePermissions: async (
+			input: Parameters<typeof actual.computeEffectivePermissions>[0],
+		) => profileAccess.current ?? actual.computeEffectivePermissions(input),
+	}
+})
 
 const published = vi.hoisted(() => ({
 	machine: new Map<string, Record<string, unknown>>(),

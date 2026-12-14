@@ -5,7 +5,10 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import {
+	demotesOwner,
+	isOwnerRole,
 	isSeatRole,
+	promotesToOwner,
 	removalDenial,
 	roleChangeDenial,
 } from '#worker/orgs/admin-role-rules.ts'
@@ -207,15 +210,14 @@ export const orgMemberUpdateCapability = defineDomainCapability(
 					nextRole: args.role,
 				})
 				if (roleDenial) throw new McpCallerError(roleDenial)
-				const demotingOwner =
-					membership.role === 'owner' && args.role !== 'owner'
+				const demotingOwner = demotesOwner(membership.role, args.role)
 				if (demotingOwner) {
 					const owners = await liveOwnerCount(db, request.org.id)
 					if (owners <= 1) {
 						throw new McpCallerError('The last Owner cannot be demoted.')
 					}
 				}
-				if (args.role === 'owner' && membership.role !== 'owner') {
+				if (promotesToOwner(membership.role, args.role)) {
 					await assertCanAcceptFreeOrgOwnership({
 						db,
 						orgId: request.org.id,
@@ -312,7 +314,7 @@ export const orgMemberRemoveCapability = defineDomainCapability(
 					targetRole: membership.role,
 				})
 				if (removeDenial) throw new McpCallerError(removeDenial)
-				const removingOwner = membership.role === 'owner'
+				const removingOwner = isOwnerRole(membership.role)
 				if (removingOwner) {
 					const owners = await liveOwnerCount(db, request.org.id)
 					if (owners <= 1) {

@@ -154,9 +154,10 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   `computedHash` must match the folder hash. Edit the skill and refresh
   `computedHash`, or the check fails. `install:check` stays on the git hooks /
   `prevalidate` path and is not part of this group.
-- `npm run soft-delete-read-filter:check` and `npm run error-agent-prompt:check`
-  run in local `validate` and the CI static job (they are not part of the docs
-  or deps groups).
+- `npm run soft-delete-read-filter:check`, `npm run raw-role-comparison:check`
+  (no org role comparisons outside `src/authorization/` and `src/orgs/`; ADR
+  0062), and `npm run error-agent-prompt:check` run in local `validate` and the
+  CI static job (they are not part of the docs or deps groups).
 - `npm run deploy-guardrails:check` protects reviewed Durable Object migration
   history and bindings in both Wrangler configs, requires exact allowlisting for
   class deletion, and rejects destructive Cloudflare CLI operations in

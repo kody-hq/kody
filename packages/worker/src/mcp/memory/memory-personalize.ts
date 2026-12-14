@@ -3,6 +3,7 @@
  * time (ADR 0072). Originals stay on the team org (write-frozen); copies land
  * in each reader's personal org with provenance. Idempotent via provenance URI.
  */
+import { roleHasFullAccess } from '#worker/orgs/admin-role-rules.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -103,9 +104,7 @@ export async function listMemoryReadersForOrgMemory(input: {
 	const readers = new Set<string>()
 	const members = await listOrgMembers(input.db, input.orgId)
 	for (const member of members) {
-		if (member.role === 'owner' || member.role === 'admin') {
-			readers.add(member.userId)
-		}
+		if (roleHasFullAccess(member.role)) readers.add(member.userId)
 	}
 
 	const orgGrants = await listGrants({

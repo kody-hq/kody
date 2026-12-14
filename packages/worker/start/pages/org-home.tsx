@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgRoleManagesMembers } from '#universal/org-roles.ts'
 import { Button } from '../components/button.tsx'
 import { useContext, type ReactNode } from 'react'
 import { WorkspaceLayoutContext } from '../workspace-layout-context.ts'
@@ -93,7 +94,7 @@ function renderOrgHomeMain(input: {
 								</Button>
 							),
 						})
-					: input.role === 'owner' || input.role === 'admin'
+					: orgRoleManagesMembers(input.role)
 						? renderStep({
 								icon: 'users',
 								title: 'Invite members and share access',

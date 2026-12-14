@@ -148,6 +148,11 @@ const parallelValidateLegs = [
 		weight: 'check',
 	},
 	{
+		name: 'raw-role-comparison',
+		command: 'npm run raw-role-comparison:check',
+		weight: 'check',
+	},
+	{
 		name: 'error-agent-prompt',
 		command: 'npm run error-agent-prompt:check',
 		weight: 'check',

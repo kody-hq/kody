@@ -15,7 +15,7 @@ import {
 } from '#start/server/org-mutations'
 import type {
 	OrgMembersLoaderData,
-	OrgMemberView,
+	OrgMembersPageMember,
 } from '#universal/loader-data.ts'
 import {
 	orgGrantAccessPath,
@@ -62,7 +62,7 @@ import {
 import { Input, Select } from '../components/input.tsx'
 const adminLimitsCopy =
 	'Admins can do everything an Owner can, except remove, demote, or change an Owner, make anyone an Owner, or delete the organization.'
-function memberName(member: OrgMemberView) {
+function memberName(member: OrgMembersPageMember) {
 	return (
 		member.displayName?.trim() ||
 		(member.username ? `@${member.username}` : member.userId)
@@ -128,16 +128,11 @@ function OrgMembersContent({
 	const invites = useListWindow(inviteRows, (invite) =>
 		[invite.inviteeEmail, invite.inviteeUsername, invite.roleLabel].join(' '),
 	)
-	const ownerCount = data.members.filter(
-		(member) => member.role === 'owner',
-	).length
-	const viewerIsOwner = data.org.role === 'owner'
-	const viewerHasOwnerAuthority = viewerIsOwner || data.org.role === 'admin'
 	function roleLocked(role: OrgRole) {
-		if (role === 'owner') return !viewerIsOwner
-		if (role === 'admin') return !viewerHasOwnerAuthority
-		return false
+		return data.lockedRoles.includes(role)
 	}
+	const viewerIsOwner = !roleLocked('owner')
+	const viewerHasOwnerAuthority = !roleLocked('admin')
 	async function post<T>(
 		perform: () => Promise<T>,
 		success: string,
@@ -196,13 +191,9 @@ function OrgMembersContent({
 				/>
 				<ul css={listCss} data-testid="org-members">
 					{members.shown.map((member) => {
-						const lastOwner = member.role === 'owner' && ownerCount <= 1
-						const targetLocked = roleLocked(member.role)
-						const lockedTitle = targetLocked
-							? member.role === 'owner'
-								? 'Only an Owner can change or remove an Owner.'
-								: 'Only an Owner or Admin can change or remove an Admin.'
-							: undefined
+						const lastOwner = member.lastOwner
+						const targetLocked = member.lockedReason !== null
+						const lockedTitle = member.lockedReason ?? undefined
 						const identity = orgIdentity(
 							{
 								slug: member.username ?? member.userId,
@@ -234,7 +225,7 @@ function OrgMembersContent({
 												: member.roleLabel}
 										</span>
 									</span>
-									{member.role === 'owner' || member.role === 'admin' ? null : (
+									{member.hasFullAccess ? null : (
 										<Button
 											href={orgGrantAccessPath(data.org.slug, member.userId)}
 											data-testid="org-member-access"
