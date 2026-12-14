@@ -5,20 +5,9 @@ import { softDeleteAppTables } from '#worker/soft-delete/tables.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	accountOperatorOwnedD1Surfaces,
-	accountUserDataPendingDropTables,
 	accountUserDataTargets,
 	resolveUserScopedTargetTable,
 } from './data-targets.ts'
-
-// Retained for the previous Worker during rollout. Remove these entries in
-// the contract migration PR. The cutover members table has been emptied.
-const appTablesPendingContractDrop = [
-	'access_write_guard',
-	'unified_permission_cutover',
-	'unified_permission_backfill_progress',
-	'unified_permission_backfill_snapshots',
-	'unified_permission_cutover_members',
-]
 
 const appTablesWithSeparateLifecycles = [
 	// Parent resources or resource-specific workflows manage these rows.
@@ -97,14 +86,12 @@ test('every migrated APP_DB table has an explicit data lifecycle classification'
 	const registered = new Set([
 		...accountUserDataTargets.map(resolveUserScopedTargetTable),
 		...accountOperatorOwnedD1Surfaces.map(({ table }) => table),
-		...accountUserDataPendingDropTables,
 		...Object.keys(orgTransferTables),
 		...softDeleteAppTables,
 	])
 	const classified = new Set([
 		...registered,
 		...appTablesWithSeparateLifecycles,
-		...appTablesPendingContractDrop,
 	])
 	expect(
 		{

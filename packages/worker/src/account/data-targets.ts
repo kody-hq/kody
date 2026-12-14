@@ -214,15 +214,6 @@ export function getAccountExportExcludedD1Surfaces(): Array<{
  * tables) are not represented.
  */
 
-/**
- * Tables still present in D1 after their product surface is gone. Rows may be
- * purged while DROP TABLE waits for a later deploy. Deletion/export do not
- * inventory these leftovers. Empty when nothing is mid-drop.
- */
-export const accountUserDataPendingDropTables = [
-	'unified_permission_cutover_members',
-] as const
-
 export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{ kind: 'user_id', table: 'api_tokens' },
 	{ kind: 'user_id', table: 'mcp_event_subscriptions' },

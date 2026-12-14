@@ -23,7 +23,6 @@ import {
 	insertTestUser,
 	rawMimeReference,
 } from '#worker/test-support/account-export.ts'
-import { accountUserDataPendingDropTables } from '#worker/account/data-targets.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
@@ -61,13 +60,6 @@ test('account export D1 coverage includes every live user-owned schema column', 
 		.all() as Array<{ name: string }>
 	const liveUserColumns = new Set<string>()
 	for (const table of tables) {
-		if (
-			(accountUserDataPendingDropTables as ReadonlyArray<string>).includes(
-				table.name,
-			)
-		) {
-			continue
-		}
 		const columns = db
 			.prepare(`PRAGMA table_info(${quoteSqlIdentifier(table.name)})`)
 			.all() as Array<{ name: string }>
