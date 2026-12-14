@@ -291,15 +291,19 @@ function renderFillPlacementObservation(
 		</div>
 	)
 }
-function hostsHint(credential: CredentialListItem) {
+function hostsHint(credential: CredentialListItem, canEditSites: boolean) {
 	if (credential.hosts.length > 0) return null
 	switch (credential.kind) {
 		case 'secret':
 		case 'url':
 		case 'login':
-			return 'Choose a site before Kody can use this credential.'
+			return canEditSites
+				? 'Choose a site before Kody can use this credential.'
+				: 'No sites are allowed for this credential.'
 		case 'signing':
-			return 'Choose a site before Kody can sign requests for it.'
+			return canEditSites
+				? 'Choose a site before Kody can sign requests for it.'
+				: 'No sites are allowed for signing requests.'
 		case 'oauth':
 			return 'Kody doesn’t know which sites this service uses yet.'
 		case 'mcp':
@@ -449,7 +453,7 @@ export function renderCredentialDetail(input: {
 	const accessPackages: ReadonlyArray<CredentialAccessPackageOption> =
 		input.packages ??
 		Array.from(packagesById, ([id, pkg]) => ({ id, kodyId: pkg.kodyId }))
-	const hint = hostsHint(credential)
+	const hint = hostsHint(credential, Boolean(detail?.hostSettings))
 	const sharingSummary = !detail
 		? undefined
 		: detail.grantsUnavailable

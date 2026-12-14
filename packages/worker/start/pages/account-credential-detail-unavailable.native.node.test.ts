@@ -67,6 +67,27 @@ function render(input: {
 	)
 }
 
+test.each(['secret', 'url', 'login', 'signing'] as const)(
+	'%s does not ask the viewer to choose a site when site editing is unavailable',
+	async (kind) => {
+		const html = await render({
+			credential: { ...credential, kind },
+			detail: detail(),
+		})
+		expect(html).toContain('No sites are allowed')
+		expect(html).not.toContain('Choose a site')
+		expect(html).not.toContain('data-testid="credential-hosts-edit"')
+	},
+)
+
+test('an empty editable key points to the site editor', async () => {
+	const html = await render({
+		detail: detail({ hostSettings: { hosts: [], fixedHosts: [] } }),
+	})
+	expect(html).toContain('Choose a site')
+	expect(html).toContain('data-testid="credential-hosts-edit"')
+})
+
 test('shared with says unavailable instead of "not granted" when grants failed', async () => {
 	const failed = await render({ detail: detail({ grantsUnavailable: true }) })
 	expect(failed).toContain('data-testid="shared-with-unavailable"')
