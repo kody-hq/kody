@@ -114,6 +114,31 @@ test('approved bootstrap and migrations pass only option pairs to config generat
 	}
 })
 
+test('the wildcard operations use the route helper and not the deployment steps', () => {
+	const workflow = readFileSync(
+		new URL(
+			'../../.github/workflows/production-worker-operations.yml',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	expect(workflow).toContain('group: deploy-production')
+	expect(workflow).toContain('inputs.operation == inputs.confirmation')
+	const [, routeStep = ''] = workflow.split(
+		'Switch the production package-app wildcard',
+	)
+	expect(
+		routeStep.split('Generate reviewed production Worker configurations')[0],
+	).toMatch(
+		/inputs\.operation == 'route-package-app-front'[\s\S]*inputs\.operation ==\s+'rollback-package-app-front-route'[\s\S]*node tools\/ci\/package-app-wildcard-route\.ts/,
+	)
+	expect(
+		workflow.match(
+			/inputs\.operation == 'bootstrap' \|\| inputs\.operation ==\s+'migrate-runtime' \|\| inputs\.operation == 'migrate-platform'/g,
+		),
+	).toHaveLength(2)
+})
+
 test('fresh topology links jobs after the bootstrap origin but before the final origin', () => {
 	const bootstrap =
 		readFileSync(

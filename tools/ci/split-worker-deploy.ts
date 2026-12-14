@@ -11,26 +11,36 @@ import {
 } from './retry-classifiers.ts'
 
 /**
- * Production Worker deploys split `wrangler deploy` into its three halves:
+ * Production Worker deploys split `wrangler deploy` into three steps:
  *
- * 1. `wrangler versions upload --tag <tag> --message <sha>` (captures the id)
+ * 1. `wrangler versions upload --tag <tag> --message <message>` (captures the id)
  * 2. `wrangler versions deploy <id>@100%` (retried for the SAME id)
  * 3. `wrangler triggers deploy` (routes, custom domains, crons, queues,
- *    workflows: the part `wrangler deploy` runs after the deployment)
+ *    workflows; skipped when `promoteWorkerVersion` sets `deployTriggers: false`,
+ *    such as restoring an already-live version on rollback)
  *
- * Wrangler 4 `deploy` already does upload + POST /deployments internally, so
- * a transient failure on the deployments call (Cloudflare 10013) left an
+ * Wrangler 4 `deploy` does upload + POST /deployments internally, so a
+ * transient failure on the deployments call (Cloudflare 10013) leaves an
  * uploaded-but-undeployed latest version, and a retried `wrangler deploy`
- * uploaded yet another version. Every later classic `secret bulk` then failed
- * with 10215. Splitting lets a retry redeploy the version that already exists.
+ * uploads another version. Later classic `secret bulk` calls then fail with
+ * 10215. Splitting lets a retry redeploy the version that already exists.
+ *
+ * Callers can run `uploadWorkerVersion` and `promoteWorkerVersion` separately
+ * (as `tools/ci/worker-release-bundles.ts` does for the release trio, passing
+ * `release-sha256:<digest>` as `--message`) or together through
+ * `runSplitWorkerDeploy` / `runWorkerDeploy`. Pending Durable Object migrations
+ * and missing Workers stop in `uploadWorkerVersion` instead of falling back to
+ * classic `wrangler deploy`; those require the approved bootstrap or migration
+ * workflow.
  *
  * Secrets: `versions upload` uses the same POST /versions upload form as
  * `wrangler deploy` with `keepSecrets: true`, so secrets synced earlier in the
  * job (classic bulk or the `versions secret bulk` fallback) carry over to the
- * uploaded and then deployed version exactly as before.
+ * uploaded and then deployed version.
  *
- * Opt in with `KODY_SPLIT_DEPLOY_TAG` (and optionally
- * `KODY_SPLIT_DEPLOY_MESSAGE`); without it callers keep the classic path.
+ * Opt in via `runWorkerDeploy` with `KODY_SPLIT_DEPLOY_TAG` (and optionally
+ * `KODY_SPLIT_DEPLOY_MESSAGE`, defaulting to the tag); without it callers keep
+ * the classic path.
  */
 const splitDeployTagEnvName = 'KODY_SPLIT_DEPLOY_TAG'
 const splitDeployMessageEnvName = 'KODY_SPLIT_DEPLOY_MESSAGE'

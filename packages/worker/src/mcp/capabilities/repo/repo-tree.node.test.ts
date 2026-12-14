@@ -36,86 +36,36 @@ function createContext() {
 }
 
 test('repoTree maps missing-path ENOENT to McpCallerError and summarizes existing trees', async () => {
-	const missing = vi
-		.fn()
-		.mockRejectedValue(
-			Object.assign(
-				new Error('ENOENT: no such file or directory: /session/docs'),
-				{ code: 'ENOENT' },
-			),
-		)
+	const missing = vi.fn()
 	mocks.repoSessionRpc.mockReturnValue({ tree: missing })
-
-	const missingError = await repoTreeCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				path: 'docs',
-			},
+	const run = (path: string) =>
+		repoTreeCapability.handler(
+			{ session_id: 'session-1', path },
 			createContext(),
 		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(missingError).toBeInstanceOf(McpCallerError)
-	expect(missingError).toMatchObject({
-		message: 'Path "docs" was not found in the repo session workspace.',
-	})
+	const enoent = Object.assign(
+		new Error('ENOENT: no such file or directory: /session/docs'),
+		{ code: 'ENOENT' },
+	)
+	missing.mockRejectedValueOnce(enoent)
+	await expect(run('docs')).rejects.toBeInstanceOf(McpCallerError)
 	expect(missing).toHaveBeenCalledWith({
 		sessionId: 'session-1',
 		userId: ownerIdFromStored('user-alice'),
 		path: 'docs',
 		maxDepth: undefined,
 	})
-
-	const nestedMissing = Object.assign(
-		new Error('ENOENT: no such file or directory: /session/tests'),
-		{ code: 'ENOENT' },
+	missing.mockRejectedValueOnce(
+		new Error('Repository tree RPC failed.', { cause: enoent }),
 	)
-	const nested = vi.fn().mockRejectedValue(
-		Object.assign(new Error('Repository tree RPC failed.'), {
-			cause: nestedMissing,
-		}),
+	const nested = run('docs')
+	await expect(nested).rejects.toBeInstanceOf(McpCallerError)
+	await expect(nested).rejects.toThrow(
+		'Path "docs" was not found in the repo session workspace.',
 	)
-	mocks.repoSessionRpc.mockReturnValue({ tree: nested })
-
-	const nestedError = await repoTreeCapability
-		.handler(
-			{
-				session_id: 'session-1',
-				path: 'tests',
-			},
-			createContext(),
-		)
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(nestedError).toBeInstanceOf(McpCallerError)
-	expect(nestedError).toMatchObject({
-		message: 'Path "tests" was not found in the repo session workspace.',
-	})
-
-	const notFound = vi
-		.fn()
-		.mockRejectedValue(new Error('Repo session "session-1" was not found.'))
-	mocks.repoSessionRpc.mockReturnValue({ tree: notFound })
-
-	const plainError = await repoTreeCapability
-		.handler({ session_id: 'session-1' }, createContext())
-		.then(
-			() => null,
-			(thrown: unknown) => thrown,
-		)
-
-	expect(plainError).toBeInstanceOf(Error)
-	expect(plainError).not.toBeInstanceOf(McpCallerError)
-	expect(plainError).toMatchObject({
-		message: 'Repo session "session-1" was not found.',
-	})
+	const unknown = new Error('Repo session "session-1" was not found.')
+	missing.mockRejectedValueOnce(unknown)
+	await expect(run('docs')).rejects.toBe(unknown)
 
 	const tree = vi.fn().mockResolvedValue({
 		path: '',

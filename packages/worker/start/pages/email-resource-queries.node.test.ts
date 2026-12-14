@@ -4,10 +4,7 @@ import {
 	emailSearch,
 } from './email-resources.ts'
 import { expect, it, vi } from 'vitest'
-import {
-	defaultParseSearch,
-	defaultStringifySearch,
-} from '@tanstack/react-router'
+import { defaultParseSearch } from '@tanstack/react-router'
 import { QueryClient } from '@tanstack/react-query'
 import { emailTextQuery, loadEmailResources } from './email-resource-queries.ts'
 import {
@@ -17,12 +14,6 @@ import {
 	loadEmailDestinations,
 } from '#start/server/email'
 
-it('email search preserves Router text values that resemble parsed types', () => {
-	for (const q of ['true', 'null', '"hello"', '[]', '{}', ' 123 ']) {
-		const parsed = defaultParseSearch(defaultStringifySearch({ q }))
-		expect(emailSearch(parsed).q).toBe(q)
-	}
-})
 vi.mock('#start/server/email', () => ({
 	loadEmailList: vi.fn(),
 	loadEmailDetail: vi.fn(),
@@ -57,7 +48,7 @@ it('loads the inbox and selected message together without fetching forwarding de
 		'actor',
 		emailResourceInput(
 			{ orgSlug: 'acme', messageId: 'one' },
-			emailSearch({ q: 'hello' }),
+			emailSearch(defaultParseSearch('?q=true')),
 		),
 	)
 	await vi.waitFor(() => {
@@ -65,6 +56,11 @@ it('loads the inbox and selected message together without fetching forwarding de
 		expect(loadEmailDetail).toHaveBeenCalledOnce()
 		expect(loadEmailDestinations).not.toHaveBeenCalled()
 	})
+	expect(loadEmailList).toHaveBeenCalledWith(
+		expect.objectContaining({
+			data: expect.objectContaining({ query: 'true' }),
+		}),
+	)
 	resolveList({
 		ok: true,
 		emailVerified: true,
@@ -77,7 +73,7 @@ it('loads the inbox and selected message together without fetching forwarding de
 		page: 1,
 		pageSize: 25,
 		total: 0,
-		query: 'hello',
+		query: 'true',
 		view: 'inbox',
 	})
 	resolveDetail(null)
@@ -98,7 +94,7 @@ it('loads the inbox and selected message together without fetching forwarding de
 		'actor',
 		emailResourceInput(
 			{ orgSlug: 'acme', messageId: 'two' },
-			emailSearch({ q: ' hello ', page: '01' }),
+			emailSearch({ q: ' true ', page: '01' }),
 		),
 	)
 	expect(loadEmailList).toHaveBeenCalledOnce()
@@ -109,7 +105,7 @@ it('loads the inbox and selected message together without fetching forwarding de
 		'actor',
 		emailResourceInput(
 			{ orgSlug: 'acme', messageId: 'one' },
-			emailSearch({ q: 'hello' }),
+			emailSearch({ q: 'true' }),
 		),
 	)
 	expect(loadEmailDetail).toHaveBeenCalledTimes(2)

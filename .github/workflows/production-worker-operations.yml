@@ -13,9 +13,17 @@ on:
           - migrate-platform
           - migrate-runtime
           - bootstrap-app-state
+          - route-package-app-front
+          - rollback-package-app-front-route
       confirmation:
         description: Type the operation name to confirm the request
         required: true
+        type: string
+      expected_front_commit:
+        description:
+          Full current main SHA with a passing serving front canary (cutover
+          only)
+        required: false
         type: string
 
 permissions:
@@ -84,13 +92,29 @@ jobs:
         run: |
           ./node_modules/.bin/wrangler deploy --config packages/runtime-worker/app-state-limiter.wrangler.jsonc
 
+      - name: Switch the production package-app wildcard
+        if:
+          inputs.operation == 'route-package-app-front' || inputs.operation ==
+          'rollback-package-app-front-route'
+        env:
+          EXPECTED_PACKAGE_APP_FRONT_COMMIT: ${{ inputs.expected_front_commit }}
+          KODY_DEPLOY_PACKAGE_APP_FRONT:
+            ${{ vars.KODY_DEPLOY_PACKAGE_APP_FRONT }}
+          PACKAGE_APP_ZONE_ID:
+            ${{ secrets.PACKAGE_APP_ZONE_ID || vars.PACKAGE_APP_ZONE_ID }}
+        run:
+          node tools/ci/package-app-wildcard-route.ts
+          "$PRODUCTION_WORKER_OPERATION"
+
       - name: Generate reviewed production Worker configurations
         id: configs
         if:
-          inputs.operation != 'rollback' && inputs.operation !=
-          'bootstrap-app-state'
+          inputs.operation == 'bootstrap' || inputs.operation ==
+          'migrate-runtime' || inputs.operation == 'migrate-platform'
         env:
           KODY_USE_APP_STATE_LIMITER: ${{ vars.KODY_USE_APP_STATE_LIMITER }}
+          STORAGE_RUNNER_ADMISSION_ARMED:
+            ${{ vars.STORAGE_RUNNER_ADMISSION_ARMED }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           APP_LEGACY_HOSTS: ${{ vars.APP_LEGACY_HOSTS }}
           APP_LEGACY_REDIRECT: ${{ vars.APP_LEGACY_REDIRECT }}
@@ -114,7 +138,11 @@ jobs:
           cp packages/worker/.env.example packages/worker/.env
           main_config=packages/worker/wrangler-production.generated.json
           node tools/ci/production-resources.ts ensure --out-config "$main_config" | tee -a "$GITHUB_OUTPUT"
+          route_check=read
+          if [[ "$PRODUCTION_WORKER_OPERATION" == bootstrap ]]; then route_check=read-bootstrap; fi
+          wildcard_owner="$(node tools/ci/package-app-wildcard-route.ts "$route_check")"
           node tools/ci/runtime-worker-config.ts generate --env production \
+            --wildcard-route-owner "$wildcard_owner" \
             --main-config "$main_config" --worker-name kody-runtime \
             --platform-worker-name kody-platform --main-worker-name kody-production \
             --out-config packages/runtime-worker/wrangler-production.generated.json | tee -a "$GITHUB_OUTPUT"
@@ -126,8 +154,8 @@ jobs:
 
       - name: Run the approved bootstrap or migration
         if:
-          inputs.operation != 'rollback' && inputs.operation !=
-          'bootstrap-app-state'
+          inputs.operation == 'bootstrap' || inputs.operation ==
+          'migrate-runtime' || inputs.operation == 'migrate-platform'
         env:
           CLOUDFLARE_ENV: production
           ORIGIN_DEPLOY_MODE: ${{ steps.configs.outputs.origin_deploy_mode }}

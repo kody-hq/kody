@@ -243,34 +243,38 @@ async function setup(needKeys: ReadonlyArray<string>) {
 	return { queries, context, needKeys }
 }
 
-test('concurrent openCredentialClient for N need keys does not scale mapping/user/mcp queries with N (KODY-AZ)', async () => {
-	const needKeys = ['mail', 'chat', 'docs'] as const
-	const t = await setup(needKeys)
-	t.queries.length = 0
-
-	const opened = await Promise.all(
-		needKeys.map((key) => openCredentialClient(t.context, { key })),
-	)
-
-	expect(opened.map((client) => client.key)).toEqual([...needKeys])
-	expect(opened.map((client) => client.name)).toEqual([
-		'mail-prod',
-		'chat-prod',
-		'docs-prod',
-	])
-
-	const mappingLookups = t.queries.filter(isCredentialMappingLookup)
-	const personalOrgLookups = t.queries.filter(isPersonalOrgUserLookup)
-	const mcpLookups = t.queries.filter(isMcpServerSettingsListLookup)
-
-	expect(mappingLookups.length).toBeLessThan(needKeys.length)
-	expect(mappingLookups).toHaveLength(1)
-	// Usable-list + author-exemption may each read once; must not scale with N.
-	expect(personalOrgLookups.length).toBeLessThan(needKeys.length)
-	expect(personalOrgLookups.length).toBeLessThanOrEqual(2)
-	expect(mcpLookups.length).toBeLessThan(needKeys.length)
-	expect(mcpLookups).toHaveLength(1)
-})
+test.each(['concurrent', 'sequential'])(
+	'%s credential opens keep a fixed query budget as the number of need keys grows',
+	async (mode) => {
+		async function measure(needKeys: Array<string>) {
+			const { queries, context } = await setup(needKeys)
+			queries.length = 0
+			const open = (key: string) => openCredentialClient(context, { key })
+			const opened = []
+			if (mode === 'concurrent')
+				opened.push(...(await Promise.all(needKeys.map(open))))
+			else for (const key of needKeys) opened.push(await open(key))
+			expect(opened.map((client) => client.key)).toEqual(needKeys)
+			expect(opened.map((client) => client.name)).toEqual(
+				needKeys.map((key) => key + '-prod'),
+			)
+			const mappings = queries.filter(isCredentialMappingLookup)
+			// A single request-wide read must cover every key.
+			expect(mappings).toHaveLength(1)
+			expect(mappings[0]!.replace(/\s+/g, ' ').toLowerCase()).not.toContain(
+				'need_key = ?',
+			)
+			expect(queries.filter(isMcpServerSettingsListLookup)).toHaveLength(1)
+			// The usable list and the author exemption may each read once.
+			const personalOrgReads = queries.filter(isPersonalOrgUserLookup).length
+			expect(personalOrgReads).toBeLessThanOrEqual(2)
+			return personalOrgReads
+		}
+		const small = await measure(['a', 'b'])
+		await measure(['mail', 'chat', 'docs'])
+		expect(await measure(['a', 'b', 'c', 'd', 'e', 'f'])).toBe(small)
+	},
+)
 
 test('credential open on a fallback execution context recovers an ended Worker read', async () => {
 	const { context } = await setup(['mail'])
@@ -324,102 +328,4 @@ test('credential open on a fallback execution context recovers an ended Worker r
 		ok: true,
 		value: { key: 'mail', name: 'mail-prod' },
 	})
-})
-
-test('openCredentialClient query counts stay flat when need key count grows (KODY-AZ)', async () => {
-	const small = await setup(['a', 'b'])
-	small.queries.length = 0
-	await Promise.all(
-		small.needKeys.map((key) => openCredentialClient(small.context, { key })),
-	)
-	const smallCounts = {
-		mapping: small.queries.filter(isCredentialMappingLookup).length,
-		mcp: small.queries.filter(isMcpServerSettingsListLookup).length,
-		personalOrg: small.queries.filter(isPersonalOrgUserLookup).length,
-	}
-
-	const large = await setup(['a', 'b', 'c', 'd', 'e', 'f'])
-	large.queries.length = 0
-	await Promise.all(
-		large.needKeys.map((key) => openCredentialClient(large.context, { key })),
-	)
-	const largeCounts = {
-		mapping: large.queries.filter(isCredentialMappingLookup).length,
-		mcp: large.queries.filter(isMcpServerSettingsListLookup).length,
-		personalOrg: large.queries.filter(isPersonalOrgUserLookup).length,
-	}
-
-	expect(largeCounts.mapping).toBe(smallCounts.mapping)
-	expect(largeCounts.mcp).toBe(smallCounts.mcp)
-	expect(largeCounts.personalOrg).toBe(smallCounts.personalOrg)
-	expect(largeCounts.mapping).toBe(1)
-	expect(largeCounts.mcp).toBe(1)
-	expect(largeCounts.personalOrg).toBeLessThanOrEqual(2)
-})
-
-test('sequential openCredentialClient for N need keys does not scale mapping/user/mcp queries with N (KODY-BF)', async () => {
-	const needKeys = ['mail', 'chat', 'docs'] as const
-	const t = await setup(needKeys)
-	t.queries.length = 0
-
-	const opened: Array<Awaited<ReturnType<typeof openCredentialClient>>> = []
-	for (const key of needKeys) {
-		opened.push(await openCredentialClient(t.context, { key }))
-	}
-
-	expect(opened.map((client) => client.key)).toEqual([...needKeys])
-	expect(opened.map((client) => client.name)).toEqual([
-		'mail-prod',
-		'chat-prod',
-		'docs-prod',
-	])
-
-	const mappingLookups = t.queries.filter(isCredentialMappingLookup)
-	const personalOrgLookups = t.queries.filter(isPersonalOrgUserLookup)
-	const mcpLookups = t.queries.filter(isMcpServerSettingsListLookup)
-
-	expect(mappingLookups.length).toBeLessThan(needKeys.length)
-	expect(mappingLookups).toHaveLength(1)
-	expect(personalOrgLookups.length).toBeLessThan(needKeys.length)
-	expect(personalOrgLookups.length).toBeLessThanOrEqual(2)
-	expect(mcpLookups.length).toBeLessThan(needKeys.length)
-	expect(mcpLookups).toHaveLength(1)
-	// Request-scoped scope read is unfiltered (no need_key = ? per open).
-	expect(
-		mappingLookups.every((query) => {
-			const normalized = query.replace(/\s+/g, ' ').trim().toLowerCase()
-			return !normalized.includes('need_key = ?')
-		}),
-	).toBe(true)
-})
-
-test('sequential openCredentialClient query counts stay flat when need key count grows (KODY-BF)', async () => {
-	const small = await setup(['a', 'b'])
-	small.queries.length = 0
-	for (const key of small.needKeys) {
-		await openCredentialClient(small.context, { key })
-	}
-	const smallCounts = {
-		mapping: small.queries.filter(isCredentialMappingLookup).length,
-		mcp: small.queries.filter(isMcpServerSettingsListLookup).length,
-		personalOrg: small.queries.filter(isPersonalOrgUserLookup).length,
-	}
-
-	const large = await setup(['a', 'b', 'c', 'd', 'e', 'f'])
-	large.queries.length = 0
-	for (const key of large.needKeys) {
-		await openCredentialClient(large.context, { key })
-	}
-	const largeCounts = {
-		mapping: large.queries.filter(isCredentialMappingLookup).length,
-		mcp: large.queries.filter(isMcpServerSettingsListLookup).length,
-		personalOrg: large.queries.filter(isPersonalOrgUserLookup).length,
-	}
-
-	expect(largeCounts.mapping).toBe(smallCounts.mapping)
-	expect(largeCounts.mcp).toBe(smallCounts.mcp)
-	expect(largeCounts.personalOrg).toBe(smallCounts.personalOrg)
-	expect(largeCounts.mapping).toBe(1)
-	expect(largeCounts.mcp).toBe(1)
-	expect(largeCounts.personalOrg).toBeLessThanOrEqual(2)
 })

@@ -131,7 +131,7 @@ jobs:
           # Tip-of-main workflow ↔ checkout contract. Bump together with
           # DEPLOY_WORKFLOW_CONTRACT_VERSION in tools/ci/deploy-workflow-contract.ts
           # when this workflow gains a checkout-coupled requirement.
-          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '13'
+          EXPECTED_DEPLOY_WORKFLOW_CONTRACT: '14'
         run: |
           set -euo pipefail
           DEPLOY_SHA="$WORKFLOW_RUN_SHA"
@@ -771,11 +771,25 @@ jobs:
         id: runtime_config
         if: steps.product_workers.outputs.deploy == 'true'
         env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PACKAGE_APP_ZONE_ID:
+            ${{ secrets.PACKAGE_APP_ZONE_ID || vars.PACKAGE_APP_ZONE_ID }}
+          KODY_DEPLOY_PACKAGE_APP_FRONT:
+            ${{ vars.KODY_DEPLOY_PACKAGE_APP_FRONT }}
           KODY_USE_APP_STATE_LIMITER: ${{ vars.KODY_USE_APP_STATE_LIMITER }}
+          STORAGE_RUNNER_ADMISSION_ARMED:
+            ${{ vars.STORAGE_RUNNER_ADMISSION_ARMED }}
         run: |
           set -euo pipefail
+          wildcard_owner="$(node tools/ci/package-app-wildcard-route.ts read)"
+          if [[ "$wildcard_owner" == kody-package-app-front && "$KODY_DEPLOY_PACKAGE_APP_FRONT" != true ]]; then
+            echo "::error::The serving front owns the wildcard. Re-enable its release or explicitly roll back the wildcard before Deploy."
+            exit 1
+          fi
           node tools/ci/runtime-worker-config.ts generate \
             --env production \
+            --wildcard-route-owner "$wildcard_owner" \
             --main-config packages/worker/wrangler-production.generated.json \
             --worker-name kody-runtime \
             --platform-worker-name kody-platform \
@@ -1166,6 +1180,12 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_RUNTIME_API_TOKEN:
+            ${{ secrets.CLOUDFLARE_RUNTIME_API_TOKEN }}
+          COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
+          SECRET_STORE_KEY: ${{ secrets.SECRET_STORE_KEY }}
+          AI_GATEWAY_ID: ${{ secrets.AI_GATEWAY_ID }}
+          PACKAGE_APP_TICKET_KEYS: ${{ secrets.PACKAGE_APP_TICKET_KEYS }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           DEPLOY_COMMIT_SHA: ${{ steps.sha_guard.outputs.deploy_sha }}
           RELEASE_TREE: ${{ steps.tested_bundle.outputs.tree }}

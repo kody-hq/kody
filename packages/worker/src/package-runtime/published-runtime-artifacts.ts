@@ -1047,56 +1047,74 @@ export async function readPackageAppWorkerTemplate(input: {
 	appEntry: string
 	clientEntry: string | null
 	rawApp?: Promise<unknown>
+	diagnostics?: Pick<Console, 'warn' | 'info'>
 	verify?: VerifyStoredBundleArtifact
+	verifyClient?: (pointer: { mainModule: string }) => Promise<boolean>
 }): Promise<PackageAppWorkerTemplateParts> {
 	const kv = getBundleArtifactsKv(input.env)
 	const identity = {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	}
-	const [storedApp, storedClient] = await Promise.all([
-		(input.rawApp ?? readRawPackageAppWorkerTemplate(input)).then((stored) =>
-			restoreLinkedArtifactGroups({ kv, stored }),
-		),
-		input.clientEntry
-			? readPublishedPayloadJson(
-					kv,
-					buildPackageAppClientPointerKvKey(identity),
-					{ cacheTtl: publishedCommitCacheTtlSeconds },
-				)
-			: null,
-	])
-	const app = await parseStoredPublishedBundleArtifact(
-		input.env,
-		storedApp,
-		input.verify,
-	)
+	const appPending = (input.rawApp ?? readRawPackageAppWorkerTemplate(input))
+		.then((stored) =>
+			restoreLinkedArtifactGroups({
+				kv,
+				stored,
+				diagnostics: input.diagnostics,
+			}),
+		)
+		.then((stored) =>
+			parseStoredPublishedBundleArtifact(
+				input.env,
+				stored,
+				input.verify,
+				input.diagnostics,
+			),
+		)
+	const clientPending = (async () => {
+		if (!input.clientEntry) return null
+		const stored = await readPublishedPayloadJson(
+			kv,
+			buildPackageAppClientPointerKvKey(identity),
+			{ cacheTtl: publishedCommitCacheTtlSeconds },
+		)
+		if (!stored || typeof stored !== 'object') return undefined
+		const pointer = stored as Partial<StoredPackageAppClientPointer>
+		if (
+			pointer.version !== packageAppTemplateVersion ||
+			pointer.sourceId !== input.sourceId ||
+			pointer.publishedCommit !== input.publishedCommit ||
+			pointer.entryPoint !== normalizeEntryPoint(input.clientEntry) ||
+			typeof pointer.mainModule !== 'string'
+		)
+			return undefined
+		const client = { mainModule: pointer.mainModule }
+		return !input.verifyClient || (await input.verifyClient(client))
+			? client
+			: undefined
+	})()
+	clientPending.catch(() => {}) // Awaited unless the missing template makes it irrelevant.
+	const app = await appPending
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
 		app.publishedCommit === input.publishedCommit &&
 		app.entryPoint === normalizeEntryPoint(input.appEntry)
-	let client: PackageAppWorkerTemplateParts['client'] = undefined
-	if (!input.clientEntry) client = null
-	else if (storedClient && typeof storedClient === 'object') {
-		const pointer = storedClient as Partial<StoredPackageAppClientPointer>
-		if (
-			pointer.version === packageAppTemplateVersion &&
-			pointer.sourceId === input.sourceId &&
-			pointer.publishedCommit === input.publishedCommit &&
-			pointer.entryPoint === normalizeEntryPoint(input.clientEntry) &&
-			typeof pointer.mainModule === 'string'
-		) {
-			client = { mainModule: pointer.mainModule }
-		}
+	return {
+		app: appMatches ? app : null,
+		client:
+			!appMatches && input.clientEntry && input.verifyClient
+				? undefined
+				: await clientPending,
 	}
-	return { app: appMatches ? app : null, client }
 }
 
 export async function readPublishedBundleArtifact(input: {
 	env: Env
 	kvKey: string
 	verify?: VerifyStoredBundleArtifact
+	diagnostics?: Pick<Console, 'warn' | 'info'>
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	return await parseStoredPublishedBundleArtifact(
@@ -1104,8 +1122,10 @@ export async function readPublishedBundleArtifact(input: {
 		await restoreLinkedArtifactGroups({
 			kv,
 			stored: await readPublishedPayloadJson(kv, input.kvKey),
+			diagnostics: input.diagnostics,
 		}),
 		input.verify,
+		input.diagnostics,
 	)
 }
 
@@ -1117,6 +1137,7 @@ async function parseStoredPublishedBundleArtifact(
 	env: Env,
 	stored: unknown,
 	verify?: VerifyStoredBundleArtifact,
+	diagnostics?: Pick<Console, 'warn' | 'info'>,
 ): Promise<PublishedBundleArtifact | null> {
 	if (!stored || typeof stored !== 'object') return null
 	const artifact = stored as StoredPublishedBundleArtifact
@@ -1159,7 +1180,8 @@ async function parseStoredPublishedBundleArtifact(
 	if (!isRepairableArtifactKind(loaded.kind)) return loaded
 	return repairInlinedFacadeBindingsInArtifact(
 		await repairGlobalObjectFetchReadsInArtifact(
-			await repairPreBindingPublishedArtifact(loaded),
+			await repairPreBindingPublishedArtifact(loaded, diagnostics),
+			diagnostics,
 		),
 	)
 }

@@ -109,7 +109,10 @@ import {
 	PublishedCredentialNeedsMissingError,
 } from '#worker/credentials/credential-needs-closure.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
+import {
+	isPackageCredentialSuppliersEnabled,
+	type PackageCredentialSuppliersAdmissionFlag,
+} from '#worker/credentials/credential-suppliers-flag.ts'
 import {
 	CredentialClientError,
 	openCredentialClient,
@@ -124,7 +127,10 @@ import {
 	prefetchPackageAppBuild,
 } from '#worker/package-runtime/package-app.ts'
 import { prefetchPackageAppUsage } from './package-app-usage-breaker.ts'
-import { tracePackageAppPhase } from '#worker/package-runtime/package-app-tracing.ts'
+import {
+	tracePackageAppPhase,
+	tracePackageAppRequestPhase,
+} from '#worker/package-runtime/package-app-tracing.ts'
 import {
 	parsePackageAppAssetRequestPath,
 	servePackageAppAssetRequest,
@@ -933,7 +939,8 @@ function recordPackageAppDispatchTiming(
 ) {
 	if (response.webSocket || response.status === 101) return
 	const value = response.headers.get(packageAppDispatchTimingHeader)
-	const [dispatch, diagnostics, wrapperToUserFetch] = value?.split(';', 3) ?? []
+	const [dispatch, diagnostics, wrapperToUserFetch, wrapperPhases] =
+		value?.split(';', 4) ?? []
 	const match = dispatch?.match(
 		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
 	)
@@ -969,6 +976,18 @@ function recordPackageAppDispatchTiming(
 			name: 'appWrapperToUserFetch',
 			durationMs: Math.min(dispatchMs, Number(wrapperToUserFetch)),
 		})
+	}
+	const phases = wrapperPhases?.match(
+		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})$/,
+	)
+	if (phases) {
+		for (const [name, rawDuration] of [
+			['appRuntimeImport', phases[1]],
+			['appVisitStartRpc', phases[2]],
+			['appVisitStartResponseWait', phases[3]],
+		] as const) {
+			if (rawDuration) timings.push({ name, durationMs: Number(rawDuration) })
+		}
 	}
 	if (userModuleMs) {
 		timings.push({
@@ -1111,17 +1130,18 @@ type ServePackageAppRequestInput = Parameters<
 type PreviewDispatch = {
 	sealed: NonNullable<Awaited<ReturnType<typeof loadPackagePreviewArtifact>>>
 	savedPackage: Parameters<typeof buildPackageAppWorker>[0]['savedPackage']
+	anonymousShare?: boolean
 }
 
 async function servePreviewPackageApp(
 	input: ServePackageAppRequestInput,
-	{ sealed, savedPackage }: PreviewDispatch,
+	{ sealed, savedPackage, anonymousShare }: PreviewDispatch,
 ) {
 	const { env, request, packagePath, owner, visitor } = input
 	const { row, preview, sourceFiles } = sealed
 	const active = await getActivePackagePreview({ db: env.APP_DB, id: row.id })
 	if (
-		!visitor ||
+		(!visitor && !anonymousShare) ||
 		!active ||
 		active.org_id !== owner.userId ||
 		!(await isPackagePreviewRunnable(env, active)) ||
@@ -1154,7 +1174,7 @@ async function servePreviewPackageApp(
 		})
 	} else if (isWebSocketUpgradeRequest(request)) {
 		const realtime = parsePackageRealtimePath(packagePath.restPath)
-		if (!realtime || !input.visitSession)
+		if (anonymousShare || !realtime || !input.visitSession)
 			return new Response('Preview unavailable.', { status: 404 })
 		return withDeadline(
 			{
@@ -1198,9 +1218,10 @@ async function servePreviewPackageApp(
 			userId: owner.userId,
 			savedPackage,
 			preview,
+			anonymousPreviewShare: anonymousShare,
 			runtime: {
 				callerContext:
-					preview.target === 'prod'
+					!anonymousShare && preview.target === 'prod'
 						? await createPackageAppCallerContext({
 								baseUrl,
 								owner,
@@ -1217,26 +1238,26 @@ async function servePreviewPackageApp(
 			},
 		})
 		const nonce = worker.visit.nonce
+		const codeRequest = createPackageCodeRequest(request, url, {
+			cookiePrefix: anonymousShare ? null : prefix,
+		})
 		try {
 			response = await withDeadline(
 				{ label: 'package_preview.fetch', timeoutMs: outboundTimeoutMs.http },
 				() =>
 					worker.stub.getEntrypoint(worker.entrypointName).fetch(
 						withPackageAppVisitTicket(
-							withPackageAppVisitorHeader(
-								createPackageCodeRequest(request, url, {
-									cookiePrefix: prefix,
-								}),
-								{
-									visitor: {
-										userId: visitor.userId,
-										username: visitor.username,
-										role: visitor.role,
-									},
-									scopes: [],
-								},
-							),
-							worker.visit.ticket,
+							!anonymousShare && visitor
+								? withPackageAppVisitorHeader(codeRequest, {
+										visitor: {
+											userId: visitor.userId,
+											username: visitor.username,
+											role: visitor.role,
+										},
+										scopes: [],
+									})
+								: codeRequest,
+							anonymousShare ? null : worker.visit.ticket,
 						),
 					),
 			)
@@ -1252,6 +1273,7 @@ async function servePreviewPackageApp(
 	}
 	const filtered = filterPackageAppSetCookies(response, prefix).response
 	const result = new Response(filtered.body, filtered)
+	if (anonymousShare) result.headers.delete('Set-Cookie')
 	result.headers.set('Cache-Control', 'private, no-store')
 	result.headers.set('X-Robots-Tag', 'noindex')
 	return result
@@ -1292,6 +1314,7 @@ async function servePackageAppRequestWithId(input: {
 	approvedPublishedCommit?: string | null
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
+	admissionSupplierFlag?: PackageCredentialSuppliersAdmissionFlag
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1341,6 +1364,7 @@ async function servePackageAppRequestWithId(input: {
 	}
 
 	const { request, env, owner, visitor, packagePath, dispatch } = input
+	const requestId = packageAppRequestIdFromRequest(request)
 	// Identity rides only on an otherwise anonymous request; a visitor already
 	// names the person.
 	const identity = visitor ? null : (input.identity ?? null)
@@ -1759,10 +1783,12 @@ async function servePackageAppRequestWithId(input: {
 	let clientReadableCookieNames: ReadonlyArray<string> = []
 	let appDescription: string | null = null
 	let visitNonce: string | null = null
+	let lazyVisit: { lazy?: true; exp?: number } | undefined
 	const endVisit = () => {
 		const nonce = visitNonce
 		visitNonce = null
-		if (nonce) scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce))
+		if (nonce)
+			scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce, lazyVisit))
 	}
 	try {
 		// The supplier flag depends only on the owning org, so it runs beside
@@ -1775,6 +1801,9 @@ async function servePackageAppRequestWithId(input: {
 					db: env.APP_DB,
 					orgId: owner.userId,
 					request,
+					...(input.admissionSupplierFlag && {
+						admissionFlag: input.admissionSupplierFlag,
+					}),
 				}),
 		)
 		// Settled below or abandoned on refusal; never an unhandled rejection.
@@ -1791,6 +1820,13 @@ async function servePackageAppRequestWithId(input: {
 			commit: anonymousCommit,
 			resolvedSource: input.resolvedManifestSource,
 		})
+		const manifestRead = pushServerTiming(serverTiming, 'manifest', async () =>
+			loadPackageManifestForSource({
+				env,
+				userId: owner.userId,
+				source: await sourceRead,
+			}),
+		)
 		const startBuildRead = (publishedCommit: string | null) =>
 			publishedCommit
 				? prefetchPackageAppBuild({
@@ -1799,6 +1835,8 @@ async function servePackageAppRequestWithId(input: {
 						userId: owner.userId,
 						savedPackage,
 						publishedCommit,
+						manifest: manifestRead,
+						serverTiming,
 						runtime: {
 							servingUsername: packagePath.username,
 							hostedOrigin: requestUrl.origin,
@@ -1810,13 +1848,6 @@ async function servePackageAppRequestWithId(input: {
 			? Promise.resolve(startBuildRead(anonymousCommit))
 			: sourceRead.then((source) => startBuildRead(source.published_commit))
 		buildRead.catch(() => {}) // Observed by the build if admitted.
-		const manifestRead = pushServerTiming(serverTiming, 'manifest', async () =>
-			loadPackageManifestForSource({
-				env,
-				userId: owner.userId,
-				source: await sourceRead,
-			}),
-		)
 		const needsRead = sourceRead.then((source) =>
 			pushServerTiming(serverTiming, 'credentialNeeds', () =>
 				loadPublishedCredentialNeeds({
@@ -2099,6 +2130,7 @@ async function servePackageAppRequestWithId(input: {
 				baseUrl,
 				userId: owner.userId,
 				surface: 'app_fetch',
+				requestId,
 				savedPackage: {
 					id: savedPackage.id,
 					kodyId: savedPackage.kodyId,
@@ -2124,12 +2156,18 @@ async function servePackageAppRequestWithId(input: {
 					openedCredentialClientCount: requiredResults.length,
 					needsAnonymousCredentialVisit:
 						credentialNeeds === null || credentialNeeds.length > 0,
+					deferAnonymousTicket: true,
 				},
 			}),
 		)
 		visitNonce = appWorker.visit.nonce
+		lazyVisit = appWorker.visit
 		loaderCallback = appWorker.loaderCallback
-		entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
+		entrypoint = tracePackageAppRequestPhase(
+			'kody.app.loader.get_entrypoint',
+			requestId,
+			() => appWorker.stub.getEntrypoint(appWorker.entrypointName),
+		)
 		const forwardedUrl = new URL(requestUrl)
 		forwardedUrl.pathname = forwardedPackageRestPath
 		forwardedRequest = applyTrustedPackageAppDispatch(
@@ -2148,7 +2186,7 @@ async function servePackageAppRequestWithId(input: {
 		)
 		forwardedRequest = withForwardedPackageAppRequestId(
 			forwardedRequest,
-			packageAppRequestIdFromRequest(request),
+			requestId,
 		)
 	} catch (error) {
 		endVisit()
@@ -2210,7 +2248,7 @@ async function servePackageAppRequestWithId(input: {
 		try {
 			const startedAt = Date.now()
 			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
-				tracePackageAppPhase('kody.app.dispatch', () =>
+				tracePackageAppRequestPhase('kody.app.dispatch', requestId, () =>
 					entrypoint.fetch(forwardedRequest),
 				),
 			)

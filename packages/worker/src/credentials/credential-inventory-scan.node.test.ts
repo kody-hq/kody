@@ -410,9 +410,10 @@ test('keeps literal scopes, skips test files, and reads unparseable modules as t
 	expect(result.placeholders.secret).toBe(2)
 })
 
-test('follows a bound placeholder to each read of the variable', async () => {
-	expect(
-		await placementsByName(`
+test.each([
+	[
+		'follows a bound placeholder to each read of the variable',
+		`
 		const TOP_KEY = '{{secret:TOP_KEY}}'
 		export async function send(body) {
 			const token = '{{secret:LOCAL_KEY}}'
@@ -427,19 +428,131 @@ test('follows a bound placeholder to each read of the variable', async () => {
 		function unrelated() {
 			return token
 		}
-	`),
-	).toEqual({
-		TOP_KEY: [
-			{ type: 'binding' },
-			{ type: 'header', name: 'authorization', format: 'Bearer {value}' },
-		],
-		LOCAL_KEY: [
-			{ type: 'binding' },
-			{ type: 'header', name: 'x-api-key', format: '{value}' },
-		],
-		HOOK_URL: [{ type: 'binding' }, { type: 'url' }],
-		BOT_TOKEN: [{ type: 'binding' }, { type: 'path' }],
-	})
+	`,
+		{
+			TOP_KEY: [
+				{ type: 'binding' },
+				{ type: 'header', name: 'authorization', format: 'Bearer {value}' },
+			],
+			LOCAL_KEY: [
+				{ type: 'binding' },
+				{ type: 'header', name: 'x-api-key', format: '{value}' },
+			],
+			HOOK_URL: [{ type: 'binding' }, { type: 'url' }],
+			BOT_TOKEN: [{ type: 'binding' }, { type: 'path' }],
+		},
+	],
+	[
+		'a name resolves to its nearest declaration, so shadows and reassigned bindings are not followed',
+		`
+		const key = '{{secret:OUTER_KEY}}'
+		let token = '{{secret:TOP_LET}}'
+		var hook = '{{secret:TOP_VAR}}'
+		let moved = '{{secret:MOVED}}'
+		moved = 'https://other.example.com'
+		function send(key) {
+			fetch('https://x.example.com', { headers: { 'x-api-key': key } })
+		}
+		function local() {
+			const key = 'not a credential'
+			try {
+				fetch('https://x.example.com', { headers: { 'x-api-key': key } })
+			} catch (token) {
+				fetch(\`https://x.example.com/?k=\${token}\`)
+			}
+			fetch(\`https://x.example.com/?k=\${key}\`)
+		}
+		fetch('https://x.example.com', {
+			headers: { Authorization: \`Bearer \${token}\`, 'x-hook': hook },
+		})
+		fetch(moved)
+	`,
+		{
+			OUTER_KEY: [other('unused-binding')],
+			TOP_LET: [
+				{ type: 'binding' },
+				{ type: 'header', name: 'authorization', format: 'Bearer {value}' },
+			],
+			TOP_VAR: [
+				{ type: 'binding' },
+				{ type: 'header', name: 'x-hook', format: '{value}' },
+			],
+			MOVED: [other('reassigned-binding')],
+		},
+	],
+	[
+		'a local alias resolves against the bindings visible where it is declared',
+		`
+		const key = 'not a credential'
+		function send() {
+			const k = '{{secret:LOCAL_ALIAS}}'
+			const h = k
+			fetch('https://x.example.com', { headers: { 'x-api-key': h } })
+		}
+		function moved() {
+			let m = '{{secret:MOVED_LOCAL}}'
+			m = 'plain'
+			const alias = m
+			fetch('https://x.example.com', { headers: { 'x-api-key': alias } })
+		}
+		function shadowed() {
+			const key = '{{secret:SHADOWED}}'
+			const alias = key
+			fetch(\`https://x.example.com/?k=\${alias}\`)
+		}
+		const handlers = {
+			body: async () => {
+				await fetch('https://api.example.com/v1/auth/login', {
+					method: 'POST',
+					body: JSON.stringify({ password: '{{secret:INNER_LOGIN}}' }),
+				})
+			},
+		}
+		export default handlers
+	`,
+		{
+			LOCAL_ALIAS: [
+				{ type: 'binding' },
+				{ type: 'binding' },
+				{ type: 'header', name: 'x-api-key', format: '{value}' },
+			],
+			MOVED_LOCAL: [other('reassigned-binding')],
+			SHADOWED: [
+				{ type: 'binding' },
+				{ type: 'binding' },
+				{ type: 'query', param: 'k' },
+			],
+			INNER_LOGIN: [{ type: 'body', field: 'password', endpoint: 'login' }],
+		},
+	],
+	[
+		'only the key argument of a signing call is signing key material',
+		`
+		jwt.sign({ aud: '{{secret:AUDIENCE}}' }, '{{secret:JWT_KEY}}')
+		await new SignJWT({ sub: '{{secret:SUBJECT}}' }).sign('{{secret:JOSE_KEY}}')
+		crypto.subtle.sign('HMAC', '{{secret:SUBTLE_KEY}}', '{{secret:SIGNED_DATA}}')
+		crypto.createHmac('sha256', '{{secret:NODE_KEY}}')
+		createSign('RSA-SHA256').sign('{{secret:SIGNER_KEY}}', 'hex')
+		await new SignJWT(claims).sign('{{secret:JOSE_OPTIONS_KEY}}', { crit: {} })
+		jwt.sign(claims, '{{secret:JWT_VAR_PAYLOAD_KEY}}')
+		toString('{{secret:PROTOTYPE_NAME}}')
+	`,
+		{
+			AUDIENCE: [other('sdk-option', 'aud', 'sign')],
+			JWT_KEY: [{ type: 'signing' }],
+			SUBJECT: [other('sdk-option', 'sub', 'SignJWT')],
+			JOSE_KEY: [{ type: 'signing' }],
+			SUBTLE_KEY: [{ type: 'signing' }],
+			SIGNED_DATA: [other('argument', null, 'sign')],
+			NODE_KEY: [{ type: 'signing' }],
+			SIGNER_KEY: [{ type: 'signing' }],
+			JOSE_OPTIONS_KEY: [{ type: 'signing' }],
+			JWT_VAR_PAYLOAD_KEY: [{ type: 'signing' }],
+			PROTOTYPE_NAME: [other('argument', null, 'toString')],
+		},
+	],
+] as const)('%s (#%#)', async (_scenario, source, expected) => {
+	expect(await placementsByName(source)).toEqual(expected)
 })
 
 test('classifies signing keys, SDK options, arguments, and login bodies', async () => {
@@ -484,91 +597,6 @@ test('classifies signing keys, SDK options, arguments, and login bodies', async 
 	expect(result.jwtSignCalls).toBe(1)
 })
 
-test('a name resolves to its nearest declaration, so shadows and reassigned bindings are not followed', async () => {
-	expect(
-		await placementsByName(`
-		const key = '{{secret:OUTER_KEY}}'
-		let token = '{{secret:TOP_LET}}'
-		var hook = '{{secret:TOP_VAR}}'
-		let moved = '{{secret:MOVED}}'
-		moved = 'https://other.example.com'
-		function send(key) {
-			fetch('https://x.example.com', { headers: { 'x-api-key': key } })
-		}
-		function local() {
-			const key = 'not a credential'
-			try {
-				fetch('https://x.example.com', { headers: { 'x-api-key': key } })
-			} catch (token) {
-				fetch(\`https://x.example.com/?k=\${token}\`)
-			}
-			fetch(\`https://x.example.com/?k=\${key}\`)
-		}
-		fetch('https://x.example.com', {
-			headers: { Authorization: \`Bearer \${token}\`, 'x-hook': hook },
-		})
-		fetch(moved)
-	`),
-	).toEqual({
-		OUTER_KEY: [other('unused-binding')],
-		TOP_LET: [
-			{ type: 'binding' },
-			{ type: 'header', name: 'authorization', format: 'Bearer {value}' },
-		],
-		TOP_VAR: [
-			{ type: 'binding' },
-			{ type: 'header', name: 'x-hook', format: '{value}' },
-		],
-		MOVED: [other('reassigned-binding')],
-	})
-})
-
-test('a local alias resolves against the bindings visible where it is declared', async () => {
-	expect(
-		await placementsByName(`
-		const key = 'not a credential'
-		function send() {
-			const k = '{{secret:LOCAL_ALIAS}}'
-			const h = k
-			fetch('https://x.example.com', { headers: { 'x-api-key': h } })
-		}
-		function moved() {
-			let m = '{{secret:MOVED_LOCAL}}'
-			m = 'plain'
-			const alias = m
-			fetch('https://x.example.com', { headers: { 'x-api-key': alias } })
-		}
-		function shadowed() {
-			const key = '{{secret:SHADOWED}}'
-			const alias = key
-			fetch(\`https://x.example.com/?k=\${alias}\`)
-		}
-		const handlers = {
-			body: async () => {
-				await fetch('https://api.example.com/v1/auth/login', {
-					method: 'POST',
-					body: JSON.stringify({ password: '{{secret:INNER_LOGIN}}' }),
-				})
-			},
-		}
-		export default handlers
-	`),
-	).toEqual({
-		LOCAL_ALIAS: [
-			{ type: 'binding' },
-			{ type: 'binding' },
-			{ type: 'header', name: 'x-api-key', format: '{value}' },
-		],
-		MOVED_LOCAL: [other('reassigned-binding')],
-		SHADOWED: [
-			{ type: 'binding' },
-			{ type: 'binding' },
-			{ type: 'query', param: 'k' },
-		],
-		INNER_LOGIN: [{ type: 'body', field: 'password', endpoint: 'login' }],
-	})
-})
-
 test('reads of a binding add placements, not placeholder occurrences', async () => {
 	const result = await scan(`
 		const key = '{{secret:KEY}}'
@@ -583,31 +611,4 @@ test('reads of a binding add placements, not placeholder occurrences', async () 
 		{ type: 'binding' },
 		{ type: 'query', param: 'k' },
 	])
-})
-
-test('only the key argument of a signing call is signing key material', async () => {
-	expect(
-		await placementsByName(`
-		jwt.sign({ aud: '{{secret:AUDIENCE}}' }, '{{secret:JWT_KEY}}')
-		await new SignJWT({ sub: '{{secret:SUBJECT}}' }).sign('{{secret:JOSE_KEY}}')
-		crypto.subtle.sign('HMAC', '{{secret:SUBTLE_KEY}}', '{{secret:SIGNED_DATA}}')
-		crypto.createHmac('sha256', '{{secret:NODE_KEY}}')
-		createSign('RSA-SHA256').sign('{{secret:SIGNER_KEY}}', 'hex')
-		await new SignJWT(claims).sign('{{secret:JOSE_OPTIONS_KEY}}', { crit: {} })
-		jwt.sign(claims, '{{secret:JWT_VAR_PAYLOAD_KEY}}')
-		toString('{{secret:PROTOTYPE_NAME}}')
-	`),
-	).toEqual({
-		AUDIENCE: [other('sdk-option', 'aud', 'sign')],
-		JWT_KEY: [{ type: 'signing' }],
-		SUBJECT: [other('sdk-option', 'sub', 'SignJWT')],
-		JOSE_KEY: [{ type: 'signing' }],
-		SUBTLE_KEY: [{ type: 'signing' }],
-		SIGNED_DATA: [other('argument', null, 'sign')],
-		NODE_KEY: [{ type: 'signing' }],
-		SIGNER_KEY: [{ type: 'signing' }],
-		JOSE_OPTIONS_KEY: [{ type: 'signing' }],
-		JWT_VAR_PAYLOAD_KEY: [{ type: 'signing' }],
-		PROTOTYPE_NAME: [other('argument', null, 'toString')],
-	})
 })

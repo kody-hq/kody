@@ -7,39 +7,18 @@ import {
 	readNameFlag,
 } from './origin-worker-config.ts'
 
-test('treats the committed worker config and generated origin configs as origin', () => {
-	expect(isOriginWorkerConfigPath(undefined)).toBe(true)
-	expect(isOriginWorkerConfigPath('packages/worker/wrangler.jsonc')).toBe(true)
-	expect(
-		isOriginWorkerConfigPath(
-			'packages/worker/wrangler-production.generated.json',
-		),
-	).toBe(true)
-	expect(
-		isOriginWorkerConfigPath('packages/worker/wrangler-preview.generated.json'),
-	).toBe(true)
-})
-
-test('rejects sibling fleet and mock worker configs', () => {
-	expect(
-		isOriginWorkerConfigPath(
-			'packages/platform-worker/wrangler-production.generated.json',
-		),
-	).toBe(false)
-	expect(
-		isOriginWorkerConfigPath(
-			'packages/runtime-worker/wrangler-production.generated.json',
-		),
-	).toBe(false)
-	expect(isOriginWorkerConfigPath('packages/jobs-worker/wrangler.jsonc')).toBe(
-		false,
-	)
-	expect(
-		isOriginWorkerConfigPath('packages/highlight-worker/wrangler.jsonc'),
-	).toBe(false)
-	expect(
-		isOriginWorkerConfigPath('packages/mock-servers/cloudflare/wrangler.jsonc'),
-	).toBe(false)
+test.each([
+	[undefined, true],
+	['packages/worker/wrangler.jsonc', true],
+	['packages/worker/wrangler-production.generated.json', true],
+	['packages/worker/wrangler-preview.generated.json', true],
+	['packages/platform-worker/wrangler-production.generated.json', false],
+	['packages/runtime-worker/wrangler-production.generated.json', false],
+	['packages/jobs-worker/wrangler.jsonc', false],
+	['packages/highlight-worker/wrangler.jsonc', false],
+	['packages/mock-servers/cloudflare/wrangler.jsonc', false],
+] as const)('checks origin configuration at %s', (file, expected) => {
+	expect(isOriginWorkerConfigPath(file)).toBe(expected)
 })
 
 test('reads and strips --config flags', () => {

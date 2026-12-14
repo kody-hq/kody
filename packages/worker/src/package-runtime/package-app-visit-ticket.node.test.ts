@@ -2,6 +2,7 @@ import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-supp
 import { DatabaseSync } from 'node:sqlite'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -58,6 +59,141 @@ const owner = {
 	email: 'owner@example.com',
 	displayName: 'Acme',
 }
+
+async function lazyVisitFixture() {
+	const db = createCountingD1(secretEnv.APP_DB)
+	const env = { ...secretEnv, APP_DB: db.db }
+	const now = Date.now()
+	const visit = await createPackageAppRequestVisit({
+		env,
+		visitor: null,
+		owner,
+		audience,
+		request: null,
+		requireAnonymousTicket: true,
+		deferAnonymousTicket: true,
+		now,
+	})
+	expect(visit.ticket).toMatch(/^kva1\.l\./)
+	expect(visit).toMatchObject({ lazy: true, exp: now + 300_000 })
+	const row = () =>
+		sqlite
+			.prepare(
+				'SELECT live_until, work_pending, response_done FROM package_app_visits WHERE nonce = ?',
+			)
+			.get(visit.nonce)
+	const verify = (
+		options?: Partial<Parameters<typeof verifyPackageAppVisitTicket>[0]>,
+	) =>
+		verifyPackageAppVisitTicket({
+			env,
+			ticket: visit.ticket!,
+			audience,
+			now,
+			...options,
+		})
+	const end = () => endPackageAppVisit(env.APP_DB, visit.nonce, visit)
+	return { db, env, now, visit, row, verify, end }
+}
+
+test('lazy visits check liveness without a write until a credential opens', async () => {
+	const { db, verify, row, end, now, visit } = await lazyVisitFixture()
+	expect(db.roundTrips).toBe(0)
+	expect(row()).toBeUndefined()
+	await expect(verify()).resolves.toMatchObject({
+		visitor: null,
+		lazy: true,
+		credentialClientBinding: visit.credentialClientBinding,
+	})
+	expect(db.statements).toEqual([expect.stringMatching(/^SELECT /)])
+	expect(row()).toBeUndefined()
+	await expect(verify({ activate: true })).resolves.toMatchObject({
+		nonce: visit.nonce,
+	})
+	await expect(verify({ activate: true })).resolves.toMatchObject({
+		nonce: visit.nonce,
+	})
+	expect(row()).toEqual({
+		live_until: now + 300_000,
+		work_pending: 0,
+		response_done: 0,
+	})
+	await end()
+	expect(row()).toEqual({
+		live_until: now + 300_000,
+		work_pending: 0,
+		response_done: 1,
+	})
+	await expect(verify({ activate: true })).rejects.toBeInstanceOf(
+		PackageAppVisitTicketError,
+	)
+})
+
+test('ending an unused visit refuses reads, activation and new waitUntil work', async () => {
+	const { db, verify, row, end, now, visit } = await lazyVisitFixture()
+	const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+	try {
+		await end()
+	} finally {
+		random.mockRestore()
+	}
+	expect(db.statements).toEqual([
+		expect.stringMatching(/^INSERT INTO package_app_visits /),
+	])
+	expect(row()).toEqual({
+		live_until: now + 300_000,
+		response_done: 1,
+		work_pending: 0,
+	})
+	for (const options of [{}, { activate: true }, { startWork: true }]) {
+		await expect(verify(options)).rejects.toBeInstanceOf(
+			PackageAppVisitTicketError,
+		)
+	}
+	// Stripping the new format marker must not turn a tombstone into a live
+	// eager ticket, including for an older verifier during deploy.
+	await expect(
+		verify({ ticket: visit.ticket!.replace('kva1.l.', 'kva1.') }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
+
+test('lazy waitUntil retains liveness through response end but settlement blocks replay', async () => {
+	const { env, now, visit, row, verify, end } = await lazyVisitFixture()
+	await expect(verify({ startWork: true })).resolves.toMatchObject({
+		nonce: visit.nonce,
+	})
+	await end()
+	expect(row()).toMatchObject({ work_pending: 1, response_done: 1 })
+	await expect(verify({ now: now + 60_001 })).resolves.toMatchObject({
+		nonce: visit.nonce,
+	})
+	await expect(verify({ startWork: true })).rejects.toBeInstanceOf(
+		PackageAppVisitTicketError,
+	)
+	await settlePackageAppVisitWork(env.APP_DB, visit.nonce!, visit)
+	expect(row()).toMatchObject({ work_pending: 0, response_done: 1 })
+	await expect(verify({ activate: true })).rejects.toBeInstanceOf(
+		PackageAppVisitTicketError,
+	)
+})
+
+test('first lazy use can be late in a stream, but cannot extend or restart the original visit lifetime', async () => {
+	const { now, row, visit, verify } = await lazyVisitFixture()
+	await expect(
+		verify({ activate: true, now: now + 300_000 }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	await expect(
+		verify({ startWork: true, now: now + 300_000 }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+	expect(row()).toBeUndefined()
+	await expect(
+		verify({ activate: true, now: now + 299_999 }),
+	).resolves.toMatchObject({ nonce: visit.nonce })
+	expect(row()).toMatchObject({ live_until: now + 300_000 })
+	await expect(
+		verify({ activate: true, now: now + 300_000 }),
+	).rejects.toBeInstanceOf(PackageAppVisitTicketError)
+})
 
 function mintFor(
 	visitor: RuntimePackageAppVisitor,

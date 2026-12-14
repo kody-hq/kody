@@ -73,6 +73,7 @@ test('createPackageAppBillingId depends only on owner, storageContext, package, 
 	}
 	const idA = await createPackageAppBillingId(base)
 	const idB = await createPackageAppBillingId({ ...base })
+	expect(idA).toBe('package-app-1aiI5_s5dnzLnl1hLWuRB951t0Hx_cyfwhgc2EBj16c')
 	expect(idA).toBe(idB)
 
 	const idNewCommit = await createPackageAppBillingId({

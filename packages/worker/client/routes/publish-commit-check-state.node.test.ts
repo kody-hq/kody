@@ -5,20 +5,10 @@ import {
 	publishCommitCheckState,
 	type PublishCheckAttempt,
 } from './publish-commit-check-state.ts'
-test('commit checks pin result replacement and empty-commit transitions', () => {
-	expect([...publishCommitCheckState.events].sort()).toEqual([
-		'CHECK_COMMIT',
-		'CHECK_FAILED',
-		'CHECK_PASSED',
-		'CHECK_UNAVAILABLE',
-		'CLEAR_COMMIT',
-	])
-	expect(
-		publishCommitCheckState.root.initial.target?.map((state) => state.key),
-	).toEqual(['idle'])
-})
+
 test('empty selections carry no results and retrying drops prior failures', () => {
 	const store = createActor(publishCommitCheckState).start()
+	expect(store.getSnapshot().value).toBe('idle')
 	expect(
 		sendUiEvent(store, {
 			type: 'CHECK_COMMIT',

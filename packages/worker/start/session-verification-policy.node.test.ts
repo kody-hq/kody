@@ -6,23 +6,15 @@ import {
 const match = (policy?: SessionVerificationPolicy) => ({
 	staticData: { sessionVerification: policy },
 })
-test('new and unknown routes require verification and cannot inherit a public parent exemption', () => {
-	expect(requiresSessionVerification([])).toBe(true)
-	expect(requiresSessionVerification([match()])).toBe(true)
-	expect(requiresSessionVerification([match('public'), match()])).toBe(true)
-	expect(
-		requiresSessionVerification([{ ...match('public'), globalNotFound: true }]),
-	).toBe(true)
-	expect(
-		requiresSessionVerification([match('public'), match('required')]),
-	).toBe(true)
-})
-test('a route can explicitly identify public content without matching its URL again', () => {
-	expect(requiresSessionVerification([match(), match('public')])).toBe(false)
-})
-test('a page that authorizes its data skips the extra browser check only for its own route', () => {
-	expect(
-		requiresSessionVerification([match('required'), match('page-data')]),
-	).toBe(false)
-	expect(requiresSessionVerification([match('page-data'), match()])).toBe(true)
+test.each([
+	[[], true],
+	[[match()], true],
+	[[match('public'), match()], true],
+	[[{ ...match('public'), globalNotFound: true }], true],
+	[[match('public'), match('required')], true],
+	[[match(), match('public')], false],
+	[[match('required'), match('page-data')], false],
+	[[match('page-data'), match()], true],
+] as const)('checks session verification for %j', (route, expected) => {
+	expect(requiresSessionVerification(route)).toBe(expected)
 })

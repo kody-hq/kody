@@ -6,6 +6,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	getSecretBucket,
+	updateSecretAccessById,
 	getSecretEntry,
 	getStoredCredentialEntry,
 	listPackageScopeSecretMetadata,
@@ -450,4 +451,37 @@ test('secret reads return the stored kind and exchange config', async () => {
 	await expect(readStored()).resolves.toEqual(
 		expect.objectContaining({ kind: 'login', config_json: '{}' }),
 	)
+})
+
+test('access edits reject a stale package list before overwriting the audited change', async () => {
+	const { sqlite, db } = createSecretsDb()
+	insertPackageSecret(sqlite, {
+		bucketId: 'bucket',
+		userId: 'user',
+		packageId: 'package',
+		name: 'key',
+	})
+	const key = await getSecretEntry({ db, bucketId: 'bucket', name: 'key' })
+	if (!key) throw new Error('Missing seeded Key')
+	const update = {
+		db,
+		credentialId: key.id,
+		bucketId: 'bucket',
+		name: 'key',
+		previousPackages: key.allowed_packages,
+		updatedAt: new Date().toISOString(),
+	}
+	expect(
+		await updateSecretAccessById({ ...update, allowedPackages: '["first"]' }),
+	).toBe(true)
+	expect(
+		await updateSecretAccessById({ ...update, allowedPackages: '["second"]' }),
+	).toBe(false)
+	expect(
+		await getSecretEntry({ db, bucketId: 'bucket', name: 'key' }),
+	).toMatchObject({
+		allowed_packages: '["first"]',
+		encrypted_value: 'ciphertext',
+	})
+	sqlite.close()
 })

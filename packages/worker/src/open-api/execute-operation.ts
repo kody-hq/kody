@@ -23,7 +23,7 @@ import {
 const executeCodeFieldDescription =
 	'Single ESM module string with a default export. Imports may be npm packages compatible with the Cloudflare Workers runtime.'
 
-export const executeHttpInputSchema = z.object({
+const executeHttpInputSchema = z.object({
 	code: z.string().optional().describe(executeCodeFieldDescription),
 	params: z
 		.record(z.string(), z.unknown())

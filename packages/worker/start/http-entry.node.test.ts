@@ -120,7 +120,7 @@ test('invalid bindings return the static illustrated 500 with document title, la
 	])
 	captureException.mockClear()
 	const response = await handleRequest(
-		new Request('https://example.com/health'),
+		new Request('https://example.com/health?tab=usage'),
 		createEnv({ SENTRY_ENVIRONMENT: 'production' }),
 	)
 	const body = await response.text()
@@ -128,6 +128,15 @@ test('invalid bindings return the static illustrated 500 with document title, la
 	expect(response.status).toBe(500)
 	expect(response.headers.get('content-type')).toMatch(/text\/html/)
 	expect(body).toContain('data-testid="internal-error-page"')
+	expect(body).toContain('data-variant="primary" href="/health?tab=usage"')
+	expect(body).toContain('Path: /health?tab=usage')
+	expect(body).toContain('Error code: internal_error')
+	expect(body).toContain('runList')
+	expect(body).toContain('guide:sentry_issues')
+	expect(body).toContain('data-error-agent-prompt')
+	expect(body).toContain(
+		'<script src="/error-agent-prompt-copy.js" defer></script>',
+	)
 	expect(response.headers.get('Content-Security-Policy')).toBe(
 		firstPartySecurityHeaders['Content-Security-Policy'],
 	)
@@ -141,6 +150,28 @@ test('invalid bindings return the static illustrated 500 with document title, la
 			}),
 		}),
 	)
+})
+
+test('the static error page never retries on another origin', async () => {
+	silenceExpectedConsoleErrors([
+		'Native app request failed:',
+		'Native error document failed:',
+	])
+	for (const path of [
+		'/',
+		'//evil.example',
+		'//evil.example/phish?retry=1',
+		'/\\evil.example',
+	]) {
+		const response = await handleRequest(
+			new Request('https://example.com' + path),
+			createEnv({ SENTRY_ENVIRONMENT: 'production' }),
+		)
+		expect(response.status).toBe(500)
+		const body = await response.text()
+		expect(body).toContain('data-variant="primary" href="/"')
+		expect(body).not.toContain('href="//evil.example')
+	}
 })
 
 test('handleRequest skips Sentry when SSR already reported the failure', async () => {

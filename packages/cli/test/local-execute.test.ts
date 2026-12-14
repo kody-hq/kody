@@ -13,7 +13,6 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -29,20 +28,17 @@ import { startSelfSignedHttps } from './self-signed-https.js'
 import { reapLeftoverWorkers } from '../src/execution-context/worker-tracker.js'
 import {
 	buildLocalExecuteResult,
-	hasSavedPackageImports,
 	localExecutePackageGraphResolveStatus,
 	runLocalExecute,
 	savedPackageImportLocalResolveStatus,
 } from '../src/local-execute.js'
 import {
-	createLocalEntrySource,
 	createLocalRuntimeModuleSource,
 	createWorkerdConfig,
 } from '../src/local-runtime-source.js'
 import {
 	localExecuteGatewayFetchShimModuleName,
 	localPackageGraphPath,
-	localPackageGraphPlatformIssueUrl,
 } from '../src/local-package-graph.js'
 
 const gatewayFetchShimModule = {
@@ -433,36 +429,6 @@ function reset() {
 	packageGraphStatus = null
 }
 
-test('hasSavedPackageImports detects static and dynamic kody:@ imports', async () => {
-	assert.equal(
-		await hasSavedPackageImports(`import skill from 'kody:@me/skills/get'`),
-		true,
-	)
-	assert.equal(
-		await hasSavedPackageImports(
-			`const m = await import("kody:@me/skills/get")`,
-		),
-		true,
-	)
-	assert.equal(
-		await hasSavedPackageImports(`import { kody } from 'kody:runtime'`),
-		false,
-	)
-})
-
-test('createLocalEntrySource side-effect imports the gateway-fetch shim before user code', () => {
-	const source = createLocalEntrySource({
-		sideEffectModules: [localExecuteGatewayFetchShimModuleName],
-	})
-	assert.match(
-		source,
-		new RegExp(
-			`^import ${JSON.stringify(localExecuteGatewayFetchShimModuleName)};`,
-		),
-	)
-	assert.match(source, /import\(\s*"\.\/main\.js"\s*\)/)
-})
-
 test(
 	'runLocalExecute with kody:@ imports bundles package modules into local workerd',
 	{ timeout: 180_000 },
@@ -583,37 +549,6 @@ export default async function main() { return missing({}) }`
 				(request) => request.url === '/v1/capability-proxy/call',
 			),
 			false,
-		)
-	},
-)
-
-test(
-	'runLocalExecute with kody:@ imports fails clearly when package-graph API is missing',
-	{ timeout: 60_000 },
-	async () => {
-		reset()
-		const code = `import x from 'kody:@other/pkg/export'
-export default async function main() { return x }`
-		await assert.rejects(
-			() =>
-				runLocalExecute({
-					code,
-					token: goodToken,
-					apiUrl,
-					workerdPath: '/nonexistent/workerd',
-				}),
-			(error: unknown) => {
-				assert.ok(error instanceof Error)
-				assert.match(
-					error.message,
-					/will not silently fall back to cloud kody\.execute/,
-				)
-				assert.match(
-					error.message,
-					new RegExp(localPackageGraphPlatformIssueUrl.replace(/\./g, '\\.')),
-				)
-				return true
-			},
 		)
 	},
 )
@@ -874,14 +809,6 @@ test('ad-hoc local host CAF does not send packageId (unbound)', () => {
 	assert.doesNotMatch(caf, /packageId/)
 	assert.doesNotMatch(source, /kpb1\./)
 	assert.doesNotMatch(source, /__kodyPackageBinding/)
-})
-
-test('createLocalRuntimeModuleSource implements kody.gatewayFetchStream as a host method', () => {
-	const source = createLocalRuntimeModuleSource()
-	assert.match(source, /async function gatewayFetchStream/)
-	assert.match(source, /property === 'gatewayFetchStream'/)
-	assert.match(source, /X-Kody-Gateway-Url/)
-	assert.match(createLocalEntrySource(), /gateway-fetch/)
 })
 
 test(

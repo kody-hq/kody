@@ -1,6 +1,6 @@
 ------------------------------- MODULE MoveCard -------------------------------
 (* ./move-card on one work item.
-   Code (@kody/kody-factory):
+   Code (@kody-ops/kody-factory):
      src/exports/move-card.ts  moveWorkItem: Validate (plain loadJson + validateMove), then
                                Apply (updateLedgerItem: fresh read under the ledger lease)
      src/core/board.ts         VALID_MOVES

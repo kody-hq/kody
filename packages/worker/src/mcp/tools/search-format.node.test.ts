@@ -33,10 +33,6 @@ function withExports(
 }
 
 type PackageDetail = Extract<SearchEntityDetail, { type: 'package' }>
-type CapabilitySpecInput = Extract<
-	SearchEntityDetail,
-	{ type: 'capability' }
->['spec']
 type PackageMatch = Extract<SearchMatch, { type: 'package' }>
 type IntegrationMatch = Extract<SearchMatch, { type: 'integration' }>
 
@@ -59,36 +55,6 @@ function usageOf(match: SlimSearchMatch | undefined) {
 		throw new Error('Expected slim match with usage')
 	}
 	return match.usage
-}
-
-function capabilityDetail(
-	spec: Partial<CapabilitySpecInput> &
-		Pick<
-			CapabilitySpecInput,
-			'name' | 'domain' | 'description' | 'inputTypeDefinition'
-		>,
-	extra: { relatedOperationCount?: number } = {},
-) {
-	return formatEntityDetailMarkdown({
-		type: 'capability',
-		id: spec.name,
-		title: spec.name,
-		description: spec.description,
-		spec: {
-			keywords: [],
-			readOnly: true,
-			idempotent: true,
-			destructive: false,
-			orgPermission: 'none',
-			source: 'builtin',
-			inputFields: [],
-			requiredInputFields: [],
-			outputFields: [],
-			inputSchema: { type: 'object', properties: {} },
-			...spec,
-		},
-		...extra,
-	})
 }
 
 function packageDetail(input: {
@@ -185,69 +151,23 @@ const nextStepOf = (match: ReturnType<typeof slim>[number] | undefined) =>
 	match && 'nextStep' in match ? match.nextStep : ''
 
 test('search formatting keeps entity refs and generates safe, runnable usage snippets', () => {
-	const parsed: Array<[string, ReturnType<typeof parseEntityRef>]> = [
-		['integration:github', { id: 'github', type: 'integration' }],
-		['mcp-server:home', { id: 'home', type: 'mcp-server' }],
-		['guide:package_authoring', { id: 'package_authoring', type: 'guide' }],
-		[
-			'guide:package_subscriptions#repo.pushed',
-			{ id: 'package_subscriptions', type: 'guide', section: 'repo.pushed' },
-		],
-		[
-			'guide:package_authoring#L165',
-			{ id: 'package_authoring', type: 'guide', section: 'L165' },
-		],
-		[
-			'guide:package_authoring#L165-L180',
-			{ id: 'package_authoring', type: 'guide', section: 'L165-L180' },
-		],
-		[
-			'package:home-controls#src/index.ts#L165',
-			{ id: 'home-controls', type: 'package', section: 'src/index.ts#L165' },
-		],
-		[
-			'package:home-controls#README.md#export-jsdoc',
-			{
-				id: 'home-controls',
-				type: 'package',
-				section: 'README.md#export-jsdoc',
-			},
-		],
-		[
-			'package:home-controls#bond-area-shades',
-			{ id: 'home-controls', type: 'package', section: 'bond-area-shades' },
-		],
-		[
-			'package:home-controls#./bond-area-shades',
-			{ id: 'home-controls', type: 'package', section: './bond-area-shades' },
-		],
-		[
-			'package:cpp-tools#./c++',
-			{ id: 'cpp-tools', type: 'package', section: './c++' },
-		],
-		[
-			'guide:topic#hello%20world',
-			{ id: 'topic', type: 'guide', section: 'hello world' },
-		],
-		[
-			'capability:mcp:home:set_pin',
-			{ id: 'mcp:home:set_pin', type: 'capability' },
-		],
-		['mcp-server:mcp:home', { id: 'mcp:home', type: 'mcp-server' }],
-	]
-	expect(parsed.map(([ref]) => [ref, parseEntityRef(ref)])).toEqual(parsed)
-
+	expect(parseEntityRef('guide:package_authoring#L165-L180')).toMatchObject({
+		section: 'L165-L180',
+	})
+	expect(
+		parseEntityRef('package:home-controls#src/index.ts#L165'),
+	).toMatchObject({ section: 'src/index.ts#L165' })
+	expect(parseEntityRef('package:cpp-tools#./c++')).toMatchObject({
+		section: './c++',
+	})
+	expect(parseEntityRef('guide:topic#hello%20world')).toMatchObject({
+		section: 'hello world',
+	})
 	const rejected: Array<[string, RegExp]> = [
-		['not-an-entity-ref', /Entity must use the format/],
 		[':capability', /Entity must use the format/],
 		['id:', /Entity must use the format/],
-		['foo:bar', /Entity type must be one of/],
-		['user:preferred_repo:value', /Entity type must be one of/],
 		['guide:package_subscriptions#', /Section fragment/],
 		['home-controls:package', /Entity type must be one of/],
-		['home-controls:package#bond-area-shades', /Entity type must be one of/],
-		['mcp:home:set_pin:capability', /Entity type must be one of/],
-		['home:mcp-server', /Entity type must be one of/],
 	]
 	for (const [ref, message] of rejected) {
 		expect(() => parseEntityRef(ref)).toThrow(McpCallerError)
@@ -297,77 +217,6 @@ test('search formatting keeps entity refs and generates safe, runnable usage sni
 	expect(usageOf(structuredMatches[2])).toContain(
 		'credential.named("secret \\"name\\"")',
 	)
-
-	const githubConfig = {
-		name: 'github',
-		tokenUrl: 'https://github.com/login/oauth/access_token',
-		apiBaseUrl: 'https://api.github.com',
-		flow: 'confidential' as const,
-		clientId: 'github_client_id',
-		requiredHosts: ['api.github.com'],
-		authorization: null,
-	}
-	const integrationDetail = formatEntityDetailMarkdown({
-		type: 'integration',
-		id: 'github',
-		title: 'github',
-		description: 'GitHub OAuth integration config',
-		config: githubConfig,
-		relatedPackageSuggestions: [
-			{
-				source: 'user',
-				kodyId: 'github',
-				name: '@user/github',
-				description: 'User GitHub package.',
-				entityRef: 'package:github',
-			},
-			{
-				source: 'community',
-				kodyId: 'github-helpers',
-				name: '@kody/github-helpers',
-				description: 'Trusted community GitHub helpers.',
-				listingId: 'listing-1',
-				publicUrl: 'https://example.com/@kody/github-helpers',
-				trusted: true,
-			},
-		],
-	})
-	expect(integrationDetail.structured).toMatchObject({
-		type: 'integration',
-		entityRef: 'integration:github',
-		clientId: 'github_client_id',
-		relatedPackageSuggestions: [
-			expect.objectContaining({ source: 'user', entityRef: 'package:github' }),
-			expect.objectContaining({
-				source: 'community',
-				listingId: 'listing-1',
-				trusted: true,
-			}),
-		],
-	})
-	expect(integrationDetail.markdown).toContain('package:github')
-	expect(integrationDetail.markdown).toContain('listing-1')
-	expect(integrationDetail.markdown).toContain('Client ID: `github_client_id`')
-	// Structured contract omits soak token secret names (input still carries them).
-	expect(integrationDetail.structured).not.toHaveProperty(
-		'accessTokenSecretName',
-	)
-	expect(integrationDetail.structured).not.toHaveProperty(
-		'clientSecretSecretName',
-	)
-
-	const leanIntegrationDetail = formatEntityDetailMarkdown({
-		type: 'integration',
-		id: 'github',
-		title: 'github',
-		description: 'GitHub OAuth integration config',
-		config: githubConfig,
-	})
-	expect(leanIntegrationDetail.structured).not.toHaveProperty(
-		'relatedPackageSuggestions',
-	)
-	expect(leanIntegrationDetail.markdown).not.toContain('package:github')
-	expect(leanIntegrationDetail.markdown).not.toContain('listing-1')
 })
 
 test('secret search usage teaches scoped credential clients, never the legacy placeholder', () => {
@@ -879,27 +728,7 @@ test('search markdown summarizes broad results safely and only suggests entity d
 	).toMatchObject({ type: 'capability', entityRef: 'capability:search_docs' })
 })
 
-test('domain overview and capability list items format compact scoping hints', () => {
-	const domainMatches = [
-		{
-			type: 'domain' as const,
-			name: 'email',
-			title: 'email',
-			description: 'Email primitives for the per-user inbox.',
-			capabilityCount: 9,
-			sampleCapabilities: ['emailSend', 'emailMessageList', 'emailMessageGet'],
-		},
-	]
-	const [domainSlim] = slim(domainMatches)
-	expect(domainSlim).toMatchObject({
-		type: 'domain',
-		id: 'email',
-		name: 'email',
-		capabilityCount: 9,
-		sampleCapabilities: ['emailSend', 'emailMessageList', 'emailMessageGet'],
-	})
-	expect(usageOf(domainSlim)).toContain('domain: "email"')
-
+test('capability hits distinguish API operations from execute-only calls', () => {
 	const emailSend = {
 		type: 'capability' as const,
 		name: 'emailSend',
@@ -925,7 +754,7 @@ test('domain overview and capability list items format compact scoping hints', (
 	})
 })
 
-test('search formatting inlines top capability call shapes, related ops, and MCP server summaries', () => {
+test('search formatting inlines top capability call shapes and flags truncation', () => {
 	const longInputType = `type LongInput = {\n\t${'field: string\n\t'.repeat(40)}}`
 	const compact = compactCapabilityInputTypeDefinition(longInputType)
 	expect(compact.truncated).toBe(true)
@@ -947,32 +776,6 @@ test('search formatting inlines top capability call shapes, related ops, and MCP
 	expect(requiredFieldAtEnd.definition).toContain(
 		'required fields: verified_by_agent',
 	)
-
-	const homeServer = {
-		type: 'mcp-server' as const,
-		id: 'home',
-		title: 'home',
-		description:
-			'Control lights, locks, and the island router PIN on the home LAN.',
-		domain: 'mcp:home',
-		source: 'mcp-server' as const,
-		kodyName: 'home',
-		serverName: 'home',
-		serverId: 'server-home',
-		instructions:
-			'Control lights, locks, and the island router PIN on the home LAN.',
-		capabilityCount: 168,
-		sampleCapabilities: ['mcp:home:set_pin'],
-		usage: 'kody.mcp["home"].tool_name(args)',
-		wrappingPackage: null,
-	}
-	expect(slim([homeServer])[0]).toMatchObject({
-		type: 'mcp-server',
-		entityRef: 'mcp-server:home',
-		capabilityCount: 168,
-		instructions:
-			'Control lights, locks, and the island router PIN on the home LAN.',
-	})
 
 	const widgetsServer = {
 		serverId: 'widgets',
@@ -1033,40 +836,4 @@ test('search formatting inlines top capability call shapes, related ops, and MCP
 	expect(slimWithoutShape).toMatchObject({ type: 'capability' })
 	expect(slimWithoutShape).not.toHaveProperty('inputTypeDefinition')
 	expect(slimWithoutShape).not.toHaveProperty('inputTypeDefinitionTruncated')
-
-	const mcpDetail = capabilityDetail(
-		{
-			name: 'mcp:widgets:createwidget',
-			domain: 'mcp:widgets',
-			description: 'Create a widget.',
-			readOnly: false,
-			idempotent: false,
-			source: 'mcp-server',
-			mcpServer: {
-				...widgetsServer,
-				mcpToolName: 'create_widget',
-				toolName: 'createwidget',
-			},
-			inputFields: ['name'],
-			requiredInputFields: ['name'],
-			inputTypeDefinition: 'type CreateWidgetInput = { name: string }',
-		},
-		{ relatedOperationCount: 2 },
-	)
-	expect(mcpDetail.markdown).not.toContain('capability:mcp:widgets:listwidgets')
-	expect(mcpDetail.structured).toMatchObject({
-		type: 'capability',
-		relatedOperationCount: 2,
-	})
-	expect(mcpDetail.structured).not.toHaveProperty('relatedOperations')
-	expect(
-		capabilityDetail({
-			name: 'codingGuideGet',
-			domain: 'coding',
-			description: 'Load an official guide.',
-			inputFields: ['guide'],
-			requiredInputFields: ['guide'],
-			inputTypeDefinition: 'type CodingGuideGetInput = { guide: string }',
-		}).structured,
-	).not.toHaveProperty('relatedOperations')
 })

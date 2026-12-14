@@ -25,7 +25,7 @@ test('requires a real, nonce-bound verifier response and never publishes raw err
 		)
 		const body = JSON.parse(String(init?.body))
 		expect(body.code).toContain(
-			'import check from "kody:@kody/status-canary/check"',
+			'import check from "kody:@kody-ops/status-canary/check"',
 		)
 		const verified = await verifyPackageCanary(
 			new Request(body.params.verifierUrl, {

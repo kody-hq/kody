@@ -43,29 +43,7 @@ async function writeFakeMswInstall(
 	return packageDir
 }
 
-test('ensureMsw returns cached package without installing', async () => {
-	const cacheDir = await mkdtemp(join(tmpdir(), 'kody-msw-cached-'))
-	try {
-		const root = cachedMswRoot(cacheDir)
-		await writeFakeMswInstall(root)
-		const installs: Array<string> = []
-		const packageDir = await ensureMsw({
-			cacheDir,
-			onInstall: (spec) => installs.push(spec),
-			installInto: async () => {
-				throw new Error('should not install when already cached')
-			},
-		})
-		assert.equal(packageDir, cachedMswPackagePath(cacheDir))
-		assert.deepEqual(installs, [])
-		const mod = await importMsw({ cacheDir })
-		assert.equal(typeof mod.getResponse, 'function')
-	} finally {
-		await rm(cacheDir, { recursive: true, force: true, maxRetries: 10 })
-	}
-})
-
-test('ensureMsw installs into the Kody cache when missing', async () => {
+test('ensureMsw installs once and reuses the cached package', async () => {
 	const cacheDir = await mkdtemp(join(tmpdir(), 'kody-msw-miss-'))
 	try {
 		const installs: Array<string> = []
@@ -88,6 +66,7 @@ test('ensureMsw installs into the Kody cache when missing', async () => {
 			},
 		})
 		assert.equal(again, packageDir)
+		assert.equal(typeof (await importMsw({ cacheDir })).getResponse, 'function')
 		assert.deepEqual(installs, [mswPackageSpec])
 	} finally {
 		await rm(cacheDir, { recursive: true, force: true, maxRetries: 10 })

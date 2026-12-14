@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import type { StorageContext } from '#mcp/storage.ts'
@@ -131,16 +132,23 @@ export async function createPackageAppBillingId(input: {
 	publishedCommit: string
 	userModules: WorkerLoaderModules
 }) {
-	const hash = sha256CanonicalJsonBase64Url({
-		version: packageAppBillingKeyVersion,
-		binding: 'APP_LOADER:billing',
-		userId: input.userId,
-		storageContext: input.storageContext,
-		packageId: input.packageId,
-		publishedCommit: input.publishedCommit,
-		modules: input.userModules,
-	})
-	return `package-app-${hash.slice(0, 43)}`
+	const hash = createHash('sha256')
+	writeJson(
+		(text) => hash.update(text),
+		canonicalizeForHash(
+			{
+				version: packageAppBillingKeyVersion,
+				binding: 'APP_LOADER:billing',
+				userId: input.userId,
+				storageContext: input.storageContext,
+				packageId: input.packageId,
+				publishedCommit: input.publishedCommit,
+				modules: input.userModules,
+			},
+			'$',
+		),
+	)
+	return `package-app-${hash.digest('base64url')}`
 }
 
 /**

@@ -5,6 +5,7 @@ import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.t
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
+	diffCredentialNeedsForPublish,
 	requireCredentialNeedsApproval,
 	type CredentialNeedsApprovalRequired,
 	type PausedExternalPublish,
@@ -355,6 +356,10 @@ type PublishWorkOps = {
 		input: PublishWorkApprovalInput
 		result: CredentialNeedsApprovalRequired | null
 	}
+	'check-approval': {
+		input: Pick<PublishWorkApprovalInput, 'source' | 'pendingCommit'>
+		result: boolean
+	}
 	'write-snapshot': {
 		input: { source: EntitySourceRow; publishedCommit: string }
 		result: { written: boolean }
@@ -447,6 +452,9 @@ export type PublishHeavyWork = {
 	requireApproval(
 		input: PublishWorkApprovalInput,
 	): Promise<CredentialNeedsApprovalRequired | null>
+	checkApproval(
+		input: PublishWorkOps['check-approval']['input'],
+	): Promise<boolean>
 	writeSnapshot(input: {
 		source: EntitySourceRow
 		publishedCommit: string
@@ -598,6 +606,15 @@ export function createInlinePublishHeavyWork(input: {
 					: {}),
 			})
 		},
+		async checkApproval(approvalInput) {
+			return Boolean(
+				await diffCredentialNeedsForPublish({
+					env,
+					...approvalInput,
+					files: publishedFiles,
+				}),
+			)
+		},
 		async writeSnapshot(snapshotInput) {
 			if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
 			await writePublishedSourceSnapshot({
@@ -711,6 +728,7 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	checks: null,
 	notices: 'credentials',
 	approval: 'package-checks',
+	'check-approval': 'package-checks',
 	'write-snapshot': 'source-snapshot',
 	'store-credential-needs': 'package-checks',
 	'store-credential-stamp': 'credentials',
@@ -749,6 +767,8 @@ export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 				return await work.loadNotices(typed.input)
 			case 'approval':
 				return await work.requireApproval(typed.input)
+			case 'check-approval':
+				return await work.checkApproval(typed.input)
 			case 'write-snapshot':
 				return await work.writeSnapshot(typed.input)
 			case 'store-credential-needs':
@@ -1086,6 +1106,13 @@ export function bindPublishHeavyWork(input: {
 		requireApproval: async (approvalInput) =>
 			await runner.run({
 				op: 'approval',
+				stagingKey,
+				userId,
+				input: approvalInput,
+			}),
+		checkApproval: async (approvalInput) =>
+			await runner.run({
+				op: 'check-approval',
 				stagingKey,
 				userId,
 				input: approvalInput,

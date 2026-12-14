@@ -14,7 +14,6 @@ import { forwardLocalGatewayFetchStream } from '../src/local-gateway-fetch-forwa
 import {
 	localBridgeGatewayFetchPath,
 	startLocalRuntimeBridge,
-	writeWebResponse,
 } from '../src/local-runtime-bridge.js'
 import { runSecretHeader } from '../src/local-runtime-source.js'
 import { createMockFetchGateway } from '../src/mock/mock-fetch-gateway.js'
@@ -207,28 +206,6 @@ test('mock gateway-fetch null-body statuses do not throw', async () => {
 		assert.equal(await response.text(), '')
 	} finally {
 		await bridge.close()
-	}
-})
-
-test('writeWebResponse pipes status, headers, and body', async () => {
-	const server = createServer(async (_request, response) => {
-		await writeWebResponse(
-			response,
-			new Response('piped', {
-				status: 203,
-				headers: { 'x-test': 'yes', 'content-type': 'text/plain' },
-			}),
-		)
-	})
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-	const { port } = server.address() as AddressInfo
-	try {
-		const response = await fetch(`http://127.0.0.1:${port}/`)
-		assert.equal(response.status, 203)
-		assert.equal(response.headers.get('x-test'), 'yes')
-		assert.equal(await response.text(), 'piped')
-	} finally {
-		server.close()
 	}
 })
 

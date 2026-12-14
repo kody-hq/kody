@@ -208,6 +208,11 @@ test('creates through repoCreate bound to the chosen owner and returns the agent
 	expect(result.prompt).toContain('https://kody.test/mcp?org=zeta')
 	expect(result.prompt).not.toContain('repo-1')
 	expect(result.prompt).not.toContain('git-1')
+	expect(result.prompt).not.toMatch(/token|secret|password/i)
+	expect(result.prompt).toContain('npx @kodycodes/cli@latest auth setup-git')
+	expect(result.prompt).toContain('npx @kodycodes/cli@latest dev check')
+	expect(result.prompt).toContain('repoOpenSession')
+	expect(result.prompt).toContain('ask me before you write any code')
 })
 
 test('personal repos skip the --org flag', async () => {

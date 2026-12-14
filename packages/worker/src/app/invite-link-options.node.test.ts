@@ -1,59 +1,36 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { readInviteLinkOptions } from '#app/invite-link-options.ts'
 
 const now = Date.parse('2026-01-01T00:00:00.000Z')
 const dayMs = 24 * 60 * 60 * 1000
 const rangeError = 'Expiry must be between 1 and 365 days from now.'
 
-beforeEach(() => {
-	vi.useFakeTimers()
-	vi.setSystemTime(now)
-})
-
-afterEach(() => {
-	vi.useRealTimers()
-})
-
-test('exact expiresAt within 365 days is accepted', () => {
-	const expiresAt = new Date(now + 365 * dayMs).toISOString()
-	expect(readInviteLinkOptions({ expiresAt })).toEqual({
-		ok: true,
-		options: { allowedEmailDomains: [], maxUses: null, expiresAt },
-	})
-})
-
-test('exact expiresAt beyond 365 days is rejected like expiresInDays', () => {
-	expect(
-		readInviteLinkOptions({ expiresAt: '2126-12-09T00:00:00.000Z' }),
-	).toEqual({ ok: false, error: rangeError })
-	expect(
-		readInviteLinkOptions({
-			expiresAt: new Date(now + 365 * dayMs + 1).toISOString(),
-		}),
-	).toEqual({ ok: false, error: rangeError })
-	expect(readInviteLinkOptions({ expiresInDays: 366 })).toEqual({
-		ok: false,
-		error: rangeError,
-	})
-})
-
-test('exact expiresAt in the past is rejected', () => {
-	expect(
-		readInviteLinkOptions({ expiresAt: '2025-12-31T00:00:00.000Z' }),
-	).toEqual({ ok: false, error: rangeError })
-	expect(readInviteLinkOptions({ expiresInDays: 0 })).toEqual({
-		ok: false,
-		error: rangeError,
-	})
-})
-
-test('expiresInDays within range sets an expiry that many days out', () => {
-	expect(readInviteLinkOptions({ expiresInDays: '30' })).toEqual({
-		ok: true,
-		options: {
-			allowedEmailDomains: [],
-			maxUses: null,
-			expiresAt: new Date(now + 30 * dayMs).toISOString(),
-		},
-	})
+test('absolute and relative invite expiries share the 365-day limit', () => {
+	try {
+		vi.useFakeTimers()
+		vi.setSystemTime(now)
+		const expiresAt = new Date(now + 365 * dayMs).toISOString()
+		for (const [input, expiry] of [
+			[{ expiresAt }, expiresAt],
+			[{ expiresInDays: '30' }, new Date(now + 30 * dayMs).toISOString()],
+		] as const) {
+			expect(readInviteLinkOptions(input)).toEqual({
+				ok: true,
+				options: { allowedEmailDomains: [], maxUses: null, expiresAt: expiry },
+			})
+		}
+		for (const input of [
+			{ expiresAt: '2126-12-09T00:00:00.000Z' },
+			{ expiresAt: new Date(now + 365 * dayMs + 1).toISOString() },
+			{ expiresAt: '2025-12-31T00:00:00.000Z' },
+			{ expiresInDays: 366 },
+			{ expiresInDays: 0 },
+		])
+			expect(readInviteLinkOptions(input)).toEqual({
+				ok: false,
+				error: rangeError,
+			})
+	} finally {
+		vi.useRealTimers()
+	}
 })

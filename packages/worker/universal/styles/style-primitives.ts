@@ -364,7 +364,7 @@ export const pageHeadCss = {
 	},
 }
 
-export type AccentEdgeSide = 'left' | 'right' | 'top' | 'bottom'
+type AccentEdgeSide = 'left' | 'right' | 'top' | 'bottom'
 /** Semantic tones for an accent edge, drawn from the theme color tokens. */
 export type AccentEdgeTone =
 	| 'neutral'
@@ -380,7 +380,7 @@ export type AccentEdge = {
 	width?: AccentEdgeWidth
 }
 
-export const accentEdgeToneColors = {
+const accentEdgeToneColors = {
 	neutral: colors.border,
 	muted: colors.textMuted,
 	accent: colors.primary,

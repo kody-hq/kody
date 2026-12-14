@@ -1,3 +1,7 @@
+import {
+	extractDocWatchMarkdown,
+	listDocWatchEmbeds,
+} from '#universal/doc-youtube.ts'
 import { jsx } from 'react/jsx-runtime'
 import { renderStartPage } from './test-support/render-start-page.ts'
 import type { ReactNode } from 'react'
@@ -324,6 +328,7 @@ test('first-party watch blocks render a lite youtube player; untrusted markdown 
 		}),
 	)
 	expect(firstParty).toContain('data-doc-youtube')
+	expect(firstParty).not.toContain('data-doc-youtube-vertical')
 	expect(firstParty).toContain('data-testid="doc-youtube-play"')
 	expect(firstParty).toContain('/youtube-thumb/_EJTrJFLa3g')
 	expect(firstParty).toContain('Play Make your agent safe and autonomous')
@@ -343,25 +348,43 @@ test('first-party watch blocks render a lite youtube player; untrusted markdown 
 	expect(untrusted).toContain('<blockquote>')
 })
 
-test('first-party vertical watch blocks render a 9:16 lite player', async () => {
+test('interactive guides lift only playable clips and their Also watch links, preserving vertical layout', async () => {
+	const player = [
+		'> [!WATCH-VERTICAL] https://www.youtube.com/watch?v=_EJTrJFLa3g Watch: A',
+		'> phone-shot video',
+		'',
+		'Also watch:',
+		'[More videos](https://www.youtube.com/watch?v=QLpTHlQ15Zs).',
+	].join('\n')
+	const prose = [
+		'Intro paragraph.',
+		'> An ordinary quote.',
+		'> [!TIP] Prefer a fork.',
+		'> [!WATCH] _EJTrJFLa3g Watch: Bare id',
+		'> [!WATCH-SIDEWAYS] https://youtu.be/_EJTrJFLa3g Watch: Unknown marker',
+		'> [!WATCH] https://example.com/watch?v=_EJTrJFLa3g Watch: Wrong host',
+		'> [!WATCH] https://youtu.be/_EJTrJFLa3g',
+	].join('\n\n')
+	expect(extractDocWatchMarkdown(prose)).toBe('')
+	const guide = [prose, player, '## Next'].join('\n\n')
+	const clip = extractDocWatchMarkdown(guide)
+	expect(clip).toBe(player)
+	expect(listDocWatchEmbeds(guide).map((embed) => embed.videoId)).toEqual([
+		'_EJTrJFLa3g',
+	])
 	const html = await renderToString(
 		jsx('div', {
-			children: renderMarkdownNodes(
-				[
-					'> [!WATCH-VERTICAL] https://www.youtube.com/watch?v=_EJTrJFLa3g',
-					'> Watch: A phone-shot video',
-				].join('\n'),
-				{
-					linkPolicy: 'first-party',
-					headingOffset: 0,
-					linkRel: 'noopener noreferrer',
-				},
-			),
+			children: renderMarkdownNodes(clip, {
+				linkPolicy: 'first-party',
+				headingOffset: 0,
+				linkRel: 'noopener noreferrer',
+			}),
 		}),
 	)
 	expect(html).toContain('data-doc-youtube-vertical')
 	expect(html).toContain('/youtube-thumb/_EJTrJFLa3g')
 	expect(html).toContain('Play A phone-shot video')
+	expect(html).toContain('More videos')
 	expect(html).not.toContain('[!WATCH-VERTICAL]')
 })
 

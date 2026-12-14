@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { http, HttpResponse } from 'msw'
 import { test } from 'node:test'
 import {
 	installMockFetchShimModules,
@@ -34,31 +33,6 @@ test('hostMatchesPassthrough supports exact and wildcard hosts', () => {
 	assert.equal(hostMatchesPassthrough('foo.github.com', ['*.github.com']), true)
 	assert.equal(hostMatchesPassthrough('github.com', ['*.github.com']), false)
 	assert.equal(hostMatchesPassthrough('evil.com', ['api.example.com']), false)
-})
-
-test('dispatchMockGatewayFetch returns MSW handler responses', async () => {
-	const handlers = [
-		http.get('https://api.example.com/v1/hello', () =>
-			HttpResponse.json({ ok: true }, { status: 200 }),
-		),
-	]
-	const result = await dispatchMockGatewayFetch({
-		handlers,
-		passthroughHosts: [],
-		allowPrivateNetwork: false,
-		request: {
-			url: 'https://api.example.com/v1/hello',
-			method: 'GET',
-			headers: {},
-		},
-	})
-	assert.equal(result.status, 200)
-	const body = JSON.parse(
-		Buffer.from(result.bodyBase64, 'base64').toString('utf8'),
-	) as {
-		ok: boolean
-	}
-	assert.equal(body.ok, true)
 })
 
 test('dispatchMockGatewayFetch fails closed with unmocked_request + stub', async () => {

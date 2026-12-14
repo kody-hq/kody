@@ -15726,182 +15726,6 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPreBindingArtifactRebuildOutput = {\n\tdryRun: boolean\n\tscannedPackages: number\n\tpublishedPackages: number\n\tpackagesNeedingRebuild: number\n\tstaleTargets: number\n\t/** Stale targets whose bundle inlines another saved package (load sites cannot bind these in place). */\n\tstaleMultiPackageTargets: number\n\trebuiltPackages: number\n\t/** Packages that still have stale targets because maxTargets capped this call. */\n\tpartiallyRebuiltPackages: number\n\t/** Rebuilt packages whose targets did not read as current right away (rebuilt_unverified). Stored artifact reads can lag the write; re-check with a dryRun later. */\n\tstillStaleAfterRebuild: number\n\tfailedPackages: number\n\tcurrentPackages: number\n\t/** Packages with no pre-binding target but a stored target built from another commit than the published one (not rebuilt here). */\n\totherCommitPackages: number\n\tskippedUnpublished: number\n\tskippedNoArtifacts: number\n\tnextCursor: string | null\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string\n\tsourceId: string\n\tpublishedCommit: string | null\n\tstaleTargets: number\n\tstaleMultiPackageTargets: number\n\totherCommitTargets?: number\n\tremainingTargets?: number\n\toutcome: \"would_rebuild\" | \"rebuilt\" | \"partially_rebuilt\" | \"rebuilt_unverified\" | \"current\" | \"other_commit_artifacts\" | \"skipped_unpublished\" | \"skipped_no_artifacts\" | \"failed\"\n\terror?: string\n}>\n}"
 				},
 				{
-					"name": "adminListedPackageFetchBindingScan",
-					"domain": "admin",
-					"description": "Read-only scan for globalThis.fetch, self.fetch and indirect global reads in stored bundles on a credential's allowlist. Single-package bundles can bind in place; bundles that inline packages need source rebuilds. unbound_reads traces aliases outside the on-load bind; unresolved reads are a separate upper bound. Bundle limits can split a package across pages (partial: true). Resume with nextCursor until null.",
-					"keywords": [
-						"admin",
-						"credential",
-						"allowed packages",
-						"bundle",
-						"fetch",
-						"scan",
-						"fleet"
-					],
-					"readOnly": true,
-					"idempotent": true,
-					"destructive": false,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"cursor": {
-								"description": "nextCursor from the previous page.",
-								"type": "string",
-								"minLength": 1
-							},
-							"limit": {
-								"description": "Listed packages to inspect this page (default 20, max 50).",
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 50
-							},
-							"bundlesPerCall": {
-								"description": "Stored bundles to read this call (default and max 25). Lower it when a call runs out of memory or CPU time.",
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 25
-							}
-						},
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"lists": {
-								"anyOf": [
-									{
-										"type": "array",
-										"items": {
-											"type": "object",
-											"properties": {
-												"credentialId": {
-													"type": "string"
-												},
-												"ownerId": {
-													"type": "string"
-												},
-												"packageIds": {
-													"type": "array",
-													"items": {
-														"type": "string"
-													}
-												}
-											},
-											"required": [
-												"credentialId",
-												"ownerId",
-												"packageIds"
-											],
-											"additionalProperties": false
-										}
-									},
-									{
-										"type": "null"
-									}
-								],
-								"description": "Every credential with a non-empty allowed packages list, ids only. First page only."
-							},
-							"packages": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"packageId": {
-											"type": "string"
-										},
-										"outcome": {
-											"type": "string",
-											"enum": [
-												"unbound_reads",
-												"needs_install_to_rebuild",
-												"not_parsed",
-												"rebuild_from_source",
-												"bound_in_place",
-												"no_global_reads",
-												"unpublished",
-												"no_stored_bundles",
-												"failed"
-											]
-										},
-										"bundles": {
-											"type": "integer",
-											"minimum": 0,
-											"maximum": 9007199254740991
-										},
-										"bundlesWithGlobalReads": {
-											"type": "integer",
-											"minimum": 0,
-											"maximum": 9007199254740991
-										},
-										"unboundReadShapes": {
-											"type": "array",
-											"items": {
-												"type": "string"
-											},
-											"description": "Short code shapes of the reads behind unbound_reads."
-										},
-										"unresolved": {
-											"type": "boolean",
-											"description": "Upper bound: a read of .fetch, or a computed read from the global object, could not be shown to come from somewhere other than the global object."
-										},
-										"unresolvedShapes": {
-											"type": "array",
-											"items": {
-												"type": "string"
-											}
-										},
-										"bundlesWithUndefinedGlobalReads": {
-											"type": "integer",
-											"minimum": 0,
-											"maximum": 9007199254740991,
-											"description": "Bundles reading window.fetch or global.fetch, which the package runtime does not define. Reported, not counted."
-										},
-										"partial": {
-											"description": "True when the call stopped part way through this package's bundles. The next page reports it again for the rest: add the counts and keep the worst outcome.",
-											"type": "boolean"
-										},
-										"error": {
-											"type": "string"
-										}
-									},
-									"required": [
-										"packageId",
-										"outcome",
-										"bundles",
-										"bundlesWithGlobalReads",
-										"unboundReadShapes",
-										"unresolved",
-										"unresolvedShapes",
-										"bundlesWithUndefinedGlobalReads"
-									],
-									"additionalProperties": false
-								}
-							},
-							"nextCursor": {
-								"type": [
-									"string",
-									"null"
-								]
-							}
-						},
-						"required": [
-							"lists",
-							"packages",
-							"nextCursor"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminListedPackageFetchBindingScanInput = {\n\t/** nextCursor from the previous page. */\n\tcursor?: string\n\t/** Listed packages to inspect this page (default 20, max 50). */\n\tlimit?: number\n\t/** Stored bundles to read this call (default and max 25). Lower it when a call runs out of memory or CPU time. */\n\tbundlesPerCall?: number\n}",
-					"outputTypeDefinition": "type AdminListedPackageFetchBindingScanOutput = {\n\t/** Every credential with a non-empty allowed packages list, ids only. First page only. */\n\tlists: Array<{\n\tcredentialId: string\n\townerId: string\n\tpackageIds: Array<string>\n}> | null\n\tpackages: Array<{\n\tpackageId: string\n\toutcome: \"unbound_reads\" | \"needs_install_to_rebuild\" | \"not_parsed\" | \"rebuild_from_source\" | \"bound_in_place\" | \"no_global_reads\" | \"unpublished\" | \"no_stored_bundles\" | \"failed\"\n\tbundles: number\n\tbundlesWithGlobalReads: number\n\t/** Short code shapes of the reads behind unbound_reads. */\n\tunboundReadShapes: Array<string>\n\t/** Upper bound: a read of .fetch, or a computed read from the global object, could not be shown to come from somewhere other than the global object. */\n\tunresolved: boolean\n\tunresolvedShapes: Array<string>\n\t/** Bundles reading window.fetch or global.fetch, which the package runtime does not define. Reported, not counted. */\n\tbundlesWithUndefinedGlobalReads: number\n\t/** True when the call stopped part way through this package's bundles. The next page reports it again for the rest: add the counts and keep the worst outcome. */\n\tpartial?: boolean\n\terror?: string\n}>\n\tnextCursor: string | null\n}"
-				},
-				{
 					"name": "adminCredentialAttributionLogReport",
 					"domain": "admin",
 					"description": "Read-only counts from the credential attribution log: refusals of a credential with an allowed packages list that was asked for outside a listed package (kinds ad_hoc, run_package_unbound, listed_package_unbound) and allowed uses in a run whose shared globals were replaced (intrinsics_changed). Totals by kind, surface and pattern, then the same by run package, bound package id and unverified sandbox-reported caller provenance with first and last seen times. No credential names, owner ids or values. Writes nothing.",
@@ -77643,6 +77467,241 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type PackagePreviewLogsInput = {\n\tid: string\n\tafter?: number\n}",
 					"outputTypeDefinition": "type PackagePreviewLogsOutput = {\n\truns: Array<{\n\tsequence: number\n\trun_id: string\n\tartifact_digest: string\n\tsurface: string\n\tstatus: \"success\" | \"error\"\n\tfinished_at: string\n\tlogs: Array<{\n\tlevel: string\n\tmessage: string\n}>\n}>\n\tnext_after: number\n}"
+				},
+				{
+					"name": "packagePreviewShare",
+					"domain": "packages",
+					"description": "Create, list, or revoke anonymous HTTP-only links to a sealed hosted preview revision. The bearer URL is returned only when created.",
+					"keywords": [
+						"preview",
+						"share",
+						"link",
+						"revoke"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"oneOf": [
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "list"
+									}
+								},
+								"required": [
+									"id",
+									"operation"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"artifactDigest": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{64}$"
+									},
+									"ttlSeconds": {
+										"default": 86400,
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 2592000
+									},
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "create"
+									}
+								},
+								"required": [
+									"artifactDigest",
+									"id",
+									"operation"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"operation": {
+										"type": "string",
+										"const": "revoke"
+									},
+									"shareId": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									}
+								},
+								"required": [
+									"id",
+									"operation",
+									"shareId"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"shares": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"pattern": "^[a-f0-9]{32}$"
+												},
+												"created_at": {
+													"type": "string"
+												},
+												"expires_at": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"id",
+												"created_at",
+												"expires_at"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"shares"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"created_at": {
+										"type": "string"
+									},
+									"expires_at": {
+										"type": "string"
+									},
+									"url": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"id",
+									"created_at",
+									"expires_at",
+									"url"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"id": {
+										"type": "string",
+										"pattern": "^[a-f0-9]{32}$"
+									},
+									"revoked": {
+										"type": "boolean",
+										"const": true
+									}
+								},
+								"required": [
+									"id",
+									"revoked"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type PackagePreviewShareInput = {\n\tid: string\n\toperation: \"list\"\n} | {\n\tartifactDigest: string\n\tttlSeconds?: number\n\tid: string\n\toperation: \"create\"\n} | {\n\tid: string\n\toperation: \"revoke\"\n\tshareId: string\n}",
+					"outputTypeDefinition": "type PackagePreviewShareOutput = {\n\tshares: Array<{\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n}>\n} | {\n\tid: string\n\tcreated_at: string\n\texpires_at: string\n\turl: string\n} | {\n\tid: string\n\trevoked: true\n}"
+				},
+				{
+					"name": "packagePreviewPromote",
+					"domain": "packages",
+					"description": "Promote an exact hosted preview revision to main and production, or finish publishing the same candidate on retry.",
+					"keywords": [
+						"preview",
+						"promote",
+						"publish"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": true,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{32}$"
+							},
+							"artifactDigest": {
+								"type": "string",
+								"pattern": "^[a-f0-9]{64}$"
+							}
+						},
+						"required": [
+							"id",
+							"artifactDigest"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"status": {
+								"type": "string",
+								"enum": [
+									"published",
+									"finish_publishing"
+								]
+							},
+							"commit": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"status",
+							"commit"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type PackagePreviewPromoteInput = {\n\tid: string\n\tartifactDigest: string\n}",
+					"outputTypeDefinition": "type PackagePreviewPromoteOutput = {\n\tstatus: \"published\" | \"finish_publishing\"\n\tcommit: string\n}"
 				},
 				{
 					"name": "packagePublishExternalPush",

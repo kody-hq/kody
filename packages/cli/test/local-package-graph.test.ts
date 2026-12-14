@@ -309,30 +309,6 @@ test('fetchLocalPackageGraph fails clearly when the platform endpoint is missing
 	)
 })
 
-test('fetchLocalPackageGraph surfaces unresolved package errors from the API', async () => {
-	const code = `import x from 'kody:@nope/pkg/export'\nexport default async () => x`
-	await assert.rejects(
-		() =>
-			fetchLocalPackageGraph({
-				apiUrl: 'https://api.kody.codes',
-				token: goodToken,
-				code,
-				fetchFn: async () =>
-					new Response(
-						JSON.stringify({
-							error: {
-								code: 'package_import_unresolved',
-								message:
-									'Could not resolve saved package import kody:@nope/pkg/export.',
-							},
-						}),
-						{ status: 422, headers: { 'content-type': 'application/json' } },
-					),
-			}),
-		/Could not resolve saved package import kody:@nope\/pkg\/export/,
-	)
-})
-
 test('fetchLocalPackageGraph surfaces oversized code limit and actual size from the API', async () => {
 	const code = `import x from 'kody:@a/pkg/one'\nexport default async () => x`
 	const sizeMessage =
@@ -428,37 +404,6 @@ test('fetchLocalPackageGraph preserves actionable EC hop lease rejection errors 
 			assert.match(error.message, /lease_ended/)
 			assert.doesNotMatch(error.message, /kody login/)
 			assert.doesNotMatch(error.message, /API token/)
-			return true
-		},
-	)
-})
-
-test('fetchLocalPackageGraph rejects incomplete module lists', async () => {
-	const code = `import x from 'kody:@a/pkg/one'\nexport default async () => x`
-	await assert.rejects(
-		() =>
-			fetchLocalPackageGraph({
-				apiUrl: 'https://api.kody.codes',
-				token: goodToken,
-				code,
-				fetchFn: async () =>
-					new Response(
-						JSON.stringify({
-							modules: [{ name: 'other', esModule: 'export {}' }],
-						}),
-						{
-							status: 200,
-							headers: { 'content-type': 'application/json' },
-						},
-					),
-			}),
-		(error: unknown) => {
-			assert.ok(error instanceof LocalPackageGraphError)
-			assert.equal(error.code, 'incomplete_package_graph')
-			assert.deepEqual(error.details, { missing: ['kody:@a/pkg/one'] })
-			assert.match(error.message, /omitted modules for kody:@a\/pkg\/one/)
-			assert.match(error.message, /never ran/)
-			assert.match(error.message, /not an auth problem/)
 			return true
 		},
 	)

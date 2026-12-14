@@ -8,16 +8,25 @@ const readOnlyApp =
 	"import { readOnlyPackageStorage } from 'kody:runtime'\n" +
 	"export const rows = () => readOnlyPackageStorage().sql('select 1')"
 
-test('an app that only uses readOnlyPackageStorage() proves read-only storage', async () => {
-	expect(
-		await sourceFilesPackageStorageAccess({ 'src/app.ts': readOnlyApp }),
-	).toBe('read')
-	expect(
-		await sourceFilesPackageStorageAccess({
-			'src/app.ts': 'await runtime["readOnlyPackageStorage"]().get("x")',
-		}),
-	).toBe('read')
-})
+test.each([
+	[{ 'src/app.ts': readOnlyApp }, 'read'],
+	[
+		{ 'src/app.ts': 'await runtime["readOnlyPackageStorage"]().get("x")' },
+		'read',
+	],
+	[
+		{
+			'src/app.ts':
+				'const text = "readOnlyPackageStorage() and packageStorage()"',
+		},
+		null,
+	],
+] as const)(
+	'identifies read-only storage access (#%#)',
+	async (files, expected) => {
+		expect(await sourceFilesPackageStorageAccess(files)).toBe(expected)
+	},
+)
 
 test('regular, mixed, and unprovable storage use stays read and write', async () => {
 	const cases: Array<Record<string, string>> = [
@@ -46,15 +55,6 @@ test('regular, mixed, and unprovable storage use stays read and write', async ()
 			access: await sourceFilesPackageStorageAccess(files),
 		}).toEqual({ files, access: 'write' })
 	}
-})
-
-test('no storage use reads as null, and prose does not count', async () => {
-	expect(
-		await sourceFilesPackageStorageAccess({
-			'src/app.ts':
-				'const text = "readOnlyPackageStorage() and packageStorage()"',
-		}),
-	).toBeNull()
 })
 
 test('a parse failure marks a read-only match as write', async () => {

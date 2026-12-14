@@ -198,11 +198,15 @@ export async function collectPackageCheckFiles(
 	options?: {
 		/** Base64-encode binary files (default true). Pass false when only text files and binary paths are needed. */
 		includeBinaryContents?: boolean
+		preserveByteOrderMark?: boolean
 	},
 ): Promise<PackageCheckFiles> {
 	const paths = await listPackageCheckPaths(root)
 	const realRoot = await realpath((await gitTopLevel(root)) ?? root)
 	const includeBinaryContents = options?.includeBinaryContents !== false
+	const decoder = options?.preserveByteOrderMark
+		? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+		: utf8
 	const files: Record<string, string> = {}
 	const binaryFiles: Record<string, number> = {}
 	const binaryContents: Record<string, string> = {}
@@ -251,7 +255,7 @@ export async function collectPackageCheckFiles(
 			continue
 		}
 		try {
-			files[path] = utf8.decode(bytes)
+			files[path] = decoder.decode(bytes)
 		} catch {
 			binaryFiles[path] = bytes.byteLength
 			if (includeBinaryContents) {

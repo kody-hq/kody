@@ -76,7 +76,7 @@ before(async () => {
 			const modules: Array<{ name: string; esModule: string }> = [
 				{
 					name: localExecuteGatewayFetchShimModuleName,
-					esModule: 'export {}\n',
+					esModule: 'globalThis.gatewayShimLoaded = true\n',
 				},
 			]
 			const roots = staticKodyImports(code)
@@ -155,7 +155,7 @@ before(async () => {
 	)
 	writeFileSync(
 		join(pkg, 'entry-local.ts'),
-		`import { fresh } from 'kody:@local/demo/fresh'\nexport default async function main() { return { fresh } }\n`,
+		`import { fresh } from 'kody:@local/demo/fresh'\nconst shim = globalThis.gatewayShimLoaded\nexport default async function main() { return { fresh, shim } }\n`,
 	)
 	process.chdir(pkg)
 })
@@ -243,7 +243,7 @@ test(
 )
 
 test(
-	'prod: fully local graph with an unpublished working-tree export still runs',
+	'prod: a fully local graph loads the gateway shim before the unpublished working-tree entry',
 	{ timeout: 180_000 },
 	async () => {
 		const result = await run([
@@ -256,7 +256,10 @@ test(
 		assert.equal(result.code, 0, result.stderr)
 		const body = JSON.parse(result.stdout)
 		assert.equal(body.isError, false)
-		assert.deepEqual(body.structuredContent.result, { fresh: 'working-tree' })
+		assert.deepEqual(body.structuredContent.result, {
+			fresh: 'working-tree',
+			shim: true,
+		})
 		// Module resolution needs only the gateway-fetch shim (empty roots).
 		// A later binding probe may ask for the unpublished local export and 400.
 		assertModuleResolutionRequested([])
@@ -284,6 +287,7 @@ test(
 		assert.equal(error.phase, 'package_graph')
 		assert.equal(error.moduleRan, false)
 		assert.deepEqual(error.missing, ['kody:@pub/lib/util'])
+		assert.match(error.message, /omitted modules for kody:@pub\/lib\/util/)
 		assert.match(error.message, /never ran/)
 		assert.match(error.message, /not an auth/i)
 		assert.match(result.stderr, /never ran/)

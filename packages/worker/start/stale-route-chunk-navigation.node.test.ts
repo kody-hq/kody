@@ -18,53 +18,10 @@ const chunkMiss = new TypeError(
 	'Failed to fetch dynamically imported module: https://kody.codes/assets/pricing-CgSDztSN.js',
 )
 
-test('a failed lazy route chunk is imported after history already points at the target', async () => {
-	const root = createRootRoute()
-	let pathnameWhenChunkImportRan: string | undefined
-	let readHistoryPathname = () => ''
-	const index = createRoute({
-		getParentRoute: () => root,
-		path: '/',
-	})
-	const pricing = createRoute({
-		getParentRoute: () => root,
-		path: '/pricing',
-	}).lazy(() => {
-		pathnameWhenChunkImportRan = readHistoryPathname()
-		return Promise.reject(chunkMiss)
-	})
-	const router = createRouter({
-		routeTree: root.addChildren([index, pricing]),
-		history: createMemoryHistory({ initialEntries: ['/'] }),
-		isServer: false,
-		origin: 'https://kody.test',
-	})
-	readHistoryPathname = () => router.history.location.pathname
-	await router.load()
-	// RouterProvider's Transitioner subscribes before SPA navigations. Push
-	// notifies that subscriber, which loads the lazy chunk. commitLocation
-	// pushes before either path calls load.
-	const stopHistory = router.history.subscribe(({ action }) => {
-		void router.load({ action })
-	})
-	try {
-		await router.navigate({ href: '/pricing' })
-		expect(pathnameWhenChunkImportRan).toBe('/pricing')
-		expect(router.history.location.pathname).toBe('/pricing')
-		expect(router.state.location.pathname).toBe('/pricing')
-		expect(
-			router.state.matches.some(
-				(match) => match.routeId === pricing.id && match.status === 'error',
-			),
-		).toBe(true)
-	} finally {
-		stopHistory()
-	}
-})
-
 test('a route load arms stale-chunk reload and settling disarms it', async () => {
 	const root = createRootRoute()
 	let reloadedDuringImport = false
+	let pathAtImport: string | undefined
 	const index = createRoute({
 		getParentRoute: () => root,
 		path: '/',
@@ -73,6 +30,7 @@ test('a route load arms stale-chunk reload and settling disarms it', async () =>
 		getParentRoute: () => root,
 		path: '/pricing',
 	}).lazy(() => {
+		pathAtImport ??= router.history.location.pathname
 		// The router retries the chunk after the first rejection. The first
 		// call reloads; the retry must see the one-shot flag and refuse.
 		reloadedDuringImport =
@@ -95,10 +53,13 @@ test('a route load arms stale-chunk reload and settling disarms it', async () =>
 			store.delete(key)
 		},
 	})
-	vi.stubGlobal('window', { location: { reload: vi.fn() } })
+	const reload = vi.fn()
+	vi.stubGlobal('window', { location: { reload } })
 	setNavigationLoadArmed(false)
 	expect(reloadOnStaleRouteChunk(chunkMiss)).toBe(false)
 
+	expect(reload).not.toHaveBeenCalled()
+	expect(store.has(staleRouteChunkReloadFlag)).toBe(false)
 	armNavigationLoads(router)
 	await router.load()
 	const stopHistory = router.history.subscribe(({ action }) => {
@@ -106,6 +67,13 @@ test('a route load arms stale-chunk reload and settling disarms it', async () =>
 	})
 	try {
 		await router.navigate({ href: '/pricing' })
+		expect(pathAtImport).toBe('/pricing')
+		expect(router.state.location.pathname).toBe('/pricing')
+		expect(
+			router.state.matches.find((match) => match.routeId === pricing.id)
+				?.status,
+		).toBe('error')
+		expect(reload).toHaveBeenCalledOnce()
 		expect(reloadedDuringImport).toBe(true)
 		expect(store.get(staleRouteChunkReloadFlag)).toBe('1')
 		store.delete(staleRouteChunkReloadFlag)

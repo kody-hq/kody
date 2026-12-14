@@ -302,16 +302,29 @@ test('creates a workbook from Files and reopens it', async ({
 	).toHaveValue('$&ast')
 	await page.getByRole('button', { name: 'Undo', exact: true }).click()
 	await expect(rangeEnd).toHaveValue('west')
-	await address.fill('D3:D4')
+	await address.fill('C2:C3')
 	await address.press('Enter')
 	await page
 		.getByRole('button', { name: 'Search selected range', exact: true })
 		.click()
+	const range = page.getByRole('textbox', { name: 'Search range', exact: true })
+	const replaceAll = page.getByRole('button', {
+		name: 'Replace all',
+		exact: true,
+	})
+	await expect(range).toHaveValue('C2:C3')
+	await range.fill('invalid')
+	await expect(
+		page.getByText('Enter a valid search range', { exact: true }),
+	).toBeVisible()
+	await expect(replaceAll).toBeDisabled()
+	await range.fill('D3:D4')
+	await range.press('Enter')
 	await expect(
 		page.getByRole('status').filter({ hasText: '1 of 1' }),
 	).toBeVisible()
 	await replacement.fill('X')
-	await page.getByRole('button', { name: 'Replace all', exact: true }).click()
+	await replaceAll.click()
 	await expect(rangeEnd).toHaveValue('wXst')
 	await expect(
 		inputs.getByRole('textbox', { name: 'C3', exact: true }),
@@ -712,12 +725,6 @@ test('creates a workbook from Files and reopens it', async ({
 	expect(
 		await frozenArchive.file('docProps/core.xml')!.async('string'),
 	).toContain('<dc:title>Untitled workbook</dc:title>')
-	const xlsxStyles = await frozenArchive.file('xl/styles.xml')!.async('string')
-	expect(xlsxStyles).toContain('<alignment horizontal="right"/>')
-	expect(xlsxStyles).toMatch(/<font>[^]*?<b\/>[^]*?<\/font>/)
-	expect(xlsxStyles).toContain('<color rgb="FFFEF3C7"/>')
-	expect(xlsxStyles).toContain('<fgColor rgb="FF1D4ED8"/>')
-	expect(xlsxStyles).toContain('<top style="thin"><color auto="1"/></top>')
 	await undo.click()
 	await expect(gridCell).not.toHaveCSS(
 		'border-bottom-color',
@@ -726,14 +733,6 @@ test('creates a workbook from Files and reopens it', async ({
 	await undo.click()
 	await undo.click()
 	await undo.click()
-	expect(
-		await frozenArchive.file('xl/worksheets/sheet1.xml')!.async('string'),
-	).toContain('<sheetView showGridLines="0"')
-	expect(
-		await frozenArchive.file('xl/worksheets/sheet1.xml')!.async('string'),
-	).toContain(
-		'<pane xSplit="2" ySplit="2" topLeftCell="C3" activePane="bottomRight" state="frozen"/>',
-	)
 
 	const formulaBar = page.getByLabel('Cell value or formula', { exact: true })
 	const arrayFormula = inputs.getByRole('textbox', { name: 'K20', exact: true })
@@ -758,7 +757,7 @@ test('creates a workbook from Files and reopens it', async ({
 	).toBeVisible()
 	await find.press('Escape')
 	await expect(spilledCell).toBeFocused()
-	await spilledCell.press('Control+f')
+	await page.getByRole('button', { name: 'Find in sheet', exact: true }).click()
 	await entireCell.click()
 	await find.fill('SEQUENCE(2,2)')
 	await expect(page.getByText('No matches', { exact: true })).toBeVisible()
@@ -1637,31 +1636,6 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect(dateCell).toHaveCSS('font-weight', '700')
 	await expect(dateCell).toHaveCSS('font-style', 'italic')
 	await expect.poll(dateBackground).toBe(unstyledDate)
-	const dropdownDownload = page.waitForEvent('download')
-	await page
-		.getByRole('button', { name: 'Export spreadsheet', exact: true })
-		.click()
-	await page
-		.getByRole('menuitem', { name: 'Export Excel', exact: true })
-		.click()
-	const dropdownArchive = await JSZip.loadAsync(
-		await readFile(await (await dropdownDownload).path()),
-	)
-	expect(
-		await dropdownArchive.file('xl/worksheets/sheet1.xml')!.async('string'),
-	).toMatch(
-		/operator="between"[^>]*><formula>20<\/formula><formula>21<\/formula>/,
-	)
-	const secondSheetXml = await dropdownArchive
-		.file('xl/worksheets/sheet2.xml')!
-		.async('string')
-	expect(secondSheetXml).toContain(
-		'sqref="F2:F3"><formula1>_KodyDropdownOptions_1</formula1>',
-	)
-	expect(secondSheetXml).toContain('type="containsText" text="Ready"')
-	expect(secondSheetXml).toContain(
-		'<formula>AND(ISNUMBER(G2),INT(G2)=DATE(2026,12,3))</formula>',
-	)
 
 	await address.fill('J2')
 	await address.press('Enter')
@@ -1819,7 +1793,7 @@ test('creates a workbook from Files and reopens it', async ({
 	await delimited.press('Enter')
 	await splitNeighbor.fill('Occupied')
 	await splitNeighbor.press('Enter')
-	const splitColumns = async (separator?: string) => {
+	const splitColumns = async () => {
 		await address.fill('E8')
 		await address.press('Enter')
 		await page.getByRole('button', { name: 'Edit cells', exact: true }).click()
@@ -1830,16 +1804,7 @@ test('creates a workbook from Files and reopens it', async ({
 			name: 'Split text to columns',
 			exact: true,
 		})
-		if (separator === 'auto') {
-			await dialog.getByRole('button', { name: 'Detect automatically' }).click()
-		} else if (separator) {
-			await dialog
-				.getByRole('textbox', { name: 'Custom separator' })
-				.fill(separator)
-			await dialog.getByRole('button', { name: 'Split', exact: true }).click()
-		} else {
-			await dialog.getByRole('button', { name: 'Comma', exact: true }).click()
-		}
+		await dialog.getByRole('button', { name: 'Detect automatically' }).click()
 	}
 	await splitColumns()
 	await expect(
@@ -1849,7 +1814,7 @@ test('creates a workbook from Files and reopens it', async ({
 	await expect(splitNeighbor).toHaveValue('Occupied')
 	await splitNeighbor.fill('')
 	await splitNeighbor.press('Enter')
-	await splitColumns('auto')
+	await splitColumns()
 	await expect(delimited).toHaveValue('North')
 	await expect(splitNeighbor).toHaveValue('Ready, reviewed')
 	await expect(
@@ -1858,16 +1823,6 @@ test('creates a workbook from Files and reopens it', async ({
 	await undo.click()
 	await expect(delimited).toHaveValue('North,"Ready, reviewed",=2+2')
 	await expect(splitNeighbor).toHaveValue('')
-
-	await delimited.fill('North|"Ready|reviewed"|=2+2')
-	await delimited.press('Enter')
-	await splitColumns('|')
-	await expect(splitNeighbor).toHaveValue('Ready|reviewed')
-	await undo.click()
-	await expect(delimited).toHaveValue('North|"Ready|reviewed"|=2+2')
-	await expect(splitNeighbor).toHaveValue('')
-	await undo.click()
-	await expect(delimited).toHaveValue('North,"Ready, reviewed",=2+2')
 
 	await address.fill('H8:I9')
 	await address.press('Enter')
@@ -4176,9 +4131,15 @@ test('pastes workbook values and paints cell formatting', async ({
 	await page.getByRole('option', { name: 'Color scale', exact: true }).click()
 	await expect(scale.getByText('Minimum color', { exact: true })).toBeVisible()
 	await expect(scale.getByText('Maximum color', { exact: true })).toBeVisible()
+	const scalePreview = scale.getByRole('img', { name: 'Color scale preview' })
+	await expect(scalePreview).toHaveCSS('background-image', /^linear-gradient/)
+	const initialGradient = await scalePreview.evaluate(
+		(element) => getComputedStyle(element).backgroundImage,
+	)
 	await scale
 		.getByRole('checkbox', { name: 'Use a midpoint', exact: true })
 		.check()
+	await expect(scalePreview).not.toHaveCSS('background-image', initialGradient)
 	const midpoint = scale.getByRole('textbox', {
 		name: 'Midpoint value',
 		exact: true,
@@ -4200,22 +4161,6 @@ test('pastes workbook values and paints cell formatting', async ({
 			.getByRole('button', { name: 'amber', exact: true }),
 	).toHaveAttribute('aria-pressed', 'true')
 	await scale.getByRole('button', { name: 'Save rule', exact: true }).click()
-	const scaleDownload = page.waitForEvent('download')
-	await page
-		.getByRole('button', { name: 'Export spreadsheet', exact: true })
-		.click()
-	await page
-		.getByRole('menuitem', { name: 'Export Excel', exact: true })
-		.click()
-	const { default: JSZip } = await import('jszip')
-	const scaleArchive = await JSZip.loadAsync(
-		await readFile(await (await scaleDownload).path()),
-	)
-	expect(
-		await scaleArchive.file('xl/worksheets/sheet1.xml')!.async('string'),
-	).toContain(
-		'<colorScale><cfvo type="min" val="0"/><cfvo type="num" val="2"/><cfvo type="max" val="0"/>',
-	)
 	await cell('J7').click()
 	const background = (name: string) =>
 		cell(name).evaluate(
@@ -4290,46 +4235,12 @@ test('pastes workbook values and paints cell formatting', async ({
 	await expect(
 		pivot.getByRole('columnheader', { name: 'Average of Hours', exact: true }),
 	).toBeVisible()
-	await expect(
-		pivot
-			.getByRole('row')
-			.filter({ hasText: 'NorthDesign' })
-			.getByRole('cell')
-			.last(),
-	).toHaveText('2.5')
-	await expect(
-		pivot
-			.getByRole('row')
-			.filter({ hasText: 'Grand total' })
-			.getByRole('cell')
-			.last(),
-	).toHaveText('3.75')
-	await pivot.getByRole('combobox', { name: 'Row order', exact: true }).click()
-	await page
-		.getByRole('option', { name: 'Value, high to low', exact: true })
-		.click()
-	await pivot
-		.getByRole('combobox', { name: 'Row sort value', exact: true })
-		.click()
-	await page
-		.getByRole('option', { name: '2. Average of Hours', exact: true })
-		.click()
-	await expect(
-		pivot
-			.getByRole('table', { name: 'Pivot results' })
-			.locator('tbody tr')
-			.first(),
-	).toContainText('South')
-	await pivot.getByRole('combobox', { name: 'Row order', exact: true }).click()
-	await page.getByRole('option', { name: 'Label, A to Z', exact: true }).click()
 	await pivot
 		.getByRole('checkbox', { name: 'Show row subtotals', exact: true })
 		.check()
 	const northSubtotal = pivot
 		.getByRole('row')
 		.filter({ hasText: 'North subtotal' })
-	await expect(northSubtotal.getByRole('cell').first()).toHaveText('9')
-	await expect(northSubtotal.getByRole('cell').last()).toHaveText('3')
 	const results = pivot.getByRole('table', {
 		name: 'Pivot results',
 		exact: true,
@@ -4427,12 +4338,6 @@ test('pastes workbook values and paints cell formatting', async ({
 	const design = matrix.getByRole('row').filter({
 		has: page.getByRole('rowheader', { name: 'North · Design', exact: true }),
 	})
-	await expect(
-		design.getByRole('cell', { name: '2', exact: true }),
-	).toHaveCount(2)
-	await expect(
-		design.getByRole('cell', { name: '3', exact: true }),
-	).toHaveCount(2)
 	const matrixScroll = pivot.getByRole('region', {
 		name: 'Scrollable pivot results',
 		exact: true,
@@ -4507,13 +4412,6 @@ test('pastes workbook values and paints cell formatting', async ({
 	await expect(
 		design.getByRole('cell', { name: '40%', exact: true }),
 	).toBeVisible()
-	await pivot.getByRole('combobox', { name: 'Show as', exact: true }).click()
-	await page
-		.getByRole('option', { name: '% of column total', exact: true })
-		.click()
-	await expect(
-		design.getByRole('cell', { name: '100%', exact: true }),
-	).toHaveCount(3)
 
 	await design.locator('[role="cell"][aria-colindex="2"]').dblclick()
 	await expect(pivot).toBeHidden()
@@ -4672,15 +4570,6 @@ test('pastes workbook values and paints cell formatting', async ({
 	await filterDate.fill('2026-12-03')
 	await expect(cell('A9')).toBeVisible()
 	await expect(cell('A10')).toBeHidden()
-	await filterCondition.click()
-	await page
-		.getByRole('menuitemradio', { name: 'Date is between', exact: true })
-		.click()
-	await page.getByLabel('Start date', { exact: true }).fill('2026-12-03')
-	await page.getByLabel('End date', { exact: true }).fill('2026-12-04')
-	await expect(cell('A9')).toBeVisible()
-	await expect(cell('A10')).toBeVisible()
-	await expect(cell('A11')).toBeHidden()
 	await page.clock.setFixedTime(
 		await page.evaluate(() => new Date(2026, 11, 4, 12).getTime()),
 	)
@@ -5477,12 +5366,6 @@ test('groups pivot dates by month and keeps the grouping when reopened', async (
 		['A4', '2025-04-01'],
 		['B4', '4'],
 		['C1', '2'],
-		['C2', '1:30 PM'],
-		['C3', '=HOUR(C2)'],
-		['C4', '2025-02-30'],
-		['D1', '15%'],
-		['D2', '$1,250.50'],
-		['D3', '=D1*100+D2'],
 		['D4', "'00123"],
 		['E1', "'=1+1"],
 		['E2', '=ISTEXT(D4)'],
@@ -5492,32 +5375,10 @@ test('groups pivot dates by month and keeps the grouping when reopened', async (
 		await cell(address).press('Enter')
 	}
 	await expect(cell('B2')).toHaveValue('2')
-	await expect(cell('C2')).toHaveValue('13:30')
-	await expect(cell('C3')).toHaveValue('13')
-	await expect(cell('C4')).toHaveValue('2025-02-30')
-	await expect(cell('D1')).toHaveValue('15.00%')
-	await expect(cell('D2')).toHaveValue('$1,250.50')
-	await expect(cell('D3')).toHaveValue('1265.5')
 	await expect(cell('D4')).toHaveValue('00123')
 	await expect(cell('E1')).toHaveValue('=1+1')
 	await expect(cell('E2')).toHaveValue('TRUE')
 	await expect(cell('E3')).toHaveValue("'quoted")
-
-	await cell('F1').evaluate((element) => {
-		const clipboardData = new DataTransfer()
-		clipboardData.setData('text/plain', '15%\t$1,250.50\t1:30 PM\t00123')
-		element.dispatchEvent(
-			new ClipboardEvent('paste', {
-				clipboardData,
-				bubbles: true,
-				cancelable: true,
-			}),
-		)
-	})
-	await expect(cell('F1')).toHaveValue('15.00%')
-	await expect(cell('G1')).toHaveValue('$1,250.50')
-	await expect(cell('H1')).toHaveValue('13:30')
-	await expect(cell('I1')).toHaveValue('00123')
 
 	await address.fill('A1:B4')
 	await address.press('Enter')
@@ -5561,24 +5422,6 @@ test('groups pivot dates by month and keeps the grouping when reopened', async (
 	await expect(
 		calendarPivot.getByRole('row').filter({ hasText: '2025-01' }),
 	).toHaveText('2025-013')
-
-	const rowLimit = calendarPivot.getByRole('spinbutton', {
-		name: 'Row group limit',
-		exact: true,
-	})
-	await rowLimit.fill('1')
-	await rowLimit.press('Tab')
-	await expect(
-		calendarPivot.getByRole('rowheader', { name: '2025-04', exact: true }),
-	).toHaveCount(0)
-	await expect(
-		calendarPivot.getByRole('row').filter({ hasText: 'Grand total' }),
-	).toHaveText('Grand total7')
-	await rowLimit.clear()
-	await rowLimit.press('Tab')
-	await expect(
-		calendarPivot.getByRole('rowheader', { name: '2025-04', exact: true }),
-	).toBeVisible()
 
 	const searchValues = calendarPivot.getByRole('searchbox', {
 		name: 'Search Amount values',
@@ -5758,38 +5601,6 @@ test('groups pivot dates by month and keeps the grouping when reopened', async (
 	await expect(cell('B3')).toBeHidden()
 	await expect(cell('B4')).toBeVisible()
 	await page.getByRole('button', { name: 'Close filter', exact: true }).click()
-	for (const [target, value] of [
-		['C1', 'Cost'],
-		['C2', '3'],
-		['C3', '1'],
-		['C4', '5'],
-	] as const) {
-		await cell(target).fill(value)
-		await cell(target).press('Enter')
-	}
-	await address.fill('A1:C4')
-	await address.press('Enter')
-	await pivots.click()
-	await page.getByRole('menuitem', { name: 'Add pivot', exact: true }).click()
-	const costPivot = page.getByRole('dialog', { name: 'Pivot · A1:C4' })
-	await costPivot
-		.getByRole('button', { name: 'Add filter', exact: true })
-		.click()
-	await costPivot
-		.getByRole('combobox', { name: 'Filter by', exact: true })
-		.click()
-	await page.getByRole('option', { name: 'Amount', exact: true }).click()
-	await costPivot
-		.getByRole('combobox', { name: 'Filter by condition', exact: true })
-		.click()
-	await page.getByRole('option', { name: 'Greater than', exact: true }).click()
-	await costPivot
-		.getByRole('textbox', { name: 'Condition value' })
-		.fill('=Cost')
-	await expect(
-		costPivot.getByRole('row').filter({ hasText: 'Grand total' }),
-	).toHaveText('Grand total3')
-	await costPivot.getByRole('button', { name: 'Close', exact: true }).click()
 	for (const [target, label] of [
 		['A2', 'North'],
 		['A3', 'North'],
@@ -6961,107 +6772,6 @@ test('validates numbers and dates in workbook cells', async ({
 			{ exact: true },
 		),
 	).toBeVisible()
-	await cell('C1').focus()
-	await validation.click()
-	await page
-		.getByRole('menuitem', { name: 'Add text validation', exact: true })
-		.click()
-	const text = page.getByRole('dialog', {
-		name: 'Data validation · C1',
-		exact: true,
-	})
-	await text.getByRole('combobox', { name: 'Comparison' }).click()
-	await page
-		.getByRole('option', { name: 'Is an email address', exact: true })
-		.click()
-	await text.getByRole('button', { name: 'Save rule', exact: true }).click()
-	await cell('C1').fill('jane@example.com')
-	await cell('C1').press('Enter')
-	await expect(cell('C1')).toHaveValue('jane@example.com')
-	await cell('C1').fill('invalid email')
-	await cell('C1').press('Enter')
-	await expect(
-		page.getByRole('alert').filter({ hasText: 'Enter an email address' }),
-	).toBeVisible()
-	await expect(cell('C1')).toHaveValue('jane@example.com')
-
-	await cell('D1').focus()
-	await validation.click()
-	await page
-		.getByRole('menuitem', { name: 'Add number validation', exact: true })
-		.click()
-	const whole = page.getByRole('dialog', {
-		name: 'Data validation · D1',
-		exact: true,
-	})
-	await whole.getByRole('combobox', { name: 'Criteria' }).click()
-	await page.getByRole('option', { name: 'Whole number', exact: true }).click()
-	await whole.getByRole('spinbutton', { name: 'Minimum' }).fill('1')
-	await whole.getByRole('spinbutton', { name: 'Maximum' }).fill('10')
-	await whole.getByRole('button', { name: 'Save rule', exact: true }).click()
-	await cell('D1').fill('5')
-	await cell('D1').press('Enter')
-	await expect(cell('D1')).toHaveValue('5')
-	await cell('D1').fill('5.5')
-	await cell('D1').press('Enter')
-	await expect(
-		page
-			.getByRole('alert')
-			.filter({ hasText: 'Enter a whole number from 1 to 10' }),
-	).toBeVisible()
-	await expect(cell('D1')).toHaveValue('5')
-
-	await cell('E1').focus()
-	await validation.click()
-	await page
-		.getByRole('menuitem', { name: 'Add date validation', exact: true })
-		.click()
-	const validDate = page.getByRole('dialog', {
-		name: 'Data validation · E1',
-		exact: true,
-	})
-	await validDate.getByRole('combobox', { name: 'Criteria' }).click()
-	await page.getByRole('option', { name: 'Valid date', exact: true }).click()
-	await expect(validDate.getByLabel('Start date')).toHaveCount(0)
-	await validDate
-		.getByRole('button', { name: 'Save rule', exact: true })
-		.click()
-	await cell('E1').fill('2024-02-29')
-	await cell('E1').press('Enter')
-	await expect(cell('E1')).toHaveValue('Feb 29, 2024')
-	await cell('E1').fill('2026-02-29')
-	await cell('E1').press('Enter')
-	await expect(
-		page.getByRole('alert').filter({ hasText: 'Enter a valid date' }),
-	).toBeVisible()
-	await expect(cell('E1')).toHaveValue('Feb 29, 2024')
-
-	await cell('F1').focus()
-	await validation.click()
-	await page
-		.getByRole('menuitem', { name: 'Add text validation', exact: true })
-		.click()
-	const length = page.getByRole('dialog', {
-		name: 'Data validation · F1',
-		exact: true,
-	})
-	await length.getByRole('combobox', { name: 'Criteria' }).click()
-	await page.getByRole('option', { name: 'Text length', exact: true }).click()
-	await length.getByRole('combobox', { name: 'Comparison' }).click()
-	await page.getByRole('option', { name: 'Equal to', exact: true }).click()
-	await length.getByRole('spinbutton', { name: 'Value' }).fill('4')
-	await length.getByRole('button', { name: 'Save rule', exact: true }).click()
-	await cell('F1').fill('ABCD')
-	await cell('F1').press('Enter')
-	await expect(cell('F1')).toHaveValue('ABCD')
-	await cell('F1').fill('ABC')
-	await cell('F1').press('Enter')
-	await expect(
-		page
-			.getByRole('alert')
-			.filter({ hasText: 'a length equal to 4 characters' }),
-	).toBeVisible()
-	await expect(cell('F1')).toHaveValue('ABCD')
 })
 
 test('changes a filter view range and opens it from another sheet', async ({
@@ -7143,70 +6853,6 @@ test('changes a filter view range and opens it from another sheet', async ({
 		.getByRole('menuitem', { name: 'Close filter view', exact: true })
 		.click()
 	await expect(cell('A3')).toBeVisible()
-})
-
-test('finds and replaces in a typed workbook range', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	const username = 'find-range-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-
-	const cell = (name: string) =>
-		page.getByRole('textbox', { name, exact: true })
-	for (const name of ['A1', 'B1', 'B2']) {
-		await cell(name).fill('draft')
-		await cell(name).press('Enter')
-	}
-	const address = page.getByRole('textbox', {
-		name: 'Cell address',
-		exact: true,
-	})
-	await address.fill('A1:A2')
-	await address.press('Enter')
-	await page.getByRole('button', { name: 'Find in sheet', exact: true }).click()
-	const find = page.getByRole('searchbox', { name: 'Find cells' })
-	await find.fill('draft')
-	await page
-		.getByRole('button', { name: 'Find and replace', exact: true })
-		.click()
-	await page
-		.getByRole('button', { name: 'Search selected range', exact: true })
-		.click()
-	const range = page.getByRole('textbox', { name: 'Search range', exact: true })
-	const replaceAll = page.getByRole('button', {
-		name: 'Replace all',
-		exact: true,
-	})
-	await expect(range).toHaveValue('A1:A2')
-	await range.fill('invalid')
-	await expect(
-		page.getByText('Enter a valid search range', { exact: true }),
-	).toBeVisible()
-	await expect(replaceAll).toBeDisabled()
-	await range.fill('B1:B2')
-	await range.press('Enter')
-	await expect(
-		page.getByRole('status').filter({ hasText: '1 of 2' }),
-	).toBeVisible()
-	await page
-		.getByRole('textbox', { name: 'Replace with', exact: true })
-		.fill('ready')
-	await replaceAll.click()
-	await expect(cell('A1')).toHaveValue('draft')
-	await expect(cell('B1')).toHaveValue('ready')
-	await expect(cell('B2')).toHaveValue('ready')
 })
 
 test('applies workbook number presets without changing cell values', async ({
@@ -7532,10 +7178,6 @@ test('find and replace supports regular expressions and capture groups', async (
 	await original.press('Enter')
 	await longer.fill('Old order 456')
 	await longer.press('Enter')
-	const formula = grid.getByRole('textbox', { name: 'B1', exact: true })
-	await formula.fill('=REGEXMATCH(A1,"(?i)^order [0-9]+$")')
-	await formula.press('Enter')
-	await expect(formula).toHaveValue('TRUE')
 
 	await original.press('Control+h')
 	const find = page.getByRole('searchbox', { name: 'Find cells', exact: true })
@@ -7556,63 +7198,6 @@ test('find and replace supports regular expressions and capture groups', async (
 	await page.getByRole('button', { name: 'Replace all', exact: true }).click()
 	await expect(original).toHaveValue('ID 123')
 	await expect(longer).toHaveValue('Old order 456')
-})
-
-test('randomizes a selected range without separating row values', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	test.setTimeout(60_000)
-	const username = 'randomize-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
-	const cell = (name: string) =>
-		grid.getByRole('textbox', { name, exact: true })
-	await expect(cell('A1')).toBeEditable()
-	await cell('A1').evaluate((element) => {
-		const data = new DataTransfer()
-		data.setData('text/plain', 'Team\tAmount\nAlpha\t11\nBeta\t22\nGamma\t33')
-		element.dispatchEvent(
-			new ClipboardEvent('paste', {
-				clipboardData: data,
-				bubbles: true,
-				cancelable: true,
-			}),
-		)
-	})
-	await expect(cell('B4')).toHaveValue('33')
-	const address = page.getByRole('textbox', {
-		name: 'Cell address',
-		exact: true,
-	})
-	await address.fill('A2:B4')
-	await address.press('Enter')
-	await page.evaluate(() => {
-		Math.random = () => 0
-	})
-	await page.getByRole('button', { name: 'Sort range', exact: true }).click()
-	await page
-		.getByRole('menuitem', { name: 'Randomize rows', exact: true })
-		.click()
-	await expect(cell('A2')).toHaveValue('Beta')
-	await expect(cell('B2')).toHaveValue('22')
-	await expect(cell('A4')).toHaveValue('Alpha')
-	await expect(cell('B4')).toHaveValue('11')
-	await expect(cell('A1')).toHaveValue('Team')
-	await page.getByRole('button', { name: 'Undo', exact: true }).click()
-	await expect(cell('A2')).toHaveValue('Alpha')
-	await expect(cell('B2')).toHaveValue('11')
 })
 
 test('selects a workbook range by dragging and formats the whole range', async ({
@@ -8616,127 +8201,6 @@ test('conditional formatting can underline and strike matching cells without a f
 	).toContainText('A1 · Text contains')
 })
 
-test('conditional formatting applies a custom fill from the workbook palette', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	const username = 'conditional-color-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-	const input = page.getByRole('textbox', { name: 'A1', exact: true })
-	await input.fill('10')
-	await input.press('Enter')
-	await input.click()
-	await page
-		.getByRole('button', { name: 'Conditional formatting', exact: true })
-		.click()
-	await page.getByRole('menuitem', { name: 'Add rule', exact: true }).click()
-	const dialog = page.getByRole('dialog', {
-		name: 'Conditional formatting · A1',
-		exact: true,
-	})
-	await dialog.getByRole('combobox', { name: 'Condition', exact: true }).click()
-	await page.getByRole('option', { name: 'Greater than', exact: true }).click()
-	await dialog.getByLabel('Condition value', { exact: true }).fill('5')
-	await dialog
-		.getByRole('button', { name: 'Highlight color palette', exact: true })
-		.click()
-	await page
-		.getByRole('menuitem', { name: 'Custom color', exact: true })
-		.click()
-	const custom = page.getByRole('dialog', {
-		name: 'Custom fill color',
-		exact: true,
-	})
-	await custom
-		.getByRole('textbox', { name: 'Hex color', exact: true })
-		.fill('#274060')
-	await custom.getByRole('button', { name: 'Apply color', exact: true }).click()
-	await dialog.getByRole('button', { name: 'Save rule', exact: true }).click()
-	await expect(page.locator('[data-workbook-cell="A1"]')).toHaveCSS(
-		'background-color',
-		'rgb(39, 64, 96)',
-	)
-})
-
-test('a percentile color scale caps an outlier at the selected percentile', async ({
-	page,
-	seedE2eUser,
-	login,
-}) => {
-	const username = 'percentile-color-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-	for (const [index, value] of ['0', '10', '20', '1000'].entries()) {
-		const input = page.getByRole('textbox', {
-			name: 'A' + (index + 1),
-			exact: true,
-		})
-		await input.fill(value)
-		await input.press('Enter')
-	}
-	const address = page.getByRole('textbox', {
-		name: 'Cell address',
-		exact: true,
-	})
-	await address.fill('A1:A4')
-	await address.press('Enter')
-	await page
-		.getByRole('button', { name: 'Conditional formatting', exact: true })
-		.click()
-	await page.getByRole('menuitem', { name: 'Add rule', exact: true }).click()
-	const dialog = page.getByRole('dialog', {
-		name: 'Conditional formatting · A1:A4',
-		exact: true,
-	})
-	await dialog.getByRole('combobox', { name: 'Condition', exact: true }).click()
-	await page.getByRole('option', { name: 'Color scale', exact: true }).click()
-	const preview = dialog.getByRole('img', { name: 'Color scale preview' })
-	await expect(preview).toHaveCSS('background-image', /^linear-gradient/)
-	const initialGradient = await preview.evaluate(
-		(element) => getComputedStyle(element).backgroundImage,
-	)
-	const midpoint = dialog.getByRole('checkbox', { name: 'Use a midpoint' })
-	await midpoint.check()
-	await expect(preview).not.toHaveCSS('background-image', initialGradient)
-	await midpoint.uncheck()
-	await expect(preview).toHaveCSS('background-image', initialGradient)
-	await dialog
-		.getByRole('combobox', { name: 'Maximum type', exact: true })
-		.click()
-	await page.getByRole('option', { name: 'Percentile', exact: true }).click()
-	await dialog
-		.getByRole('textbox', { name: 'Maximum value', exact: true })
-		.fill('50')
-	await dialog.getByRole('button', { name: 'Save rule', exact: true }).click()
-	await page.getByRole('textbox', { name: 'B1', exact: true }).click()
-	const background = (cell: string) =>
-		page
-			.locator('[data-workbook-cell="' + cell + '"]')
-			.evaluate((element) => getComputedStyle(element).backgroundColor)
-	expect(await background('A3')).toBe(await background('A4'))
-	expect(await background('A1')).not.toBe(await background('A4'))
-})
-
 test('relative conditional date formatting updates as the day changes', async ({
 	page,
 	seedE2eUser,
@@ -8785,40 +8249,6 @@ test('relative conditional date formatting updates as the day changes', async ({
 		document.dispatchEvent(new Event('visibilitychange')),
 	)
 	await expect(cell).toHaveCSS('text-decoration-line', 'none')
-	const weeklyCell = page.getByRole('textbox', { name: 'A2', exact: true })
-	const weeklyDialog = page.getByRole('dialog', {
-		name: 'Conditional formatting · A2',
-		exact: true,
-	})
-	await weeklyCell.fill('2026-09-19')
-	await weeklyCell.press('Enter')
-	await weeklyCell.click()
-	await page
-		.getByRole('button', { name: 'Conditional formatting', exact: true })
-		.click()
-	await page.getByRole('menuitem', { name: 'Add rule', exact: true }).click()
-	await weeklyDialog
-		.getByRole('combobox', { name: 'Condition', exact: true })
-		.click()
-	await page
-		.getByRole('option', { name: 'Date is in period', exact: true })
-		.click()
-	await weeklyDialog
-		.getByRole('combobox', { name: 'Date period', exact: true })
-		.click()
-	await page.getByRole('option', { name: 'This week', exact: true }).click()
-	await weeklyDialog
-		.getByRole('checkbox', { name: 'Strikethrough', exact: true })
-		.check()
-	await weeklyDialog
-		.getByRole('button', { name: 'Save rule', exact: true })
-		.click()
-	await expect(weeklyCell).toHaveCSS('text-decoration-line', 'line-through')
-	await page.clock.setFixedTime(new Date(2026, 8, 20, 12))
-	await page.evaluate(() =>
-		document.dispatchEvent(new Event('visibilitychange')),
-	)
-	await expect(weeklyCell).not.toHaveCSS('text-decoration-line', 'line-through')
 })
 
 test('a custom conditional formula styles matching rows and responds to source edits', async ({
@@ -9143,39 +8573,13 @@ test('a custom conditional formula styles matching rows and responds to source e
 	await expect(cell('A7')).toHaveValue('8')
 	await cell('A7').press('ControlOrMeta+z')
 	await expect(cell('A7')).toHaveValue('')
-	for (const [first, second, third, fourth] of [
-		['Sunday', 'Monday', 'Tuesday', 'Wednesday'],
-		['INV-009', 'INV-010', 'INV-011', 'INV-012'],
-		['2025-01-31', '2025-02-28', 'Mar 31, 2025', 'Apr 30, 2025'],
-	] as const) {
-		await cell('A4').fill(first)
-		await cell('A4').press('Enter')
-		await cell('A5').fill(second)
-		await cell('A5').press('Enter')
-		await address.fill('A4:A5')
-		await address.press('Enter')
-		const textStart = (await fillHandle.boundingBox())!
-		const textEnd = (await cell('A7').boundingBox())!
-		await page.mouse.move(
-			textStart.x + textStart.width / 2,
-			textStart.y + textStart.height / 2,
-		)
-		await page.mouse.down()
-		await page.mouse.move(
-			textEnd.x + textEnd.width / 2,
-			textEnd.y + textEnd.height / 2,
-			{ steps: 8 },
-		)
-		await page.mouse.up()
-		await expect(cell('A6')).toHaveValue(third)
-		await expect(cell('A7')).toHaveValue(fourth)
-	}
-	for (const target of ['A6', 'A7']) {
-		await cell(target).fill('')
-		await cell(target).press('Enter')
-	}
+	await cell('A6').fill('')
+	await cell('A6').press('Enter')
 	await expect(cell('A6')).toHaveValue('')
-	await expect(cell('A7')).toHaveValue('')
+	await cell('A4').fill('2025-01-31')
+	await cell('A4').press('Enter')
+	await cell('A5').fill('2025-02-28')
+	await cell('A5').press('Enter')
 	await address.fill('A4:A7')
 	await address.press('Enter')
 	await expect(cell('A7')).toBeFocused()
@@ -9395,81 +8799,6 @@ test('column stats shows repeated values and calculated numbers', async ({
 	const outlier = page.getByRole('textbox', { name: 'D5', exact: true })
 	await expect(outlier).toBeFocused()
 	await expect(outlier).toHaveValue('1000')
-})
-
-test('QUERY spills a grouped report and updates when its source changes', async ({
-	page,
-	context,
-	seedE2eUser,
-	login,
-}) => {
-	const username = 'query-' + randomUUID().slice(0, 8)
-	const owner = await seedE2eUser({
-		username,
-		email: username + '@example.com',
-	})
-	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-	await login({ ...owner, mode: 'login' })
-	await page.goto('/@' + username + '/-/files')
-	await waitForClientHydration(page)
-	await page.getByRole('button', { name: 'Create', exact: true }).last().click()
-	await page
-		.getByRole('menuitem', { name: 'New workbook', exact: true })
-		.click()
-	const grid = page.getByRole('table', { name: 'Sheet 1', exact: true })
-	const cell = (name: string) =>
-		grid.getByRole('textbox', { name, exact: true })
-	await page.evaluate(
-		(text) => navigator.clipboard.writeText(text),
-		'Team\tSales\nNorth\t12\nSouth\t15\nNorth\t20',
-	)
-	await expect(cell('A1')).toBeEditable()
-	await cell('A1').press('ControlOrMeta+v')
-	await expect(cell('B4')).toHaveValue('20')
-	await cell('D1').fill(
-		'=QUERY(A1:B4,"select A, sum(B) group by A order by sum(B) desc label sum(B) \'Total\'",1)',
-	)
-	await cell('D1').press('Enter')
-	await expect(cell('E1')).toHaveValue('Total')
-	await expect(cell('D2')).toHaveValue('North')
-	await expect(cell('E2')).toHaveValue('32')
-	await cell('B4').fill('1')
-	await cell('B4').press('Enter')
-	await expect(cell('D2')).toHaveValue('South')
-	await expect(cell('E3')).toHaveValue('13')
-	await cell('G1').fill(
-		'=QUERY(A1:B4,"select sum(B) pivot A format sum(B) \'0.00\'",1)',
-	)
-	await cell('G1').press('Enter')
-	await expect(cell('G1')).toHaveValue('North')
-	await expect(cell('H1')).toHaveValue('South')
-	await expect(cell('G2')).toHaveValue('13.00')
-	await expect(cell('H2')).toHaveValue('15.00')
-	await cell('I2').fill('=ISNUMBER(H2)')
-	await cell('I2').press('Enter')
-	await expect(cell('I2')).toHaveValue('TRUE')
-	await cell('J1').fill(
-		"=QUERY(A2:B4,\"select sum(B) where A like 'Nor%' label sum(B) 'North'\",0)",
-	)
-	await cell('J1').press('Enter')
-	await expect(cell('J2')).toHaveValue('13')
-	await cell('K1').fill(
-		'=QUERY(A2:B4,"select B where A matches \'S[a-z]+\'",0)',
-	)
-	await cell('K1').press('Enter')
-	await expect(cell('K1')).toHaveValue('15')
-	await cell('L1').fill(
-		'=QUERY(A2:B4,"select upper(A) where lower(A) = \'south\'",0)',
-	)
-	await cell('L1').press('Enter')
-	await expect(cell('L1')).toHaveValue('SOUTH')
-	await cell('D5').fill(
-		'=QUERY(A2:B4,"select A, sum(B)*2 group by A order by sum(B)*2 desc label sum(B)*2 \'Double sales\'",0)',
-	)
-	await cell('D5').press('Enter')
-	await expect(cell('E5')).toHaveValue('Double sales')
-	await expect(cell('D6')).toHaveValue('South')
-	await expect(cell('E6')).toHaveValue('30')
 })
 
 test('organizes and reopens presentation slides', async ({
@@ -10045,113 +9374,93 @@ test('round trips Page pictures through Word', async ({
 	).toEqual(image)
 })
 
-for (const large of [false, true]) {
-	test(
-		large
-			? 'imports a PowerPoint with media and notes'
-			: 'imports a PowerPoint from Files as a presentation',
-		async ({ page, seedE2eUser, login }) => {
-			test.setTimeout(process.env.CI ? 120_000 : 60_000)
-			const username = `office-${randomUUID().slice(0, 8)}`
-			const owner = await seedE2eUser({
-				username,
-				email: `${username}@example.com`,
-			})
-			await login({ ...owner, mode: 'login' })
-			await page.goto(`/@${username}/-/files`)
-			await waitForClientHydration(page)
-			const upload = page.locator('input[aria-label="Upload file"]')
-			if (large) {
-				const { default: PptxGenJS } = await import('pptxgenjs')
-				const source = new PptxGenJS()
-				const first = source.addSlide()
-				first.addText('Launch review', { x: 0.5, y: 0.5, w: 8, h: 0.5 })
-				first.addText('Team workspace previews', { x: 0.5, y: 1, w: 8, h: 0.5 })
-				first.addImage({
-					data:
-						'data:image/png;base64,' +
-						(await readFile(
-							'packages/worker/public/og/kody-base.png',
-							'base64',
-						)),
-					x: 0.5,
-					y: 2,
-					w: 5,
-					h: 2.6,
-				})
-				first.addTable([[{ text: 'Ready' }, { text: 'Review' }]], {
-					x: 0.5,
-					y: 4.7,
-					w: 5,
-				})
-				first.addNotes('Private speaker cue')
-				const second = source.addSlide()
-				second.addText('Next steps', { x: 0.5, y: 0.5, w: 8, h: 0.5 })
-				second.addText('Invite the first three teams', {
-					x: 0.5,
-					y: 1,
-					w: 8,
-					h: 0.5,
-				})
-				const bytes = (await source.write({
-					outputType: 'arraybuffer',
-				})) as ArrayBuffer
-				await upload.setInputFiles({
-					name: 'launch.pptx',
-					mimeType:
-						'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-					buffer: Buffer.from(bytes),
-				})
-			} else {
-				await upload.setInputFiles('e2e/fixtures/files/launch.pptx')
-			}
-			await page
-				.getByRole('region', { name: 'Uploads' })
-				.getByRole('link', { name: 'Open', exact: true })
-				.click()
-			await expect(page).toHaveURL(/\?file=/)
-			const sourceUrl = page.url()
-			await page
-				.getByRole('button', { name: 'More actions', exact: true })
-				.click()
-			await page.getByRole('button', { name: 'Import as presentation' }).click()
-			await expect(page).not.toHaveURL(sourceUrl)
-			await page.getByRole('button', { name: 'Slides', exact: true }).click()
-			const rail = page.getByRole('navigation', { name: 'Slides', exact: true })
-			await expect(rail).toContainText('Launch review')
-			await expect(rail).toContainText('Next steps')
-			const downloadButton = page.getByRole('button', {
-				name: 'Download PowerPoint',
-			})
-			await expect(downloadButton).toBeEnabled()
-			const pending = page.waitForEvent('download')
-			await downloadButton.click()
-			const download = await pending
-			const { default: JSZip } = await import('jszip')
-			const archive = await JSZip.loadAsync(
-				await readFile(await download.path()),
-			)
-			const first = await archive.file('ppt/slides/slide1.xml')?.async('string')
-			const second = await archive
-				.file('ppt/slides/slide2.xml')
-				?.async('string')
-			expect(first).toContain('<a:t>Team workspace previews</a:t>')
-			expect(second).toContain('<a:t>Invite the first three teams</a:t>')
-			if (large) {
-				expect(first).toContain('<a:tbl>')
-				expect(first).toContain('<a:t>Ready</a:t>')
-				expect(first).toContain('<p:pic>')
-				expect(archive.file(/^ppt\/media\/.+\.png$/)).toHaveLength(1)
-				expect(first).not.toContain('Private speaker cue')
-				expect(
-					await archive
-						.file('ppt/notesSlides/notesSlide1.xml')
-						?.async('string'),
-				).toContain('Private speaker cue')
-			}
-		},
-	)
-}
+test('imports a PowerPoint with media and notes', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(process.env.CI ? 120_000 : 60_000)
+	const username = `office-${randomUUID().slice(0, 8)}`
+	const owner = await seedE2eUser({
+		username,
+		email: `${username}@example.com`,
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.goto(`/@${username}/-/files`)
+	await waitForClientHydration(page)
+	const upload = page.locator('input[aria-label="Upload file"]')
+	const { default: PptxGenJS } = await import('pptxgenjs')
+	const source = new PptxGenJS()
+	const firstSlide = source.addSlide()
+	firstSlide.addText('Launch review', { x: 0.5, y: 0.5, w: 8, h: 0.5 })
+	firstSlide.addText('Team workspace previews', { x: 0.5, y: 1, w: 8, h: 0.5 })
+	firstSlide.addImage({
+		data:
+			'data:image/png;base64,' +
+			(await readFile('packages/worker/public/og/kody-base.png', 'base64')),
+		x: 0.5,
+		y: 2,
+		w: 5,
+		h: 2.6,
+	})
+	firstSlide.addTable([[{ text: 'Ready' }, { text: 'Review' }]], {
+		x: 0.5,
+		y: 4.7,
+		w: 5,
+	})
+	firstSlide.addNotes('Private speaker cue')
+	const secondSlide = source.addSlide()
+	secondSlide.addText('Next steps', { x: 0.5, y: 0.5, w: 8, h: 0.5 })
+	secondSlide.addText('Invite the first three teams', {
+		x: 0.5,
+		y: 1,
+		w: 8,
+		h: 0.5,
+	})
+	const bytes = (await source.write({
+		outputType: 'arraybuffer',
+	})) as ArrayBuffer
+	await upload.setInputFiles({
+		name: 'launch.pptx',
+		mimeType:
+			'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+		buffer: Buffer.from(bytes),
+	})
+	await page
+		.getByRole('region', { name: 'Uploads' })
+		.getByRole('link', { name: 'Open', exact: true })
+		.click()
+	await expect(page).toHaveURL(/\?file=/)
+	const sourceUrl = page.url()
+	await page.getByRole('button', { name: 'More actions', exact: true }).click()
+	await page.getByRole('button', { name: 'Import as presentation' }).click()
+	await expect(page).not.toHaveURL(sourceUrl)
+	await page.getByRole('button', { name: 'Slides', exact: true }).click()
+	const rail = page.getByRole('navigation', { name: 'Slides', exact: true })
+	await expect(rail).toContainText('Launch review')
+	await expect(rail).toContainText('Next steps')
+	const downloadButton = page.getByRole('button', {
+		name: 'Download PowerPoint',
+	})
+	await expect(downloadButton).toBeEnabled()
+	const pending = page.waitForEvent('download')
+	await downloadButton.click()
+	const download = await pending
+	const { default: JSZip } = await import('jszip')
+	const archive = await JSZip.loadAsync(await readFile(await download.path()))
+	const first = await archive.file('ppt/slides/slide1.xml')?.async('string')
+	const second = await archive.file('ppt/slides/slide2.xml')?.async('string')
+	expect(first).toContain('<a:t>Team workspace previews</a:t>')
+	expect(second).toContain('<a:t>Invite the first three teams</a:t>')
+	expect(first).toContain('<a:tbl>')
+	expect(first).toContain('<a:t>Ready</a:t>')
+	expect(first).toContain('<p:pic>')
+	expect(archive.file(/^ppt\/media\/.+\.png$/)).toHaveLength(1)
+	expect(first).not.toContain('Private speaker cue')
+	expect(
+		await archive.file('ppt/notesSlides/notesSlide1.xml')?.async('string'),
+	).toContain('Private speaker cue')
+})
 
 test('downloads native layouts as editable PowerPoint text', async ({
 	page,

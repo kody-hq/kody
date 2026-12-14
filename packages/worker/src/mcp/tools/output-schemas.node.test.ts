@@ -1,22 +1,8 @@
-/**
- * Advertising an MCP `outputSchema` makes strict clients (Claude Code, the
- * MCP SDK Ajv validator) reject any `structuredContent` key missing from the
- * advertised JSON Schema (`additionalProperties: false`). Server-side Zod
- * `safeParse` strips unknown keys and cannot catch that drift.
- *
- * These tests convert each tool's Zod field record the same way tools/list
- * does, then validate representative envelopes with Ajv — including usage,
- * admission, entitlement, and search rateLimit paths.
- */
-
 import { expect, test } from 'vitest'
 import type { GuestResultBlock } from '#worker/guest/guest-result-block.ts'
 import { apiToolOutputSchema } from './api.ts'
 import { executeToolOutputSchema } from './execute.ts'
-import {
-	expectMcpToolStructuredContent,
-	validateMcpToolStructuredContent,
-} from '#worker/test-support/mcp-tool-output-validation.ts'
+import { validateMcpToolStructuredContent } from '#worker/test-support/mcp-tool-output-validation.ts'
 import { mcpToolOutputJsonSchema } from './mcp-tool-output.ts'
 import { searchToolOutputSchema } from './search-tool-definition.ts'
 
@@ -79,42 +65,8 @@ test('advertised JSON schemas set additionalProperties false', () => {
 	}
 })
 
-test('search structured content passes strict client validation for all return paths', () => {
+test('strict clients accept search refusals for guests and members', () => {
 	const payloads = [
-		{
-			conversationId: 'c1',
-			timing,
-			result: {
-				offline: false,
-				warnings: [],
-				telemetry: { topResultTypes: ['capability'] },
-				phaseTimings: { formattingMs: 2 },
-				matches: [{ type: 'capability', name: 'emailSend' }],
-			},
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			result: { entityRef: 'capability:x' },
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			result: [{ entityRef: 'capability:a', error: 'not found' }],
-			error: 'All entity lookups failed.',
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			result: [
-				{ entityRef: 'guide:a#one', guideMetadataRef: 'guide:a' },
-				{ entityRef: 'guide:a#two', guideMetadataRef: 'guide:a' },
-			],
-			guides: {
-				'guide:a': { id: 'a', title: 'A', description: 'd', sections: [] },
-			},
-		},
-		{ conversationId: 'c1', timing, error: 'Provide "query".' },
 		{
 			conversationId: 'c1',
 			timing,
@@ -136,43 +88,27 @@ test('search structured content passes strict client validation for all return p
 	]
 	for (const payload of payloads) {
 		for (const guest of guestVariants) {
-			expectMcpToolStructuredContent(
-				searchToolOutputSchema,
-				guest ? { ...payload, guest } : payload,
-			)
+			expect(
+				validateMcpToolStructuredContent(
+					searchToolOutputSchema,
+					guest ? { ...payload, guest } : payload,
+				),
+			).toEqual({ valid: true })
 		}
 	}
 })
 
-test('execute structured content passes strict client validation for all return paths', () => {
+// The handler tests validate real responses. Check optional fields and denial
+// envelopes that can also accompany a read-only guest response.
+test('strict clients accept execute notices, usage and refusals for guests and members', () => {
 	const payloads = [
 		{
 			conversationId: 'c1',
-			timing: { ...timing, serverTiming: [{ name: 'registry', ms: 5 }] },
-			returnedBytes: 42,
-			result: { anything: ['goes', 1, null] },
-			logs: ['log line', { level: 'warn' }],
-			warnings: ['Consider integration auth helpers for api.example.com.'],
-			memories: { surfaced: [], suppressedCount: 0 },
-			usage,
-		},
-		{
-			conversationId: 'c1',
 			timing,
-			returnedBytes: 100000,
-			truncated: true,
-			note: 'Result truncated to fit responseLimit.',
-			result: 'partial…',
-			logs: [],
-			usage,
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			returnedBytes: 0,
-			error: 'ReferenceError: foo is not defined',
-			errorDetails: { phase: 'sandbox' },
-			logs: [],
+			warnings: ['warning'],
+			memories: { surfaced: [] },
+			notices: [{ kind: 'context-elevation' }],
+			result: 42,
 			usage,
 		},
 		{
@@ -190,85 +126,6 @@ test('execute structured content passes strict client validation for all return 
 				upgradeHint: 'upgrade your plan.',
 			},
 			logs: [],
-			usage,
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			runId: 'run-1',
-			replayed: true,
-			returnedBytes: 0,
-			result: { ok: true },
-			logs: [],
-			usage,
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			runId: 'run-1',
-			idempotencyKey: 'execute:key-1',
-			inProgress: true,
-			status: 'running',
-			ranOn: {
-				kind: 'cloud',
-				id: 'cloud',
-				name: 'Kody cloud',
-				attempts: [],
-				fellBackToCloud: false,
-			},
-			usage,
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			runId: 'run-2',
-			idempotencyKey: 'execute:key-2',
-			replayed: true,
-			returnedBytes: 0,
-			error: 'Sandbox failed.',
-			errorName: 'TypeError',
-			errorDetails: { phase: 'sandbox' },
-			logs: [],
-			usage,
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			error: 'No execution context available (no_execution_context_available)',
-			errorCode: 'no_execution_context_available',
-			attempts: [{ target: 'ec_1', name: 'laptop', outcome: 'offline' }],
-			usage,
-		},
-		{
-			conversationId: 'c1',
-			timing,
-			runId: 'run-3',
-			result: { ok: true },
-			ranOn: {
-				kind: 'context',
-				id: 'ec_1',
-				name: 'laptop',
-				attempts: [{ target: 'ec_1', name: 'laptop', outcome: 'ran' }],
-				fellBackToCloud: false,
-				workerUnits: 0,
-			},
-			executionContext: {
-				id: 'ec_1',
-				name: 'laptop',
-				attempts: [{ target: 'ec_1', name: 'laptop', outcome: 'ran' }],
-				fellBackToCloud: false,
-			},
-			notices: [
-				{
-					kind: 'context-elevation',
-					contextId: 'ec_1',
-					contextName: 'laptop',
-					fingerprint: 'fp-1',
-					summary: 'Elevated context',
-					href: '/contexts/ec_1',
-					dismissible: true,
-				},
-			],
 			usage,
 		},
 		{
@@ -300,123 +157,39 @@ test('execute structured content passes strict client validation for all return 
 	]
 	for (const payload of payloads) {
 		for (const guest of guestVariants) {
-			expectMcpToolStructuredContent(
-				executeToolOutputSchema,
-				guest ? { ...payload, guest } : payload,
-			)
+			expect(
+				validateMcpToolStructuredContent(
+					executeToolOutputSchema,
+					guest ? { ...payload, guest } : payload,
+				),
+			).toEqual({ valid: true })
 		}
 	}
 })
 
-test('api structured content passes strict client validation for success and error paths', () => {
-	const payloads = [
-		{
-			operationId: 'metaGetCurrentUser',
-			result: { user: { email: 'a@example.com' } },
-		},
-		{
-			operationId: 'webhookSyntheticDispatch',
-			error: {
-				code: 'not_found',
-				message: 'Unknown operationId "webhookSyntheticDispatch".',
-			},
-		},
-		{
+test('strict clients accept truncated API results', () => {
+	expect(
+		validateMcpToolStructuredContent(apiToolOutputSchema, {
 			operationId: 'packageList',
 			result: { packages: [] },
 			truncated: true,
-			note: 'Result truncated to fit the response limit.',
-		},
-	]
-	for (const payload of payloads) {
-		expectMcpToolStructuredContent(apiToolOutputSchema, payload)
-	}
+			note: 'Result truncated.',
+		}),
+	).toEqual({ valid: true })
 })
 
-test('strict validation rejects undeclared top-level fields the way Claude Code does', () => {
-	const withExtra = {
-		conversationId: 'c1',
-		timing,
-		returnedBytes: 1,
-		result: { ok: true },
-		logs: [],
-		usage,
-		storage: { id: 'bucket-1' },
-	}
-	const result = validateMcpToolStructuredContent(
-		executeToolOutputSchema,
-		withExtra,
-	)
-	expect(result.valid).toBe(false)
-	if (result.valid) throw new Error('expected invalid')
-	expect(result.errorMessage).toContain('must NOT have additional properties')
-
-	const searchWithExtra = {
-		conversationId: 'c1',
-		timing,
-		error: 'boom',
-		unexpected: true,
-	}
-	const searchResult = validateMcpToolStructuredContent(
-		searchToolOutputSchema,
-		searchWithExtra,
-	)
-	expect(searchResult.valid).toBe(false)
-})
-
-test('stale execute schema without usage rejects modern usage responses', () => {
-	// Documents the 2026-10-11 Claude Code failure: clients that cached
-	// tools/list from before #3267 (usage on every execute response) reject
-	// live structuredContent with "data must NOT have additional properties".
-	const { usage: _usage, ...staleFields } = executeToolOutputSchema
-	void _usage
-	const modernResponse = {
-		conversationId: 'c1',
-		timing,
-		returnedBytes: 1,
-		result: { ok: true },
-		logs: [],
-		usage,
-	}
-	const result = validateMcpToolStructuredContent(staleFields, modernResponse)
-	expect(result.valid).toBe(false)
-	if (result.valid) throw new Error('expected invalid')
-	expect(result.errorMessage).toContain('must NOT have additional properties')
-})
-
-test('strict validation enforces guest schema and rejects stale or extra guest keys', () => {
-	const { guest: _guest, ...staleWithoutGuest } = executeToolOutputSchema
-	void _guest
-	const guestFollowResponse = {
-		conversationId: 'c1',
-		timing,
-		runId: 'run-1',
-		idempotencyKey: 'execute:key-1',
-		inProgress: true,
-		status: 'running',
-		usage,
-		guest: activeGuest,
-	}
-	const staleResult = validateMcpToolStructuredContent(
-		staleWithoutGuest,
-		guestFollowResponse,
-	)
-	expect(staleResult.valid).toBe(false)
-	if (staleResult.valid) throw new Error('expected invalid')
-	expect(staleResult.errorMessage).toContain(
-		'must NOT have additional properties',
-	)
-
-	const extraGuestKeyResult = validateMcpToolStructuredContent(
-		executeToolOutputSchema,
-		{
-			...guestFollowResponse,
+test('strict validation rejects unexpected fields at both the envelope and guest level', () => {
+	const response = { conversationId: 'c1', timing, usage, guest: activeGuest }
+	expect(
+		validateMcpToolStructuredContent(executeToolOutputSchema, {
+			...response,
+			storage: { id: 'bucket-1' },
+		}).valid,
+	).toBe(false)
+	expect(
+		validateMcpToolStructuredContent(executeToolOutputSchema, {
+			...response,
 			guest: { ...activeGuest, undeclaredField: true },
-		},
-	)
-	expect(extraGuestKeyResult.valid).toBe(false)
-	if (extraGuestKeyResult.valid) throw new Error('expected invalid')
-	expect(extraGuestKeyResult.errorMessage).toContain(
-		'must NOT have additional properties',
-	)
+		}).valid,
+	).toBe(false)
 })

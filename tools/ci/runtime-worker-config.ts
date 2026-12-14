@@ -12,6 +12,11 @@ import {
 } from './resource-utils.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { alignSplitVectorEntriesWithMain } from './vectorize-split-config.ts'
+import {
+	frontRouteOwner,
+	packageAppWildcard,
+	runtimeRouteOwner,
+} from './package-app-wildcard-route.ts'
 
 /**
  * Generate deployable Wrangler configs for the package runtime Worker
@@ -351,6 +356,8 @@ export type CliOptions = {
 	baseConfigPath: string
 	outConfigPath: string
 	useAppStateLimiter?: boolean
+	armStorageRunnerAdmission?: boolean
+	wildcardRouteOwner?: typeof runtimeRouteOwner | typeof frontRouteOwner
 }
 
 function parseArgs(argv: Array<string>): CliOptions {
@@ -368,6 +375,13 @@ function parseArgs(argv: Array<string>): CliOptions {
 	const runtimeWorkerName = options['worker-name']
 	const mainWorkerName = options['main-worker-name']
 	const outConfigPath = options['out-config']
+	const wildcardRouteOwner = options['wildcard-route-owner']
+	if (
+		wildcardRouteOwner !== undefined &&
+		wildcardRouteOwner !== runtimeRouteOwner &&
+		wildcardRouteOwner !== frontRouteOwner
+	)
+		fail('Invalid package-app wildcard route owner.')
 	if (
 		!envName ||
 		!mainConfigPath ||
@@ -388,6 +402,7 @@ function parseArgs(argv: Array<string>): CliOptions {
 		mainWorkerName,
 		baseConfigPath: options['base-config'] ?? defaultBaseConfigPath,
 		outConfigPath,
+		wildcardRouteOwner,
 	}
 }
 
@@ -429,6 +444,17 @@ export async function generate(options: CliOptions) {
 		envName: options.envName,
 	})
 	rewriteWorkerNameReferences(runtimeConfig, names)
+	if (options.envName === 'production' && options.armStorageRunnerAdmission) {
+		asRecord(runtimeEnv.vars, 'runtime vars').STORAGE_RUNNER_ADMISSION_ARMED =
+			'true'
+		runtimeEnv.version_metadata = { binding: 'CF_VERSION_METADATA' }
+		asRecord(
+			runtimeEnv.durable_objects,
+			'runtime durable_objects',
+		).code_update_strategy = {
+			mode: 'immediate',
+		}
+	}
 	if (options.envName === 'production' && options.useAppStateLimiter) {
 		for (const env of [runtimeEnv, mainEnv]) {
 			const bindings = asRecord(env.durable_objects, 'durable_objects').bindings
@@ -459,6 +485,14 @@ export async function generate(options: CliOptions) {
 		}
 	}
 	addPackageAppRoute(runtimeEnv, options.envName)
+	if (
+		options.envName === 'production' &&
+		options.wildcardRouteOwner === frontRouteOwner &&
+		Array.isArray(runtimeEnv.routes)
+	)
+		runtimeEnv.routes = runtimeEnv.routes.filter(
+			(route) => (route as JsonRecord)?.pattern !== packageAppWildcard,
+		)
 	await writeFile(
 		options.outConfigPath,
 		`${JSON.stringify(runtimeConfig, null, '\t')}\n`,
@@ -512,6 +546,8 @@ export async function main() {
 	await generate({
 		...parseArgs(rest),
 		useAppStateLimiter: process.env.KODY_USE_APP_STATE_LIMITER === 'true',
+		armStorageRunnerAdmission:
+			process.env.STORAGE_RUNNER_ADMISSION_ARMED === 'true',
 	})
 }
 

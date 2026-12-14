@@ -27,9 +27,13 @@ export function limitExecutionResultValue(
 	const returnedBytes = getUtf8ByteLength(compactSerialized)
 
 	if (returnedBytes <= responseLimitBytes) {
+		const prettySerialized = stringifyExecutionValueForOutput(value)
 		return {
 			value,
-			displayText: JSON.stringify(value, null, 2) ?? 'undefined',
+			displayText:
+				getUtf8ByteLength(prettySerialized) <= responseLimitBytes
+					? prettySerialized
+					: compactSerialized,
 			returnedBytes,
 			truncated: false,
 		} as const
@@ -83,7 +87,27 @@ export function limitExecutionContextRunResult<
 		structured.result,
 		responseLimitBytes,
 	)
-	if (!limited.truncated) return result
+	if (!limited.truncated) {
+		const firstBlock = result.content[0]
+		if (
+			typeof firstBlock === 'object' &&
+			firstBlock !== null &&
+			'type' in firstBlock &&
+			firstBlock.type === 'text' &&
+			'text' in firstBlock &&
+			firstBlock.text !== limited.displayText &&
+			firstBlock.text === stringifyExecutionValueForOutput(structured.result)
+		) {
+			return {
+				...result,
+				content: [
+					{ ...firstBlock, text: limited.displayText },
+					...result.content.slice(1),
+				],
+			}
+		}
+		return result
+	}
 	const outputText = formatLimitedExecutionOutput(limited)
 	const trailingBlocks = result.content.slice(1)
 	return {

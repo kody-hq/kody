@@ -34,82 +34,29 @@ const b = { kind: 'context', id: 'ec_b' } as const
 const cloud = { kind: 'cloud' } as const
 const named = { id: 'ec_b', name: 'build-box' } as ExecutionContextRow
 
-test('an unnamed run walks the chain in order and ends on cloud', () => {
-	expect(
-		planTargets({
-			named: null,
-			fallback: undefined,
-			chain: [a, b, cloud],
-			strict: false,
-			requires: [],
-		}),
-	).toEqual([a, b, cloud])
-})
-
-test('a strict chain never falls back to cloud', () => {
-	expect(
-		planTargets({
-			named: null,
-			fallback: undefined,
-			chain: [a],
-			strict: true,
-			requires: [],
-		}),
-	).toEqual([a])
-})
-
-test('requires removes cloud', () => {
-	expect(
-		planTargets({
-			named: null,
-			fallback: undefined,
-			chain: [a, cloud],
-			strict: false,
-			requires: ['fs'],
-		}),
-	).toEqual([a])
-	expect(
-		planTargets({
-			named: 'cloud',
-			fallback: undefined,
-			chain: [],
-			strict: false,
-			requires: ['lan'],
-		}),
-	).toEqual([])
-})
-
-test('a named context never falls back unless fallback is chain', () => {
-	expect(
-		planTargets({
-			named,
-			fallback: undefined,
-			chain: [a, cloud],
-			strict: false,
-			requires: [],
-		}),
-	).toEqual([b])
-	expect(
-		planTargets({
-			named,
-			fallback: 'chain',
-			chain: [a, b, cloud],
-			strict: false,
-			requires: [],
-		}),
-	).toEqual([b, a, cloud])
-})
-
-test('context: cloud runs on cloud only', () => {
-	expect(
-		planTargets({
-			named: 'cloud',
-			fallback: undefined,
-			chain: [a, cloud],
-			strict: false,
-			requires: [],
-		}),
-	).toEqual([cloud])
+test('orders execution targets subject to strict mode, fallback and required features', () => {
+	const defaults = {
+		named: null,
+		fallback: undefined,
+		strict: false,
+		requires: [],
+	}
+	for (const [request, expected] of [
+		[{ ...defaults, chain: [a, b, cloud] }, [a, b, cloud]],
+		[{ ...defaults, chain: [a], strict: true }, [a]],
+		[{ ...defaults, chain: [a, cloud], requires: ['fs'] }, [a]],
+		[{ ...defaults, named: 'cloud', chain: [], requires: ['lan'] }, []],
+		[{ ...defaults, named, chain: [a, cloud] }, [b]],
+		[
+			{ ...defaults, named, fallback: 'chain', chain: [a, b, cloud] },
+			[b, a, cloud],
+		],
+		[{ ...defaults, named: 'cloud', chain: [a, cloud] }, [cloud]],
+	] satisfies Array<
+		[Parameters<typeof planTargets>[0], ReturnType<typeof planTargets>]
+	>) {
+		expect.soft(planTargets(request), JSON.stringify(request)).toEqual(expected)
+	}
 })
 
 test('requires fs needs both a server grant folder and an advertised local mount', () => {

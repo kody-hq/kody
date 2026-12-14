@@ -409,6 +409,7 @@ test('a daemon that already holds the runner lock keeps the app from starting a 
 	assert.equal(f.runner.daemon, null)
 	assert.equal(result.running, true)
 	assert.equal(result.runner.mode, 'external')
+	assert.match(result.runner.label, /terminal \(pid 4242\), kody 3\.17\.0/)
 	await assert.rejects(f.execution.request('restart'), /in a terminal/)
 	f.machine({ runner: null })
 	await f.execution.request('state')

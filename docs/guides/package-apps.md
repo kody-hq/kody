@@ -521,8 +521,7 @@ being listed as an open gap or a won't-do (none are open).
 The CI guard covers `kody:runtime` exports and bridge methods. The light
 bridge's mock server (`execute --local --target mock`) answers only the `kody.*`
 calls in `mock-supported.ts`; others return `not_implemented_in_mock`. Use
-`kody dev`, which runs the whole registry. Share previews of unpublished apps
-are out of scope.
+`kody dev`, which runs the whole registry.
 
 **Addresses.** `kody dev` serves
 `http://<package-name>--<scope>.localhost:<port>/` (`<scope>` is `dev` when
@@ -1310,6 +1309,38 @@ if (appBase && 'serviceWorker' in navigator) {
 `sw.js` finds the current module through `<assetBasePath>/__version.json`
 ([Service worker precache](#service-worker-precache)); `data-app-base` and the
 version endpoint are the same for router apps and fetch handlers.
+
+## Hosted previews and share links
+
+From a checkout of a saved package app, run `kody preview create <package-id>`
+to seal the current working tree and get a hosted preview. The default target
+uses your mocks. A preview created with `--target prod` requires an owner to
+approve that exact revision before it can run. Neither target shares storage or
+realtime with the live app.
+
+Run `kody preview status <preview-id>` to get the artifact digest, then run
+`kody preview share <preview-id> create <artifact-digest>` to make an anonymous
+link. Copy the URL when you create it. It is not returned by
+`kody preview share <preview-id> list`, which lists share IDs and expiry times.
+By default a link lasts one day or until the preview expires, whichever comes
+first. Updating or deleting the preview invalidates its old links. To revoke one
+link without deleting the preview, run
+`kody preview share <preview-id> revoke <share-id>`.
+
+Anyone with the link can open the app's public HTTP surface without signing in.
+The link grants no identity, capability or live credentials, including on a
+`prod` preview. It cannot open realtime connections or run preview agent
+operations. Treat it as a private link and revoke it if it reaches someone you
+did not intend to share it with.
+
+On the package page, open **Previews** to see expiry times, create or revoke
+links, promote a reviewed revision, or delete a preview. From the CLI, run
+`kody preview promote <preview-id> <artifact-digest>` to promote that exact
+revision. Promotion runs the normal publish checks and refuses if Git `main`
+moved or an internet-visible app needs a new serving approval. Use the normal
+publish workflow if serving approval is required. If you see **Finishing
+publish**, retry the same promotion; it resumes the saved commit rather than
+building or publishing another revision.
 
 ## Scaffolder contract
 

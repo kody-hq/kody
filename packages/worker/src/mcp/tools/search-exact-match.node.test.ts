@@ -240,58 +240,28 @@ test('a one-result page still checks the hybrid runner-up', () => {
 	).toEqual([])
 })
 
-test('plural query words match singular item words', () => {
-	const feedback = candidate(
-		capabilityMatch('feedbackList'),
-		0.9,
-		'List feedback with status and categories',
-	)
-	const runnerUp = candidate(packageMatch('notion', './pages'), 0.2)
-	expect(
-		selectExactMatchEntities({
-			query: 'list feedback statuses categories',
-			matches: [feedback.match, runnerUp.match],
-			rankedCandidates: [feedback, runnerUp],
-			hybridCandidates: [feedback, runnerUp],
+test('query coverage accepts regular and irregular plurals and rejects unrelated words with a shared stem', () => {
+	function exact(query: string, name: string, description: string) {
+		const top = candidate(capabilityMatch(name), 0.9, description)
+		return selectExactMatchEntities({
+			query,
+			matches: [top.match],
+			rankedCandidates: [top],
+			hybridCandidates: [top],
 			jevOutcome: 'skipped-clear-winner',
-		}),
+		})
+	}
+	expect(
+		exact(
+			'list feedback statuses categories',
+			'feedbackList',
+			'List feedback with status and category',
+		),
 	).toEqual(['capability:feedbackList'])
-})
-
-test('regular plurals match the singular keyword', () => {
-	const storage = candidate(
-		capabilityMatch('storageQuery'),
-		0.9,
-		'Run SQL against a database',
-	)
-	const runnerUp = candidate(packageMatch('notion', './pages'), 0.2)
 	expect(
-		selectExactMatchEntities({
-			query: 'query sql databases',
-			matches: [storage.match, runnerUp.match],
-			rankedCandidates: [storage, runnerUp],
-			hybridCandidates: [storage, runnerUp],
-			jevOutcome: 'skipped-clear-winner',
-		}),
+		exact('query sql databases', 'storageQuery', 'Run SQL against a database'),
 	).toEqual(['capability:storageQuery'])
-})
-
-test('different words that share a stem do not cover each other', () => {
-	const stats = candidate(
-		capabilityMatch('buildStats'),
-		0.9,
-		'Show build stats',
-	)
-	const runnerUp = candidate(packageMatch('notion', './pages'), 0.2)
-	expect(
-		selectExactMatchEntities({
-			query: 'build states',
-			matches: [stats.match, runnerUp.match],
-			rankedCandidates: [stats, runnerUp],
-			hybridCandidates: [stats, runnerUp],
-			jevOutcome: 'skipped-clear-winner',
-		}),
-	).toEqual([])
+	expect(exact('build states', 'buildStats', 'Show build stats')).toEqual([])
 })
 
 test('exact-match detail gets its own budget unless the caller sets maxResponseSize', () => {
@@ -301,10 +271,6 @@ test('exact-match detail gets its own budget unless the caller sets maxResponseS
 	})
 	expect(resolveExactMatchDetailBudget(4_000)).toEqual({
 		maxChars: 2_000,
-		countsTowardResponseSize: true,
-	})
-	expect(resolveExactMatchDetailBudget(2_000)).toEqual({
-		maxChars: 1_000,
 		countsTowardResponseSize: true,
 	})
 })

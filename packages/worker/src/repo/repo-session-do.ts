@@ -5,6 +5,10 @@ import {
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
+import type {
+	PreviewPromotionReply,
+	PreviewPromotionRequest,
+} from '#worker/package-previews/promote.ts'
 import {
 	runIsolatedModuleArtifactRebuild,
 	type IsolatedModuleArtifactRebuildOutcome,
@@ -357,6 +361,7 @@ type RepoExternalRefPublishInput = {
 	deferBundleCheckToRebuild?: boolean
 	uploadedBuildId?: string
 	resumeFinalize?: boolean
+	refuseCredentialNeedsApproval?: boolean
 	beforeFinalize?: () => Promise<void>
 }
 
@@ -5712,6 +5717,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				expectedPackageScope: input.expectedPackageScope,
 				protectedMainMerge: input.protectedMainMerge,
 				credentialNeedsApproved: input.credentialNeedsApproved,
+				refuseCredentialNeedsApproval: input.refuseCredentialNeedsApproval,
 				requirePackageDocs: input.requirePackageDocs,
 				enforceCredentialStamp: input.enforceCredentialStamp,
 				enforceAppCapabilities: input.enforceAppCapabilities,
@@ -5843,6 +5849,39 @@ class RepoSessionBase extends DurableObject<Env> {
 						}),
 				}),
 		)
+	}
+
+	async promotePackagePreview(
+		input: PreviewPromotionRequest,
+	): Promise<PreviewPromotionReply> {
+		const [{ runPreviewPromotion }, { ApiError }] = await Promise.all([
+			import('#worker/package-previews/promote.ts'),
+			import('#worker/open-api/errors.ts'),
+		])
+		return await this.withPackageMergeLock(async () => {
+			try {
+				return await runPreviewPromotion(
+					{ ...input, env: this.env },
+					async (publication) =>
+						await this.publishFromExternalRefUnlocked({
+							sessionId: input.sourceId,
+							sourceId: input.sourceId,
+							userId: input.orgId as OwnerId,
+							newCommit: publication.commit,
+							branch: publication.resume ? 'main' : publication.branch,
+							expectedHead: publication.commit,
+							requestedByUserId: input.actorId,
+							resumeFinalize: publication.resume,
+							refuseCredentialNeedsApproval: true,
+							beforeFinalize: publication.beforeFinalize,
+						}),
+				)
+			} catch (error) {
+				if (error instanceof ApiError)
+					return { status: 'refused', message: error.message }
+				throw error
+			}
+		})
 	}
 
 	async deleteMergeRequestBranch(input: {

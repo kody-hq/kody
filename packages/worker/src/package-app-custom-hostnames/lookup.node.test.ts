@@ -216,8 +216,23 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 	).resolves.toMatchObject({
 		hostname: 'app.customer-test.example',
 	})
+	const unverified = [
+		{
+			hostname: 'aaa.example.com',
+			hostnameStatus: 'pending',
+			sslStatus: 'pending',
+		},
+		{
+			hostname: 'bbb.example.com',
+			hostnameStatus: 'active',
+			sslStatus: 'pending_validation',
+		},
+	]
+	expect(pickPrimaryVerifiedAppCustomHostname([])).toBeNull()
+	expect(pickPrimaryVerifiedAppCustomHostname(unverified)).toBeNull()
 	expect(
 		pickPrimaryVerifiedAppCustomHostname([
+			...unverified,
 			{
 				hostname: 'zeta.customer-test.example',
 				hostnameStatus: 'active',

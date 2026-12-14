@@ -1,7 +1,7 @@
 # Release notes
 
 Product-facing release notes for this repository live in **pull request bodies**
-and the factory card report (`kody:@kody/kody-factory/cards/report` via the
+and the factory card report (`kody:@kody-ops/kody-factory/cards/report` via the
 [ship-pr skill](../../.agents/skills/ship-pr/SKILL.md)), not in a repo
 `CHANGELOG`. Durable docs describe current behavior; they are not a changelog
 ([documentation principles](./documentation.md)).

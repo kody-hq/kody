@@ -466,73 +466,55 @@ const outsiderPerson = {
 	username: 'outsider',
 }
 
-test('required executor credentials redirect visitors to consent before serving app content', async () => {
-	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: true,
-			multiple: false,
-		},
-	])
-	mockModule.openCredentialClient.mockRejectedValue(
-		new CredentialClientError({
-			code: 'credential_unbound',
-			message: 'No credential is mapped.',
-			retryWith: [],
-		}),
-	)
+test.each([
+	{
+		mount: 'username-path',
+		host: 'example.com',
+		returnTo: '/@demo-user/packages/perf-app',
+	},
+	{
+		mount: 'user-subdomain',
+		host: 'demo-user.kody.run',
+		returnTo: '/perf-app',
+	},
+] as const)(
+	'required executor credentials redirect $mount visitors to consent before serving app content',
+	async ({ mount, host, returnTo }) => {
+		seedFixture()
+		mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
+		mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: true,
+				multiple: false,
+			},
+		])
+		mockModule.openCredentialClient.mockRejectedValue(
+			new CredentialClientError({
+				code: 'credential_unbound',
+				message: 'No credential is mapped.',
+				retryWith: [],
+			}),
+		)
 
-	const response = await serveHelloWorld()
-	const location = response.headers.get('location')
-	expect(response.status).toBe(302)
-	expect(location).not.toBeNull()
-	const loginUrl = new URL(location!)
-	expect(loginUrl.pathname).toBe('/-/auth/login')
-	expect(loginUrl.searchParams.get('scope')).toBe('profile need:calendar')
-	expect(loginUrl.searchParams.get('prompt')).toBe('consent')
-	expect(loginUrl.searchParams.get('app')).toBe('perf-app')
-	expect(loginUrl.searchParams.get('return_to')).toBe(
-		'/@demo-user/packages/perf-app',
-	)
-	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
-})
-
-test('required executor consent redirect identifies the app on a user-subdomain mount', async () => {
-	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: true,
-			multiple: false,
-		},
-	])
-	mockModule.openCredentialClient.mockRejectedValue(
-		new CredentialClientError({
-			code: 'credential_unbound',
-			message: 'No credential is mapped.',
-			retryWith: [],
-		}),
-	)
-
-	const response = await serveHelloWorld({ mount: 'user-subdomain' })
-	const location = response.headers.get('location')
-	expect(response.status).toBe(302)
-	expect(location).not.toBeNull()
-	const loginUrl = new URL(location!)
-	expect(loginUrl.hostname).toBe('demo-user.kody.run')
-	expect(loginUrl.searchParams.get('app')).toBe('perf-app')
-})
+		const response = await serveHelloWorld({ mount })
+		const location = response.headers.get('location')
+		expect(response.status).toBe(302)
+		expect(location).not.toBeNull()
+		const loginUrl = new URL(location!)
+		expect(loginUrl.hostname).toBe(host)
+		expect(loginUrl.pathname).toBe('/-/auth/login')
+		expect(loginUrl.searchParams.get('scope')).toBe('profile need:calendar')
+		expect(loginUrl.searchParams.get('prompt')).toBe('consent')
+		expect(loginUrl.searchParams.get('app')).toBe('perf-app')
+		expect(loginUrl.searchParams.get('return_to')).toBe(returnTo)
+		expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
+	},
+)
 
 test('optional-only executor needs send a member without a grant to consent once', async () => {
 	seedFixture()
@@ -1345,11 +1327,14 @@ test('/_assets/ is a 404 for apps without client or assets and author fetch stil
 
 test.each([
 	{
-		marker: '1,1012,30,40;,,,,,;14',
+		marker: '1,1012,30,40;,,,,,;14;5,40,0',
 		entries: [
 			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
 			{ name: 'appPreEntry', durationMs: 7, desc: 'unattributed' },
 			{ name: 'appWrapperToUserFetch', durationMs: 14 },
+			{ name: 'appRuntimeImport', durationMs: 5 },
+			{ name: 'appVisitStartRpc', durationMs: 40 },
+			{ name: 'appVisitStartResponseWait', durationMs: 0 },
 			{ name: 'appUserModule', durationMs: 30 },
 			{ name: 'appHandler', durationMs: 40 },
 			{ name: 'appModuleToFetch', durationMs: 0, desc: 'unavailable' },
@@ -1403,14 +1388,12 @@ test.each([
 			const response = await serveHelloWorld()
 			expect(response.headers.get(packageAppDispatchTimingHeader)).toBeNull()
 			const header = response.headers.get('Server-Timing') ?? ''
-			if (marker?.endsWith(';14'))
-				expect(header).toContain('appModuleToFetch;desc="unavailable"')
 			const timings = parseServerTimingHeader(header)
 			expect(timings).toContainEqual({ name: 'author', durationMs: 2 })
 			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
 			expect(
 				timings.filter(({ name }) =>
-					/^app(Isolate|PreEntry|WrapperToUserFetch|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
+					/^app(Isolate|PreEntry|WrapperToUserFetch|RuntimeImport|VisitStartRpc|VisitStartResponseWait|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
 						name,
 					),
 				),

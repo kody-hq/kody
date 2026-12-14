@@ -12,7 +12,8 @@ const runtimeBaseConfigPath = 'packages/runtime-worker/wrangler.jsonc'
 type Entry = Record<string, unknown>
 type EnvConfig = {
 	name?: string
-	durable_objects?: { bindings?: Array<Entry> }
+	durable_objects?: { bindings?: Array<Entry>; code_update_strategy?: Entry }
+	version_metadata?: Entry
 	d1_databases?: Array<Entry>
 	analytics_engine_datasets?: Array<Entry>
 	queues?: { producers?: Array<Entry> }
@@ -170,6 +171,8 @@ async function generateRuntime(input: {
 	mainWorkerName: string
 	mainVars?: Record<string, unknown>
 	useAppStateLimiter?: boolean
+	wildcardRouteOwner?: 'kody-package-app-front'
+	armStorageRunnerAdmission?: boolean
 	/** Optional base runtime config path; defaults to the committed wrangler. */
 	baseConfigPath?: string
 	/** When set, copy the committed base and merge these env routes before generate. */
@@ -208,6 +211,8 @@ async function generateRuntime(input: {
 			baseConfigPath,
 			outConfigPath,
 			useAppStateLimiter: input.useAppStateLimiter,
+			wildcardRouteOwner: input.wildcardRouteOwner,
+			armStorageRunnerAdmission: input.armStorageRunnerAdmission,
 		})
 		const read = async (filePath: string) =>
 			parseJsonc<WorkerConfig>(await readFile(filePath, 'utf8'))
@@ -334,6 +339,19 @@ const packageAppRoutes = [
 	packageAppCatchAllRoute,
 ]
 
+test('keeps the apex and SaaS routes when the serving front owns the wildcard', async () => {
+	const { runtime } = await generateRuntime({
+		envName: 'production',
+		workerPrefix: 'kody',
+		mainWorkerName: 'kody',
+		wildcardRouteOwner: 'kody-package-app-front',
+	})
+	expect(runtime.env?.production?.routes).toEqual([
+		packageAppApexAndWildcardRoutes[0],
+		packageAppCatchAllRoute,
+	])
+})
+
 test('generate publishes the package-app custom domain for production', async () => {
 	const { runtime } = await generateRuntime({
 		envName: 'production',
@@ -379,6 +397,35 @@ test.each([
 			})
 		}
 		expect(runtime.migrations?.[0]?.tag).toBe('v1')
+	},
+)
+
+test.each([
+	['production', undefined, false],
+	['production', true, true],
+	['preview', true, false],
+] as const)(
+	'arms the runtime owner only in production (%s, opt-in: %s)',
+	async (envName, armStorageRunnerAdmission, armed) => {
+		const { runtime, patchedMain } = await generateRuntime({
+			envName,
+			workerPrefix: 'kody',
+			mainWorkerName: 'kody',
+			armStorageRunnerAdmission,
+		})
+		const owner = runtime.env?.[envName]
+		expect(owner?.vars?.['STORAGE_RUNNER_ADMISSION_ARMED']).toBe(
+			armed ? 'true' : undefined,
+		)
+		expect(owner?.version_metadata).toEqual(
+			armed ? { binding: 'CF_VERSION_METADATA' } : undefined,
+		)
+		expect(owner?.durable_objects?.code_update_strategy).toEqual(
+			armed ? { mode: 'immediate' } : undefined,
+		)
+		expect(
+			patchedMain.env?.[envName]?.vars?.['STORAGE_RUNNER_ADMISSION_ARMED'],
+		).toBeUndefined()
 	},
 )
 

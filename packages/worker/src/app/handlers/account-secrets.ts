@@ -1697,6 +1697,41 @@ async function handleApprovalAction(input: {
 	}
 }
 
+export async function saveAccountSecretAccess(input: {
+	env: Env
+	user: WebsiteUser
+	credentialId: string
+	name: string
+	allowedPackages: Array<string>
+}) {
+	const target = {
+		name: input.name,
+		scope: 'user' as const,
+		storageContext: null,
+	}
+	const refused = await refuseUnauthorized(() =>
+		authorizeSecret(websiteSecretAuthorization(input), 'secret:write', target),
+	)
+	if (refused) return refused
+	await setSecretsAllowedPackages({
+		env: input.env,
+		userId: ownerIdFromCaller({
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}),
+		audit: orgAuditWriterFromRequest(input.env, input.user.request),
+		scope: 'user',
+		expectedCredentialId: input.credentialId,
+		updates: [
+			{
+				name: input.name,
+				allowedPackages: normalizeAllowedPackages(input.allowedPackages),
+			},
+		],
+	})
+	return operationResult({ ok: true })
+}
+
 export async function saveAccountSecret(input: {
 	request: Request
 	env: Env

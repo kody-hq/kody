@@ -5,26 +5,36 @@ import { groupShortcuts, shortcutContexts } from './shortcut-catalog.ts'
 
 const hotkeys = Object.values(appHotkeys) as Array<AppHotkey>
 
-test('global shortcuts are listed apart from every context', () => {
+test('the dialog lists every registered shortcut under its own context or globally', () => {
 	const { global, sections } = groupShortcuts({ hotkeys, current: [] })
-	expect(global.map((row) => row.action)).toEqual([
-		'Search and commands',
-		'Keyboard shortcuts',
-		'Search',
-		'Go to overview',
-		'Go to repositories',
-		'Go to jobs',
-		'Go to credentials',
-		'Go to memories',
-		'Go to activity',
-		'Go to waiting',
-		'Go to account settings',
-		'Go to documentation',
-	])
 	expect(sections.map((section) => section.id)).toEqual(
 		shortcutContexts.map((context) => context.id),
 	)
 	expect(sections.every((section) => !section.current)).toBe(true)
+	for (const { id, scope, hotkey, meta } of hotkeys) {
+		const rows = scope
+			? sections.find((section) => section.id === scope)?.rows
+			: global
+		expect({ [id]: meta?.name }).toEqual({ [id]: expect.stringMatching(/\S/) })
+		expect(rows).toBeDefined()
+		if (hotkey)
+			expect(rows).toContainEqual(
+				expect.objectContaining({
+					action: meta?.row ?? meta?.name,
+					keys: expect.arrayContaining([hotkey]),
+				}),
+			)
+	}
+	expect(
+		sections.find((section) => section.id === 'editor')?.rows,
+	).toContainEqual(
+		expect.objectContaining({ keys: ['Mod+B', 'Mod+I', 'Mod+U'] }),
+	)
+	expect(
+		sections.find((section) => section.id === 'slides')?.rows,
+	).toContainEqual(
+		expect.objectContaining({ keys: ['ArrowLeft', 'ArrowRight'] }),
+	)
 })
 
 test('current contexts come first and keep the catalog order', () => {
@@ -53,26 +63,6 @@ test('shortcuts that share a row are listed together', () => {
 	expect(seek.keys).toHaveLength(10)
 })
 
-test('contexts list the shortcuts another keyboard layer owns', () => {
-	const { sections } = groupShortcuts({ hotkeys, current: [] })
-	const editor = sections.find((section) => section.id === 'editor')!
-	expect(editor.rows.map((row) => row.action)).toEqual([
-		'Save',
-		'Comment on selection',
-		'Bold, italic, underline',
-		'Undo or redo',
-		'Extend table selection',
-		'Line break in a table cell',
-	])
-	expect(sections.find((section) => section.id === 'slides')?.rows).toEqual([
-		{
-			action: 'Previous or next slide',
-			keys: ['ArrowLeft', 'ArrowRight'],
-			range: false,
-		},
-	])
-})
-
 test('unbound shortcuts and unavailable contexts are left out', () => {
 	const { global, sections } = groupShortcuts({
 		hotkeys: hotkeys.map((item) =>
@@ -83,12 +73,4 @@ test('unbound shortcuts and unavailable contexts are left out', () => {
 	})
 	expect(global.map((row) => row.action)).not.toContain('Go to documentation')
 	expect(sections.map((section) => section.id)).not.toContain('desktop')
-})
-
-test('every app hotkey belongs to the global list or a known context', () => {
-	const ids = new Set<string>(shortcutContexts.map((context) => context.id))
-	expect(hotkeys.filter((item) => !item.meta?.name)).toEqual([])
-	expect(hotkeys.filter((item) => item.scope && !ids.has(item.scope))).toEqual(
-		[],
-	)
 })

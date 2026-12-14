@@ -38,6 +38,10 @@ import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import type { PackageServingUpdate } from './package-serving-update.ts'
 import type { PackageMergeRequestResult } from './package-merge-result.ts'
 import type {
+	PreviewPromotionRequest,
+	PreviewPromotionReply,
+} from '#worker/package-previews/promote.ts'
+import type {
 	AdoptPackageFinalizationInput,
 	SessionPublishFinalization,
 } from './session-publish-finalization.ts'
@@ -50,6 +54,9 @@ import type {
 } from './publish-work.ts'
 
 export type RepoSessionRpc = {
+	promotePackagePreview: (
+		input: PreviewPromotionRequest,
+	) => Promise<PreviewPromotionReply>
 	updatePackageServing: (update: PackageServingUpdate) => Promise<{
 		advanced: boolean
 		packageId?: string

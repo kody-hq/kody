@@ -75,6 +75,7 @@ import {
 	pollAccountDeviceConnect,
 	saveAccountOAuthApp,
 	saveAccountSecret,
+	saveAccountSecretAccess,
 	startAccountDeviceConnect,
 } from './account-secrets.ts'
 
@@ -1678,4 +1679,69 @@ test('website integration, MCP server, and package reads only list what the call
 	expect(await readApprovalPackages(grantedMember)).toEqual([
 		{ id: 'team-package', kodyId: 'tools' },
 	])
+})
+
+test('credential detail changes package access without a value', async () => {
+	const { env, teamOwner: user, teamId: userId, teamMember } = await setup()
+	const request = new Request('https://kody.local/credentials')
+	const fields = {
+		name: 'accessKey',
+		scope: 'user' as const,
+		allowedHosts: ['example.com'],
+		allowedPackages: ['pkg_one'],
+		value: '',
+	}
+	const save = (value: string) =>
+		saveAccountSecret({
+			env,
+			user,
+			request,
+			fields: { ...fields, value },
+		})
+	expect((await save('')).data).toMatchObject({
+		ok: false,
+		error: 'Secret value is required.',
+	})
+	const created = await save('stored-key')
+	expect(created.data).toMatchObject({ ok: true })
+	if (!created.data.ok || !created.data.credentialId)
+		throw new Error('Missing credential')
+	const credentialId = created.data.credentialId
+	const { resolveSecret, saveSecret } = await import('#mcp/secrets/service.ts')
+	await expect(
+		saveSecret({
+			env,
+			userId,
+			name: fields.name,
+			scope: 'user',
+			audit: null,
+			value: '  ',
+		}),
+	).rejects.toThrow('Secret value is required.')
+	const access = {
+		env,
+		user,
+		credentialId,
+		name: fields.name,
+		allowedPackages: [],
+	}
+	expect(
+		(await saveAccountSecretAccess({ ...access, user: teamMember })).status,
+	).toBe(403)
+	await expect(
+		saveAccountSecretAccess({ ...access, credentialId: 'stale' }),
+	).rejects.toThrow('Credential changed')
+	for (const allowedPackages of [[], ['pkg_two']]) {
+		expect(
+			(await saveAccountSecretAccess({ ...access, allowedPackages })).data,
+		).toEqual({ ok: true })
+		expect(
+			await resolveSecret({ env, userId, name: fields.name, scope: 'user' }),
+		).toMatchObject({
+			credentialId,
+			value: 'stored-key',
+			allowedHosts: fields.allowedHosts,
+			allowedPackages,
+		})
+	}
 })

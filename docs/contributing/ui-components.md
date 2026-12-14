@@ -129,6 +129,13 @@ input has no separate border or focus ring; the addon draws a divider.
   it with `aria-label`, `aria-labelledby`, or a `Field`. Use `Checkbox` for
   values submitted with a form.
 
+## AllowedPackagesPicker
+
+Use `AllowedPackagesPicker` to grant access to any package or a selected list.
+Use `onScopeChange` to distinguish an empty selection in restricted mode from an
+explicit switch to any package. Keep Save disabled for an empty restricted
+selection.
+
 ## Dialog
 
 `start/components/dialog.tsx`

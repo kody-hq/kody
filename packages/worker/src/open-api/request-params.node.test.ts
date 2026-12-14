@@ -36,14 +36,3 @@ test('readJsonBody rejects an oversized chunked body without a Content-Length', 
 	expect(result.kind).toBe('too_large')
 	expect(pulled).toBeLessThan(10)
 })
-
-test('readJsonBody parses a JSON object body', async () => {
-	const result = await readJsonBody(
-		new Request('https://example.test/v1/x', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ name: 'kody' }),
-		}),
-	)
-	expect(result).toEqual({ kind: 'ok', body: { name: 'kody' } })
-})

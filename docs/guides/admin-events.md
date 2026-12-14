@@ -669,10 +669,10 @@ of the first breach) until 30 quiet minutes pass, and re-sends at most once per
 
 The [event builder](../../packages/worker/src/d1-replica-read-alert.ts) includes
 aggregate counts by colo and retry site and a `card` for
-`@kody/kody-factory/create`. Use `card.idempotencyKey` to dedupe sends in one
-incident. For a hot write-retry route, opt it out of replica reads; the rerun
-already does authorization and the write on primary. The card lists the top five
-sites and the kill switch: set `d1-replica-reads` to `enabled:false`.
+`@kody-ops/kody-factory/create`. Use `card.idempotencyKey` to dedupe sends in
+one incident. For a hot write-retry route, opt it out of replica reads; the
+rerun already does authorization and the write on primary. The card lists the
+top five sites and the kill switch: set `d1-replica-reads` to `enabled:false`.
 
 ```ts
 type D1ReplicaReadAlertEvent = {

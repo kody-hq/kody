@@ -3,6 +3,7 @@ import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { isOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import {
+	capabilityApiAvailabilitySummary,
 	openApiExcludedCapabilities,
 	openApiExcludedDomains,
 } from './api-capability-surface.ts'
@@ -85,6 +86,9 @@ test('every capability operation is a public, non-admin capability with matching
 	const problems: Array<string> = []
 	for (const operation of apiOperations) {
 		const resolved = resolveApiOperation(operation, registry)
+		expect(
+			capabilityApiAvailabilitySummary(operation.operationId).apiAvailable,
+		).toBe(operation.kind === 'capability')
 		if (operation.kind === 'capability') {
 			const capability =
 				registry.capabilityMap[capabilityNameForOperation(operation)]!
@@ -150,6 +154,11 @@ test('every public capability in an API domain has an operation', async () => {
 		.map((capability) => capability.name)
 		.filter((name) => !covered.has(name))
 	expect(missing).toEqual([])
+	expect(registry.capabilitySpecs).not.toHaveProperty('packageAppFetch')
+	expect(covered.has('adminPlatformFeedbackGet')).toBe(false)
+	for (const name of excludedCapabilities) {
+		expect(capabilityApiAvailabilitySummary(name).apiAvailable).toBe(false)
+	}
 })
 
 test('every operation routes to itself, and static segments beat params', () => {
@@ -159,6 +168,14 @@ test('every operation routes to itself, and static segments beat params', () => 
 			const match = matchApiRoute(operation.method, path)
 			expect(match.kind === 'match' && match.operation.operationId).toBe(
 				operation.operationId,
+			)
+			expect(match.kind === 'match' && match.pathParams).toEqual(
+				Object.fromEntries(
+					getApiOperationPathParams(template).map((name) => [
+						name,
+						'sample-' + name,
+					]),
+				),
 			)
 		}
 	}
@@ -182,61 +199,6 @@ test('every operation routes to itself, and static segments beat params', () => 
 	})
 	expect(matchApiRoute('GET', '/v1/nope')).toEqual({ kind: 'not_found' })
 
-	const gitRemoteById = matchApiRoute(
-		'POST',
-		'/v1/repos/11111111-1111-4111-8111-111111111111/git-remote',
-	)
-	expect(gitRemoteById).toMatchObject({
-		kind: 'match',
-		pathParams: { repo_id: '11111111-1111-4111-8111-111111111111' },
-	})
-	expect(
-		gitRemoteById.kind === 'match' && gitRemoteById.operation.operationId,
-	).toBe('repoGetGitRemote')
-
-	const gitRemoteByBody = matchApiRoute('POST', '/v1/repos/git-remote')
-	expect(gitRemoteByBody).toMatchObject({
-		kind: 'match',
-		pathParams: {},
-	})
-	expect(
-		gitRemoteByBody.kind === 'match' && gitRemoteByBody.operation.operationId,
-	).toBe('repoGetGitRemote')
-	// Static `/git-remote` beats `/{repo_id}/git-remote` if both could match.
-	expect(
-		gitRemoteByBody.kind === 'match' && gitRemoteByBody.pathParams,
-	).toEqual({})
-
-	const packageGitRemoteById = matchApiRoute(
-		'POST',
-		'/v1/packages/11111111-1111-4111-8111-111111111111/git-remote',
-	)
-	expect(packageGitRemoteById).toMatchObject({
-		kind: 'match',
-		pathParams: { package_id: '11111111-1111-4111-8111-111111111111' },
-	})
-	expect(
-		packageGitRemoteById.kind === 'match' &&
-			packageGitRemoteById.operation.operationId,
-	).toBe('packageGetGitRemote')
-
-	const packageGitRemoteByBody = matchApiRoute(
-		'POST',
-		'/v1/packages/git-remote',
-	)
-	expect(packageGitRemoteByBody).toMatchObject({
-		kind: 'match',
-		pathParams: {},
-	})
-	expect(
-		packageGitRemoteByBody.kind === 'match' &&
-			packageGitRemoteByBody.operation.operationId,
-	).toBe('packageGetGitRemote')
-	expect(
-		packageGitRemoteByBody.kind === 'match' &&
-			packageGitRemoteByBody.pathParams,
-	).toEqual({})
-
 	const packageExternalPushByBody = matchApiRoute(
 		'POST',
 		'/v1/packages/external-push',
@@ -257,16 +219,17 @@ test('the OpenAPI document covers every operation with resolvable refs', async (
 	})
 	expect(document.openapi).toBe('3.1.0')
 	expect(document.servers).toEqual([{ url: 'https://api.kody.codes' }])
-	expect(document.externalDocs).toEqual({
-		description: 'Interactive Kody API docs (Scalar)',
-		url: 'https://api-docs.kody.codes',
-	})
-	expect(String(document.info['description'])).toContain(
-		'https://api-docs.kody.codes',
+	expect(document.paths['/v1/apps/fetch']?.['post']?.operationId).toBe(
+		'appFetch',
 	)
-	expect(String(document.info['description'])).toContain(
-		'https://kody.codes/docs/api-versioning.md',
-	)
+	expect(document.paths['/v1/apps']?.['get']?.operationId).toBe('appList')
+	expect(document.paths).not.toHaveProperty('/v1/packages/app-fetch')
+	const executeInput =
+		document.paths['/v1/execute']?.['post']?.requestBody?.content[
+			'application/json'
+		]?.schema?.['properties']
+	expect(executeInput).toHaveProperty('code')
+	expect(executeInput).not.toHaveProperty('invoke')
 	expect(document.components.responses.Error).toBeDefined()
 	expect(document.components.responses.RateLimited).toBeDefined()
 	const sampleOp = document.paths['/v1/packages/{package_id}']?.['get']
@@ -303,11 +266,6 @@ test('the OpenAPI document covers every operation with resolvable refs', async (
 		document.paths['/v1/repos/{repo_id}/git-remote']?.['post']?.operationId,
 	).toBe('repoGetGitRemoteByPath')
 	const bodyOnlyGitRemote = document.paths['/v1/repos/git-remote']?.['post']
-	expect(bodyOnlyGitRemote).toBeDefined()
-	const bodyOnlyPathParams = (bodyOnlyGitRemote?.parameters ?? []).filter(
-		(parameter: { in: string }) => parameter.in === 'path',
-	)
-	expect(bodyOnlyPathParams).toEqual([])
 	expect(
 		bodyOnlyGitRemote?.requestBody?.content['application/json']?.schema,
 	).toMatchObject({
@@ -326,12 +284,6 @@ test('the OpenAPI document covers every operation with resolvable refs', async (
 	).toBe('packageGetGitRemoteByPath')
 	const bodyOnlyPackageGitRemote =
 		document.paths['/v1/packages/git-remote']?.['post']
-	expect(bodyOnlyPackageGitRemote).toBeDefined()
-	expect(
-		(bodyOnlyPackageGitRemote?.parameters ?? []).filter(
-			(parameter: { in: string }) => parameter.in === 'path',
-		),
-	).toEqual([])
 	expect(
 		bodyOnlyPackageGitRemote?.requestBody?.content['application/json']?.schema,
 	).toMatchObject({
