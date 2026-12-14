@@ -4,21 +4,21 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	executeGatewayFetch,
 	expandSecretPlaceholders,
 	outboundFetchTimeoutMs,
 	secretResolutionHeaderName,
 } from '#mcp/fetch-gateway.ts'
-import { pathSegmentEncodingWarningHeaderName } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import { pathSegmentEncodingWarningHeaderName } from '#worker/secrets/path-segment-encoding-warning.ts'
 import {
 	parseHostApprovalRequiredBatchMessage,
 	parsePackageAccessRequiredMessage,
-} from '#mcp/secrets/errors.ts'
-import { buildBasicAuthSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
-import * as secretPlacement from '#mcp/secrets/secret-placement.ts'
-import * as secretService from '#mcp/secrets/service.ts'
+} from '#worker/secrets/errors.ts'
+import { buildBasicAuthSecretPlaceholder } from '#worker/secrets/placeholders.ts'
+import * as secretPlacement from '#worker/secrets/secret-placement.ts'
+import * as secretService from '#worker/secrets/service.ts'
 import * as communityRepo from '#worker/community/repo.ts'
 import * as credentialResolution from '#worker/credentials/resolve-credential.ts'
 import {
@@ -32,9 +32,9 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import * as integrationCredentials from '#worker/integrations/credentials.ts'
 import * as integrationPackageAccess from '#worker/integrations/package-access.ts'
 import * as integrationService from '#worker/integrations/service.ts'
-import * as providerService from '#mcp/secrets/secret-providers/service.ts'
+import * as providerService from '#worker/secrets/secret-providers/service.ts'
 import * as usageModule from '#worker/usage/record-usage.ts'
-import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration-host-allowlist.ts'
+import { IntegrationHostNotAllowedError } from '#worker/integrations/integration-host-allowlist.ts'
 
 // These cases cover fills the owner has opted in to; enforcement of the
 // opt-in itself is covered in fill-placement-enforcement.node.test.ts.

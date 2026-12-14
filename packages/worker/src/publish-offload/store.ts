@@ -1,5 +1,5 @@
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
-import { McpCallerError } from '#worker/mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	assertNever,
 	parseJsonText,

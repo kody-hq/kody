@@ -29,11 +29,11 @@ const securityRelevantRuntimeFiles: ReadonlyArray<{
 }> = [
 	{
 		path: 'packages/worker/src/package-runtime/runtime-source-modules.ts',
-		sha256: 'ccfdd977d78383c730bb83360dcb93a0e997b08b5ecf91c85f4a37468374439f',
+		sha256: '647e0175ce3e1af02d91a06e78cac998ed51b2c993c036215efd84536701f2c5',
 	},
 	{
 		path: 'packages/worker/src/mcp/sandbox-rpc-outcome.ts',
-		sha256: '036f5e2ea29a53ec61ea3e5687e42311108993669633d9c298cf803fda312f6a',
+		sha256: '483e54adbb289bd77a39a1eeb5102af4b0f81bca68ff5e1769054293c7334ccc',
 	},
 	{
 		path: 'packages/worker/src/package-runtime/package-app-binding-token.ts',

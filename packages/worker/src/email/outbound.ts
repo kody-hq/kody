@@ -16,7 +16,7 @@ import {
 import { sendViaCloudflareEmailProvider } from './provider-send.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	assertWithinEntitlement,
 	assertWithinStorageBytesEntitlement,

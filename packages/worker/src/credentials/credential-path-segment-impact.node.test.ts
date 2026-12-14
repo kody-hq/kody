@@ -1,6 +1,9 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
-import { encryptSecretValue, userSecretContext } from '#mcp/secrets/crypto.ts'
+import {
+	encryptSecretValue,
+	userSecretContext,
+} from '#worker/secrets/crypto.ts'
 import { analyzeCredentialPathSegmentImpact } from './credential-path-segment-impact.ts'
 
 const ownerId = ownerIdFromStored('user-impact-1')

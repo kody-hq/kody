@@ -1,7 +1,7 @@
 import type * as PackageAccessModule from '#worker/mcp-client/package-access.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import type { McpServerSnapshot } from '#worker/mcp-client/types.ts'

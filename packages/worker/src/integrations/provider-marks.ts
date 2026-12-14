@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { routes } from '#universal/routes.ts'

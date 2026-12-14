@@ -1,6 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
+import { PackageSecretAccessDeniedError } from '#worker/secrets/package-access.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { CredentialNeedUndeclaredError } from './credential-need-enforcement.ts'
 import { attestedPackageStamp } from './package-stamp.ts'

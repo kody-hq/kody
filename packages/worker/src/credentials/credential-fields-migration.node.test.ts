@@ -5,7 +5,7 @@ import {
 	getIntegrationFillPlacement,
 	upsertIntegrationConnection,
 } from '#worker/integrations/repo.ts'
-import { upsertSecretProviderBinding } from '#mcp/secrets/secret-providers/repo.ts'
+import { upsertSecretProviderBinding } from '#worker/secrets/secret-providers/repo.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)

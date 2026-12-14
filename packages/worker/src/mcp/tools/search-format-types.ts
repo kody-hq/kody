@@ -1,7 +1,7 @@
 import type { PackageSearchProjection } from '#worker/package-registry/manifest.ts'
 import type { IntegrationConfig } from '#mcp/capabilities/integrations/integration-shared.ts'
 import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
-import type { SecretSearchRow } from '#mcp/secrets/types.ts'
+import type { SecretSearchRow } from '#worker/secrets/types.ts'
 import type {
 	AuthoredPackageJson,
 	SavedPackageRecord,

@@ -779,12 +779,25 @@ primitives:
     code:
       - packages/worker/migrations/
       - packages/worker/src/db.ts
+      - packages/worker/src/repos/
     docs:
       - docs/contributing/architecture/data-storage.md
     adrs:
       - docs/contributing/decisions/0002-data-placement.md
       - docs/contributing/decisions/0095-cross-org-package-app-visits-bill-the-visitor-org.md
       - docs/contributing/decisions/0066-soft-delete-and-purge.md
+
+  - id: durable-object-migrations
+    group: storage
+    name: Durable Object SQLite migrations
+    summary:
+      Ordered `{ id, up }` schema steps recorded in each object's `_migrations`
+      table.
+    code:
+      - packages/worker/src/durable-object-migrations.ts
+    docs:
+      - docs/contributing/architecture/data-storage/services.md
+    adrs: []
 
   - id: audit-d1
     group: storage

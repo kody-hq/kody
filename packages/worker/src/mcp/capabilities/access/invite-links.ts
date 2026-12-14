@@ -1,6 +1,6 @@
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { unmappableCredentialGrantWarnings } from '#mcp/capabilities/access/unmappable-credential-warnings.ts'
 import { resolveGrantPermissions } from '@kody-internal/shared/grant-presets.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'

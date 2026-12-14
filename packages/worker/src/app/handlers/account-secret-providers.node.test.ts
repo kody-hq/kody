@@ -5,7 +5,7 @@ import {
 	type AuthSession,
 } from '#app/auth-session.ts'
 import { testAccountSecretProvidersApiHandler } from '#app/handlers/account-secret-providers.test-support.ts'
-import { grantSecretProviderToPackage } from '#mcp/secrets/secret-providers/service.ts'
+import { grantSecretProviderToPackage } from '#worker/secrets/secret-providers/service.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'

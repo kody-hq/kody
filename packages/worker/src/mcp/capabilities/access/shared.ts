@@ -17,7 +17,7 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { z } from 'zod'
 import { inviteState } from '#worker/orgs/invite-state.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getMachineCapability } from '#worker/execution-contexts/machine-capabilities.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {

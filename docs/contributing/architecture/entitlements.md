@@ -627,7 +627,7 @@ await assertWithinEntitlement({
 | `email_receives_per_day`         | `handleInboundEmail` (`consumeInboundDelivery`)                                                                |
 | `stored_email_messages`          | `handleInboundEmail` before storage (live Mailbox `countMessages`; users free slots with `emailMessageDelete`) |
 | `email_message_bytes`            | `handleInboundEmail` after reduction; over 25 MiB (`maxSurvivableInboundRawBytes`) rejects at SMTP             |
-| `secrets`                        | new-entry branch of `saveSecret` (`packages/worker/src/mcp/secrets/service.ts`)                                |
+| `secrets`                        | new-entry branch of `saveSecret` (`packages/worker/src/secrets/service.ts`)                                    |
 | `concurrent_workflows`           | `createDynamicCallableWorkflow` (`reserveWorkflowProjectionSlot`)                                              |
 | `execute_unique_workers_per_day` | execute capped claim (`consumeExecuteUniqueWorkerDay`)                                                         |
 | `outbound_fetches_per_day`       | `executeGatewayFetch` before secret expansion                                                                  |

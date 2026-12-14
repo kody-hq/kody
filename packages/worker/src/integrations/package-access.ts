@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import { buildIntegrationAccountUrl } from './account-identity.ts'
 import { getJoinedIntegrationByName } from './repo.ts'

@@ -16,13 +16,13 @@ import {
 	computeEffectivePermissions,
 	profileChainAllows,
 } from '#worker/authorization/authorize.ts'
-import { findSecretForUse } from '#mcp/secrets/service.ts'
-import { getSecretProviderBinding } from '#mcp/secrets/secret-providers/repo.ts'
+import { findSecretForUse } from '#worker/secrets/service.ts'
+import { getSecretProviderBinding } from '#worker/secrets/secret-providers/repo.ts'
 import {
 	normalizeProviderId,
 	resolveProviderSecret,
-} from '#mcp/secrets/secret-providers/service.ts'
-import { invokeSealedSecretProvider } from '#mcp/secrets/secret-providers/sealed-invoke.ts'
+} from '#worker/secrets/secret-providers/service.ts'
+import { invokeSealedSecretProvider } from '#worker/secrets/secret-providers/sealed-invoke.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { checkRateLimit } from '#worker/rate-limit.ts'

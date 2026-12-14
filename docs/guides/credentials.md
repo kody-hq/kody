@@ -95,7 +95,7 @@ If the result has no `host_approval_url`, follow its `host_approval_hint`.
 even with `requested_hosts`.
 
 Use **Edit hosts** to update the list separately from the Key value.
-[Host review applies additions and removals to the stored lists](../../packages/worker/src/mcp/secrets/repo.ts)
+[Host review applies additions and removals to the stored lists](../../packages/worker/src/secrets/repo.ts)
 and leaves the batch unchanged if any named Key is missing.
 
 For OAuth connections, do not build a `/connect/secrets` link. Send the error's
@@ -108,12 +108,12 @@ credential ID, not the shared connection's ID.
 OAuth retains the API base and token hosts; built-in apps retain their fixed
 hosts. Edits are audited and unavailable to agents.
 
-[Echo redaction](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
+[Echo redaction](../../packages/worker/src/secrets/echo-redaction.node.test.ts)
 masks substrings only for values with at least 12 characters and 5 distinct
 characters. Weaker values get standalone matching; embedded text and JSON
 numbers can remain visible. Look for `x-kody-secret-redaction-warning` and the
 run log.
-[Run output redaction](../../packages/worker/src/mcp/secrets/execution-secret-redactor.node.test.ts)
+[Run output redaction](../../packages/worker/src/secrets/execution-secret-redactor.node.test.ts)
 also matches standalone weak values in results and logs; errors mask tracked
 values even inside longer text.
 
@@ -740,7 +740,7 @@ during migration, and publish and runtime warn on each legacy use. When a need
 is declared and mapped, a legacy reference resolves that mapped credential ID
 first and falls back to the name only when no mapping applies. Removal is a
 separate, later step
-([ADR 0068 sunset amendment](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
+([ADR 0068 sunset amendment](../contributing/architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset)).
 Do not add new legacy references, and do not paste the old template into docs,
 prompts, or examples.
 

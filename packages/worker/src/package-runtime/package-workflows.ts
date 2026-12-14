@@ -59,7 +59,10 @@ import {
 } from '#worker/jobs/reconciled-push-publish.constants.ts'
 import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
 import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { isRetryableD1StorageUnavailabilityError } from '#worker/d1-retry.ts'
 import { packageWorkflowInvocationSource } from './package-invocation-sources.ts'
 import {

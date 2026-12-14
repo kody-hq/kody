@@ -11,9 +11,9 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { findSecret } from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import { findSecret } from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 
 type SecretPermission = Extract<OrgPermission, `secret:${string}`>
 

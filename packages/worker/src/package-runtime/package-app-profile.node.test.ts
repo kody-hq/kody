@@ -11,7 +11,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
-import { isMcpCallerError } from '#worker/mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { assertTriggeredRunCanAccessSiteCapability } from '#worker/mcp/capabilities/triggered-site-access.ts'
 import { defineCapability } from '#worker/mcp/capabilities/define-capability.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -53,7 +53,10 @@ import {
 	scanPackageAppForProfile,
 } from './package-app-profile-publish.ts'
 
-const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
+const savedApp = vi.hoisted(() => ({
+	hasApp: false,
+	isInternetVisible: false,
+}))
 const capabilitySet = vi.hoisted(() => ({ entries: [] as Array<unknown> }))
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
@@ -344,7 +347,10 @@ test('a new publisher gets a new profile and the old one is revoked', async () =
 		.prepare(`SELECT revoked_at FROM profiles WHERE id = ?`)
 		.get(first.profileId) as { revoked_at: string | null }
 	expect(old.revoked_at).not.toBeNull()
-	expect(await t.runsAs()).toMatchObject({ status: 'ready', personId: t.owner })
+	expect(await t.runsAs()).toMatchObject({
+		status: 'ready',
+		personId: t.owner,
+	})
 })
 
 test('the app profile is hidden from profile surfaces', async () => {
@@ -1058,7 +1064,10 @@ test('an uncertain private publish asks an owner for its new access, and approvi
 			commit: 'commit-3',
 		}),
 	).toBe(true)
-	expect(await review()).toMatchObject({ status: 'denied', commit: 'commit-3' })
+	expect(await review()).toMatchObject({
+		status: 'denied',
+		commit: 'commit-3',
+	})
 	expect(await publishNotice()).toBeNull()
 	expect(await heldPermissions(first.profileId)).toEqual(['secret:use'])
 	// Denying twice changes nothing; the next publish asks again.

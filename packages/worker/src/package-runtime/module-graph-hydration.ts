@@ -5,7 +5,7 @@ import {
 	normalizePackageExportKey,
 	resolvePackageExportPath,
 } from '#worker/package-registry/manifest.ts'
-import { assertNotSealedSecretProviderExport } from '#mcp/secrets/secret-providers/sealed-export.ts'
+import { assertNotSealedSecretProviderExport } from '#worker/secrets/secret-providers/sealed-export.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { ExecutedPackage } from '#worker/credentials/reported-caller.ts'
 import type { PublishedBundleArtifact } from './published-runtime-artifacts.ts'

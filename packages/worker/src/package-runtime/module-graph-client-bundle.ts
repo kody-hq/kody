@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
 import {
 	getPackageAppClientExternals,

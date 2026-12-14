@@ -84,7 +84,7 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 	)
 })
 
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	resolveSecret: (...args: Array<unknown>) => mocks.resolveSecret(...args),
 	findSecretForUse: async (input: unknown) => {
 		const resolved = await mocks.resolveSecret(input)

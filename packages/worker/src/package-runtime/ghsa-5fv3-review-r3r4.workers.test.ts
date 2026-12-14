@@ -4,7 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { afterEach, expect, test, vi } from 'vitest'
-import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
+import { saveSecret, setSecretAllowedHosts } from '#worker/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'

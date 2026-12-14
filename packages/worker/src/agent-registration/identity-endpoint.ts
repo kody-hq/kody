@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
 import { cliCredentialBootstrapNarrowScopes } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import { resolveApiTokenLifetime } from '#worker/api-tokens/service.ts'

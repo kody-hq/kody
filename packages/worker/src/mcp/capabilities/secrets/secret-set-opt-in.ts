@@ -29,10 +29,10 @@ import {
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { assertCredentialSecurityEditAllowed } from './credential-security-edit.ts'
-import type { SaveSecretCredential } from '#mcp/secrets/service.ts'
-import type { secretScopeValues } from '#mcp/secrets/types.ts'
+import type { SaveSecretCredential } from '#worker/secrets/service.ts'
+import type { secretScopeValues } from '#worker/secrets/types.ts'
 
 const storedKindValues = ['secret', ...optInStoredCredentialKinds] as const
 

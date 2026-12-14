@@ -5,7 +5,7 @@ import {
 	listSecrets,
 	listUserSecretsForSearch,
 	resolveSecret,
-} from '#mcp/secrets/service.ts'
+} from '#worker/secrets/service.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'

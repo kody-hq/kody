@@ -8,7 +8,7 @@ import {
 	resolveOrgManagementAccess,
 	type ManagedOrg,
 } from '#app/org-management-access.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	authorizeGrantRevoke,
 	authorizeGrantTarget,

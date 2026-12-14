@@ -4,7 +4,7 @@ import {
 	oauthClientCredentials,
 	type OAuthClientCredentialsInput,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
-import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,

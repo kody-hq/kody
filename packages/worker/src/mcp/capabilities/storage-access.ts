@@ -1,5 +1,5 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	authorize,
 	authorizePackageWrite,

@@ -5,18 +5,18 @@ import {
 	createMissingSecretMessage,
 	createPackageSecretAccessDeniedBatchMessage,
 	createSecretScopeUnavailableMessage,
-} from '#mcp/secrets/errors.ts'
+} from '#worker/secrets/errors.ts'
 import {
 	getSecretAuthorityScope,
 	resolveCallerSecretAuthority,
 	secretAuthorityArgName,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import { createKodyProviderProxySource } from '#mcp/kody-provider-proxy-source.ts'
 import {
 	kodyCallDispatcherName,
 	kodyProviderEvaluateBindingName,
 } from '#worker/kody-evaluate-bindings.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	ComputeOverageLimitError,
 	EntitlementLimitError,

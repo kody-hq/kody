@@ -16,7 +16,7 @@ import {
 	setSecretAllowedPackages,
 	setSecretsAllowedHosts,
 	setSecretsAllowedPackages,
-} from '#mcp/secrets/service.ts'
+} from '#worker/secrets/service.ts'
 import {
 	deleteIntegration,
 	setIntegrationUsage,

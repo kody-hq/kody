@@ -20,7 +20,7 @@ import {
 	type UserMeterRpc,
 } from '#worker/entitlements/user-meter-client.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	accountWriteLeaseHeartbeatMs,
 	staleBlockingAccountWriteLeaseMs,

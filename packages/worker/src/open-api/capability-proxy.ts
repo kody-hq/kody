@@ -12,7 +12,7 @@ import type { CredentialClientToolOptions } from '#mcp/runtime-helper-manifest.t
 import {
 	createExecutionSecretRedactor,
 	type ExecutionSecretRedactor,
-} from '#mcp/secrets/execution-secret-redactor.ts'
+} from '#worker/secrets/execution-secret-redactor.ts'
 import {
 	credentialCallMapSchema,
 	type CredentialCallMap,

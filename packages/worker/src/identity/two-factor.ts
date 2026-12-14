@@ -3,7 +3,7 @@ import {
 	isSealedSecretPayload,
 	openPlatformSecret,
 	sealPlatformSecret,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 
 /**
  * Epic Stack-style verification rows: an active `2fa` row for a user is the

@@ -11,7 +11,10 @@ import {
 	type PresentationAudienceData,
 	workspacePresentationMediaType,
 } from '#universal/workspace-presentation.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { reportConsumerWarning } from '#worker/outbound/consumer-errors.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { allStorageRows } from './storage-pages.ts'

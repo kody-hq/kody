@@ -7,7 +7,7 @@ import {
 	ownerIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import { credentialHostsLimitError } from '#universal/credential-host-input.ts'
 import { builtInOAuthHostsGuidance } from '#universal/credential-host-link.ts'

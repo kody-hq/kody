@@ -1,5 +1,5 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
 import { buildPublishedCommitMovedDuringPublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 

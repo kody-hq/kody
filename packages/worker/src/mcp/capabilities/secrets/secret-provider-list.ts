@@ -5,7 +5,7 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
-import { listBoundSecretProviders } from '#mcp/secrets/secret-providers/service.ts'
+import { listBoundSecretProviders } from '#worker/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
 
 export const secretProviderListCapability = defineDomainCapability(

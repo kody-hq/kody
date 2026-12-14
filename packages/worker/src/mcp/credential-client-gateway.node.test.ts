@@ -5,7 +5,7 @@ import {
 	withCredentialClientHint,
 	withoutCodePlacement,
 } from './credential-client-gateway.ts'
-import { withLanding } from './secrets/echo-redaction.ts'
+import { withLanding } from '#worker/secrets/echo-redaction.ts'
 
 const urlPlacement = {
 	kind: 'url' as const,

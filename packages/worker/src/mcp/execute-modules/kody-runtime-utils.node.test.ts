@@ -11,7 +11,7 @@ import {
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 } from './kody-runtime-utils.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
-import { buildBasicAuthSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
+import { buildBasicAuthSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { hostAuthorityFromKody } from '#worker/test-support/host-integration-authority.ts'
 
 type SandboxHelpers = {

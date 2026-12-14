@@ -68,7 +68,7 @@ import {
 } from './run.ts'
 import { reconcileTransferReleases } from './reconcile-releases.ts'
 import type { SubscriptionRepoint } from './subscription-repoints.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
 	DeadlineExceededError,

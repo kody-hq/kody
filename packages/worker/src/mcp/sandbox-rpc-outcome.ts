@@ -1,4 +1,4 @@
-import { withLanding } from '#mcp/secrets/echo-redaction.ts'
+import { withLanding } from '#worker/secrets/echo-redaction.ts'
 
 /**
  * Sandboxed code (execute, package apps) reaches the host through RPC

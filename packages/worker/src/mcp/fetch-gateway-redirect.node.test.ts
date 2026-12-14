@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
-import * as secretService from '#mcp/secrets/service.ts'
+import * as secretService from '#worker/secrets/service.ts'
 import {
 	isActiveOrgQuery,
 	isOrgBindingMembershipQuery,

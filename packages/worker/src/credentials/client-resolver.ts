@@ -15,7 +15,7 @@ import {
 	resolveIntegrationAccessToken,
 } from '#worker/integrations/credentials.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
-import { oauthEditHostsHint } from '#mcp/execute-modules/integration-host-allowlist.ts'
+import { oauthEditHostsHint } from '#worker/integrations/integration-host-allowlist.ts'
 import { resolveOAuthHostEditHref } from './oauth-host-edit-href.ts'
 import {
 	findCredentialById,
@@ -52,7 +52,7 @@ import {
 	type ResolvedClientPlacement,
 	type ResolverCall,
 } from './credential-resolver.ts'
-import { SecretPlacementError } from '#mcp/secrets/secret-placement.ts'
+import { SecretPlacementError } from '#worker/secrets/secret-placement.ts'
 import {
 	enforceFillPlacement,
 	resolveEffectiveFillPlacement,

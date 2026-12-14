@@ -7,7 +7,7 @@ import {
 	AuthorizationUnavailableError,
 	isAuthorizationUnavailableError,
 } from '#worker/authorization/authorization-unavailable.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { filterSentryEvent } from '#worker/sentry-options.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'

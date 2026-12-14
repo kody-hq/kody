@@ -1,6 +1,6 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { enablementIdOf } from '#worker/request-context/request-context.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import type { CredentialCallMapJson } from './credential-call-map.ts'
 import {
 	listUsableCredentials,

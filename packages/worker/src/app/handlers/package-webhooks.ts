@@ -7,7 +7,10 @@ import {
 	packageWebhookItemId,
 	type WebhooksUser,
 } from '#app/package-webhooks-data.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
