@@ -67,9 +67,8 @@ test('switching orgs from Credentials loads the destination org, not the one you
 	await expect(
 		page.getByRole('heading', { level: 1, name: 'Credentials' }),
 	).toBeVisible()
-	await expect(
-		page.getByText('No credentials yet.', { exact: false }),
-	).toBeVisible()
+	const addFirstCredential = page.getByTestId('credentials-empty-add')
+	await expect(addFirstCredential).toBeVisible()
 	await expect(page.getByText('personalOnlySecret')).toHaveCount(0)
 	const back = await openSwitcher(page)
 	await back.panel.getByTestId(`org-switcher-${user.username}`).click()
@@ -78,7 +77,5 @@ test('switching orgs from Credentials loads the destination org, not the one you
 	await page.goBack()
 	await expect(page).toHaveURL(new RegExp(`/@switch-${runId}/-/credentials$`))
 	await expect(page.getByText('personalOnlySecret')).toHaveCount(0)
-	await expect(
-		page.getByText('No credentials yet.', { exact: false }),
-	).toBeVisible()
+	await expect(addFirstCredential).toBeVisible()
 })
