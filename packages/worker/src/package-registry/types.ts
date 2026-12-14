@@ -1253,7 +1253,7 @@ type AuthoredPackageKody = Omit<
 	 * packageGet. Never read from package.json.
 	 */
 	invalidCredentialSlots?: Record<string, string>
-	/** Remove when: no stored manifest needs the legacy publisher alias. */
+	/** Remove when: published manifests no longer use the deprecated publisher alias. */
 	storedPublisherAliasKeys?: Array<string>
 }
 

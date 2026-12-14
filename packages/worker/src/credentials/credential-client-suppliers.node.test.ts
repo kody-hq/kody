@@ -235,6 +235,32 @@ test('call maps cannot select publisher-supplied credentials', async () => {
 	})
 })
 
+test('an existing personal mapping still takes precedence for a publisher need', async () => {
+	const t = await setup()
+	const packageId = t.savedPackage.id
+	const personal = await t.storeKey('personal-mail', 'resend')
+	const org = await t.storeKey('org-mail', 'resend')
+	mockNeeds([{ key: 'mail', provider: 'resend', supplier: 'publisher' }])
+	await mapCredential(t, {
+		packageId,
+		needKey: 'mail',
+		target: { target: 'org' },
+		credentialId: org,
+	})
+	await mapCredential(t, {
+		packageId,
+		needKey: 'mail',
+		target: { target: 'mine', personId: t.people.bea.personId },
+		credentialId: personal,
+	})
+	await expect(
+		openCredentialClient(
+			contextFor(t, t.requestAs('bea', 'owner'), packageId),
+			{ key: 'mail' },
+		),
+	).resolves.toMatchObject({ name: 'personal-mail' })
+})
+
 test('ownerCredentialForVisitors has the same publisher visitor refusal as supplier publisher', async () => {
 	const t = await setup()
 	const request = t.requestAs('ann', 'member')

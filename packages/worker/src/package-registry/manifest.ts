@@ -150,6 +150,20 @@ export function parseAuthoredPackageJson(input: {
 		input.mode === 'published'
 			? splitPublishedCredentials(parsed, storedPublisherAliasKeys)
 			: null
+	if (
+		input.mode !== 'published' &&
+		isPlainRecord(parsed) &&
+		isPlainRecord(parsed.kody) &&
+		isPlainRecord(parsed.kody.credentials)
+	) {
+		for (const [key, slot] of Object.entries(parsed.kody.credentials)) {
+			const normalized = normalizeStoredCredentialSupplierAlias(slot)
+			if (normalized !== slot) {
+				storedPublisherAliasKeys.push(key)
+				parsed.kody.credentials[key] = normalized
+			}
+		}
+	}
 	if (input.mode === 'published') dropInvalidPublishedMachineNeeds(parsed)
 	const result = authoredPackageJsonSchema.safeParse(parsed)
 	if (!result.success) {
@@ -362,6 +376,14 @@ function normalizeStoredCredentialSupplierAlias(slot: unknown) {
 	}
 	const { ownerCredentialForVisitors: _alias, ...rest } = slot
 	return { ...rest, supplier: 'publisher' }
+}
+
+export function credentialSupplierAliasPublishNotice(
+	manifest: AuthoredPackageJson,
+) {
+	return manifest.kody.storedPublisherAliasKeys?.length
+		? 'Warning: ownerCredentialForVisitors is deprecated. Use supplier: "publisher" on those credential needs instead.'
+		: null
 }
 
 // Publishes before `kody.machine` existed kept the key unvalidated and never

@@ -233,10 +233,12 @@ closures are counted separately. The static scan counts direct
 need. It does not resolve aliases or dynamic calls, and reports when source is
 unavailable or exceeds its read budget.
 
-Supplier rollout hold: size the incomplete-closure backfill from these counts
-before deploying unconditional supplier behavior. The backfill must cover the
-affected serving and latest commits, not just missing closures, and must not
-modify credential mapping rows. No incomplete-closure backfill is wired up yet.
+Use `adminPackageCredentialSupplierClosureBackfill` to fill missing supplier
+fields in existing serving and latest closures from stored manifests. Page the
+default dry run to completion and check the aggregate against the inventory.
+Start apply with `dryRun: false` and no cursor, then page to completion and
+verify that a fresh dry run reports zero updates. Apply logs counts only and
+does not recover snapshots or modify credential mapping rows.
 
 ## Daily garden
 

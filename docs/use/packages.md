@@ -309,8 +309,9 @@ credentials they approved; storage, capabilities and everything else still treat
 them as an anonymous visitor plus identity.
 
 Use `supplier: "publisher"` in authored manifests. Stored versions with the
-legacy `ownerCredentialForVisitors: true` still work. Existing
-`kody.app.visitorNeeds` entries and their consent scopes are still supported.
+legacy `ownerCredentialForVisitors: true` still work; publish accepts it with a
+deprecation warning. Existing `kody.app.visitorNeeds` entries and their consent
+scopes are still supported.
 
 To list credential references that match the detect-only scan, run
 `repoRunChecks`. Its `credentials` result lists each file with the codemod 0010

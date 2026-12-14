@@ -83,9 +83,9 @@ subscribers.
 
 ## `ownerCredentialForVisitors`
 
-Authored `kody.credentials` slots must use `supplier: "publisher"`. Stored
-manifests and closures still read `ownerCredentialForVisitors: true` as a legacy
-publisher alias.
+Publish accepts `ownerCredentialForVisitors: true` with a deprecation warning.
+Use `supplier: "publisher"` instead. Stored manifests and closures still read
+the alias.
 
 **Ready when:** published manifests and capability-set rows no longer need the
 field, and the stored-data read shim can be removed.

@@ -22,6 +22,7 @@ import {
 	writePublishedPublishChecksVersion,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
+import { credentialSupplierAliasPublishNotice } from '#worker/package-registry/manifest.ts'
 import {
 	buildOidcWebhookPublishNotice,
 	loadPublishedOidcWebhookNotice,
@@ -677,8 +678,13 @@ export async function publishFromExternalRef(input: {
 				: {}),
 		})
 	const oidcNotice = buildOidcWebhookPublishNotice(checkedManifest)
+	const supplierAliasNotice =
+		credentialSupplierAliasPublishNotice(checkedManifest)
 	const publishNotices = {
 		...(oidcNotice ? { oidc_webhook_publish_notice: oidcNotice } : {}),
+		...(supplierAliasNotice
+			? { credential_supplier_alias_notice: supplierAliasNotice }
+			: {}),
 		...(secretMountCompat ? { secret_mount_compat: secretMountCompat } : {}),
 		...(allowedPackagesPublishNotice
 			? { allowed_packages_publish_notice: allowedPackagesPublishNotice }

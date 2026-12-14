@@ -281,10 +281,10 @@ Key stored for that package, not an org Key locked to it.
 
 ### Publisher-supplied credentials in apps
 
-Use `supplier: "publisher"` in authored manifests. Stored versions with the
-legacy `ownerCredentialForVisitors: true` still work. Publisher-supplied
-credentials always act as the owning org and cannot be substituted by a visitor.
-See
+Use `supplier: "publisher"` in authored manifests. The deprecated
+`ownerCredentialForVisitors: true` still works in stored versions and is
+accepted with a warning on publish. Publisher-supplied credentials always act as
+the owning org and cannot be substituted by a visitor. See
 [sharing restrictions and overrides](./package-sharing.md#unmappable-credentials).
 
 ## Renaming a credential

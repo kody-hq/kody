@@ -65,7 +65,10 @@ import {
 	getSavedPackageByName,
 	insertSavedPackage,
 } from '#worker/package-registry/repo.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	credentialSupplierAliasPublishNotice,
+	parseAuthoredPackageJson,
+} from '#worker/package-registry/manifest.ts'
 import { assertKodyDescriptionLength } from '#worker/package-registry/types.ts'
 import {
 	packageOwnerEntitlementEmail,
@@ -215,6 +218,7 @@ function buildPackageSaveNextSteps(input: {
 	credentialPatternsNotice?: string | null
 	allowedPackagesPublishNotice?: string | null
 	oidcWebhookPublishNotice?: string | null
+	credentialSupplierAliasNotice?: string | null
 	redirectEndedNotice?: string | null
 	appAccessApprovalNotice?: string | null
 }) {
@@ -232,6 +236,7 @@ function buildPackageSaveNextSteps(input: {
 		input.credentialPatternsNotice,
 		input.allowedPackagesPublishNotice,
 		input.oidcWebhookPublishNotice,
+		input.credentialSupplierAliasNotice,
 		input.redirectEndedNotice,
 		input.appAccessApprovalNotice,
 	].filter((notice): notice is string => Boolean(notice?.trim()))
@@ -799,6 +804,8 @@ export const savePackageCapability = defineDomainCapability(
 						await credentialPatternNoticeForFiles(publishedFiles),
 					allowedPackagesPublishNotice,
 					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
+					credentialSupplierAliasNotice:
+						credentialSupplierAliasPublishNotice(manifest),
 					redirectEndedNotice,
 					appAccessApprovalNotice,
 				}),
