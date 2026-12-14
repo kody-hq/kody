@@ -3,7 +3,7 @@
  * checks. Metadata only: never a token, client id, or any other value.
  */
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
-import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import {
 	type AdminOrgTarget,
 	resolveAdminOrgTarget,

@@ -8,7 +8,7 @@ import type { PackagePageAccess } from '#app/package-page.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
 import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
-import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
+import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { ViewerListingInstall } from '#universal/community-public-types.ts'
 import type {

@@ -14,7 +14,7 @@ vi.mock('#worker/community/repo.ts', () => ({
 		Object.fromEntries(ids.map((id) => [id, state.publicCount])),
 	listPrivateCommunityForkCandidatesForPerson: async () => state.candidates,
 }))
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanReadSavedPackage: async (input: { packageId: string }) =>
 		state.readable.has(input.packageId),
 }))

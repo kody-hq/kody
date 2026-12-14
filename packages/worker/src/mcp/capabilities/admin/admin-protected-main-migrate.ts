@@ -3,7 +3,7 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
-import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
+import { runProtectedMainMigrationForPackage } from '#worker/package-capabilities/package-merge-requests.ts'
 import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,

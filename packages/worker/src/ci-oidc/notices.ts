@@ -1,5 +1,5 @@
 import { buildCiOidcTrustNoticeEmail } from '#app/email/messages.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import {

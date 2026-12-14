@@ -1,6 +1,6 @@
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestCredential } from '@kody-internal/shared/request-context.ts'
-import { viewerCanReadSavedPackage } from '#worker/app/package-viewer-access.ts'
+import { viewerCanReadSavedPackage } from '#worker/authorization/package-viewer-access.ts'
 import {
 	checkOrgWide,
 	checkPermission,

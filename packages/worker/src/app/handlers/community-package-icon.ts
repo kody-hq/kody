@@ -3,7 +3,7 @@ import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	viewerCanReadPrivatePlainRepos,
 	viewerCanReadSavedPackage,
-} from '#app/package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 import {
 	identityIconNotFound,
 	ownerIdentityIconCacheControl,

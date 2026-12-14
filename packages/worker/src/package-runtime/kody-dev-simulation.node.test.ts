@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import {
 	kodyDevClockOffsetMs,
-	kodyDevClockShimSource,
 	kodyDevColdIsolates,
 	kodyDevStorageLatencyMs,
 	withKodyDevStorageLatency,
@@ -52,24 +51,6 @@ test('storage latency delays each call and keeps results', async () => {
 	await expect(slow.get('a')).resolves.toBe('value:a')
 	expect(performance.now() - startedAt).toBeGreaterThanOrEqual(25)
 	expect(calls).toEqual(['a'])
-})
-
-test('clock shim shifts Date by the offset', () => {
-	expect(kodyDevClockShimSource(0)).toBe('')
-	const source = kodyDevClockShimSource(86_400_000)
-	const realNow = Date.now()
-	const shifted = new Function(
-		`${source.replaceAll('globalThis.Date', 'scope.Date')}; return scope;`.replace(
-			/^/,
-			'const scope = { Date };',
-		),
-	)() as { Date: DateConstructor }
-	expect(shifted.Date.now() - realNow).toBeGreaterThanOrEqual(86_400_000)
-	expect(shifted.Date.now() - realNow).toBeLessThan(86_400_000 + 5_000)
-	expect(new shifted.Date(0).getTime()).toBe(0)
-	expect(new shifted.Date().getTime() - realNow).toBeGreaterThanOrEqual(
-		86_400_000,
-	)
 })
 
 test('outbound fetch goes to the kody dev mocks gateway only under the mock', async () => {

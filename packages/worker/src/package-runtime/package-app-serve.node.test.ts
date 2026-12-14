@@ -280,7 +280,10 @@ test('an agent visit gets the consent link, or a profile grant error when the ne
 		retryWith: [],
 	})
 	const serve = async () =>
-		await serveHelloWorld({ dispatch: { agent: true }, profileId: 'profile-1' })
+		await serveHelloWorld({
+			dispatch: { agent: true },
+			profileId: 'profile-1',
+		})
 
 	// Nothing usable is mapped even for the person: they must consent again.
 	mockModule.openCredentialClient.mockRejectedValue(unbound)

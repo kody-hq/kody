@@ -39,7 +39,7 @@ import {
 	type HostApprovalEntry,
 } from '#mcp/secrets/errors.ts'
 import { createUnresolvedSecretMessage } from '#mcp/secrets/unresolved-secret.ts'
-import { normalizeHost } from '#mcp/secrets/allowed-hosts.ts'
+import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
 import type { ResolvedSecret } from '#mcp/secrets/service.ts'
 import type { SecretScope } from '#mcp/secrets/types.ts'
 import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'

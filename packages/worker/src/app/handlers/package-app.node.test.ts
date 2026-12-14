@@ -166,7 +166,7 @@ vi.mock('#app/package-app-owner.ts', () => ({
 	) => mockModule.resolvePackageAppOrgOwnerByHandle(...args),
 }))
 
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanExecutePackageApp: (
 		...args: Parameters<typeof mockModule.viewerCanExecutePackageApp>
 	) => mockModule.viewerCanExecutePackageApp(...args),

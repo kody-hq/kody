@@ -373,10 +373,12 @@ test('anonymous native fetch does not activate an unused credential visit and ac
 			).all()
 		).results
 	const completedVisits = () =>
-		env.APP_DB.prepare(`
+		env.APP_DB.prepare(
+			`
 		SELECT COUNT(*) AS count FROM package_app_visits
 		WHERE nonce IN (SELECT nonce FROM visit_inserts) AND response_done = 1 AND work_pending = 0
-	`).first<number>('count')
+	`,
+		).first<number>('count')
 	try {
 		const unused = await s.open({ anonymous: true, mode: 'unused' })
 		expect(unused.response.status).toBe(200)
@@ -402,11 +404,13 @@ test('anonymous native fetch does not activate an unused credential visit and ac
 			{ response_done: 0 },
 		])
 		const trackedVisit = () =>
-			env.APP_DB.prepare(`
+			env.APP_DB.prepare(
+				`
 				SELECT i.pending_at_response_end, v.work_pending
 				FROM package_app_visits v JOIN visit_inserts i USING (nonce)
 				ORDER BY i.rowid DESC LIMIT 1
-			`).first()
+			`,
+			).first()
 		await expect
 			.poll(trackedVisit, { timeout: 5000 })
 			.toEqual({ pending_at_response_end: 1, work_pending: 0 })

@@ -61,31 +61,6 @@ export function withKodyDevStorageLatency<T extends object>(
 	})
 }
 
-/**
- * Module prelude that shifts `Date` by a fixed offset inside the package app
- * isolate. Workerd already freezes the clock between I/O like Cloudflare; this
- * only moves "now" so time-dependent code can be exercised.
- */
-export function kodyDevClockShimSource(offsetMs: number) {
-	if (!offsetMs) return ''
-	return `
-const __kodyDevClockOffsetMs = ${JSON.stringify(offsetMs)};
-{
-	const RealDate = globalThis.Date;
-	class KodyDevDate extends RealDate {
-		constructor(...args) {
-			if (args.length === 0) super(RealDate.now() + __kodyDevClockOffsetMs);
-			else super(...args);
-		}
-		static now() {
-			return RealDate.now() + __kodyDevClockOffsetMs;
-		}
-	}
-	globalThis.Date = KodyDevDate;
-}
-`
-}
-
 const nullBodyStatuses = new Set([101, 204, 205, 304])
 
 function bytesToBase64(bytes: Uint8Array) {

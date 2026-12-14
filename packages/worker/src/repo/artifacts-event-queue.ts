@@ -9,7 +9,6 @@ import {
 } from './artifacts-event-queue-names.ts'
 
 const unmatchedRetryDelaySeconds = 30
-export { artifactsRepoEventsQueueName }
 
 export async function handleArtifactsRepoEventsQueue(
 	batch: MessageBatch<unknown>,

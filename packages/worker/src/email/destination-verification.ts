@@ -4,7 +4,7 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
 import { buildEmailDestinationVerificationEmail } from '#app/email/messages.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
 import {
 	accountSuspendedMessage,

@@ -5,7 +5,7 @@ import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-po
 import {
 	resolveTransactionalEmailConfig,
 	type TransactionalEmailEnv,
-} from '#app/email/sender-config.ts'
+} from '#worker/email/sender-config.ts'
 import {
 	buildBudgetLimitMessage,
 	type BudgetLimitErrorDetails,
