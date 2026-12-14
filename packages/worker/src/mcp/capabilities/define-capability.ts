@@ -28,7 +28,6 @@ import {
 	siteAccessActorTriggerOf,
 } from './access-control.ts'
 import { assertKodyRuntimeIdentifier } from './runtime-identifier.ts'
-import { capabilityDomainNames } from './domain-metadata.ts'
 import {
 	findUnknownInputFields,
 	knownInputFields,
@@ -201,13 +200,7 @@ export function defineCapability<
 				const unknownInputFields = findUnknownInputFields(inputFields(), args)
 				let parsedArgs: InferCapabilitySchema<TInputSchema>
 				try {
-					if (
-						unknownInputFields.length > 0 &&
-						capabilityRejectsUnknownInputFields({
-							readOnly: definition.readOnly === true,
-							domain: definition.domain,
-						})
-					) {
+					if (unknownInputFields.length > 0) {
 						throw new UnknownInputFieldsError(
 							unknownInputFieldsMessage(
 								unknownInputFields,
@@ -283,9 +276,6 @@ export function defineCapability<
 						outcome: 'success',
 						durationMs: Math.round(performance.now() - startedAt),
 						...mcpCallerFields,
-						...(unknownInputFields.length > 0
-							? { ignoredInputFields: unknownInputFields.slice(0, 20) }
-							: {}),
 					})
 					// After output parse so leftover-param hints are not stripped by
 					// the capability output schema. Behavior for name/package_id
@@ -338,32 +328,6 @@ function livePersonMode(
 ): Capability['requiresLivePerson'] {
 	if (rule === true) return 'always'
 	return rule ? 'by-input' : 'never'
-}
-
-/**
- * Day every capability starts rejecting unknown input fields. Until then
- * only read-only and admin capabilities reject them; the rest still drop
- * them and log the field names as `ignoredInputFields` on the `mcp-event`
- * line, so callers that send extras can be found first (kody-hq/kody#4337).
- *
- * Remove when: 2026-12-14 (America/Denver) has passed. Delete this date,
- * `capabilityRejectsUnknownInputFields`, and `ignoredInputFields`, and reject
- * unknown fields on every capability.
- */
-const unknownInputFieldsRejectedEverywhereDate = '2026-12-14'
-const unknownInputFieldsRejectedEverywhereAt = Date.parse(
-	`${unknownInputFieldsRejectedEverywhereDate}T00:00:00-07:00`,
-)
-
-function capabilityRejectsUnknownInputFields(
-	capability: { readOnly: boolean; domain: string },
-	now = Date.now(),
-) {
-	return (
-		capability.readOnly ||
-		capability.domain === capabilityDomainNames.admin ||
-		now >= unknownInputFieldsRejectedEverywhereAt
-	)
 }
 
 class UnknownInputFieldsError extends Error {}
