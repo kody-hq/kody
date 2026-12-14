@@ -104,10 +104,10 @@ async function setup() {
 		})
 	}
 	return {
-		addMembership: () =>
+		addMembership: (personId = runnerId) =>
 			sqlite.exec(`
 			INSERT INTO org_memberships (org_id, user_id, role, created_at)
-				VALUES ('source-org', 'runner-person', 'member', CURRENT_TIMESTAMP);
+				VALUES ('source-org', '${personId}', 'member', CURRENT_TIMESTAMP);
 		`),
 		revokeMembership: () =>
 			sqlite.exec(`
@@ -208,6 +208,25 @@ test('revocation after discovery prevents delivery and stays denied on redeliver
 		delivered: 0,
 	})
 	expect(mocks.invoke).toHaveBeenCalledTimes(1)
+})
+
+test('a later enabler’s retryable failure is not hidden by an earlier terminal failure', async () => {
+	const { addMembership, deliver } = await setup()
+	addMembership()
+	addMembership(otherId)
+	mocks.invoke
+		.mockResolvedValueOnce({
+			status: 500,
+			body: { error: { code: 'execution_failed' } },
+		})
+		.mockResolvedValueOnce({
+			status: 503,
+			body: { error: { code: 'artifact_preparation_failed' } },
+		})
+	await expect(deliver()).rejects.toThrow(
+		'Package event dispatch was incomplete.',
+	)
+	expect(mocks.invoke).toHaveBeenCalledTimes(2)
 })
 
 test('an unqualified subscription remains local even if the runner can access the source org', async () => {

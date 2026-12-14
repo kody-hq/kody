@@ -145,6 +145,20 @@ function readInvocationError(response: PackageInvocationResponse) {
 	}
 }
 
+function readPackageEventRetryCode(
+	response: PackageInvocationResponse,
+	crossOrg: boolean,
+) {
+	if (
+		crossOrg &&
+		response.status === 409 &&
+		readInvocationError(response).code === sourceRevisionChangedErrorCode
+	) {
+		return sourceRevisionChangedErrorCode
+	}
+	return readPreExecutionPackageInvocationInfrastructureCode(response)
+}
+
 /**
  * Filter semantics for package-emitted topics: every declared filter key
  * must be present in the event payload with a canonically-equal JSON value.
@@ -348,6 +362,7 @@ export async function deliverPackageEvent(input: {
 						}
 					: {}),
 				runtimeInvokeDepth: message.invokeDepth,
+				prioritizeRetryableFailures: true,
 				deferInProgressInvocations: input.deferInProgressInvocations,
 				resourceEventDepth: message.resourceEventDepth,
 				waitUntil: input.waitUntil,
@@ -370,18 +385,10 @@ export async function deliverPackageEvent(input: {
 				response.body['skipped']
 			)
 				continue
-			if (
-				target.sourceOrg &&
-				response.status === 409 &&
-				readInvocationError(response).code === sourceRevisionChangedErrorCode
-			) {
-				retryableInfrastructureErrors.push(
-					new Error('The subscriber revision changed during event delivery.'),
-				)
-				continue
-			}
-			const retryableCode =
-				readPreExecutionPackageInvocationInfrastructureCode(response)
+			const retryableCode = readPackageEventRetryCode(
+				response,
+				target.sourceOrg !== null,
+			)
 			const deferral = input.deferInProgressInvocations
 				? readInvocationReclaimDeferral(response)
 				: null
@@ -685,6 +692,7 @@ export type SubscriptionInvocationInput = {
 	inboundFromAddress?: string | null
 	inboundFromAuthenticated?: boolean
 	runtimeInvokeDepth?: number
+	prioritizeRetryableFailures?: boolean
 	deferInProgressInvocations?: boolean
 	/** Resource change event chain depth the handler run carries on. */
 	resourceEventDepth?: number
@@ -770,8 +778,8 @@ function isSuccessfulInvocation(response: PackageInvocationResponse) {
  * scope, each as its enabler with its own
  * idempotency key; with none, the event is dropped (the smoke test gets a
  * 409 telling the caller to turn the subscription on for themselves).
- * Returns the latest busy claim for queue dispatch, otherwise the first
- * failed run's response or the last successful run's response.
+ * Returns the latest busy claim for queue dispatch, then a retryable failure
+ * if requested, then the first failure or last success.
  */
 export async function invokePackageSubscription(
 	input: SubscriptionInvocationInput,
@@ -836,6 +844,7 @@ export async function invokePackageSubscription(
 	const sourceId = input.actorTokenId ?? internalEmailSubscriptionTokenId
 	let selected: PackageInvocationResponse | null = null
 	let deferred: PackageInvocationResponse | null = null
+	let retryable: PackageInvocationResponse | null = null
 	let reclaimAtMs = -Infinity
 	for (const run of runs) {
 		if (
@@ -861,6 +870,13 @@ export async function invokePackageSubscription(
 			`${idempotencyKey}:enablement:${run.id}`,
 		)
 		if (!selected || isSuccessfulInvocation(selected)) selected = response
+		if (
+			input.prioritizeRetryableFailures &&
+			!retryable &&
+			readPackageEventRetryCode(response, Boolean(input.crossOrgEvent))
+		) {
+			retryable = response
+		}
 		const deferral = input.deferInProgressInvocations
 			? readInvocationReclaimDeferral(response)
 			: null
@@ -875,7 +891,7 @@ export async function invokePackageSubscription(
 			body: { ok: true, skipped: { reason: 'source_org_access' } },
 		}
 	}
-	return deferred ?? selected
+	return deferred ?? retryable ?? selected
 }
 
 async function invokeSubscriptionOnce(
