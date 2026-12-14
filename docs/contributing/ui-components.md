@@ -132,9 +132,10 @@ input has no separate border or focus ring; the addon draws a divider.
 ## AllowedPackagesPicker
 
 Use `AllowedPackagesPicker` to grant access to any package or a selected list.
-Use `onScopeChange` to distinguish an empty selection in restricted mode from an
-explicit switch to any package. Keep Save disabled for an empty restricted
-selection.
+Set `defaultAccessLabel` to describe the default policy when access depends on
+which packages the user created or adopted. Use `onScopeChange` to distinguish
+an empty selection in restricted mode from an explicit switch to any package.
+Keep Save disabled for an empty restricted selection.
 
 ## Dialog
 
