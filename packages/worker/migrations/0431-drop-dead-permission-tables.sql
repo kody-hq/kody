@@ -10,47 +10,41 @@ WHERE deleted_at IS NULL AND id IN (
 
 -- Snapshot the duplicate groups and evaluate expiry once for the whole merge.
 CREATE TABLE __migration_duplicate_grants AS
-WITH ranked_grants AS (
-	SELECT id, expires_at, FIRST_VALUE(id) OVER (
-		PARTITION BY org_id, resource_type, resource_id, subject_type, subject_id
-		ORDER BY (backfill_source IS NOT NULL), created_at, id
-	) AS survivor_id, COUNT(*) OVER (
-		PARTITION BY org_id, resource_type, resource_id, subject_type, subject_id
-	) AS group_size
+WITH live_grants AS (
+	SELECT *, expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS active
 	FROM grants
 	WHERE deleted_at IS NULL
+), ranked_grants AS (
+	SELECT id, expires_at, active, allow_unmappable_credential_changes,
+		FIRST_VALUE(id) OVER survivor_order AS survivor_id,
+		FIRST_VALUE(expires_at) OVER survivor_order AS survivor_expires_at,
+		COUNT(*) OVER grant_key AS group_size
+	FROM live_grants
+	WINDOW grant_key AS (
+		PARTITION BY org_id, resource_type, resource_id, subject_type, subject_id
+	), survivor_order AS (
+		grant_key ORDER BY active DESC, (backfill_source IS NOT NULL), created_at, id
+	)
 )
-SELECT id, survivor_id, expires_at,
-	expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS active
+SELECT id, survivor_id, allow_unmappable_credential_changes,
+	id <> survivor_id AND active
+		AND (expires_at IS NULL OR (survivor_expires_at IS NOT NULL AND expires_at >= survivor_expires_at)) AS contributes
 FROM ranked_grants
 WHERE group_size > 1;
-
--- If an expired survivor inherits a live expiry, do not reactivate its permissions.
-DELETE FROM grant_permissions
-WHERE grant_id IN (
-	SELECT duplicate.survivor_id
-	FROM __migration_duplicate_grants AS duplicate
-	JOIN __migration_duplicate_grants AS survivor ON survivor.id = duplicate.survivor_id
-	WHERE duplicate.id <> duplicate.survivor_id
-	  AND NOT survivor.active
-	  AND duplicate.active
-);
 
 INSERT OR IGNORE INTO grant_permissions (grant_id, permission)
 SELECT duplicate.survivor_id, gp.permission
 FROM __migration_duplicate_grants AS duplicate
 JOIN grant_permissions AS gp ON gp.grant_id = duplicate.id
-WHERE duplicate.id <> duplicate.survivor_id AND duplicate.active;
+WHERE duplicate.contributes;
 
-WITH merged_expiries AS (
-	SELECT survivor_id, CASE WHEN COUNT(expires_at) = COUNT(*) THEN MAX(expires_at) END AS expires_at
-	FROM __migration_duplicate_grants
-	GROUP BY survivor_id
-)
 UPDATE grants
-SET expires_at = merged_expiries.expires_at, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-FROM merged_expiries
-WHERE grants.id = merged_expiries.survivor_id AND grants.expires_at IS NOT merged_expiries.expires_at;
+SET allow_unmappable_credential_changes = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE allow_unmappable_credential_changes <> 1 AND id IN (
+	SELECT survivor_id
+	FROM __migration_duplicate_grants
+	WHERE contributes AND allow_unmappable_credential_changes = 1
+);
 
 UPDATE grants
 SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')

@@ -60,7 +60,7 @@ test('retiring the permission cutover preserves grants and restores live grant u
 	expect(() => insert.run('deleted', 'org', 'now')).not.toThrow()
 })
 
-test('grant deduplication does not revive expired permissions and keeps the latest expiry', () => {
+test('grant deduplication keeps survivor expiries and never extends permissions or the lock exception', () => {
 	using db = new DatabaseSync(':memory:')
 	applyAllMigrations(db, directory, { before: migration })
 	const past = '2000-01-01T00:00:00.000Z'
@@ -70,27 +70,37 @@ test('grant deduplication does not revive expired permissions and keeps the late
 	const addGrant = db.prepare(`
 		INSERT INTO grants (
 			id, org_id, resource_type, resource_id, subject_type, subject_id,
-			preset, created_by_user_id, created_at, updated_at, backfill_source, expires_at
-		) VALUES (?, 'org', 'credential', ?, 'user', 'person', 'use', 'person', 'now', 'now', ?, ?)
+			preset, created_by_user_id, created_at, updated_at, backfill_source, expires_at, allow_unmappable_credential_changes
+		) VALUES (?, 'org', 'credential', ?, 'user', 'person', 'use', 'person', 'now', 'now', ?, ?, ?)
 	`)
-	addGrant.run('finite', 'finite', null, past)
-	addGrant.run('shorter', 'finite', 'first', future)
-	addGrant.run('longer', 'finite', 'second', laterFuture)
-	addGrant.run('expired-duplicate', 'finite', 'third', past)
-	addGrant.run('indefinite', 'indefinite', null, future)
-	addGrant.run('never-expires', 'indefinite', 'first', null)
-	addGrant.run('expired', 'expired', null, past)
-	addGrant.run('later-expired', 'expired', 'first', laterPast)
+	addGrant.run('expired-manual', 'finite', null, past, 1)
+	addGrant.run('finite', 'finite', 'first', future, 0)
+	addGrant.run('longer', 'finite', 'second', laterFuture, 1)
+	addGrant.run('expired', 'expired', null, past, 0)
+	addGrant.run('later-expired', 'expired', 'first', laterPast, 1)
+	addGrant.run('indefinite', 'indefinite', null, null, 0)
+	addGrant.run('never-expires', 'indefinite', 'first', null, 0)
+	addGrant.run('finite-for-indefinite', 'indefinite', 'second', future, 1)
+	addGrant.run('manual', 'manual', null, laterFuture, 0)
+	addGrant.run('shorter', 'manual', 'first', future, 1)
+	addGrant.run('expired-duplicate', 'manual', 'second', past, 1)
+	addGrant.run('equal-expiry', 'manual', 'third', laterFuture, 0)
+	addGrant.run('unbounded', 'manual', 'fourth', null, 0)
 	db.exec(`
 		INSERT INTO grant_permissions (grant_id, permission) VALUES
-			('finite', 'secret:delete'),
-			('shorter', 'secret:use'),
+			('expired-manual', 'secret:delete'),
+			('finite', 'secret:use'),
 			('longer', 'secret:read_local'),
-			('expired-duplicate', 'secret:write'),
+			('expired', 'secret:use'),
+			('later-expired', 'secret:write'),
 			('indefinite', 'secret:use'),
 			('never-expires', 'secret:read_local'),
-			('expired', 'secret:use'),
-			('later-expired', 'secret:write');
+			('finite-for-indefinite', 'secret:delete'),
+			('manual', 'secret:use'),
+			('shorter', 'secret:delete'),
+			('expired-duplicate', 'secret:edit'),
+			('equal-expiry', 'secret:read_local'),
+			('unbounded', 'secret:write');
 	`)
 
 	db.exec(readFileSync(new URL(migration, directory), 'utf8'))
@@ -98,13 +108,14 @@ test('grant deduplication does not revive expired permissions and keeps the late
 	expect(
 		db
 			.prepare(
-				'SELECT id, expires_at FROM grants WHERE deleted_at IS NULL ORDER BY id',
+				'SELECT id, expires_at, allow_unmappable_credential_changes AS lock_exception FROM grants WHERE deleted_at IS NULL ORDER BY id',
 			)
 			.all(),
 	).toEqual([
-		{ id: 'expired', expires_at: laterPast },
-		{ id: 'finite', expires_at: laterFuture },
-		{ id: 'indefinite', expires_at: null },
+		{ id: 'expired', expires_at: past, lock_exception: 0 },
+		{ id: 'finite', expires_at: future, lock_exception: 1 },
+		{ id: 'indefinite', expires_at: null, lock_exception: 0 },
+		{ id: 'manual', expires_at: laterFuture, lock_exception: 0 },
 	])
 	expect(
 		db
@@ -120,6 +131,9 @@ test('grant deduplication does not revive expired permissions and keeps the late
 		{ grant_id: 'finite', permission: 'secret:use' },
 		{ grant_id: 'indefinite', permission: 'secret:read_local' },
 		{ grant_id: 'indefinite', permission: 'secret:use' },
+		{ grant_id: 'manual', permission: 'secret:read_local' },
+		{ grant_id: 'manual', permission: 'secret:use' },
+		{ grant_id: 'manual', permission: 'secret:write' },
 	])
 })
 
