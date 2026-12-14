@@ -32,7 +32,13 @@ const allowedSymbols = {
 		closure,
 		'credentials/credential-need-enforcement.ts',
 	],
-	readPublishedCredentialNeeds: [artifacts, closure, backfill],
+	readPublishedCredentialNeeds: [
+		artifacts,
+		closure,
+		backfill,
+		// The read-only inventory inspects raw closures without recovering snapshots.
+		'mcp/capabilities/admin/admin-package-credential-supplier-inventory.ts',
+	],
 	storePublishedCredentialNeeds: [
 		closure,
 		'package-runtime/package-credential-boundary.test-support.ts',
