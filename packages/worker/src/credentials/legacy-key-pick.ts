@@ -13,6 +13,7 @@ import {
 } from './credential-need-fit.ts'
 import type { SavedCredentialNeed } from './credential-needs.ts'
 import { CredentialRequestRefusedError } from './credential-request.ts'
+import { isRecordedCredentialPublisher } from './resolve-declared-credential-need.ts'
 
 export async function pickLegacyMappedKey(input: {
 	env: Env
@@ -97,10 +98,21 @@ export async function pickLegacyMappedKey(input: {
 			(credential) =>
 				credential.id === id &&
 				credential.kind === 'secret' &&
-				(reference.scope !== 'package' || credential.packageId === packageId) &&
-				(need?.supplier !== 'publisher' || credential.scope === 'org'),
+				(reference.scope !== 'package' || credential.packageId === packageId),
 		)
-	if (!selected || (need && !mappedCredentialFitsNeed(selected, need))) {
+	if (
+		!selected ||
+		(need && !mappedCredentialFitsNeed(selected, need)) ||
+		(need?.supplier === 'publisher' &&
+			selected.scope === 'personal' &&
+			(!packageId ||
+				!(await isRecordedCredentialPublisher({
+					db: env.APP_DB,
+					orgId: request.org.id,
+					packageId,
+					personId: request.actor.userId,
+				}))))
+	) {
 		throw new CredentialRequestRefusedError(
 			'invalid_request',
 			'This credential need requires one available Key mapping. Review the mapping or use credential(key).',

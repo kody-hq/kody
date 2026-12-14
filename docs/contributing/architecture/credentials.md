@@ -610,7 +610,8 @@ are the long-term design, not an interim step.
 
 - **Default mappings:** a package may store an ad hoc default mapping per need
   (need key to credential ids). Two layers: an org layer set by package managers
-  (org credentials only) and a per-person layer.
+  (org credentials, or the recorded publisher's own usable personal credential
+  for a publisher-supplied need) and a per-person layer.
 - **Trigger mappings:** each trigger instance (enablement) may override a need.
   Trigger credential picks are stored mappings that follow the enabler's
   default, then the org default, then the single usable credential. They are not

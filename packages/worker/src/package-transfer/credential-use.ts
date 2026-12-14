@@ -785,7 +785,10 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 					key.expired,
 				]),
 				credentials: credentialsDigest,
-				callerScopes: callerScopes ? (callerScopes.get(pkg.id) ?? []) : null,
+				callerScopes: callerScopes
+					? (callerScopes.byPackage.get(pkg.id) ?? [])
+					: null,
+				publisher: callerScopes?.publisherByPackage.get(pkg.id) ?? null,
 			}),
 		)}`
 	}
@@ -981,7 +984,7 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 								]),
 						)
 						const resolvedUses = new Map<string, PackageCredentialUseEntry>()
-						for (const scope of callerScopes.get(pkg.id) ?? []) {
+						for (const scope of callerScopes.byPackage.get(pkg.id) ?? []) {
 							const keys = new Map(scope.keysByPackage)
 							for (const needPackageId of needPackageIds) {
 								const resolution = resolveDeclaredCredentialNeed(
@@ -994,6 +997,8 @@ async function scanPackagesCredentialUseWithinBudget(input: {
 											? overrides.get(scope.enablementId)
 											: null,
 									},
+									scope.personId ===
+										callerScopes.publisherByPackage.get(pkg.id),
 								)
 								const credentials =
 									resolution.mapping?.status === 'ready'

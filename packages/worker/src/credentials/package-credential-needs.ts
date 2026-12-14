@@ -16,7 +16,11 @@ import {
 	loadCredentialMappings,
 	type CredentialMappingRow,
 } from './credential-mappings.ts'
-import { resolveDeclaredCredentialNeed } from './resolve-declared-credential-need.ts'
+import {
+	acceptsPublisherCredential,
+	isRecordedCredentialPublisher,
+	resolveDeclaredCredentialNeed,
+} from './resolve-declared-credential-need.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
 import { findNeedNearMisses } from './need-near-misses.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -40,6 +44,7 @@ function resolveNeedForCaller(
 	need: SavedCredentialNeed,
 	usable: ReadonlyArray<UsableCredential>,
 	rows: ReadonlyArray<CredentialMappingRow>,
+	isPublisher: boolean,
 ): {
 	status: NeedStatus
 	autoPick: string | null
@@ -52,10 +57,12 @@ function resolveNeedForCaller(
 	const layer = (target: 'mine' | 'org') =>
 		rows.find((row) => row.needKey === need.key && row.target.target === target)
 			?.credentialIds ?? null
-	const resolution = resolveDeclaredCredentialNeed(need, usable, {
-		mine: layer('mine'),
-		org: layer('org'),
-	})
+	const resolution = resolveDeclaredCredentialNeed(
+		need,
+		usable,
+		{ mine: layer('mine'), org: layer('org') },
+		isPublisher,
+	)
 	const stored = resolution.mapping
 	if (stored?.status === 'ready') {
 		const [first] = stored.credentials
@@ -108,7 +115,7 @@ export async function describePackageCredentialNeeds(input: {
 			}),
 		)
 		if (needs.length === 0) return []
-		const [usable, rows] = await Promise.all([
+		const [usable, rows, isPublisher] = await Promise.all([
 			listUsableCredentials({
 				env: input.env,
 				request: input.request,
@@ -121,48 +128,49 @@ export async function describePackageCredentialNeeds(input: {
 				packageId: input.packageId,
 				personId: input.request.actor?.userId ?? null,
 			}),
+			needs.some((need) => need.supplier === 'publisher') &&
+				isRecordedCredentialPublisher({
+					db: input.env.APP_DB,
+					orgId: input.request.org.id,
+					packageId: input.packageId,
+					personId: input.request.actor?.userId ?? null,
+				}),
 		])
 		return needs.map((need) => {
-			const resolution = resolveNeedCandidates(need, usable)
-			const forCaller = resolveNeedForCaller(need, usable, rows)
+			const candidates = usable.filter((credential) =>
+				acceptsPublisherCredential(need, credential, isPublisher),
+			)
+			const resolution = resolveNeedCandidates(need, candidates)
+			const forCaller = resolveNeedForCaller(need, usable, rows, isPublisher)
 			return {
 				...need,
 				...forCaller,
 				// Provider matches only. Same-kind credentials with no provider
 				// are counted, not listed, so a GitHub need does not list every
 				// unlabeled Key.
-				possibleMatchCount: resolution.possibleMatches.filter(
-					(option) => need.supplier !== 'publisher' || option.scope === 'org',
-				).length,
-				yourOptions: resolution.candidates
-					.filter(
-						(option) => need.supplier !== 'publisher' || option.scope === 'org',
-					)
-					.map((option) => ({
-						name: option.name,
-						scope: option.scope,
-						...(option.scope === 'org' && input.request.org.slug
-							? { org: input.request.org.slug }
-							: {}),
-						hosts: option.hosts,
-					})),
+				possibleMatchCount: resolution.possibleMatches.length,
+				yourOptions: resolution.candidates.map((option) => ({
+					name: option.name,
+					scope: option.scope,
+					...(option.scope === 'org' && input.request.org.slug
+						? { org: input.request.org.slug }
+						: {}),
+					hosts: option.hosts,
+				})),
 				// A default mapped to none on purpose wins over any fix here.
 				nearMisses:
 					forCaller.status === 'unbound' && forCaller.source === 'auto'
-						? findNeedNearMisses(
-								need,
-								need.supplier === 'publisher'
-									? usable.filter((credential) => credential.scope === 'org')
-									: usable,
-							).map(({ credential, reason, hint }) => ({
-								id: credential.id,
-								name: credential.name,
-								scope: credential.scope,
-								kind: credential.kind,
-								provider: credential.provider,
-								reason,
-								hint,
-							}))
+						? findNeedNearMisses(need, candidates).map(
+								({ credential, reason, hint }) => ({
+									id: credential.id,
+									name: credential.name,
+									scope: credential.scope,
+									kind: credential.kind,
+									provider: credential.provider,
+									reason,
+									hint,
+								}),
+							)
 						: [],
 			}
 		})

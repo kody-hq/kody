@@ -24,9 +24,11 @@ opt-in `url`, `login` and `signing` kinds.
 - Hosted and `--local` runs resolve identically on the host; values never reach
   the local machine.
 - Supplier-aware needs (`supplier: "publisher" | "executor"`, `required` valid
-  only for executor, default `true`): publisher needs take org mappings only;
-  executor needs take visitor grant mappings only in package-app consent, never
-  org mappings or fallback for a visitor. Legacy needs are unchanged.
+  only for executor, default `true`): publisher needs take only the org mapping
+  layer. A package manager can map an org credential, or, if they are also the
+  recorded publisher, their own personal credential usable in this org. executor
+  needs take visitor grant mappings only in package-app consent, never org
+  mappings or fallback for a visitor. Legacy needs are unchanged.
 
 ## Vocabulary
 
@@ -35,7 +37,7 @@ opt-in `url`, `login` and `signing` kinds.
 | Need              | One key of a package's `kody.credentials` closure (`key`, optional `kind`, `provider`, `description`, `multiple`, `supplier`, `required`).                         |
 | Credential ref    | `{ id, name, scope, kind }`. `scope` is `org` (owned by the org) or `personal` (the viewer's own credential granted to this org).                                  |
 | Mapping           | The ordered credential refs chosen for one need. `[]` means "none on purpose". At most one ref unless the need is `multiple` (then at most 16).                    |
-| Default mapping   | A package's ad hoc default for one need. Two layers: `org` (set by a package manager, org credentials only) and `mine` (the viewer's own override).                |
+| Default mapping   | A package's ad hoc default for one need. Two layers: `org` (set by a package manager; see publisher exception above) and `mine` (the viewer's own override).       |
 | Trigger instance  | One declared trigger of a package as one person runs it: a schedule (`cron`, `kody.jobs`), a `subscription` topic, or a minted `webhook`. Backed by an enablement. |
 | Trigger mapping   | A per-instance override for one need. A need with no override inherits the enabler's default mapping.                                                              |
 | Effective mapping | What a run would use for a need right now, with where it came from.                                                                                                |
@@ -54,12 +56,12 @@ Steps 2 and 3 read the run's entry package even when a dependency calls (the
 caller if it is an entry, else the first entry whose pinned closure has the key;
 amendment 2026-10-27). Ad hoc code skips them.
 
-| Supplier and run                                           | Resolution                                                                                                                                              |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `publisher`, package-owned run                             | Org mapping, then existing publisher resolution rules.                                                                                                  |
-| `publisher`, visitor run through `credential.visitor(key)` | Refused with `credential_denied` and `Credential need "<key>" is supplied by the publisher; use credential("<key>")`.                                   |
-| `executor`, direct or trigger run                          | Existing call, trigger, default, and auto-resolution order.                                                                                             |
-| `executor`, package-app visitor run                        | Only the credential IDs in the visitor's live grant mapping for that need. There is no publisher, personal-default, org-mapping, or automatic fallback. |
+| Supplier and run                                           | Resolution                                                                                                                                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publisher`, package-owned run                             | Org mapping, then auto-resolution. Both can use the recorded publisher's own personal credentials when running as that person. Legacy stored overrides still take precedence. |
+| `publisher`, visitor run through `credential.visitor(key)` | Refused with `credential_denied` and `Credential need "<key>" is supplied by the publisher; use credential("<key>")`.                                                         |
+| `executor`, direct or trigger run                          | Existing call, trigger, default, and auto-resolution order.                                                                                                                   |
+| `executor`, package-app visitor run                        | Only the credential IDs in the visitor's live grant mapping for that need. There is no publisher, personal-default, org-mapping, or automatic fallback.                       |
 
 With supplier-aware semantics off, supplier and required change nothing. With
 them on, violating writes are refused:

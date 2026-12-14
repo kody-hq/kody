@@ -97,7 +97,7 @@ export function mappingOptions(
 	) {
 		return webhook.credentials
 	}
-	return org
+	return org && need.supplier !== 'publisher'
 		? need.options.filter((option) => option.scope === 'org')
 		: need.options
 }

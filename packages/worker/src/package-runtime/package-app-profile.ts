@@ -23,6 +23,9 @@ import {
 	type OrgResource,
 	type SurfacePermission,
 } from '#worker/authorization/authorize.ts'
+import { resourceGrantKey } from '#worker/authorization/access-compile.ts'
+import { credentialPermissionFamily } from '#worker/credentials/credential-ids.ts'
+import { listPersonalCredentialCandidates } from '#worker/credentials/personal-credentials.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getActiveStableUserRolesAndPermissions } from '#worker/identity/permissions-db.ts'
 import {
@@ -305,7 +308,27 @@ export async function loadPublisherAccess(input: {
 		publisherId: input.publisherId,
 	})
 	if (!request) return null
-	return await computeEffectivePermissions({ env: input.env, request })
+	const [access, personal] = await Promise.all([
+		computeEffectivePermissions({ env: input.env, request }),
+		listPersonalCredentialCandidates({
+			db: input.env.APP_DB,
+			orgId: request.org.id,
+			actorPersonId: request.actor?.userId ?? null,
+		}),
+	])
+	if (personal.length === 0) return access
+	const resourcePermissions = new Map(access.resourcePermissions)
+	for (const credential of personal) {
+		const key = resourceGrantKey('credential', credential.id)
+		resourcePermissions.set(
+			key,
+			new Set<OrgPermission>([
+				...(resourcePermissions.get(key) ?? []),
+				`${credentialPermissionFamily(credential.kind)}:use`,
+			]),
+		)
+	}
+	return { ...access, resourcePermissions }
 }
 
 const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_profile_id, name,
