@@ -426,7 +426,16 @@ test('the creation link saves Key, URL, and login credentials from their prefill
 	await urlPane
 		.getByRole('textbox', { name: 'Description' })
 		.fill('URL metadata update')
+	const metadataSave = page.waitForRequest(
+		(request) =>
+			request.method() === 'POST' &&
+			request.url().includes('/_serverFn/') &&
+			request.postData()?.includes('URL metadata update') === true,
+	)
 	await urlPane.getByRole('button', { name: 'Save', exact: true }).click()
+	expect((await metadataSave).postData()?.includes('api.telegram.org')).toBe(
+		true,
+	)
 	await expect(urlPane.getByText('URL metadata update')).toBeVisible()
 	await page.reload()
 	await expect(urlPane.getByText('api.telegram.org')).toBeVisible()

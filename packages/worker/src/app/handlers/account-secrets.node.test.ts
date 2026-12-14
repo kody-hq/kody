@@ -1196,6 +1196,11 @@ test('account secrets save keeps an opt-in credential hosts when the form sends 
 		inject: { kind: 'header', name: 'Authorization', format: 'Bearer {value}' },
 		placement: null,
 	})
+	mockModule.saveSecret.mockResolvedValueOnce({
+		...makeSecret('webhook'),
+		kind: 'url',
+		allowedHosts: ['hooks.example.com'],
+	})
 	mockModule.setSecretAllowedHosts.mockClear()
 	const response = await createHandler()(
 		postRequest({
@@ -1210,6 +1215,12 @@ test('account secrets save keeps an opt-in credential hosts when the form sends 
 		}),
 	)
 	expect(response.status).toBe(200)
+	expect(response.data).toMatchObject({
+		selectedSecret: {
+			allowedHosts: ['hooks.example.com'],
+			sitesBoundToValue: true,
+		},
+	})
 	expect(mockModule.saveSecret.mock.lastCall?.[0].credential).toBeUndefined()
 	expect(mockModule.setSecretAllowedHosts).not.toHaveBeenCalled()
 })
