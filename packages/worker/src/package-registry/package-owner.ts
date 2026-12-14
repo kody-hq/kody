@@ -5,6 +5,10 @@ import type {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import {
+	backgroundTeamOrgBinding,
+	type RequestOrgBinding,
+} from '#worker/request-context/request-context.ts'
 import { getMcpUserPackageScope } from './user-scope.ts'
 
 /**
@@ -22,7 +26,7 @@ export type PackageOwnerContext = {
 	ownerEmail: string
 	actorUserId: PersonId
 	/** Actor's personal org id (stamped when available). */
-	actorPersonalOrgId: OwnerId
+	actorPersonalOrgId: OwnerId | null
 }
 
 /**
@@ -32,10 +36,16 @@ export type PackageOwnerContext = {
  */
 export async function resolvePackageOwnerContext(
 	env: Pick<Env, 'APP_DB'>,
-	input: { user: McpUserContext; request: RequestContext },
+	input: {
+		user: McpUserContext & { [backgroundTeamOrgBinding]?: RequestOrgBinding }
+		request: RequestContext
+	},
 ): Promise<PackageOwnerContext> {
 	const { user, request } = input
-	const actorPersonalOrgId = personalOrgIdForPerson(user)
+	const actorPersonalOrgId =
+		user[backgroundTeamOrgBinding]?.org.id === request.org.id
+			? null
+			: personalOrgIdForPerson(user)
 	const isPersonalOrg = request.org.id === actorPersonalOrgId
 	// A personal org's package scope is the (permanent) username.
 	const ownerScope = isPersonalOrg

@@ -21,6 +21,10 @@ import {
 	inheritRequest,
 } from '#worker/request-context/request-context.ts'
 import { resolveScheduledJobRunRequest } from '#worker/jobs/execution-safety.ts'
+import {
+	packageOwnerEntitlementEmail,
+	resolvePackageOwnerContext,
+} from '#worker/package-registry/package-owner.ts'
 
 async function withoutBlankStampFallback(run: () => Promise<void>) {
 	const key = Symbol.for('kody.blankPersonalOrgIdFallback')
@@ -173,6 +177,23 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 			membership: { role: 'member' },
 		})
 		expect(publish.user?.personalOrgId).toBeUndefined()
+		const owner = await resolvePackageOwnerContext(env, {
+			user: publish.user!,
+			request: publish.request!,
+		})
+		expect(owner).toMatchObject({
+			ownerUserId: orgId,
+			ownerScope: slug,
+			actorPersonalOrgId: null,
+		})
+		expect(packageOwnerEntitlementEmail(owner)).toBeNull()
+		const { [backgroundTeamOrgBinding]: _binding, ...unstamped } = user
+		await expect(
+			resolvePackageOwnerContext(env, {
+				user: unstamped,
+				request: publish.request!,
+			}),
+		).rejects.toThrow(/Missing stamped personalOrgId/)
 
 		const storedJobUser: typeof user = JSON.parse(JSON.stringify(user))
 		expect(storedJobUser[backgroundTeamOrgBinding]).toBeUndefined()
