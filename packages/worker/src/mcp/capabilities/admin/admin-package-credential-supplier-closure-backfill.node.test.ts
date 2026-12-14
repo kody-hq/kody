@@ -60,6 +60,7 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	}
 	const updated = { ...need, supplier: 'executor', required: false }
 	const inherited = { ...need, key: 'other', from: '@fixture/dependency' }
+	const legacy = { ...need, key: 'legacy', ownerCredentialForVisitors: true }
 	const manifestContent = JSON.stringify({
 		name: '@fixture/example',
 		kody: {
@@ -69,6 +70,10 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 					description: need.description,
 					supplier: 'executor',
 					required: false,
+				},
+				legacy: {
+					description: legacy.description,
+					ownerCredentialForVisitors: true,
 				},
 			},
 		},
@@ -84,6 +89,7 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 			JSON.stringify([
 				publishedCommit === 'latest' ? need : updated,
 				inherited,
+				legacy,
 			]),
 		)
 	}
@@ -109,7 +115,11 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	})
 	expect(put).toHaveBeenCalledTimes(1)
 	expect(put.mock.calls[0]?.[0]).toBe(latestKey)
-	expect(JSON.parse(String(store.get(latestKey)))).toEqual([updated, inherited])
+	expect(JSON.parse(String(store.get(latestKey)))).toEqual([
+		updated,
+		inherited,
+		legacy,
+	])
 	expect(store.get(servingKey)).toBe(before.get(servingKey))
 	await expect(repair(false)).resolves.toMatchObject({
 		counts: { updated: 0, skipped: 2, errors: 0 },

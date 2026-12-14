@@ -47,20 +47,16 @@ async function repairVersion(input: Version, dryRun: boolean) {
 		!isRecord(parsed.kody.credentials)
 	)
 		return 'skipped'
-	if (
-		!Object.values(parsed.kody.credentials).some(
-			(slot) =>
-				isRecord(slot) &&
-				(slot.supplier === 'publisher' || slot.supplier === 'executor'),
-		)
+	const explicitKeys = Object.entries(parsed.kody.credentials).flatMap(
+		([key, slot]) =>
+			isRecord(slot) &&
+			(slot.supplier === 'publisher' || slot.supplier === 'executor')
+				? [key]
+				: [],
 	)
-		return 'skipped'
+	if (explicitKeys.length === 0) return 'skipped'
 	const { kody } = parseAuthoredPackageJson({ content, mode: 'published' })
 	if (kody.invalidCredentialSlots) return 'errors'
-	const suppliers = Object.entries(kody.credentials ?? {}).filter(
-		([, slot]) => slot.supplier,
-	)
-	if (suppliers.length === 0) return 'skipped'
 	const raw = await readPublishedCredentialNeeds(input)
 	if (raw === null) return 'skipped'
 	if (!Array.isArray(raw) || !readStoredCredentialNeeds(raw)) return 'errors'
@@ -69,10 +65,12 @@ async function repairVersion(input: Version, dryRun: boolean) {
 		string,
 		{ supplier: 'publisher' | 'executor'; required?: boolean }
 	>()
-	for (const [key, slot] of suppliers) {
+	for (const key of explicitKeys) {
+		const slot = kody.credentials?.[key]
+		const supplier = slot?.supplier
+		if (!supplier) return 'errors'
 		const matches = raw.filter((entry) => isRecord(entry) && entry.key === key)
 		const entry: unknown = matches[0]
-		const supplier = slot.supplier!
 		if (
 			matches.length !== 1 ||
 			!isRecord(entry) ||
