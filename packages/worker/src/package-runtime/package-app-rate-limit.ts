@@ -8,6 +8,14 @@ const packageAppRateLimitBounds = {
 	keyMaxLength: 256,
 } as const
 
+const edgeProfiles = {
+	'7:60': 'PACKAGE_APP_EDGE_RATE_LIMIT_7_60',
+	'20:60': 'PACKAGE_APP_EDGE_RATE_LIMIT_20_60',
+	'500:60': 'PACKAGE_APP_EDGE_RATE_LIMIT_500_60',
+} as const
+
+type EdgeProfileBinding = (typeof edgeProfiles)[keyof typeof edgeProfiles]
+
 async function hashKey(key: string) {
 	const digest = await crypto.subtle.digest(
 		'SHA-256',
@@ -92,6 +100,7 @@ export class PackageAppRateLimitBucket extends DurableObject {
 
 export async function checkPackageAppRateLimit(input: {
 	buckets: DurableObjectNamespace<PackageAppRateLimitBucket>
+	edge?: Partial<Record<EdgeProfileBinding, RateLimit>>
 	packageId: string
 	key: unknown
 	limit: unknown
@@ -114,6 +123,23 @@ export async function checkPackageAppRateLimit(input: {
 	}
 	const limit = input.limit as number
 	const windowSeconds = input.windowSeconds as number
+	const profile = `${limit}:${windowSeconds}`
+	const edge = Object.hasOwn(edgeProfiles, profile)
+		? input.edge?.[edgeProfiles[profile as keyof typeof edgeProfiles]]
+		: undefined
+	if (edge) {
+		const { success } = await edge.limit({
+			key: `package-app:${input.packageId}:${await hashKey(input.key)}`,
+		})
+		return {
+			allowed: success,
+			remaining: 0,
+			resetAt: new Date(
+				(input.nowMilliseconds ?? Date.now()) + windowSeconds * 1000,
+			).toISOString(),
+			retryAfterSeconds: success ? null : windowSeconds,
+		}
+	}
 	const now = Math.floor((input.nowMilliseconds ?? Date.now()) / 1000)
 	const windowStart = Math.floor(now / windowSeconds) * windowSeconds
 	const resetAtMs = (windowStart + windowSeconds) * 1000

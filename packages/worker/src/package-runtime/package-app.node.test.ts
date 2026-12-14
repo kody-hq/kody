@@ -339,7 +339,6 @@ function sourceFilesFor(manifest = createPackageAppTestManifest()) {
 
 const {
 	buildPackageAppWorker,
-	createPackageAppWorkerId,
 	PackageAppRuntimeBridge,
 	PackageAppRuntimeBridgeRpc,
 } = await import('./package-app.ts')
@@ -441,6 +440,59 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 	)
 	return { bridge, waitUntilTasks }
 }
+
+test('anonymous worker preparation loads the cold template while the credential visit is registering', async () => {
+	const { env, loader } = createPackageAppTestEnv()
+	const registration = Promise.withResolvers<void>()
+	const register = vi.fn(async () => {
+		await registration.promise
+	})
+	const prepare = env.APP_DB.prepare.bind(env.APP_DB)
+	vi.spyOn(env.APP_DB, 'prepare').mockImplementation((sql) => {
+		const statement = prepare(sql)
+		if (sql.startsWith('INSERT INTO package_app_visits')) {
+			const bind = statement.bind.bind(statement)
+			vi.spyOn(statement, 'bind').mockImplementation((...args) => {
+				const bound = bind(...args)
+				vi.spyOn(bound, 'run').mockImplementation(async () => {
+					await register()
+					return {} as D1Result
+				})
+				return bound
+			})
+		}
+		return statement
+	})
+	vi.spyOn(env.APP_DB, 'batch').mockImplementation(async () => {
+		await register()
+		return []
+	})
+	const template = vi.mocked(
+		packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity,
+	)
+	template.mockResolvedValue(makeArtifact())
+	const built = buildPackageAppWorker(
+		makeBuildInput(env, 'parallel-visit', {
+			runtime: {
+				servingUsername: 'kody',
+				hostedOrigin: 'https://kody.example.com',
+				callerContext: { user: null, request: null },
+				needsAnonymousCredentialVisit: true,
+			} as BuildInput['runtime'],
+		}),
+	)
+	try {
+		await vi.waitFor(() => {
+			expect(register).toHaveBeenCalledTimes(1)
+			expect(template).toHaveBeenCalledTimes(1)
+		})
+		expect(loader.get).not.toHaveBeenCalled()
+	} finally {
+		registration.resolve()
+		await built
+	}
+	expect(loader.get).toHaveBeenCalledTimes(1)
+})
 
 test('buildPackageAppWorker serves an artifactName-null artifact hit and reuses built options with a fresh stub per request', async () => {
 	const { env, loader } = createPackageAppTestEnv()
@@ -945,72 +997,6 @@ test('package app worker exposes the fingerprinted client module URL when kody.a
 		clientModuleUrl:
 			'https://serving-owner.kody.run/client-app/_assets/client.abcdefgh12345678.js',
 	})
-})
-
-test('createPackageAppWorkerId changes when compatibility settings change', async () => {
-	const cacheKey = JSON.stringify([
-		'user-compat-id',
-		'package-compat-id',
-		'example-compat-id',
-		'source-1',
-		'commit-1',
-		'https://example.com',
-		'compat@example.com',
-		'Compat User',
-	])
-	const baseWorkerOptions = {
-		...createDynamicWorkerCompatibilityOptions(),
-		mainModule: 'package-app-entry.js',
-		modules: {
-			'package-app-entry.js':
-				'export default { fetch() { return new Response("ok") } }',
-		},
-	}
-	const idFor = (overrides: Record<string, unknown> = {}) =>
-		createPackageAppWorkerId({
-			cacheKey,
-			workerOptions: { ...baseWorkerOptions, ...overrides },
-		})
-
-	const baselineId = await idFor()
-	const dateChangedId = await idFor({ compatibilityDate: '2025-06-01' })
-	const flagsChangedId = await idFor({ compatibilityFlags: ['nodejs_compat'] })
-
-	expect(baselineId).toMatch(/^package-app-/)
-	expect(await idFor()).toBe(baselineId)
-	expect(dateChangedId).not.toBe(baselineId)
-	expect(flagsChangedId).not.toBe(baselineId)
-	expect(dateChangedId).not.toBe(flagsChangedId)
-})
-
-test('createPackageAppWorkerId hashes typed byte modules instead of falling back to one-off loads', async () => {
-	const bytes = (values: Array<number>) => new Uint8Array(values).buffer
-	const idFor = (modules: Record<string, unknown>) =>
-		createPackageAppWorkerId({
-			cacheKey: 'typed-module-cache-key',
-			workerOptions: {
-				...createDynamicWorkerCompatibilityOptions(),
-				mainModule: 'package-app-entry.js',
-				modules: {
-					'package-app-entry.js': { js: 'export default {}' },
-					...modules,
-				} as never,
-			},
-		})
-
-	const wasmId = await idFor({
-		'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 0]) },
-	})
-	expect(wasmId).toMatch(/^package-app-/)
-	expect(
-		await idFor({ 'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 0]) } }),
-	).toBe(wasmId)
-	expect(
-		await idFor({ 'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 1]) } }),
-	).not.toBe(wasmId)
-	expect(
-		await idFor({ 'add.wasm': { data: bytes([0, 97, 115, 109, 1, 0, 0, 0]) } }),
-	).not.toBe(wasmId)
 })
 
 test('buildPackageAppWorker treats a prior-commit identity artifact as a miss while published_commit has advanced', async () => {

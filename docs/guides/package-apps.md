@@ -1610,6 +1610,16 @@ leased to an idle isolate can make a check deny slightly early, and `remaining`
 is an estimate while leases are outstanding. Low limits check the counter every
 time.
 
+For latency-sensitive, best-effort throttling, pass `edge: true` with a
+supported profile: 7, 20, or 500 requests per 60 seconds. Cloudflare enforces
+these limits per location, with no Durable Object call. Do not use this mode for
+strict quotas. On the edge path, `remaining` is always `0` because Cloudflare
+doesn't expose the count; `resetAt` and any `retryAfterSeconds` estimate a full
+window, not the actual reset. Unsupported profiles or runtimes without the
+binding use the Durable Object counter, which does not count requests handled by
+the edge binding. Switching between paths can allow additional requests within
+the same window.
+
 ```ts
 const result = await kody.appRateLimit({
 	key: 'daily-export',

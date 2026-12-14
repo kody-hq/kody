@@ -398,10 +398,12 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 		key?: unknown
 		limit?: unknown
 		windowSeconds?: unknown
+		edge?: unknown
 	}) {
 		const measurement = packageAppLimiterTiming.getStore()
 		return await checkPackageAppRateLimit({
 			buckets: this.env.PACKAGE_APP_RATE_LIMIT_BUCKET,
+			edge: input?.edge === true ? this.env : undefined,
 			packageId: this.ctx.props.packageId,
 			key: input?.key,
 			limit: input?.limit,

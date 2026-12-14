@@ -1712,10 +1712,15 @@ export async function buildPackageAppWorker(input: {
 						}
 					},
 				}),
-			),
-		)
-		await pushServerTiming(input.serverTiming, 'appLoaderWasmPolicy', () =>
-			assertWorkerModulesWasmAllowed(input.env, build.template.options.modules),
+			).then(async (build) => {
+				await pushServerTiming(input.serverTiming, 'appLoaderWasmPolicy', () =>
+					assertWorkerModulesWasmAllowed(
+						input.env,
+						build.template.options.modules,
+					),
+				)
+				return build
+			}),
 		)
 		// Acquire the request-bound stub before claiming the day. A failed
 		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry

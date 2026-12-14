@@ -246,6 +246,21 @@
 			// packages/worker/src/package-runtime/package-app-default-rate-limit.ts.
 			"ratelimits": [
 				{
+					"name": "PACKAGE_APP_EDGE_RATE_LIMIT_7_60",
+					"namespace_id": "1013",
+					"simple": { "limit": 7, "period": 60 },
+				},
+				{
+					"name": "PACKAGE_APP_EDGE_RATE_LIMIT_20_60",
+					"namespace_id": "1014",
+					"simple": { "limit": 20, "period": 60 },
+				},
+				{
+					"name": "PACKAGE_APP_EDGE_RATE_LIMIT_500_60",
+					"namespace_id": "1015",
+					"simple": { "limit": 500, "period": 60 },
+				},
+				{
 					"name": "PACKAGE_APP_RATE_LIMITER",
 					"namespace_id": "1009",
 					"simple": {
@@ -506,6 +521,21 @@
 			// app); mirrors packageAppWriteRateLimit in
 			// packages/worker/src/package-runtime/package-app-default-rate-limit.ts.
 			"ratelimits": [
+				{
+					"name": "PACKAGE_APP_EDGE_RATE_LIMIT_7_60",
+					"namespace_id": "1016",
+					"simple": { "limit": 7, "period": 60 },
+				},
+				{
+					"name": "PACKAGE_APP_EDGE_RATE_LIMIT_20_60",
+					"namespace_id": "1017",
+					"simple": { "limit": 20, "period": 60 },
+				},
+				{
+					"name": "PACKAGE_APP_EDGE_RATE_LIMIT_500_60",
+					"namespace_id": "1018",
+					"simple": { "limit": 500, "period": 60 },
+				},
 				{
 					"name": "PACKAGE_APP_RATE_LIMITER",
 					"namespace_id": "1010",
