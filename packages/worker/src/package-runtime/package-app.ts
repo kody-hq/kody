@@ -92,6 +92,7 @@ import {
 	loadPublishedBundleArtifactByIdentity,
 	loadPublishedPackageAppWorkerTemplate,
 	persistPublishedBundleArtifact,
+	prefetchPublishedPackageAppTemplateIndex,
 } from './published-bundle-artifacts.ts'
 import { createPublishedPackagePromiseCache } from '#worker/package-registry/published-package-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -915,6 +916,7 @@ export function prefetchPackageAppBuild(input: {
 	userId: OwnerId
 	savedPackage: { id: string; kodyId: string; name: string; sourceId: string }
 	publishedCommit: string
+	sourceRead?: Promise<EntitySourceRow>
 	manifest: Promise<{ manifest: AuthoredPackageJson; source: EntitySourceRow }>
 	serverTiming?: Array<ServerTimingEntry>
 	runtime: {
@@ -955,34 +957,47 @@ export function prefetchPackageAppBuild(input: {
 		publishedCommit: input.publishedCommit,
 	})
 	rawApp.catch(() => {}) // Observed by the indexed template reader.
+	const isPinnedSource = (source: EntitySourceRow) =>
+		source.user_id === input.userId &&
+		source.id === input.savedPackage.sourceId &&
+		source.published_commit === input.publishedCommit
+	const indexRead = input.sourceRead?.then((source) => {
+		if (!isPinnedSource(source)) return
+		return prefetchPublishedPackageAppTemplateIndex({
+			env: input.env,
+			userId: input.userId,
+			sourceId: source.id,
+			publishedCommit: input.publishedCommit,
+		})
+	})
+	indexRead?.catch(() => {}) // Observed by the indexed template reader.
 	const diagnostics: Array<() => void> = []
 	let consumed = false
 	function report(emit: () => void) {
 		if (consumed) emit()
 		else diagnostics.push(emit)
 	}
-	const publishedTemplate = input.manifest.then(({ manifest, source }) => {
-		if (
-			source.user_id !== input.userId ||
-			source.id !== input.savedPackage.sourceId ||
-			source.published_commit !== input.publishedCommit
-		) {
-			return undefined
-		}
-		return loadPackageAppTemplate({
-			...input,
-			manifest,
-			savedPackage: {
-				sourceId: source.id,
-				publishedCommit: source.published_commit,
-			},
-			rawApp,
-			diagnostics: {
-				warn: (...args: Array<unknown>) => report(() => console.warn(...args)),
-				info: (...args: Array<unknown>) => report(() => console.info(...args)),
-			},
-		})
-	})
+	const publishedTemplate = input.manifest.then(
+		async ({ manifest, source }) => {
+			if (!isPinnedSource(source)) return undefined
+			return loadPackageAppTemplate({
+				...input,
+				manifest,
+				savedPackage: {
+					sourceId: source.id,
+					publishedCommit: source.published_commit,
+				},
+				rawApp,
+				prefetchedIndex: await indexRead,
+				diagnostics: {
+					warn: (...args: Array<unknown>) =>
+						report(() => console.warn(...args)),
+					info: (...args: Array<unknown>) =>
+						report(() => console.info(...args)),
+				},
+			})
+		},
+	)
 	publishedTemplate.catch(() => {}) // Observed by the build if admitted.
 	return {
 		cacheKey,
@@ -1394,6 +1409,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
 	rawApp?: Promise<unknown>
+	prefetchedIndex?: ReturnType<typeof prefetchPublishedPackageAppTemplateIndex>
 	diagnostics?: Pick<Console, 'warn' | 'info'>
 }): Promise<{
 	bundled: ReturnType<typeof servePublishedAppArtifact> | null
@@ -1411,6 +1427,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 		appEntry,
 		clientEntry: getPackageAppClientEntryPath(input.manifest),
 		...(input.rawApp && { rawApp: input.rawApp }),
+		prefetchedIndex: input.prefetchedIndex,
 		diagnostics: input.diagnostics,
 	})
 	const app =

@@ -32,6 +32,7 @@ import {
 	getPublishedBundleArtifactByIdentity,
 	listPublishedBundleArtifactsByIdentities,
 	listPublishedBundleArtifactsBySourceId,
+	listPublishedPackageAppTemplateIndexRows,
 	publishedBundleArtifactIdentityKey,
 	type PublishedBundleArtifactIdentity,
 	type PublishedBundleArtifactRecord,
@@ -185,12 +186,34 @@ export async function loadPublishedBundleArtifactByIdentity(input: {
 	})
 }
 
+export function prefetchPublishedPackageAppTemplateIndex(input: {
+	env: Env
+	userId: string
+	sourceId: string
+	publishedCommit: string
+}) {
+	const pending = listPublishedPackageAppTemplateIndexRows(
+		input.env.APP_DB,
+		input,
+	)
+	pending.catch(() => {}) // The template verifier awaits this if it needs the index.
+	return {
+		userId: input.userId,
+		sourceId: input.sourceId,
+		publishedCommit: input.publishedCommit,
+		pending,
+	}
+}
+
 export async function loadPublishedPackageAppWorkerTemplate(
 	input: Omit<
 		Parameters<typeof readPackageAppWorkerTemplate>[0],
 		'verify' | 'verifyClient'
 	> & {
 		userId: string
+		prefetchedIndex?: ReturnType<
+			typeof prefetchPublishedPackageAppTemplateIndex
+		>
 	},
 ) {
 	// One owner-scoped index snapshot verifies both payloads while KV hydration
@@ -208,10 +231,16 @@ export async function loadPublishedPackageAppWorkerTemplate(
 				entryPoint: normalizeEntryPoint(input.clientEntry),
 			}
 		: null
-	const index = listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
-		userId: input.userId,
-		identities: client ? [app, client] : [app],
-	})
+	const prefetch = input.prefetchedIndex
+	const index =
+		prefetch?.userId === input.userId &&
+		prefetch.sourceId === input.sourceId &&
+		prefetch.publishedCommit === input.publishedCommit
+			? prefetch.pending
+			: listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
+					userId: input.userId,
+					identities: client ? [app, client] : [app],
+				})
 	index.catch(() => {}) // Observed by verification when either payload exists.
 	async function indexed(identity: PublishedBundleArtifactIdentity) {
 		return (await index).get(publishedBundleArtifactIdentityKey(identity))

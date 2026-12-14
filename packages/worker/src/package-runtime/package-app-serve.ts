@@ -1835,6 +1835,7 @@ async function servePackageAppRequestWithId(input: {
 						userId: owner.userId,
 						savedPackage,
 						publishedCommit,
+						sourceRead,
 						manifest: manifestRead,
 						serverTiming,
 						runtime: {
