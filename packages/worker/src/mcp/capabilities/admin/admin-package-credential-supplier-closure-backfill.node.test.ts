@@ -35,6 +35,9 @@ function setupBackfill() {
 	for (const migration of [
 		'0449-package-app-credential-needs.sql',
 		'0450-package-app-credential-needs-write-locks.sql',
+		'0436-org-transfer-staging.sql',
+		'0437-org-transfer-artifacts.sql',
+		'0439-org-transfer-reconciliation.sql',
 	]) {
 		db.exec(
 			readFileSync(
@@ -43,6 +46,7 @@ function setupBackfill() {
 			),
 		)
 	}
+	db.exec('PRAGMA query_only = ON')
 	const { kv, store } = createMemoryKvNamespace()
 	const put = vi.spyOn(kv, 'put')
 	const remove = vi.spyOn(kv, 'delete')

@@ -53,6 +53,12 @@ const appTablesWithSeparateLifecycles = [
 	'feature_flag_repo_overrides',
 	'feature_flags',
 	'file_storage_default_quota',
+	// Transfer staging, cleanup, and publication own these rows.
+	'org_transfer_artifact_batches',
+	'org_transfer_artifact_plans',
+	'org_transfer_artifact_publications',
+	'org_transfer_staged_resources',
+	'org_transfer_staging',
 	// Admission purges or prunes snapshot keys, and the revision is a global counter.
 	'package_app_admission_cache_keys',
 	'package_app_admission_cache_revision',
