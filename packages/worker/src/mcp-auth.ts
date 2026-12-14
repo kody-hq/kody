@@ -88,13 +88,13 @@ type OAuthExecutionContext = ExecutionContext & {
  */
 export function mcpProtectedResourceMetadataUrl(
 	origin: string,
-	orgSlug?: string | null,
+	resourceSearch?: string,
 ) {
 	const url = new URL(
 		`${protectedResourceMetadataPath}${mcpResourcePath}`,
 		origin,
 	)
-	if (orgSlug) url.searchParams.set('org', orgSlug)
+	if (resourceSearch) url.search = resourceSearch
 	return url.href
 }
 
@@ -104,10 +104,10 @@ export function mcpProtectedResourceMetadataUrl(
  */
 export function buildProtectedResourceMetadata(
 	origin: string,
-	orgSlug?: string,
+	resourceSearch?: string,
 ) {
 	const resource = new URL(mcpOAuthResourceUri(origin))
-	if (orgSlug) resource.searchParams.set('org', orgSlug)
+	if (resourceSearch) resource.search = resourceSearch
 	return {
 		...buildOriginProtectedResourceMetadata(origin),
 		resource: resource.href,
@@ -134,7 +134,7 @@ function buildOriginProtectedResourceMetadata(origin: string) {
 export function handleOriginProtectedResourceMetadataRequest(
 	request: Request,
 	origin: string,
-	orgSlug?: string,
+	resourceSearch?: string,
 ) {
 	if (request.method === 'OPTIONS') {
 		return new Response(null, {
@@ -152,8 +152,8 @@ export function handleOriginProtectedResourceMetadataRequest(
 		request.method === 'HEAD'
 			? null
 			: JSON.stringify(
-					orgSlug
-						? buildProtectedResourceMetadata(origin, orgSlug)
+					resourceSearch
+						? buildProtectedResourceMetadata(origin, resourceSearch)
 						: buildOriginProtectedResourceMetadata(origin),
 				),
 		{ headers: { 'Content-Type': 'application/json' } },
@@ -168,9 +168,12 @@ type McpUnauthorizedKind = 'missing_credential' | 'invalid_token'
 function buildWwwAuthenticateHeader(
 	origin: string,
 	kind: McpUnauthorizedKind,
-	orgSlug?: string | null,
+	resourceSearch?: string,
 ) {
-	const resourceMetadata = mcpProtectedResourceMetadataUrl(origin, orgSlug)
+	const resourceMetadata = mcpProtectedResourceMetadataUrl(
+		origin,
+		resourceSearch,
+	)
 	const scope =
 		mcpOauthScopes.length > 0 ? `, scope="${mcpOauthScopes.join(' ')}"` : ''
 	const resourceAndScope = `resource_metadata="${resourceMetadata}"${scope}`
@@ -221,7 +224,7 @@ export function hasMcpBearerCredential(request: Request) {
 function createUnauthorizedResponse(
 	origin: string,
 	kind: McpUnauthorizedKind,
-	orgSlug?: string | null,
+	resourceSearch?: string,
 ) {
 	// Keep a JSON body in addition to WWW-Authenticate. Some remote MCP clients
 	// (notably Gemini custom connected apps) treat an empty 401 as a hard
@@ -231,16 +234,24 @@ function createUnauthorizedResponse(
 	return Response.json(createUnauthorizedBody(kind), {
 		status: 401,
 		headers: {
-			'WWW-Authenticate': buildWwwAuthenticateHeader(origin, kind, orgSlug),
+			'WWW-Authenticate': buildWwwAuthenticateHeader(
+				origin,
+				kind,
+				resourceSearch,
+			),
 		},
 	})
 }
 
 export function createMcpMissingCredentialResponse(
 	origin: string,
-	orgSlug?: string | null,
+	resourceSearch?: string,
 ) {
-	return createUnauthorizedResponse(origin, 'missing_credential', orgSlug)
+	return createUnauthorizedResponse(
+		origin,
+		'missing_credential',
+		resourceSearch,
+	)
 }
 
 function acceptsMediaType(accept: string, mediaType: string) {
@@ -464,6 +475,7 @@ export async function handleMcpRequest({
 }) {
 	const url = new URL(request.url)
 	const requestedOrgSlug = readOrgSlugFromUrl(url)
+	const resourceSearch = requestedOrgSlug ? url.search : undefined
 	const origin = getAppBaseUrl({
 		env,
 		requestUrl: url,
@@ -522,28 +534,20 @@ export async function handleMcpRequest({
 			return createUnauthorizedResponse(
 				origin,
 				'missing_credential',
-				requestedOrgSlug,
+				resourceSearch,
 			)
 		}
 		accessToken = token
 
 		const helpers = (env as OAuthEnv).OAUTH_PROVIDER
 		if (!helpers) {
-			return createUnauthorizedResponse(
-				origin,
-				'invalid_token',
-				requestedOrgSlug,
-			)
+			return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 		}
 
 		tokenSummary = await helpers.unwrapToken(token)
 		if (!tokenSummary || !audienceMatches(tokenSummary.audience, origin)) {
 			evictMcpAuthCache(token)
-			return createUnauthorizedResponse(
-				origin,
-				'invalid_token',
-				requestedOrgSlug,
-			)
+			return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 		}
 		const scopes = tokenSummary.scope ?? tokenSummary.grant.scope ?? []
 		if (!tokenHasRequiredMcpScopes(scopes)) {
@@ -624,20 +628,20 @@ export async function handleMcpRequest({
 	) {
 		evictMcpAuthCache(accessToken)
 		await recordRejection('password_changed', mcpUser.email)
-		return createUnauthorizedResponse(origin, 'invalid_token', requestedOrgSlug)
+		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
 
 	const { orgBinding } = authContext
 	if (!orgBinding || grantHasRetiredConnectionProfile(grantProps)) {
 		evictMcpAuthCache(accessToken)
 		await recordRejection('denied', mcpUser.email)
-		return createUnauthorizedResponse(origin, 'invalid_token', requestedOrgSlug)
+		return createUnauthorizedResponse(origin, 'invalid_token', resourceSearch)
 	}
 	if (requestedOrgSlug && requestedOrgSlug !== orgBinding.org.slug) {
 		await recordRejection('denied', mcpUser.email)
 		return withMcpCors(
 			request,
-			createUnauthorizedResponse(origin, 'invalid_token', requestedOrgSlug),
+			createUnauthorizedResponse(origin, 'invalid_token', resourceSearch),
 		)
 	}
 	// Lane classification: 2025-era ("legacy") requests keep the sessionful

@@ -25,8 +25,13 @@ export type AuthorizeConsentOrg = {
 }
 
 export function parseScopedMcpResource(resource: string, origin: string) {
-	const { canonicalResource, orgSlug } = stripOrgFromResourceUri(resource)
-	if (!orgSlug || canonicalResource !== mcpOAuthResourceUri(origin)) return null
+	const { canonicalResource: strippedResource, orgSlug } =
+		stripOrgFromResourceUri(resource)
+	if (!orgSlug) return null
+	const resourceUrl = new URL(strippedResource)
+	resourceUrl.searchParams.delete('profile')
+	const canonicalResource = mcpOAuthResourceUri(origin)
+	if (resourceUrl.href !== canonicalResource) return null
 	return { canonicalResource, orgSlug }
 }
 

@@ -1208,13 +1208,13 @@ async function handleOriginAppFetch(
 	const insecureRedirect = getInsecureOriginRedirect(appOrigin, url)
 	if (insecureRedirect) return insecureRedirect
 
-	const requestedOrgSlug = readOrgSlugFromUrl(url)
+	const resourceSearch = readOrgSlugFromUrl(url) ? url.search : undefined
 	// The provider serves canonical MCP metadata; Kody serves the origin
 	// document and the org-specific discovery URLs from MCP challenges.
 	if (
 		url.pathname === protectedResourceMetadataPath ||
 		(url.pathname === `${protectedResourceMetadataPath}${mcpResourcePath}` &&
-			requestedOrgSlug)
+			resourceSearch)
 	) {
 		return addOAuthDiscoveryCorsHeaders(
 			handleOriginProtectedResourceMetadataRequest(
@@ -1222,7 +1222,7 @@ async function handleOriginAppFetch(
 				appOrigin,
 				url.pathname === protectedResourceMetadataPath
 					? undefined
-					: (requestedOrgSlug ?? undefined),
+					: resourceSearch,
 			),
 			request,
 		)
@@ -1259,7 +1259,7 @@ async function handleOriginAppFetch(
 		if (!hasMcpBearerCredential(request)) {
 			return withMcpCors(
 				request,
-				createMcpMissingCredentialResponse(appOrigin, requestedOrgSlug),
+				createMcpMissingCredentialResponse(appOrigin, resourceSearch),
 			)
 		}
 	}
@@ -1351,11 +1351,12 @@ async function handleOriginAppFetch(
 			mcpPeekCloned = peeked.cloned
 		}
 		const response = await oauthProvider.fetch(request, env, ctx)
-		if (requestedOrgSlug && isMcpResourceOwnedPath(url.pathname)) {
+		if (resourceSearch && isMcpResourceOwnedPath(url.pathname)) {
 			const challenge = response.headers.get('WWW-Authenticate')
 			const scopedChallenge = challenge?.replace(
 				`resource_metadata="${mcpProtectedResourceMetadataUrl(appOrigin)}"`,
-				`resource_metadata="${mcpProtectedResourceMetadataUrl(appOrigin, requestedOrgSlug)}"`,
+				() =>
+					`resource_metadata="${mcpProtectedResourceMetadataUrl(appOrigin, resourceSearch)}"`,
 			)
 			if (scopedChallenge && scopedChallenge !== challenge) {
 				const decorated = new Response(response.body, response)
