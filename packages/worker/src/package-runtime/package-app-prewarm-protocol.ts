@@ -1,12 +1,15 @@
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
+	utf8ToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 
 export const packageAppPrewarmHeader = 'X-Kody-App-Prewarm'
 // Older Workers answer health without executing package code.
 export const packageAppPrewarmPath = '/-/health'
 export const packageAppPrewarmMountParam = 'mount'
+export const packageAppPrewarmFailureLabel =
+	'package-app-prewarm-failed: the first visitor may experience a cold start'
 const tokenLifetimeMs = 60_000
 const encoder = new TextEncoder()
 
@@ -21,7 +24,7 @@ function prewarmKey(secret: string) {
 }
 
 function prewarmMessage(url: string, revision: string) {
-	return encoder.encode(JSON.stringify(['kody.app.prewarm.v1', url, revision]))
+	return encoder.encode(JSON.stringify(['kody.app.prewarm.v2', url, revision]))
 }
 
 export async function createPackageAppPrewarmHeader(input: {
@@ -30,7 +33,9 @@ export async function createPackageAppPrewarmHeader(input: {
 	packageId: string
 	commit: string
 }) {
-	const revision = `${input.packageId}.${input.commit}.${Date.now() + tokenLifetimeMs}`
+	const packageId = utf8ToBase64Url(input.packageId)
+	const commit = utf8ToBase64Url(input.commit)
+	const revision = `${packageId}.${commit}.${Date.now() + tokenLifetimeMs}`
 	const mac = await crypto.subtle.sign(
 		'HMAC',
 		await prewarmKey(input.secret),
@@ -47,6 +52,8 @@ export async function readPackageAppPrewarmRequest(env: Env, request: Request) {
 	if (
 		!packageId ||
 		!commit ||
+		!/^[a-zA-Z0-9_-]+$/.test(packageId) ||
+		!/^[a-zA-Z0-9_-]+$/.test(commit) ||
 		!expiry ||
 		!mac ||
 		extra !== undefined ||
@@ -62,5 +69,10 @@ export async function readPackageAppPrewarmRequest(env: Env, request: Request) {
 		Uint8Array.from(base64UrlToBytes(mac)),
 		prewarmMessage(request.url, `${packageId}.${commit}.${expiry}`),
 	)
-	return valid ? { packageId, commit } : null
+	if (!valid) return null
+	const decoder = new TextDecoder()
+	return {
+		packageId: decoder.decode(base64UrlToBytes(packageId)),
+		commit: decoder.decode(base64UrlToBytes(commit)),
+	}
 }

@@ -4,6 +4,7 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import type {
 	PreviewPromotionReply,
@@ -548,7 +549,7 @@ class RepoSessionBase extends DurableObject<Env> {
 						prewarmPublishedPackageApp({ env: this.env, ...update, packageId }),
 					)
 					.catch((error: unknown) => {
-						reportHandledError('package-app-prewarm', error)
+						reportHandledError(packageAppPrewarmFailureLabel, error)
 					}),
 			)
 		}

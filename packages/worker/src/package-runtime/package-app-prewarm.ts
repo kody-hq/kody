@@ -1,5 +1,6 @@
 import { getAppBaseUrl, getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
+import { getServedPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -34,6 +35,12 @@ export async function prewarmPublishedPackageApp(input: {
 	const saved = await getSavedPackageById(env.APP_DB, { userId, packageId })
 	if (!saved?.hasApp || !saved.isInternetVisible || saved.sourceId !== sourceId)
 		return
+	const approval = await getServedPackageCapabilityApproval(env.APP_DB, {
+		packageId,
+		ownerUserId: userId,
+		sourceId,
+	})
+	if (approval?.publishedCommit !== commit) return
 	const { manifest, source } = await loadServingPackageManifestBySourceId({
 		env,
 		baseUrl: getAppBaseUrl({ env }),

@@ -2,12 +2,21 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { packageAppDefinitionSchema } from '#worker/package-registry/types.ts'
 import {
+	createPackageAppPrewarmHeader,
 	packageAppPrewarmHeader,
 	readPackageAppPrewarmRequest,
 } from './package-app-prewarm-protocol.ts'
 import { prewarmPublishedPackageApp } from './package-app-prewarm.ts'
 
 const loadManifest = vi.hoisted(() => vi.fn())
+const getApproval = vi.hoisted(() =>
+	vi.fn<() => Promise<{ publishedCommit: string } | null>>(async () => ({
+		publishedCommit: 'current',
+	})),
+)
+vi.mock('#worker/package-capabilities/capability-approvals-repo.ts', () => ({
+	getServedPackageCapabilityApproval: getApproval,
+}))
 const savedPackageName = vi.hoisted(() => vi.fn(() => '@publisher/demo'))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadServingPackageManifestBySourceId: loadManifest,
@@ -67,6 +76,34 @@ test.each([
 	},
 )
 
+test('does not send a prewarm before the serving revision is approved', async () => {
+	serveManifest(true)
+	getApproval.mockResolvedValueOnce(null)
+	const fetch = vi.fn()
+	vi.stubGlobal('fetch', fetch)
+	await prewarmPublishedPackageApp(input)
+	expect(fetch).not.toHaveBeenCalled()
+})
+
+test('signed prewarm identity fields may contain dots', async () => {
+	const url = 'https://demo--publisher.kody.run/-/health'
+	const identity = { packageId: 'pkg.with.dots', commit: 'commit.with.dots' }
+	const header = await createPackageAppPrewarmHeader({
+		url,
+		secret: env.COOKIE_SECRET,
+		...identity,
+	})
+	await expect(
+		readPackageAppPrewarmRequest(
+			env,
+			new Request(url, {
+				method: 'HEAD',
+				headers: { [packageAppPrewarmHeader]: header },
+			}),
+		),
+	).resolves.toEqual(identity)
+})
+
 test.each([
 	['demo', 'https://demo--publisher.kody.run/-/health'],
 	[
@@ -103,7 +140,7 @@ test.each([
 		const headers = new Headers(init.headers)
 		headers.set(
 			packageAppPrewarmHeader,
-			headers.get(packageAppPrewarmHeader)!.replace('.current.', '.old.'),
+			headers.get(packageAppPrewarmHeader)!.replace('.Y3VycmVudA.', '.b2xk.'),
 		)
 		expect(
 			await readPackageAppPrewarmRequest(
