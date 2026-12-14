@@ -227,6 +227,7 @@ jobs:
       deploy_rehearsal_reason:
         ${{ steps.deploy_rehearsal_filter.outputs.reason }}
       release_tree: ${{ steps.worker_bundles.outputs.tree }}
+      skew_checked_base: ${{ steps.worker_skew.outputs.checked_base }}
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
@@ -364,7 +365,10 @@ jobs:
           tar -C .tmp/worker-release -czf .tmp/worker-release.tar.gz .
 
       - name: Check both Worker bundle skew directions
+        id: worker_skew
         if: steps.worker_bundles.outcome == 'success'
+        env:
+          PRODUCTION_URL: ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
         run: |
           set -euo pipefail
           base="${MIGRATION_VALIDATION_BASE:-}"
@@ -375,13 +379,55 @@ jobs:
           old="$RUNNER_TEMP/worker-skew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git worktree add --detach "$old" "$base"
           trap 'git worktree remove --force "$old"' EXIT
-          (
+          comparison_base="$base"
+          install_previous() (
             cd "$old"
             npm ci --prefer-offline
-            export KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')"
-            node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
           )
+          build_previous() (
+            cd "$old" &&
+              KODY_APP_COMMIT_SHA="$previous_tree" \
+              node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          )
+          install_previous
+          previous_tree="$(git -C "$old" rev-parse 'HEAD^{tree}')"
+          build_log="$old/.worker-skew-build.log"
+          build_status=0
+          build_previous > "$build_log" 2>&1 || build_status=$?
+          cat "$build_log"
+          if [[ "$build_status" != 0 ]]; then
+            # Historical checkers also enforce post-build assertions. Only
+            # recognized fatal module-resolution diagnostics justify fallback.
+            if [[ "$build_status" != 1 ]] || ! sed -E $'s/\x1b\\[[0-9;]*m//g' "$build_log" |
+              grep -E '^[[:blank:]]*(\[UNLOADABLE_DEPENDENCY\] Could not load |✘ \[ERROR\] Could not resolve |(Error: )?\[vite\]: Rolldown failed to resolve import ")' >/dev/null; then
+              echo "::error::Startup bundle check failed for base $base without a recognized module-resolution error; not falling back."
+              exit "$build_status"
+            fi
+            echo "::warning::Cannot build Worker bundles from base $base; trying the last deployed production commit."
+            deployed="$(node --input-type=module -e '
+              import { readLiveProductionSha } from "./tools/ci/deploy-sha-guard.ts"
+              const sha = await readLiveProductionSha(new URL("/health", process.env.PRODUCTION_URL).href)
+              if (sha) console.log(sha)
+            ')"
+            if [[ ! "$deployed" =~ ^[0-9a-f]{40}$ ]] || [[ "$deployed" == "$base" ]] ||
+              ! git cat-file -e "$deployed^{commit}"; then
+              echo "::error::No distinct deployed production commit available in this checkout; cannot check Worker bundle skew against base $base."
+              exit 1
+            fi
+            git worktree remove --force "$old"
+            git worktree add --detach "$old" "$deployed"
+            install_previous
+            previous_tree="$(git -C "$old" rev-parse 'HEAD^{tree}')"
+            if ! build_previous; then
+              echo "::error::Cannot build Worker bundles from deployed production commit $deployed; cannot check Worker bundle skew."
+              exit 1
+            fi
+            comparison_base="$deployed"
+          fi
           node tools/ci/worker-skew.ts .tmp/worker-release "$old" "$old/.tmp/worker-release"
+          if [[ "$comparison_base" == "$base" ]]; then
+            echo "checked_base=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload tested worker bundles
         if: steps.worker_bundles.outcome == 'success'
@@ -1817,10 +1863,12 @@ jobs:
 
       # Same-repo PRs only: fork PR tokens cannot write statuses, and the main
       # lookup also rejects fork heads and stamps not created by this workflow.
+      # Production fallback is not a tree input; revalidate instead of stamping.
       - name: 🌳 Stamp tested tree
         if: >-
-          steps.passed.outcome == 'success' && github.event_name ==
-          'pull_request' && github.event.pull_request.head.repo.full_name ==
+          steps.passed.outcome == 'success' &&
+          needs.static.outputs.skew_checked_base == 'true' && github.event_name
+          == 'pull_request' && github.event.pull_request.head.repo.full_name ==
           github.repository
         continue-on-error: true
         env:
@@ -1832,7 +1880,9 @@ jobs:
         run: node tools/ci/tested-tree.ts stamp
 
       - name: 🌳 Stamp merge queue tree
-        if: github.event_name == 'merge_group'
+        if: >-
+          github.event_name == 'merge_group' && (needs.tested_tree.outputs.skip
+          == 'true' || needs.static.outputs.skew_checked_base == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}

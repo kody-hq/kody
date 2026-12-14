@@ -78,7 +78,7 @@ export function parseLiveCommitSha(body: string): string | null {
 	}
 }
 
-async function readLiveProductionSha(healthUrl: string) {
+export async function readLiveProductionSha(healthUrl: string) {
 	try {
 		const response = await fetch(healthUrl, {
 			headers: { Accept: 'application/json' },
