@@ -130,19 +130,49 @@ test('navigating into Trash after a mutation replaces an uncached pre-mutation p
 				release = resolve
 			}),
 	)
-	const preload = loadPageQuery(client, trash, true).catch(() => undefined)
+	const preload = loadPageQuery(client, trash, true)
 	const invalidate = usePageInvalidation(filesPageResources, {
 		refetchType: 'none',
-		cancelUncached: true,
+		restartPendingReads: true,
 	})
 	try {
 		await invalidate()
-		release([])
-		await preload
 		mocks.list.mockResolvedValueOnce(['newly trashed'])
-		await loadPageQuery(client, trash, false)
+		const navigation = loadPageQuery(client, trash, false)
+		release([])
+		await Promise.all([preload, navigation])
 		expect(client.getQueryData(trash.queryKey)?.files).toEqual([
 			'newly trashed',
+		])
+	} finally {
+		client.clear()
+	}
+})
+
+test('a Files mutation does not reject an uncached navigation already loading', async () => {
+	const client = new QueryClient()
+	mocks.client = client
+	const folder = filesPageQuery('alice', { orgSlug: 'first', fileId: 'folder' })
+	let reject!: (error: Error) => void
+	mocks.list.mockImplementationOnce(
+		() =>
+			new Promise<Array<string>>((_, fail) => {
+				reject = fail
+			}),
+	)
+	const navigation = loadPageQuery(client, folder, false)
+	const invalidate = usePageInvalidation(filesPageResources, {
+		refetchType: 'none',
+		restartPendingReads: true,
+	})
+	try {
+		const settled = expect(navigation).resolves.toBeDefined()
+		await invalidate()
+		mocks.list.mockResolvedValueOnce(['after mutation'])
+		reject(new Error('The pre-mutation read failed'))
+		await settled
+		expect(client.getQueryData(folder.queryKey)?.files).toEqual([
+			'after mutation',
 		])
 	} finally {
 		client.clear()

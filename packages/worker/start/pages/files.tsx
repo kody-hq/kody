@@ -325,7 +325,7 @@ export function FilesPage({
 	const refreshAccess = usePageInvalidation(filesAccessResources)
 	const invalidateBeforeNavigation = usePageInvalidation(filesPageResources, {
 		refetchType: 'none',
-		cancelUncached: true,
+		restartPendingReads: true,
 	})
 	const storageUsage = useQuery({
 		queryKey: ['file-storage-usage', actorKey, data.orgSlug],

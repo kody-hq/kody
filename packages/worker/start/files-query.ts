@@ -13,6 +13,7 @@ export const filesAccessResources = [
 
 export const filesPageQuery = createPageQuery('loadFilesPage', loadFilesPage, {
 	staleTime: 0,
+	restartPendingReads: true,
 })
 
 type PreviewInput = {
