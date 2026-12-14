@@ -160,9 +160,11 @@ Mutation always needs a grant, even for packages you authored or adopted.
 Approval follows the stamped module that made the call, not the importing run.
 Host-side official OAuth refresh does not need the mutation grant.
 
-Run `resourceLock({ kind: 'secret', name, package_id })` to get the approval
-URL, not to apply the grant. The owner grants or removes access on the website.
-`secretSet` cannot alter `allowed_packages`. Use the returned link or:
+Run
+[`resourceLock({ kind: 'secret', name, package_id })`](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts)
+to get the approval URL, not to apply the grant. The owner grants or removes
+access on the website. `secretSet` cannot alter `allowed_packages`. Use the
+returned link or:
 
 - Single:
   `/@<slug>/-/secrets/user/{secretName}?package_id={savedPackageId}&package={kodyId}`
