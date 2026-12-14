@@ -3,6 +3,7 @@ import { getWorkerEntrypointSentryOptions } from './sentry-options.ts'
 import { renderCommunitySvgIcon } from './community/community-icon.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { applyWorkbookPatch } from './files/workbook-patch.ts'
+import type { assemblePresentationBundle as assemblePresentationBundleType } from './files/presentation-bundle.ts'
 
 import {
 	bundleWorkerFiles,
@@ -11,6 +12,7 @@ import {
 import { buildKodyAppClientBundle } from './package-runtime/module-graph-client-bundle.ts'
 import { stageClientBundleForRpc } from './package-runtime/client-bundle-rpc.ts'
 import {
+	readBundleJson,
 	readBundleSnapshot,
 	type streamBundleSnapshot,
 	streamWorkerBundle,
@@ -95,6 +97,48 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 				message:
 					error instanceof Error ? error.message : 'Invalid workbook changes.',
 			}
+		}
+	}
+	async importPowerPoint(fileId: string, input: ReadableStream<Uint8Array>) {
+		return streamPresentationImport(async () => {
+			const { importPowerPointPresentation } =
+				await import('./files/powerpoint-import.ts')
+			return importPowerPointPresentation(
+				fileId,
+				new Uint8Array(await new Response(input).arrayBuffer()),
+			)
+		}, 'Could not import the PowerPoint file.')
+	}
+	async importHyperFrames(fileId: string, input: ReadableStream<Uint8Array>) {
+		return streamPresentationImport(async () => {
+			const { html, assets } = await readBundleJson<{
+				html: string
+				assets?: Parameters<typeof assemblePresentationBundleType>[1]
+			}>(input)
+			const { importHyperFramesPresentation } =
+				await import('./files/hyperframes-import.ts')
+			return importHyperFramesPresentation(
+				fileId,
+				assets
+					? (
+							await import('./files/presentation-bundle.ts')
+						).assemblePresentationBundle(html, assets)
+					: html,
+			)
+		}, 'Could not import the HyperFrames deck.')
+	}
+}
+
+async function streamPresentationImport(
+	run: () => Promise<object>,
+	fallback: string,
+) {
+	try {
+		return { ok: true as const, value: Response.json(await run()).body! }
+	} catch (error) {
+		return {
+			ok: false as const,
+			message: error instanceof Error ? error.message : fallback,
 		}
 	}
 }

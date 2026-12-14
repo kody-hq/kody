@@ -13,6 +13,9 @@ import {
 	publicCopyStepSchema,
 } from '#worker/files/shared-copy-service.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import type { importPowerPointPresentation as importPowerPointType } from '#worker/files/powerpoint-import.ts'
+import type { importHyperFramesPresentation as importHyperFramesType } from '#worker/files/hyperframes-import.ts'
+import { readBundleJson } from '#worker/package-runtime/bundle-rpc-stream.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	getFileStorage,
@@ -572,16 +575,29 @@ export const filesDomain = defineDomain({
 				{ html, assets, timeline_asset: timelineAsset, ...file },
 				ctx,
 			) => {
-				const { importHyperFramesPresentation } =
-					await import('#worker/files/hyperframes-import.ts')
-				let imported: Awaited<ReturnType<typeof importHyperFramesPresentation>>
+				let imported: Awaited<ReturnType<typeof importHyperFramesType>>
 				try {
-					const source = assets
-						? (
-								await import('#worker/files/presentation-bundle.ts')
-							).assemblePresentationBundle(html, assets)
-						: html
-					imported = await importHyperFramesPresentation(file.file_id, source)
+					if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+						const { appCompute } =
+							await import('#worker/app-compute-binding.ts')
+						const result = await appCompute().importHyperFrames(
+							file.file_id,
+							Response.json({ html, assets }).body!,
+						)
+						if (!result.ok) throw new Error(result.message)
+						imported = await readBundleJson<
+							Awaited<ReturnType<typeof importHyperFramesType>>
+						>(result.value)
+					} else {
+						const { importHyperFramesPresentation } =
+							await import('#worker/files/hyperframes-import.ts')
+						const source = assets
+							? (
+									await import('#worker/files/presentation-bundle.ts')
+								).assemblePresentationBundle(html, assets)
+							: html
+						imported = await importHyperFramesPresentation(file.file_id, source)
+					}
 				} catch (error) {
 					throw new McpCallerError(
 						error instanceof Error
@@ -667,19 +683,33 @@ export const filesDomain = defineDomain({
 							'application/vnd.openxmlformats-officedocument.presentationml.presentation')
 				)
 					throw new McpCallerError('Choose a PowerPoint (.pptx) file.')
-				const { importPowerPointPresentation } =
-					await import('#worker/files/powerpoint-import.ts')
-				const { presentation, timelineHtml } =
-					await importPowerPointPresentation(
-						file.file_id,
-						new Uint8Array(base64ToBytes(source.content)),
-					).catch((error: unknown) => {
-						throw new McpCallerError(
-							error instanceof Error
-								? error.message
-								: 'Could not import the PowerPoint file.',
+				let imported: Awaited<ReturnType<typeof importPowerPointType>>
+				try {
+					const bytes = new Uint8Array(base64ToBytes(source.content))
+					if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+						const { appCompute } =
+							await import('#worker/app-compute-binding.ts')
+						const result = await appCompute().importPowerPoint(
+							file.file_id,
+							new Response(bytes).body!,
 						)
-					})
+						if (!result.ok) throw new Error(result.message)
+						imported = await readBundleJson<
+							Awaited<ReturnType<typeof importPowerPointType>>
+						>(result.value)
+					} else {
+						const { importPowerPointPresentation } =
+							await import('#worker/files/powerpoint-import.ts')
+						imported = await importPowerPointPresentation(file.file_id, bytes)
+					}
+				} catch (error) {
+					throw new McpCallerError(
+						error instanceof Error
+							? error.message
+							: 'Could not import the PowerPoint file.',
+					)
+				}
+				const { presentation, timelineHtml } = imported
 				if (timelineHtml) {
 					if (!timelineAsset)
 						throw new McpCallerError(
