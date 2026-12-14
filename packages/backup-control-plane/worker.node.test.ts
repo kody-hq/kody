@@ -24,7 +24,6 @@ test('the configured quarter-hour trigger runs the existing full seal scan', asy
 	await worker.scheduled!(
 		{ cron: SEAL_CRON, scheduledTime: time.getTime() } as ScheduledController,
 		env,
-		{} as ExecutionContext,
 	)
 	assert.deepEqual(vi.mocked(sealRecentCompleteDays).mock.calls, [[env, time]])
 })
