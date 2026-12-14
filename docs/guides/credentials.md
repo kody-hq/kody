@@ -142,11 +142,14 @@ credential ID, not the shared connection's ID.
 OAuth retains the API base and token hosts; built-in apps retain their fixed
 hosts. Edits are audited and unavailable to agents.
 
-Echo redaction masks substrings only for values with at least 12 characters and
-5 distinct characters. Weaker values get standalone matching; embedded text and
-JSON numbers can remain visible. Look for `x-kody-secret-redaction-warning` and
-the run log. Run output redaction also matches standalone weak values in results
-and logs; errors mask tracked values even inside longer text.
+[Echo redaction](../../packages/worker/src/secrets/echo-redaction.node.test.ts)
+masks substrings only for values with at least 12 characters and 5 distinct
+characters. Weaker values get standalone matching; embedded text and JSON
+numbers can remain visible. Look for `x-kody-secret-redaction-warning` and the
+run log.
+[Run output redaction](../../packages/worker/src/secrets/execution-secret-redactor.node.test.ts)
+also matches standalone weak values in results and logs; errors mask tracked
+values even inside longer text.
 
 ### Package approval
 
