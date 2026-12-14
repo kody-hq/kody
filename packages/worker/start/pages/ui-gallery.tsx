@@ -56,6 +56,10 @@ import {
 } from '../components/package-app-install.tsx'
 import { Tooltip } from '../components/tooltip.tsx'
 import { ExperimentBadge } from '../components/experiment-badge.tsx'
+import {
+	WorkspaceUploads,
+	type UploadJob,
+} from '../components/workspace-uploads.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -714,6 +718,30 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'handle-suggestion',
 		title: 'HandleSuggestion',
 		render: () => <GalleryHandleSuggestion />,
+	},
+	{
+		id: 'workspace-uploads',
+		title: 'Workspace uploads',
+		render: () => (
+			<WorkspaceUploads
+				previewJobs={(['uploading', 'complete', 'failed'] as const).map(
+					(status): UploadJob => ({
+						id: status,
+						writeId: status,
+						actorKey: null,
+						org: 'example',
+						destination: 'Workspace',
+						embed: false,
+						name: `${status}.txt`,
+						size: 1024,
+						status,
+						progress:
+							status === 'uploading' ? 0.45 : status === 'complete' ? 1 : 0,
+						error: status === 'failed' ? 'Connection lost' : undefined,
+					}),
+				)}
+			/>
+		),
 	},
 	{
 		id: 'table',

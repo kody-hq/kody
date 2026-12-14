@@ -63,7 +63,13 @@ export function useWorkspaceUploads() {
 }
 const activeStatus = (status: Status) =>
 	['queued', 'preparing', 'uploading', 'saving'].includes(status)
-export function WorkspaceUploads({ children }: { children: ReactNode }) {
+export function WorkspaceUploads({
+	children,
+	previewJobs,
+}: {
+	children?: ReactNode
+	previewJobs?: Array<UploadJob>
+}) {
 	const [open, setOpen] = useState(true)
 	const router = useRouter()
 	const query = useQueryClient()
@@ -78,9 +84,25 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 			)
 		}),
 	)
-	const jobs = useSyncExternalStore(queue.subscribe, queue.read, queue.read)
-	const setJobs = queue.update
-	const patch = queue.patch
+	const queuedJobs = useSyncExternalStore(
+		queue.subscribe,
+		queue.read,
+		queue.read,
+	)
+	const [preview, setPreview] = useState(previewJobs)
+	const jobs = preview ?? queuedJobs
+	const setJobs = preview ? setPreviewJobs : queue.update
+	function setPreviewJobs(
+		change: (jobs: Array<UploadJob>) => Array<UploadJob>,
+	) {
+		setPreview((previous) => previous && change(previous))
+	}
+	const patch = preview ? patchPreview : queue.patch
+	function patchPreview(id: string, changes: Partial<UploadJob>) {
+		setPreviewJobs((items) =>
+			items.map((job) => (job.id === id ? { ...job, ...changes } : job)),
+		)
+	}
 	useResourceLifetime(() => {
 		queue.resume()
 		return queue.stop
@@ -140,9 +162,11 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 				<section
 					aria-label="Uploads"
 					css={{
-						position: 'fixed',
-						right: 16,
-						bottom: 'max(16px, env(safe-area-inset-bottom))',
+						position: preview ? 'relative' : 'fixed',
+						right: preview ? undefined : 16,
+						bottom: preview
+							? undefined
+							: 'max(16px, env(safe-area-inset-bottom))',
 						width: 'min(360px, calc(100vw - 32px))',
 						zIndex: 80,
 						background: colors.surface,
