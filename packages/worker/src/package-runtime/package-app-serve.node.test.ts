@@ -1012,11 +1012,43 @@ test.each([
 			{ name: 'appLimiterRpc', durationMs: 12 },
 		],
 	},
+	{
+		marker: '1,1012,,;4,,,,,;;;1010',
+		entries: [
+			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appPreEntry', durationMs: 7, desc: 'unattributed' },
+			{ name: 'appDispatchToLoaderCallback', durationMs: 2 },
+			{ name: 'appLoaderCallbackInDispatch', durationMs: 5 },
+			{ name: 'appLoaderCallbackToChild', durationMs: 1, desc: 'module' },
+			{ name: 'appChildModuleToConstruct', durationMs: 2 },
+			{ name: 'appChildConstructToFetch', durationMs: 2 },
+			{ name: 'appModuleToFetch', durationMs: 4 },
+		],
+	},
+	{
+		marker: '1,1012,,;,,,,,;;;1010',
+		callback: { start: 990, end: 999 },
+		entries: [
+			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appPreEntry', durationMs: 12, desc: 'unattributed' },
+			{ name: 'appDispatchToChild', durationMs: 10, desc: 'constructor' },
+			{ name: 'appChildConstructToFetch', durationMs: 2 },
+			{ name: 'appModuleToFetch', durationMs: 0, desc: 'unavailable' },
+		],
+	},
+	{
+		marker: '1,1012,,;,,,,,;;;999',
+		entries: [
+			{ name: 'appIsolate', durationMs: 12, desc: 'cold' },
+			{ name: 'appPreEntry', durationMs: 7, desc: 'unattributed' },
+			{ name: 'appModuleToFetch', durationMs: 0, desc: 'unavailable' },
+		],
+	},
 	{ marker: 'invalid', entries: [] },
 	{ marker: null, entries: [] },
 ])(
 	'app dispatch timing is merged and the internal header is stripped ($marker)',
-	async ({ marker, entries }) => {
+	async ({ marker, entries, callback }) => {
 		seedFixture()
 		vi.useFakeTimers({ toFake: ['Date'] })
 		vi.setSystemTime(1000)
@@ -1024,7 +1056,7 @@ test.each([
 			mockModule.buildPackageAppWorker.mockResolvedValue({
 				entrypointName: 'PackageAppWorker',
 				visit: { ticket: null, nonce: null },
-				loaderCallback: { start: 1002, end: 1007 },
+				loaderCallback: callback ?? { start: 1002, end: 1007 },
 				stub: {
 					getEntrypoint: () => ({
 						async fetch() {
@@ -1044,7 +1076,7 @@ test.each([
 			expect(timings).toContainEqual({ name: 'entrypoint', durationMs: 100 })
 			expect(
 				timings.filter(({ name }) =>
-					/^app(Isolate|PreEntry|WrapperToUserFetch|RuntimeImport|VisitStartRpc|VisitStartResponseWait|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
+					/^app(Isolate|PreEntry|DispatchToLoaderCallback|LoaderCallbackInDispatch|LoaderCallbackToChild|DispatchToChild|ChildModuleToConstruct|ChildConstructToFetch|WrapperToUserFetch|RuntimeImport|VisitStartRpc|VisitStartResponseWait|UserModule|Handler|ModuleToFetch|StorageRpc|StorageBridgeToDo|StorageDoRead|LimiterRpc)$/.test(
 						name,
 					),
 				),

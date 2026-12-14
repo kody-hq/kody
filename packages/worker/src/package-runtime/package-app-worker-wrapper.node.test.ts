@@ -100,6 +100,7 @@ const result = {};
 	// The slow request starts first and finishes last.
 	const responses = await Promise.all([request('ticket-slow', 40), request('ticket-fast', 0)]);
 	result.concurrentBodies = await Promise.all(responses.map((response) => response.text()));
+	result.dispatchTimings = responses.map((response) => response.headers.get('x-kody-app-dispatch-timing'));
 	result.concurrentOutbound = outbound.splice(0);
 	await (await request(null, 0)).text();
 	result.anonymousOutbound = outbound.splice(0);
@@ -131,6 +132,7 @@ process.stdout.write(JSON.stringify(result));
 type OutboundHeaders = Record<string, string>
 type WrapperRun = {
 	concurrentBodies: Array<string>
+	dispatchTimings: [string, string]
 	concurrentOutbound: Array<OutboundHeaders>
 	anonymousOutbound: Array<OutboundHeaders>
 	allowed: { status: number; body: unknown }
@@ -190,6 +192,17 @@ export function waitUntil() {}
 
 afterAll(async () => {
 	if (dir) await rm(dir, { recursive: true, force: true })
+})
+
+test('the wrapper reports the constructor timestamp on the first fetch only', () => {
+	const [cold, warm] = run.dispatchTimings
+	const [coldDispatch, , , , constructorAt] = cold.split(';')
+	const [kind, fetchAt] = coldDispatch!.split(',')
+	expect(kind).toBe('1')
+	expect(Number(constructorAt)).toBeGreaterThan(0)
+	expect(Number(constructorAt)).toBeLessThanOrEqual(Number(fetchAt))
+	expect(warm.startsWith('0,')).toBe(true)
+	expect(warm.split(';')[4]).toBe('')
 })
 
 test('wrapper strips forged authority headers and stamps each request with its own visit ticket', () => {
