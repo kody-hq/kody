@@ -1,12 +1,12 @@
 {
-	"commit": "d8de0705cffe343a5d37c469e7e9181631f9361b",
+	"commit": "0b9670a5c834833162a7f044a080dce26b5615a1",
 	"versions": {
-		"platform": "39eacf17-3852-4518-9e12-28c9b4ef3cb7",
-		"runtime": "bae78211-72a0-42d6-9b80-c54af08d20f0",
-		"origin": "48464900-e0f7-47c0-8e8e-41d871b30609"
+		"platform": "7673e899-1141-4aef-bb15-5273439e9d20",
+		"runtime": "99c7f4ef-6dcc-4be7-ba5f-5b80e62fe0f6",
+		"origin": "34d1d983-d566-4cb3-8ed0-a1547e47ac10"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "e47be9e2e48b94fab6408b7fbbcbb86b6d37ae52:0433-credential-package-grants.sql",
+		"packages/worker/migrations": "13deb2b10d31ac670af27b5ee70b3cacf3ed88d5:0434-package-app-admission-cache-invalidation.sql",
 		"packages/jobs-worker/migrations": "2913d019b7449cdf63e2faa0df50d506382fa59e:0008-retire-once-job-schedules.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
