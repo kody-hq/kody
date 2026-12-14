@@ -16,6 +16,7 @@ import {
 } from '@kody-internal/shared/chat.ts'
 import {
 	deriveRequestContext,
+	getBackgroundTeamOrgBinding,
 	type RequestOrgBinding,
 	type RequestSource,
 } from '#worker/request-context/request-context.ts'
@@ -39,8 +40,8 @@ type McpCallerContextWireInput = {
 	clientKind?: string
 	/**
 	 * DB-backed org membership when available. Persisted on the wire so
-	 * background re-derivation keeps the org. Omitted derives the personal org
-	 * from the user.
+	 * background re-derivation keeps the org. Omitted uses the trusted
+	 * background team binding or derives the personal org from the user.
 	 */
 	orgBinding?:
 		| RequestOrgBinding
@@ -87,7 +88,9 @@ export function createMcpCallerContextWire(
 		...(isFilePresenceClient(input.clientKind)
 			? { clientKind: input.clientKind }
 			: {}),
-		orgBinding: normalizeWireOrgBinding(input.orgBinding),
+		orgBinding: normalizeWireOrgBinding(
+			input.orgBinding ?? getBackgroundTeamOrgBinding(input.user),
+		),
 		...(input.resourceEventDepth && input.resourceEventDepth > 0
 			? { resourceEventDepth: input.resourceEventDepth }
 			: {}),
