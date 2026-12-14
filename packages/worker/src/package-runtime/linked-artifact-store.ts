@@ -152,6 +152,7 @@ export async function storeLinkedArtifactGroups(input: {
 }): Promise<{
 	modules: StoredModules
 	linkedArtifacts: Array<StoredLinkedArtifactReference>
+	linkedCharacters: number
 }> {
 	const groups = new Map<string, Array<[string, unknown]>>()
 	const own: StoredModules = {}
@@ -165,9 +166,10 @@ export async function storeLinkedArtifactGroups(input: {
 		group.push([modulePath.slice(prefix.length + 1), module])
 		groups.set(prefix, group)
 	}
-	if (groups.size === 0) return { modules: own, linkedArtifacts: [] }
+	if (groups.size === 0)
+		return { modules: own, linkedArtifacts: [], linkedCharacters: 0 }
 	const keyPrefix = linkedArtifactCommitKvPrefix(input)
-	const linkedArtifacts = await Promise.all(
+	const storedGroups = await Promise.all(
 		[...groups].map(async ([prefix, entries]) => {
 			entries.sort(([left], [right]) =>
 				left < right ? -1 : left > right ? 1 : 0,
@@ -175,13 +177,20 @@ export async function storeLinkedArtifactGroups(input: {
 			const serialized = JSON.stringify(Object.fromEntries(entries))
 			const { sha256, chunked } = await linkedGroupIdentity(serialized)
 			await putOnce(input.kv, `${keyPrefix}${sha256}`, serialized, chunked)
-			return { prefix, sha256 }
+			return { reference: { prefix, sha256 }, characters: serialized.length }
 		}),
 	)
-	linkedArtifacts.sort((left, right) =>
+	storedGroups.sort(({ reference: left }, { reference: right }) =>
 		left.prefix < right.prefix ? -1 : left.prefix > right.prefix ? 1 : 0,
 	)
-	return { modules: own, linkedArtifacts }
+	return {
+		modules: own,
+		linkedArtifacts: storedGroups.map((group) => group.reference),
+		linkedCharacters: storedGroups.reduce(
+			(total, group) => total + group.characters,
+			0,
+		),
+	}
 }
 
 function parseReferences(value: unknown) {
