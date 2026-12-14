@@ -22,7 +22,7 @@ type Entry = {
 const ansi = new RegExp(String.raw`\u001b\[[0-9;]*m`, 'g')
 
 /** The labelled lines of each failed soft assertion, plus what broke. */
-export function summarizeFailure(message: string) {
+function summarizeFailure(message: string) {
 	const out = new Set<string>()
 	for (const line of message.replace(ansi, '').split('\n')) {
 		const trimmed = line.trim().replace(/^Error: /, '')
