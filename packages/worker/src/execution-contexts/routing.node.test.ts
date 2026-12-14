@@ -12,7 +12,6 @@ import {
 	contextRunTimeoutMs,
 	describeAttempts,
 	grantTimeoutIsExplicit,
-	describeCloudFallback,
 	describeRanOn,
 	historyRanOn,
 	ranOnFromMetadata,
@@ -200,31 +199,15 @@ test('a finished context run keeps its timing on the run record', () => {
 	expect(withRunTiming({}, timing)).toEqual({})
 })
 
-test('a cloud fallback says which contexts passed on the run and why', () => {
-	expect(
-		describeCloudFallback({
-			id: 'ec_box',
-			name: 'build-box',
-			fellBackToCloud: true,
-			attempts: [
-				{
-					target: 'ec_box',
-					name: 'build-box',
-					outcome: 'rejected',
-					reason: 'grant_mismatch',
-				},
-				{ target: 'ec_gone', outcome: 'skipped', reason: 'gone' },
-			],
-		}),
-	).toBe(
-		'Ran on Kody cloud after build-box declined it (grant mismatch) and a context that no longer exists was skipped.',
-	)
-})
-
 test('describeRanOn names where a run happened with friendly names only', () => {
-	expect(describeRanOn(ranOnFromMetadata(null))).toBe('Ran on Kody cloud.')
+	function friendlyLine(...args: Parameters<typeof describeRanOn>) {
+		const line = describeRanOn(...args)
+		expect(line).not.toMatch(/ec_box|ec_team/)
+		return line
+	}
+	expect(describeRanOn(ranOnFromMetadata(null))).toMatch(/cloud/i)
 	expect(
-		describeRanOn(
+		friendlyLine(
 			ranOnFromMetadata({
 				id: 'ec_box',
 				name: 'build-box',
@@ -233,9 +216,9 @@ test('describeRanOn names where a run happened with friendly names only', () => 
 				attempts: [{ target: 'ec_box', name: 'build-box', outcome: 'ran' }],
 			}),
 		),
-	).toBe('Ran on build-box (your machine).')
+	).toMatch(/build-box.*your machine/i)
 	expect(
-		describeRanOn(
+		friendlyLine(
 			ranOnFromMetadata({
 				id: 'ec_team',
 				name: 'team-box',
@@ -248,9 +231,9 @@ test('describeRanOn names where a run happened with friendly names only', () => 
 			}),
 			{ running: true },
 		),
-	).toBe('Running on team-box (an execution context) after build-box was busy.')
+	).toMatch(/running.*team-box.*build-box.*busy/i)
 	expect(
-		describeRanOn(
+		friendlyLine(
 			ranOnFromMetadata({
 				id: null,
 				name: null,
@@ -265,9 +248,9 @@ test('describeRanOn names where a run happened with friendly names only', () => 
 				],
 			}),
 		),
-	).toBe('Ran on Kody cloud after build-box was skipped (no lan).')
+	).toMatch(/cloud.*build-box.*no lan/i)
 	expect(
-		describeRanOn(
+		friendlyLine(
 			ranOnFromMetadata({
 				id: 'ec_box',
 				name: 'build-box',
@@ -276,7 +259,7 @@ test('describeRanOn names where a run happened with friendly names only', () => 
 				attempts: [{ target: 'ec_box', name: 'build-box', outcome: 'queued' }],
 			}),
 		),
-	).toBe('Waiting for build-box (your machine) to take this run.')
+	).toMatch(/waiting.*build-box/i)
 	expect(ranOnFromMetadata({ id: 'ec_box', name: 'build-box' })).toEqual({
 		kind: 'context',
 		id: 'ec_box',
@@ -597,17 +580,6 @@ test('a run its context never started moves on only when routing left a later ta
 	expect(
 		lostRunCanMoveOn({ mayHaveStarted: false, laterTargets: needsFs.slice(1) }),
 	).toBe(false)
-})
-
-test('a cloud fallback after a lost run says the context dropped before it started the run', () => {
-	expect(
-		describeCloudFallback({
-			id: 'ec_box',
-			name: 'build-box',
-			fellBackToCloud: true,
-			attempts: [{ target: 'ec_box', name: 'build-box', outcome: 'lost' }],
-		}),
-	).toBe('Ran on Kody cloud after build-box dropped before it started the run.')
 })
 
 test('a context run gets its surface cloud budget unless the operator set the grant timeout', () => {

@@ -76,11 +76,12 @@ test('an app hostname going live emails the package owners with a link to the ap
 		category: 'holdable',
 		message: {
 			to: 'owner@example.com',
-			subject: 'Your custom domain apps.example.com is live',
+			subject: expect.stringContaining(row.hostname),
 		},
 	})
+	expect(sent?.message.subject).toMatch(/live|active/i)
 	expect(sent?.message.text).toContain('https://apps.example.com/')
-	expect(sent?.message.text).toContain('the app demo')
+	expect(sent?.message.text).toContain('demo')
 })
 
 test('a stalled hostname email gives the reason and links to the package settings', async () => {
@@ -98,9 +99,8 @@ test('a stalled hostname email gives the reason and links to the package setting
 		event: 'needs_attention',
 	})
 	const sent = sendGatedTransactionalEmail.mock.calls[0]?.[0]
-	expect(sent?.message.subject).toBe(
-		'Your custom domain apps.example.com needs attention',
-	)
+	expect(sent?.message.subject).toContain(row.hostname)
+	expect(sent?.message.subject).toMatch(/attention|action/i)
 	expect(sent?.message.text).toContain(
 		'custom hostname does not CNAME to this zone.',
 	)

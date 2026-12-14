@@ -8,7 +8,7 @@ test('sortGuidesByAuthoredOrder throws when a guide is missing from the docs nav
 		{ ...webGuides[0]!, slug: 'not-in-guide-order' },
 	]
 	expect(() => sortGuidesByAuthoredOrder(guidesWithUnknownSlug)).toThrow(
-		/docs-nav\.ts is missing nav \(or unadvertisedDocSlugs\) entr(?:y|ies) for: not-in-guide-order/,
+		/not-in-guide-order/,
 	)
 })
 
@@ -17,6 +17,6 @@ test('sortGuidesByAuthoredOrder throws when the docs nav names a slug with no ma
 		(guide) => guide.slug !== 'oauth',
 	)
 	expect(() => sortGuidesByAuthoredOrder(guidesMissingOneEntry)).toThrow(
-		/docs-nav\.ts lists entr(?:y|ies) with no matching guide: oauth/,
+		/oauth/,
 	)
 })

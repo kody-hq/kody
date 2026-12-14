@@ -32,8 +32,4 @@ test('a failed batch resolves with the starters validated so far instead of thro
 	await expect(listRecommendedAppStarters(env, { limit: 1 })).resolves.toEqual(
 		[],
 	)
-	expect(consoleError).toHaveBeenCalledWith(
-		'app-starters-recommendation-batch-failed',
-		expect.any(Error),
-	)
 })

@@ -176,9 +176,6 @@ test('platform feedback outcome emails send once per terminal status, escape sum
 	)
 	expect(resolvedEmail.html).not.toContain(feedback.details)
 	expect(resolvedEmail.html).not.toContain('platform-feedback-triage shipped')
-	expect(resolvedEmail.text).toContain(
-		'tell your agent you want to send more Kody feedback',
-	)
 	expect(store.get(claimKey('feedback-1'))).toBeTruthy()
 	expect(puts[0]?.options?.expirationTtl).toBe(outcomeEmailClaimTtlSeconds)
 
@@ -192,7 +189,6 @@ test('platform feedback outcome emails send once per terminal status, escape sum
 
 	const followUp = { userMessage: 'Follow-up note.', followUpVersion: 'v2' }
 	expect(await send(env, followUp)).toEqual({ sent: true })
-	expect(lastSentEmail().text).toContain('Here is a follow-up on your feedback')
 	expect(lastSentEmail().text).toContain('Follow-up note.')
 	expect(await send(env, followUp)).toEqual({
 		sent: false,

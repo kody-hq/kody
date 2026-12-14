@@ -152,7 +152,7 @@ export function resolveVisibleCatalogGuide<Guide extends GuideIdentity>(
 		: { guide }
 }
 
-export function guideNotFoundMessage(
+function guideNotFoundMessage(
 	requestedId: string,
 	suggestions: ReadonlyArray<string>,
 ): string {

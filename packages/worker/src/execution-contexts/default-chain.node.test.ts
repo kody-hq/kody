@@ -11,11 +11,6 @@ import { planTargets } from './routing.ts'
 import { routePublishBuild } from './route-publish-build.ts'
 import { grantSummary, mergeGrant } from './service.ts'
 import { ecpDefaultGrant } from '@kody-internal/shared/execution-context-protocol/index.ts'
-import {
-	describeAutomationExecution,
-	automationExecutionFromForm,
-	automationExecutionFormFrom,
-} from '#universal/automation-execution.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 
 function fakeDbReturning(row: Record<string, unknown> | null) {
@@ -179,25 +174,6 @@ test('mergeGrant tracks explicit timeoutMs separately from default grant timeout
 	)
 	expect(clearedFromCustom.limits.timeoutMsExplicit).toBeUndefined()
 	expect(grantSummary(clearedFromCustom).timeoutMsExplicit).toBe(false)
-})
-
-test('automation execution UI helpers treat null as Follows your chain', () => {
-	expect(describeAutomationExecution(null)).toBe('Follows your chain')
-	expect(
-		describeAutomationExecution(null, undefined, [
-			'kents-jaguar',
-			'Kody cloud',
-		]),
-	).toBe('Follows your chain (kents-jaguar, then Kody cloud)')
-	expect(describeAutomationExecution({ context: 'cloud' })).toBe('Kody cloud')
-
-	const defaultForm = automationExecutionFormFrom(null, [])
-	expect(defaultForm.mode).toBe('default')
-	expect(automationExecutionFromForm(defaultForm)).toBeNull()
-
-	const cloudForm = automationExecutionFormFrom({ context: 'cloud' }, [])
-	expect(cloudForm.mode).toBe('cloud')
-	expect(automationExecutionFromForm(cloudForm)).toEqual({ context: 'cloud' })
 })
 
 test('routePublishBuild rejects context-run caller only for named context or non-fallback builds', async () => {

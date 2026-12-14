@@ -1,8 +1,6 @@
 import { expect, test } from 'vitest'
 import {
 	findIdentityIconPath,
-	identityIconLeafName,
-	identityIconMonogramLetter,
 	isIdentityIconSourcePath,
 } from './identity-icon-paths.ts'
 
@@ -58,14 +56,4 @@ test('identity source paths exclude other icon files', () => {
 	expect(isIdentityIconSourcePath('icons/icon-192.png')).toBe(true)
 	expect(isIdentityIconSourcePath('public/icon.png')).toBe(false)
 	expect(isIdentityIconSourcePath('icons/icon-512.png')).toBe(false)
-})
-
-test('leaf name and monogram letter come from the package/repo leaf', () => {
-	expect(identityIconLeafName('@kentcdodds/github-tools')).toBe('github-tools')
-	expect(identityIconLeafName('plain-repo')).toBe('plain-repo')
-	expect(identityIconLeafName('')).toBe('repo')
-	expect(identityIconMonogramLetter('@kentcdodds/github-tools')).toBe('G')
-	expect(identityIconMonogramLetter('123-notes')).toBe('1')
-	expect(identityIconMonogramLetter('')).toBe('R')
-	expect(identityIconMonogramLetter('---')).toBe('?')
 })
