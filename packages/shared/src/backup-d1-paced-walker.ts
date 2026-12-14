@@ -35,6 +35,7 @@ import {
 	type PacedD1TableMode,
 } from './backup-d1-paced.ts'
 import { isRetryableD1StorageUnavailabilityError } from './d1-retry.ts'
+import { maxD1BoundParameters } from './chunk.ts'
 import { quoteSqlIdentifier } from './sql-literals.ts'
 
 export type PacedD1QueryMeta = {
@@ -233,6 +234,10 @@ export async function discoverPacedD1Schema(
 		const sql = String(row.sql)
 		const primary = withoutRowid.has(name)
 		if (primary) {
+			if (!name.length || declaredPk.length >= maxD1BoundParameters)
+				throw new Error(
+					`paced D1 cannot page primary key for table ${JSON.stringify(name)}`,
+				)
 			const order = (
 				await db
 					.prepare(

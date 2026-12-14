@@ -402,6 +402,19 @@ test('lane failure isolation reports ordinary errors to Sentry and treats D1 loc
 		expect(captureException).toHaveBeenCalledWith(
 			expect.objectContaining({ message: 'reconcile exploded' }),
 		)
+		const unknownError: unknown = Object.create(null)
+		mocks.reconcileArtifactsPushes.mockRejectedValueOnce(unknownError)
+		await expect(
+			runScheduledLaneWithFailureIsolation({
+				env,
+				message: createMessage('reconcile_artifacts_pushes', failedTime),
+			}),
+		).resolves.toBe('failed')
+		expect(consoleErrorSpy).toHaveBeenCalledWith(
+			'scheduled_lane_failed lane=reconcile_artifacts_pushes',
+			{ errorName: 'Unknown', errorMessage: 'Unknown thrown value' },
+			unknownError,
+		)
 		const scopeCallback = withScope.mock.calls[0]?.[0] as
 			| ((scope: {
 					setTag: (key: string, value: string) => void

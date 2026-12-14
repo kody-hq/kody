@@ -221,6 +221,70 @@ test('resumes a composite key after D1 overload and restores full plus delta', a
 	})
 })
 
+test('a changed primary key restarts a partial table, including a quoted whitespace name', async () => {
+	const { client } = createMemoryS3()
+	using sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`
+		CREATE TABLE " " (a INTEGER, b INTEGER, PRIMARY KEY(a, b)) WITHOUT ROWID;
+		INSERT INTO " " VALUES (1, 2), (2, 1);
+	`)
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	await runD1PacedBackupTick({
+		env,
+		s3: client,
+		now: new Date(`${sunday}T01:10:00Z`),
+		walkerOpts: { ...fastWalker, minPage: 1, maxPage: 1, budgetMs: 0 },
+	})
+	const progress = await client.getText(
+		pacedD1StagingProgressKey(sunday, 'kody'),
+	)
+	expect(parsePacedD1ProgressCursor(JSON.parse(progress!.text))).toMatchObject({
+		currentTable: ' ',
+		currentTableSchemaHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+		lastKey: [1, 2],
+		partCount: 1,
+	})
+	sqlite.exec(`
+		ALTER TABLE " " RENAME TO entries_old;
+		CREATE TABLE " " (a INTEGER, b INTEGER, PRIMARY KEY(b, a)) WITHOUT ROWID;
+		INSERT INTO " " SELECT a, b FROM entries_old;
+		DROP TABLE entries_old;
+	`)
+	await runNightToSeal({ env, client, day: sunday })
+	const source = { name: 'kody', id: appId }
+	const [base] = await loadVerifiedPacedD1NightChain({
+		reader: client,
+		source,
+		day: sunday,
+	})
+	const tableManifest = base!.manifest.tables[' ']!
+	expect(tableManifest).toMatchObject({ pk: ['b', 'a'], count: 2 })
+	const lines: Array<string> = []
+	await streamSealedPacedD1TableLines({
+		reader: client,
+		source,
+		day: sunday,
+		table: ' ',
+		tableManifest,
+		onLine: (line) => lines.push(line),
+	})
+	expect(lines.map((line) => line.split('\t').at(-1))).toEqual([
+		'[2,1]',
+		'[1,2]',
+	])
+})
+
+test('the paced walker rejects keys that exceed the D1 continuation binding limit', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const cols = Array.from({ length: 100 }, (_, i) => `c${i}`)
+	sqlite.exec(
+		`CREATE TABLE wide (${cols.join(', ')}, PRIMARY KEY (${cols.join(', ')})) WITHOUT ROWID`,
+	)
+	await expect(
+		discoverPacedD1Schema(createD1FromSqlite(sqlite)),
+	).rejects.toThrow('paced D1 cannot page primary key for table "wide"')
+})
+
 test('the paced walker can query every included APP_DB migration table', async () => {
 	using sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))

@@ -287,7 +287,7 @@ export function emitUpsertStatements(input: {
 	const pending: Array<number> = []
 	const reduced = [...input.vals]
 	const ranked = [...input.vals.keys()]
-		.slice(1)
+		.slice(input.primary ? 0 : 1)
 		.sort(
 			(a, b) =>
 				utf8Bytes(pacedD1SqlLiteral(input.vals[b]!)) -

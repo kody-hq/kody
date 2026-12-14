@@ -492,7 +492,16 @@ export async function runScheduledLaneWithFailureIsolation(input: {
 			`scheduled_lane_failed lane=${input.message.lane}`,
 			{
 				errorName: error instanceof Error ? error.name : 'Unknown',
-				errorMessage: error instanceof Error ? error.message : String(error),
+				errorMessage:
+					error instanceof Error ||
+					(error !== null &&
+						typeof error === 'object' &&
+						'message' in error &&
+						typeof error.message === 'string')
+						? error.message
+						: typeof error === 'string'
+							? error
+							: 'Unknown thrown value',
 			},
 			error,
 		)

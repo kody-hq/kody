@@ -130,6 +130,7 @@ export type PacedD1ProgressCursor = {
 	completedTables: Array<string>
 	/** Table currently being scanned, or null when between tables. */
 	currentTable: string | null
+	currentTableSchemaHash?: string
 	/** Last rowid emitted for `currentTable` (keyset cursor). */
 	lastRowid: number | null
 	lastKey?: Array<PacedD1EncodedCell>
@@ -498,6 +499,11 @@ export function parsePacedD1ProgressCursor(
 		!Array.isArray(value.completedTables) ||
 		!value.completedTables.every((name) => typeof name === 'string') ||
 		!(value.currentTable === null || typeof value.currentTable === 'string') ||
+		(value.currentTableSchemaHash !== undefined &&
+			(value.schemaVersion !== pacedD1PrimaryKeySchemaVersion ||
+				typeof value.currentTable !== 'string' ||
+				typeof value.currentTableSchemaHash !== 'string' ||
+				!sha256Pattern.test(value.currentTableSchemaHash))) ||
 		!(
 			value.lastRowid === null ||
 			(typeof value.lastRowid === 'number' &&
@@ -506,7 +512,8 @@ export function parsePacedD1ProgressCursor(
 		(value.lastKey !== undefined &&
 			(value.schemaVersion !== pacedD1PrimaryKeySchemaVersion ||
 				value.lastRowid !== null ||
-				!isNonemptyString(value.currentTable) ||
+				typeof value.currentTable !== 'string' ||
+				value.currentTable.length === 0 ||
 				!isPacedD1PrimaryKey(value.lastKey))) ||
 		!Number.isSafeInteger(value.pageSize) ||
 		!Number.isSafeInteger(value.partialUpserts) ||

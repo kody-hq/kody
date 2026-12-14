@@ -1087,13 +1087,20 @@ async function workSourceTick(input: {
 		remainingTables.length > 0 && progress.walkComplete
 	delete progress.readyManifestSha256
 	if (invalidateWalkComplete) delete progress.walkComplete
+	const currentTable = remainingTables.find(
+		(table) => table.name === progress.currentTable,
+	)
 	if (
 		progress.currentTable &&
-		!remainingTables.some((table) => table.name === progress.currentTable)
+		(!currentTable ||
+			((currentTable.keyKind === 'primary' ||
+				progress.currentTableSchemaHash !== undefined) &&
+				currentTable.schemaHash !== progress.currentTableSchemaHash))
 	) {
 		progress = {
 			...progress,
 			currentTable: null,
+			currentTableSchemaHash: undefined,
 			lastRowid: null,
 			lastKey: undefined,
 			partialUpserts: 0,
@@ -1171,6 +1178,7 @@ async function workSourceTick(input: {
 			...progress,
 			completedTables: [...progress.completedTables, name],
 			currentTable: null,
+			currentTableSchemaHash: undefined,
 			lastRowid: null,
 			lastKey: undefined,
 			partialUpserts: 0,
@@ -1267,6 +1275,7 @@ async function workSourceTick(input: {
 		}
 
 		const prevTable = prev?.manifest.tables[table.name]
+		const primary = table.keyKind === 'primary'
 		const mode = resolvePacedD1TableMode({
 			day: input.day,
 			tableSchemaHash: table.schemaHash,
@@ -1326,10 +1335,11 @@ async function workSourceTick(input: {
 			// trailing delete lines already in this part.
 			progress = {
 				...progress,
-				schemaVersion: cursor.lastKey
+				schemaVersion: primary
 					? pacedD1PrimaryKeySchemaVersion
 					: progress.schemaVersion,
 				currentTable: table.name,
+				currentTableSchemaHash: primary ? table.schemaHash : undefined,
 				lastRowid: persistMode === 'walk-complete' ? null : cursor.lastRowid,
 				lastKey: persistMode === 'walk-complete' ? undefined : cursor.lastKey,
 				pageSize: cursor.pageSize,
@@ -1507,10 +1517,11 @@ async function workSourceTick(input: {
 			// retry). Progress is the resume commit point and must land after.
 			progress = {
 				...progress,
-				schemaVersion: result.lastKey
+				schemaVersion: primary
 					? pacedD1PrimaryKeySchemaVersion
 					: progress.schemaVersion,
 				currentTable: table.name,
+				currentTableSchemaHash: primary ? table.schemaHash : undefined,
 				lastRowid: result.lastRowid,
 				lastKey: result.lastKey,
 				pageSize: result.pageSize,
