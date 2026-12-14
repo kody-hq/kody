@@ -1,15 +1,15 @@
 ---
 name: ship-pr
 description: >
-  Babysit a PR to done with the @kody-ops/kody-factory ship-pr tick: tick the
-  PR, read the focused step, fix / reply / decide, and tick again until done
-  (merge or park, deploy, leftover friction, factory card report). Use when a
-  pull request needs to be shepherded to done.
+  Babysit a PR to done with the @kody-ops/ship-pr tick: tick the PR, read the
+  focused step, fix / reply / decide, and tick again until done (merge or park,
+  deploy, leftover friction, factory card report). Use when a pull request needs
+  to be shepherded to done.
 ---
 
 ```bash
 npx @kodycodes/cli execute --local --org kody-ops \
-  --code 'import run from "kody:@kody-ops/kody-factory/ship-pr/tick"; export default (p) => run(p)' \
+  --code 'import run from "kody:@kody-ops/ship-pr/tick"; export default (p) => run(p)' \
   --params '{
     "prUrl": "https://github.com/OWNER/REPO/pull/N",
     "risk": "medium",
@@ -28,10 +28,10 @@ Follow what it returns, re-ticking until `exit.done`. The PR also shows up as a
 card on the factory board, so anyone can see where it is.
 
 Run every follow-up tick suggests (`decide`, `reply-review`, `reply-comment`,
-`review-sort`, `merge`) from `kody:@kody-ops/kody-factory/ship-pr/*` with
-`--org kody-ops`. Decisions live in the package that recorded them, so a
-`kody:@kentcdodds/ship-pr/decide` call is invisible to the factory tick and
-leaves it stuck. If the factory tick errors, the old
+`review-sort`, `merge`) from `kody:@kody-ops/ship-pr/*` with `--org kody-ops`.
+Decisions live in the package that recorded them, so a
+`kody:@kentcdodds/ship-pr/decide` call is invisible to the kody-ops tick and
+leaves it stuck. If the kody-ops tick errors, the old
 `kody:@kentcdodds/ship-pr/*` (run with `--org kentcdodds`, same params) still
 works: run the loop there, and file friction on `@kody-ops/kody-factory`.
 
