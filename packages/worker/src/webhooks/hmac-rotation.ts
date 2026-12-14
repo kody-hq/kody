@@ -3,7 +3,7 @@ import {
 	decryptWebhookHmacSecret,
 	encryptWebhookHmacSecret,
 	userWebhookHmacSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	clearWebhookEndpointPreviousHmacSecret,

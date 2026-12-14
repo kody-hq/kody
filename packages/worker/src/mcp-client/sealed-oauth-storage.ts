@@ -2,7 +2,7 @@ import {
 	isSealedSecretPayload,
 	openPlatformSecret,
 	sealPlatformSecret,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { mcpClientName } from './client-id-metadata.ts'
 import { mcpOAuthRefreshTokenStoragePrefix } from './oauth-token-recovery.ts'
 

@@ -18,7 +18,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {

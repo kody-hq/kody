@@ -7,7 +7,7 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { parseAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
+import { parseAllowedPackages } from '#worker/secrets/allowed-packages.ts'
 import {
 	isPlatformRuntimeModulePath,
 	isRepairableArtifactKind,

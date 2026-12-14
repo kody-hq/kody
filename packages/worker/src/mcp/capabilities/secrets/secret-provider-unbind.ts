@@ -7,7 +7,7 @@ import {
 	requireMcpUser,
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
-import { unbindSecretProvider } from '#mcp/secrets/secret-providers/service.ts'
+import { unbindSecretProvider } from '#worker/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
 
 export const secretProviderUnbindCapability = defineDomainCapability(

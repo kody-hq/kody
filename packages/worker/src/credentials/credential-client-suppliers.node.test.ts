@@ -2,7 +2,7 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import {
 	mappingFixtureNow as now,
 	setupPackageCredentialMappingFixture,

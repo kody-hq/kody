@@ -22,7 +22,7 @@ import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
 import { listPackageAppRunApprovals } from '#app/package-app-run-consent.ts'
 import { deleteMcpEventSubscriptionsForOauthClient } from '#mcp/events/subscriptions-repo.ts'
 import { getSecretContextForAccountSecret } from '#app/account-secrets-data.ts'
-import { deleteSecret } from '#mcp/secrets/service.ts'
+import { deleteSecret } from '#worker/secrets/service.ts'
 import { resolvePackageListIconUrl } from '#universal/identity-icon-urls.ts'
 import type { AccountConnectedAppView } from '#universal/loader-data.ts'
 import {

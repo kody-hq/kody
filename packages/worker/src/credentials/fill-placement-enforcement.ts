@@ -7,7 +7,7 @@
  * opt-ins by migration 0195), so nobody migrates anything by hand.
  * Remove when: every secret credential row has a stored placement (null placements backfilled).
  */
-import { SecretPlacementError } from '#mcp/secrets/secret-placement.ts'
+import { SecretPlacementError } from '#worker/secrets/secret-placement.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	buildCredentialPlacementApprovalUrl,

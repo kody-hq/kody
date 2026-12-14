@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 /**
  * Stable code for agents. Sandbox `email.reply` only receives the message

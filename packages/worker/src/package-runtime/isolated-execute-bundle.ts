@@ -20,7 +20,10 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import {

@@ -10,7 +10,10 @@ import {
 } from '#universal/file-assets.ts'
 import { isWorkspaceContainer } from '#universal/workspace-page.ts'
 import type { FileMetadata } from '#universal/files.ts'
-import { sealFileShareValue, openFileShareValue } from '#mcp/secrets/crypto.ts'
+import {
+	sealFileShareValue,
+	openFileShareValue,
+} from '#worker/secrets/crypto.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { fileCollaborationAccess } from './collaboration-access.ts'
@@ -25,7 +28,7 @@ import {
 	optionalOrgAuditWriter,
 	recordCommittedOrgAuditEvent,
 } from '#worker/orgs/org-audit.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { filePublicParentAllows, loadFileAncestors } from './tree-access.ts'
 import {
 	outboundTimeoutMs,

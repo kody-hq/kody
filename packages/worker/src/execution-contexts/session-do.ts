@@ -29,6 +29,8 @@ import type { AutomationInternalHandler } from './automation-settings.ts'
 import { fitAuditStrings } from './audit-detail.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
+import { applyDoMigrations } from '#worker/durable-object-migrations.ts'
+import { sessionDoMigrations } from './session-do-migrations.ts'
 import {
 	classifyFrameText,
 	ecpCommitGraceMs,
@@ -511,111 +513,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#migrate() {
-		const sql = this.ctx.storage.sql
-		sql.exec(
-			`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
-		)
-		sql.exec(
-			`CREATE TABLE IF NOT EXISTS tickets (hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
-		)
-		sql.exec(
-			`CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
-		)
-		sql.exec(`CREATE TABLE IF NOT EXISTS runs (
-			run_id TEXT PRIMARY KEY,
-			state TEXT NOT NULL,
-			lease_json TEXT NOT NULL,
-			deadline INTEGER NOT NULL,
-			accept_by INTEGER NOT NULL,
-			run_record_json TEXT,
-			result_json TEXT,
-			cancel_reason TEXT,
-			started_at INTEGER,
-			ended_at INTEGER,
-			created_at INTEGER NOT NULL
-		)`)
-		sql.exec(`CREATE TABLE IF NOT EXISTS history (
-			run_id TEXT NOT NULL,
-			attempt INTEGER NOT NULL,
-			requester_user_id TEXT NOT NULL,
-			requester_handle TEXT,
-			run_org_id TEXT NOT NULL,
-			dispatched_at INTEGER NOT NULL,
-			started_at INTEGER,
-			ended_at INTEGER,
-			outcome TEXT,
-			cancel_reason TEXT,
-			position INTEGER NOT NULL,
-			ran_on TEXT,
-			failure_reason TEXT,
-			error_summary TEXT,
-			PRIMARY KEY (run_id, attempt)
-		)`)
-		// ready_sid: the socket that must send `run.ready` before the run
-		// starts (NULL for a daemon that starts on `run.commit`). ready_at:
-		// when it did. A lost run with ready_sid and no ready_at never started.
-		const runColumns = new Set(
-			sql
-				.exec<{ name: string }>(`PRAGMA table_info(runs)`)
-				.toArray()
-				.map((column) => column.name),
-		)
-		if (!runColumns.has('ready_sid')) {
-			sql.exec(`ALTER TABLE runs ADD COLUMN ready_sid TEXT`)
-		}
-		if (!runColumns.has('ready_at')) {
-			sql.exec(`ALTER TABLE runs ADD COLUMN ready_at INTEGER`)
-		}
-		if (!runColumns.has('hop_recording_parent_json')) {
-			sql.exec(`ALTER TABLE runs ADD COLUMN hop_recording_parent_json TEXT`)
-		}
-		for (const column of ['failure_reason', 'error_summary'] as const) {
-			try {
-				sql.exec(`ALTER TABLE history ADD COLUMN ${column} TEXT`)
-			} catch {
-				// Column already present.
-			}
-		}
-		sql.exec(
-			`CREATE INDEX IF NOT EXISTS history_dispatched ON history (dispatched_at)`,
-		)
-		sql.exec(`CREATE TABLE IF NOT EXISTS queued (
-			run_id TEXT PRIMARY KEY,
-			request_json TEXT NOT NULL,
-			lease_json TEXT NOT NULL,
-			run_record_json TEXT,
-			requires_json TEXT NOT NULL,
-			position INTEGER NOT NULL,
-			expires_at INTEGER NOT NULL,
-			created_at INTEGER NOT NULL
-		)`)
-		sql.exec(`CREATE TABLE IF NOT EXISTS parent_run_records (
-			run_id TEXT PRIMARY KEY,
-			handle_json TEXT NOT NULL
-		)`)
-		sql.exec(`CREATE TABLE IF NOT EXISTS audit (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			at INTEGER NOT NULL,
-			event TEXT NOT NULL,
-			actor_user_id TEXT,
-			actor_handle TEXT,
-			org_id TEXT,
-			detail_json TEXT
-		)`)
-		sql.exec(
-			`CREATE INDEX IF NOT EXISTS runs_state_deadline ON runs (state, deadline)`,
-		)
-		sql.exec(`CREATE INDEX IF NOT EXISTS runs_created_at ON runs (created_at)`)
-		sql.exec(
-			`CREATE INDEX IF NOT EXISTS nonces_expires_at ON nonces (expires_at)`,
-		)
-		sql.exec(
-			`CREATE INDEX IF NOT EXISTS tickets_expires_at ON tickets (expires_at)`,
-		)
-		sql.exec(`CREATE INDEX IF NOT EXISTS audit_at ON audit (at)`)
-		sql.exec(
-			`CREATE INDEX IF NOT EXISTS queued_expires_at ON queued (expires_at)`,
-		)
+		applyDoMigrations(this.ctx.storage.sql, sessionDoMigrations)
 	}
 
 	// ---------- snapshot and keys ----------

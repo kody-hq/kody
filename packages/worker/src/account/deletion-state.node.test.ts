@@ -12,7 +12,7 @@ import {
 } from '#worker/entitlements/user-meter-client.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { durableObjectInstanceInactiveCloseMessage } from '#worker/sentry-options.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	accountWriteLeaseHeartbeatMs,
 	endedRunWriteLeaseGraceMs,

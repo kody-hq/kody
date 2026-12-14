@@ -13,7 +13,7 @@ import {
 	encryptUserOauthAccessToken,
 	userIntegrationCredentialContext,
 	userSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'

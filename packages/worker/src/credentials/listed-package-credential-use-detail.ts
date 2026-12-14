@@ -4,7 +4,7 @@
  * also refer to a credential that is locked to the package. Counts and
  * booleans only. Writes nothing.
  */
-import { parseAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
+import { parseAllowedPackages } from '#worker/secrets/allowed-packages.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import {
 	isPlatformRuntimeModulePath,

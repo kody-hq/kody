@@ -1,6 +1,6 @@
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
-import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
 import { capabilityProxyCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import {
 	credentialCallMapToJson,

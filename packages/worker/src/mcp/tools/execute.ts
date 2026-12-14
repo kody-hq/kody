@@ -47,7 +47,7 @@ import type {
 } from '@modelcontextprotocol/sdk/types.js'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	callerFeatureFlagEvaluationError,
 	callerFeatureFlagEvaluationFailure,

@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { linkedArtifactSourceKvPrefix } from '#worker/package-runtime/linked-artifact-store.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'

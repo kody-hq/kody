@@ -5,7 +5,7 @@ import {
 	grantSecretProviderToPackage,
 	revokeSecretProviderGrant,
 	unbindSecretProvider,
-} from '#mcp/secrets/secret-providers/service.ts'
+} from '#worker/secrets/secret-providers/service.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { createVaultItemCredential } from '#worker/credentials/vault-item-credential.ts'

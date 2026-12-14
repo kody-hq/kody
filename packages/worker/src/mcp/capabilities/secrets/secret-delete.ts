@@ -7,15 +7,15 @@ import {
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import { assertPackageCanAccessResolvedSecret } from '#mcp/secrets/package-access.ts'
-import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
-import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import { assertPackageCanAccessResolvedSecret } from '#worker/secrets/package-access.ts'
+import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
+import { resolveCallerSecretAuthority } from '#worker/secrets/secret-authority.ts'
 import {
 	deleteSecret,
 	disconnectSecret,
 	findSecret,
-} from '#mcp/secrets/service.ts'
-import { secretScopeValues } from '#mcp/secrets/types.ts'
+} from '#worker/secrets/service.ts'
+import { secretScopeValues } from '#worker/secrets/types.ts'
 import { authorizeSecret } from './authorize-secret.ts'
 import { assertPackageScopedSecretWriteAvailable } from './package-scoped-secret-write.ts'
 

@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -9,16 +9,16 @@ import {
 import type { AccountSecretsLoaderData } from '#universal/loader-data.ts'
 import type { CredentialFillPlacementView } from '#universal/credential-fill-placement.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	listPackageSecretsByPackageIds,
 	listSecrets,
 	resolveSecret,
-} from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
+} from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import type { RejectedApprovalHost } from '#universal/approval-host-shape.ts'
-import { classifyBulkApprovalHosts } from '#mcp/secrets/host-approval.ts'
-import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
+import { classifyBulkApprovalHosts } from '#worker/secrets/host-approval.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
 import { listSavedPackagesByUserId } from '#worker/package-registry/repo.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { authorizeSecret } from '#mcp/capabilities/secrets/authorize-secret.ts'

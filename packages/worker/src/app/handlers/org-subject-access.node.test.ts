@@ -1,5 +1,5 @@
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'

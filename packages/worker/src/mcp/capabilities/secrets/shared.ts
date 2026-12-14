@@ -8,7 +8,7 @@ import {
 	type ListedSecret,
 	type SecretMetadata,
 	secretScopeValues,
-} from '#mcp/secrets/types.ts'
+} from '#worker/secrets/types.ts'
 
 export const secretMetadataSchema = z.object({
 	name: z.string(),

@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { getOrgBySlug } from '#worker/orgs/repo.ts'
 import {

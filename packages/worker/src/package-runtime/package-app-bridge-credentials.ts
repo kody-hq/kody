@@ -6,9 +6,9 @@ import {
 	resolveRelativeUrl,
 } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
-import { isPackageSecretAccessUnavailableError } from '#mcp/secrets/package-access.ts'
-import { issuePackageSecretRef } from '#mcp/secrets/package-secret-ref.ts'
-import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
+import { isPackageSecretAccessUnavailableError } from '#worker/secrets/package-access.ts'
+import { issuePackageSecretRef } from '#worker/secrets/package-secret-ref.ts'
+import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import {
 	attestedPackageStamp,
 	attestedPackageStampFromCaller,

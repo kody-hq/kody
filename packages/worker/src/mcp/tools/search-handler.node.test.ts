@@ -6,7 +6,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type * as CapabilityRegistry from '#mcp/capabilities/registry.ts'
-import type * as SecretsService from '#mcp/secrets/service.ts'
+import type * as SecretsService from '#worker/secrets/service.ts'
 import type * as DeriveWaiting from '#mcp/waiting/derive-waiting.ts'
 import type * as Authorize from '#worker/authorization/authorize.ts'
 import type * as CommunityService from '#worker/community/service.ts'
@@ -173,7 +173,7 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 		mockModule.loadPackageSourceBySourceId(...args),
 }))
 
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	listUserSecretsForSearch: (
 		...args: Parameters<typeof SecretsService.listUserSecretsForSearch>
 	) => mockModule.listUserSecretsForSearch(...args),

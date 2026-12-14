@@ -120,7 +120,7 @@ cross-cutting review:
     first package. Adding a package to an existing list returns
     `approval_required` with an owner `approval_url` and writes nothing.
     Integration and MCP server locks go through `planPackageLock`
-    ([`allowed-packages.ts`](../../packages/worker/src/mcp/secrets/allowed-packages.ts));
+    ([`allowed-packages.ts`](../../packages/worker/src/secrets/allowed-packages.ts));
     the table test
     ([`resource-lock.node.test.ts`](../../packages/worker/src/mcp/capabilities/secrets/resource-lock.node.test.ts))
     fails when a kind widens or lacks a row.
@@ -547,12 +547,12 @@ the SPA shell with `200`. Known handlers compare a bearer secret.
 
 ## Secrets and user code execution (in-scope model)
 
-- **At rest:** AES-GCM under `SECRET_STORE_KEY`, `userId`-scoped
-  (`mcp/secrets/`). Ciphertexts `v2.<iv>.<ct>` bind purpose and owner via AAD
-  (`user:<userId>`, `app:<slug>` for platform OAuth client secrets), so a copied
-  row fails to decrypt (defense-in-depth: swaps already need DB write).
-  Integration OAuth tokens and user-lane client secrets live only as ciphertext
-  on `user_integrations` / `user_oauth_apps`, not `secret_entries`. Guest claim
+- **At rest:** AES-GCM under `SECRET_STORE_KEY`, `userId`-scoped (`secrets/`).
+  Ciphertexts `v2.<iv>.<ct>` bind purpose and owner via AAD (`user:<userId>`,
+  `app:<slug>` for platform OAuth client secrets), so a copied row fails to
+  decrypt (defense-in-depth: swaps already need DB write). Integration OAuth
+  tokens and user-lane client secrets live only as ciphertext on
+  `user_integrations` / `user_oauth_apps`, not `secret_entries`. Guest claim
   codes use the same seal (purpose `guest-claim-code`, context
   `guest:<personId>:claim-code`); `guest_accounts.claim_code` holds only a
   SHA-256 lookup hash.
@@ -568,8 +568,8 @@ the SPA shell with `200`. Known handlers compare a bearer secret.
     chunk by chunk. Percent-encoded placeholders in path, query and filled form
     components work; other percent- or base64-encoded forms are refused.
   - Plain HTTP, URL host or user info, or disallowed hosts are refused before
-    resolution (`mcp/secrets/secret-placement.ts`, credential door), so nothing
-    is sent unfilled.
+    resolution (`secrets/secret-placement.ts`, credential door), so nothing is
+    sent unfilled.
   - Values are redacted from response echoes (also URL-, form-, JSON-encoded)
     and fetch errors.
   - `x-kody-secret-resolution: headers-only` fills only headers; `off` skips

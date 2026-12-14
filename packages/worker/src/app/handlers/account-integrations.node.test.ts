@@ -1,6 +1,6 @@
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import type * as authenticatedUserModule from '#app/authenticated-user.ts'
-import type * as secretsService from '#mcp/secrets/service.ts'
+import type * as secretsService from '#worker/secrets/service.ts'
 import type * as IntegrationsCredentials from '#worker/integrations/credentials.ts'
 import type * as IntegrationsRepo from '#worker/integrations/repo.ts'
 import type * as IntegrationsService from '#worker/integrations/service.ts'
@@ -212,7 +212,7 @@ vi.mock('#app/auth-redirect.ts', () => ({
 	redirectToLogin: () => new Response(null, { status: 302 }),
 }))
 
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	listSecrets: (...args: Parameters<typeof secretsService.listSecrets>) =>
 		mockModule.listSecrets(...args),
 	saveSecret: (...args: Parameters<typeof secretsService.saveSecret>) =>

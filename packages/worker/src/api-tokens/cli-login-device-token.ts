@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import { invalidRequest } from '#worker/open-api/errors.ts'
 import { cliTokenScopes, mintCliToken } from './cli-token.ts'

@@ -1,7 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
@@ -12,7 +12,7 @@ import {
 	saveSecret,
 } from './service.ts'
 
-const migrationsDirectory = new URL('../../../migrations/', import.meta.url)
+const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const userId = ownerIdFromStored('user-123')
 
 async function createSecretEnv() {

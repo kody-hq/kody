@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 export const secretProviderResolveTimeoutMs = 8_000
 export const secretProviderCanonicalizeTimeoutMs = 5_000

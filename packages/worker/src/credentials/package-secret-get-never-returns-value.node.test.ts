@@ -15,7 +15,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import * as secretService from '#mcp/secrets/service.ts'
+import * as secretService from '#worker/secrets/service.ts'
 import { createCapabilityProxyPackageHostTools } from '#worker/open-api/capability-proxy-package-grants.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'

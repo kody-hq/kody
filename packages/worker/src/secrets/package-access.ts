@@ -1,7 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 import { getOrgById } from '#worker/orgs/repo.ts'
 import {
@@ -16,7 +16,7 @@ import {
 } from './errors.ts'
 import { findSecret, type FoundSecret } from './service.ts'
 import type { SecretScope } from './types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	getBoundSandboxCallIntrinsics,
 	getUnboundSandboxCall,

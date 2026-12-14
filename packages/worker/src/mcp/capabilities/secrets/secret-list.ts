@@ -8,10 +8,10 @@ import {
 	requireMcpUser,
 	requireMcpRequest,
 } from '#mcp/capabilities/meta/require-user.ts'
-import { packageHasImplicitUserSecretReadAccess } from '#mcp/secrets/package-access.ts'
-import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
-import { listSecrets } from '#mcp/secrets/service.ts'
-import { secretScopeValues } from '#mcp/secrets/types.ts'
+import { packageHasImplicitUserSecretReadAccess } from '#worker/secrets/package-access.ts'
+import { resolveCallerSecretAuthority } from '#worker/secrets/secret-authority.ts'
+import { listSecrets } from '#worker/secrets/service.ts'
+import { secretScopeValues } from '#worker/secrets/types.ts'
 import { loadSecretListScope } from './authorize-secret.ts'
 import { listedSecretSchema, toListedSecretCapabilityOutput } from './shared.ts'
 import {

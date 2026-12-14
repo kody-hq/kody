@@ -7,7 +7,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as MemoryService from '#mcp/memory/service.ts'
-import type * as SecretService from '#mcp/secrets/service.ts'
+import type * as SecretService from '#worker/secrets/service.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -71,7 +71,7 @@ vi.mock('#worker/integrations/credentials.ts', () => ({
 		mocks.findIntegrationCredentialId(...args),
 }))
 
-vi.mock('#mcp/secrets/service.ts', async (importOriginal) => {
+vi.mock('#worker/secrets/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof SecretService>()
 	return {
 		...actual,

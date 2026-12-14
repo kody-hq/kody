@@ -46,8 +46,8 @@ import {
 	hasPublishOutsideCloudAdvice,
 	publishLocalBuildCommand,
 } from '#worker/repo/isolated-runner-limit-message.ts'
-import type { FetchGatewayProps } from '#mcp/fetch-gateway.ts'
-import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
+import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
 import {
 	readBaseUrlHostname,
 	type RawFetchHostSink,
@@ -77,8 +77,8 @@ import {
 	parsePackageAccessRequiredBatchMessage,
 	parsePackageAccessRequiredMessage,
 	parseSecretScopeUnavailableMessage,
-} from '#mcp/secrets/errors.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
+} from '#worker/secrets/errors.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
 import {
 	isComputeOverageLimitError,
 	isEntitlementLimitError,
@@ -109,7 +109,7 @@ import {
 	secretAuthorityArgName,
 	secretAuthorityHeaderName,
 	takeSecretAuthorityFromCapabilityArgs,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import {
 	buildUnboundRuntimeHelperNextStep,
 	parseUnboundRuntimeHelperMessage,

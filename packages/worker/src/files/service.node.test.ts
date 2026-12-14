@@ -1,6 +1,6 @@
 import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
 import { changeFilePublicLink, resolvePublicFileScope } from './public-links.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
 import type { FileMetadata } from '#universal/files.ts'
 import {

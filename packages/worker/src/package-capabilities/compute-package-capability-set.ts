@@ -7,7 +7,7 @@ import type {
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
-import { listSecrets } from '#mcp/secrets/service.ts'
+import { listSecrets } from '#worker/secrets/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	listOrgReachableCredentials,

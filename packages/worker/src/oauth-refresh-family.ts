@@ -5,7 +5,7 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	decryptSecretValue,
 	encryptSecretValue,
-} from '#worker/mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { isCloudflareKvTransientHttpErrorMessage } from './cloudflare-kv-platform-error.ts'
 import { rememberCimdLastKnownGood } from './oauth-cimd-last-known-good.ts'
 import { runWithTokenRequestClientId } from './oauth-provider-error-log.ts'

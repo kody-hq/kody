@@ -4,7 +4,7 @@
  * built from.
  */
 import { readPackageAppAssetsDirectoryValue } from '@kody-internal/shared/package-app-assets-declaration.ts'
-import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
+import { isInertExamplePlaceholder } from '#worker/secrets/placeholders.ts'
 import {
 	isPlainJavaScriptModule,
 	parseModuleSourceAllowingTypeAssertions,

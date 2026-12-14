@@ -15,7 +15,7 @@ import {
 	userSecretContext,
 	userWebhookHmacSecretContext,
 	userWebhookUrlSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,

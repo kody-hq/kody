@@ -23,7 +23,7 @@ import {
 	chunkArray,
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit-outbox.ts'

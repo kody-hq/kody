@@ -1,6 +1,6 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
 import type { ExecutionContextRunMetadata } from '#worker/execution-contexts/routing.ts'
 import {

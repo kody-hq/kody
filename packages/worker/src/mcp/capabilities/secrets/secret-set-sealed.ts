@@ -1,4 +1,4 @@
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import type { z } from 'zod'
 import {
 	assertLoginExchangeOnHosts,
@@ -22,8 +22,8 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 
 /** A sealed token fills a header or the body; its saved Key keeps that. */
 const sealedTokenKeyPlacement: CredentialFillPlacement = {

@@ -11,7 +11,7 @@ import type { AdditionalKodyTools } from '#worker/mcp/runtime-helper-manifest.ts
 import {
 	createExecutionSecretRedactor,
 	type ExecutionSecretRedactor,
-} from '#mcp/secrets/execution-secret-redactor.ts'
+} from '#worker/secrets/execution-secret-redactor.ts'
 import {
 	type PackageAppVerifiedVisit,
 	verifyPackageAppVisitTicket,

@@ -19,7 +19,7 @@ import { buildJsonErrorResponse } from './responses.ts'
 import {
 	isSealedSecretProviderExport,
 	sealedSecretProviderExportDeniedResponse,
-} from '#mcp/secrets/secret-providers/sealed-export.ts'
+} from '#worker/secrets/secret-providers/sealed-export.ts'
 
 function tokenAllowsPackage(input: {
 	token: PackageInvocationTokenScope

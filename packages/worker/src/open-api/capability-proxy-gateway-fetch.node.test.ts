@@ -7,7 +7,7 @@ import {
 import { ApiError } from './errors.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { capabilityProxyAuthenticatedFetchMaxBodyBytes } from './capability-proxy-authenticated-fetch.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 const authorizeLocalExecutePackageBinding = vi.hoisted(() => vi.fn())
 const executeGatewayFetch = vi.hoisted(() => vi.fn())

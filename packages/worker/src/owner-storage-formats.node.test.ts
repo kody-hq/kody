@@ -13,7 +13,7 @@ import {
 	userSecretContext,
 	userWebhookHmacSecretContext,
 	userWebhookUrlSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { vectorEmbedFingerprintKey } from '#worker/vectorize/embed-fingerprints.ts'
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import {

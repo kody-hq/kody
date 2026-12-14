@@ -1,4 +1,4 @@
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	env,
 	applyD1Migrations,
@@ -11,7 +11,7 @@ import {
 	encryptSecretValue,
 	sealFileShareValue,
 	userSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	workspacePageMediaType,
 	writeWorkspacePage,

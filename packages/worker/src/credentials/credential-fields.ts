@@ -11,7 +11,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getDomain, getPublicSuffix } from 'tldts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	type OrgAuditWriter,
 	runAppDbBatchWithOrgAudit,

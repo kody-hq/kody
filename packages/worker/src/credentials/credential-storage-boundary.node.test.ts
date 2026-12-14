@@ -44,7 +44,7 @@ const localRead = 'packages/worker/src/credentials/local-read.ts'
 
 const storageRules: ReadonlyArray<StorageRule> = [
 	{
-		module: 'packages/worker/src/mcp/secrets/service.ts',
+		module: 'packages/worker/src/secrets/service.ts',
 		symbols: [
 			'resolveSecret',
 			'findSecretForUse',
@@ -53,7 +53,7 @@ const storageRules: ReadonlyArray<StorageRule> = [
 		allowed: {
 			'packages/worker/src/credentials/stored-credential.ts':
 				'Later-kind lookup; only door resolvers call its readValue, after authorizing.',
-			'packages/worker/src/mcp/secrets/secret-providers/service.ts':
+			'packages/worker/src/secrets/secret-providers/service.ts':
 				'Vault door key read inside resolveProviderSecret, which only the door calls.',
 			[accountSecretsHandler]:
 				'Account management: keeps the stored value when an edit leaves it blank.',
@@ -64,14 +64,14 @@ const storageRules: ReadonlyArray<StorageRule> = [
 		},
 	},
 	{
-		module: 'packages/worker/src/mcp/secrets/repo.ts',
+		module: 'packages/worker/src/secrets/repo.ts',
 		symbols: ['getSecretEntry', 'getStoredCredentialEntry'],
 		allowed: {
-			'packages/worker/src/mcp/secrets/service.ts': 'Secret storage layer.',
+			'packages/worker/src/secrets/service.ts': 'Secret storage layer.',
 		},
 	},
 	{
-		module: 'packages/worker/src/mcp/secrets/crypto.ts',
+		module: 'packages/worker/src/secrets/crypto.ts',
 		symbols: [
 			'decryptSecretValue',
 			'decryptUserOauthAccessToken',
@@ -79,7 +79,7 @@ const storageRules: ReadonlyArray<StorageRule> = [
 			'decryptUserOauthClientSecret',
 		],
 		allowed: {
-			'packages/worker/src/mcp/secrets/service.ts': 'Secret storage layer.',
+			'packages/worker/src/secrets/service.ts': 'Secret storage layer.',
 			'packages/worker/src/integrations/credentials.ts':
 				'Integration token storage layer.',
 			'packages/worker/src/oauth-refresh-family.ts':
@@ -118,7 +118,7 @@ const storageRules: ReadonlyArray<StorageRule> = [
 		allowed: {},
 	},
 	{
-		module: 'packages/worker/src/mcp/secrets/secret-providers/service.ts',
+		module: 'packages/worker/src/secrets/secret-providers/service.ts',
 		symbols: ['resolveProviderSecret'],
 		allowed: {
 			[localRead]:
@@ -126,10 +126,10 @@ const storageRules: ReadonlyArray<StorageRule> = [
 		},
 	},
 	{
-		module: 'packages/worker/src/mcp/secrets/secret-providers/cache.ts',
+		module: 'packages/worker/src/secrets/secret-providers/cache.ts',
 		symbols: ['readProviderSecretCache'],
 		allowed: {
-			'packages/worker/src/mcp/secrets/secret-providers/service.ts':
+			'packages/worker/src/secrets/secret-providers/service.ts':
 				'Vault storage layer.',
 		},
 	},

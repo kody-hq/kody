@@ -18,10 +18,10 @@ import {
 	computeEffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import type { IntegrationTokenRefreshResult } from '#worker/integrations/token-refresh.ts'
-import type { ResolvedProviderSecret } from '#mcp/secrets/secret-providers/types.ts'
-import type { ResolvedSecret } from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { ResolvedProviderSecret } from '#worker/secrets/secret-providers/types.ts'
+import type { ResolvedSecret } from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import type { CredentialAuditSubject } from './credential-resolution-audit.ts'
 import {
 	credentialResource,

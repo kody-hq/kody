@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { openPlatformSecret, sealPlatformSecret } from '#mcp/secrets/crypto.ts'
+import {
+	openPlatformSecret,
+	sealPlatformSecret,
+} from '#worker/secrets/crypto.ts'
 import { runWithoutRequestPermissions } from '#worker/authorization/authorize.ts'
 import {
 	parseJsonText,

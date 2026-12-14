@@ -10,7 +10,7 @@ import {
 	requireMcpRequest,
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getRunRecord } from '#worker/run-records/service.ts'
 import {
 	jobRunTriggerFromRecord,

@@ -4,7 +4,7 @@ import {
 	containsSecretPlaceholder,
 	parseProviderSecretPlaceholders,
 	parseSecretPlaceholders,
-} from '#mcp/secrets/placeholders.ts'
+} from '#worker/secrets/placeholders.ts'
 import {
 	canonicalizeOpSecretReference,
 	isCanonicalProviderRef,

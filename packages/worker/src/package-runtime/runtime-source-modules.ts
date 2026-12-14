@@ -11,7 +11,7 @@ import {
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
 } from './package-bound-runtime-exports.ts'
-import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import {
 	decodePathKey,

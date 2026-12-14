@@ -1,5 +1,5 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { checkRateLimit, releaseRateLimit } from '#worker/app/rate-limit.ts'
 import { getOrgBySlug } from '#worker/orgs/repo.ts'
 import {

@@ -1,6 +1,6 @@
 import { authorizeRepoSessionPackageRead } from './authorize-repo-session-package.ts'
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {

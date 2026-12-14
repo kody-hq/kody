@@ -5,7 +5,7 @@ import {
 	executeGatewayFetch,
 	secretResolutionHeaderName,
 } from '#mcp/fetch-gateway.ts'
-import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
 import {
 	credentialCallMapSchema,
 	credentialCallMapToJson,

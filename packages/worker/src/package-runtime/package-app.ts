@@ -95,7 +95,7 @@ import {
 } from './published-bundle-artifacts.ts'
 import { createPublishedPackagePromiseCache } from '#worker/package-registry/published-package-cache.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import type { FetchGatewayProps } from '#mcp/fetch-gateway.ts'
+import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 import type { PackagePreviewRuntimeIdentity } from '#worker/package-previews/runtime-identity.ts'
 import type { SealedPackagePreviewMocks } from '#worker/package-previews/mock-outbound.ts'
 import {
@@ -113,12 +113,12 @@ import {
 	gatePackageAppUsage,
 	type PackageAppUsageRead,
 } from './package-app-usage-breaker.ts'
-import { createPackageSecretRefKey } from '#mcp/secrets/package-secret-ref.ts'
+import { createPackageSecretRefKey } from '#worker/secrets/package-secret-ref.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import type { CredentialNeed } from '#worker/credentials/credential-needs.ts'
 import { createCredentialClientRuntimeSource } from '#worker/mcp/execute-modules/credential-client-source.ts'
-import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
-import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
+import { gatewayRunLogWarningHeaderNames } from '#worker/secrets/path-segment-encoding-warning.ts'
 import {
 	buildPackageAppPath,
 	buildPackageAppSubdomainPath,

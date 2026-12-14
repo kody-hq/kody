@@ -1707,7 +1707,8 @@ test('credential detail changes package access without a value', async () => {
 	if (!created.data.ok || !created.data.credentialId)
 		throw new Error('Missing credential')
 	const credentialId = created.data.credentialId
-	const { resolveSecret, saveSecret } = await import('#mcp/secrets/service.ts')
+	const { resolveSecret, saveSecret } =
+		await import('#worker/secrets/service.ts')
 	await expect(
 		saveSecret({
 			env,
