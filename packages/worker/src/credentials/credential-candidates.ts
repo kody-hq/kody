@@ -38,7 +38,7 @@ import {
 	listScopeIncludes,
 	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
-import { getIntegrationAllowedHosts } from '#mcp/execute-modules/integration-host-allowlist.ts'
+import { getIntegrationAllowedHosts } from '#worker/integrations/integration-host-allowlist.ts'
 import {
 	integrationConnectedSql,
 	integrationUsableInOrgSql,

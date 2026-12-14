@@ -12,7 +12,7 @@ import {
 	publicCopySourceSchema,
 	publicCopyStepSchema,
 } from '#worker/files/shared-copy-service.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	getFileStorage,

@@ -1,6 +1,6 @@
 import type { searchCapabilities } from '#mcp/capabilities/capability-search.ts'
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
-import type { SecretSearchRow } from '#mcp/secrets/types.ts'
+import type { SecretSearchRow } from '#worker/secrets/types.ts'
 import type { MemoryToolSummary } from '#mcp/tools/memory-tool-context.ts'
 import type { JoinedIntegration } from '#worker/integrations/types.ts'
 import type { PackageSearchProjection } from '#worker/package-registry/manifest.ts'

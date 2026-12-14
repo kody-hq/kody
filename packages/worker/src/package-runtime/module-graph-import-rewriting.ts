@@ -42,7 +42,7 @@ import {
 } from './published-bundle-artifacts.ts'
 import { assertPublishedSourceCanRebuildWithoutInstallingDeps } from './published-source-dependencies.ts'
 import { isTypeDeclarationFilePath } from './static-kody-imports.ts'
-import { assertNotSealedSecretProviderExport } from '#mcp/secrets/secret-providers/sealed-export.ts'
+import { assertNotSealedSecretProviderExport } from '#worker/secrets/secret-providers/sealed-export.ts'
 import {
 	collectBundlerResolvedSpecifiers,
 	collectModuleImportNodesCached,

@@ -8,7 +8,7 @@ import {
 	encryptUserOauthRefreshToken,
 	userIntegrationCredentialContext,
 	userOauthAppCredentialContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	getIntegrationCredentialCiphertexts,
 	getIntegrationCredentialId,
@@ -27,7 +27,7 @@ import {
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'

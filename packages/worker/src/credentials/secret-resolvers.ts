@@ -12,29 +12,29 @@ import {
 	loadPackageSecretMounts,
 	PackageSecretMissingError,
 	PackageSecretMountError,
-} from '#mcp/secrets/package-access.ts'
-import { SecretHostNotApprovedError } from '#mcp/secrets/errors.ts'
-import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
-import { buildSecretPlaceholder } from '#mcp/secrets/placeholders.ts'
+} from '#worker/secrets/package-access.ts'
+import { SecretHostNotApprovedError } from '#worker/secrets/errors.ts'
+import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
+import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import {
 	createProviderHostDeniedMessage,
 	createProviderNoWebsitesMessage,
 	SecretProviderHostDeniedError,
-} from '#mcp/secrets/secret-providers/errors.ts'
-import { providerHostsAllowRequestHost } from '#mcp/secrets/secret-providers/hosts.ts'
-import { invokeSealedSecretProvider } from '#mcp/secrets/secret-providers/sealed-invoke.ts'
+} from '#worker/secrets/secret-providers/errors.ts'
+import { providerHostsAllowRequestHost } from '#worker/secrets/secret-providers/hosts.ts'
+import { invokeSealedSecretProvider } from '#worker/secrets/secret-providers/sealed-invoke.ts'
 import {
 	getSecretProviderBinding,
 	normalizeProviderId,
 	resolveProviderSecret,
-} from '#mcp/secrets/secret-providers/service.ts'
+} from '#worker/secrets/secret-providers/service.ts'
 import {
 	findSecretForUse,
 	type FoundSecret,
 	type ResolvedSecret,
-} from '#mcp/secrets/service.ts'
-import { createUnresolvedSecretMessage } from '#mcp/secrets/unresolved-secret.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+} from '#worker/secrets/service.ts'
+import { createUnresolvedSecretMessage } from '#worker/secrets/unresolved-secret.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import { assertCredentialUsesDeclared } from './credential-need-enforcement.ts'
 import { pickLegacyMappedKey } from './legacy-key-pick.ts'
 import {

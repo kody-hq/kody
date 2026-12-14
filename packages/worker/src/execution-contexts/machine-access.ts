@@ -5,7 +5,7 @@ import {
 import {
 	parseAllowedPackages,
 	stringifyAllowedPackages,
-} from '#worker/mcp/secrets/allowed-packages.ts'
+} from '#worker/secrets/allowed-packages.ts'
 import { softDeleteGrant, upsertGrant } from '#worker/orgs/access-writes.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'

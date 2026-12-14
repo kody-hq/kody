@@ -7,7 +7,7 @@ import {
 	secretTtlMs,
 } from '@kody-internal/shared/secret-expires-at.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	type CredentialFillPlacement,
 	defaultNewCredentialFillPlacement,
@@ -41,7 +41,7 @@ import {
 	resolveSecretListScopeOrder,
 	resolveSecretScopeOrder,
 } from './secret-bindings.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	clearSecretValueEntry,
 	deleteSecretEntry,
@@ -89,9 +89,9 @@ import {
 	containsSealedToken,
 	sealedTokenValueRefusal,
 } from '#worker/credentials/sealed-token.ts'
-import { isDisconnectedSecretEncryptedValue } from '#mcp/secrets/disconnected.ts'
-import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
-import { prepareUpdateSecretEntryPlacementStatement } from '#mcp/secrets/update-secret-placement.ts'
+import { isDisconnectedSecretEncryptedValue } from '#worker/secrets/disconnected.ts'
+import { readVaultItemConfig } from '#worker/secrets/vault-item-config.ts'
+import { prepareUpdateSecretEntryPlacementStatement } from '#worker/secrets/update-secret-placement.ts'
 import {
 	credentialAuditActions,
 	listDelta,

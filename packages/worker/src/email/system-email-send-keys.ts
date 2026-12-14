@@ -4,7 +4,7 @@
  * loses the response can retry with the same key without sending twice.
  */
 
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { systemEmailSendRetentionDays } from './system-email-sends.ts'
 
 const sendKeyOutcomeUnknownMessage =

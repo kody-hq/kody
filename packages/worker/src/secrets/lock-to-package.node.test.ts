@@ -6,7 +6,7 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { lockSecretToPackage, saveSecret } from './service.ts'
 
-const migrationsDirectory = new URL('../../../migrations/', import.meta.url)
+const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 
 function createHarness() {
 	const sqlite = new DatabaseSync(':memory:')

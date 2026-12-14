@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { LivePersonRequiredError } from '#worker/authorization/authorize.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'

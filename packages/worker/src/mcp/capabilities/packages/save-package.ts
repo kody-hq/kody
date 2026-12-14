@@ -15,7 +15,7 @@ import {
 	PackageCredentialNeedsApprovalError,
 } from '#worker/credentials/credential-needs-approval.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	authorizePackageWrite,
 	authorizePackageCreate,
@@ -78,11 +78,11 @@ import {
 import { scheduleKitSubscriberSync } from '#worker/kit/subscriber-sync.ts'
 import { reportCapabilityProgress } from '#mcp/progress.ts'
 import { assertWithinEntitlement } from '#worker/entitlements/service.ts'
-import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
+import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
 import {
 	buildPendingPackageSecretApprovalsSummary,
 	formatPendingPackageSecretApprovalsGuidance,
-} from '#mcp/secrets/pending-package-secret-approvals.ts'
+} from '#worker/secrets/pending-package-secret-approvals.ts'
 import {
 	packageFileSchema,
 	packageSummarySchema,

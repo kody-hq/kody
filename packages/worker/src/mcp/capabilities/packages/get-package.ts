@@ -1,7 +1,7 @@
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import { getCommittedPublishBuildOrigin } from '#worker/publish-offload/store.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -9,7 +9,7 @@ import {
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
 import { toSecretCapabilityOutput } from '#mcp/capabilities/secrets/shared.ts'
-import { listPackageSecretsByPackageIds } from '#mcp/secrets/service.ts'
+import { listPackageSecretsByPackageIds } from '#worker/secrets/service.ts'
 import { applySavedPackageForkListingAncestry } from '#worker/community/fork-listing-relation.ts'
 import {
 	buildPendingCommunityForkLookupMessage,

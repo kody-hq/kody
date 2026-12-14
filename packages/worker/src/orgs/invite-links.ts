@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sqlSourcesOf, isState } from '@kody-internal/shared/state-machine.ts'
 /**
  * Shareable invite links. Token plaintext is shown once at create; only the

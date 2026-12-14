@@ -12,7 +12,7 @@ import {
 	mockPersonalOrgBindingRow,
 } from '#worker/test-support/org-binding-query.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import * as providerService from '#mcp/secrets/secret-providers/service.ts'
+import * as providerService from '#worker/secrets/secret-providers/service.ts'
 
 const userMeter = createInMemoryUserMeterEnv()
 const env = {

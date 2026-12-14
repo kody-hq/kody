@@ -5,7 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { vi, type Mock } from 'vitest'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import type { CredentialNeed } from '#worker/credentials/credential-needs.ts'
 import {

@@ -68,7 +68,10 @@ import {
 	runWithBoundPermissions,
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import { publishOutsideCloudAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
 import {

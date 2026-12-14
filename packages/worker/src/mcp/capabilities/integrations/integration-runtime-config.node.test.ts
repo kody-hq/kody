@@ -35,7 +35,7 @@ import {
 	encryptUserOauthAccessToken,
 	encryptUserOauthRefreshToken,
 	userIntegrationCredentialContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { integrationGetCapability } from './integration-get.ts'
 import { readIntegrationRuntimeConfig } from './integration-runtime-config.ts'
 import { hostAuthorityFromKody } from '#worker/test-support/host-integration-authority.ts'

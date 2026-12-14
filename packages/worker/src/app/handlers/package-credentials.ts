@@ -27,7 +27,7 @@ import {
 	webhookReenableRefusalForCaller,
 } from '#worker/enablements/service.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { operationResult } from '../operation-result.ts'
 import { packageCredentialChangesSchema } from '#universal/credential-mutations.ts'
 import {

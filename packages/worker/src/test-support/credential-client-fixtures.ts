@@ -7,7 +7,7 @@ import {
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { vi } from 'vitest'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'

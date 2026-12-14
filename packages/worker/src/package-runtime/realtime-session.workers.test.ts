@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { runWithCurrentSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import { runWithCurrentSecretAuthority } from '#worker/secrets/secret-authority.ts'
 import {
 	grantPackageAppProfile,
 	seedPackageAppPublisherProfile,

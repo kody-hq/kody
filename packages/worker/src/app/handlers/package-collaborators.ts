@@ -3,7 +3,7 @@ import {
 	inviteCreateCapability,
 	inviteRevokeCapability,
 } from '#mcp/capabilities/access/invites.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	packageCollaboratorRemoveCapability,
 	setPackageCollaboratorAccess,

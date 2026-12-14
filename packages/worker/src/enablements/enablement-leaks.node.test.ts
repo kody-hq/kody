@@ -58,7 +58,7 @@ import { adminCreditGrantCapability } from '#mcp/capabilities/admin/admin-credit
 import { adminFeatureFlagSetCapability } from '#mcp/capabilities/admin/admin-feature-flag-set.ts'
 import { adminUserUpdateCapability } from '#mcp/capabilities/admin/admin-user-update.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { deleteSecret, saveSecret } from '#mcp/secrets/service.ts'
+import { deleteSecret, saveSecret } from '#worker/secrets/service.ts'
 import {
 	collectWaitingSignals,
 	deriveWaitingItemsForStableUser,

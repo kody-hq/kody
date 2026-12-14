@@ -38,12 +38,12 @@ import {
 import { loadLiveOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { listSavedPackagesByIds } from '#worker/package-registry/repo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { parseAllowedPackages } from '#mcp/secrets/allowed-packages.ts'
-import { isDisconnectedSecretEncryptedValue } from '#mcp/secrets/disconnected.ts'
-import { prepareUpsertCredentialSecretEntryStatement } from '#mcp/secrets/repo.ts'
-import type { StoredCredentialKind } from '#mcp/secrets/types.ts'
-import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { parseAllowedPackages } from '#worker/secrets/allowed-packages.ts'
+import { isDisconnectedSecretEncryptedValue } from '#worker/secrets/disconnected.ts'
+import { prepareUpsertCredentialSecretEntryStatement } from '#worker/secrets/repo.ts'
+import type { StoredCredentialKind } from '#worker/secrets/types.ts'
+import { readVaultItemConfig } from '#worker/secrets/vault-item-config.ts'
 import {
 	describeOAuthCopy,
 	guardOAuthSourceMappings,

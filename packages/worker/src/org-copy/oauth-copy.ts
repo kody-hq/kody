@@ -1,6 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
-import { userOauthAppCredentialContext } from '#mcp/secrets/crypto.ts'
+import { userOauthAppCredentialContext } from '#worker/secrets/crypto.ts'
 import { resolveTokenExchangeStyle } from '#worker/integrations/oauth-token-exchange.ts'
 import {
 	type OAuthTransferTokens,

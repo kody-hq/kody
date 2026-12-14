@@ -19,7 +19,7 @@ function createSecretsDb(options?: {
 	queries?: Array<string>
 }) {
 	const sqlite = new DatabaseSync(':memory:')
-	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	return {
 		sqlite,
 		db: createD1FromSqlite(sqlite, options),

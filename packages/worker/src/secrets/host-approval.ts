@@ -1,4 +1,4 @@
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	classifyApprovalHosts,

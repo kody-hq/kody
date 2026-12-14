@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 
 const dynamicWorkerIdPrefix = 'kody-'

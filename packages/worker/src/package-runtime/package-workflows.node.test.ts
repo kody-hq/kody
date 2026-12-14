@@ -39,7 +39,10 @@ import {
 	filterSentryEvent,
 } from '#worker/sentry-options.ts'
 import type { ErrorEvent } from '@sentry/cloudflare'
-import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	McpCallerError,
+	isMcpCallerError,
+} from '#worker/errors/caller-error.ts'
 import {
 	buildExternalPublishSnapshotTooLargeMessage,
 	externalPublishSnapshotMaxTotalBytes,

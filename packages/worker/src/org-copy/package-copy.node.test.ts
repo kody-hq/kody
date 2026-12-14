@@ -6,7 +6,7 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { upsertSecretProviderBinding } from '#mcp/secrets/secret-providers/repo.ts'
+import { upsertSecretProviderBinding } from '#worker/secrets/secret-providers/repo.ts'
 import { AccountDeletionWritersActiveError } from '#worker/account/deletion-state.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'

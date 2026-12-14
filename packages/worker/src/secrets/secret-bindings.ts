@@ -1,5 +1,5 @@
 import { secretScopeValues, type SecretScope } from './types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 
 const defaultSecretLookupOrder = [...secretScopeValues] as Array<SecretScope>
 

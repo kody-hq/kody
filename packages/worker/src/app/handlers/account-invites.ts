@@ -1,5 +1,5 @@
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	acceptAddressedInvite,
 	declineAddressedInvite,

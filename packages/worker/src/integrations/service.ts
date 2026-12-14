@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { compareRequestedAndGrantedScopes } from '#worker/integrations/granted-scopes.ts'
 import { recordRecapEvent } from '#worker/usage/record-recap-event.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
@@ -20,7 +20,7 @@ import {
 	normalizeAllowedPackages,
 	planPackageLock,
 	type PackageLockOutcome,
-} from '#mcp/secrets/allowed-packages.ts'
+} from '#worker/secrets/allowed-packages.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { stampFirstIntegration } from '#worker/identity/activation-stamps.ts'
 import {

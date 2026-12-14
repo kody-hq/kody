@@ -8,8 +8,8 @@ import {
 	decryptUserOauthClientSecret,
 	encryptUserOauthClientSecret,
 	userOauthAppCredentialContext,
-} from '#mcp/secrets/crypto.ts'
-import { resolveSecret, saveSecret } from '#mcp/secrets/service.ts'
+} from '#worker/secrets/crypto.ts'
+import { resolveSecret, saveSecret } from '#worker/secrets/service.ts'
 import { mintCliToken } from '#worker/api-tokens/cli-token.ts'
 import {
 	persistIntegrationTokens,

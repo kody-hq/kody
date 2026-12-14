@@ -20,7 +20,7 @@ import {
 	decryptLoginCredentialSession,
 	encryptLoginCredentialSession,
 	loginCredentialSessionContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	CredentialLoginFailedError,
 	CredentialLoginNeedsReconnectError,

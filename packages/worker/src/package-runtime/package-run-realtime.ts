@@ -6,8 +6,8 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { getSecretAuthorityScope } from '#mcp/secrets/secret-authority.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'

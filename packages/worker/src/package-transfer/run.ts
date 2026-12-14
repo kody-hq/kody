@@ -5,7 +5,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import {
 	runOrgResourceTransfer,

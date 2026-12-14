@@ -3,7 +3,7 @@ import {
 	orgAuditCauseFromCaller,
 } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	authorize,
 	authorizePackageWrite,

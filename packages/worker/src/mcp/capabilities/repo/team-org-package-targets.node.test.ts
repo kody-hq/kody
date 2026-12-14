@@ -6,7 +6,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { listPackagesCapability } from '#mcp/capabilities/packages/list-packages.ts'
 import { getGitRemoteCapability } from '#mcp/capabilities/packages/get-git-remote.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'

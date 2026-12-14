@@ -2,9 +2,9 @@ import {
 	StagedCredentialEvidenceReadError,
 	storePublishedCredentialNeeds,
 } from '#worker/credentials/credential-needs-closure.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import type {
 	PreviewPromotionReply,
