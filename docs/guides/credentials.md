@@ -4,12 +4,12 @@ title: Credentials
 summary:
   What a Kody credential is and every kind it comes in (Key, OAuth, MCP server,
   URL, login, signing), how scoped `credential(key)` clients place a value at
-  the network boundary, how packages declare needs in `kody.credentials` (with
-  recipes for publisher credentials and optional or required visitor credentials
-  in apps), how callers pick between credential IDs with call maps, the
-  `credential_ambiguous` / `credential_unbound` errors, and webhook
-  verification. Load this when someone asks how credentials work, which kind to
-  use, or why a credential did not resolve.
+  the network boundary, how packages declare needs in `kody.credentials`
+  (including publisher and executor credential recipes, using
+  `credential.visitor(key)` for visitors), how callers pick between credential
+  IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors,
+  and webhook verification. Load this when someone asks how credentials work,
+  which kind to use, or why a credential did not resolve.
 category: platform
 ---
 
