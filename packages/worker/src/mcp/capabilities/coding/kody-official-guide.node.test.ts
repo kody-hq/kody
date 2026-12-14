@@ -1,11 +1,16 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
 import type { CapabilityContext } from '../types.ts'
 import { kodyOfficialGuideCapability } from './kody-official-guide.ts'
 import { guides } from '#worker/guides/catalog.ts'
+
+const { readGuideBody } = vi.hoisted(() => ({ readGuideBody: vi.fn() }))
+vi.mock('#worker/app-compute-binding.ts', () => ({
+	appCompute: () => ({ readGuideBody }),
+}))
 
 const ctx: CapabilityContext = {
 	env: {} as Env,
@@ -15,6 +20,32 @@ const ctx: CapabilityContext = {
 		user: null,
 	}),
 }
+
+test('front guide lookup resolves aliases and visibility before reading a body', async () => {
+	const local = await kodyOfficialGuideCapability.handler(
+		{ guide: 'package-authoring' },
+		ctx,
+	)
+	vi.stubGlobal('__KODY_APP_FRONT__', true)
+	try {
+		await expect(
+			kodyOfficialGuideCapability.handler({ guide: 'admin_events' }, ctx),
+		).rejects.toThrow('Guide "admin_events" not found.')
+		expect(readGuideBody).not.toHaveBeenCalled()
+		readGuideBody.mockResolvedValueOnce(
+			guides.find(({ id }) => id === 'package_authoring')?.body,
+		)
+		await expect(
+			kodyOfficialGuideCapability.handler({ guide: 'package-authoring' }, ctx),
+		).resolves.toEqual(local)
+		expect(readGuideBody).toHaveBeenCalledExactlyOnceWith(
+			'package_authoring',
+			false,
+		)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
 
 test('codingGuideGet serves public bundled guides and hides admin-only docs from anonymous callers', async () => {
 	expect(guides.length).toBeGreaterThan(0)

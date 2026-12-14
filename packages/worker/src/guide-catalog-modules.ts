@@ -1,5 +1,6 @@
 import { guideMetadata } from './generated/guide-metadata.mjs'
 import type { Guide, GuideMetadata } from './guides/guide-types.ts'
+import { resolveVisibleCatalogGuide } from './guides/resolve-catalog-guide.ts'
 
 /**
  * Lazy access to the full guide catalog, generated from `docs/guides/` by
@@ -17,20 +18,42 @@ import type { Guide, GuideMetadata } from './guides/guide-types.ts'
  * parse and link that extra code on every isolate cold start even though its
  * *execution* stays deferred until the `import()` call runs. The generated
  * `./generated/guide-catalog.mjs` file stays behind `import()`, so Vite
- * origin emits it as a hashed SSR chunk and Wrangler sibling workers still
- * match the allowlisted `generated/guide-catalog.mjs` find_additional_modules
- * rule. Either way it is excluded from the main script and only fetched,
- * parsed, and evaluated
- * when a request actually opens a `guide:{id}` entity or calls the
- * `codingGuideGet` handler.
- * Merely ranking guide metadata does not add catalog parse/link cost to
- * the main module's cold start.
+ * origin emits it as a hashed SSR chunk. The standalone package-app front
+ * does not ship the catalog; it uses APP_COMPUTE for guide bodies and
+ * section scoring after resolving visibility.
  */
 
 export const guideMetadataList: ReadonlyArray<GuideMetadata> = guideMetadata
 
-export function importGuideCatalog(): Promise<{
+export async function importGuideCatalog(): Promise<{
 	guides: ReadonlyArray<Guide>
 }> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		throw new Error('Guide catalog is not bundled on the package-app front.')
+	}
 	return import('./generated/guide-catalog.mjs')
+}
+
+export async function loadVisibleGuide(
+	requestedId: string,
+	options: { includeAdmin: boolean },
+): Promise<{ guide: Guide; aliasSection?: string }> {
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { guide: metadata, aliasSection } = resolveVisibleCatalogGuide(
+			guideMetadataList,
+			requestedId,
+			options,
+		)
+		const { appCompute } = await import('./app-compute-binding.ts')
+		const { headings: _, ...guide } = metadata
+		return {
+			guide: {
+				...guide,
+				body: await appCompute().readGuideBody(guide.id, options.includeAdmin),
+			},
+			...(aliasSection && { aliasSection }),
+		}
+	}
+	const { guides } = await importGuideCatalog()
+	return resolveVisibleCatalogGuide(guides, requestedId, options)
 }

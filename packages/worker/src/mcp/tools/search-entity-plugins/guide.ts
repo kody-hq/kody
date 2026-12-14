@@ -547,6 +547,36 @@ function evaluateGuideSections(
 	}
 }
 
+export async function rankGuideSections(
+	query: string,
+	guideIds: ReadonlyArray<string>,
+	includeAdmin: boolean,
+) {
+	const sectionsByGuideId = await loadIndexedGuideSections()
+	const searchableIds = new Set(
+		searchableGuides(includeAdmin).map(({ id }) => id),
+	)
+	return guideIds.map((id) =>
+		evaluateGuideSections(
+			query,
+			(searchableIds.has(id) && sectionsByGuideId.get(id)) || [],
+		),
+	)
+}
+
+async function rankVisibleGuideSections(
+	query: string,
+	guides: ReadonlyArray<GuideMetadata>,
+	includeAdmin: boolean,
+) {
+	const ids = guides.map((guide) => guide.id)
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		const { appCompute } = await import('#worker/app-compute-binding.ts')
+		return appCompute().rankGuideSections(query, ids, includeAdmin)
+	}
+	return rankGuideSections(query, ids, includeAdmin)
+}
+
 export const guideSearchEntityPlugin = {
 	type: 'guide',
 	buildDescriptors(input) {
@@ -566,34 +596,30 @@ export const guideSearchEntityPlugin = {
 	},
 	async buildCandidates(input) {
 		if (!guideBelongsInDomain(input.domain)) return []
-		const guides = searchableGuides(input.includeAdminGuides === true)
+		const includeAdmin = input.includeAdminGuides === true
+		const guides = searchableGuides(includeAdmin)
 		const headingEvals = guides.map((guide) =>
 			evaluateGuideHeadings(input.query, guide.headings),
 		)
 		const needsSectionBodies =
 			guideSectionContentTokens(input.query).length >= 3 ||
 			headingEvals.some((evalResult) => evalResult.needsSectionCheck)
-		const sectionsByGuideId = needsSectionBodies
-			? await loadIndexedGuideSections()
+		const sectionEvals = needsSectionBodies
+			? await rankVisibleGuideSections(input.query, guides, includeAdmin)
 			: null
 		const candidates = []
 		for (let index = 0; index < guides.length; index += 1) {
 			const guide = guides[index]!
 			const headingEval = headingEvals[index]!
 			const strongIdentityMatch = guideHasStrongQueryMatch(input.query, guide)
-			const sectionEval = sectionsByGuideId
-				? evaluateGuideSections(
-						input.query,
-						sectionsByGuideId.get(guide.id) ?? [],
-					)
-				: {
-						matched: headingEval.matched,
-						headingScore: headingEval.headingScore,
-						sectionScore: 0,
-						bestSectionSummary: headingEval.bestHeading
-							? `${headingEval.bestHeading}: ${guide.summary}`
-							: null,
-					}
+			const sectionEval = sectionEvals?.[index] ?? {
+				matched: headingEval.matched,
+				headingScore: headingEval.headingScore,
+				sectionScore: 0,
+				bestSectionSummary: headingEval.bestHeading
+					? `${headingEval.bestHeading}: ${guide.summary}`
+					: null,
+			}
 			if (
 				!strongIdentityMatch &&
 				!headingEval.matched &&
