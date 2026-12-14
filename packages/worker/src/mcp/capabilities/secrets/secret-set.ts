@@ -8,18 +8,18 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { assertPackageCanAccessResolvedSecret } from '#mcp/secrets/package-access.ts'
-import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
-import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { assertPackageCanAccessResolvedSecret } from '#worker/secrets/package-access.ts'
+import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
+import { resolveCallerSecretAuthority } from '#worker/secrets/secret-authority.ts'
 import {
 	findSecret,
 	readSecretMetadata,
 	saveSecret,
 	updateSecret,
 	updateUserSecretForPackage,
-} from '#mcp/secrets/service.ts'
-import { secretScopeValues } from '#mcp/secrets/types.ts'
+} from '#worker/secrets/service.ts'
+import { secretScopeValues } from '#worker/secrets/types.ts'
 import {
 	containsSealedToken,
 	packageSealedTokenRefusal,

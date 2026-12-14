@@ -6,7 +6,7 @@ import {
 import { createAuthenticatedFetch } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { createHostIntegrationAuthority } from '#mcp/capabilities/integrations/host-integration-authority.ts'
-import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
 import { claimedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import {
 	entitlementEmailForOwner,

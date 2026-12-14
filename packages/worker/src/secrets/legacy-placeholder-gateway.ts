@@ -3,7 +3,7 @@ import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
 	buildSecretHostApprovalUrl,
 	buildSecretHostBulkApprovalUrlIfNeeded,
-} from '#mcp/secrets/host-approval.ts'
+} from '#worker/secrets/host-approval.ts'
 import {
 	buildBasicAuthSecretPlaceholderFromReference,
 	buildIntegrationTokenPlaceholder,
@@ -21,38 +21,38 @@ import {
 	type ReferencedBasicAuthSecretPlaceholder,
 	type ReferencedProviderSecret,
 	type ReferencedSecret,
-} from '#mcp/secrets/placeholders.ts'
+} from '#worker/secrets/placeholders.ts'
 import {
 	batchHasPlaceholders,
 	createPlaceholderFillStream,
 	EmptiedBodyError,
 	type PlaceholderReferenceBatch,
 	type PlaceholderStreamBodyFormat,
-} from '#mcp/secrets/placeholder-stream-fill.ts'
-import { EncodedPlaceholderError } from '#mcp/secrets/encoded-placeholder.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+} from '#worker/secrets/placeholder-stream-fill.ts'
+import { EncodedPlaceholderError } from '#worker/secrets/encoded-placeholder.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	createHostSecretAccessDeniedBatchMessage,
 	createMissingSecretMessage,
 	fetchSecretAuthRequiredMessage,
 	SecretHostNotApprovedError,
 	type HostApprovalEntry,
-} from '#mcp/secrets/errors.ts'
-import { createUnresolvedSecretMessage } from '#mcp/secrets/unresolved-secret.ts'
+} from '#worker/secrets/errors.ts'
+import { createUnresolvedSecretMessage } from '#worker/secrets/unresolved-secret.ts'
 import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
-import type { ResolvedSecret } from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
-import { SecretProviderHostDeniedError } from '#mcp/secrets/secret-providers/errors.ts'
+import type { ResolvedSecret } from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
+import { SecretProviderHostDeniedError } from '#worker/secrets/secret-providers/errors.ts'
 import {
 	assertSecretPlacement,
 	SecretPlacementError,
-} from '#mcp/secrets/secret-placement.ts'
+} from '#worker/secrets/secret-placement.ts'
 import {
 	secretAuthorityHeaderName,
 	storageContextWithSecretAuthority,
-} from '#mcp/secrets/secret-authority.ts'
-import { verifyPackageSecretRef } from '#mcp/secrets/package-secret-ref.ts'
+} from '#worker/secrets/secret-authority.ts'
+import { verifyPackageSecretRef } from '#worker/secrets/package-secret-ref.ts'
 import {
 	credentialFetchPlacementKey,
 	type CredentialFetchPlacement,
@@ -71,15 +71,15 @@ import {
 	sealedTokenMinter,
 	sealedTokenMinterBucket,
 } from '#worker/credentials/sealed-token.ts'
-import { pathSegmentEncodedCredentialNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import { pathSegmentEncodedCredentialNames } from '#worker/secrets/path-segment-encoding-warning.ts'
 import { createMissingIntegrationAccessTokenMessage } from '#worker/integrations/credentials.ts'
-import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration-host-allowlist.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import { IntegrationHostNotAllowedError } from '#worker/integrations/integration-host-allowlist.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	loadPackageAppRunsAs,
 	PackageAppRunsAsUnavailableError,
 } from '#worker/package-runtime/package-app-authority.ts'
-import type { FetchGatewayProps } from '#mcp/fetch-gateway.ts'
+import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 import { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import { pickLegacyMappedKey } from '#worker/credentials/legacy-key-pick.ts'

@@ -12,7 +12,10 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
-import { openPlatformSecret, sealPlatformSecret } from '#mcp/secrets/crypto.ts'
+import {
+	openPlatformSecret,
+	sealPlatformSecret,
+} from '#worker/secrets/crypto.ts'
 import { checkRateLimit, type RateLimitConfig } from '#worker/rate-limit.ts'
 import { mintPersonalOrgIdForSignup } from '#worker/orgs/signup-provision.ts'
 import { personalOrgProvisionStatements } from '#worker/orgs/provision.ts'

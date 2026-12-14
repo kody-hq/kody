@@ -9,7 +9,7 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { resolveSecret, saveSecret } from '#mcp/secrets/service.ts'
+import { resolveSecret, saveSecret } from '#worker/secrets/service.ts'
 import { createVaultItemCredential } from '#worker/credentials/vault-item-credential.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
@@ -41,7 +41,7 @@ vi.mock('./declared-provider.ts', () => ({
 }))
 vi.mock('./sealed-invoke.ts', () => ({ invokeSealedSecretProvider: vi.fn() }))
 
-const migrationsDirectory = new URL('../../../../migrations/', import.meta.url)
+const migrationsDirectory = new URL('../../../migrations/', import.meta.url)
 const itemId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const canonicalRef = `i/${itemId}/password`
 const providerId = '1password'

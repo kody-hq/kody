@@ -8,16 +8,16 @@ import {
 	validateMcpServerUrl,
 	type McpServerRef,
 } from '@kody-internal/shared/mcp-servers.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	normalizeAllowedPackages,
 	planPackageLock,
 	type PackageLockOutcome,
-} from '#mcp/secrets/allowed-packages.ts'
+} from '#worker/secrets/allowed-packages.ts'
 import {
 	encryptMcpServerOAuthClientSecret,
 	mcpServerOAuthClientSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'

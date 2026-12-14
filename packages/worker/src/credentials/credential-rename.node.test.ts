@@ -7,7 +7,7 @@ import {
 	encryptUserOauthAccessToken,
 	encryptUserOauthRefreshToken,
 	userIntegrationCredentialContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	createAuditTestDb,

@@ -8,7 +8,7 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	addOrgMember,
 	createOrg,

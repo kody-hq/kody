@@ -1,7 +1,7 @@
 import { packageJobIdPrefix } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { isSecretExpired } from '@kody-internal/shared/secret-expires-at.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import { getOrgById } from '#worker/orgs/repo.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {

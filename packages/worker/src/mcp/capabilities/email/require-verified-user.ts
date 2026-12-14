@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {

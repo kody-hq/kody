@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
 import { ensureEmailTestSchema } from './test-schema.ts'

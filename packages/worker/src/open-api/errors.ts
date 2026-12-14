@@ -9,7 +9,10 @@ import {
 	getErrorCauseChain,
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
-import { McpCallerError, isMcpCallerError } from '#mcp/caller-error.ts'
+import {
+	McpCallerError,
+	isMcpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { PersonalApiTokenCapError } from '#worker/api-tokens/service.ts'
 import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
@@ -19,7 +22,7 @@ import {
 	executionContextErrorCodes,
 	isExecutionContextError,
 } from '#worker/execution-contexts/errors.ts'
-import { EncodedPlaceholderError } from '#mcp/secrets/encoded-placeholder.ts'
+import { EncodedPlaceholderError } from '#worker/secrets/encoded-placeholder.ts'
 import { AppConsentRequiredError } from '#worker/app-visit/consent-required.ts'
 import {
 	AuthorizationError,

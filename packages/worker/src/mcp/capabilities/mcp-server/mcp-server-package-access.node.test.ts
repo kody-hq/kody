@@ -9,7 +9,7 @@ import {
 	runWithCurrentSecretAuthority,
 	runWithSecretAuthorityScope,
 	secretAuthorityArgName,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import * as stampPresence from '#worker/credentials/credential-stamp-presence.ts'
 import * as packageRepo from '#worker/package-registry/repo.ts'

@@ -8,7 +8,7 @@ import {
 	inviteMatchesUser,
 } from '#mcp/capabilities/access/invites.ts'
 import { hashInviteToken } from '#mcp/capabilities/access/shared.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getInviteByTokenHash } from '#worker/orgs/access-writes.ts'
 import { getOrgById, isOrgActive } from '#worker/orgs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'

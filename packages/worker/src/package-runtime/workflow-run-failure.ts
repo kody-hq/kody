@@ -4,7 +4,7 @@
  * one, so `workflowRunList`, `packageRunResult`, and the CLI always have a
  * reason to show.
  */
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	isDurableObjectResetRetriesExhaustedError,
 	isTransientDurableObjectResetError,

@@ -10,7 +10,7 @@
  * Each credential's allowed hosts are checked by the credential door with the
  * request host.
  */
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	type CredentialPlacementRefusedPart,
 	credentialPlacementRefusedCode,

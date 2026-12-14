@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	assertPackageScopedSecretWriteAvailable,
 	packageScopedSecretWriteUnavailableMessage,

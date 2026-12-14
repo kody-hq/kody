@@ -1,15 +1,13 @@
 import { expect, test } from 'vitest'
-import {
-	executeGatewayFetch,
-	type FetchGatewayProps,
-} from '#mcp/fetch-gateway.ts'
+import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
+import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 import {
 	createGatewayResponseUnwrapSource,
 	gatewayErrorHeaderName,
 	gatewayErrorResponse,
 	withoutForgedGatewayErrorHeader,
 } from '#mcp/sandbox-rpc-outcome.ts'
-import { withLanding } from '#mcp/secrets/echo-redaction.ts'
+import { withLanding } from '#worker/secrets/echo-redaction.ts'
 
 class PackageAccessError extends Error {
 	readonly code = 'PACKAGE_ACCESS_REQUIRED'

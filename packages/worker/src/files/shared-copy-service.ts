@@ -2,7 +2,7 @@ import {
 	readWorkspacePresentation,
 	workspacePresentationMediaType,
 } from '#universal/workspace-presentation.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { fileCollaborationEnabled } from './feature.ts'
 import { z } from 'zod'
 import { fileIdSchema } from '#universal/files.ts'

@@ -22,7 +22,7 @@ import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { entitlementStructuredContent } from '#mcp/entitlement-metadata.ts'
 import { rateLimitStructuredContent } from '#mcp/rate-limit-metadata.ts'
 import {

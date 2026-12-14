@@ -3,7 +3,7 @@ import {
 	decryptPlatformOauthClientSecret,
 	encryptPlatformOauthClientSecret,
 	platformOauthAppContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	canonicalIntegrationName,
 	type integrationFlowValues,

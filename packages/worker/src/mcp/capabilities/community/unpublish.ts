@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
 import { getCommunityListingById } from '#worker/community/repo.ts'
 import { unpublishCommunityListing } from '#worker/community/service.ts'

@@ -1,5 +1,5 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 // Missing auth is caller-clearable (e.g. an anonymous package-app visitor
 // calling meta_get_current_user), so it stays on mcp-event and out of

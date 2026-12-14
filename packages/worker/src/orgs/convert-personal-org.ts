@@ -24,7 +24,7 @@ import {
 	userIntegrationCredentialContext,
 	userOauthAppCredentialContext,
 	userSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	deleteMemoryVector,
 	upsertMemoryVector,

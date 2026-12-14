@@ -1,6 +1,6 @@
 import './package-app-worker/test-globals.ts'
 import { expect, test, vi } from 'vitest'
-import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import { packageAppCallerDisconnectGraceMs } from '#worker/package-runtime/package-app-diagnostics.ts'
 import { loadPackageAppWorkerSource } from '#worker/package-app-worker-source-load.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'

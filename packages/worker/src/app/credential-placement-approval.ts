@@ -7,12 +7,12 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { isReservedSecretName } from '#mcp/secrets/name-guards.ts'
-import { normalizeBulkPackageSecretApprovalNames } from '#mcp/secrets/package-approval-url.ts'
-import { findSecret } from '#mcp/secrets/service.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { isReservedSecretName } from '#worker/secrets/name-guards.ts'
+import { normalizeBulkPackageSecretApprovalNames } from '#worker/secrets/package-approval-url.ts'
+import { findSecret } from '#worker/secrets/service.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import {
 	AuthorizationError,
 	authorize,

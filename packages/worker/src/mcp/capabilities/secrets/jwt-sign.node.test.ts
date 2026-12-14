@@ -13,11 +13,14 @@ import {
 } from 'node:crypto'
 import { afterEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { createSecretScopeUnavailableMessage } from '#mcp/secrets/errors.ts'
-import * as secretService from '#mcp/secrets/service.ts'
-import * as unresolvedSecret from '#mcp/secrets/unresolved-secret.ts'
+import { createSecretScopeUnavailableMessage } from '#worker/secrets/errors.ts'
+import * as secretService from '#worker/secrets/service.ts'
+import * as unresolvedSecret from '#worker/secrets/unresolved-secret.ts'
 import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import * as sealedToken from '#worker/credentials/sealed-token.ts'
 import * as anyHostCallers from '#worker/credentials/jwt-sign-any-host.ts'

@@ -41,7 +41,7 @@ import {
 import { isUserStorageSqlCallerMessage } from '#worker/storage-sql-caller-error.ts'
 import { isIntegrationTokenRefreshCallerMessage } from '#worker/integrations/token-refresh-caller-error.ts'
 import { isUserCodeError } from '#worker/user-code-error.ts'
-import { isMcpCallerError } from './caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 
 export type McpToolKind = 'search' | 'execute' | 'api' | 'capability' | 'app'
 

@@ -13,7 +13,7 @@ import {
 	AdminMailboxMessageNotFoundError,
 	adminMailboxMaintenanceRetentionMaxLimit,
 } from '#worker/admin/mailbox-maintenance.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 const mockModule = vi.hoisted(() => ({
 	logAuditEvent: vi.fn<typeof AuditLog.logAuditEvent>(async () => ({

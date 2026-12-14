@@ -2,7 +2,7 @@ import {
 	assertGeneratedExecutorSourceIsBundleSafe,
 	kodyRemoteProxyFactorySource,
 } from '#mcp/kody-remote-proxy-source.ts'
-import { secretAuthorityArgName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
 import {
 	buildKodyFlatCapabilityUnavailableMessage,
 	kodyCapabilityNamespaceConfigs,

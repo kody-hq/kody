@@ -5,7 +5,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import type * as KodyCommit from '#worker/package-codemods/kody-commit.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import type * as SecretsService from '#mcp/secrets/service.ts'
+import type * as SecretsService from '#worker/secrets/service.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getKodyAuthoredPublishedCommit: vi.fn(async () => null as unknown),
@@ -58,7 +58,7 @@ vi.mock('#worker/package-registry/package-owner.ts', () => ({
 		mockModule.resolvePackageOwnerContext(...args),
 }))
 
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	listPackageSecretsByPackageIds: (
 		...args: Parameters<typeof SecretsService.listPackageSecretsByPackageIds>
 	) => mockModule.listPackageSecretsByPackageIds(...args),

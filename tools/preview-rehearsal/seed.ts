@@ -1,7 +1,7 @@
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { apiTokenScopes } from '#worker/api-tokens/scopes.ts'
-import { buildSecretHostApprovalUrl } from '#mcp/secrets/host-approval.ts'
+import { buildSecretHostApprovalUrl } from '#worker/secrets/host-approval.ts'
 import { chromium, type Page } from 'playwright'
 import { playwrightCookiesFromHeader } from '../control-kody/browse.ts'
 import { buildSeedUserSql } from '../seed-sql.ts'
