@@ -14,7 +14,7 @@ import {
 
 const migration = readFileSync(
 	new URL(
-		'../../migrations/0425-package-app-admission-cache-invalidation.sql',
+		'../../migrations/0432-package-app-admission-cache-invalidation.sql',
 		import.meta.url,
 	),
 	'utf8',
