@@ -38,7 +38,7 @@ test('Zod capability validation failures identify the capability, fields, and re
 	})
 
 	const inputError = await inputCapability
-		.handler({ kody_id: 'github' }, createCapabilityContext())
+		.handler({ package_id: 123 }, createCapabilityContext())
 		.catch((error: unknown) => error)
 
 	expect(inputError).toBeInstanceOf(McpCallerError)
