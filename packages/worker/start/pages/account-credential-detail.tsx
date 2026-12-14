@@ -27,7 +27,6 @@ import {
 	credentialTypeLabel,
 	CredentialSection,
 } from './credential-presentation.tsx'
-import { formatAccessBadge } from '../components/allowed-packages-state.ts'
 import {
 	CredentialLocalReadsIneligible,
 	CredentialLocalReadsSection,
@@ -622,24 +621,14 @@ export function renderCredentialDetail(input: {
 					) : null}
 				</div>
 			</div>
-			<CredentialSection
-				title="Which packages can use it?"
-				summary={
-					credential.packageId
-						? packageName(credential.packageId, packagesById)
-						: credential.lockedToPackageIds.length
-							? formatAccessBadge(credential.lockedToPackageIds.length)
-							: 'Default access'
-				}
+			<CredentialAccessPanel
+				key={`${credential.id}:access`}
+				credential={credential}
+				editOrgSlug={input.editOrgSlug}
+				packages={accessPackages}
+				packagesById={packagesById}
+				editPinnedOAuth={detail?.pinned?.canWrite}
 			>
-				<CredentialAccessPanel
-					key={`${credential.id}:access`}
-					credential={credential}
-					editOrgSlug={input.editOrgSlug}
-					packages={accessPackages}
-					packagesById={packagesById}
-					editPinnedOAuth={detail?.pinned?.canWrite}
-				/>
 				{detail ? (
 					<>
 						{detail.usage.length > 0 ? (
@@ -664,7 +653,7 @@ export function renderCredentialDetail(input: {
 				) : (
 					<LoadingIndicator label="Checking packages…" />
 				)}
-			</CredentialSection>
+			</CredentialAccessPanel>
 
 			{credential.scope === 'personal' || !input.teamOrg ? (
 				<CredentialSection title="Team sharing" summary={sharingSummary}>

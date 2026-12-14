@@ -224,10 +224,12 @@ export async function updateSecretAccessById(input: {
 	allowedPackages: string
 	updatedAt: string
 }) {
+	// D1 can count trigger writes in meta.changes. Check the matched row itself.
 	const result = await input.db
 		.prepare(
 			`UPDATE secret_entries SET allowed_packages = ?, updated_at = ?
-			WHERE bucket_id = ? AND id = ? AND name = ? AND allowed_packages = ?${andLiveDeletedAtSql()}`,
+			WHERE bucket_id = ? AND id = ? AND name = ? AND allowed_packages = ?${andLiveDeletedAtSql()}
+			RETURNING id`,
 		)
 		.bind(
 			input.allowedPackages,
@@ -237,8 +239,8 @@ export async function updateSecretAccessById(input: {
 			input.name,
 			input.previousPackages,
 		)
-		.run()
-	return result.meta.changes === 1
+		.first<{ id: string }>()
+	return result?.id === input.credentialId
 }
 
 export async function getSecretEntryById(input: {

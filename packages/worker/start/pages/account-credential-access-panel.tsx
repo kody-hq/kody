@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { toast } from '#client/toast.ts'
 import {
 	saveSecretAccess,
@@ -9,7 +9,11 @@ import {
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import { colors, typography } from '#universal/styles/tokens.ts'
 import { AllowedPackagesPicker } from '../components/allowed-packages-picker.tsx'
-import { formatAccessSummary } from '../components/allowed-packages-state.ts'
+import { CredentialSection } from './credential-presentation.tsx'
+import {
+	formatAccessBadge,
+	formatAccessSummary,
+} from '../components/allowed-packages-state.ts'
 import { Button } from '../components/button.tsx'
 import type { ComboboxOption } from '../components/combobox.tsx'
 import { Inline, Section } from '../components/layout.tsx'
@@ -77,6 +81,7 @@ export function CredentialAccessPanel(props: {
 	packages: ReadonlyArray<CredentialAccessPackageOption>
 	packagesById: ReadonlyMap<string, { kodyId: string }>
 	editPinnedOAuth?: boolean
+	children: ReactNode
 }) {
 	const { credential, editOrgSlug, packages, packagesById } = props
 	const queryClient = useQueryClient()
@@ -154,15 +159,24 @@ export function CredentialAccessPanel(props: {
 		},
 	})
 
+	function renderSection(summary: string, content: ReactNode) {
+		return (
+			<CredentialSection title="Which packages can use it?" summary={summary}>
+				<Section title="Access" data-testid="credential-access-panel">
+					{content}
+				</Section>
+				{props.children}
+			</CredentialSection>
+		)
+	}
 	if (credential.packageId) {
 		const ownerName =
 			packagesById.get(credential.packageId)?.kodyId ?? credential.packageId
-		return (
-			<Section title="Access" data-testid="credential-access-panel">
-				<p css={summaryCss} data-testid="credential-access-summary">
-					Only {ownerName} can use this credential.
-				</p>
-			</Section>
+		return renderSection(
+			ownerName,
+			<p css={summaryCss} data-testid="credential-access-summary">
+				Only {ownerName} can use this credential.
+			</p>,
 		)
 	}
 
@@ -202,8 +216,9 @@ export function CredentialAccessPanel(props: {
 		}
 	}
 
-	return (
-		<Section title="Access" data-testid="credential-access-panel">
+	return renderSection(
+		committed.length ? formatAccessBadge(committed.length) : 'Default access',
+		<>
 			{!editing ? (
 				<Inline gap="sm">
 					<p css={summaryCss} data-testid="credential-access-summary">
@@ -298,6 +313,6 @@ export function CredentialAccessPanel(props: {
 					onChange={() => {}}
 				/>
 			) : null}
-		</Section>
+		</>,
 	)
 }

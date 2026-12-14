@@ -718,3 +718,72 @@ export default async function main(input) {
 	expect(html).not.toContain('local-fixture-key')
 	await expect(page.getByTestId('credential-approval-approve')).toBeEnabled()
 })
+
+test('the access summary reflects a save before the credential refresh finishes', async ({
+	page,
+	seedE2eUser,
+	login,
+	baseURL,
+}) => {
+	test.setTimeout(90000)
+	const id = Date.now()
+	const user = await seedE2eUser({
+		email: `access-${id}@example.com`,
+		username: `access-${id}`,
+		password: 'credential-access-password',
+	})
+	await login({ ...user, mode: 'login' })
+	await createPreviewPackage({
+		origin: baseURL!,
+		email: user.email,
+		password: user.password,
+		kodyId: 'example',
+		headAhead: false,
+	})
+	await saveKeyThroughUi(page, {
+		name: 'ACCESS_KEY',
+		value: 'sample-value',
+		allowedHosts: ['api.example.com'],
+	})
+	await page.getByRole('link', { name: 'View credential' }).click()
+	const summary = page
+		.locator('summary')
+		.filter({ hasText: 'Which packages can use it?' })
+	await summary.click()
+	const panel = page.getByTestId('credential-access-panel')
+	await panel.getByRole('button', { name: 'Edit access' }).click()
+	await expect(panel.getByLabel('Use default access')).toBeChecked()
+	await panel.getByLabel('Only selected packages').check()
+	await panel.getByRole('button', { name: 'Add packages' }).click()
+	const picker = panel.getByRole('combobox', { name: 'Add allowed package' })
+	await picker.fill('exam')
+	await picker.press('ArrowDown')
+	await picker.press('Enter')
+	await expect(summary).toContainText('Default access')
+	let release!: () => void
+	const held = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	let refreshing = false
+	await page.route('**/_serverFn/**', async (route) => {
+		const path = new URL(route.request().url()).pathname
+		if (
+			Buffer.from(path.slice('/_serverFn/'.length), 'base64url')
+				.toString()
+				.includes('loadCredentialsPage')
+		) {
+			refreshing = true
+			await held
+		}
+		await route.continue()
+	})
+	try {
+		await panel.getByRole('button', { name: 'Save access' }).click()
+		await expect(panel.getByText('Access saved.')).toBeVisible()
+		await expect.poll(() => refreshing).toBe(true)
+		await expect(summary).toContainText('1 package')
+	} finally {
+		release()
+		await page.unrouteAll({ behavior: 'wait' })
+	}
+})
