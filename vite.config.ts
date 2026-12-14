@@ -205,12 +205,15 @@ export default defineConfig(async ({ command }) => {
 						},
 					},
 				},
-				// Prebundle the late-injected Buffer polyfill and lazy feature
-				// dependencies so first use cannot reload an unfinished form.
+				// Prebundle the late-injected Buffer polyfill, Node `events`
+				// (jszip via excluded pptxgenjs), and lazy feature dependencies
+				// so first use cannot reload an unfinished form or cancel a
+				// download waiter.
 				optimizeDeps: {
 					exclude: ['pptxgenjs'],
 					include: [
 						'buffer',
+						'events',
 						'd3-scale',
 						'@tanstack/charts/hierarchy/treemap',
 						'@tanstack/charts/hierarchy/tree',
