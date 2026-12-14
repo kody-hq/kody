@@ -122,7 +122,7 @@ test.each([
 		)
 		expect(result.bodyMode).toBe('section')
 		expect(result.section?.slug).toBe(slug)
-		expect(result.body).toContain(`credential-migration.md#${slug}`)
+		expect(result.body).toContain(`/docs/credential-migration#${slug}`)
 	},
 )
 
