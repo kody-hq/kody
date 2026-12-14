@@ -1,4 +1,4 @@
-import { workbookRangeLinkSchema } from './workspace-workbook.ts'
+import { workbookRangeLinkSchema } from './workbook-range-link.ts'
 import { z } from 'zod'
 
 export const workspaceDirectoryMediaType = 'application/vnd.kody.directory'
