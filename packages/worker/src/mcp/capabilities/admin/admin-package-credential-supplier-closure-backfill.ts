@@ -26,6 +26,8 @@ import {
 
 type Version = { env: Env; sourceId: string; publishedCommit: string }
 
+const maxBackfillSourceBytes = 16 * 1024 * 1024
+
 const errorReason = z.enum([
 	'invalidClosure',
 	'closureReadError',
@@ -211,7 +213,7 @@ async function inspectVersion(
 	const readSourceSnapshot = () =>
 		(sourceRead ??= readPublishedSourceSnapshot({
 			...input,
-			maxBytes: 1024 * 1024,
+			maxBytes: maxBackfillSourceBytes,
 		}))
 	const readSource = async () => {
 		const snapshot = await readSourceSnapshot()
