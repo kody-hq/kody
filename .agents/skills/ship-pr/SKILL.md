@@ -32,7 +32,7 @@ Run every follow-up tick suggests (`decide`, `reply-review`, `reply-comment`,
 `--org kody-ops`. Decisions live in the package that recorded them, so a
 `kody:@kentcdodds/ship-pr/decide` call is invisible to the factory tick and
 leaves it stuck. If the factory tick errors, the old
-`kody:@kentcdodds/ship-pr/*` (run without `--org kody-ops`, same params) still
+`kody:@kentcdodds/ship-pr/*` (run with `--org kentcdodds`, same params) still
 works: run the loop there, and file friction on `@kody-ops/kody-factory`.
 
 For the report step, even when using the fallback, post the summary to the
