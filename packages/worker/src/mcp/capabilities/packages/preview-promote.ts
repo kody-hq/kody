@@ -38,7 +38,7 @@ export const packagePreviewPromoteCapability = defineDomainCapability(
 			return await withAccountWriteLease({
 				db: env.APP_DB,
 				env,
-				stableUserId: personalOrgIdForPerson(person),
+				ownerId: personalOrgIdForPerson(person),
 				holder: 'mcp:packagePreviewPromote',
 				async write() {
 					try {

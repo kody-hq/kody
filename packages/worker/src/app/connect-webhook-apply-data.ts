@@ -2,7 +2,6 @@ import {
 	AuthorizationError,
 	authorizePackageWrite,
 } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { ConnectWebhookApplyLoaderData } from '#universal/loader-data.ts'
 import {
@@ -13,7 +12,7 @@ import {
 import { parseWebhookUrlHandle } from '#worker/webhooks/handle.ts'
 
 function callerOwnerId(user: AuthenticatedAppUser) {
-	return ownerIdFromCaller({ request: user.request, user: user.mcpUser })
+	return user.request.org.id
 }
 
 /**

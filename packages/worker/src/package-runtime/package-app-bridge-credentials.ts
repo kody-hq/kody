@@ -25,7 +25,7 @@ import {
 	resolveCallerCredentialPackageId,
 } from '#worker/mcp/credential-client-tools.ts'
 import type { AdditionalKodyTools } from '#worker/mcp/runtime-helper-manifest.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { withPackageAppVisitTicket } from './package-app-visit-ticket.ts'
 import {
 	createPackageAppCredentialAuthority,
@@ -159,7 +159,7 @@ export class PackageAppCredentialsBridge extends PackageAppStorageBridge {
 			run: async (callerContext) =>
 				await resolveCredential({
 					env: this.env,
-					orgId: ownerIdFromCaller(callerContext),
+					orgId: requireMcpRequest(callerContext).org.id,
 					actor: callerContext.request,
 					packageStamp: attestedPackageStamp(packageId),
 					baseUrl: callerContext.baseUrl,

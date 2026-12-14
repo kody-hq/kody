@@ -24,7 +24,6 @@ import {
 	listSavedPackagesByIds,
 	listSavedPackagesByUserId,
 } from '#worker/package-registry/repo.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { CredentialListFilters } from '#universal/credential-contracts.ts'
 import {
 	type AccountCredentialsResponse,
@@ -35,10 +34,7 @@ export async function loadCredentialPackageChoices(input: {
 	env: Env
 	user: AuthenticatedAppUser
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const packages = await visiblePackages(
 		input,
 		await listSavedPackagesByUserId(input.env.APP_DB, { userId }),
@@ -73,10 +69,7 @@ export async function loadAccountCredentialsData(input: {
 	/** Labels named in the create link. Other package choices load on demand. */
 	creationPackageLabelIds?: Array<string>
 }): Promise<AccountCredentialsResponse> {
-	const orgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const orgId = input.user.request.org.id
 	const viewer = input.user.mcpUser.userId
 	const personalId = personalOrgIdForPerson(input.user.mcpUser)
 	const teamOrg = orgId !== personalId

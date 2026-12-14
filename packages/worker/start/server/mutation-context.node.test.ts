@@ -131,7 +131,7 @@ test('resource-grant writes keep explicit scope and acquire the actor deletion l
 	)
 	expect(state.lease).toHaveBeenCalledWith(
 		expect.objectContaining({
-			stableUserId: 'person_test',
+			ownerId: 'person_test',
 			holder: 'website:server-function',
 			write: expect.any(Function),
 		}),
@@ -155,7 +155,7 @@ test('write leases use the stamped personal org instead of the person id', async
 	})
 	await withWebsiteMutation({}, async () => ({ ok: true }))
 	expect(state.lease).toHaveBeenCalledWith(
-		expect.objectContaining({ stableUserId: 'org_distinct' }),
+		expect.objectContaining({ ownerId: 'org_distinct' }),
 	)
 })
 

@@ -37,7 +37,7 @@ import type {
 	OAuthAuthorizeLoaderData,
 } from '#universal/loader-data.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -1723,7 +1723,7 @@ export async function tryHandleSilentOidcAuthorize(
 	})
 	await evaluateSecondAgentGiftAfterAuthorize(
 		env,
-		personalOrgId(approvedUserId),
+		brandPersonKeyedOwner(approvedUserId),
 	)
 	return Response.redirect(redirectTo, 302)
 }
@@ -2413,7 +2413,7 @@ export async function decideOAuthAuthorization({
 		})
 		await evaluateSecondAgentGiftAfterAuthorize(
 			env,
-			personalOrgId(personIdFromStored(userId)),
+			brandPersonKeyedOwner(personIdFromStored(userId)),
 		)
 		return decisionResult(
 			{ ok: true, redirectTo },

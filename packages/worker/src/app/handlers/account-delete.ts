@@ -14,7 +14,7 @@ import {
 	UserDeleteBlockedSoleOwnerError,
 	softDeleteUserAccount,
 } from '#worker/orgs/soft-delete.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { verifyPassword } from '@kody-internal/shared/password-hash.ts'
 
 function readDeleteRequestFields(body: unknown) {
@@ -103,8 +103,8 @@ export async function deleteAccount({
 		result = await softDeleteUserAccount({
 			env,
 			// Account deletion targets the person, not their personal org.
-			userId: personalOrgId(user.mcpUser.userId),
-			actorUserId: personalOrgId(user.mcpUser.userId),
+			userId: brandPersonKeyedOwner(user.mcpUser.userId),
+			actorUserId: brandPersonKeyedOwner(user.mcpUser.userId),
 			actorUsername: user.username,
 		})
 	} catch (error) {
@@ -139,7 +139,7 @@ export async function deleteAccount({
 	scheduleUserDeletedEvent({
 		env,
 		user: {
-			id: personalOrgId(user.mcpUser.userId),
+			id: brandPersonKeyedOwner(user.mcpUser.userId),
 			username: user.username,
 			email: user.email,
 		},

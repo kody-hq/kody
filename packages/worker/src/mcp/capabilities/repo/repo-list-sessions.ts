@@ -10,7 +10,6 @@ import {
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { listSavedPackagesByIds } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { listEntitySourcesByIdsForUser } from '#worker/repo/entity-sources.ts'
@@ -82,7 +81,7 @@ export const repoListSessionsCapability = defineDomainCapability(
 		outputSchema: repoListSessionsOutputSchema,
 		async handler(args, ctx): Promise<RepoListSessionsOutput> {
 			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			const access = await computeEffectivePermissions({
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),

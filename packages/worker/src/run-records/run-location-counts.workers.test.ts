@@ -199,14 +199,21 @@ test('Activity ranOn filters runs by where they finished', async () => {
 })
 
 function invocationContext(userId: OwnerId): ApiInvocationContext {
+	const personId = personIdFromStored(`person-${userId}`)
 	return {
 		env,
 		callerContext: {
 			baseUrl: 'https://kody.test',
 			user: {
-				userId: personIdFromStored(`person-${userId}`),
+				userId: personId,
 				email: 'person@example.com',
 				personalOrgId: userId,
+			},
+			request: {
+				org: { id: userId },
+				credential: { kind: 'api-token', id: null },
+				attribution: { kind: 'user', userId: personId },
+				actor: { userId: personId },
 			},
 		},
 		principal: { kind: 'token' },

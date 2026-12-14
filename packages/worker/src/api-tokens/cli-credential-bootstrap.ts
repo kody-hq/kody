@@ -637,7 +637,7 @@ export async function redeemCliCredentialBootstrap(input: {
 	if (input.env) {
 		return withAccountWriteLease({
 			db: input.db,
-			stableUserId: row.user_id,
+			ownerId: row.user_id,
 			holder: 'api:cliCredentialBootstrapRedeem',
 			env: input.env,
 			write: burnAndMint,

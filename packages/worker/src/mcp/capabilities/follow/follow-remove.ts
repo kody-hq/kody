@@ -1,10 +1,12 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { removeFollow } from '#worker/follow/service.ts'
 import { followTargetKinds } from '#worker/follow/types.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { followViewSchema } from './shared.ts'
 
 export const followRemoveCapability = defineDomainCapability(
@@ -43,7 +45,7 @@ export const followRemoveCapability = defineDomainCapability(
 			requireMcpUser(ctx.callerContext)
 			return await removeFollow({
 				env: ctx.env,
-				followerOrgId: ownerIdFromCaller(ctx.callerContext),
+				followerOrgId: requireMcpRequest(ctx.callerContext).org.id,
 				name: args.name,
 				kind: args.kind,
 			})

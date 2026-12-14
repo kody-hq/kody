@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -268,8 +268,8 @@ test('runMemoryPersonalizePurge soft-deletes only after copy, and revokes memory
 		.first<{ deleted_at: string | null }>()
 	expect(grant?.deleted_at).toBeTruthy()
 
-	const personalAda = personalOrgId(personIdFromStored(ada))
-	const personalGuest = personalOrgId(personIdFromStored(guest))
+	const personalAda = brandPersonKeyedOwner(personIdFromStored(ada))
+	const personalGuest = brandPersonKeyedOwner(personIdFromStored(guest))
 	const adaCopy = await db
 		.prepare(
 			`SELECT deleted_at, source_uris_json FROM mcp_memories
@@ -370,8 +370,8 @@ test('paged purge keeps grants for memories blocked on an earlier page', async (
 	const audit = createTestOrgAuditWriter()
 
 	// Copy only the purgeable memory so the blocked one stays missing a guest copy.
-	const personalGuest = personalOrgId(personIdFromStored(guest))
-	const personalAda = personalOrgId(personIdFromStored(ada))
+	const personalGuest = brandPersonKeyedOwner(personIdFromStored(guest))
+	const personalAda = brandPersonKeyedOwner(personIdFromStored(ada))
 	for (const personalOrg of [personalAda, personalGuest]) {
 		sqlite
 			.prepare(
@@ -774,8 +774,8 @@ test('paged org retries pending vectors before returning mid-org cursor', async 
 		USER_METER: meter.env.USER_METER,
 	} as unknown as Env
 	const audit = createTestOrgAuditWriter()
-	const personalAda = personalOrgId(personIdFromStored(ada))
-	const personalGuest = personalOrgId(personIdFromStored(guest))
+	const personalAda = brandPersonKeyedOwner(personIdFromStored(ada))
+	const personalGuest = brandPersonKeyedOwner(personIdFromStored(guest))
 	for (const memoryId of [firstId, secondId]) {
 		for (const personalOrg of [personalAda, personalGuest]) {
 			sqlite
@@ -1051,8 +1051,8 @@ test('mid-org page retries only this invocation pending vectors', async () => {
 			)
 			.run(`g-${id}`)
 	}
-	const personalAda = personalOrgId(personIdFromStored(ada))
-	const personalGuest = personalOrgId(personIdFromStored(guest))
+	const personalAda = brandPersonKeyedOwner(personIdFromStored(ada))
+	const personalGuest = brandPersonKeyedOwner(personIdFromStored(guest))
 	for (const memoryId of [liveId, extraLiveId]) {
 		for (const personalOrg of [personalAda, personalGuest]) {
 			sqlite
@@ -1256,8 +1256,8 @@ test('multi-page dry-run grant revoke counts match a real paged run', async () =
 		USER_METER: meter.env.USER_METER,
 	} as unknown as Env
 	const audit = createTestOrgAuditWriter()
-	const personalAda = personalOrgId(personIdFromStored(ada))
-	const personalGuest = personalOrgId(personIdFromStored(guest))
+	const personalAda = brandPersonKeyedOwner(personIdFromStored(ada))
+	const personalGuest = brandPersonKeyedOwner(personIdFromStored(guest))
 	for (const memoryId of [firstId, secondId]) {
 		for (const personalOrg of [personalAda, personalGuest]) {
 			sqlite

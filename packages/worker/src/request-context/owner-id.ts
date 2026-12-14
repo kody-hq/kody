@@ -2,27 +2,20 @@ import type {
 	OwnerId,
 	PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 
 /**
  * Storage and usage billing key for a caller.
  *
  * Org-owned rows, Durable Object names, secret AAD, Vectorize metadata, and
- * usage rollups use this id. It is `request.org.id` when the request has an
- * org, and the acting person's personal org otherwise (legacy wire callers
- * without `request`). Prefer a stamped `user.personalOrgId` when present so
- * distinct signup org ids stay correct. Do not add another resolver:
- * background identity still goes through `resolveBackgroundMcpUser`. Does not
- * trim: a missing caller is still the empty string callers treat as absent.
- * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+ * usage rollups use `request.org.id`. Callers must carry a derived
+ * `RequestContext`; do not fall back to person ids or empty strings.
+ * Do not add another resolver: background identity still goes through
+ * `resolveBackgroundMcpUser`.
  */
 export function ownerIdFromCaller(caller: {
-	request?: { org: { id: OwnerId } } | null
-	user?: { userId: PersonId; personalOrgId?: OwnerId | null } | null
+	request: { org: { id: OwnerId } }
 }): OwnerId {
-	if (caller.request) return caller.request.org.id
-	if (caller.user) return personalOrgIdForPerson(caller.user)
-	return '' as OwnerId
+	return caller.request.org.id
 }
 
 /**

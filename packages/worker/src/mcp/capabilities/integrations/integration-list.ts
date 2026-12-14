@@ -1,8 +1,10 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { loadIntegrationListScope } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import { listScopeIncludes } from '#worker/authorization/authorize.ts'
 import {
@@ -42,7 +44,7 @@ export const integrationListCapability = defineDomainCapability(
 			const [integrations, scope] = await Promise.all([
 				listIntegrations({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 				}),
 				loadIntegrationListScope(ctx, 'integration:read'),
 			])

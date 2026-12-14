@@ -9,7 +9,6 @@ import {
 	missingCredentialResource,
 } from '#worker/credentials/credential-ids.ts'
 import { findIntegrationCredentialId } from '#worker/integrations/credentials.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 
@@ -29,7 +28,7 @@ export async function authorizeIntegration(
 	const request = requireMcpRequest(ctx.callerContext)
 	const credentialId = await findIntegrationCredentialId({
 		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		name,
 	})
 	await authorize(
@@ -51,7 +50,7 @@ export async function authorizeIntegrationConnect(
 ) {
 	const credentialId = await findIntegrationCredentialId({
 		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		name,
 	})
 	if (credentialId) {

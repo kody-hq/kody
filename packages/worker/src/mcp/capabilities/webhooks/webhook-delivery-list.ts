@@ -1,9 +1,11 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
 import { listRunRecords } from '#worker/run-records/service.ts'
@@ -167,7 +169,7 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 			const packageIdOrKodyId = (args.packageId ?? args.kodyId ?? '').trim()
 			const savedPackage = await resolveSavedPackage({
 				db: ctx.env.APP_DB,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				packageIdOrKodyId,
 			})
 			if (!savedPackage) {
@@ -182,7 +184,7 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 			)
 			const mint = await getWebhookEndpointByKey({
 				db: ctx.env.APP_DB,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				packageId: savedPackage.id,
 				webhookName,
 			})
@@ -194,7 +196,7 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 			const limit = args.limit ?? 25
 			const page = await listRunRecords({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				filter: {
 					surface: 'webhook',
 					packageId: savedPackage.id,

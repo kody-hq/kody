@@ -18,7 +18,6 @@ import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integra
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { getOrgById, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	orgAuditWriterFromRequest,
 	recordOrgAuditEvent,
@@ -58,10 +57,7 @@ export async function pinnedReconnectHref(input: {
 	name: string
 }): Promise<string | null> {
 	const personalOrgId = personalOrgIdForPerson(input.mcpUser)
-	if (
-		ownerIdFromCaller({ request: input.request, user: input.mcpUser }) !==
-		personalOrgId
-	) {
+	if (input.request.org.id !== personalOrgId) {
 		return null
 	}
 	const row = await input.env.APP_DB.prepare(
@@ -122,10 +118,7 @@ export async function resolvePinnedConnectOrg(input: {
 	  }
 	| Failure
 > {
-	const orgId = ownerIdFromCaller({
-		request: input.request,
-		user: input.mcpUser,
-	})
+	const orgId = input.request.org.id
 	const personId = input.mcpUser.userId
 	const personalOrgId = personalOrgIdForPerson(input.mcpUser)
 	if (

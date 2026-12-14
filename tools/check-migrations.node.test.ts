@@ -9,6 +9,7 @@ import {
 	checkMigrationFilenames,
 	checkMigrationLedger,
 	checkMigrationsDirectory,
+	checkNewMigrationOwnerColumnNames,
 	checkRepositoryMigrationFilenameReferences,
 	collectMigrationFilenameReferences,
 	expectedMigrationBaselineSha256,
@@ -18,6 +19,7 @@ import {
 	getNextMigrationPrefix,
 	hashMigrationContent,
 	isPlaceholderMigrationFilename,
+	ownerColumnNamingEnforcementStartPrefix,
 	parseMigrationFilename,
 	readMainlineMigrationFilenames,
 	readMigrationLedger,
@@ -1024,3 +1026,66 @@ test(
 		}
 	},
 )
+
+test('checkNewMigrationOwnerColumnNames rejects user_id, owner_user_id, and owner_id on new migrations', () => {
+	const errors = checkNewMigrationOwnerColumnNames({
+		minPrefix: ownerColumnNamingEnforcementStartPrefix,
+		files: [
+			{
+				filename: '0414-grandfathered.sql',
+				content:
+					'CREATE TABLE legacy (id TEXT PRIMARY KEY, user_id TEXT NOT NULL);\n',
+			},
+			{
+				filename: '0415-new-table-bad.sql',
+				content: [
+					'CREATE TABLE foo (',
+					'  id TEXT PRIMARY KEY,',
+					'  user_id TEXT NOT NULL,',
+					'  "owner_user_id" TEXT,',
+					'  `owner_id` TEXT',
+					');',
+				].join('\n'),
+			},
+			{
+				filename: '0416-alter-add-bad.sql',
+				content: 'ALTER TABLE foo ADD COLUMN owner_id TEXT;\n',
+			},
+			{
+				filename: '0417-rename-to-bad.sql',
+				content: 'ALTER TABLE foo RENAME COLUMN org_id TO user_id;\n',
+			},
+			{
+				filename: '0418-good.sql',
+				content: [
+					'-- user_id in a comment is fine',
+					"CREATE TABLE bar (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, person_id TEXT, users_rowid INTEGER, note TEXT DEFAULT 'owner_user_id');",
+					'ALTER TABLE legacy RENAME COLUMN user_id TO org_id;',
+				].join('\n'),
+			},
+			{
+				filename: '0419-quoted-and-ctas-bad.sql',
+				content: [
+					'CREATE TABLE quoted ("a--b" TEXT, \'user_id\' TEXT);',
+					'CREATE TABLE ctas AS SELECT id, org_id AS owner_id FROM bar;',
+				].join('\n'),
+			},
+		],
+	})
+	expect(errors).toHaveLength(7)
+	expect(errors[0]).toContain('0415-new-table-bad.sql')
+	expect(errors[0]).toContain('"user_id"')
+	expect(errors[1]).toContain('"owner_user_id"')
+	expect(errors[2]).toContain('"owner_id"')
+	expect(errors[3]).toContain('0416-alter-add-bad.sql')
+	expect(errors[4]).toContain('0417-rename-to-bad.sql')
+	expect(errors[5]).toContain('0419-quoted-and-ctas-bad.sql')
+	expect(errors[5]).toContain('"user_id"')
+	expect(errors[6]).toContain('0419-quoted-and-ctas-bad.sql')
+	expect(errors[6]).toContain('"owner_id"')
+	for (const error of errors) {
+		expect(error).toContain('org_id')
+		expect(error).toContain('person_id')
+		expect(error).toContain('users_rowid')
+	}
+})

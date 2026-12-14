@@ -2,10 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
 import { loadReadableEmailInboxIds } from '#worker/email/authorize-email-message.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -647,10 +644,7 @@ async function readableMailboxOwner(input: {
 	user: AuthenticatedUser
 }) {
 	await authorize({ env: input.env, request: input.user.request }, 'email:read')
-	const ownerId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const ownerId = input.user.request.org.id
 	const emailVerified =
 		input.user.emailVerified ||
 		(await isAccountEmailVerified({

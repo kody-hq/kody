@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
@@ -125,7 +125,7 @@ async function setup() {
 		)
 		.run(acmeId)
 
-	const annOrgId = personalOrgId(ann.personId)
+	const annOrgId = brandPersonKeyedOwner(ann.personId)
 	await saveSecret({
 		env,
 		userId: annOrgId,

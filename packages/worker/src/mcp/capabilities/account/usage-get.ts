@@ -1,7 +1,10 @@
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { emptyCapabilityInputSchema } from '#mcp/capabilities/types.ts'
 import { planNames } from '#universal/plans.ts'
 import {
@@ -11,10 +14,7 @@ import {
 } from '#worker/billing/compute-overage-account.ts'
 import { getUserEntitlement } from '#worker/entitlements/service.ts'
 import { readEntitlementUsageSnapshot } from '#worker/entitlements/usage-snapshot.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 
 const usageWeekWindowSchema = z.object({
 	current: z.number().int().nonnegative(),
@@ -82,7 +82,7 @@ export const usageGetCapability = defineDomainCapability(
 		async handler(_args, ctx) {
 			requireMcpUser(ctx.callerContext)
 			const db = ctx.env.APP_DB
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			const entitlement = await getUserEntitlement(db, {
 				userId: ownerId,
 				email: entitlementEmailForOwner(ctx.callerContext, ownerId),

@@ -1,5 +1,4 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -262,10 +261,7 @@ export async function loadAccountJobList(input: {
 	/** Job-scoped readers: only these jobs fill the page. Omit for every job. */
 	visibleJobIds?: ReadonlySet<string>
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const page = Math.max(1, Math.floor(input.page ?? 1))
 	const offset = (page - 1) * accountJobsPageSize
 	const records = await listJobs({
@@ -313,10 +309,7 @@ export async function loadAccountJobDetail(input: {
 	user: AuthenticatedUser
 	jobId: string
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const job = await findJob({ env: input.env, userId, jobId: input.jobId })
 	if (!job) return null
 	return toJobPageDetail({
@@ -341,10 +334,7 @@ export async function loadAccountJobParams(input: {
 	user: AuthenticatedUser
 	jobId: string
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const job = await jobsData(input.env).getJobById({
 		userId,
 		jobId: input.jobId,
@@ -359,10 +349,7 @@ export async function loadAccountJobRecentRuns(input: {
 	user: AuthenticatedUser
 	jobId: string
 }) {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const job = await jobsData(input.env).getJobById({
 		userId,
 		jobId: input.jobId,
@@ -381,10 +368,7 @@ export async function loadAccountJobsData(input: {
 	page?: number
 	serverTiming?: Array<ServerTimingEntry>
 }): Promise<AccountJobsLoaderData> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const personalId = personalOrgIdForPerson(input.user.mcpUser)
 	const teamOrg = userId !== personalId
 	const selectedJobId = input.selectedJobId

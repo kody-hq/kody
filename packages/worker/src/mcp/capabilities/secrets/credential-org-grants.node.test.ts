@@ -5,7 +5,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -101,7 +101,7 @@ async function setup() {
 		.bind(acmeId, ids.ann, now)
 		.run()
 	const secretOf = async (username: Person, name: string) => {
-		const orgId = personalOrgId(personIdFromStored(ids[username]))
+		const orgId = brandPersonKeyedOwner(personIdFromStored(ids[username]))
 		await saveSecret({
 			env,
 			userId: orgId,
@@ -136,7 +136,7 @@ async function setup() {
 		}),
 	})
 	const personal = (username: Person) => ({
-		id: personalOrgId(personIdFromStored(ids[username])),
+		id: brandPersonKeyedOwner(personIdFromStored(ids[username])),
 		slug: username,
 		role: 'owner' as const,
 	})
@@ -181,7 +181,7 @@ const list = (args: Record<string, unknown>, ctx: unknown) =>
 test('the owner grants a personal credential to the org the request is bound to, once, audited at home', async () => {
 	const t = await setup()
 	const annInAcme = t.as('ann', t.acmeAs('member'))
-	const annPersonalOrg = personalOrgId(personIdFromStored(t.ids.ann))
+	const annPersonalOrg = brandPersonKeyedOwner(personIdFromStored(t.ids.ann))
 
 	await expect(
 		grant({ credential_id: t.annToken }, annInAcme),
@@ -299,7 +299,7 @@ test('revoke removes the grant at once and audits it; a lost membership shows th
 	).resolves.toMatchObject({ revoked: false })
 	expect(await t.audits('credential.personal_org_revoked')).toEqual([
 		{
-			orgId: personalOrgId(personIdFromStored(t.ids.ann)),
+			orgId: brandPersonKeyedOwner(personIdFromStored(t.ids.ann)),
 			resourceId: t.annToken,
 			details: { credentialKind: 'secret', grantedOrgId: t.acmeId },
 		},
@@ -346,7 +346,7 @@ test('a grant or revoke that a concurrent call already made reports false and au
 
 test('a disabled MCP server lists its grant inactive, and its grant needs integration Write even once deleted', async () => {
 	const t = await setup()
-	const annPersonalOrg = personalOrgId(personIdFromStored(t.ids.ann))
+	const annPersonalOrg = brandPersonKeyedOwner(personIdFromStored(t.ids.ann))
 	await t.db
 		.prepare(
 			`INSERT INTO mcp_server_settings (id, user_id, name, url) VALUES ('ann-mcp', ?, 'annMcp', 'https://mcp.example.com/mcp')`,

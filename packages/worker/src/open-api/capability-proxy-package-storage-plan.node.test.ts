@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
@@ -132,13 +132,14 @@ async function setFromLocalRun(
 	const db = createDb(teamPlan)
 	const { env, writeLimits } = createEnv(db)
 	const callerContext = memberInTeamOrg()
-	expect(ownerIdFromCaller(callerContext)).toBe(teamOrgId)
+	const request = requireMcpRequest(callerContext)
+	expect(request.org.id).toBe(teamOrgId)
 	const binding = await signLocalExecutePackageBinding({
 		env,
 		packageId,
 		subject: {
-			org: ownerIdFromCaller(callerContext),
-			actor: callerContext.request?.actor?.userId ?? null,
+			org: request.org.id,
+			actor: request.actor?.userId ?? null,
 		},
 	})
 	const tools = await createCapabilityProxyPackageHostTools({
