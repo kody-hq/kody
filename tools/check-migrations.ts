@@ -571,7 +571,7 @@ export function collectIntroducedMigrationColumnNames(
 		'i',
 	)
 	const selectColumnRe = new RegExp(
-		`(?:^|\\.\\s*)(?<ident>${sqlIdentSource})\\s*$`,
+		`^(?:${sqlIdentSource}\\s*\\.\\s*)?(?<ident>${sqlIdentSource})$`,
 	)
 	for (const match of cleaned.matchAll(createTableAsSelectRe)) {
 		const selectList = extractTopLevelSelectClause(
@@ -586,6 +586,7 @@ export function collectIntroducedMigrationColumnNames(
 				introduced.push(unquoteSqlIdentifier(aliasMatch.groups.ident))
 				continue
 			}
+			if (trimmed.startsWith("'")) continue
 			const colMatch = selectColumnRe.exec(trimmed)
 			if (colMatch?.groups?.ident) {
 				introduced.push(unquoteSqlIdentifier(colMatch.groups.ident))
