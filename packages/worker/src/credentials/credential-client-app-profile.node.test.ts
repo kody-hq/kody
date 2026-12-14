@@ -20,6 +20,8 @@ import {
 } from '#worker/integrations/pinned-connect.ts'
 import { upsertOauthApp } from '#worker/integrations/repo.ts'
 import { isProfileDeniedCredentialResult } from '#worker/package-runtime/package-app.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import {
 	mappingFixtureNow as now,
 	orgDefaultTarget,
@@ -43,6 +45,7 @@ import {
 	writeMappingChanges,
 } from './package-credential-mapping-changes.ts'
 import { mappingOptions } from '../../client/routes/package-credentials-editing.ts'
+import { grantPersonalCredentialToOrg } from './personal-credentials.ts'
 
 const mocks = vi.hoisted(() => ({ loadPackageManifestBySourceId: vi.fn() }))
 
@@ -157,7 +160,7 @@ async function setup() {
 			],
 			now,
 		})
-	return { open, approve }
+	return { ...t, open, approve }
 }
 
 test("a dependency's credential() inside an app fails with a clear error until the app's access is approved", async () => {
@@ -191,6 +194,56 @@ test('a need nobody could fill still says it is unbound, not denied', async () =
 	expect(isProfileDeniedCredentialResult(await t.open(unfilled.key))).toBe(
 		false,
 	)
+})
+
+test("an app cannot fall back to an approved org Key when its publisher's mapped personal Key needs approval", async () => {
+	const t = await setup()
+	await t.approve()
+	expect(await t.open()).toMatchObject({
+		ok: true,
+		value: { name: 'digest-mail' },
+	})
+
+	const personId = t.people.bea.personId
+	const personalOrgId = await loadPersonalOrgIdForPerson(t.db, personId)
+	await saveSecret({
+		env: t.env,
+		userId: personalOrgId,
+		scope: 'user',
+		name: 'personal-mail',
+		value: 'fixture-value',
+		audit: null,
+	})
+	const { id } = (await t.db
+		.prepare(
+			`UPDATE secret_entries SET provider = 'resend', allowed_hosts = '["api.example.com"]'
+			 WHERE name = 'personal-mail' AND bucket_id IN (
+				SELECT id FROM secret_buckets WHERE user_id = ?
+			 ) RETURNING id`,
+		)
+		.bind(personalOrgId)
+		.first<{ id: string }>())!
+	await grantPersonalCredentialToOrg({
+		db: t.db,
+		ownerPersonId: personId,
+		credentialId: id,
+		orgId: t.acmeId,
+	})
+	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockResolvedValue(needs)
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: { orgId: t.acmeId, packageId: t.savedPackage.id },
+		personId,
+	})
+	expect(
+		await t.apply('bea', 'owner', [
+			{ target: orgDefaultTarget, needKey: need.key, credentials: [{ id }] },
+		]),
+	).toMatchObject([{ error: null }])
+	expect(await t.open()).toMatchObject({
+		ok: false,
+		error: { code: 'credential_denied', profileDenied: true },
+	})
 })
 
 test('a member app can map and use its publisher’s own pinned Google connection, but not another member’s', async () => {

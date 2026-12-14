@@ -67,6 +67,7 @@ import {
 import {
 	loadPackageNeeds,
 	mappedCredentialFits,
+	mappedCredentialFitsNeed,
 	type NeedTarget,
 	needTarget,
 } from './credential-need-fit.ts'
@@ -795,12 +796,34 @@ async function resolveKey(
 								})
 							: false,
 					])
-					return resolveDeclaredCredentialNeed(
+					const resolution = resolveDeclaredCredentialNeed(
 						need,
 						usable,
 						layers,
 						isPublisher,
 					)
+					if (
+						isPublisher &&
+						request.credential.profileId &&
+						(!resolution.mapping || resolution.mapping.source === 'org') &&
+						layers.org?.some((id) => !usable.some((held) => held.id === id))
+					) {
+						const orgIds = layers.org
+						const personUsable =
+							await listCredentialCandidatesWithoutProfile(ctx)
+						if (
+							personUsable.some(
+								(credential) =>
+									credential.scope === 'personal' &&
+									orgIds.includes(credential.id) &&
+									!usable.some((held) => held.id === credential.id) &&
+									mappedCredentialFitsNeed(credential, need),
+							)
+						) {
+							throw profileCredentialDenied(ctx, key)
+						}
+					}
+					return resolution
 				})()
 			: null
 		if (resolution?.mapping) {
@@ -882,6 +905,39 @@ async function resolveKey(
 	return withPackageAppIssue([...picked.values()])
 }
 
+async function listCredentialCandidatesWithoutProfile(
+	ctx: CredentialClientContext,
+) {
+	const request = requireActorRequest(ctx)
+	return liveUsableCredentials(
+		await listUsableCredentials({
+			env: ctx.env,
+			request: {
+				...request,
+				credential: {
+					...request.credential,
+					profileId: null,
+					profileChain: null,
+					profileOrgId: null,
+				},
+			},
+			packageId: ctx.packageId,
+		}),
+	)
+}
+
+function profileCredentialDenied(ctx: CredentialClientContext, key: string) {
+	const app =
+		ctx.packageAppAuthority?.issue && 'runsAs' in ctx.packageAppAuthority.issue
+	return refusal(
+		'credential_denied',
+		app
+			? `Credential need "${key}" resolves to a credential this app's access does not include. The app acts for its publisher through its own profile, and an owner approves the access it asks for on the package approval page. Until an owner approves it, or after an owner denies it, this call fails.`
+			: `Credential need "${key}" resolves to a credential the profile this runs as was not granted. The person it acts for can grant it under Agent profiles (/account/profiles).`,
+		{ profileDenied: true },
+	)
+}
+
 /**
  * `resolveKey` over what the request can use. Through a profile (ADR 0092),
  * a credential the profile was not granted is left out of that, which would
@@ -913,22 +969,7 @@ async function resolveKeyThroughProfile(
 		) {
 			throw error
 		}
-		const person: RequestContext = {
-			...request,
-			credential: {
-				...request.credential,
-				profileId: null,
-				profileChain: null,
-				profileOrgId: null,
-			},
-		}
-		const personUsable = liveUsableCredentials(
-			await listUsableCredentials({
-				env: ctx.env,
-				request: person,
-				packageId: ctx.packageId,
-			}),
-		)
+		const personUsable = await listCredentialCandidatesWithoutProfile(ctx)
 		const withheld = personUsable.some(
 			(credential) => !usable.some((held) => held.id === credential.id),
 		)
@@ -939,16 +980,7 @@ async function resolveKeyThroughProfile(
 			(failure: unknown) => ({ ok: false, failure }) as const,
 		)
 		if (!asPerson.ok) throw error
-		const app =
-			ctx.packageAppAuthority?.issue &&
-			'runsAs' in ctx.packageAppAuthority.issue
-		throw refusal(
-			'credential_denied',
-			app
-				? `Credential need "${key}" resolves to a credential this app's access does not include. The app acts for its publisher through its own profile, and an owner approves the access it asks for on the package approval page. Until an owner approves it, or after an owner denies it, this call fails.`
-				: `Credential need "${key}" resolves to a credential the profile this runs as was not granted. The person it acts for can grant it under Agent profiles (/account/profiles).`,
-			{ profileDenied: true },
-		)
+		throw profileCredentialDenied(ctx, key)
 	}
 }
 
