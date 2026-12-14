@@ -4,6 +4,7 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import type {
@@ -520,6 +521,13 @@ function buildGitCloneAuth(input: { remote: string; token: string }) {
 }
 
 class RepoSessionBase extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(
+			ctx,
+			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+		)
+	}
+
 	private packageServingUpdateQueue?: PackageServingUpdateQueue
 	private packageMergeLock: Promise<void> = Promise.resolve()
 

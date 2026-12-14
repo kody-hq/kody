@@ -12,6 +12,7 @@ import {
 	renderWithReplicaReads,
 } from '../src/d1-replica-reads.ts'
 import { runWithDeferredWork } from '../src/deferred-work.ts'
+import { installPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { wasSentryReported } from '../src/app/sentry-reported-error.ts'
 import {
 	renderInternalServerErrorPage,
@@ -52,6 +53,8 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 		try {
 			const bindings = getEnv(env)
 			// Document code reads `env` from `cloudflare:workers`, a separate object.
+			if (moduleEnv && moduleEnv !== bindings)
+				installPackageAppAdmissionWrites(moduleEnv)
 			installD1ReplicaReads(bindings)
 			installD1ReplicaReads(moduleEnv)
 			const probe = perfProbe ? await perfProbe : undefined

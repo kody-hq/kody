@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
+import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
 import {
@@ -27,6 +28,13 @@ const loadHttpHandler: () => Promise<typeof HttpHandler> = isolateMemo(
  * results use the configured app origin, never the API host.
  */
 class KodyApiEntrypoint extends WorkerEntrypoint<Env> {
+	constructor(ctx: ExecutionContext, env: Env) {
+		super(
+			ctx,
+			withPackageAppAdmissionWrites(env, (work) => ctx.waitUntil(work)),
+		)
+	}
+
 	async fetch(request: Request): Promise<Response> {
 		const { handleOpenApiRequest } = await loadHttpHandler()
 		return runWithApiRequestProgress(
