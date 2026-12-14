@@ -68,14 +68,15 @@ function render(input: {
 }
 
 test.each(['secret', 'url', 'login', 'signing'] as const)(
-	'%s does not ask the viewer to choose a site when site editing is unavailable',
+	'%s points to the full Edit form when there is no separate site editor',
 	async (kind) => {
 		const html = await render({
 			credential: { ...credential, kind },
 			detail: detail(),
 		})
-		expect(html).toContain('No sites are allowed')
-		expect(html).not.toContain('Choose a site')
+		expect(html).toContain('data-testid="credential-edit"')
+		expect(html).toContain('To add a site, select Edit')
+		expect(html).toContain('Allowed sites and advanced settings')
 		expect(html).not.toContain('data-testid="credential-hosts-edit"')
 	},
 )
@@ -84,9 +85,22 @@ test('an empty editable key points to the site editor', async () => {
 	const html = await render({
 		detail: detail({ hostSettings: { hosts: [], fixedHosts: [] } }),
 	})
-	expect(html).toContain('Choose a site')
+	expect(html).toContain('No sites added yet.')
+	expect(html).not.toContain('To add a site, select Edit')
 	expect(html).toContain('data-testid="credential-hosts-edit"')
 })
+
+test.each(['oauth', 'mcp'] as const)(
+	'%s does not point to the secret editor',
+	async (kind) => {
+		const html = await render({
+			credential: { ...credential, kind },
+			detail: detail(),
+		})
+		expect(html).not.toContain('To add a site, select Edit')
+		expect(html).not.toContain('data-testid="credential-edit"')
+	},
+)
 
 test('shared with says unavailable instead of "not granted" when grants failed', async () => {
 	const failed = await render({ detail: detail({ grantsUnavailable: true }) })

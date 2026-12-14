@@ -291,19 +291,17 @@ function renderFillPlacementObservation(
 		</div>
 	)
 }
-function hostsHint(credential: CredentialListItem, canEditSites: boolean) {
+function hostsHint(credential: CredentialListItem, hasSiteEditor: boolean) {
 	if (credential.hosts.length > 0) return null
 	switch (credential.kind) {
 		case 'secret':
 		case 'url':
 		case 'login':
-			return canEditSites
-				? 'Choose a site before Kody can use this credential.'
-				: 'No sites are allowed for this credential.'
 		case 'signing':
-			return canEditSites
-				? 'Choose a site before Kody can sign requests for it.'
-				: 'No sites are allowed for signing requests.'
+			// Without the dedicated site editor, these kinds still have the full Edit form.
+			return hasSiteEditor
+				? 'No sites added yet.'
+				: 'To add a site, select Edit, then “Allowed sites and advanced settings”.'
 		case 'oauth':
 			return 'Kody doesn’t know which sites this service uses yet.'
 		case 'mcp':
