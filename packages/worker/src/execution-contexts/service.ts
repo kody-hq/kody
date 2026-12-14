@@ -378,7 +378,7 @@ async function formatContexts(
  * so a profile scoped to a single context still reaches it. Access to one
  * context from its own shares is {@link ContextAccess}.
  */
-export async function orgContextAccessResolver(caller: {
+async function orgContextAccessResolver(caller: {
 	env: Env
 	request: RequestContext
 }) {
