@@ -21,6 +21,7 @@ import {
 import { upsertOauthApp } from '#worker/integrations/repo.ts'
 import { isProfileDeniedCredentialResult } from '#worker/package-runtime/package-app.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { expandSecretPlaceholders } from '#worker/secrets/legacy-placeholder-gateway.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
 import {
 	mappingFixtureNow as now,
@@ -244,6 +245,42 @@ test("an app cannot fall back to an approved org Key when its publisher's mapped
 		ok: false,
 		error: { code: 'credential_denied', profileDenied: true },
 	})
+
+	const fillPlaceholderAsPublisher = async () => {
+		const { request } = await expandSecretPlaceholders({
+			request: new Request('https://api.example.com/send', {
+				headers: { Authorization: 'Bearer {{secret:mail}}' },
+			}),
+			props: {
+				baseUrl: 'https://example.com',
+				userId: t.acmeId,
+				email: null,
+				request: t.requestAs('bea', 'owner'),
+				claimedPackageId: t.savedPackage.id,
+				storageContext: null,
+			},
+			env: t.env,
+		})
+		return request.headers.get('Authorization')
+	}
+	await expect(fillPlaceholderAsPublisher()).rejects.toThrow(
+		'was not found for secret access',
+	)
+	await t.db
+		.prepare('UPDATE secret_entries SET allowed_packages = ? WHERE id = ?')
+		.bind(JSON.stringify([t.savedPackage.id]), id)
+		.run()
+	await expect(fillPlaceholderAsPublisher()).resolves.toBe(
+		'Bearer fixture-value',
+	)
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: { orgId: t.acmeId, packageId: t.savedPackage.id },
+		personId: t.people.ann.personId,
+	})
+	await expect(fillPlaceholderAsPublisher()).rejects.toThrow(
+		'This credential need requires one available Key mapping.',
+	)
 })
 
 test('a member app can map and use its publisher’s own pinned Google connection, but not another member’s', async () => {
