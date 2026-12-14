@@ -9,6 +9,7 @@ const admissionWrite = new RegExp(
 )
 const wrappers = new WeakMap<D1Database, WeakMap<KVNamespace, D1Database>>()
 const installedWrappers = new WeakSet<D1Database>()
+const installedEnvs = new WeakSet<Env>()
 
 export function withPackageAppAdmissionWrites(
 	env: Env,
@@ -130,7 +131,10 @@ function withWrappedDatabase(env: Env, db: D1Database): Env {
 }
 
 export function installPackageAppAdmissionWrites(env: Env): Env {
+	if (installedEnvs.has(env)) return env
 	const wrapped = withPackageAppAdmissionWrites(env)
 	if (wrapped === env) return env
-	return Reflect.set(env, 'APP_DB', wrapped.APP_DB) ? env : wrapped
+	if (!Reflect.set(env, 'APP_DB', wrapped.APP_DB)) return wrapped
+	installedEnvs.add(env)
+	return env
 }
