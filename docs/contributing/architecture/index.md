@@ -47,6 +47,38 @@ executes; the status worker runs at most one authenticated
 `POST /__maintenance/mcp-execute-health` per hour only when no organic success
 landed in the last minute.
 
+### Package-app fleet (target topology)
+
+Package apps are moving off `kody-runtime` onto a dedicated front, compute, and
+state fleet. Both serving paths exist until the wildcard and `StorageRunner` cut
+over; `tools/ci/package-app-wildcard-route.ts read` reports which script owns
+`*.kody.run/*` today.
+
+| Script                   | Entry (`packages/worker/src/`) | Role                                                                                                                                                                      | Reached by                                                              |
+| ------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `kody-package-app-front` | `package-app-front.ts`         | Serves `{user}.kody.run`. Loads package apps through `APP_LOADER` and exports only its loopbacks: `PackageAppRuntimeBridge`, `KodyFetchGateway`, `DynamicWorkerUsageTail` | `*.kody.run/*` route (`-canary` copy on `workers.dev` for verification) |
+| `kody-app-compute`       | `app-compute-worker.ts`        | Bundling, client builds, typecheck, and other heavy compute. No fetch handler, no user code evaluation, no user credentials                                               | `APP_COMPUTE` service binding from the front only (never from runtime)  |
+| `kody-app-state`         | `app-state-worker.ts`          | Target owner of `StorageRunner`; owns `PackageAppRateLimitBucketV2` today when `KODY_USE_APP_STATE_LIMITER=true`. No HTTP route                                           | Durable Object namespace bindings (`script_name`)                       |
+| `kody-runtime`           | `runtime-worker.ts`            | Still owns `StorageRunner`, `RunLog`, `PackageRealtimeSession`, and `DynamicCallableWorkflow`; previous `*.kody.run/*` owner and the rollback target                      | Front reaches its DOs and workflows by `script_name`                    |
+
+- The front owns no Durable Objects or queue consumers. Its config is derived
+  from the runtime config in `tools/ci/package-app-release.ts`: every DO and
+  workflow binding points at `kody-runtime` by `script_name`, and queues are
+  producers only.
+- `StorageRunner` holds package data and must never be recreated. It stays on
+  `kody-runtime` until the separately approved `transferred_classes` move to
+  `kody-app-state`
+  ([runbook](./runtime-worker-migration-runbook.md#future-storagerunner-transfer-not-part-of-the-limiter-cutover)).
+- The sandbox wrapper every package app runs inside is built from
+  `packages/worker/src/package-runtime/package-app-worker/` into one module
+  string; per-app values reach it as a JSON config, never as generated code. The
+  host side of that boundary is `PackageAppRuntimeBridge`, split by capability
+  area under `package-runtime/package-app-bridge-*.ts` with
+  `package-app-bridge-methods.ts` as the single sandbox allowlist.
+- Queue consumers stay on origin. `npm run queue-consumers:check` fails when a
+  wrangler config declares a consumer queue that `queue-handler.ts` does not
+  route.
+
 ## Core docs
 
 | Area                | Docs                                                                                                                                                                                                                                                                                  |

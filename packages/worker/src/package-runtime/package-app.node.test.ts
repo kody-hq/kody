@@ -2,7 +2,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { readFile } from 'node:fs/promises'
+import './package-app-worker/test-globals.ts'
 import { expect, test, vi } from 'vitest'
 import { buildSecretPlaceholder } from '#worker/secrets/placeholders.ts'
 import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
@@ -22,34 +22,10 @@ import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
 import type * as Registry from '#mcp/capabilities/registry.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
-
-const packageAppSourceText = await readFile(
-	new URL('./package-app.ts', import.meta.url),
-	'utf8',
-)
-
-function extractGeneratedSource(startMarker: string, endMarker: string) {
-	const start = packageAppSourceText.indexOf(startMarker)
-	const end = packageAppSourceText.indexOf(endMarker, start)
-	if (start < 0 || end < 0) {
-		throw new Error(`${startMarker} source was not found.`)
-	}
-	return packageAppSourceText
-		.slice(start, end)
-		.replaceAll('\\\\', '\\')
-		.replaceAll('\\`', '`')
-		.replaceAll('\\${', '${')
-}
-
-function collectQueryParamNamesForTest(url: URL) {
-	return new Function(
-		'url',
-		`${extractGeneratedSource(
-			'function collectQueryParamNames(url) {',
-			'\n\nfunction isSyntheticPackageAppRequest',
-		)}; return collectQueryParamNames(url);`,
-	)(url) as Array<string>
-}
+import { loadPackageAppWorkerSource } from '#worker/package-app-worker-source-load.ts'
+import type { PackageAppWorkerConfig } from './package-app-worker/contract.ts'
+import { collectQueryParamNames } from './package-app-worker/run-records.ts'
+import { createCredentialRuntime as createSandboxCredentialRuntime } from './package-app-worker/runtime.ts'
 
 const packageAppRuntimeMock = vi.hoisted(() => ({
 	buildKodyAppBundle: vi.fn(),
@@ -509,31 +485,27 @@ test('buildPackageAppWorker serves an artifactName-null artifact hit and reuses 
 	const workerOptions = loaderWorkerOptions(loader)
 	expect(workerOptions).toMatchObject(createDynamicWorkerCompatibilityOptions())
 	const packageAppHostSource = workerOptions?.modules['package-app-entry.js']
-	expect(packageAppHostSource).toContain('packages: null,')
+	expect(packageAppHostSource).toContain('packages:null')
 	expect(packageAppHostSource).not.toContain('createPackagesProxy')
 	// ADR 0068 credential() must be bound into the package-app ALS runtime
 	// (execute already had it; package-app historically omitted it).
 	expect(packageAppHostSource).toContain('__kodyCreateCredentialRuntime')
 	expect(packageAppHostSource).toContain(
-		'credential: credentialRuntime.credential',
+		'credential:credentialRuntime.credential',
 	)
 	expect(packageAppHostSource).toContain('__kodyCredentialRuntimeFor')
 	expect(packageAppHostSource).toContain('credentialClientCall')
 	expect(packageAppHostSource).toContain('x-kody-credential-client')
-	expect(packageAppHostSource).toContain('Leave x-kody-credential-client alone')
 	// No static runtime.js import at entry load (exports freeze from empty ALS).
-	// Preload inside ALS.run via __kodyEnsureRuntimeLoaded, then enter the
-	// private package-binding scope (GHSA-5fv3). No ambient getter or header.
+	// The wrapper preloads it inside ALS.run, then enters the private
+	// package-binding scope (GHSA-5fv3). No ambient getter or header.
 	expect(packageAppHostSource).not.toMatch(
-		/^import .+ from '\.\/\.__kody_virtual__\/runtime\.js'/m,
-	)
-	expect(packageAppHostSource).toContain('__kodyEnsureRuntimeLoaded')
-	expect(packageAppHostSource).toContain(
-		'__kodyRunWithPackageBindingsFn = runtimeModule.__kodyRunWithPackageBindings',
+		/import[^;]*from\s*["']\.\/\.__kody_virtual__\/runtime\.js["']/,
 	)
 	expect(packageAppHostSource).toContain(
-		'__kodyScrubPackageAppSetCookieDomains',
+		'await import(runtimeModuleSpecifier)).__kodyRunWithPackageBindings',
 	)
+	expect(packageAppHostSource).toContain('scrubPackageAppSetCookies')
 	expect(packageAppHostSource).toContain(
 		'package-app-set-cookie-domain-stripped',
 	)
@@ -554,14 +526,24 @@ test('buildPackageAppWorker serves an artifactName-null artifact hit and reuses 
 	// Per-build capability: in the bridge props and the wrapper module only.
 	const token = bridgeProps?.props?.packageBindingToken ?? ''
 	expect(token).toMatch(/^[0-9a-f]{64}$/)
-	expect(packageAppHostSource).toContain(JSON.stringify(token))
-	expect(packageAppHostSource).toContain(
-		`const __kodyPackageBindingIds = __kodyObjectFreezeCaptured(${JSON.stringify(bridgeProps?.props?.packageStorageGrantIds ?? [])});`,
+	// Per-app values reach the wrapper as one config object, never as code.
+	const configLine = String(packageAppHostSource).split('\n', 1)[0] ?? ''
+	expect(configLine.startsWith('const __kodyPackageAppConfig = {')).toBe(true)
+	const wrapperConfig = JSON.parse(
+		configLine.slice('const __kodyPackageAppConfig = '.length, -1),
+	) as PackageAppWorkerConfig
+	expect(wrapperConfig.packageBindingToken).toBe(token)
+	expect(wrapperConfig.packageBindingIds).toEqual(
+		bridgeProps?.props?.packageStorageGrantIds ?? [],
+	)
+	expect(String(packageAppHostSource).split(token)).toHaveLength(2)
+	expect(String(packageAppHostSource).slice(configLine.length + 1)).toContain(
+		await loadPackageAppWorkerSource(),
 	)
 })
 
 test('package app createCredentialRuntime exposes callable credential().sign via the bridge', async () => {
-	const { createCredentialClientRuntimeSource, credentialClientToolNames } =
+	const { credentialClientToolNames } =
 		await import('#worker/mcp/execute-modules/credential-client-source.ts')
 	type CredentialClientCallInput = { name: string; args?: unknown }
 	type CredentialRuntimeBridge = {
@@ -604,17 +586,7 @@ test('package app createCredentialRuntime exposes callable credential().sign via
 			}
 		},
 	}
-	const createCredentialRuntime = new Function(
-		'runtimeBridge',
-		'call',
-		`function __kodyCurrentVisitTicket() { return null; }
-		${createCredentialClientRuntimeSource()}
-		${extractGeneratedSource(
-			'function createCredentialRuntime(runtimeBridge, call) {',
-			'\nfunction createRuntime(runtimeBridge, packageContext, packageApps, mcpServerNamesOrLoader, identity = null) {',
-		)}
-		return createCredentialRuntime(runtimeBridge, call);`,
-	) as (
+	const createCredentialRuntime = createSandboxCredentialRuntime as unknown as (
 		bridge: CredentialRuntimeBridge,
 		call?: (name: string, args: unknown) => Promise<unknown>,
 	) => CredentialRuntime
@@ -865,7 +837,7 @@ test('package app worker exposes its public mount and records fetch query and re
 	})
 
 	expect(
-		collectQueryParamNamesForTest(
+		collectQueryParamNames(
 			new URL(
 				'https://packages.kody.test/callback?audio=1&code=oauth-code-secret&state=oauth-state-secret&audio=2',
 			),
