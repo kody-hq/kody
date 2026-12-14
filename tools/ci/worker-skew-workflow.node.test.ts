@@ -19,6 +19,9 @@ if (!run) throw new Error('Missing Worker bundle skew step.')
 
 function checkSkew(input: {
 	broken?: string
+	bundler?: 'vite' | 'wrangler'
+	installFailure?: boolean
+	checkFailure?: boolean
 	deployed?: string
 	available?: boolean
 }) {
@@ -35,6 +38,9 @@ function checkSkew(input: {
 				GITHUB_OUTPUT: output,
 				MIGRATION_VALIDATION_BASE: base,
 				BROKEN: input.broken ?? '',
+				BUNDLER: input.bundler ?? 'vite',
+				INSTALL_FAILURE: String(input.installFailure ?? false),
+				CHECK_FAILURE: String(input.checkFailure ?? false),
 				DEPLOYED: input.deployed ?? '',
 				AVAILABLE: String(input.available ?? true),
 			},
@@ -43,17 +49,34 @@ git() {
   case "$1 $2" in
     "worktree add") mkdir -p "$4"; printf '%s' "$5" > "$4/sha" ;;
     "worktree remove") rm "$4/sha" ;;
-    "rev-parse HEAD^{tree}") cat sha ;;
+    "-C "*) [[ "$3 $4" == "rev-parse HEAD^{tree}" ]] && cat "$2/sha" ;;
     "cat-file -e") [[ "$AVAILABLE" == true ]] ;;
     *) return 3 ;;
   esac
 }
-npm() { [[ "$*" == "ci --prefer-offline" ]]; }
+npm() {
+  [[ "$*" == "ci --prefer-offline" ]] || return 3
+  if [[ "$INSTALL_FAILURE" == true ]]; then
+    echo "npm error E503 Service Unavailable" >&2
+    return 1
+  fi
+}
 node() {
   case "$1" in
     tools/check-worker-startup-bundles.ts)
       echo "build $KODY_APP_COMMIT_SHA"
-      [[ " $BROKEN " != *" $KODY_APP_COMMIT_SHA "* ]] ;;
+      if [[ "$CHECK_FAILURE" == true ]]; then
+        echo "Error: origin startup bundle emitted a malformed source map." >&2
+        return 1
+      fi
+      if [[ " $BROKEN " == *" $KODY_APP_COMMIT_SHA "* ]]; then
+        if [[ "$BUNDLER" == wrangler ]]; then
+          printf '✘ \\033[31m[ERROR] \\033[0mCould not resolve "./missing"\\n' >&2
+        else
+          printf '\\033[31m[UNLOADABLE_DEPENDENCY] \\033[0mCould not load a Worker module\\n' >&2
+        fi
+        return 1
+      fi ;;
     --input-type=module)
       echo "read production health" >&2
       echo "$DEPLOYED" ;;
@@ -86,6 +109,33 @@ test('compares against the deployed checkout when the base build fails', () => {
 	expect(result.stdout).toContain(`build ${live}`)
 	expect(result.stdout).toContain(`compare against ${live}`)
 	expect(result.outputs).toBe('')
+})
+
+test('recognizes a Wrangler module-resolution error', () => {
+	const result = checkSkew({
+		broken: base,
+		deployed: live,
+		bundler: 'wrangler',
+	})
+	expect(result.status).toBe(0)
+	expect(result.stdout).toContain(`compare against ${live}`)
+})
+
+test('fails without fallback when the base install fails', () => {
+	const result = checkSkew({ installFailure: true, deployed: live })
+	expect(result.status).toBe(1)
+	expect(result.stderr).toContain('npm error E503 Service Unavailable')
+	expect(result.stderr).not.toContain('read production health')
+	expect(result.stdout).not.toContain('build ')
+})
+
+test('fails without fallback when a base startup assertion fails', () => {
+	const result = checkSkew({ checkFailure: true, deployed: live })
+	expect(result.status).toBe(1)
+	expect(result.stdout).toContain('emitted a malformed source map')
+	expect(result.stdout).toContain('not falling back')
+	expect(result.stderr).not.toContain('read production health')
+	expect(result.stdout).not.toContain('compare against')
 })
 
 test('both tested-tree stamps require a successful comparison against the normal base', () => {

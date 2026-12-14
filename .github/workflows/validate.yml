@@ -380,13 +380,29 @@ jobs:
           git worktree add --detach "$old" "$base"
           trap 'git worktree remove --force "$old"' EXIT
           comparison_base="$base"
+          install_previous() (
+            cd "$old"
+            npm ci --prefer-offline
+          )
           build_previous() (
-            cd "$old" && npm ci --prefer-offline &&
-              KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')" &&
-              export KODY_APP_COMMIT_SHA &&
+            cd "$old" &&
+              KODY_APP_COMMIT_SHA="$previous_tree" \
               node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
           )
-          if ! build_previous; then
+          install_previous
+          previous_tree="$(git -C "$old" rev-parse 'HEAD^{tree}')"
+          build_log="$old/.worker-skew-build.log"
+          build_status=0
+          build_previous > "$build_log" 2>&1 || build_status=$?
+          cat "$build_log"
+          if [[ "$build_status" != 0 ]]; then
+            # Historical checkers also enforce post-build assertions. Only
+            # recognized fatal module-resolution diagnostics justify fallback.
+            if [[ "$build_status" != 1 ]] || ! sed -E $'s/\x1b\\[[0-9;]*m//g' "$build_log" |
+              grep -E '^\[UNLOADABLE_DEPENDENCY\] Could not load |^✘ \[ERROR\] Could not resolve ' >/dev/null; then
+              echo "::error::Startup bundle check failed for base $base without a recognized module-resolution error; not falling back."
+              exit "$build_status"
+            fi
             echo "::warning::Cannot build Worker bundles from base $base; trying the last deployed production commit."
             deployed="$(node --input-type=module -e '
               import { readLiveProductionSha } from "./tools/ci/deploy-sha-guard.ts"
@@ -400,6 +416,8 @@ jobs:
             fi
             git worktree remove --force "$old"
             git worktree add --detach "$old" "$deployed"
+            install_previous
+            previous_tree="$(git -C "$old" rev-parse 'HEAD^{tree}')"
             if ! build_previous; then
               echo "::error::Cannot build Worker bundles from deployed production commit $deployed; cannot check Worker bundle skew."
               exit 1
