@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { expect, test } from 'vitest'
+import type { AppCompute } from '../../packages/worker/src/app-compute-worker.ts'
 import { bundleModules } from './worker-skew.ts'
 
 const root = process.env.KODY_TEST_APP_RELEASE_BUNDLE
@@ -68,6 +70,47 @@ test.skipIf(!root).each([true, false])(
 			expect(hostHealth.status).toBe(canary ? 404 : 200)
 			if (!canary)
 				expect(hostHealth.headers.get('X-App-Commit-Sha')).toBe('tested')
+			if (!canary) {
+				const { APP_COMPUTE } = await mf.getBindings<{
+					APP_COMPUTE: Service<AppCompute>
+				}>('front')
+				const fileId = '918ee113-0673-4bae-9661-2a53c5587943'
+				const pptx = new Uint8Array(
+					await readFile(
+						new URL('../../e2e/fixtures/files/launch.pptx', import.meta.url),
+					),
+				)
+				const powerpoint = await APP_COMPUTE.importPowerPoint(
+					fileId,
+					new Response(pptx).body!,
+				)
+				expect(powerpoint.ok).toBe(true)
+				if (powerpoint.ok) {
+					expect(await new Response(powerpoint.value).json()).toMatchObject({
+						presentation: {
+							slides: [{ title: 'Launch review' }, { title: 'Next steps' }],
+						},
+					})
+				}
+				await expect(
+					APP_COMPUTE.importPowerPoint(fileId, new Response('invalid').body!),
+				).resolves.toEqual({
+					ok: false,
+					message: 'Invalid ZIP archive.',
+				})
+				const hyperframes = await APP_COMPUTE.importHyperFrames(
+					fileId,
+					Response.json({
+						html: '<div data-composition-id="intro" data-label="Welcome"></div><script type="application/hyperframes-slideshow+json">{"slides":[{"sceneId":"intro","fragments":[0]}]}</script>',
+					}).body!,
+				)
+				expect(hyperframes.ok).toBe(true)
+				if (hyperframes.ok) {
+					expect(await new Response(hyperframes.value).json()).toMatchObject({
+						presentation: { slides: [{ title: 'Welcome', sceneId: 'intro' }] },
+					})
+				}
+			}
 		} finally {
 			await mf.dispose()
 		}
