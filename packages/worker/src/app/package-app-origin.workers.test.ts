@@ -46,7 +46,10 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { handlePackageAppOriginRequest } from './package-app-origin.ts'
-import { packageAppAdmissionSnapshotKey } from '#worker/package-runtime/package-app-admission-snapshot.ts'
+import {
+	packageAppAdmissionSnapshotKey,
+	packageAppAdmissionSnapshotMaxAgeMs,
+} from '#worker/package-runtime/package-app-admission-snapshot.ts'
 import { invalidateInvokeContractFreshness } from '#worker/package-invocations/invoke-contract-cache.ts'
 import { resolveSavedPackageForPackageAppSlug } from '#worker/package-invocations/module-artifacts.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
@@ -1913,7 +1916,7 @@ async function seedAdmissionRefreshFixture() {
 
 function interceptAdmission(
 	db: D1Database,
-	afterRead: () => Promise<void> | void,
+	afterRead: (row: Record<string, unknown> | null) => Promise<void> | void,
 ) {
 	const wrapped = createCountingD1(db)
 	return {
@@ -1931,8 +1934,8 @@ function interceptAdmission(
 					return {
 						...bound,
 						async first() {
-							const row = await bound.first()
-							await afterRead()
+							const row = await bound.first<Record<string, unknown>>()
+							await afterRead(row)
 							return row
 						},
 					}
@@ -1965,6 +1968,86 @@ test('an admission snapshot read before approval invalidation cannot restore the
 		expect((await workerFetch(wildcard + asset)).status).toBe(403)
 	} finally {
 		mutableEnv.APP_DB = db
+		invalidate()
+	}
+})
+
+test('an expired edge admission snapshot does not consume a D1 retry', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgSlug, publicApp, wildcard, asset, invalidate } = fixture
+	const commit = await publishAdmissionRefreshFixture(fixture)
+	const key = packageAppAdmissionSnapshotKey({
+		handle: orgSlug,
+		slug: publicApp.slug,
+	})
+	const request = new Request(wildcard + asset)
+	const fetchAsset = (bindings: Env, useEdgeAdmission: boolean) =>
+		handlePackageAppOriginRequest(request, bindings, undefined, {
+			useEdgeAdmission,
+		})
+
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	try {
+		let snapshotRow: Record<string, unknown> | null = null
+		const initial = await fetchAsset(
+			{
+				...env,
+				APP_DB: interceptAdmission(db, (row) => {
+					snapshotRow = row
+				}),
+			},
+			false,
+		)
+		expect(initial?.status).toBe(200)
+		expect(snapshotRow).not.toBeNull()
+		invalidate()
+
+		const now = Date.now()
+		let offset = 0
+		const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + offset)
+		const get = vi.fn(
+			async (lookupKey: string, options: KVNamespaceGetOptions<'json'>) => {
+				if (lookupKey !== key) return kv.get(lookupKey, options)
+				return {
+					readStartedAt: Date.now() - packageAppAdmissionSnapshotMaxAgeMs + 1,
+					get value() {
+						offset = 1
+						return { ...snapshotRow, cache_revision: 0 }
+					},
+				}
+			},
+		)
+		const snapshotKv = new Proxy(kv, {
+			get(target, property) {
+				if (property === 'get') return get
+				const value: unknown = Reflect.get(target, property, target)
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+		let reads = 0
+		try {
+			const response = await fetchAsset(
+				{
+					...env,
+					BUNDLE_ARTIFACTS_KV: snapshotKv,
+					APP_DB: interceptAdmission(db, () => {
+						if (++reads === 1) invalidateApprovedCommit('unrelated-package')
+					}),
+				},
+				true,
+			)
+			expect(response?.status).toBe(200)
+			await expect(response?.json()).resolves.toMatchObject({
+				publishedCommit: commit,
+			})
+			expect(reads).toBe(2)
+			expect(
+				get.mock.calls.filter(([lookupKey]) => lookupKey === key),
+			).toHaveLength(1)
+		} finally {
+			clock.mockRestore()
+		}
+	} finally {
 		invalidate()
 	}
 })

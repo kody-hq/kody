@@ -558,6 +558,9 @@ function createPackageAppAdmissionRead(input: {
 		  }
 		| undefined
 	let attempts = 0
+	let snapshotKv = input.useEdgeAdmission
+		? input.env.BUNDLE_ARTIFACTS_KV
+		: undefined
 	return {
 		boundPackageId: input.boundPackageId,
 		current: () => pending,
@@ -570,6 +573,8 @@ function createPackageAppAdmissionRead(input: {
 				if (pending?.revision !== revision) {
 					if (attempts >= packageAppAdmissionAttempts) return null
 					attempts++
+					const edgeKv = snapshotKv
+					snapshotKv = undefined
 					// Attribute the shared D1 miss here; individual phase timings also include any wait on it.
 					pending = {
 						revision,
@@ -582,10 +587,7 @@ function createPackageAppAdmissionRead(input: {
 							() =>
 								readPackageAppAdmission({
 									db: input.env.APP_DB,
-									...(input.useEdgeAdmission &&
-										attempts === 1 && {
-											snapshotKv: input.env.BUNDLE_ARTIFACTS_KV,
-										}),
+									...(edgeKv && { snapshotKv: edgeKv }),
 									handle: input.packagePath.username,
 									slug: input.packagePath.kodyId,
 									...(input.boundPackageId && {
@@ -595,12 +597,16 @@ function createPackageAppAdmissionRead(input: {
 						),
 					}
 				}
-				const result = await pending.result
+				const read = pending
+				const result = await read.result
 				if (
 					result?.snapshotStartedAt !== undefined &&
 					!isPackageAppAdmissionSnapshotFresh(result.snapshotStartedAt)
 				) {
-					pending = undefined
+					if (pending === read) {
+						pending = undefined
+						attempts--
+					}
 					continue
 				}
 				if (revision === approvedCommitRevision()) return result
