@@ -27,6 +27,24 @@ import {
 	type FilesTransferSelection,
 } from '#worker/org-transfer/files-plan.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
+import {
+	stageOrgTransferStorage,
+	verifyStagedOrgTransferStorage,
+	type OrgTransferStorageApply,
+	type OrgTransferStorageManifest,
+} from '#worker/org-transfer/stage-storage.ts'
+import {
+	commitOrgTransferStagingStatements,
+	markOrgTransferStagingVerified,
+	startOrgTransferStaging,
+} from '#worker/org-transfer/staging-journal.ts'
+import { cleanupOrgTransferStaging } from '#worker/org-transfer/staging-cleanup.ts'
+import { stageOrgTransferArtifacts } from './release-cutover.ts'
+import { verifyOrgTransferArtifactPayloads } from './staged-artifact-payload.ts'
+import {
+	saveOrgTransferArtifactPlans,
+	type ArtifactPlanIndex,
+} from './staged-artifact-journal.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
@@ -815,6 +833,8 @@ export async function runOrgTransferApply(input: {
 						expectedFingerprint: args.expectedFingerprint,
 						transferId: args.transferId,
 						applyGate: args.applyGate,
+						beforeCommit: args.beforeCommit,
+						storageApply: args.storageApply,
 						addCutoverStatements: args.addCutoverStatements,
 						deferStorageCheck: args.deferStorageCheck,
 					})
@@ -1115,7 +1135,7 @@ export async function runOrgTransferApply(input: {
 	const applyFingerprint = payload.reviewedFiles
 		? payload.expectedFingerprint
 		: planned.fingerprint
-	const applyTransfer = async () => {
+	const applyTransfer = async (storageApply?: OrgTransferStorageApply) => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
 		const committed = await committedResult(applyFingerprint)
@@ -1178,6 +1198,7 @@ export async function runOrgTransferApply(input: {
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			transferId: input.instanceId,
+			storageApply,
 			beforeCommit: async () => {
 				if (ownerMetadataDigest === null) return null
 				const pass = createCredentialSourceUsagePass(scanEnv, planned.from.id)
@@ -1406,10 +1427,129 @@ export async function runOrgTransferApply(input: {
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	}
+	type StagedStorage = OrgTransferStorageManifest & {
+		expiresAt: number
+		artifactPlans: Array<ArtifactPlanIndex>
+	}
+	let stagedStorage: StagedStorage | null = null
+	const storageInputs = { env, transferId: input.instanceId }
+	const finishStorage = async () => {
+		if (input.transfer) return
+		await step
+			.do('finish staged storage', scanStepConfig, async () => {
+				await cleanupOrgTransferStaging({
+					...storageInputs,
+					abort: true,
+					now: Date.now(),
+				})
+				return true
+			})
+			.catch((error: unknown) =>
+				reportHandledError('org-transfer-finish-staged-storage', error),
+			)
+	}
+	if (!input.transfer) {
+		try {
+			const prepared = await step.do(
+				'prepare staged storage',
+				applyStepConfig,
+				async (): Promise<{
+					manifest: StagedStorage | null
+					result: OrgTransferApplyOutput
+				}> => {
+					let manifest: StagedStorage | null = null
+					const result = await applyTransfer({
+						phase: 'stage',
+						async start(plan, review) {
+							const journal = await startOrgTransferStaging(env.APP_DB, {
+								...plan,
+								transferId: input.instanceId,
+							})
+							const artifactPlans = await saveOrgTransferArtifactPlans({
+								db: env.APP_DB,
+								transferId: input.instanceId,
+								review,
+							})
+							manifest = { ...plan, ...journal, artifactPlans }
+						},
+					})
+					return { manifest, result }
+				},
+			)
+			stagedStorage = prepared.manifest
+			if (!stagedStorage) return finishApply(prepared.result)
+			await stageOrgTransferStorage({
+				...stagedStorage,
+				...storageInputs,
+				checkpoint: (name, work) => {
+					if (remainingScanSteps <= 2) throw new ApplyScanStepLimitReached()
+					remainingScanSteps--
+					return step.do(name, scanStepConfig, work)
+				},
+			})
+			await stageOrgTransferArtifacts({
+				...storageInputs,
+				plans: stagedStorage.artifactPlans,
+				checkpoint: (name, work) => {
+					if (remainingScanSteps <= 2) throw new ApplyScanStepLimitReached()
+					remainingScanSteps--
+					return step.do(name, scanStepConfig, work)
+				},
+			})
+		} catch (error) {
+			reportHandledError('org-transfer-stage-resources', error)
+			await finishStorage()
+			return finishApply(
+				refused(
+					[
+						{
+							code: 'plan_drifted',
+							message:
+								'Transfer staging did not complete. Nothing moved. Run a fresh dry run.',
+						},
+					],
+					applyFingerprint,
+					scan,
+				),
+			)
+		}
+	}
+	const manifest = stagedStorage
+	const storageApply: OrgTransferStorageApply | undefined = manifest
+		? {
+				phase: 'commit',
+				stagedArtifacts: true,
+				manifest: {
+					from: manifest.from,
+					to: manifest.to,
+					fingerprint: manifest.fingerprint,
+					storageIds: manifest.storageIds,
+				},
+				async verify() {
+					await verifyOrgTransferArtifactPayloads(env, input.instanceId)
+					const copies = await verifyStagedOrgTransferStorage({
+						...manifest,
+						...storageInputs,
+					})
+					await markOrgTransferStagingVerified(env.APP_DB, {
+						fingerprint: manifest.fingerprint,
+						transferId: input.instanceId,
+					})
+					return copies
+				},
+				statements: () =>
+					commitOrgTransferStagingStatements(env.APP_DB, {
+						transferId: input.instanceId,
+						fingerprint: manifest.fingerprint,
+					}),
+				committed: async () =>
+					(await committedResult(applyFingerprint)) !== null,
+			}
+		: undefined
 	const applied = step.do(
 		'apply',
 		applyStepConfig,
-		observeOrgTransferStep('apply', applyTransfer),
+		observeOrgTransferStep('apply', () => applyTransfer(storageApply)),
 	)
 	const result = await applied.catch(async (error: unknown) => {
 		const committed = await committedResult(applyFingerprint).catch(
@@ -1419,9 +1559,11 @@ export async function runOrgTransferApply(input: {
 			},
 		)
 		if (committed) return committed
+		await finishStorage()
 		await cleanFiles()
 		throw error
 	})
+	await finishStorage()
 	return finishApply(result)
 }
 

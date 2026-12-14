@@ -1,0 +1,366 @@
+import { env } from 'cloudflare:workers'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
+import { expect, test } from 'vitest'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import type { StorageRunner } from '#worker/storage-runner-object.ts'
+import {
+	stageOrgTransferStorage,
+	verifyStagedOrgTransferStorage,
+} from './stage-storage.ts'
+import {
+	abortOrgTransferStaging,
+	commitOrgTransferStagingStatements,
+	markOrgTransferStagingVerified,
+	startOrgTransferStaging,
+} from './staging-journal.ts'
+import { cleanupOrgTransferStaging } from './staging-cleanup.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
+
+async function fixture() {
+	const transferId = crypto.randomUUID()
+	const from = 'fixture-source'
+	const to = 'fixture-target'
+	const fingerprint = 'fixture-fingerprint'
+	const storageId = `package:${transferId}`
+	const input = { transferId, from, to, fingerprint, storageIds: [storageId] }
+	const journal = await startOrgTransferStaging(env.APP_DB, input)
+	const namespace = env.STORAGE_RUNNER as DurableObjectNamespace<StorageRunner>
+	const stub = (owner: string) =>
+		namespace.get(namespace.idFromName(JSON.stringify([owner, storageId])))
+	const source = stub(from)
+	const target = stub(to)
+	const hold = (role: 'source' | 'target', expiresAt = journal.expiresAt) => ({
+		transferId,
+		role,
+		expiresAt,
+		storageId,
+		ownerId: role === 'source' ? from : to,
+	})
+	return { input, journal, source, target, hold }
+}
+
+test('a lost SQL page response and a lost commit response do not duplicate rows or erase the target', async () => {
+	const { input, journal, source, target, hold } = await fixture()
+	const { transferId } = input
+	const commit = () =>
+		env.APP_DB.batch(commitOrgTransferStagingStatements(env.APP_DB, input))
+	expect(await startOrgTransferStaging(env.APP_DB, input)).toEqual(journal)
+	await expect(
+		startOrgTransferStaging(env.APP_DB, {
+			...input,
+			storageIds: ['different'],
+		}),
+	).rejects.toThrow('no longer active')
+	await source.setValue({ key: 'original', value: 5 })
+	await source.holdForOrgTransfer(hold('source'))
+	await target.holdForOrgTransfer(hold('target'))
+	await runInDurableObject(source, async (runner) => {
+		await expect(runner.getValue({ key: 'original' })).rejects.toThrow(
+			/storage_moving/,
+		)
+	})
+	await runInDurableObject(target, async (runner) => {
+		await expect(runner.listValues({})).rejects.toThrow(/storage_moving/)
+	})
+	await target.writeOrgTransferPage({
+		transferId,
+		page: 0,
+		next: 'rows',
+		payload: {
+			kind: 'schema',
+			phase: 'tables',
+			objects: [
+				{
+					type: 'table',
+					name: 'notes',
+					tableName: 'notes',
+					sql: 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)',
+					withoutRowid: false,
+				},
+			],
+		},
+	})
+	const page = {
+		transferId,
+		page: 1,
+		next: null,
+		payload: {
+			kind: 'sql' as const,
+			table: 'notes',
+			columns: ['id', 'body'],
+			rows: [[1, 'entry']],
+			rowids: [1],
+		},
+	}
+	const cursor = await target.writeOrgTransferPage(page)
+	await Promise.all([evictDurableObject(source), evictDurableObject(target)])
+	await runInDurableObject(source, async (runner) => {
+		await expect(runner.getValue({ key: 'original' })).rejects.toThrow(
+			/storage_moving/,
+		)
+	})
+	await runInDurableObject(target, async (runner) => {
+		await expect(runner.listValues({})).rejects.toThrow(/storage_moving/)
+	})
+	expect(await target.writeOrgTransferPage(page)).toEqual(cursor)
+	expect(await target.holdForOrgTransfer(hold('target'))).toEqual(cursor)
+	await expect(commit()).rejects.toThrow(/malformed JSON/)
+	await markOrgTransferStagingVerified(env.APP_DB, input)
+	await commit()
+	expect(await abortOrgTransferStaging(env.APP_DB, transferId)).toBe(false)
+	expect(await target.finishOrgTransferHold({ transferId })).toBe(true)
+	expect(await target.finishOrgTransferHold({ transferId })).toBe(true)
+	expect(await target.sqlQuery({ query: 'SELECT * FROM notes' })).toMatchObject(
+		{
+			rows: [{ id: 1, body: 'entry' }],
+		},
+	)
+	expect(await source.finishOrgTransferHold({ transferId })).toBe(true)
+})
+
+test('stages and verifies 26 representative storage buckets inside the freeze window', async () => {
+	const transferId = crypto.randomUUID()
+	const from = ownerIdFromStored('fixture-timing-source')
+	const to = ownerIdFromStored('fixture-timing-target')
+	const storageIds = Array.from(
+		{ length: 26 },
+		(_, index) => `package:${transferId}:${index}`,
+	)
+	const namespace = env.STORAGE_RUNNER as DurableObjectNamespace<StorageRunner>
+	const stub = (owner: string, id: string) =>
+		namespace.get(namespace.idFromName(JSON.stringify([owner, id])))
+	const value = 'x'.repeat(64 * 1024)
+	for (const id of storageIds) {
+		const source = stub(from, id)
+		await source.setValue({ key: 'fixture', value })
+		await source.sqlQuery({
+			query: 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)',
+			writable: true,
+		})
+		await source.sqlQuery({
+			query: 'INSERT INTO notes VALUES (1, ?), (2, ?), (3, ?), (4, ?), (5, ?)',
+			params: [value, value, value, value, value],
+			writable: true,
+		})
+	}
+	const manifest = {
+		transferId,
+		from,
+		to,
+		fingerprint: 'timing-fixture',
+		storageIds,
+	}
+	const startedAt = performance.now()
+	const { expiresAt } = await startOrgTransferStaging(env.APP_DB, manifest)
+	let steps = 0
+	let maxCheckpointBytes = 0
+	await stageOrgTransferStorage({
+		...manifest,
+		env,
+		expiresAt,
+		checkpoint: async (_name, work) => {
+			steps++
+			const cursor = await work()
+			maxCheckpointBytes = Math.max(
+				maxCheckpointBytes,
+				new TextEncoder().encode(JSON.stringify(cursor)).byteLength,
+			)
+			return cursor
+		},
+	})
+	const stagedAt = performance.now()
+	expect(await verifyStagedOrgTransferStorage({ ...manifest, env })).toEqual(
+		storageIds.map((storageId) => ({
+			storageId,
+			kvEntries: 1,
+			sqlRows: { notes: 5 },
+		})),
+	)
+	const verifiedAt = performance.now()
+	await markOrgTransferStagingVerified(env.APP_DB, manifest)
+	await env.APP_DB.batch(
+		commitOrgTransferStagingStatements(env.APP_DB, manifest),
+	)
+	const elapsedMs = performance.now() - startedAt
+	expect(steps).toBe(156)
+	expect(maxCheckpointBytes).toBeLessThan(1024 * 1024)
+	expect(elapsedMs).toBeLessThan(5 * 60_000)
+	console.info('26-bucket transfer timing', {
+		stageMs: Math.round(stagedAt - startedAt),
+		verifyMs: Math.round(verifiedAt - stagedAt),
+		elapsedMs: Math.round(elapsedMs),
+		steps,
+		maxCheckpointBytes,
+	})
+}, 60_000)
+
+test('expired storage holds abort without exposing staged target data', async () => {
+	const { input, source, target, hold } = await fixture()
+	const { transferId } = input
+	const expiresAt = Date.now() + 1_000
+	await env.APP_DB.prepare(
+		'UPDATE org_transfer_staging SET expires_at_ms = ? WHERE transfer_id = ?',
+	)
+		.bind(expiresAt, transferId)
+		.run()
+	await source.setValue({ key: 'original', value: 5 })
+	await source.holdForOrgTransfer(hold('source', expiresAt))
+	await target.holdForOrgTransfer(hold('target', expiresAt))
+	await target.writeOrgTransferPage({
+		transferId,
+		page: 0,
+		next: null,
+		payload: { kind: 'kv', entries: [{ key: 'staged', value: 5 }] },
+	})
+	await markOrgTransferStagingVerified(env.APP_DB, input)
+	await new Promise<void>((resolve) =>
+		setTimeout(resolve, Math.max(0, expiresAt - Date.now()) + 10),
+	)
+	await expect(
+		env.APP_DB.batch(commitOrgTransferStagingStatements(env.APP_DB, input)),
+	).rejects.toThrow(/malformed JSON/)
+	expect(await source.listValues({})).toMatchObject({
+		entries: [{ key: 'original', value: 5 }],
+	})
+	expect(await target.listValues({})).toMatchObject({ entries: [] })
+	expect(await source.finishOrgTransferHold({ transferId })).toBe(true)
+	expect(await target.finishOrgTransferHold({ transferId })).toBe(true)
+})
+
+test('abort cleanup resumes after a failed artifact delete and leaves canonical payloads alone', async () => {
+	const { input, journal, source, target, hold } = await fixture()
+	const { transferId } = input
+	const key = 'fixture-transfer-cleanup'
+	const stagedKey = transferArtifactKey(key, transferId)
+	await source.setValue({ key: 'data', value: 5 })
+	await source.holdForOrgTransfer(hold('source'))
+	await target.holdForOrgTransfer(hold('target'))
+	await target.writeOrgTransferPage({
+		transferId,
+		page: 0,
+		next: null,
+		payload: { kind: 'kv', entries: [{ key: 'data', value: 5 }] },
+	})
+	const values = new Map([
+		[key, 'canonical'],
+		[stagedKey, 'staged'],
+	])
+	let fail = true
+	const cleanupEnv = {
+		...env,
+		BUNDLE_ARTIFACTS_KV: {
+			async delete(name: string) {
+				if (fail) throw new Error('Fixture deletion failed')
+				values.delete(name)
+			},
+		} as unknown as KVNamespace,
+	}
+	await env.APP_DB.prepare(
+		"INSERT INTO org_transfer_staged_resources (transfer_id, kind, resource_key) VALUES (?, 'artifact', ?)",
+	)
+		.bind(transferId, stagedKey)
+		.run()
+	const cleanup = () =>
+		cleanupOrgTransferStaging({
+			env: cleanupEnv,
+			transferId,
+			now: journal.expiresAt + 3 * 60_000,
+			abort: true,
+		})
+	await expect(cleanup()).rejects.toThrow('Fixture deletion failed')
+	expect(await source.getValue({ key: 'data' })).toEqual({
+		key: 'data',
+		value: 5,
+	})
+	expect(await target.listValues({})).toMatchObject({ entries: [] })
+	expect(values.has(stagedKey)).toBe(true)
+	fail = false
+	await cleanup()
+	await cleanup()
+	expect([...values]).toEqual([[key, 'canonical']])
+	expect(
+		await env.APP_DB.prepare(
+			'SELECT state, cleaned_at_ms FROM org_transfer_staging WHERE transfer_id = ?',
+		)
+			.bind(transferId)
+			.first(),
+	).toEqual({
+		state: 'aborted',
+		cleaned_at_ms: journal.expiresAt + 3 * 60_000,
+	})
+})
+
+test('storage page checkpoints resume through KV, multiple SQL pages, and finish schema', async () => {
+	const { input, journal, source, target } = await fixture()
+	const { transferId } = input
+	const bucket = {
+		env,
+		transferId,
+		from: ownerIdFromStored(input.from),
+		to: ownerIdFromStored(input.to),
+		storageIds: input.storageIds,
+		expiresAt: journal.expiresAt,
+	}
+	await source.setValue({ key: 'original', value: { nested: [5] } })
+	await source.sqlQuery({
+		query: 'CREATE TABLE notes (id INTEGER PRIMARY KEY)',
+		writable: true,
+	})
+	await source.sqlQuery({
+		query: 'INSERT INTO notes VALUES (1),(2),(3),(4),(5)',
+		writable: true,
+	})
+	await source.sqlQuery({
+		query: 'CREATE VIEW note_view AS SELECT id FROM notes',
+		writable: true,
+	})
+	const checkpoints: Array<string> = []
+	await stageOrgTransferStorage({
+		...bucket,
+		checkpoint: async (name, work) => {
+			checkpoints.push(name)
+			const result = await work()
+			expect(await work()).toEqual(result)
+			return result
+		},
+	})
+	expect(checkpoints).toEqual([
+		'Stage storage bucket 1 hold',
+		...Array.from(
+			{ length: 5 },
+			(_, index) => `Stage storage bucket 1 page ${index + 1}`,
+		),
+	])
+	expect(await verifyStagedOrgTransferStorage(bucket)).toEqual([
+		{ storageId: input.storageIds[0], kvEntries: 1, sqlRows: { notes: 5 } },
+	])
+	await runInDurableObject(target, async (_runner, state) => {
+		await state.storage.put('original', { nested: [6] })
+	})
+	await expect(verifyStagedOrgTransferStorage(bucket)).rejects.toThrow(
+		'Staged storage did not match the source',
+	)
+	await runInDurableObject(target, async (_runner, state) => {
+		await state.storage.put('original', { nested: [5] })
+		state.storage.sql.exec('UPDATE notes SET id = 6 WHERE id = 5')
+	})
+	await expect(verifyStagedOrgTransferStorage(bucket)).rejects.toThrow(
+		'Staged storage did not match the source',
+	)
+	await runInDurableObject(target, (_runner, state) => {
+		state.storage.sql.exec('UPDATE notes SET id = 5 WHERE id = 6')
+	})
+	await verifyStagedOrgTransferStorage(bucket)
+	await markOrgTransferStagingVerified(env.APP_DB, input)
+	await env.APP_DB.batch(commitOrgTransferStagingStatements(env.APP_DB, input))
+	await target.finishOrgTransferHold({ transferId })
+	expect(await target.getValue({ key: 'original' })).toEqual({
+		key: 'original',
+		value: { nested: [5] },
+	})
+	expect(
+		await target.sqlQuery({ query: 'SELECT id FROM note_view ORDER BY id' }),
+	).toMatchObject({
+		rows: [1, 2, 3, 4, 5].map((id) => ({ id })),
+	})
+})

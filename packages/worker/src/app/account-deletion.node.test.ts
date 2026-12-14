@@ -289,6 +289,18 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 			},
 			{ id: 'pba-2', user_id: userBbb, kv_key: 'bundle-artifact:v1:src-2' },
 		],
+		committed_org_transfer_artifact_publications: [
+			{
+				source_id: 'src-1',
+				published_commit: 'abc123',
+				transfer_id: 'transfer-1',
+			},
+			{
+				source_id: 'src-2',
+				published_commit: 'def456',
+				transfer_id: 'transfer-1',
+			},
+		],
 		entity_sources: [
 			{
 				id: 'src-1',
@@ -400,6 +412,9 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 
 	const deletedKvKeys: Array<string> = []
 	const kvStoreKeys = [
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:src-1:abc123:dep',
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:src-2:def456:dep',
+		'org-transfer-artifacts:transfer-staging:linked-artifact:v1:src-1:abc123:dep',
 		'bundle-artifact:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:src-1:abc123',
@@ -786,6 +801,11 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		'derived-cache:v1:identity-icon:v1:repo-src-1:old',
 		`derived-cache:v1:mcp-oauth-refresh-family:${userAaa}:grant-1`,
 		`derived-cache:v1:mcp-oauth-refresh-replay:${userAaa}:grant-1:hash-1`,
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:src-1:abc123:dep',
+		'org-transfer-artifacts:transfer-1:package-app-client:v1:src-1:abc123',
+		'org-transfer-artifacts:transfer-1:package-app-template:v1:src-1:abc123',
+		'org-transfer-artifacts:transfer-1:source-manifest-snapshot:v1:src-1:abc123',
+		'org-transfer-artifacts:transfer-1:source-snapshot:v1:src-1:abc123',
 		`package-codemod-revert:${userAaa}:item-1`,
 		`package-codemod-revert:${userAaa}:item-2`,
 		'source-manifest-snapshot:v1:src-1:abc123',
@@ -817,7 +837,7 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		platform_feedback: 1,
 	})
 	expect(result).toMatchObject({
-		deletedKvKeys: 25,
+		deletedKvKeys: 30,
 		deletedCommunityAssets: 9,
 		deletedEmailBlobs: 2,
 		deletedVectors: 5,

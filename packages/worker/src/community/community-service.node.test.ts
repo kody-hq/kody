@@ -253,6 +253,11 @@ function createClaimsDb() {
 		started_at TEXT NOT NULL,
 		expires_at TEXT NOT NULL,
 		PRIMARY KEY (owner_id, listing_id)
+	);
+	CREATE TABLE committed_org_transfer_artifact_publications (
+		source_id TEXT NOT NULL,
+		published_commit TEXT NOT NULL,
+		transfer_id TEXT NOT NULL
 	)`)
 	return createD1FromSqlite(sqlite)
 }

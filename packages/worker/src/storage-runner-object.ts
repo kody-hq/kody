@@ -25,6 +25,8 @@ import {
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	stageStorageSqlRows,
+	writeStorageSqlSchema,
+	writeStorageSqlRows,
 	type StorageSqlExec,
 	type StorageSqlRowsPage,
 	type StorageSqlSchemaObject,
@@ -52,6 +54,11 @@ import {
 	normalizeSqlParams,
 } from '@kody-internal/shared/storage-sql-statement.ts'
 import { explainStorageLimitError } from '#worker/storage-sql-limit-error.ts'
+import { hashOrgTransferStoragePage } from '#worker/org-transfer/storage-page-hash.ts'
+import {
+	resolveOrgTransferStorageHold,
+	type OrgTransferStorageHold,
+} from '#worker/org-transfer/staging-journal.ts'
 
 const defaultStorageExportPageSize = 250
 const maxStorageExportPageSize = 1_000
@@ -437,6 +444,32 @@ const storageMovingErrorMessage =
 	'storage_moving: this package storage is moving to another org; retry shortly.'
 
 const storageTransferFreezeMaxMs = 5 * 60_000
+const orgTransferHoldKey = '\norg-transfer-hold\n'
+const orgTransferMaxPageBytes = 2 * 1024 * 1024
+
+export type OrgTransferStoragePage =
+	| { kind: 'kv'; entries: Array<StorageEntry> }
+	| {
+			kind: 'schema'
+			objects: Array<StorageSqlSchemaObject>
+			phase: 'tables' | 'finish'
+	  }
+	| {
+			kind: 'sql'
+			table: string
+			columns: Array<string>
+			rows: Array<Array<DumpSqlValue>>
+			rowids: Array<number> | null
+	  }
+
+export type OrgTransferStorageCursor = {
+	page: number
+	next: string | null
+}
+
+type StoredOrgTransferHold = OrgTransferStorageHold & {
+	cursor: OrgTransferStorageCursor
+}
 
 class StorageRunnerBase extends DurableObject<Env> {
 	#withAdmission<T>(work: () => Promise<T>) {
@@ -495,6 +528,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 	}
 
 	async #assertPreviewStorageActive() {
+		await this.#settleExpiredOrgTransferHold()
 		const owner = this.#previewStorageOwner()
 		if (!owner) return
 		const preview = await getActivePackagePreview({
@@ -536,6 +570,216 @@ class StorageRunnerBase extends DurableObject<Env> {
 		if (Date.now() < this.#transferFreezeUntilMs) {
 			throw new Error(storageMovingErrorMessage)
 		}
+		this.#assertNoOrgTransferHold()
+	}
+
+	#assertNoOrgTransferHold() {
+		if (this.#readOrgTransferHold()) throw new Error(storageMovingErrorMessage)
+	}
+
+	#readOrgTransferHold() {
+		return this.ctx.storage.kv.get<StoredOrgTransferHold>(orgTransferHoldKey)
+	}
+
+	async #settleExpiredOrgTransferHold() {
+		const hold = this.#readOrgTransferHold()
+		if (hold && hold.expiresAt <= Date.now())
+			await this.#finishOrgTransferHold({ transferId: hold.transferId })
+	}
+
+	async holdForOrgTransfer(hold: OrgTransferStorageHold) {
+		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			return await this.ctx.blockConcurrencyWhile(async () => {
+				if (
+					this.ctx.id.name !== JSON.stringify([hold.ownerId, hold.storageId]) ||
+					hold.expiresAt <= Date.now() ||
+					Date.now() < this.#transferFreezeUntilMs ||
+					(await resolveOrgTransferStorageHold(this.env.APP_DB, hold)) !==
+						'staging'
+				)
+					throw new Error('Storage transfer hold is no longer available.')
+				const current = this.#readOrgTransferHold()
+				if (current) {
+					if (
+						current.transferId !== hold.transferId ||
+						current.role !== hold.role
+					)
+						throw new Error(storageMovingErrorMessage)
+					return current.cursor
+				}
+				if (hold.role === 'target' && !(await this.#isEmptyForTransfer()))
+					throw new Error('Target storage is not empty.')
+				if (hold.expiresAt <= Date.now())
+					throw new Error('Storage transfer hold is no longer available.')
+				const cursor = { page: 0, next: null }
+				this.ctx.storage.kv.put(orgTransferHoldKey, { ...hold, cursor })
+				return cursor
+			})
+		})
+	}
+
+	#requireOrgTransferHold(
+		transferId: string,
+		role: OrgTransferStorageHold['role'],
+	) {
+		const hold = this.#readOrgTransferHold()
+		if (
+			hold?.transferId !== transferId ||
+			hold.role !== role ||
+			hold.expiresAt <= Date.now()
+		)
+			throw new Error('Storage transfer hold is no longer available.')
+		return hold
+	}
+
+	async verifyOrgTransferHold(input: {
+		transferId: string
+		role: OrgTransferStorageHold['role']
+	}) {
+		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			return this.#requireOrgTransferHold(input.transferId, input.role).cursor
+		})
+	}
+
+	async inspectOrgTransferStorage(input: {
+		transferId: string
+		role: OrgTransferStorageHold['role']
+	}) {
+		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#requireOrgTransferHold(input.transferId, input.role)
+			const kvEntries = await this.#countKvEntriesForTransfer()
+			const { cursor } = this.#requireOrgTransferHold(
+				input.transferId,
+				input.role,
+			)
+			return { cursor, kvEntries, sqlRows: countStorageSqlRows(this.#sqlExec) }
+		})
+	}
+
+	async readOrgTransferPage(input: {
+		transferId: string
+		role?: OrgTransferStorageHold['role']
+		request:
+			| { kind: 'kv'; cursor: string | null }
+			| { kind: 'schema' }
+			| { kind: 'sql'; table: string; cursor: number | null }
+	}) {
+		return this.#withAdmission(() => this.#readOrgTransferPage(input))
+	}
+
+	async #readOrgTransferPage(
+		input: Parameters<StorageRunnerBase['readOrgTransferPage']>[0],
+	) {
+		await this.#settleExpiredOrgTransferHold()
+		const role = input.role ?? 'source'
+		this.#requireOrgTransferHold(input.transferId, role)
+		const request = input.request
+		switch (request.kind) {
+			case 'kv': {
+				const { entries, nextStartAfter } = await this.#exportStorage({
+					startAfter: request.cursor,
+					pageSize: 16,
+					maxBytes: orgTransferMaxPageBytes,
+					strictMaxBytes: true,
+				})
+				await this.#settleExpiredOrgTransferHold()
+				this.#requireOrgTransferHold(input.transferId, role)
+				return { kind: 'kv' as const, entries, next: nextStartAfter }
+			}
+			case 'schema': {
+				const objects = exportStorageSqlSchema(this.#sqlExec)
+				if (utf8Bytes(JSON.stringify(objects)) > orgTransferMaxPageBytes)
+					throw new Error('Storage SQL schema exceeds the transfer page size.')
+				return { kind: 'schema' as const, objects }
+			}
+			case 'sql':
+				return {
+					kind: 'sql' as const,
+					...readStorageSqlRowsPage(this.#sqlExec, {
+						...request,
+						pageSize: 4,
+						maxBytes: orgTransferMaxPageBytes,
+					}),
+				}
+		}
+	}
+
+	async hashOrgTransferPage(
+		input: Parameters<StorageRunnerBase['readOrgTransferPage']>[0],
+	) {
+		return this.#withAdmission(async () => {
+			const page = await this.#readOrgTransferPage(input)
+			const hash = hashOrgTransferStoragePage(page)
+			switch (page.kind) {
+				case 'kv':
+					return { kind: page.kind, hash, next: page.next }
+				case 'sql':
+					return { kind: page.kind, hash, next: page.nextCursor }
+				case 'schema':
+					return {
+						kind: page.kind,
+						hash,
+						tables: page.objects
+							.filter(({ type }) => type === 'table')
+							.map(({ name }) => name),
+					}
+			}
+		})
+	}
+
+	async writeOrgTransferPage(input: {
+		transferId: string
+		page: number
+		next: string | null
+		payload: OrgTransferStoragePage
+	}) {
+		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			return this.ctx.storage.transactionSync(() => {
+				const hold = this.#requireOrgTransferHold(input.transferId, 'target')
+				if (input.page < hold.cursor.page) return hold.cursor
+				if (input.page !== hold.cursor.page)
+					throw new Error('Storage transfer page arrived out of order.')
+				const payload = input.payload
+				switch (payload.kind) {
+					case 'kv':
+						for (const { key, value } of payload.entries)
+							this.ctx.storage.kv.put(normalizeStorageKey(key), value)
+						break
+					case 'schema':
+						writeStorageSqlSchema(this.#sqlExec, payload)
+						break
+					case 'sql':
+						writeStorageSqlRows(this.#sqlExec, payload)
+						break
+				}
+				const cursor = { page: input.page + 1, next: input.next }
+				this.ctx.storage.kv.put(orgTransferHoldKey, { ...hold, cursor })
+				return cursor
+			})
+		})
+	}
+
+	async finishOrgTransferHold(input: { transferId: string }) {
+		return this.#withAdmission(() => this.#finishOrgTransferHold(input))
+	}
+
+	async #finishOrgTransferHold(input: { transferId: string }) {
+		return await this.ctx.blockConcurrencyWhile(async () => {
+			const hold = this.#readOrgTransferHold()
+			if (hold?.transferId !== input.transferId) return true
+			const state = await resolveOrgTransferStorageHold(this.env.APP_DB, hold)
+			if (state === 'aborted' || state === 'committed') {
+				if ((state === 'aborted') === (hold.role === 'target'))
+					await this.ctx.storage.deleteAll()
+				else this.ctx.storage.kv.delete(orgTransferHoldKey)
+				return true
+			}
+			return false
+		})
 	}
 
 	/**
@@ -545,6 +789,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 	 */
 	async freezeForTransfer(input: { ttlMs: number }): Promise<{ ok: true }> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			const ttlMs = Math.min(
 				Math.max(input.ttlMs, 1),
 				storageTransferFreezeMaxMs,
@@ -575,6 +821,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 		bookmark: string
 	}): Promise<{ undoBookmark: string }> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return await restoreToBookmark(this.ctx, input, {
 				objectKind: 'storage-runner',
 				environment: this.env,
@@ -590,6 +838,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		return this.#withAdmission(async () => {
 			const enteredAt = input.measureTiming ? Date.now() : undefined
 			await this.#assertPreviewStorageActive()
+			this.#assertNoOrgTransferHold()
 			const key = normalizeStorageKey(input.key)
 			return {
 				key,
@@ -688,6 +937,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 	/** Operator clear for a transfer; works while the storage is frozen. */
 	async clearStorageForTransfer(): Promise<StorageClearResult> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return await this.#clearStorage()
 		})
 	}
@@ -699,6 +950,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async getEstimatedBytes(): Promise<StorageEstimateResult> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return { estimatedBytes: this.ctx.storage.sql.databaseSize }
 		})
 	}
@@ -761,53 +1014,81 @@ class StorageRunnerBase extends DurableObject<Env> {
 		maxBytes?: number
 	}): Promise<StorageExportResult> {
 		return this.#withAdmission(async () => {
-			if (
-				typeof input.maxBytes !== 'number' ||
-				!Number.isFinite(input.maxBytes)
-			) {
-				return await this.#listEntries({
-					pageSize: input.pageSize,
-					startAfter: input.startAfter,
-				})
-			}
-			const pageSize = normalizePageSize(input.pageSize)
-			const maxBytes = Math.max(1, Math.trunc(input.maxBytes))
-			const entries: Array<StorageEntry> = []
-			let cursor = input.startAfter?.trim() || undefined
-			let bytes = 0
-			for (;;) {
-				const batch = await this.ctx.storage.list({
-					...(cursor ? { startAfter: cursor } : {}),
-					limit: storageExportByteBoundedBatchSize,
-				})
-				let listed = 0
-				for (const [key, value] of batch) {
-					listed += 1
-					cursor = key
-					const readable = readCloneableStorageValue(value)
-					entries.push({ key, value: readable })
-					bytes += utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
-					if (entries.length >= pageSize || bytes >= maxBytes) {
-						return {
-							entries,
-							estimatedBytes: this.ctx.storage.sql.databaseSize,
-							truncated: true,
-							nextStartAfter: key,
-							pageSize,
-						}
-					}
-				}
-				if (listed < storageExportByteBoundedBatchSize) {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
+			return await this.#exportStorage(input)
+		})
+	}
+
+	async #exportStorage(input: {
+		pageSize?: number
+		startAfter?: string | null
+		maxBytes?: number
+		strictMaxBytes?: boolean
+	}): Promise<StorageExportResult> {
+		if (
+			typeof input.maxBytes !== 'number' ||
+			!Number.isFinite(input.maxBytes)
+		) {
+			return await this.#listEntries({
+				pageSize: input.pageSize,
+				startAfter: input.startAfter,
+			})
+		}
+		const pageSize = normalizePageSize(input.pageSize)
+		const maxBytes = Math.max(1, Math.trunc(input.maxBytes))
+		const entries: Array<StorageEntry> = []
+		let cursor = input.startAfter?.trim() || undefined
+		let bytes = 0
+		for (;;) {
+			const batch = await this.ctx.storage.list({
+				...(cursor ? { startAfter: cursor } : {}),
+				limit: storageExportByteBoundedBatchSize,
+			})
+			let listed = 0
+			for (const [key, value] of batch) {
+				listed += 1
+				cursor = key
+				if (key === orgTransferHoldKey) continue
+				const readable = readCloneableStorageValue(value)
+				const entryBytes =
+					utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
+				if (input.strictMaxBytes && bytes + entryBytes > maxBytes) {
+					const previous = entries.at(-1)
+					if (!previous)
+						throw new Error(
+							'A storage KV entry exceeds the transfer page size.',
+						)
 					return {
 						entries,
 						estimatedBytes: this.ctx.storage.sql.databaseSize,
-						truncated: false,
-						nextStartAfter: null,
+						truncated: true,
+						nextStartAfter: previous.key,
+						pageSize,
+					}
+				}
+				entries.push({ key, value: readable })
+				bytes += entryBytes
+				if (entries.length >= pageSize || bytes >= maxBytes) {
+					return {
+						entries,
+						estimatedBytes: this.ctx.storage.sql.databaseSize,
+						truncated: true,
+						nextStartAfter: key,
 						pageSize,
 					}
 				}
 			}
-		})
+			if (listed < storageExportByteBoundedBatchSize) {
+				return {
+					entries,
+					estimatedBytes: this.ctx.storage.sql.databaseSize,
+					truncated: false,
+					nextStartAfter: null,
+					pageSize,
+				}
+			}
+		}
 	}
 
 	/**
@@ -824,6 +1105,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 		cleared: boolean
 	}> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return await applyImportStoragePage(this.ctx.storage, input)
 		})
 	}
@@ -838,6 +1121,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 		cleared: boolean
 	}> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return await applyImportStorageValuesPage(this.ctx.storage, input)
 		})
 	}
@@ -847,33 +1132,45 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async exportSqlSchema(): Promise<Array<StorageSqlSchemaObject>> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return exportStorageSqlSchema(this.#sqlExec)
 		})
 	}
 
 	async isEmptyForTransfer(): Promise<boolean> {
 		return this.#withAdmission(async () => {
-			const first = await this.ctx.storage.list({ limit: 1 })
-			return (
-				first.size === 0 && readStorageSqlSchema(this.#sqlExec).length === 0
-			)
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
+			return await this.#isEmptyForTransfer()
 		})
+	}
+
+	async #isEmptyForTransfer(): Promise<boolean> {
+		const first = await this.ctx.storage.list({ limit: 1 })
+		return first.size === 0 && readStorageSqlSchema(this.#sqlExec).length === 0
 	}
 
 	async countKvEntriesForTransfer(): Promise<number> {
 		return this.#withAdmission(async () => {
-			let count = 0
-			let startAfter: string | undefined
-			for (;;) {
-				const batch = await this.ctx.storage.list({
-					startAfter,
-					limit: storageExportByteBoundedBatchSize,
-				})
-				count += batch.size
-				if (batch.size < storageExportByteBoundedBatchSize) return count
-				for (const key of batch.keys()) startAfter = key
-			}
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
+			return this.#countKvEntriesForTransfer()
 		})
+	}
+
+	async #countKvEntriesForTransfer(): Promise<number> {
+		let count = 0
+		let startAfter: string | undefined
+		for (;;) {
+			const batch = await this.ctx.storage.list({
+				startAfter,
+				limit: storageExportByteBoundedBatchSize,
+			})
+			count += batch.size - Number(batch.has(orgTransferHoldKey))
+			if (batch.size < storageExportByteBoundedBatchSize) return count
+			for (const key of batch.keys()) startAfter = key
+		}
 	}
 
 	async exportSqlRows(input: {
@@ -882,6 +1179,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 		pageSize?: number
 	}): Promise<StorageSqlRowsPage> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return readStorageSqlRowsPage(this.#sqlExec, input)
 		})
 	}
@@ -893,6 +1192,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 		},
 	): Promise<{ ok: true; rowidsStaged: number }> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			const { rowidsStaged } = this.ctx.storage.transactionSync(() =>
 				stageStorageSqlRows(this.#sqlExec, input),
 			)
@@ -905,6 +1206,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 		tables: Array<StorageSqlStagedTable>
 	}): Promise<{ ok: true; sequencesWritten: number }> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			const { sequencesWritten } = this.ctx.storage.transactionSync(() =>
 				finishStorageSqlImport(this.#sqlExec, input),
 			)
@@ -914,6 +1217,8 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async countSqlRows(): Promise<Record<string, number>> {
 		return this.#withAdmission(async () => {
+			await this.#settleExpiredOrgTransferHold()
+			this.#assertNoOrgTransferHold()
 			return countStorageSqlRows(this.#sqlExec)
 		})
 	}

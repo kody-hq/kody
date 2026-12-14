@@ -32,6 +32,12 @@ import { buildLengthSafeVectorId } from '#worker/vectorize/vector-ids.ts'
 import { runOrgResourceTransfer } from './apply.ts'
 import { runOrgTransferPostCommit } from './post-commit.ts'
 import { orgTransferMemoriesStayNote } from './report.ts'
+import type { OrgTransferStorageManifest } from './stage-storage.ts'
+import {
+	commitOrgTransferStagingStatements,
+	markOrgTransferStagingVerified,
+	startOrgTransferStaging,
+} from './staging-journal.ts'
 import {
 	copyOwnerStorage,
 	isOwnerStorageEmpty,
@@ -870,6 +876,64 @@ test('apply preflight does not export storage and sequential job copies retain o
 	expect(applied.backupKey).toBe(applied.failure?.backup_key)
 	expect(calls).toContain(`backup:${applied.backupKey}`)
 	expect(dumpOwnedRows(sqlite)).toEqual(before)
+})
+
+test('durable storage staging does not move ownership until a fresh lease and verified commit', async () => {
+	const { sqlite, db } = await seed()
+	const calls: Calls = []
+	const transferId = 'staged-transfer'
+	const options = {
+		db,
+		effects: createEffects({ db, calls, backups: [] }),
+		actorUserId: 'person-admin',
+		fromOrgId: src,
+		toOrgId: dst,
+		mode: 'apply' as const,
+		skipOrphans: true,
+		transferId,
+	}
+	const before = dumpOwnedRows(sqlite)
+	const manifests: Array<OrgTransferStorageManifest> = []
+	const stage = await runOrgResourceTransfer({
+		...options,
+		storageApply: {
+			phase: 'stage',
+			async start(manifest) {
+				await startOrgTransferStaging(db, { transferId, ...manifest })
+				manifests.push(manifest)
+			},
+		},
+	})
+	expect(stage).toMatchObject({ outcome: 'planned', applied: false })
+	expect(dumpOwnedRows(sqlite)).toEqual(before)
+	expect(manifests).toHaveLength(1)
+	const [manifest] = manifests
+	const journal = { transferId, fingerprint: manifest!.fingerprint }
+	const verify = vi.fn(async () => {
+		await markOrgTransferStagingVerified(db, journal)
+		return []
+	})
+	const result = await runOrgResourceTransfer({
+		...options,
+		expectedFingerprint: journal.fingerprint,
+		storageApply: {
+			phase: 'commit',
+			manifest: manifest!,
+			verify,
+			statements: () => commitOrgTransferStagingStatements(db, journal),
+			committed: async () => false,
+		},
+	})
+	expect(verify).toHaveBeenCalledOnce()
+	expect(result.applied).toBe(true)
+	expect(
+		sqlite
+			.prepare('SELECT state FROM org_transfer_staging WHERE transfer_id = ?')
+			.get(transferId),
+	).toMatchObject({ state: 'committed' })
+	expect(
+		sqlite.prepare('SELECT user_id FROM saved_packages WHERE id = ?').get(pkgA),
+	).toMatchObject({ user_id: dst })
 })
 
 test('a failure before commit undoes side copies and leaves APP_DB unchanged', async () => {

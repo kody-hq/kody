@@ -9,15 +9,222 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { getStagedJson } from '#worker/repo/chunked-kv-staging.ts'
 import { readEntitySourceById } from '#worker/repo/entity-sources.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { verifyStagedPackageTransferCommit } from '#worker/repo/published-source-sync.ts'
 import { readStagedCheckBundle } from '#worker/repo/staged-check-bundle.ts'
 import type { TransferReleaseReview } from './release-plan.ts'
-import { fingerprintTransferRelease } from './stage-release.ts'
+import {
+	fingerprintTransferRelease,
+	type TransferStage,
+} from './stage-release.ts'
 import { requireStagedTransferCredentialNeeds } from './staged-credential-needs.ts'
+import {
+	readActiveOrgTransferArtifactPlan,
+	publishOrgTransferArtifactsStatements,
+	saveOrgTransferArtifactBatch,
+	type ArtifactPlanIndex,
+} from './staged-artifact-journal.ts'
+import { transferPayloadWriter } from './staged-artifact-payload.ts'
 
 type PreparedCutover = {
 	statements: Array<D1PreparedStatement>
 	audit: Array<OrgTransferAuditEvent>
+}
+
+async function verifyCutoverSource(input: {
+	env: Env
+	from: OwnerId
+	to: OwnerId
+	stage: TransferStage
+}) {
+	const { env, from, to, stage } = input
+	if (stage.expiresAt <= Date.now())
+		throw new Error('The staged release expired.')
+	await requireStagedTransferCredentialNeeds({ env, ...stage })
+	const [source, files] = await Promise.all([
+		readEntitySourceById(env.APP_DB, stage.sourceId),
+		getStagedJson<Record<string, string>>({
+			kv: env.BUNDLE_ARTIFACTS_KV,
+			key: stage.filesKey,
+		}),
+		verifyStagedPackageTransferCommit({
+			env,
+			...stage,
+			contentHash: stage.refHash,
+		}),
+	])
+	if (
+		!source ||
+		!files ||
+		source.repo_id !== stage.repoId ||
+		source.user_id !== from ||
+		source.published_commit !== stage.expectedHead ||
+		(stage.requireServingHead &&
+			(source.serving_commit ?? source.published_commit) !==
+				stage.expectedHead) ||
+		(await fingerprintTransferRelease(
+			stage.expectedHead,
+			files,
+			stage.bundles,
+		)) !== stage.contentHash
+	)
+		throw new Error(
+			'The staged release no longer matches the reviewed content.',
+		)
+	return {
+		published: { ...source, user_id: to, published_commit: stage.commit },
+		files,
+	}
+}
+
+async function prepareCutoverBundle(input: {
+	env: Env
+	to: OwnerId
+	published: EntitySourceRow
+	packageId: string
+	kodyId: string
+	entry: TransferStage['bundles'][number]
+}) {
+	const { env, to, published, packageId, kodyId, entry } = input
+	const bundle = await readStagedCheckBundle({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		...entry,
+	})
+	if (!bundle) throw new Error('A staged bundle expired or changed.')
+	const artifact = await preparePublishedBundleArtifactPersist({
+		env,
+		userId: to,
+		source: published,
+		...entry.target,
+		...bundle,
+		packageContext: { packageId, kodyId, sourceId: published.id },
+	})
+	if (!artifact) throw new Error('A staged bundle could not be prepared.')
+	return artifact
+}
+
+const transferArtifactBatchSize = 4
+
+async function stageTransferArtifactBatch(input: {
+	env: Env
+	transferId: string
+	sourceId: string
+	part: 'snapshot' | 'linked' | 'template' | 'bundle'
+	batchIndex: number
+}) {
+	const { env, transferId, sourceId, part, batchIndex } = input
+	const { stage, kodyId, from, to, expiresAt } =
+		await readActiveOrgTransferArtifactPlan({
+			db: env.APP_DB,
+			transferId,
+			sourceId,
+		})
+	const createdAt = new Date(expiresAt).toISOString()
+	const write = transferPayloadWriter(env, transferId)
+	if (part === 'snapshot') {
+		const { published, files } = await verifyCutoverSource({
+			env,
+			from,
+			to,
+			stage,
+		})
+		await writePublishedSourceSnapshot({
+			env,
+			source: published,
+			files,
+			transfer: { id: transferId, createdAt, write },
+		})
+		return
+	}
+	const source = await readEntitySourceById(env.APP_DB, stage.sourceId)
+	if (
+		!source ||
+		source.user_id !== from ||
+		source.repo_id !== stage.repoId ||
+		source.published_commit !== stage.expectedHead ||
+		(stage.requireServingHead &&
+			(source.serving_commit ?? source.published_commit) !== stage.expectedHead)
+	) {
+		throw new Error('The staged release source changed.')
+	}
+	const published = { ...source, user_id: to, published_commit: stage.commit }
+	const first = batchIndex * transferArtifactBatchSize
+	const rows = []
+	for (const entry of stage.bundles.slice(
+		first,
+		first + transferArtifactBatchSize,
+	)) {
+		if (
+			part === 'template' &&
+			(entry.target.artifactName != null ||
+				(entry.target.kind !== 'app' && entry.target.kind !== 'app-client'))
+		)
+			continue
+		const prepared = await prepareCutoverBundle({
+			env,
+			to,
+			published,
+			packageId: stage.packageId,
+			kodyId,
+			entry,
+		})
+		const kvKey = await writePublishedBundleArtifact({
+			...prepared,
+			artifact: { ...prepared.artifact, createdAt },
+			transferId,
+			stage: { part, write },
+		})
+		if (part === 'bundle') rows.push({ ...prepared.rowInput, kvKey })
+	}
+	if (part === 'bundle') {
+		await saveOrgTransferArtifactBatch({
+			db: env.APP_DB,
+			transferId,
+			sourceId,
+			batchIndex,
+			rows,
+		})
+	}
+}
+
+export async function stageOrgTransferArtifacts(input: {
+	env: Env
+	transferId: string
+	plans: ReadonlyArray<ArtifactPlanIndex>
+	checkpoint: (label: string, work: () => Promise<boolean>) => Promise<boolean>
+}) {
+	for (const [index, { sourceId, bundleCount }] of input.plans.entries()) {
+		const label = `Stage package artifacts ${index + 1}`
+		await input.checkpoint(`${label} snapshot`, async () => {
+			await stageTransferArtifactBatch({
+				...input,
+				sourceId,
+				part: 'snapshot',
+				batchIndex: 0,
+			})
+			return true
+		})
+		for (const part of ['linked', 'template', 'bundle'] as const) {
+			for (
+				let batchIndex = 0;
+				batchIndex * transferArtifactBatchSize < bundleCount;
+				batchIndex++
+			) {
+				await input.checkpoint(
+					`${label} ${part} batch ${batchIndex + 1}`,
+					async () => {
+						await stageTransferArtifactBatch({
+							...input,
+							sourceId,
+							part,
+							batchIndex,
+						})
+						return true
+					},
+				)
+			}
+		}
+	}
 }
 
 export async function prepareTransferReleaseCutover(input: {
@@ -28,6 +235,7 @@ export async function prepareTransferReleaseCutover(input: {
 	now: string
 	review: TransferReleaseReview
 	transferId: string
+	stagedArtifacts?: true
 }): Promise<PreparedCutover> {
 	const { env, from, to, review, now } = input
 	const db = env.APP_DB
@@ -41,49 +249,7 @@ export async function prepareTransferReleaseCutover(input: {
 		const snapshotStarted = Date.now()
 		logOrgTransferPhase('cutover source snapshot start', { packageIndex })
 		const cutover = pkg.cutover
-		if (!cutover || stage.expiresAt <= Date.now())
-			throw new Error('The staged release expired.')
-		await requireStagedTransferCredentialNeeds({ env, ...stage })
-		const [source, files] = await Promise.all([
-			readEntitySourceById(db, stage.sourceId),
-			getStagedJson<Record<string, string>>({
-				kv: env.BUNDLE_ARTIFACTS_KV,
-				key: stage.filesKey,
-			}),
-			verifyStagedPackageTransferCommit({
-				env,
-				...stage,
-				contentHash: stage.refHash,
-			}),
-		])
-		if (
-			!source ||
-			!files ||
-			source.repo_id !== stage.repoId ||
-			source.user_id !== from ||
-			source.published_commit !== stage.expectedHead ||
-			(stage.requireServingHead &&
-				(source.serving_commit ?? source.published_commit) !==
-					stage.expectedHead) ||
-			(await fingerprintTransferRelease(
-				stage.expectedHead,
-				files,
-				stage.bundles,
-			)) !== stage.contentHash
-		) {
-			throw new Error(
-				'The staged release no longer matches the reviewed content.',
-			)
-		}
-		const published = { ...source, user_id: to, published_commit: stage.commit }
-		// These payloads are keyed by the staged commit. The D1 batch makes
-		// them live only after every package's payloads have been written.
-		await writePublishedSourceSnapshot({ env, source: published, files })
-		logOrgTransferPhase('cutover source snapshot complete', {
-			packageIndex,
-			durationMs: Date.now() - snapshotStarted,
-			files: Object.keys(files).length,
-		})
+		if (!cutover) throw new Error('The staged release expired.')
 		statements.push(
 			db
 				.prepare(`SELECT CASE WHEN NOT EXISTS (
@@ -123,65 +289,88 @@ export async function prepareTransferReleaseCutover(input: {
 				)
 				.bind(stage.sourceId, to),
 		)
-		const artifactsStarted = Date.now()
-		let dependencyMetadataBytes = 0
-		logOrgTransferPhase('cutover artifact writes start', {
-			packageIndex,
-			artifacts: stage.bundles.length,
-		})
-		for (const entry of stage.bundles) {
-			const bundle = await readStagedCheckBundle({
-				kv: env.BUNDLE_ARTIFACTS_KV,
-				...entry,
-			})
-			if (!bundle) throw new Error('A staged bundle expired or changed.')
-			const artifact = await preparePublishedBundleArtifactPersist({
+		if (input.stagedArtifacts) {
+			await Promise.all([
+				requireStagedTransferCredentialNeeds({ env, ...stage }),
+				verifyStagedPackageTransferCommit({
+					env,
+					...stage,
+					contentHash: stage.refHash,
+				}),
+			])
+			statements.push(
+				...publishOrgTransferArtifactsStatements({
+					db,
+					transferId: input.transferId,
+					stage,
+					kodyId: cutover.kodyId,
+					ownerId: to,
+					now,
+				}),
+			)
+		} else {
+			const { published, files } = await verifyCutoverSource({
 				env,
-				userId: to,
-				source: published,
-				...entry.target,
-				...bundle,
-				packageContext: {
+				from,
+				to,
+				stage,
+			})
+			await writePublishedSourceSnapshot({ env, source: published, files })
+			logOrgTransferPhase('cutover source snapshot complete', {
+				packageIndex,
+				durationMs: Date.now() - snapshotStarted,
+				files: Object.keys(files).length,
+			})
+			const artifactsStarted = Date.now()
+			let dependencyMetadataBytes = 0
+			logOrgTransferPhase('cutover artifact writes start', {
+				packageIndex,
+				artifacts: stage.bundles.length,
+			})
+			for (const entry of stage.bundles) {
+				const artifact = await prepareCutoverBundle({
+					env,
+					to,
+					published,
 					packageId: pkg.id,
 					kodyId: cutover.kodyId,
-					sourceId: stage.sourceId,
-				},
-			})
-			if (!artifact) throw new Error('A staged bundle could not be prepared.')
-			await writePublishedBundleArtifact(artifact)
-			const row = artifact.rowInput
-			dependencyMetadataBytes += Buffer.byteLength(row.dependenciesJson)
-			statements.push(
-				db
-					.prepare(`INSERT INTO published_bundle_artifacts (
+					entry,
+				})
+				await writePublishedBundleArtifact(artifact)
+				const row = artifact.rowInput
+				dependencyMetadataBytes += Buffer.byteLength(row.dependenciesJson)
+				statements.push(
+					db
+						.prepare(`INSERT INTO published_bundle_artifacts (
 				id, user_id, source_id, published_commit, artifact_kind, artifact_name,
 				entry_point, kv_key, dependencies_json, built_in, built_context_name,
 				bundle_sha256, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-					.bind(
-						crypto.randomUUID(),
-						to,
-						stage.sourceId,
-						stage.commit,
-						row.artifactKind,
-						row.artifactName,
-						row.entryPoint,
-						row.kvKey,
-						row.dependenciesJson,
-						row.builtIn ?? null,
-						row.builtContextName ?? null,
-						row.bundleSha256,
-						now,
-						now,
-					),
-			)
+						.bind(
+							crypto.randomUUID(),
+							to,
+							stage.sourceId,
+							stage.commit,
+							row.artifactKind,
+							row.artifactName,
+							row.entryPoint,
+							row.kvKey,
+							row.dependenciesJson,
+							row.builtIn ?? null,
+							row.builtContextName ?? null,
+							row.bundleSha256,
+							now,
+							now,
+						),
+				)
+			}
+			logOrgTransferPhase('cutover artifact writes complete', {
+				packageIndex,
+				durationMs: Date.now() - artifactsStarted,
+				artifacts: stage.bundles.length,
+				dependencyMetadataBytes,
+			})
 		}
-		logOrgTransferPhase('cutover artifact writes complete', {
-			packageIndex,
-			durationMs: Date.now() - artifactsStarted,
-			artifacts: stage.bundles.length,
-			dependencyMetadataBytes,
-		})
 		for (const previous of pkg.approvals.carried) {
 			const approval = cutover.approval
 			if (!approval)

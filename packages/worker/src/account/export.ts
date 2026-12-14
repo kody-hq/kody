@@ -1,6 +1,11 @@
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
-import { linkedArtifactSourceKvPrefix } from '#worker/package-runtime/linked-artifact-store.ts'
+import {
+	linkedArtifactCommitKvPrefix,
+	linkedArtifactSourceKvPrefix,
+} from '#worker/package-runtime/linked-artifact-store.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
+import { listTransferArtifactPublications } from '#worker/package-runtime/transfer-artifact-publications.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	brandPersonKeyedOwner,
@@ -28,6 +33,7 @@ import { jobsData } from '#worker/jobs/jobs-data.ts'
 import {
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedSourceSnapshotKvKey,
+	transferSnapshotAndTemplateKeys,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { buildCommunitySnapshotKvKey } from '#worker/community/snapshot.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
@@ -748,23 +754,42 @@ async function listUserBundleKvKeys(input: {
 		`SELECT kv_key FROM published_bundle_artifacts WHERE user_id = ?`,
 		[input.userId],
 	)
+	const publications = (
+		await listTransferArtifactPublications(input.env.APP_DB, input.userId)
+	).map((row) => ({
+		sourceId: row.source_id,
+		publishedCommit: row.published_commit,
+		transferId: row.transfer_id,
+	}))
+	const canonicalSnapshotKeys = new Set(
+		publications.flatMap((publication) => [
+			buildPublishedSourceSnapshotKvKey(publication),
+			buildPublishedSourceManifestSnapshotKvKey(publication),
+		]),
+	)
+	const replacedLinkedPrefixes = publications.map(linkedArtifactCommitKvPrefix)
 	const keys = new Set(
 		uniqueStrings([
 			...published.map((row) => row.kv_key),
-			...input.sourceSnapshots.flatMap((source) =>
-				source.publishedCommit
-					? [
-							buildPublishedSourceSnapshotKvKey({
-								sourceId: source.sourceId,
-								publishedCommit: source.publishedCommit,
-							}),
-							buildPublishedSourceManifestSnapshotKvKey({
-								sourceId: source.sourceId,
-								publishedCommit: source.publishedCommit,
-							}),
-						]
-					: [],
+			...publications.flatMap((publication) =>
+				transferSnapshotAndTemplateKeys(publication, publication.transferId),
 			),
+			...input.sourceSnapshots
+				.flatMap((source) =>
+					source.publishedCommit
+						? [
+								buildPublishedSourceSnapshotKvKey({
+									sourceId: source.sourceId,
+									publishedCommit: source.publishedCommit,
+								}),
+								buildPublishedSourceManifestSnapshotKvKey({
+									sourceId: source.sourceId,
+									publishedCommit: source.publishedCommit,
+								}),
+							]
+						: [],
+				)
+				.filter((key) => !canonicalSnapshotKeys.has(key)),
 			...input.communityListingIds.map(buildCommunitySnapshotKvKey),
 		]),
 	)
@@ -774,6 +799,14 @@ async function listUserBundleKvKeys(input: {
 		`source-manifest-snapshot:v1:${source.sourceId}:`,
 		linkedArtifactSourceKvPrefix(source.sourceId),
 	])
+	prefixes.push(
+		...publications.map((publication) =>
+			transferArtifactKey(
+				linkedArtifactCommitKvPrefix(publication),
+				publication.transferId,
+			),
+		),
+	)
 	for (const prefix of prefixes) {
 		let cursor: string | undefined
 		do {
@@ -783,6 +816,11 @@ async function listUserBundleKvKeys(input: {
 					cursor,
 				})
 				for (const key of result.keys) {
+					if (
+						canonicalSnapshotKeys.has(key.name) ||
+						replacedLinkedPrefixes.some((prefix) => key.name.startsWith(prefix))
+					)
+						continue
 					keys.add(key.name)
 				}
 				cursor = result.list_complete ? undefined : result.cursor
@@ -916,6 +954,16 @@ async function countUserBundleKvKeys(input: {
 	userId: OwnerId
 	warnings: Array<string>
 }) {
+	const publications = await listTransferArtifactPublications(
+		input.env.APP_DB,
+		input.userId,
+	)
+	const bySource = new Map<string, typeof publications>()
+	for (const publication of publications) {
+		const list = bySource.get(publication.source_id) ?? []
+		list.push(publication)
+		bySource.set(publication.source_id, list)
+	}
 	const deterministic = await countScalar(
 		input.env,
 		`SELECT COUNT(*) AS count FROM (
@@ -923,18 +971,25 @@ async function countUserBundleKvKeys(input: {
 			UNION
 			SELECT 'source-snapshot:v1:' || id || ':' || published_commit
 				FROM entity_sources
-				WHERE user_id = ? AND published_commit IS NOT NULL
+				WHERE user_id = ? AND published_commit IS NOT NULL AND NOT EXISTS (
+					SELECT 1 FROM committed_org_transfer_artifact_publications p
+					WHERE p.source_id = entity_sources.id AND p.published_commit = entity_sources.published_commit
+				)
 			UNION
 			SELECT 'source-manifest-snapshot:v1:' || id || ':' || published_commit
 				FROM entity_sources
-				WHERE user_id = ? AND published_commit IS NOT NULL
+				WHERE user_id = ? AND published_commit IS NOT NULL AND NOT EXISTS (
+					SELECT 1 FROM committed_org_transfer_artifact_publications p
+					WHERE p.source_id = entity_sources.id AND p.published_commit = entity_sources.published_commit
+				)
 			UNION
 			SELECT 'community-snapshot:v1:' || id
 				FROM community_listings WHERE owner_user_id = ?
 		)`,
 		[input.userId, input.userId, input.userId, input.userId],
 	)
-	if (!input.env.BUNDLE_ARTIFACTS_KV?.list) return deterministic
+	const declared = deterministic + publications.length * 4
+	if (!input.env.BUNDLE_ARTIFACTS_KV?.list) return declared
 	let additional = 0
 	let afterId = ''
 	for (;;) {
@@ -949,10 +1004,25 @@ async function countUserBundleKvKeys(input: {
 		const rows = page.results ?? []
 		if (rows.length === 0) break
 		for (const source of rows) {
+			const transfers = (bySource.get(source.id) ?? []).map((publication) => ({
+				sourceId: publication.source_id,
+				publishedCommit: publication.published_commit,
+				transferId: publication.transfer_id,
+			}))
+			const linkedPrefixes = transfers.map(linkedArtifactCommitKvPrefix)
+			const replacedSnapshots = new Set(
+				transfers.flatMap((publication) => [
+					buildPublishedSourceSnapshotKvKey(publication),
+					buildPublishedSourceManifestSnapshotKvKey(publication),
+				]),
+			)
 			for (const prefix of [
 				`source-snapshot:v1:${source.id}:`,
 				`source-manifest-snapshot:v1:${source.id}:`,
 				linkedArtifactSourceKvPrefix(source.id),
+				...transfers.map((publication, index) =>
+					transferArtifactKey(linkedPrefixes[index]!, publication.transferId),
+				),
 			]) {
 				const canonical = source.published_commit
 					? `${prefix}${source.published_commit}`
@@ -965,7 +1035,12 @@ async function countUserBundleKvKeys(input: {
 							cursor,
 						})
 						additional += listed.keys.filter(
-							(key) => key.name !== canonical,
+							(key) =>
+								key.name !== canonical &&
+								!replacedSnapshots.has(key.name) &&
+								!linkedPrefixes.some((replaced) =>
+									key.name.startsWith(replaced),
+								),
 						).length
 						cursor = listed.list_complete ? undefined : listed.cursor
 					} catch (error) {
@@ -980,7 +1055,7 @@ async function countUserBundleKvKeys(input: {
 		afterId = rows.at(-1)!.id
 		if (rows.length < 100) break
 	}
-	return deterministic + additional
+	return declared + additional
 }
 
 async function collectManifestInventoryCounts(input: {

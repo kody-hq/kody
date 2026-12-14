@@ -30,12 +30,15 @@ import {
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedCredentialStampKvKey,
+	buildPackageAppClientPointerKvKey,
+	buildPackageAppWorkerTemplateKvKey,
 	buildPublishedSourceSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	deleteLinkedArtifactGroups,
 	linkedArtifactCommitKvPrefix,
 } from '#worker/package-runtime/linked-artifact-store.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { hasActiveRepoSessionForSource } from '#worker/repo/repo-sessions.ts'
 import type { RepoSessionIndexEnv } from '#worker/repo/repo-session-index-client.ts'
 
@@ -475,7 +478,9 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 	const after = input.after
 	const { results } = await runD1WithRetry(() =>
 		input.env.APP_DB.prepare(
-			`SELECT artifact.id, artifact.kv_key, artifact.source_id, artifact.user_id, artifact.published_commit, artifact.created_at
+			`SELECT artifact.id, artifact.kv_key, artifact.source_id, artifact.user_id, artifact.published_commit, artifact.created_at,
+				(SELECT p.transfer_id FROM committed_org_transfer_artifact_publications p
+				 WHERE p.source_id = artifact.source_id AND p.published_commit = artifact.published_commit) AS transfer_id
 		FROM published_bundle_artifacts AS artifact
 		WHERE artifact.created_at < ?
 			${after ? 'AND (artifact.created_at > ? OR (artifact.created_at = ? AND artifact.id > ?))' : ''}
@@ -510,6 +515,7 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 				user_id: OwnerId
 				published_commit: string
 				created_at: string
+				transfer_id: string | null
 			}>(),
 	)
 	const rows = results ?? []
@@ -519,7 +525,7 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 	let kvDeleteErrors = 0
 	const prunedSnapshotPairs = new Map<
 		string,
-		{ sourceId: string; publishedCommit: string }
+		{ sourceId: string; publishedCommit: string; transferId: string | null }
 	>()
 	for (const row of rows) {
 		const rowDeleted = await deletePublishedBundleArtifactRowIfStillStale({
@@ -535,6 +541,7 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 		prunedSnapshotPairs.set(`${row.source_id}:${row.published_commit}`, {
 			sourceId: row.source_id,
 			publishedCommit: row.published_commit,
+			transferId: row.transfer_id,
 		})
 		try {
 			await deletePublishedPayload(input.env.BUNDLE_ARTIFACTS_KV, row.kv_key)
@@ -553,6 +560,7 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 	// active repo session), so the source snapshot KV keys for that commit are
 	// stale too.
 	for (const pair of prunedSnapshotPairs.values()) {
+		const { transferId } = pair
 		try {
 			// A newer artifact of this commit may remain and still reads its
 			// linked modules, so they go only with the commit's last artifact.
@@ -567,8 +575,23 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			if (!remaining) {
 				deletedSnapshotKvKeys += await deleteLinkedArtifactGroups({
 					kv: input.env.BUNDLE_ARTIFACTS_KV,
-					prefix: linkedArtifactCommitKvPrefix(pair),
+					prefix: transferArtifactKey(
+						linkedArtifactCommitKvPrefix(pair),
+						transferId,
+					),
 				})
+				if (transferId) {
+					for (const key of [
+						buildPackageAppWorkerTemplateKvKey(pair),
+						buildPackageAppClientPointerKvKey(pair),
+					]) {
+						await deletePublishedPayload(
+							input.env.BUNDLE_ARTIFACTS_KV,
+							transferArtifactKey(key, transferId),
+						)
+						deletedSnapshotKvKeys += 1
+					}
+				}
 			}
 		} catch (error) {
 			kvDeleteErrors += 1
@@ -579,8 +602,11 @@ export async function prunePublishedBundleArtifactsForRetention(input: {
 			})
 		}
 		for (const kvKey of [
-			buildPublishedSourceSnapshotKvKey(pair),
-			buildPublishedSourceManifestSnapshotKvKey(pair),
+			transferArtifactKey(buildPublishedSourceSnapshotKvKey(pair), transferId),
+			transferArtifactKey(
+				buildPublishedSourceManifestSnapshotKvKey(pair),
+				transferId,
+			),
 			buildPublishedCredentialNeedsKvKey(pair),
 			buildPublishedCredentialStampKvKey(pair),
 		]) {

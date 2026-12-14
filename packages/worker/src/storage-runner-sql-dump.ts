@@ -55,6 +55,36 @@ const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
 
 const maxRowsPageSize = 500
 const promotionBatchSize = 8
+const sqlTextEncoder = new TextEncoder()
+
+function boundRows(
+	records: Array<Record<string, StorageSqlValue>>,
+	pageSize: number,
+	maxBytes: number | undefined,
+) {
+	const page = records.slice(0, pageSize)
+	if (maxBytes === undefined) return page
+	let totalBytes = 0
+	for (const [index, record] of page.entries()) {
+		const bytes = Object.values(record).reduce<number>(
+			(sum, value) =>
+				sum +
+				(typeof value === 'string'
+					? sqlTextEncoder.encode(value).byteLength
+					: value instanceof ArrayBuffer
+						? value.byteLength
+						: 8),
+			0,
+		)
+		if (totalBytes + bytes > maxBytes) {
+			if (index === 0)
+				throw new Error('A storage SQL row exceeds the transfer page size.')
+			return page.slice(0, index)
+		}
+		totalBytes += bytes
+	}
+	return page
+}
 
 function quoteIdentifier(name: string) {
 	return `"${name.replaceAll('"', '""')}"`
@@ -253,7 +283,12 @@ export function exportStorageSqlSchema(
  */
 export function readStorageSqlRowsPage(
 	exec: StorageSqlExec,
-	input: { table: string; cursor: number | null; pageSize?: number },
+	input: {
+		table: string
+		cursor: number | null
+		pageSize?: number
+		maxBytes?: number
+	},
 ): StorageSqlRowsPage {
 	const plan = requireTablePlan(exec, input.table)
 	const pageSize = Math.min(
@@ -270,14 +305,14 @@ export function readStorageSqlRowsPage(
 			pageSize + 1,
 			offset,
 		).toArray()
-		const page = records.slice(0, pageSize)
+		const page = boundRows(records, pageSize, input.maxBytes)
 		return {
 			columns,
 			rows: page.map((record) =>
 				columns.map((column) => record[column] ?? null),
 			),
 			rowids: null,
-			nextCursor: records.length > pageSize ? offset + pageSize : null,
+			nextCursor: records.length > page.length ? offset + page.length : null,
 		}
 	}
 	const rowid = plan.rowidName
@@ -290,14 +325,15 @@ export function readStorageSqlRowsPage(
 					input.cursor,
 					pageSize + 1,
 				).toArray()
-	const page = records.slice(0, pageSize)
+	const page = boundRows(records, pageSize, input.maxBytes)
 	const rowids = page.map((record) => Number(record[plan.rowidAlias]))
 	const last = rowids.at(-1)
 	return {
 		columns,
 		rows: page.map((record) => columns.map((column) => record[column] ?? null)),
 		rowids,
-		nextCursor: records.length > pageSize && last !== undefined ? last : null,
+		nextCursor:
+			records.length > page.length && last !== undefined ? last : null,
 	}
 }
 
@@ -348,6 +384,52 @@ function applySqlSequence(exec: StorageSqlExec, table: string, seq: number) {
 		exec(`INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)`, table, seq)
 	} else if (Number(current.seq) < seq) {
 		exec(`UPDATE sqlite_sequence SET seq = ? WHERE name = ?`, seq, table)
+	}
+}
+
+export function writeStorageSqlSchema(
+	exec: StorageSqlExec,
+	input: { objects: Array<StorageSqlSchemaObject>; phase: 'tables' | 'finish' },
+) {
+	if (input.phase === 'tables' && readStorageSqlSchema(exec).length > 0)
+		throw new Error('Target storage already has SQL tables.')
+	for (const object of input.objects) {
+		if (!isUserSchemaObjectName(object.name))
+			throw new Error(`Refusing reserved SQL object name ${object.name}.`)
+		if (input.phase === 'tables' && object.type === 'table') exec(object.sql)
+		if (input.phase === 'finish') {
+			if (object.type !== 'table') exec(object.sql)
+			else if (object.sequence !== undefined)
+				applySqlSequence(exec, object.name, object.sequence)
+		}
+	}
+}
+
+export function writeStorageSqlRows(
+	exec: StorageSqlExec,
+	input: Pick<StorageSqlRowsPage, 'columns' | 'rows' | 'rowids'> & {
+		table: string
+	},
+) {
+	const plan = requireTablePlan(exec, input.table)
+	const { columns, rows, rowids } = input
+	if (
+		columns.length !== plan.columns.length ||
+		columns.some((column, index) => column !== plan.columns[index])
+	)
+		throw new Error(`Storage SQL columns do not match ${plan.name}.`)
+	const rowid = plan.rowidName
+	if (
+		(rowid !== null) !== (rowids !== null) ||
+		(rowids && rowids.length !== rows.length)
+	)
+		throw new Error(`Rowids do not match rows for ${plan.name}.`)
+	const targets = [...(rowid ? [rowid] : []), ...columns]
+	const statement = `INSERT INTO ${quoteIdentifier(plan.name)} (${targets.map(quoteIdentifier).join(', ')}) VALUES (${targets.map(() => '?').join(', ')})`
+	for (const [index, row] of rows.entries()) {
+		if (row.length !== columns.length)
+			throw new Error(`Row width does not match columns for ${plan.name}.`)
+		exec(statement, ...(rowids ? [rowids[index]!, ...row] : row))
 	}
 }
 

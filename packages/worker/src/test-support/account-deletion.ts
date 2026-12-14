@@ -78,6 +78,22 @@ export function createTestDb(
 							let results: Array<unknown> = []
 							const userId = params[0] as string
 							if (
+								lower.includes(
+									'from committed_org_transfer_artifact_publications',
+								)
+							) {
+								results = (
+									rows.committed_org_transfer_artifact_publications ?? []
+								).filter((publication) =>
+									(rows.entity_sources ?? []).some(
+										(source) =>
+											source['id'] === publication['source_id'] &&
+											source['user_id'] === userId,
+									),
+								)
+								return { results: results as Array<T>, meta: { changes: 0 } }
+							}
+							if (
 								lower ===
 								'select client_id from user_mcp_oauth_clients where user_id = ?'
 							) {

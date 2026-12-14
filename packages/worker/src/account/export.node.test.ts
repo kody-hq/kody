@@ -181,6 +181,41 @@ test('account export includes submitted feedback but excludes reviewer-only rela
 	).toEqual(reviewerColumns)
 })
 
+test('account export selects committed transfer keys without exposing staging keys', async () => {
+	const { sqlite, db } = createMigratedDbWithUser()
+	sqlite.exec(`
+		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id, published_commit, created_at, updated_at)
+			VALUES ('src-1', 'user-aaa', 'package', 'pkg-1', 'repo-1', 'commit-1', '2026-07-05', '2026-07-05');
+		INSERT INTO org_transfer_staging
+			(transfer_id, source_owner_id, target_owner_id, fingerprint, storage_ids_json, expires_at_ms, state)
+			VALUES ('transfer-1', 'owner-from', 'user-aaa', 'fingerprint', '[]', 1000, 'staging');
+		INSERT INTO org_transfer_artifact_publications VALUES ('src-1', 'commit-1', 'transfer-1');
+	`)
+	const { kv } = createMemoryKvNamespace()
+	const original = 'source-snapshot:v1:src-1:commit-1'
+	const staged = 'org-transfer-artifacts:transfer-1:' + original
+	const linked =
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:src-1:commit-1:dep'
+	for (const key of [original, staged, linked]) await kv.put(key, '{}')
+	const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+	const before = await exportFor(env)
+	expect(before.kvKeys).toContain(original)
+	expect(before.kvKeys).not.toContain(staged)
+	sqlite.exec(
+		"UPDATE org_transfer_staging SET state = 'committed' WHERE transfer_id = 'transfer-1'",
+	)
+	const after = await exportFor(env)
+	expect(after.kvKeys).toContain(staged)
+	expect(after.kvKeys).toContain(linked)
+	expect(after.kvKeys).not.toContain(original)
+	const manifest = await createAccountExportManifest({
+		env,
+		dbUserId: 1,
+		mcpUserId: ownerIdFromStored('user-aaa'),
+	})
+	expect(manifest.sections.kv_keys?.count).toBe(after.kvKeys.length)
+})
+
 test('account export includes notification preferences and browser subscriptions', async () => {
 	const { sqlite, db } = createMigratedDbWithUser()
 	const initial = await exportFor({ APP_DB: db } as Env)

@@ -24,6 +24,7 @@ import {
 } from './plan.ts'
 import type { OrgTransferSealedColumns } from './reencrypt.ts'
 import type { OrgTransferSnapshot, OrgTransferOrg } from './snapshot.ts'
+import type { OrgTransferStorageApply } from './stage-storage.ts'
 import type {
 	OrgTransferMcpConnection,
 	OrgTransferPostCommitResult,
@@ -61,6 +62,7 @@ export type OrgTransferEffects = {
 		now: string
 		review: TransferReleaseReview
 		transferId: string
+		stagedArtifacts?: true
 	}): ReturnType<typeof prepareTransferReleaseCutover>
 	reviewReleases?(input: {
 		plan: OrgTransferPlan
@@ -138,6 +140,7 @@ export type OrgTransferEffects = {
 		plan: OrgTransferPlan
 		cleanupOrphans: boolean
 		scoped: boolean
+		stagedStorage?: boolean
 	}): Promise<OrgTransferPostCommitResult>
 }
 
@@ -531,6 +534,8 @@ export async function runOrgResourceTransfer(input: {
 	scope?: OrgTransferScope
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: () => Promise<OrgTransferFinding | null>
+	storageApply?: OrgTransferStorageApply
 	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 	planningSignal?: AbortSignal
 	timings?: PackageTransferTimings
@@ -605,9 +610,13 @@ async function applyUnderLease(input: {
 	scope?: OrgTransferScope
 	transferId?: string
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
+	beforeCommit?: () => Promise<OrgTransferFinding | null>
+	storageApply?: OrgTransferStorageApply
 	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
 }): Promise<OrgTransferResult> {
 	const { db, effects, from, to, scope } = input
+	const stagedStorage =
+		input.storageApply?.phase === 'commit' ? input.storageApply : undefined
 	const planStarted = Date.now()
 	logOrgTransferPhase('under-lease plan start')
 	const cleanupOrphans = input.skipOrphans || scope?.cleanupOrphans === true
@@ -628,6 +637,7 @@ async function applyUnderLease(input: {
 		expectedFingerprint: input.expectedFingerprint,
 		mode: 'apply',
 		scope,
+		deferStorageCheck: input.storageApply !== undefined,
 	})
 	logOrgTransferPhase('under-lease plan complete', {
 		durationMs: Date.now() - planStarted,
@@ -654,6 +664,28 @@ async function applyUnderLease(input: {
 	logOrgTransferPhase('under-lease gates complete', {
 		refusals: refusals.length,
 	})
+	const storageIds = [
+		...new Set(plan.storageCopies.map(({ storageId }) => storageId)),
+	].sort()
+	const storageManifest = { from: from.id, to: to.id, fingerprint, storageIds }
+	if (
+		stagedStorage &&
+		JSON.stringify(storageManifest) !== JSON.stringify(stagedStorage.manifest)
+	)
+		refusals.push({
+			code: 'plan_drifted',
+			message: 'The staged storage plan no longer matches the transfer.',
+		})
+	if (refusals.length === 0 && input.storageApply?.phase === 'stage') {
+		await input.storageApply.start(storageManifest, review)
+		return notApplied({
+			mode: 'apply',
+			outcome: 'planned',
+			summary,
+			fingerprint,
+			refusals,
+		})
+	}
 	let cutover:
 		| Awaited<ReturnType<typeof prepareTransferReleaseCutover>>
 		| undefined
@@ -673,6 +705,7 @@ async function applyUnderLease(input: {
 				now: input.now().toISOString(),
 				review,
 				transferId: input.transferId ?? fingerprint,
+				stagedArtifacts: stagedStorage?.stagedArtifacts,
 			})
 			logOrgTransferPhase('staged cutover prepared', {
 				durationMs: Date.now() - started,
@@ -703,6 +736,7 @@ async function applyUnderLease(input: {
 	let backupKey: string | null = null
 	const compensations: Array<Compensation> = []
 	const storage: Array<StorageCopyResult> = []
+	let commitOutcomeUnknown = false
 	try {
 		const resealStarted = Date.now()
 		logOrgTransferPhase('reseal start')
@@ -745,7 +779,8 @@ async function applyUnderLease(input: {
 		logOrgTransferPhase('storage copy start', {
 			storageCopies: plan.storageCopies.length,
 		})
-		for (const copy of plan.storageCopies) {
+		if (stagedStorage) storage.push(...(await stagedStorage.verify()))
+		for (const copy of stagedStorage ? [] : plan.storageCopies) {
 			const copyStarted = Date.now()
 			logOrgTransferPhase('storage bucket copy start', {
 				index: storage.length + 1,
@@ -942,7 +977,8 @@ async function applyUnderLease(input: {
 							now: input.now().toISOString(),
 						}),
 		})
-		const commitRefusal = await scope?.beforeCommit?.()
+		const commitRefusal =
+			(await scope?.beforeCommit?.()) ?? (await input.beforeCommit?.())
 		if (commitRefusal) {
 			const failedUndo = await runCompensations(compensations)
 			return notApplied({
@@ -968,7 +1004,19 @@ async function applyUnderLease(input: {
 			buildDurationMs: Date.now() - batchBuildStarted,
 		})
 		const batchStarted = Date.now()
-		await db.batch(statements)
+		try {
+			await db.batch(
+				stagedStorage
+					? [...stagedStorage.statements(), ...statements]
+					: statements,
+			)
+		} catch (error) {
+			if (!stagedStorage) throw error
+			commitOutcomeUnknown = true
+			const committed = await stagedStorage.committed()
+			commitOutcomeUnknown = false
+			if (!committed) throw error
+		}
 		logOrgTransferPhase('commit batch complete', {
 			statements: statements.length,
 			durationMs: Date.now() - batchStarted,
@@ -985,6 +1033,7 @@ async function applyUnderLease(input: {
 			)
 	} catch (error) {
 		reportHandledError('apply-org-transfer-step', error)
+		if (commitOutcomeUnknown) throw error
 		const failedUndo = await runCompensations(compensations)
 		return notApplied({
 			mode: 'apply',
@@ -1005,7 +1054,12 @@ async function applyUnderLease(input: {
 	// The move is durable now: an unexpected failure here must still return
 	// the committed result and backup key.
 	const after = await effects
-		.afterCommit({ plan, cleanupOrphans, scoped: input.scope !== undefined })
+		.afterCommit({
+			plan,
+			cleanupOrphans,
+			scoped: input.scope !== undefined,
+			stagedStorage: stagedStorage !== undefined,
+		})
 		.catch((error: unknown): OrgTransferPostCommitResult => ({
 			leftovers: {},
 			warnings: [

@@ -121,20 +121,42 @@ export async function readEntitySourceById(
 export async function listEntitySourcesByIds(
 	db: D1Database,
 	ids: ReadonlyArray<string>,
+	options?: { includeArtifactPublication: boolean },
 ): Promise<Array<EntitySourceRow>> {
 	if (ids.length === 0) return []
 	const uniqueIds = [...new Set(ids)]
 	const sources: Array<EntitySourceRow> = []
+	const publicationSelect = options?.includeArtifactPublication
+		? ', publication.transfer_id AS artifact_transfer_id'
+		: ''
+	const publicationJoin = options?.includeArtifactPublication
+		? `LEFT JOIN committed_org_transfer_artifact_publications publication
+			ON publication.source_id = entity_sources.id
+			AND publication.published_commit = entity_sources.published_commit`
+		: ''
 	for (const idChunk of chunkArray(uniqueIds, maxD1BoundParameters)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
 		const { results } = await db
 			.prepare(
-				`SELECT * FROM entity_sources WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
+				options?.includeArtifactPublication
+					? `SELECT entity_sources.*${publicationSelect} FROM entity_sources
+						${publicationJoin} WHERE entity_sources.id IN (${placeholders})${andLiveDeletedAtSql('entity_sources')}`
+					: `SELECT * FROM entity_sources WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
 			)
 			.bind(...idChunk)
 			.all<Record<string, unknown>>()
 		for (const row of results ?? []) {
-			sources.push(mapEntitySourceRow(row))
+			const source = mapEntitySourceRow(row)
+			if ('artifact_transfer_id' in row) {
+				source.artifactPublication = {
+					publishedCommit: source.published_commit,
+					transferId:
+						row.artifact_transfer_id == null
+							? null
+							: String(row.artifact_transfer_id),
+				}
+			}
+			sources.push(source)
 		}
 	}
 	return sources

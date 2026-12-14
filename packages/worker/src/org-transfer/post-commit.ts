@@ -54,6 +54,7 @@ export async function runOrgTransferPostCommit(input: {
 	 * lazy cache fill instead of running in the apply request.
 	 */
 	scoped?: boolean
+	stagedStorage?: boolean
 }): Promise<OrgTransferPostCommitResult> {
 	const { env, plan } = input
 	const fromId = plan.from.id
@@ -76,7 +77,7 @@ export async function runOrgTransferPostCommit(input: {
 		leftovers = await countOrgTransferLeftovers({ db: env.APP_DB, plan })
 	})
 
-	for (const copy of plan.storageCopies) {
+	for (const copy of input.stagedStorage ? [] : plan.storageCopies) {
 		await step(`clear source storage ${copy.storageId}`, () =>
 			clearOwnerStorage({ env, userId: fromId, storageId: copy.storageId }),
 		)

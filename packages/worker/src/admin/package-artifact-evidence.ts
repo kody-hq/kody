@@ -402,7 +402,11 @@ async function inspectPayload(input: {
 	// Linked dependency modules are stored apart from the payload; evidence
 	// describes the modules the artifact serves.
 	try {
-		stored = await restoreLinkedArtifactGroups({ kv: input.kv, stored })
+		stored = await restoreLinkedArtifactGroups({
+			kv: input.kv,
+			stored,
+			kvKey: input.kvKey,
+		})
 	} catch (error) {
 		reportHandledError('inspect-payload-restore-linked-groups', error)
 		return emptyEvidence({ ...base, status: 'kv_unavailable' })

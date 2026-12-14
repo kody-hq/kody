@@ -238,6 +238,13 @@ export function createDatabase(
 				bind(...params: Array<unknown>) {
 					return {
 						async first<T = Record<string, unknown>>() {
+							if (
+								query.includes(
+									'FROM committed_org_transfer_artifact_publications',
+								)
+							) {
+								return null
+							}
 							if (writeLeaseDb.supportsDeletingAtQuery(query)) {
 								return writeLeaseDb.deletingAtFirstResult() as T
 							}
