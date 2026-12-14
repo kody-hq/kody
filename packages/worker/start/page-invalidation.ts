@@ -15,12 +15,14 @@ export function usePageInvalidation(
 		refreshShell = false,
 		refreshRoute = false,
 		refetchType = 'active',
+		cancelUncached = false,
 	}: {
 		refreshShell?: boolean
 		/** Token and protocol action loaders still belong to Router. */
 		refreshRoute?: boolean
 		/** A mutation that navigates can leave the destination read to its loader. */
 		refetchType?: 'active' | 'none'
+		cancelUncached?: boolean
 	} = {},
 ) {
 	const queryClient = useQueryClient()
@@ -48,6 +50,7 @@ export function usePageInvalidation(
 			resources,
 			refreshCurrentRoute ? 'none' : refetchType,
 			orgSlug === null ? undefined : { orgSlug },
+			...(cancelUncached ? ([{ cancelUncached }] as const) : []),
 		)
 		await Promise.all([
 			refreshShell ? invalidateShellQueries(queryClient, actorKey) : undefined,
@@ -62,6 +65,7 @@ export function usePageInvalidation(
 							resources,
 							refetchType,
 							orgSlug === null ? undefined : { orgSlug },
+							...(cancelUncached ? ([{ cancelUncached }] as const) : []),
 						)
 				: undefined,
 		])
@@ -74,6 +78,7 @@ export function usePageInvalidation(
 		refreshShell,
 		refreshRoute,
 		refetchType,
+		cancelUncached,
 		href,
 	])
 }

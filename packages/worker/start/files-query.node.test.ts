@@ -6,10 +6,12 @@ import { expect, test, vi } from 'vitest'
 import {
 	filesAccessResources,
 	filesDocumentQuery,
+	filesPageResources,
 	filesPageQuery,
 	withLatestFileMetadata,
 } from './files-query.ts'
 import { usePageInvalidation } from './page-invalidation.ts'
+import { loadPageQuery } from './page-query.ts'
 
 const mocks = vi.hoisted(() => ({
 	client: undefined as QueryClient | undefined,
@@ -110,6 +112,39 @@ test('a Files access mutation refreshes each visible read once and only stales v
 			expect(client.getQueryState(queryKey)?.isInvalidated).toBe(false)
 	} finally {
 		for (const unsubscribe of subscriptions) unsubscribe()
+		client.clear()
+	}
+})
+
+test('navigating into Trash after a mutation replaces an uncached pre-mutation preload', async () => {
+	const client = new QueryClient()
+	mocks.client = client
+	const trash = filesPageQuery('alice', {
+		orgSlug: 'first',
+		includeTrash: true,
+	})
+	let release!: (files: Array<string>) => void
+	mocks.list.mockImplementationOnce(
+		() =>
+			new Promise<Array<string>>((resolve) => {
+				release = resolve
+			}),
+	)
+	const preload = loadPageQuery(client, trash, true).catch(() => undefined)
+	const invalidate = usePageInvalidation(filesPageResources, {
+		refetchType: 'none',
+		cancelUncached: true,
+	})
+	try {
+		await invalidate()
+		release([])
+		await preload
+		mocks.list.mockResolvedValueOnce(['newly trashed'])
+		await loadPageQuery(client, trash, false)
+		expect(client.getQueryData(trash.queryKey)?.files).toEqual([
+			'newly trashed',
+		])
+	} finally {
 		client.clear()
 	}
 })

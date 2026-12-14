@@ -14,6 +14,7 @@ export async function invalidatePageResources(
 	resources: PageMutationDependencies,
 	refetchType: 'active' | 'all' | 'none' = 'active',
 	scope?: PageOrgScope,
+	{ cancelUncached = false }: { cancelUncached?: boolean } = {},
 ) {
 	const filters = {
 		queryKey: resources === 'permissions' ? undefined : ['page', actorKey],
@@ -30,7 +31,8 @@ export async function invalidatePageResources(
 	await client.cancelQueries({
 		...filters,
 		predicate: (query) =>
-			query.state.data !== undefined && filters.predicate(query),
+			(cancelUncached || query.state.data !== undefined) &&
+			filters.predicate(query),
 	})
 	await client.invalidateQueries({ ...filters, refetchType })
 }
