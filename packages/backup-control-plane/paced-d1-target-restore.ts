@@ -32,6 +32,7 @@ export type PacedTargetStep = {
 export type PacedTargetTable = {
 	table: string
 	cols: Array<string>
+	primaryKey?: Array<string>
 	manifestCount: number
 	manifestChecksum: string
 }
@@ -94,6 +95,7 @@ export async function planPacedTargetRestore(input: {
 			tables: Object.entries(tip.tables).map(([table, manifest]) => ({
 				table,
 				cols: manifest.cols,
+				...(manifest.keyKind === 'primary' ? { primaryKey: manifest.pk } : {}),
 				manifestCount: manifest.count,
 				manifestChecksum: manifest.checksum,
 			})),
@@ -205,6 +207,7 @@ export async function scanPacedTargetTable(input: {
 				for (let page = 0; page < verifyPagesPerStep && !next.done; page += 1) {
 					next = await scanPacedD1TargetPage({
 						cols: table.cols,
+						primaryKey: table.primaryKey,
 						rows: await queryD1Database({
 							accountId: target.accountId,
 							databaseId: target.databaseId,
@@ -213,6 +216,8 @@ export async function scanPacedTargetTable(input: {
 								table: table.table,
 								cols: table.cols,
 								afterRowid: next.lastRowid,
+								afterKey: next.lastKey,
+								primaryKey: table.primaryKey,
 								limit: verifyPageRows,
 							}),
 							options: target.options,

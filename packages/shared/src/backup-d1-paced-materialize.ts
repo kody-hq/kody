@@ -7,8 +7,10 @@ import {
 	addPacedD1Checksum,
 	encodePacedD1Cell,
 	hashPacedD1RowLine,
+	pacedD1ArtifactKey,
 	pacedD1RowLine,
 	parsePacedD1DataLine,
+	type PacedD1EncodedCell,
 } from './backup-d1-paced-encode.ts'
 import {
 	readPacedD1TablePartCount,
@@ -20,8 +22,10 @@ import {
 import {
 	emitUpsertStatements,
 	pacedD1RestoreScratchTable,
+	pacedD1SqlLiteral,
 	type PacedD1RestoreSqlStats,
 } from './backup-d1-paced-restore.ts'
+import { pacedD1KeysetPredicate } from './backup-d1-paced-walker.ts'
 import { quoteSqlIdentifier, quoteSqlString } from './sql-literals.ts'
 
 export type PacedD1RestoreUnit =
@@ -40,6 +44,7 @@ export type PacedD1TargetScan = {
 	count: number
 	checksum: string
 	lastRowid: number | null
+	lastKey?: Array<PacedD1EncodedCell>
 	done: boolean
 }
 
@@ -48,13 +53,25 @@ export function pacedD1TargetPageSql(input: {
 	table: string
 	cols: Array<string>
 	afterRowid: number | null
+	afterKey?: Array<PacedD1EncodedCell>
+	primaryKey?: Array<string>
 	limit: number
 }): string {
 	const colList = input.cols
 		.map((col) =>
-			col === '__rowid' ? 'rowid AS __rowid' : quoteSqlIdentifier(col),
+			!input.primaryKey && col === '__rowid'
+				? 'rowid AS __rowid'
+				: quoteSqlIdentifier(col),
 		)
 		.join(', ')
+	if (input.primaryKey) {
+		const order = input.primaryKey.map(quoteSqlIdentifier).join(', ')
+		if (input.afterKey) pacedD1ArtifactKey(input.afterKey, input.primaryKey)
+		const where = input.afterKey
+			? ` WHERE ${pacedD1KeysetPredicate(order, input.afterKey.map(pacedD1SqlLiteral))}`
+			: ''
+		return `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table)}${where} ORDER BY ${order} LIMIT ${input.limit}`
+	}
 	const where =
 		input.afterRowid === null ? '' : ` WHERE rowid > ${input.afterRowid}`
 	return `SELECT ${colList} FROM ${quoteSqlIdentifier(input.table)}${where} ORDER BY rowid LIMIT ${input.limit}`
@@ -66,11 +83,12 @@ export function pacedD1TargetPageSql(input: {
  */
 export async function scanPacedD1TargetPage(input: {
 	cols: Array<string>
+	primaryKey?: Array<string>
 	rows: Array<Record<string, unknown>>
 	limit: number
 	scan: PacedD1TargetScan
 }): Promise<PacedD1TargetScan> {
-	let { count, checksum, lastRowid } = input.scan
+	let { count, checksum, lastRowid, lastKey } = input.scan
 	for (const row of input.rows) {
 		const vals = input.cols.map((col) => encodePacedD1Cell(row[col]))
 		checksum = addPacedD1Checksum(
@@ -78,9 +96,18 @@ export async function scanPacedD1TargetPage(input: {
 			await hashPacedD1RowLine(pacedD1RowLine(vals)),
 		)
 		count += 1
-		lastRowid = Number(vals[0])
+		if (input.primaryKey) {
+			lastKey = input.primaryKey.map((col) => encodePacedD1Cell(row[col]))
+			pacedD1ArtifactKey(lastKey, input.primaryKey)
+		} else lastRowid = Number(vals[0])
 	}
-	return { count, checksum, lastRowid, done: input.rows.length < input.limit }
+	return {
+		count,
+		checksum,
+		lastRowid,
+		...(lastKey ? { lastKey } : {}),
+		done: input.rows.length < input.limit,
+	}
 }
 
 function tipOf(chain: Array<SealedPacedD1Night>) {
@@ -143,27 +170,29 @@ export async function planPacedD1Restore(input: {
 
 type TouchedRow = { row: string } | null
 
-/** rowid -> latest delta row (null when a later delta deleted it). */
+/** Key -> latest delta row (null when a later delta deleted it). */
 async function readTouchedRows(input: {
 	reader: PacedD1ObjectReader
 	source: PacedD1SourceRef
 	chain: Array<SealedPacedD1Night>
 	table: string
-}): Promise<Map<number, TouchedRow>> {
+}): Promise<Map<number | string, TouchedRow>> {
 	const { deltaStart } = tableSegment(input.chain, input.table)
-	const touched = new Map<number, TouchedRow>()
+	const touched = new Map<number | string, TouchedRow>()
 	for (let index = deltaStart; index < input.chain.length; index += 1) {
 		const night = input.chain[index]!.manifest
+		const manifest = night.tables[input.table]!
+		const primaryKey = manifest.keyKind === 'primary' ? manifest.pk : undefined
 		await streamSealedPacedD1TableLines({
 			reader: input.reader,
 			source: input.source,
 			day: night.day,
 			table: input.table,
-			tableManifest: night.tables[input.table]!,
+			tableManifest: manifest,
 			onLine: (line) => {
 				const parsed = parsePacedD1DataLine(line)
-				const rowid = Number(parsed.k[0])
-				touched.set(rowid, parsed.kind === 'D' ? null : { row: parsed.row })
+				const key = pacedD1ArtifactKey(parsed.k, primaryKey)
+				touched.set(key, parsed.kind === 'D' ? null : { row: parsed.row })
 			},
 		})
 	}
@@ -263,6 +292,7 @@ export async function runPacedD1RestoreUnit(input: {
 		emitUpsertStatements({
 			table: unit.table,
 			cols: tableManifest.cols,
+			primary: tableManifest.keyKind === 'primary',
 			vals: JSON.parse(row) as Parameters<
 				typeof emitUpsertStatements
 			>[0]['vals'],
@@ -274,18 +304,24 @@ export async function runPacedD1RestoreUnit(input: {
 
 	if (unit.kind === 'base') {
 		const { baseIndex } = tableSegment(input.chain, unit.table)
+		if (baseIndex < 0)
+			throw new Error(
+				`paced D1 restore is missing a full base for ${unit.table}`,
+			)
 		const base = input.chain[baseIndex]!.manifest
+		const manifest = base.tables[unit.table]!
+		const primaryKey = manifest.keyKind === 'primary' ? manifest.pk : undefined
 		await streamSealedPacedD1TableLines({
 			reader: input.reader,
 			source: input.source,
 			day: base.day,
 			table: unit.table,
-			tableManifest: base.tables[unit.table]!,
+			tableManifest: manifest,
 			parts: { start: unit.partStart, end: unit.partEnd },
 			onLine: (line) => {
 				const parsed = parsePacedD1DataLine(line)
 				if (parsed.kind === 'D') return
-				if (touched.has(Number(parsed.k[0]))) return
+				if (touched.has(pacedD1ArtifactKey(parsed.k, primaryKey))) return
 				emit(parsed.row)
 			},
 			onPart: drain,

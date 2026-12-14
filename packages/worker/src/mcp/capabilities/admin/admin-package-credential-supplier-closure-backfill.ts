@@ -18,20 +18,51 @@ import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
 } from './admin-shared.ts'
+import {
+	explicitCredentialSuppliers,
+	hasCredentialSupplierMismatch,
+	parseSupplierInventoryManifest,
+} from './credential-supplier-inventory-counts.ts'
 
 type Version = { env: Env; sourceId: string; publishedCommit: string }
 
-async function readStoredSourceFiles(input: Version) {
-	const snapshot = await readPublishedSourceSnapshot({
-		...input,
-		maxBytes: 1024 * 1024,
-	})
-	if (
-		!snapshot ||
-		!isRecord(snapshot.files) ||
-		Object.values(snapshot.files).some((file) => typeof file !== 'string')
-	)
-		return null
+const errorReason = z.enum([
+	'invalidClosure',
+	'closureReadError',
+	'unverifiedInheritedNeeds',
+	'manifestReadError',
+	'invalidManifest',
+	'invalidCredentialSlots',
+	'ambiguousClosureEntry',
+	'supplierConflict',
+	'requiredConflict',
+	'repairBlockedByProvenance',
+	'sourceReadError',
+	'importScanError',
+	'writeError',
+	'unexpectedError',
+])
+type ErrorReason = z.infer<typeof errorReason>
+type RepairOutcome = 'skipped' | 'wouldUpdate' | 'updated' | ErrorReason
+
+async function attempt<T>(run: () => T | Promise<T>) {
+	try {
+		return { kind: 'success' as const, value: await run() }
+	} catch {
+		return { kind: 'failure' as const }
+	}
+}
+
+function emptyErrorCounts() {
+	return Object.fromEntries(
+		errorReason.options.map((key) => [key, 0]),
+	) as Record<ErrorReason, number>
+}
+
+function storedSourceFiles(
+	snapshot: Awaited<ReturnType<typeof readPublishedSourceSnapshot>>,
+) {
+	if (!snapshot || !isRecord(snapshot.files)) return null
 	return packageSourceFiles({
 		source: {
 			manifest_path: snapshot.manifestPath,
@@ -41,11 +72,23 @@ async function readStoredSourceFiles(input: Version) {
 	})
 }
 
-async function repairVersion(input: Version, dryRun: boolean) {
-	const raw = await readPublishedCredentialNeeds(input)
-	if (raw === null) return 'skipped'
-	const stored = readStoredCredentialNeeds(raw)
-	if (!Array.isArray(raw) || !stored) return 'errors'
+async function repairVersion({
+	input,
+	dryRun,
+	raw,
+	stored,
+	readManifestSnapshot,
+	readSource,
+}: {
+	input: Version
+	dryRun: boolean
+	raw: Array<unknown>
+	stored: NonNullable<ReturnType<typeof readStoredCredentialNeeds>>
+	readManifestSnapshot: () => ReturnType<
+		typeof readPublishedSourceManifestSnapshot
+	>
+	readSource: () => Promise<ReturnType<typeof storedSourceFiles>>
+}): Promise<RepairOutcome> {
 	// Remove when: the supplier closure backfill is retired. A declaring package
 	// name alone cannot show which revision supplied an inherited need.
 	if (
@@ -53,43 +96,42 @@ async function repairVersion(input: Version, dryRun: boolean) {
 			(need) => need.from && !need.supplier && need.kind !== 'secret-provider',
 		)
 	)
-		return 'errors'
+		return 'unverifiedInheritedNeeds'
 
-	const manifestSnapshot = await readPublishedSourceManifestSnapshot(input)
-	const storedSource = manifestSnapshot?.manifestContent
+	const snapshot = await attempt(readManifestSnapshot)
+	if (snapshot.kind === 'failure') return 'manifestReadError'
+	const storedSource = snapshot.value?.manifestContent
 		? null
-		: await readStoredSourceFiles(input)
+		: await attempt(readSource)
+	if (storedSource?.kind === 'failure') return 'sourceReadError'
 	const content =
-		manifestSnapshot?.manifestContent || storedSource?.manifestContent
+		snapshot.value?.manifestContent || storedSource?.value?.manifestContent
 	if (!content) return 'skipped'
-	const parsed: unknown = JSON.parse(content)
+	const decoded = await attempt((): unknown => JSON.parse(content))
+	if (decoded.kind === 'failure') return 'invalidManifest'
+	const parsed = decoded.value
 	if (
 		!isRecord(parsed) ||
 		!isRecord(parsed.kody) ||
 		!isRecord(parsed.kody.credentials)
 	)
 		return 'skipped'
-	const explicitKeys = Object.entries(parsed.kody.credentials).flatMap(
-		([key, slot]) =>
-			isRecord(slot) &&
-			(slot.supplier === 'publisher' || slot.supplier === 'executor')
-				? [key]
-				: [],
+	const explicit = explicitCredentialSuppliers(parsed.kody.credentials)
+	if (explicit.size === 0) return 'skipped'
+	const manifest = await attempt(() =>
+		parseAuthoredPackageJson({ content, mode: 'published' }),
 	)
-	if (explicitKeys.length === 0) return 'skipped'
-	const { kody, name } = parseAuthoredPackageJson({
-		content,
-		mode: 'published',
-	})
-	if (kody.invalidCredentialSlots) return 'errors'
+	if (manifest.kind === 'failure') return 'invalidManifest'
+	const { kody, name } = manifest.value
+	if (kody.invalidCredentialSlots) return 'invalidCredentialSlots'
 	const patch = new Map<
 		string,
 		{ supplier: 'publisher' | 'executor'; required?: boolean }
 	>()
-	for (const key of explicitKeys) {
+	for (const key of explicit.keys()) {
 		const slot = kody.credentials?.[key]
 		const supplier = slot?.supplier
-		if (!supplier) return 'errors'
+		if (!supplier) return 'invalidCredentialSlots'
 		const matches = raw.filter((entry) => isRecord(entry) && entry.key === key)
 		const entry: unknown = matches[0]
 		if (
@@ -98,18 +140,18 @@ async function repairVersion(input: Version, dryRun: boolean) {
 			entry.from ||
 			entry.kind === 'secret-provider'
 		)
-			return 'errors'
+			return 'ambiguousClosureEntry'
 		if (entry.supplier !== undefined && entry.supplier !== supplier)
-			return 'errors'
+			return 'supplierConflict'
 		if (entry.ownerCredentialForVisitors && supplier !== 'publisher')
-			return 'errors'
+			return 'supplierConflict'
 		const required = slot.required ?? true
 		if (
 			supplier === 'executor' &&
 			entry.required !== undefined &&
 			entry.required !== required
 		)
-			return 'errors'
+			return 'requiredConflict'
 		if (
 			entry.supplier === supplier &&
 			(supplier !== 'executor' || (entry.required !== false) === required)
@@ -123,22 +165,90 @@ async function repairVersion(input: Version, dryRun: boolean) {
 	if (patch.size === 0) return 'skipped'
 	// An own need can absorb the same key from a dependency without keeping
 	// its provenance. Only a dependency-free source proves the patch is safe.
-	const source = storedSource ?? (await readStoredSourceFiles(input))
-	if (
-		source?.manifestContent !== content ||
-		(await collectStaticKodyPackageImportsFromFiles(source.files)).some(
-			(imported) => imported.packageName !== name,
-		)
+	const source = storedSource ?? (await attempt(readSource))
+	if (source.kind === 'failure') return 'sourceReadError'
+	if (source.value?.manifestContent !== content)
+		return 'repairBlockedByProvenance'
+	const files = source.value.files
+	const imports = await attempt(() =>
+		collectStaticKodyPackageImportsFromFiles(files),
 	)
-		return 'errors'
+	if (imports.kind === 'failure') return 'importScanError'
+	if (imports.value.some((imported) => imported.packageName !== name))
+		return 'repairBlockedByProvenance'
 	if (dryRun) return 'wouldUpdate'
 	const needs = raw.map((entry: unknown) => {
 		if (!isRecord(entry) || typeof entry.key !== 'string') return entry
 		const fields = patch.get(entry.key)
 		return fields ? { ...entry, ...fields } : entry
 	})
-	await writePublishedCredentialNeeds({ ...input, needs })
-	return 'updated'
+	const write = await attempt(() =>
+		writePublishedCredentialNeeds({ ...input, needs }),
+	)
+	return write.kind === 'failure' ? 'writeError' : 'updated'
+}
+
+async function inspectVersion(
+	input: Version,
+	dryRun: boolean,
+): Promise<{
+	outcome: RepairOutcome
+	supplierMismatch?: boolean | null
+}> {
+	const closure = await attempt(() => readPublishedCredentialNeeds(input))
+	if (closure.kind === 'failure') return { outcome: 'closureReadError' }
+	const raw = closure.value
+	if (raw === null) return { outcome: 'skipped' }
+	const stored = readStoredCredentialNeeds(raw)
+	if (!Array.isArray(raw) || !stored) return { outcome: 'invalidClosure' }
+
+	let manifestRead:
+		| ReturnType<typeof readPublishedSourceManifestSnapshot>
+		| undefined
+	let sourceRead: ReturnType<typeof readPublishedSourceSnapshot> | undefined
+	const readManifestSnapshot = () =>
+		(manifestRead ??= readPublishedSourceManifestSnapshot(input))
+	const readSourceSnapshot = () =>
+		(sourceRead ??= readPublishedSourceSnapshot({
+			...input,
+			maxBytes: 1024 * 1024,
+		}))
+	const readSource = async () => {
+		const snapshot = await readSourceSnapshot()
+		if (
+			!snapshot ||
+			!isRecord(snapshot.files) ||
+			Object.values(snapshot.files).some((file) => typeof file !== 'string')
+		)
+			return null
+		return storedSourceFiles(snapshot)
+	}
+	const outcome = await repairVersion({
+		input,
+		dryRun,
+		raw,
+		stored,
+		readManifestSnapshot,
+		readSource,
+	})
+	const snapshot = await attempt(readManifestSnapshot)
+	let manifest = parseSupplierInventoryManifest(snapshot.value?.manifestContent)
+	if (!manifest) {
+		const source = await attempt(() =>
+			readSourceSnapshot().then(storedSourceFiles),
+		)
+		manifest = parseSupplierInventoryManifest(source.value?.manifestContent)
+	}
+	if (!manifest) return { outcome, supplierMismatch: null }
+	const kody = isRecord(manifest.kody) ? manifest.kody : null
+	const slots = isRecord(kody?.credentials) ? kody.credentials : {}
+	return {
+		outcome,
+		supplierMismatch: hasCredentialSupplierMismatch(
+			raw,
+			explicitCredentialSuppliers(slots),
+		),
+	}
 }
 
 async function backfillPage(
@@ -165,6 +275,10 @@ async function backfillPage(
 		updated: 0,
 		skipped: 0,
 		errors: 0,
+		supplierVersionsWithIncompleteClosure: 0,
+		supplierMismatchUnchecked: 0,
+		errorReasons: emptyErrorCounts(),
+		supplierMismatchErrorReasons: emptyErrorCounts(),
 	}
 	for (const row of results.slice(0, limit)) {
 		for (const publishedCommit of new Set([
@@ -172,12 +286,30 @@ async function backfillPage(
 			servingCommitForSource(row) ?? row.published_commit,
 		])) {
 			counts.scanned++
-			const result = await repairVersion(
-				{ env, sourceId: row.source_id, publishedCommit },
-				dryRun,
-			).catch(() => ({ kind: 'unreadableVersion' }) as const)
-			if (typeof result === 'string') counts[result]++
-			else counts.errors++
+			const inspected = await attempt(() =>
+				inspectVersion(
+					{ env, sourceId: row.source_id, publishedCommit },
+					dryRun,
+				),
+			)
+			const { outcome, supplierMismatch } = inspected.value ?? {
+				outcome: 'unexpectedError' as const,
+				supplierMismatch: undefined,
+			}
+			if (supplierMismatch === true)
+				counts.supplierVersionsWithIncompleteClosure++
+			if (supplierMismatch === null) counts.supplierMismatchUnchecked++
+			if (
+				outcome === 'skipped' ||
+				outcome === 'updated' ||
+				outcome === 'wouldUpdate'
+			) {
+				counts[outcome]++
+			} else {
+				counts.errors++
+				counts.errorReasons[outcome]++
+				if (supplierMismatch) counts.supplierMismatchErrorReasons[outcome]++
+			}
 		}
 	}
 	const complete = results.length <= limit
@@ -194,7 +326,7 @@ export const adminPackageCredentialSupplierClosureBackfillCapability =
 		idempotent: true,
 		name: 'adminPackageCredentialSupplierClosureBackfill',
 		description:
-			'Repairs missing supplier fields in existing serving and latest credential closures using stored manifests only. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts only.',
+			'Repairs missing supplier fields in existing serving and latest credential closures using stored manifests only. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.',
 		keywords: ['admin', 'credentials', 'closure', 'supplier', 'backfill'],
 		inputSchema: z.object({
 			cursor: count.default(0),
@@ -210,6 +342,10 @@ export const adminPackageCredentialSupplierClosureBackfillCapability =
 				updated: count,
 				skipped: count,
 				errors: count,
+				supplierVersionsWithIncompleteClosure: count,
+				supplierMismatchUnchecked: count,
+				errorReasons: z.record(errorReason, count),
+				supplierMismatchErrorReasons: z.record(errorReason, count),
 			}),
 		}),
 		handler(args, ctx) {

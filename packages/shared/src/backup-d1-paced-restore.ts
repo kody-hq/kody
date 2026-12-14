@@ -1,6 +1,7 @@
 import { base64ToBytes } from './base64.ts'
 import {
 	hashPacedD1RowLine,
+	pacedD1ArtifactKey,
 	parsePacedD1DataLine,
 	type PacedD1EncodedCell,
 } from './backup-d1-paced-encode.ts'
@@ -18,7 +19,7 @@ export type PacedD1RestoredRow = {
 	row: string
 }
 
-export type PacedD1RestoreTableState = Map<number, PacedD1RestoredRow>
+export type PacedD1RestoreTableState = Map<number | string, PacedD1RestoredRow>
 
 export type PacedD1RestoreChainState = {
 	tables: Map<string, PacedD1RestoreTableState>
@@ -38,7 +39,7 @@ export type PacedD1RestoreSqlStats = {
 	maxStmtBytes: number
 }
 
-function sqlLiteral(value: PacedD1EncodedCell): string {
+export function pacedD1SqlLiteral(value: PacedD1EncodedCell): string {
 	if (value === null) return 'NULL'
 	if (typeof value === 'boolean') return value ? '1' : '0'
 	if (typeof value === 'number') {
@@ -135,12 +136,15 @@ export async function applyPacedD1TableDataTextToState(input: {
 		state.tables.set(table, new Map())
 	}
 	const rows = state.tables.get(table)!
+	const primaryKey =
+		tableManifest.keyKind === 'primary' ? tableManifest.pk : undefined
 	const lines = data.length === 0 ? [] : data.replace(/\n$/, '').split('\n')
 	for (const rawLine of lines) {
 		if (rawLine.length === 0) continue
 		const parsed = parsePacedD1DataLine(rawLine)
+		const key = pacedD1ArtifactKey(parsed.k, primaryKey)
 		if (parsed.kind === 'D') {
-			rows.delete(Number(parsed.k[0]))
+			rows.delete(key)
 			continue
 		}
 		if (verify && parsed.h !== '-') {
@@ -149,7 +153,7 @@ export async function applyPacedD1TableDataTextToState(input: {
 				throw new Error(`CORRUPT row in ${table}`)
 			}
 		}
-		rows.set(Number(parsed.k[0]), {
+		rows.set(key, {
 			h: parsed.h,
 			row: retainRowBodies ? parsed.row : '',
 		})
@@ -238,9 +242,12 @@ function insertSqlFromLiterals(
 	table: string,
 	cols: Array<string>,
 	lits: Array<string>,
+	primary?: boolean,
 ): string {
 	const names = cols.map((col, index) =>
-		index === 0 && col === '__rowid' ? 'rowid' : quoteSqlIdentifier(col),
+		!primary && index === 0 && col === '__rowid'
+			? 'rowid'
+			: quoteSqlIdentifier(col),
 	)
 	return `INSERT OR REPLACE INTO ${quoteSqlIdentifier(table)} (${names.join(', ')}) VALUES (${lits.join(', ')});`
 }
@@ -249,11 +256,13 @@ function buildInsertSql(
 	table: string,
 	cols: Array<string>,
 	vals: Array<PacedD1EncodedCell>,
+	primary?: boolean,
 ): string {
 	return insertSqlFromLiterals(
 		table,
 		cols,
-		vals.map((value) => sqlLiteral(value)),
+		vals.map((value) => pacedD1SqlLiteral(value)),
+		primary,
 	)
 }
 
@@ -264,10 +273,11 @@ export function emitUpsertStatements(input: {
 	table: string
 	cols: Array<string>
 	vals: Array<PacedD1EncodedCell>
+	primary?: boolean
 	push: (statement: string) => void
 	stats: PacedD1RestoreSqlStats
 }): void {
-	const sql = buildInsertSql(input.table, input.cols, input.vals)
+	const sql = buildInsertSql(input.table, input.cols, input.vals, input.primary)
 	if (utf8Bytes(sql) <= pacedD1BackupMaxSqlStatementBytes) {
 		input.push(sql)
 		return
@@ -277,15 +287,17 @@ export function emitUpsertStatements(input: {
 	const pending: Array<number> = []
 	const reduced = [...input.vals]
 	const ranked = [...input.vals.keys()]
-		.slice(1)
+		.slice(input.primary ? 0 : 1)
 		.sort(
 			(a, b) =>
-				utf8Bytes(sqlLiteral(input.vals[b]!)) -
-				utf8Bytes(sqlLiteral(input.vals[a]!)),
+				utf8Bytes(pacedD1SqlLiteral(input.vals[b]!)) -
+				utf8Bytes(pacedD1SqlLiteral(input.vals[a]!)),
 		)
 	for (const index of ranked) {
 		if (
-			utf8Bytes(buildInsertSql(input.table, input.cols, reduced)) <=
+			utf8Bytes(
+				buildInsertSql(input.table, input.cols, reduced, input.primary),
+			) <=
 			pacedD1BackupMaxSqlStatementBytes - 2000
 		) {
 			break
@@ -309,7 +321,7 @@ export function emitUpsertStatements(input: {
 	input.push(
 		`CREATE TABLE IF NOT EXISTS ${scratch} (slot INTEGER PRIMARY KEY, v);`,
 	)
-	const lits = input.vals.map((value) => sqlLiteral(value))
+	const lits = input.vals.map((value) => pacedD1SqlLiteral(value))
 	for (const index of pending) {
 		const value = input.vals[index]!
 		input.push(
@@ -354,7 +366,9 @@ export function emitUpsertStatements(input: {
 			lits[index] = `CAST(${slot} AS BLOB)`
 		}
 	}
-	input.push(insertSqlFromLiterals(input.table, input.cols, lits))
+	input.push(
+		insertSqlFromLiterals(input.table, input.cols, lits, input.primary),
+	)
 	input.push(`DELETE FROM ${scratch};`)
 }
 
@@ -389,13 +403,17 @@ export function buildPacedD1RestoreSql(state: PacedD1RestoreChainState): {
 	for (const [table, tableManifest] of Object.entries(schema.tables)) {
 		push(`${tableManifest.sql};`)
 		const rows = state.tables.get(table) ?? new Map()
-		for (const rowid of [...rows.keys()].sort((a, b) => a - b)) {
-			const entry = rows.get(rowid)!
+		const keys = [...rows.keys()]
+		if (tableManifest.keyKind !== 'primary')
+			keys.sort((a, b) => Number(a) - Number(b))
+		for (const key of keys) {
+			const entry = rows.get(key)!
 			const vals = JSON.parse(entry.row) as Array<PacedD1EncodedCell>
 			emitUpsertStatements({
 				table,
 				cols: tableManifest.cols,
 				vals,
+				primary: tableManifest.keyKind === 'primary',
 				push,
 				stats,
 			})

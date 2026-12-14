@@ -390,9 +390,16 @@ test('copy is independent, preserves credential settings, grants creator access,
 	})
 	expect(copy).toMatchObject({ value: loginValue })
 	const grants = t.sqlite
-		.prepare(`SELECT subject_id, origin FROM grants WHERE resource_id = ?`)
+		.prepare(
+			`SELECT subject_type, subject_id, origin FROM grants
+			WHERE resource_id = ? ORDER BY subject_type DESC`,
+		)
 		.all(targetId)
-	expect(grants).toEqual([{ subject_id: t.copier, origin: 'created' }])
+	expect(grants).toEqual([
+		{ subject_type: 'user', subject_id: t.copier, origin: 'created' },
+		// The copy keeps its package list, mirrored as a package grant.
+		{ subject_type: 'package', subject_id: 'target-live', origin: 'manual' },
+	])
 	const events = (
 		await t.auditDb
 			.prepare(

@@ -152,6 +152,26 @@ test('oversized JSON and BLOB cells restore whole under CHECK constraints', () =
 	expect(new Uint8Array(row.data)).toEqual(blob)
 })
 
+test('oversized column zero is split for a WITHOUT ROWID table', () => {
+	using db = new DatabaseSync(':memory:')
+	db.exec('CREATE TABLE docs (body TEXT, id TEXT PRIMARY KEY) WITHOUT ROWID')
+	const body = 'x'.repeat(120_000)
+	const statements: Array<string> = []
+	emitUpsertStatements({
+		table: 'docs',
+		cols: ['body', 'id'],
+		vals: [body, 'one'],
+		primary: true,
+		push: (statement) => statements.push(statement),
+		stats: { statements: 0, splitRows: 0, maxStmtBytes: 0 },
+	})
+	expect(
+		Math.max(...statements.map((sql) => Buffer.byteLength(sql))),
+	).toBeLessThanOrEqual(pacedD1BackupMaxSqlStatementBytes)
+	db.exec(statements.join('\n'))
+	expect(db.prepare('SELECT body FROM docs').get()).toEqual({ body })
+})
+
 test('a corrupt base part fails the unit instead of restoring it', async () => {
 	const { reader } = await buildSealedPacedChain()
 	const chain = await loadVerifiedPacedD1NightChain({

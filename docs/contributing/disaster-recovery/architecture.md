@@ -97,7 +97,11 @@ Contract: `packages/shared/src/backup-staging.ts`.
      at 4 MiB. The soft per-table walk byte budget is 32 MiB, or 128 MiB for
      Sunday and operator-requested full bases. See
      [Paced D1 seals](./schedules.md#paced-d1-seals) for the separate walk and
-     combined wall-time budgets.
+     combined wall-time budgets. Ordinary tables use rowid pages.
+     `WITHOUT ROWID` tables use their declared primary key (ascending BINARY
+     order), including composite keys. Those manifests use version 2; readers
+     also accept version 1. Transient D1 unavailability checkpoints the walk and
+     yields until the next tick with a smaller page.
    - **Resume:** a delta tick stopping mid-table records `prevIndexPart` in
      `progress.json`; the next reopens the multipart index there (no cursor =
      part zero)
@@ -110,15 +114,15 @@ Contract: `packages/shared/src/backup-staging.ts`.
    - **Seal**:
      [`sealPacedD1WalkTable`](../../../packages/worker/src/dr/d1-paced-backup-seal.ts)
      checkpoints and seals each completed table during the walk. It validates
-     that rowids increase across the full multipart index before copying that
+     that keys increase across the full multipart index before copying that
      table's parts (`PacedD1IndexOrderError` leaves the night unsealed). The
      walk calls `publishPacedD1NightManifest` after all tables are sealed.
      `sealPacedD1SourceNight` resumes staged nights that use the source-level
      seal cursor instead.
    - **Weekly drill** (Sunday 07:00–08:59 UTC) verifies each table's tip
      checksum from the sealed chain, streaming one part at a time and keeping
-     only rowids touched since the last `full` base. Resumable: each tick holds
-     a lease, drills the next source up to 4 minutes and checkpoints every table
+     only keys touched since the last `full` base. Resumable: each tick holds a
+     lease, drills the next source up to 4 minutes and checkpoints every table
      (`dr_paced_restore_drill_runs` / `dr_paced_restore_drill_sources`). A dead
      tick leaves an active marker that the next reports and retries; a second
      death fails the table; from 08:50 unfinished sources fail

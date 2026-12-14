@@ -10,7 +10,12 @@ import {
 	type PacedRestoreDrillCheckpoint,
 	type PacedRestoreDrillFailureKind,
 } from '@kody-internal/shared/backup-d1-paced-drill-alert.ts'
-import { parsePacedD1DataLine } from '@kody-internal/shared/backup-d1-paced-encode.ts'
+import {
+	comparePacedD1Key,
+	pacedD1ArtifactKey,
+	parsePacedD1DataLine,
+	type PacedD1EncodedCell,
+} from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
 import {
@@ -118,15 +123,17 @@ async function countLiveTable(
 const checksumMask = 0xffffffffffffffffn
 
 /**
- * Parse a data line into primitives only (rowid number + 64-bit hash prefix).
+ * Keep only the key and 64-bit hash prefix from each data line.
  * Keeping `parsed.h` would keep a V8 sliced string that pins the whole part
  * body in memory, which is how the first drill held every APP_DB part at once.
  */
-function readCompactLine(line: string): { rowid: number; hash: bigint | null } {
+function readCompactLine(line: string, primaryKey?: Array<string>) {
 	const parsed = parsePacedD1DataLine(line)
-	const rowid = Number(parsed.k[0])
-	if (parsed.kind === 'D') return { rowid, hash: null }
-	return { rowid, hash: BigInt(`0x${parsed.h.slice(0, 16)}`) }
+	return {
+		key: pacedD1ArtifactKey(parsed.k, primaryKey),
+		cells: parsed.k,
+		hash: parsed.kind === 'D' ? null : BigInt(`0x${parsed.h.slice(0, 16)}`),
+	}
 }
 
 type D1PacedRestoreDrillPhase = 'chain' | 'deltas' | 'base' | 'live-count'
@@ -192,19 +199,22 @@ async function drillOneTable(input: {
 		}
 
 		await onPhase('deltas')
-		const touched = new Map<number, bigint | null>()
+		const touched = new Map<number | string, bigint | null>()
 		const deltaStart = baseIndex >= 0 ? baseIndex + 1 : segmentStart
 		for (let index = deltaStart; index < input.chain.length; index += 1) {
 			const night = input.chain[index]!
+			const manifest = night.manifest.tables[input.table]!
+			const primaryKey =
+				manifest.keyKind === 'primary' ? manifest.pk : undefined
 			await streamSealedPacedD1TableLines({
 				reader: input.s3,
 				source: input.source,
 				day: night.manifest.day,
 				table: input.table,
-				tableManifest: night.manifest.tables[input.table]!,
+				tableManifest: manifest,
 				onLine: (line) => {
-					const { rowid, hash } = readCompactLine(line)
-					touched.set(rowid, hash)
+					const { key, hash } = readCompactLine(line, primaryKey)
+					touched.set(key, hash)
 				},
 				onPart,
 			})
@@ -215,14 +225,19 @@ async function drillOneTable(input: {
 		let restoredCount = 0
 		if (baseIndex >= 0) {
 			const base = input.chain[baseIndex]!
+			const manifest = base.manifest.tables[input.table]!
+			const primaryKey =
+				manifest.keyKind === 'primary' ? manifest.pk : undefined
 			// A restore replays lines into a rowid map, so a rowid the base
 			// carries twice restores once with its last line. Bases are written
 			// in rowid order, so the first pass only notes rowids that arrive
 			// out of order; a base with any is streamed again to settle them.
-			const streamBase = async (repeated: ReadonlySet<number> | null) => {
-				const lastLine = new Map<number, bigint>()
-				const outOfOrder = new Set<number>()
-				let maxRowid = -Infinity
+			const streamBase = async (
+				repeated: ReadonlySet<number | string> | null,
+			) => {
+				const lastLine = new Map<number | string, bigint>()
+				const outOfOrder = new Set<number | string>()
+				let maxKey: Array<PacedD1EncodedCell> | null = null
 				sum = 0n
 				restoredCount = 0
 				await streamSealedPacedD1TableLines({
@@ -230,19 +245,20 @@ async function drillOneTable(input: {
 					source: input.source,
 					day: base.manifest.day,
 					table: input.table,
-					tableManifest: base.manifest.tables[input.table]!,
+					tableManifest: manifest,
 					onLine: (line) => {
-						const { rowid, hash } = readCompactLine(line)
+						const { key, cells, hash } = readCompactLine(line, primaryKey)
 						if (hash === null) {
 							throw new Error(
 								`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
 							)
 						}
-						if (rowid <= maxRowid) outOfOrder.add(rowid)
-						else maxRowid = rowid
-						if (touched.has(rowid)) return
-						if (repeated?.has(rowid)) {
-							lastLine.set(rowid, hash)
+						if (maxKey && comparePacedD1Key(cells, maxKey) <= 0)
+							outOfOrder.add(key)
+						else maxKey = cells
+						if (touched.has(key)) return
+						if (repeated?.has(key)) {
+							lastLine.set(key, hash)
 							return
 						}
 						sum = (sum + hash) & checksumMask

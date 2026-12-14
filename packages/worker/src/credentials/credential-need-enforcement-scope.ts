@@ -36,8 +36,10 @@ export async function selectCredentialNeedEnforcementScope<
 		).then((ids) => new Set(ids.filter((id) => id !== null))),
 		selectIds(
 			db,
+			// A package-subject grant lets a package use a credential; it gives no
+			// one else access to the org's packages.
 			`SELECT DISTINCT org_id AS id FROM grants
-			WHERE deleted_at IS NULL AND org_id IN`,
+			WHERE deleted_at IS NULL AND subject_type != 'package' AND org_id IN`,
 			orgIds,
 		),
 		selectIds(
