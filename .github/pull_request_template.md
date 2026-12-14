@@ -12,6 +12,7 @@
 <!--
 `none`: no leftover old lane.
 `needed`: migration left something to delete later — fill What to delete below.
+Link a Factory card or PR; create one if missing.
 `done`: leftovers already removed in this PR.
 -->
 
