@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
-const mirrorMigration = '0431-credential-package-grants.sql'
+const mirrorMigration = '0433-credential-package-grants.sql'
 
 /** The live package grants, as `org credential package`. */
 function liveGrants(db: DatabaseSync) {
