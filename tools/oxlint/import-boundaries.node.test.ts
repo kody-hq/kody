@@ -160,3 +160,17 @@ test('shared secrets and error primitives cannot import the MCP layer', () => {
 		findImportBoundaryViolation(secretsFile, '#worker/fetch-gateway-props.ts'),
 	).toBe(null)
 })
+
+test('worker paths to app and MCP follow the same rules as their aliases', () => {
+	for (const [file, specifier] of [
+		[mcpFile, '#app/package-page.ts'],
+		[mcpFile, '#app/handlers/admin-users.ts'],
+		[packageRegistryFile, '#mcp/capabilities/webhooks/shared.ts'],
+	] as const) {
+		const violation = findImportBoundaryViolation(file, specifier)
+		expect(violation).not.toBe(null)
+		expect(
+			findImportBoundaryViolation(file, specifier.replace('#', '#worker/')),
+		).toBe(violation)
+	}
+})

@@ -8,7 +8,7 @@ import {
 	buildEmailClaimReleaseEmail,
 } from '#app/email/messages.ts'
 import { consumeDeletedAccountReleaseToken } from '#worker/identity/deleted-account-identity-release.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import {
 	countRecentEmailClaimReleases,
 	releaseAccountEmailClaim,

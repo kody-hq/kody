@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { resolveTransactionalEmailConfig } from './sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 
 test('resolveTransactionalEmailConfig derives link hosts from the sending domain', () => {
 	expect(

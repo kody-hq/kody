@@ -19934,6 +19934,353 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCredentialSupplierReportOutput = {\n\trunId: string\n\tcomplete: boolean\n\tcounts: {\n\tpackagesCallingCredentialVisitor: number\n\tappsWithVisitorNeeds: number\n\tpackagesWithOwnerCredentialForVisitorsNeeds: number\n\townerCredentialForVisitorsNeeds: number\n\tpackagesSkipped: number\n\tpersonalMappingsOnOwnerCredentialForVisitorsNeeds: number\n\tenablementMappingsOnOwnerCredentialForVisitorsNeeds: number\n}\n}"
 				},
 				{
+					"name": "adminPackageCredentialSupplierInventory",
+					"domain": "admin",
+					"description": "Site-admin, read-only readiness counts for package credential suppliers. Compares serving and latest published manifests and stored closures, inventories legacy visitor needs and publisher mappings, and never recovers or writes snapshots. Sum page counts and pass nextCursor unchanged until complete. No package or credential identifiers are returned.",
+					"keywords": [
+						"admin",
+						"package",
+						"credential",
+						"supplier",
+						"visitor",
+						"inventory"
+					],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"cursor": {
+								"default": 0,
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"limit": {
+								"default": 5,
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"complete": {
+								"type": "boolean"
+							},
+							"nextCursor": {
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"counts": {
+								"type": "object",
+								"properties": {
+									"packages": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"uniqueVersions": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithServingCommitDifferentFromLatest": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithExplicitSuppliers": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithOwnerAlias": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"packagesWithVisitorNeeds": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"personalMappingsOnPublisherNeeds": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"triggerMappingsOnPublisherNeeds": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"serving": {
+										"type": "object",
+										"properties": {
+											"versions": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithExplicitSuppliers": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"executorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"publisherNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"ownerAliasNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithVisitorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCredentialNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithDirectVisitorNeedCalls": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityCallScanUnchecked": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"manifestUnavailable": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureMissing": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureInvalid": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closuresWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithMissingClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithIncompleteClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											}
+										},
+										"required": [
+											"versions",
+											"versionsWithExplicitSuppliers",
+											"executorNeeds",
+											"publisherNeeds",
+											"versionsWithOwnerAlias",
+											"ownerAliasNeeds",
+											"versionsWithVisitorNeeds",
+											"visitorCredentialNeeds",
+											"visitorCapabilityNeeds",
+											"versionsWithDirectVisitorNeedCalls",
+											"visitorCapabilityCallScanUnchecked",
+											"manifestUnavailable",
+											"closureMissing",
+											"closureInvalid",
+											"closuresWithOwnerAlias",
+											"supplierVersionsWithMissingClosure",
+											"supplierVersionsWithIncompleteClosure"
+										],
+										"additionalProperties": false
+									},
+									"latest": {
+										"type": "object",
+										"properties": {
+											"versions": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithExplicitSuppliers": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"executorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"publisherNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"ownerAliasNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithVisitorNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCredentialNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityNeeds": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"versionsWithDirectVisitorNeedCalls": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"visitorCapabilityCallScanUnchecked": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"manifestUnavailable": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureMissing": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closureInvalid": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"closuresWithOwnerAlias": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithMissingClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											},
+											"supplierVersionsWithIncompleteClosure": {
+												"type": "integer",
+												"minimum": 0,
+												"maximum": 9007199254740991
+											}
+										},
+										"required": [
+											"versions",
+											"versionsWithExplicitSuppliers",
+											"executorNeeds",
+											"publisherNeeds",
+											"versionsWithOwnerAlias",
+											"ownerAliasNeeds",
+											"versionsWithVisitorNeeds",
+											"visitorCredentialNeeds",
+											"visitorCapabilityNeeds",
+											"versionsWithDirectVisitorNeedCalls",
+											"visitorCapabilityCallScanUnchecked",
+											"manifestUnavailable",
+											"closureMissing",
+											"closureInvalid",
+											"closuresWithOwnerAlias",
+											"supplierVersionsWithMissingClosure",
+											"supplierVersionsWithIncompleteClosure"
+										],
+										"additionalProperties": false
+									}
+								},
+								"required": [
+									"packages",
+									"uniqueVersions",
+									"packagesWithServingCommitDifferentFromLatest",
+									"packagesWithExplicitSuppliers",
+									"packagesWithOwnerAlias",
+									"packagesWithVisitorNeeds",
+									"personalMappingsOnPublisherNeeds",
+									"triggerMappingsOnPublisherNeeds",
+									"serving",
+									"latest"
+								],
+								"additionalProperties": false
+							}
+						},
+						"required": [
+							"complete",
+							"nextCursor",
+							"counts"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminPackageCredentialSupplierInventoryInput = {\n\tcursor?: number\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminPackageCredentialSupplierInventoryOutput = {\n\tcomplete: boolean\n\tnextCursor: number | null\n\tcounts: {\n\tpackages: number\n\tuniqueVersions: number\n\tpackagesWithServingCommitDifferentFromLatest: number\n\tpackagesWithExplicitSuppliers: number\n\tpackagesWithOwnerAlias: number\n\tpackagesWithVisitorNeeds: number\n\tpersonalMappingsOnPublisherNeeds: number\n\ttriggerMappingsOnPublisherNeeds: number\n\tserving: {\n\tversions: number\n\tversionsWithExplicitSuppliers: number\n\texecutorNeeds: number\n\tpublisherNeeds: number\n\tversionsWithOwnerAlias: number\n\townerAliasNeeds: number\n\tversionsWithVisitorNeeds: number\n\tvisitorCredentialNeeds: number\n\tvisitorCapabilityNeeds: number\n\tversionsWithDirectVisitorNeedCalls: number\n\tvisitorCapabilityCallScanUnchecked: number\n\tmanifestUnavailable: number\n\tclosureMissing: number\n\tclosureInvalid: number\n\tclosuresWithOwnerAlias: number\n\tsupplierVersionsWithMissingClosure: number\n\tsupplierVersionsWithIncompleteClosure: number\n}\n\tlatest: {\n\tversions: number\n\tversionsWithExplicitSuppliers: number\n\texecutorNeeds: number\n\tpublisherNeeds: number\n\tversionsWithOwnerAlias: number\n\townerAliasNeeds: number\n\tversionsWithVisitorNeeds: number\n\tvisitorCredentialNeeds: number\n\tvisitorCapabilityNeeds: number\n\tversionsWithDirectVisitorNeedCalls: number\n\tvisitorCapabilityCallScanUnchecked: number\n\tmanifestUnavailable: number\n\tclosureMissing: number\n\tclosureInvalid: number\n\tclosuresWithOwnerAlias: number\n\tsupplierVersionsWithMissingClosure: number\n\tsupplierVersionsWithIncompleteClosure: number\n}\n}\n}"
+				},
+				{
 					"name": "adminPackageScopedSecretReport",
 					"domain": "admin",
 					"description": "Read-only count of live package-scoped secrets (scope \"package\", with a value) by org and package, for the credential migration (issue #3375). An unsuffixed legacy secret placeholder reads the package bucket before the user one, so codemod 0010 |scope= findings undercount these; report this next to the 0010 fleet report. Never returns secret names or values. Admin-only; use totals in public text.",

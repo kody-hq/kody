@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { readInviteLinkOptions } from '#app/invite-link-options.ts'
+import { readInviteLinkOptions } from '#worker/orgs/invite-link-options.ts'
 
 const now = Date.parse('2026-01-01T00:00:00.000Z')
 const dayMs = 24 * 60 * 60 * 1000

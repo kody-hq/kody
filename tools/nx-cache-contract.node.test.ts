@@ -13,10 +13,33 @@ import {
 import { expect, test } from 'vitest'
 
 let projectGraph: ReturnType<typeof createProjectGraphAsync> | undefined
-async function getProjectNode(project: string) {
-	projectGraph ??= createProjectGraphAsync()
-	return (await projectGraph).nodes[project] as ProjectGraphProjectNode
+function getProjectGraph() {
+	return (projectGraph ??= createProjectGraphAsync())
 }
+
+async function getProjectNode(project: string) {
+	return (await getProjectGraph()).nodes[project] as ProjectGraphProjectNode
+}
+
+test.each(['platform', 'runtime'])(
+	'%s build tracks and restores its dry-run bundle',
+	async (script) => {
+		const name = `${script}-worker`
+		const node = await getProjectNode(name)
+		const dependencies = (await getProjectGraph()).dependencies[name]?.map(
+			({ target }) => target,
+		)
+		expect(dependencies).toEqual(
+			expect.arrayContaining(['worker', '@kody-internal/shared']),
+		)
+		const build = node.data.targets?.build
+		expect(build?.inputs).toContain('^default')
+		expect(build?.inputs).toContainEqual({ env: 'CLOUDFLARE_ENV' })
+		expect(build?.outputs).toEqual([
+			`{projectRoot}/.wrangler/${script}-dry-run`,
+		])
+	},
+)
 
 async function getTargetPatterns(
 	project: string,
@@ -151,7 +174,6 @@ const suiteDependencyFiles: Record<string, ReadonlyArray<string>> = {
 		'tools/mcp-test-support.ts',
 	],
 	typecheck: [cloudflareMock],
-	build: ['docs/guides/secrets.md', 'vite.config.ts', 'tools/x.ts'],
 }
 
 test('every suite cache hash includes the files the suite reads at run time', async () => {
@@ -211,7 +233,7 @@ test('tools:typecheck cache hash tracks tsc inputs and ignores docs, workflows, 
 	)
 })
 
-test('only suite targets key on CI so typecheck and build artifacts are shared', async () => {
+test('only suite targets key on CI so typecheck artifacts are shared', async () => {
 	const keysOnCi: Record<string, boolean> = {}
 	for (const target of [
 		'test',
@@ -223,7 +245,6 @@ test('only suite targets key on CI so typecheck and build artifacts are shared',
 		'typecheck-src',
 		'typecheck-worker-test',
 		'typecheck-client-test',
-		'build',
 	]) {
 		keysOnCi[target] = includesCiEnv(await getWorkerDeclaredInputs(target))
 	}
@@ -237,8 +258,20 @@ test('only suite targets key on CI so typecheck and build artifacts are shared',
 		'typecheck-src': false,
 		'typecheck-worker-test': false,
 		'typecheck-client-test': false,
-		build: false,
 	})
+})
+
+// The worker build bakes CLOUDFLARE_ENV, KODY_WRANGLER_CONFIG and the deploy
+// commit SHA into its output, and prepare-e2e-env writes the developer's
+// packages/worker/.env. Neither may replay or upload a cached artifact.
+test('worker build and prepare-e2e-env never use the Nx cache', async () => {
+	const project = await getProjectNode('worker')
+	const targets = project.data.targets ?? {}
+	expect(targets.build?.cache).toBe(false)
+	expect(targets['prepare-e2e-env']?.cache).toBe(false)
+	expect(targets['prepare-e2e-env']?.outputs ?? []).not.toContain(
+		'{workspaceRoot}/packages/worker/.env',
+	)
 })
 
 test.each([

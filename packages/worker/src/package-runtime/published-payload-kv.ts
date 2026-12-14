@@ -33,6 +33,7 @@ const publishedPayloadOrphanSeenPrefix = 'published-payload-orphan-seen:v1:'
 const publishedPayloadOrphanCursorTtlSeconds = 7 * 24 * 60 * 60
 
 export class PublishedPayloadLimitError extends Error {}
+export class PublishedPayloadIncompleteError extends Error {}
 
 function chunkManifest(value: unknown): ChunkManifest | null {
 	if (!value || typeof value !== 'object') return null
@@ -286,7 +287,9 @@ async function openChunks(
 				if (index === count) controller.close()
 				else
 					controller.error(
-						new Error('Published payload chunk is missing or incomplete.'),
+						new PublishedPayloadIncompleteError(
+							'Published payload chunk is missing or incomplete.',
+						),
 					)
 			},
 			async cancel(reason) {

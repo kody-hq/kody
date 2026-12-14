@@ -361,7 +361,7 @@ export const mergePackageMergeRequest = createServerFn({ method: 'POST' })
 			{ setResponseStatus },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
-			import('../../src/app/package-merge-requests.ts'),
+			import('#worker/package-capabilities/package-merge-requests.ts'),
 			import('../../src/package-registry/repo.ts'),
 			import('@tanstack/react-start/server'),
 		])
@@ -403,7 +403,7 @@ export const rejectPackageMergeRequest = createServerFn({ method: 'POST' })
 			{ setResponseStatus },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
-			import('../../src/app/package-merge-requests.ts'),
+			import('#worker/package-capabilities/package-merge-requests.ts'),
 			import('../../src/package-registry/repo.ts'),
 			import('@tanstack/react-start/server'),
 		])
@@ -443,7 +443,7 @@ export const updatePackageMergeRequestDescription = createServerFn({
 			{ getSavedPackageByIdInAnyOrg },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
-			import('../../src/app/package-merge-requests.ts'),
+			import('#worker/package-capabilities/package-merge-requests.ts'),
 			import('../../src/package-registry/repo.ts'),
 		])
 		return withWebsiteMutation({}, async (context) => {
@@ -493,7 +493,7 @@ export const openPackageMergeRequestFromWebsite = createServerFn({
 			{ setResponseStatus },
 		] = await Promise.all([
 			import('./mutation-context.ts'),
-			import('../../src/app/package-merge-requests.ts'),
+			import('#worker/package-capabilities/package-merge-requests.ts'),
 			import('../../src/package-registry/repo.ts'),
 			import('@tanstack/react-start/server'),
 		])

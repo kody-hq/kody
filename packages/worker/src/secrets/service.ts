@@ -28,7 +28,7 @@ import {
 	normalizeAllowedHosts,
 	parseAllowedHosts,
 	stringifyAllowedHosts,
-} from './allowed-hosts.ts'
+} from '#worker/secrets/allowed-hosts.ts'
 import {
 	decryptSecretValue,
 	encryptSecretValue,

@@ -7,6 +7,7 @@ import { ensureUserStorageBucketsTestSchema } from '#worker/storage-buckets/test
 import {
 	storageRunnerRpc,
 	storageRunnerTransferStub,
+	type StorageRunnerTransferStub,
 } from '#worker/storage-runner.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { ensureUsageRollupsTestSchema } from '#worker/usage/test-schema.ts'
@@ -279,4 +280,212 @@ test('the transfer emptiness probe detects a SQL-only store with no rows', async
 		writable: true,
 	})
 	await expect(isOwnerStorageEmpty(input)).resolves.toBe(false)
+})
+
+test('copyOwnerStorage keeps user columns, row identity, sequences, and generated values', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const source = storageRunnerRpc({ env, userId: fromUserId, storageId })
+	const write = (query: string) => source.sqlQuery({ query, writable: true })
+	await write('create table legacy (__kody_rowid integer, body text)')
+	await write(`insert into legacy values (42, 'a'), (7, 'b')`)
+	await write('create table dup (ROWID integer, body text)')
+	for (let index = 0; index < 9; index += 1) {
+		await write(`insert into dup values (1, 'row ${index}')`)
+	}
+	await write(
+		'create table events (id integer primary key autoincrement, base integer, doubled integer generated always as (base * 2) stored, label text generated always as (base || "!") virtual)',
+	)
+	await write('insert into events (base) values (1), (2), (null)')
+	await write('delete from events where id = 3')
+
+	await expect(
+		copyOwnerStorage({ env, fromUserId, toUserId, storageId }),
+	).resolves.toMatchObject({ sqlRows: { dup: 9, events: 2, legacy: 2 } })
+
+	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
+	const dump = async (
+		runner: typeof source,
+		table: string,
+	): Promise<Array<unknown>> =>
+		(
+			await runner.sqlQuery({
+				query: `select _rowid_ as rid, * from ${table} order by 1`,
+			})
+		).rows
+	for (const table of ['legacy', 'dup', 'events']) {
+		expect(await dump(target, table)).toEqual(await dump(source, table))
+	}
+	expect(await dump(target, 'legacy')).toEqual([
+		{ rid: 1, __kody_rowid: 42, body: 'a' },
+		{ rid: 2, __kody_rowid: 7, body: 'b' },
+	])
+	await target.sqlQuery({
+		query: 'insert into events (base) values (5)',
+		writable: true,
+	})
+	await expect(
+		target.sqlQuery({ query: 'select id, doubled from events where base = 5' }),
+	).resolves.toMatchObject({ rows: [{ id: 4, doubled: 10 }] })
+})
+
+function overrideStorageRunnerMethod(
+	targetId: DurableObjectId,
+	method: string,
+	override: (
+		stub: StorageRunnerTransferStub,
+		payload: never,
+	) => Promise<unknown>,
+) {
+	return {
+		idFromName: (name: string) => env.STORAGE_RUNNER.idFromName(name),
+		get: (id: DurableObjectId) => {
+			const stub = env.STORAGE_RUNNER.get(id)
+			if (!id.equals(targetId)) return stub
+			const transfer = stub as unknown as StorageRunnerTransferStub
+			return new Proxy(stub, {
+				get(stubTarget, property) {
+					if (property === method) {
+						return (payload: never) => override(transfer, payload)
+					}
+					if (typeof property !== 'string' || property === 'then') {
+						return undefined
+					}
+					return (...args: Array<unknown>) =>
+						(
+							stubTarget as unknown as Record<
+								string,
+								(...args: Array<unknown>) => unknown
+							>
+						)[property]!(...args)
+				},
+			})
+		},
+	} as unknown as typeof env.STORAGE_RUNNER
+}
+
+test('copyOwnerStorage fails when the target drops copied rowids', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const targetId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(toUserId, storageId),
+	)
+	const olderTarget = overrideStorageRunnerMethod(
+		targetId,
+		'stageSqlRows',
+		async (
+			stub,
+			payload: Parameters<StorageRunnerTransferStub['stageSqlRows']>[0],
+		) => {
+			await stub.stageSqlRows({ ...payload, rowids: null })
+			return { ok: true }
+		},
+	)
+
+	await expect(
+		copyOwnerStorage({
+			env: { STORAGE_RUNNER: olderTarget },
+			fromUserId,
+			toUserId,
+			storageId,
+		}),
+	).rejects.toThrow(/dropped rowids for notes/)
+})
+
+test('copyOwnerStorage replays DDL that ran on the source during the KV copy', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const sourceRpc = storageRunnerRpc({ env, userId: fromUserId, storageId })
+	const sourceId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(fromUserId, storageId),
+	)
+	let altered = false
+	const runner = overrideStorageRunnerMethod(
+		sourceId,
+		'exportStorage',
+		async (
+			stub,
+			payload: Parameters<StorageRunnerTransferStub['exportStorage']>[0],
+		) => {
+			const page = await stub.exportStorage(payload)
+			if (!altered) {
+				altered = true
+				await sourceRpc.sqlQuery({
+					query: 'create index notes_updated on notes (updated)',
+					writable: true,
+				})
+			}
+			return page
+		},
+	)
+
+	await copyOwnerStorage({
+		env: { STORAGE_RUNNER: runner },
+		fromUserId,
+		toUserId,
+		storageId,
+	})
+
+	const target = storageRunnerRpc({ env, userId: toUserId, storageId })
+	const indexes = await target.sqlQuery({
+		query: "select name from sqlite_master where type = 'index' and name = ?",
+		params: ['notes_updated'],
+	})
+	expect(indexes.rows).toEqual([{ name: 'notes_updated' }])
+})
+
+test('copyOwnerStorage accepts an older target when nothing needed acknowledging', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const targetId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(toUserId, storageId),
+	)
+	const olderTarget = overrideStorageRunnerMethod(
+		targetId,
+		'finishSqlImport',
+		async (
+			stub,
+			payload: Parameters<StorageRunnerTransferStub['finishSqlImport']>[0],
+		) => {
+			await stub.finishSqlImport(payload)
+			return { ok: true }
+		},
+	)
+
+	await expect(
+		copyOwnerStorage({
+			env: { STORAGE_RUNNER: olderTarget },
+			fromUserId,
+			toUserId,
+			storageId,
+		}),
+	).resolves.toMatchObject({ kvEntries: 205 })
+})
+
+test('copyOwnerStorage refuses rowid-table pages from an older source', async () => {
+	const { fromUserId, toUserId, storageId } = await seedSource()
+	const sourceId = env.STORAGE_RUNNER.idFromName(
+		storageRunnerDurableObjectName(fromUserId, storageId),
+	)
+	const olderSource = overrideStorageRunnerMethod(
+		sourceId,
+		'exportSqlRows',
+		async (
+			stub,
+			payload: Parameters<StorageRunnerTransferStub['exportSqlRows']>[0],
+		) => {
+			const { rowids, ...page } = await stub.exportSqlRows(payload)
+			if (!rowids) return page
+			return {
+				...page,
+				columns: ['rowid', ...page.columns],
+				rows: page.rows.map((row, index) => [rowids[index]!, ...row]),
+			}
+		},
+	)
+
+	await expect(
+		copyOwnerStorage({
+			env: { STORAGE_RUNNER: olderSource },
+			fromUserId,
+			toUserId,
+			storageId,
+		}),
+	).rejects.toThrow(/sent notes rows without rowids/)
 })

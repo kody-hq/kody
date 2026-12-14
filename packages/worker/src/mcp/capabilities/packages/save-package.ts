@@ -37,7 +37,7 @@ import {
 	PackageMergeRequestReadyError,
 	syncArtifactSourceSnapshot,
 } from '#worker/repo/source-sync.ts'
-import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
+import { openPackageMergeRequest } from '#worker/package-capabilities/package-merge-requests.ts'
 import { routes } from '#universal/routes.ts'
 import {
 	deleteEntitySource,

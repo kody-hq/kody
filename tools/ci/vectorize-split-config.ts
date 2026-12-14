@@ -1,9 +1,5 @@
 /**
- * Generated-config handling for the decision 0047 Vectorize split. The
- * committed wrangler configs declare `CAPABILITY_VECTOR_INDEX_0..N-1` and the
- * `CAPABILITY_VECTOR_INDEX_LAYOUT` var. While the layout is `single` the split
- * bindings are dropped from the generated config, so no split index has to
- * exist; any other layout keeps them and deploy tooling ensures each index.
+ * Generate the decision 0047 split bindings only for an explicit opt-in.
  */
 type JsonRecord = Record<string, unknown>
 
@@ -12,7 +8,8 @@ export const splitVectorIndexCount = 16
 export const vectorIndexLayoutVar = 'CAPABILITY_VECTOR_INDEX_LAYOUT'
 const vectorIndexLayouts = ['single', 'backfill', 'split'] as const
 type VectorIndexLayout = (typeof vectorIndexLayouts)[number]
-const splitBindingPattern = /^CAPABILITY_VECTOR_INDEX_(\d+)$/
+const indexBinding = 'CAPABILITY_VECTOR_INDEX'
+const splitBindingPattern = /^CAPABILITY_VECTOR_INDEX_\d+$/
 
 function envRecord(config: JsonRecord, envName: string): JsonRecord {
 	const envs = config.env as Record<string, JsonRecord> | undefined
@@ -34,24 +31,21 @@ function parseVectorIndexLayout(raw: unknown): VectorIndexLayout {
 	return layout
 }
 
-function splitEntries(env: JsonRecord) {
-	const vectorize = Array.isArray(env.vectorize)
-		? (env.vectorize as Array<JsonRecord>)
-		: []
-	return vectorize.flatMap((entry) => {
-		const match =
-			typeof entry.binding === 'string'
-				? splitBindingPattern.exec(entry.binding)
-				: null
-		return match ? [{ entry, shard: Number(match[1]) }] : []
-	})
+function vectorEntries(env: JsonRecord) {
+	return (env.vectorize ?? []) as Array<JsonRecord>
+}
+
+function isSplitEntry(entry: JsonRecord) {
+	return (
+		typeof entry.binding === 'string' && splitBindingPattern.test(entry.binding)
+	)
 }
 
 /**
  * Applies the layout to `env.<envName>` of a generated config. Returns the
  * split index names that must exist (empty for `single`). `layoutOverride`
- * replaces the committed var (preview label); `splitIndexName` renames each
- * split index (per-preview names).
+ * replaces the committed var (preview label); `splitIndexName` names each
+ * split index when the default suffix is not suitable.
  */
 export function applyVectorIndexLayout(input: {
 	config: JsonRecord
@@ -65,33 +59,34 @@ export function applyVectorIndexLayout(input: {
 		input.layoutOverride || vars[vectorIndexLayoutVar],
 	)
 	env.vars = { ...vars, [vectorIndexLayoutVar]: layout }
-	const entries = splitEntries(env)
-	if (layout === 'single') {
-		env.vectorize = (env.vectorize as Array<JsonRecord>).filter(
-			(entry) => !entries.some((split) => split.entry === entry),
-		)
-		return { layout, splitIndexNames: [] }
-	}
-	if (entries.length === 0) {
+	const entries = vectorEntries(env).filter((entry) => !isSplitEntry(entry))
+	env.vectorize = entries
+	if (layout === 'single') return { layout, splitIndexNames: [] }
+	const primaryName = entries.find(
+		(entry) => entry.binding === indexBinding,
+	)?.index_name
+	if (typeof primaryName !== 'string' || !primaryName) {
 		throw new Error(
-			`${vectorIndexLayoutVar}=${layout} needs CAPABILITY_VECTOR_INDEX_<n> bindings in env.${input.envName}.vectorize.`,
+			`${vectorIndexLayoutVar}=${layout} needs a named ${indexBinding} binding in env.${input.envName}.vectorize.`,
 		)
 	}
-	const splitIndexNames = entries.map(({ entry, shard }) => {
-		if (input.splitIndexName) entry.index_name = input.splitIndexName(shard)
-		if (typeof entry.index_name !== 'string' || !entry.index_name) {
-			throw new Error(`${String(entry.binding)} has no index_name.`)
-		}
-		return entry.index_name
-	})
+	const splitIndexNames = Array.from(
+		{ length: splitVectorIndexCount },
+		(_, shard) => {
+			const indexName =
+				input.splitIndexName?.(shard) ?? `${primaryName}-${shard}`
+			entries.push({
+				binding: `${indexBinding}_${shard}`,
+				index_name: indexName,
+			})
+			return indexName
+		},
+	)
 	return { layout, splitIndexNames }
 }
 
 /**
- * Platform and runtime declare the same split bindings as the main worker and
- * must route with the same layout. Copies the main layout var and drops the
- * split bindings the main generated config dropped, so resource copying does
- * not demand bindings that a `single` layout intentionally removed.
+ * Platform and runtime route to the same index layout as the origin.
  */
 export function alignSplitVectorEntriesWithMain(input: {
 	workerEnv: JsonRecord
@@ -104,16 +99,10 @@ export function alignSplitVectorEntriesWithMain(input: {
 			mainVars[vectorIndexLayoutVar],
 		),
 	}
-	const mainBindings = new Set(
-		splitEntries(input.mainEnv).map(({ entry }) => entry.binding),
-	)
-	const workerSplit = splitEntries(input.workerEnv)
-	if (workerSplit.length === 0) return
-	input.workerEnv.vectorize = (
-		input.workerEnv.vectorize as Array<JsonRecord>
-	).filter((entry) =>
-		workerSplit.every(
-			(split) => split.entry !== entry || mainBindings.has(entry.binding),
-		),
-	)
+	input.workerEnv.vectorize = [
+		...vectorEntries(input.workerEnv).filter((entry) => !isSplitEntry(entry)),
+		...vectorEntries(input.mainEnv)
+			.filter(isSplitEntry)
+			.map((entry) => ({ ...entry })),
+	]
 }

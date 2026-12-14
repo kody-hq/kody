@@ -59,7 +59,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.getSavedPackageById(...args),
 }))
 
-vi.mock('#worker/app/package-merge-requests.ts', () => ({
+vi.mock('#worker/package-capabilities/package-merge-requests.ts', () => ({
 	openPackageMergeRequest: (...args: Array<unknown>) =>
 		mockModule.openPackageMergeRequest(...args),
 }))

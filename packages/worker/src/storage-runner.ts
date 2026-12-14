@@ -234,12 +234,15 @@ export type StorageRunnerTransferStub = {
 		pageSize?: number
 	}) => Promise<StorageSqlRowsPage>
 	stageSqlRows: (
-		payload: StorageSqlStagedTable & { rows: Array<Array<DumpSqlValue>> },
-	) => Promise<{ ok: true }>
+		payload: StorageSqlStagedTable & {
+			rows: Array<Array<DumpSqlValue>>
+			rowids?: Array<number> | null
+		},
+	) => Promise<{ ok: true; rowidsStaged?: number }>
 	finishSqlImport: (payload: {
 		objects: Array<StorageSqlSchemaObject>
 		tables: Array<StorageSqlStagedTable>
-	}) => Promise<{ ok: true }>
+	}) => Promise<{ ok: true; sequencesWritten?: number }>
 	countSqlRows: () => Promise<Record<string, number>>
 	freezeForTransfer: (payload: { ttlMs: number }) => Promise<{ ok: true }>
 	unfreezeForTransfer: () => Promise<{ ok: true }>

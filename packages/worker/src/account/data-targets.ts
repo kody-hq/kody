@@ -1211,7 +1211,9 @@ export type UserScopedTargetMatch = {
 		  }
 }
 
-function resolveUserScopedTargetTable(target: UserScopedDataTarget): string {
+export function resolveUserScopedTargetTable(
+	target: UserScopedDataTarget,
+): string {
 	switch (target.kind) {
 		case 'mcp_memory_suppression': {
 			return 'mcp_memory_conversation_suppressions'

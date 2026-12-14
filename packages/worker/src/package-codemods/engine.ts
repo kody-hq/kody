@@ -40,7 +40,7 @@ import {
 	closeKodyPackageMergeRequest,
 	openKodyPackageMergeRequest,
 	recordKodyPackageMergeRequestHistory,
-} from '#worker/app/package-merge-requests.ts'
+} from '#worker/package-capabilities/package-merge-requests.ts'
 import { sourceSyncSessionIdPrefix } from '#worker/repo/repo-session-due.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { publishedPublishChecksAreCurrent } from '#worker/package-runtime/published-runtime-artifacts.ts'

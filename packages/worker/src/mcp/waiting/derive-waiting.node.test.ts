@@ -10,7 +10,7 @@ import type { McpMemoryRow } from '#mcp/memory/types.ts'
 import type * as secretsService from '#worker/secrets/service.ts'
 import type { ListedSecret } from '#worker/secrets/types.ts'
 import type * as guildMembership from '#worker/discord/guild-membership.ts'
-import type * as packageViewerAccess from '#worker/app/package-viewer-access.ts'
+import type * as packageViewerAccess from '#worker/authorization/package-viewer-access.ts'
 import type { EffectivePermissions } from '#worker/authorization/authorize.ts'
 import type * as hubClient from '#worker/mcp-client/hub-client.ts'
 import type * as mcpSettings from '#worker/mcp-client/settings-service.ts'
@@ -81,16 +81,19 @@ const ownerAccess = vi.hoisted((): EffectivePermissions => ({
 	credentialScopes: null,
 }))
 
-vi.mock('#worker/app/package-viewer-access.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof packageViewerAccess>()
-	return {
-		...actual,
-		loadSavedPackageViewerAccess: async () => {
-			const access = mockModule.viewerAccess()
-			return access ? ({ access } as never) : null
-		},
-	}
-})
+vi.mock(
+	'#worker/authorization/package-viewer-access.ts',
+	async (importOriginal) => {
+		const actual = await importOriginal<typeof packageViewerAccess>()
+		return {
+			...actual,
+			loadSavedPackageViewerAccess: async () => {
+				const access = mockModule.viewerAccess()
+				return access ? ({ access } as never) : null
+			},
+		}
+	},
+)
 
 vi.mock('#worker/mcp-client/settings-service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof mcpSettings>()

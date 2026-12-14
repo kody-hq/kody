@@ -35,7 +35,7 @@ import {
 import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
 import { needsPackageAppRunConsentForPerson } from '#app/package-app-run-consent.ts'
 import { buildPackageAppRunConsentUrl } from '#worker/app-visit/run-consent-url.ts'
-import { viewerCanExecutePackageApp } from '#app/package-viewer-access.ts'
+import { viewerCanExecutePackageApp } from '#worker/authorization/package-viewer-access.ts'
 import {
 	redirectToLogin,
 	redirectToLoginWhenUnauthenticated,

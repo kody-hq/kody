@@ -12,7 +12,7 @@ import {
 import {
 	inviteLinkUrl,
 	readInviteLinkOptions,
-} from '#worker/app/invite-link-options.ts'
+} from '#worker/orgs/invite-link-options.ts'
 import {
 	authorize,
 	computeEffectivePermissions,

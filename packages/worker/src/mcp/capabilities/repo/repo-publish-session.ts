@@ -25,7 +25,7 @@ import {
 	loadAppAccessApprovalNotice,
 	loadHeldForApprovalPublishStatus,
 } from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
-import { openPackageMergeRequest } from '#worker/app/package-merge-requests.ts'
+import { openPackageMergeRequest } from '#worker/package-capabilities/package-merge-requests.ts'
 import { routes } from '#universal/routes.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'

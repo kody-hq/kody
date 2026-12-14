@@ -15,6 +15,10 @@ const workerConfigPaths = [
 	'packages/runtime-worker/wrangler.jsonc',
 	'packages/platform-worker/wrangler.jsonc',
 ]
+const expectedSplitBindings = Array.from(
+	{ length: splitVectorIndexCount },
+	(_, shard) => `CAPABILITY_VECTOR_INDEX_${shard}`,
+)
 
 function splitBindings(env: JsonRecord | undefined) {
 	return ((env?.vectorize ?? []) as Array<JsonRecord>)
@@ -27,11 +31,7 @@ function generatedConfig(layout?: string): JsonRecord {
 		env: {
 			preview: {
 				vars: layout === undefined ? {} : { [vectorIndexLayoutVar]: layout },
-				vectorize: [
-					{ binding: 'CAPABILITY_VECTOR_INDEX', index_name: 'main' },
-					{ binding: 'CAPABILITY_VECTOR_INDEX_0', index_name: 'split-0' },
-					{ binding: 'CAPABILITY_VECTOR_INDEX_1', index_name: 'split-1' },
-				],
+				vectorize: [{ binding: 'CAPABILITY_VECTOR_INDEX', index_name: 'main' }],
 			},
 		},
 	}
@@ -41,17 +41,16 @@ function previewEnv(config: JsonRecord) {
 	return (config.env as Record<string, JsonRecord>).preview!
 }
 
-test('every committed worker config declares the same split bindings and starts single', async () => {
-	const expected = Array.from(
-		{ length: splitVectorIndexCount },
-		(_, shard) => `CAPABILITY_VECTOR_INDEX_${shard}`,
-	)
+test('every committed worker config declares only the active Vectorize binding', async () => {
 	for (const configPath of workerConfigPaths) {
 		const config = parseJsonc<{ env: Record<string, JsonRecord> }>(
 			await readFile(configPath, 'utf8'),
 		)
 		for (const envName of ['production', 'preview']) {
-			expect.soft(splitBindings(config.env[envName])).toEqual(expected)
+			const vectorize = config.env[envName]?.vectorize as Array<JsonRecord>
+			expect
+				.soft(vectorize.map(({ binding }) => binding))
+				.toEqual(['CAPABILITY_VECTOR_INDEX'])
 		}
 	}
 	const main = parseJsonc<{ env: Record<string, JsonRecord> }>(
@@ -63,7 +62,7 @@ test('every committed worker config declares the same split bindings and starts 
 	}
 })
 
-test('single drops split bindings, other layouts keep and rename them', () => {
+test('only an opt-in layout generates split bindings', () => {
 	const single = generatedConfig('single')
 	expect(
 		applyVectorIndexLayout({ config: single, envName: 'preview' }),
@@ -85,8 +84,11 @@ test('single drops split bindings, other layouts keep and rename them', () => {
 		}),
 	).toEqual({
 		layout: 'split',
-		splitIndexNames: ['kody-pr-1-vectors-0', 'kody-pr-1-vectors-1'],
+		splitIndexNames: expectedSplitBindings.map(
+			(_, shard) => `kody-pr-1-vectors-${shard}`,
+		),
 	})
+	expect(splitBindings(previewEnv(split))).toEqual(expectedSplitBindings)
 	expect(previewEnv(split).vars).toEqual({ [vectorIndexLayoutVar]: 'split' })
 
 	expect(() =>
@@ -109,15 +111,16 @@ test('platform and runtime follow the main layout and split bindings', () => {
 	expect(worker.vars).toEqual({ [vectorIndexLayoutVar]: 'single' })
 
 	const backfill = generatedConfig('backfill')
-	applyVectorIndexLayout({ config: backfill, envName: 'preview' })
+	expect(
+		applyVectorIndexLayout({ config: backfill, envName: 'preview' })
+			.splitIndexNames,
+	).toEqual(expectedSplitBindings.map((_, shard) => `main-${shard}`))
 	const kept = previewEnv(generatedConfig())
 	alignSplitVectorEntriesWithMain({
 		workerEnv: kept,
 		mainEnv: previewEnv(backfill),
 	})
-	expect(splitBindings(kept)).toEqual([
-		'CAPABILITY_VECTOR_INDEX_0',
-		'CAPABILITY_VECTOR_INDEX_1',
-	])
+	expect(splitBindings(kept)).toEqual(expectedSplitBindings)
+	expect(kept.vectorize).toEqual(previewEnv(backfill).vectorize)
 	expect(kept.vars).toEqual({ [vectorIndexLayoutVar]: 'backfill' })
 })

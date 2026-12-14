@@ -6,7 +6,7 @@ import {
 	deferAuditEvent,
 } from '#worker/audit-log.ts'
 import { renderTransactionalEmail } from '#app/email/template.ts'
-import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
+import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { sendNewsletterConfirmationEmail } from '#worker/email/system-outbound.ts'
 import { sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { checkPublicFormProtection } from '#app/public-form-protection.ts'

@@ -16,7 +16,7 @@ import { orgRoleLabel } from '#universal/org-pages.ts'
 import {
 	inviteLinkUrl,
 	readInviteLinkOptions,
-} from '#app/invite-link-options.ts'
+} from '#worker/orgs/invite-link-options.ts'
 import { computeEffectivePermissions } from '#worker/authorization/authorize.ts'
 import {
 	inviteRoleDenial,

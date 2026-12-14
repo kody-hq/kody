@@ -860,7 +860,7 @@ test('apply preflight does not export storage and sequential job copies retain o
 	expect(probes).toHaveLength(2 * (26 + 9))
 	expect(exports).toHaveLength(26)
 	expect(new Set(exports).size).toBe(26)
-	expect(schemas).toEqual(exports)
+	expect(schemas).toEqual(exports.flatMap((id) => [id, id]))
 	expect(peakPendingBytes).toBe(payloadBytes)
 	expect(pendingBytes).toBe(0)
 	expect(applied.failure).toMatchObject({

@@ -55,7 +55,7 @@ import {
 } from '#worker/package-capabilities/security-audit-next-step.ts'
 import { packageSecurityAuditRecordOperation } from '#universal/package-security-audit-prompt.ts'
 import { packageSummarySchema, toPackageSummary } from './shared.ts'
-import { runProtectedMainMigrationForPackage } from '#worker/app/package-merge-requests.ts'
+import { runProtectedMainMigrationForPackage } from '#worker/package-capabilities/package-merge-requests.ts'
 
 const securityAuditNextStepSchema = z.object({
 	next_step: z.string(),
