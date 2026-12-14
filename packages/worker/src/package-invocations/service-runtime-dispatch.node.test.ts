@@ -405,6 +405,13 @@ test('cross-org delivery cannot queue on an offline execution context', async ()
 		},
 	})
 	const settings: Array<unknown> = []
+	const ownerId = ownerIdFromStored(subscriber.userId)
+	const savedPackage = {
+		...subscriber,
+		userId: ownerId,
+		hasSkills: false,
+		lockedAt: null,
+	}
 	repoMockModule.runBundledModuleWithRegistry.mockImplementation(
 		async (
 			_env,
@@ -422,11 +429,11 @@ test('cross-org delivery cannot queue on an offline execution context', async ()
 			env: createEnv(db),
 			baseUrl: 'https://kody.dev',
 			actor: {
-				orgId: subscriber.userId,
+				orgId: ownerId,
 				sourceId: 'test',
 				request: { kind: 'platform-event', sourceId: 'test' },
 			},
-			savedPackage: subscriber,
+			savedPackage,
 			invocationName: `subscription:${messageCreated}`,
 			moduleSelector: { kind: 'subscription', topic: messageCreated },
 			idempotencyKey: `offline-queue:${disallowOfflineQueue}`,
