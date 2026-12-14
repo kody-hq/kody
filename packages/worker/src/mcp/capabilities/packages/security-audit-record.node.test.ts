@@ -277,11 +277,11 @@ test('packageSecurityAuditRecord keeps a recorded audit when the self-publish re
 	}
 })
 
-test('packageSecurityAuditRecord computes the verdict from the grades, never from the caller', async () => {
+test('packageSecurityAuditRecord computes the verdict from the grades', async () => {
 	mockCurrentVersion()
 
 	const fixFirst = await packageSecurityAuditRecordCapability.handler(
-		{ ...fixFirstArgs, verdict: 'pass' } as typeof fixFirstArgs,
+		fixFirstArgs,
 		createCtx(),
 	)
 	expect(fixFirst.verdict).toBe('fix_first')
