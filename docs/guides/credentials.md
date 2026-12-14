@@ -5,11 +5,11 @@ summary:
   What a Kody credential is and every kind it comes in (Key, OAuth, MCP server,
   URL, login, signing), how scoped `credential(key)` clients place a value at
   the network boundary, how packages declare needs in `kody.credentials`
-  (including publisher and executor credential needs that app visitors fill with
-  `credential.visitor(key)`), how callers pick between credential IDs with call
-  maps, the `credential_ambiguous` / `credential_unbound` errors, and webhook
-  verification. Load this when someone asks how credentials work, which kind to
-  use, or why a credential did not resolve.
+  (including publisher and executor credential recipes, using
+  `credential.visitor(key)` for visitors), how callers pick between credential
+  IDs with call maps, the `credential_ambiguous` / `credential_unbound` errors,
+  and webhook verification. Load this when someone asks how credentials work,
+  which kind to use, or why a credential did not resolve.
 category: platform
 ---
 
@@ -29,6 +29,42 @@ need to a saved credential ID. Code requests an operation through
 
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: declare, map, and
 > lock credentials
+
+## App credential recipes
+
+Put the JSON snippet inside `kody.credentials` in `package.json`. Import
+`{ credential, hasScope }` from `kody:runtime` in your server handler. The
+examples use Keys (`kind: "secret"`); set the saved Key's provider to match the
+need key or add a matching `provider` to the need.
+
+| I want…                                    | Add to `kody.credentials`                                                         | In the app's request handler                                                                           |
+| ------------------------------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Public app using my Key**                | `"shared-api": { "kind": "secret", "supplier": "publisher" }`                     | `const api = await credential("shared-api")`                                                           |
+| **Public app with optional visitor login** | `"personal-api": { "kind": "secret", "supplier": "executor", "required": false }` | `const api = hasScope(request, "need:personal-api") ? await credential.visitor("personal-api") : null` |
+| **Private app using the visitor's Key**    | `"personal-api": { "kind": "secret", "supplier": "executor", "required": true }`  | `const api = await credential.visitor("personal-api")`                                                 |
+
+- **Public, publisher Key:** Map the need to the publisher org's Key ID in the
+  package's **Credentials** tab, approve the destination host, and
+  [approve internet-visible serving](../contributing/internet-visible-packages.md)
+  with access to that credential.
+- **Public, optional login:** Use
+  [optional Sign in with Kody](./package-apps.md#auth-with-kody-oauth). The
+  visitor can pick a Key at consent or skip it. With no scope, show the public
+  view; use a separate publisher need if that view needs your Key. A signed-in
+  visitor without an app grant is offered consent.
+- **Private, visitor Key:** Keep the app private and use
+  [required sign-in](./package-apps.md#auth-with-kody-oauth). Give the visitor
+  app Use access; they pick their Key at consent before the app runs.
+
+Use the resulting client with `api.fetch(url)` on an approved HTTPS host.
+Executor needs declared this way already have a `need:<key>` scope; no
+`kody.app.visitorNeeds` entry is needed.
+
+**Direct run vs. app:** For the same executor need, a direct package run uses
+`credential("personal-api")`. In an app that call fails with
+`credential_denied`; use `credential.visitor("personal-api")`. The
+[visitor resolver](../../packages/worker/src/credentials/credential-client.ts)
+uses only the visitor's grant, not the publisher's Key.
 
 ## The kinds
 
@@ -86,13 +122,11 @@ const approvalUrl = secrets.find(
 ```
 
 `secretSet` also accepts `requested_hosts` when saving a Key. Pass exact
-hostnames, not wildcards, ports, or paths. The
-[`secretSet` and `secretList` contract tests](../../packages/worker/src/mcp/capabilities/secrets/secret-set-package-target.node.test.ts#L145-L237)
-show that `requested_hosts` does not change `allowed_hosts`; Kody uses it to
-build the review link, including the owning package or session ID when scoped.
-If the result has no `host_approval_url`, follow its `host_approval_hint`.
-[URL credentials return a hint instead of a link](../../packages/worker/src/mcp/capabilities/secrets/opt-in-credential-fields.node.test.ts#L152-L183)
-even with `requested_hosts`.
+hostnames, not wildcards, ports, or paths. Kody uses `requested_hosts` to build
+the review link, including the owning package or session ID when scoped. It does
+not change `allowed_hosts`. If the result has no `host_approval_url`, follow its
+`host_approval_hint`. URL credentials return a hint instead of a link even with
+`requested_hosts`.
 
 Use **Edit hosts** to update the list separately from the Key value.
 [Host review applies additions and removals to the stored lists](../../packages/worker/src/secrets/repo.ts)
@@ -142,8 +176,7 @@ Check `pending_secret_package_approvals` after save or publish. Prefer
 source review supports adoption, `communityForkAdopt` returns an owner-only
 adoption link instead. Publishing can succeed with a warning even though runtime
 denies a Key; wait for approval or adoption, then test a read-only export via a
-static package import. Legacy mounts resolve on the package's own job, app,
-subscription, or HTTP surface.
+static package import.
 
 ### Approve an exact request
 
@@ -158,10 +191,9 @@ checks the placement for approved body or path fields.
 For org Keys,
 `kody api credentialPlacementApprovalLink --params '{"name":"partnerKey","parts":["body"],"hosts":["api.example.com"]}'`
 returns a review link. The placement handler requires Write. A
-`scope=package&packageId=<package-id>` link
-[targets the package's own Key](../../packages/worker/src/credentials/secret-placeholder-request-placement-package-scope.node.test.ts).
-If the error gives a link to
-`/@<org>/-/credentials/<credential>#fill-placement`, use that form.
+`scope=package&packageId=<package-id>` link targets the package's own Key. If
+the error gives a link to `/@<org>/-/credentials/<credential>#fill-placement`,
+use that form.
 
 <a id="scoped-clients-credentialkey"></a>
 
@@ -239,14 +271,6 @@ Omit `kind` to accept a matching Key, OAuth connection, or Login. Name the kind
 for signing, MCP, URL, or provider-specific OAuth. For two named accounts from
 the same provider, use two need keys with the same `provider`.
 
-For legacy runtime names, `prefix: true` on `google` covers `google` and
-`google-work`, not `googlework`; it works with no kind, `secret`, or `oauth`.
-`credential(key)` still takes the exact key. The
-[stamp tests](../../packages/worker/src/credentials/credential-stamp.node.test.ts)
-and
-[runtime enforcement](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)
-define which names are accepted.
-
 Hosts and inject belong to the credential. A need's optional `placement` sets
 the initial fill placement of a new package-scoped Key with that name.
 Disconnect preserves the existing setting; delete then recreate uses the current
@@ -261,13 +285,12 @@ Without a supplier, ordinary [mapping order](#picking-a-credential) applies.
 | `publisher` | Publisher's org default only; no per-person or trigger overrides | `credential("key")`         |
 | `executor`  | Visitor's live Sign in with Kody grant (`need:<key>`)            | `credential.visitor("key")` |
 
-Executor selection never falls back to the publisher, defaults, or automatic
-matching. Kody rechecks Use each call. An app's plain `credential("key")`
-returns `credential_denied` for an executor slot; an absent grant mapping
-returns `credential_unbound`. On direct runs, use plain `credential("key")` to
-resolve the executor's own credential. Required executor needs are the default:
-the app waits for consent; direct runs fail before execution with
-`credential_required`. Only executor slots accept `required: false`.
+For setup, start with the [app recipes](#app-credential-recipes). App executor
+selection uses only the visitor's grant mapping and rechecks Use on each call.
+An absent grant mapping returns `credential_unbound`. Executor needs are
+required by default; direct runs without a required credential fail before
+execution with `credential_required`. Only executor slots accept
+`required: false`.
 
 Use `kody.app.visitorNeeds` for capability needs; a credential entry may alias
 an executor need, never a publisher need. Executor needs already get the consent
@@ -279,12 +302,7 @@ In `packageGet`, fix `credentials.invalidSlots` and republish. An unbound need's
 or `credentialMappingPropose` to map by ID. A name alone fills a need only for a
 Key stored for that package, not an org Key locked to it.
 
-### Publisher-supplied credentials in apps
-
-Use `supplier: "publisher"` in authored manifests. The deprecated
-`ownerCredentialForVisitors: true` still works in stored versions and is
-accepted with a warning on publish. Publisher-supplied credentials always act as
-the owning org and cannot be substituted by a visitor. See
+For publisher needs, see
 [sharing restrictions and overrides](./package-sharing.md#unmappable-credentials).
 
 ## Renaming a credential
@@ -300,10 +318,8 @@ rename. Review `rename.known_references` for secret provider settings and search
 your code separately. For stable scripts use
 `--credential key=id:<credential id>`.
 
-The
-[rename checks](../../packages/worker/src/credentials/credential-rename.node.test.ts)
-enforce name validity, a shared OAuth/MCP namespace, and fixed names for vault
-bindings.
+Rename enforces name validity, a shared OAuth/MCP namespace, and fixed names for
+vault bindings.
 
 ## Each kind through `credential()`
 
@@ -342,8 +358,7 @@ For vault-backed Keys see
 ### OAuth
 
 Use [`/connect/oauth`](./oauth.md), then `credential(key).fetch`. Bearer auth is
-fixed. A 401 triggers one refresh/retry; legacy `createAuthenticatedFetch(name)`
-uses the same connection.
+fixed. A 401 triggers one refresh/retry.
 
 ### MCP server
 
@@ -364,8 +379,7 @@ Use `login` to exchange saved fields for a session token, never for direct Basic
 auth or webhook HMAC (use a Key). The exchange URL must be on an approved host.
 `bodyFormat` is `json` or `form`, `{field}` substitutes saved fields, and
 `tokenPath` is a dot path in the JSON response. The client sees neither login
-fields nor the token. Publish rejects legacy placeholders in login/session/token
-request bodies.
+fields nor the token.
 
 For Bluesky, post to `https://bsky.social/xrpc/com.atproto.server.createSession`
 with JSON `{ identifier: "{identifier}", password: "{password}" }` and
@@ -413,8 +427,7 @@ For one operation per session, set `login_exchange.singleRequest` to
 name login body fields. The
 [schema](../../packages/worker/src/credentials/login-resolver.ts) rejects
 `refreshToken` with this profile. Kody sends one request and attempts logout
-POST on completion, cancellation, or failure. See
-[HTTPS origin, redirect, and cleanup checks](../../packages/worker/src/credentials/login-rotation.node.test.ts).
+POST on completion, cancellation, or failure.
 
 Without `singleRequest`, `refreshToken: { path, field }` rotates the saved field
 with the session if the revision is unchanged; audit omits the value.
@@ -589,13 +602,6 @@ Use `retryWith` for ready-to-retry picks. `credential_ambiguous` includes
 a prefilled `createUrl`. `credential.named(name)` is for ad hoc code and
 unshared personal packages.
 
-## Keys and placeholders
-
-Use a [scoped Key client](#key) for new code. See
-[migration](#migrating-from-placeholders) and the
-[legacy field reference](../use/secrets-and-values.md#legacy-placeholders) for
-existing code.
-
 ## Webhook verification
 
 Inbound webhooks verify the sender before any package code runs. Declare it on
@@ -715,59 +721,18 @@ resumable chunks in 256 KiB multiples; start at 8 MiB.
 
 ## Secret mounts for bundled dependents
 
-Keep a legacy `kody.secretMounts` alias until `static_dependents` shows no stale
-bundle calls `packageSecrets.get`. Publish reports kept aliases and warns which
-dependents would break on removal.
-
-Bundled code looks up the dependency's current published mount, never a pinned
-or historical alias. The mounted secret name (not the alias) needs an untyped,
-`secret`, or `signing` stamp slot; otherwise `credential_need_undeclared`. A
-fresh lookup, Use, and package approval still apply. Deleting the secret stops
-old callers. New source using the legacy getter fails publish; a dependent
-cannot declare a call under the dependency's stamp.
-
-Migrate the dependency to `credential(key)`, republish dependents, then remove
-the mount.
+See
+[how to retire legacy secret mounts](./credential-migration.md#secret-mounts-for-bundled-dependents).
 
 ## Migrating from placeholders
 
-Placeholder references (secret and integration-token templates written into a
-request, with or without a scope suffix), `kody.secretMounts` with
-`packageSecrets` refs, `createAuthenticatedFetch(name)`, vault provider
-templates, and name-based provider settings are **legacy**. They still work
-during migration, and publish and runtime warn on each legacy use. When a need
-is declared and mapped, a legacy reference resolves that mapped credential ID
-first and falls back to the name only when no mapping applies. Removal is a
-separate, later step
-([ADR 0068 sunset amendment](../contributing/architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset)).
-Do not add new legacy references, and do not paste the old template into docs,
-prompts, or examples.
-
-To move a package: declare each service in `kody.credentials`, map each need to
-a credential ID (`credentialMappingPropose`, or the package's **Credentials**
-tab), replace each reference with `credential(key)`, publish, and check one
-request. The `0010` codemod lists the legacy sites publish found
-([package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns)).
-
-| Legacy use                                                                 | Replacement                                                                                                                                                                                                                                                                                       |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A secret filled into a request header                                      | `credential(key).fetch(url, init)`; set the Key's **inject** when the header is not `Authorization: Bearer` ([Key](#key))                                                                                                                                                                         |
-| A secret filled into the query string                                      | Key inject `{ kind: 'query', param }`                                                                                                                                                                                                                                                             |
-| A secret filled into the URL path                                          | A URL credential for a secret URL prefix ([URL](#url)), or an approved path profile ([Approve an exact request](#approve-an-exact-request))                                                                                                                                                       |
-| A secret filled into a JSON body field                                     | An approved body or composition profile on the Key ([Approve an exact request](#approve-an-exact-request)); form-encoded bodies have no profile yet                                                                                                                                               |
-| An integration token, or `createAuthenticatedFetch(name)`                  | `credential(key).fetch` on an OAuth need; the client refreshes once on a 401 ([OAuth](#oauth))                                                                                                                                                                                                    |
-| A password or refresh token in a login, session, or token body             | A Login credential; Kody runs the exchange ([Login](#login))                                                                                                                                                                                                                                      |
-| `secretJwtSign`, `secretHeaders.basic`, or an HMAC over a secret           | `credential(key).sign(...)` ([Signing](#signing)); Key inject `{ kind: 'basic', ... }` or a composition profile for Basic auth from two values. Unlike the sealed handle from `secretJwtSign`, `.sign` returns the signed JWT to code, so keep `secretJwtSign` where code must not read the token |
-| A vault provider template                                                  | A vault-backed Key used through `credential(key)` ([Custom secret providers](./secret-providers.md#use-a-vault-backed-key))                                                                                                                                                                       |
-| `x-kody-secret-resolution` on a fetch that quotes template text            | Legacy expansion still applies where the Key permits URL or body fill; quote template text only as described in [Mentioning placeholders without resolving them](../use/secrets-and-values.md#mentioning-placeholders-without-resolving-them)                                                     |
-| `kody.secretMounts` and `packageSecrets.get`                               | A `kody.credentials` need and `credential(key)` ([Secret mounts](#secret-mounts-for-bundled-dependents)). `credential()` never opens a session-scope Key, so save a session-scope value as an org Key first                                                                                       |
-| Name picks (`credentials: { github: 'work' }`, `--credential github=work`) | ID picks (`{ github: { id } }`, `--credential github=id:<credential id>`) so a rename never changes the result                                                                                                                                                                                    |
-
-The gateway rules that existing legacy code still relies on are in
-[Legacy placeholders](../use/secrets-and-values.md#legacy-placeholders).
+See
+[how to replace legacy placeholders](./credential-migration.md#migrating-from-placeholders).
 
 ## Where to go next
 
+- [Migrate legacy credential references](./credential-migration.md): replace
+  placeholders, name picks, and bundled secret mounts.
 - [Secrets](./secrets.md): the Key kind in depth, host and package approval, and
   expiry.
 - [Secrets and host approval](../use/secrets-and-values.md): MCP-level reference

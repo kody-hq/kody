@@ -79,7 +79,7 @@ Provider placeholders (a vault item reference written into a secret-aware
 `fetch`, with a `kind: "secret-provider"` slot in `kody.credentials`) are legacy
 compatibility syntax. They still work during migration and publish and runtime
 warn on them. Prefer a vault-backed Key; see
-[Migrating from placeholders](./credentials.md#migrating-from-placeholders).
+[Migrating from placeholders](./credential-migration.md#migrating-from-placeholders).
 Existing uses keep these rules:
 
 - The item's websites are the host allowlist, the request must be `https:`, and

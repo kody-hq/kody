@@ -1,0 +1,82 @@
+---
+id: credential_migration
+title: Migrate legacy credential references
+summary:
+  Replace credential placeholders, name-based picks, and bundled secret mounts
+  with declared needs, credential ID mappings, and scoped clients.
+category: platform
+---
+
+# Migrate legacy credential references
+
+For new packages, start with the [Credentials guide](./credentials.md). Use this
+page to update packages that still rely on legacy credential references.
+
+## Secret mounts for bundled dependents
+
+Keep a legacy `kody.secretMounts` alias until `static_dependents` shows no stale
+bundle calls `packageSecrets.get`. Publish reports kept aliases and warns which
+dependents would break on removal.
+
+Bundled code looks up the dependency's current published mount, never a pinned
+or historical alias. The mounted secret name (not the alias) needs an untyped,
+`secret`, or `signing` stamp slot; otherwise `credential_need_undeclared`. A
+fresh lookup, Use, and package approval still apply. Deleting the secret stops
+old callers. New source using the legacy getter fails publish; a dependent
+cannot declare a call under the dependency's stamp. Mounts resolve on the
+package's own job, app, subscription, or HTTP surface.
+
+Migrate the dependency to `credential(key)`, republish dependents, then remove
+the mount.
+
+## Migrating from placeholders
+
+Placeholder references (secret and integration-token templates written into a
+request, with or without a scope suffix), `kody.secretMounts` with
+`packageSecrets` refs, `createAuthenticatedFetch(name)`, vault provider
+templates, and name-based provider settings are **legacy**. They still work
+during migration, and publish and runtime warn on each legacy use. When a need
+is declared and mapped, a legacy reference resolves that mapped credential ID
+first and falls back to the name only when no mapping applies. Removal is a
+separate, later step
+([ADR 0068 sunset amendment](../contributing/architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset)).
+Do not add new legacy references, and do not paste the old template into docs,
+prompts, or examples.
+
+To move a package, declare each service in `kody.credentials`. For direct runs
+and publisher needs, map the need to a credential ID
+(`credentialMappingPropose`, or the package's **Credentials** tab) and use
+`credential(key)`. For an executor need in an app, use `credential.visitor(key)`
+instead: the visitor picks the credential at consent. See the
+[app credential recipes](./credentials.md#app-credential-recipes).
+
+Publish and check one request on each surface that uses the migrated need. The
+`0010` codemod lists the legacy sites publish found
+([package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns)).
+Publish rejects legacy placeholders in login/session/token request bodies.
+
+| Legacy use                                                                 | Replacement                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A secret filled into a request header                                      | `credential(key).fetch(url, init)`; set the Key's **inject** when the header is not `Authorization: Bearer` ([Key](./credentials.md#key))                                                                                                                                                                         |
+| A secret filled into the query string                                      | Key inject `{ kind: 'query', param }`                                                                                                                                                                                                                                                                             |
+| A secret filled into the URL path                                          | A URL credential for a secret URL prefix ([URL](./credentials.md#url)), or an approved path profile ([Approve an exact request](./credentials.md#approve-an-exact-request))                                                                                                                                       |
+| A secret filled into a JSON body field                                     | An approved body or composition profile on the Key ([Approve an exact request](./credentials.md#approve-an-exact-request)); form-encoded bodies have no profile yet                                                                                                                                               |
+| An integration token, or `createAuthenticatedFetch(name)`                  | `credential(key).fetch` on an OAuth need; the client refreshes once on a 401 ([OAuth](./credentials.md#oauth))                                                                                                                                                                                                    |
+| A password or refresh token in a login, session, or token body             | A Login credential; Kody runs the exchange ([Login](./credentials.md#login))                                                                                                                                                                                                                                      |
+| `secretJwtSign`, `secretHeaders.basic`, or an HMAC over a secret           | `credential(key).sign(...)` ([Signing](./credentials.md#signing)); Key inject `{ kind: 'basic', ... }` or a composition profile for Basic auth from two values. Unlike the sealed handle from `secretJwtSign`, `.sign` returns the signed JWT to code, so keep `secretJwtSign` where code must not read the token |
+| A vault provider template                                                  | A vault-backed Key used through `credential(key)` ([Custom secret providers](./secret-providers.md#use-a-vault-backed-key))                                                                                                                                                                                       |
+| `x-kody-secret-resolution` on a fetch that quotes template text            | Legacy expansion still applies where the Key permits URL or body fill; quote template text only as described in [Mentioning placeholders without resolving them](../use/secrets-and-values.md#mentioning-placeholders-without-resolving-them)                                                                     |
+| `kody.secretMounts` and `packageSecrets.get`                               | A `kody.credentials` need and `credential(key)` ([Secret mounts](#secret-mounts-for-bundled-dependents)). `credential()` never opens a session-scope Key, so save a session-scope value as an org Key first                                                                                                       |
+| Name picks (`credentials: { github: 'work' }`, `--credential github=work`) | ID picks (`{ github: { id } }`, `--credential github=id:<credential id>`) so a rename never changes the result                                                                                                                                                                                                    |
+
+The gateway rules that existing legacy code still relies on are in
+[Legacy placeholders](../use/secrets-and-values.md#legacy-placeholders).
+
+## Legacy runtime names
+
+For legacy runtime names, `prefix: true` on `google` covers `google` and
+`google-work`, not `googlework`; it works with no kind, `secret`, or `oauth`.
+`credential(key)` still takes the exact key.
+
+Stored app versions with `ownerCredentialForVisitors: true` still work, but
+publish warns on that flag. Use `supplier: "publisher"` in authored manifests.

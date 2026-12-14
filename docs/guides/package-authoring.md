@@ -268,7 +268,7 @@ Packages still on legacy placeholders or `kody.secretMounts`:
 
 1. Make sure each secret exists (`guide:connect_secret`,
    `guide:secret_backed_integration`). New secrets default to headers-only
-   placement ([Credentials](./credentials.md#keys-and-placeholders)).
+   placement ([legacy credential migration](./credential-migration.md)).
 2. Read `pending_secret_package_approvals` after save or publish. It is set for
    unadopted forks, and for any package a non-empty `allowed_packages` list
    excludes

@@ -88,6 +88,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 			{ slug: 'memory', label: 'Shared memory' },
 			{ slug: 'agent-guidance', label: 'Agent guidance' },
 			{ slug: 'credentials', label: 'Credentials' },
+			{ slug: 'credential-migration', label: 'Credential migration' },
 			{ slug: 'secrets', label: 'Secrets' },
 			{ slug: 'secret-providers', label: 'Custom secret providers' },
 			{
