@@ -805,7 +805,7 @@ async function resolveKey(
 					if (
 						isPublisher &&
 						request.credential.profileId &&
-						(!resolution.mapping || resolution.mapping.source === 'org') &&
+						!resolution.mapping &&
 						layers.org?.some((id) => !usable.some((held) => held.id === id))
 					) {
 						const orgIds = layers.org

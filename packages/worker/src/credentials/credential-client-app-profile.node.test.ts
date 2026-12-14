@@ -31,6 +31,7 @@ import {
 import { normalizeCredentialCallMap } from './credential-call-map.ts'
 import {
 	openCredentialClient,
+	openCredentialClients,
 	toCredentialClientError,
 	type CredentialClientContext,
 } from './credential-client.ts'
@@ -93,7 +94,7 @@ const needs = [need, unfilled]
  * publisher through its own profile (ADR 0104), so the dependency's call
  * opens the credential only once the profile holds it.
  */
-async function setup() {
+async function setup(declaredNeeds = needs) {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
@@ -128,7 +129,8 @@ async function setup() {
 			binding: 'run:test',
 			packageId: t.savedPackage.id,
 			callMap: normalizeCredentialCallMap(undefined),
-			runNeeds: async () => new Map(needs.map((item) => [item.key, item])),
+			runNeeds: async () =>
+				new Map(declaredNeeds.map((item) => [item.key, item])),
 			packageAppAuthority: {
 				issue: { runsAs: true },
 				runsAsRequest: async () => request,
@@ -161,7 +163,9 @@ async function setup() {
 			],
 			now,
 		})
-	return { ...t, open, approve }
+	const openMany = async (key = need.key) =>
+		await openCredentialClients(contextForRun(), { key })
+	return { ...t, open, openMany, approve, credentialId }
 }
 
 test("a dependency's credential() inside an app fails with a clear error until the app's access is approved", async () => {
@@ -198,7 +202,8 @@ test('a need nobody could fill still says it is unbound, not denied', async () =
 })
 
 test("an app cannot fall back to an approved org Key when its publisher's mapped personal Key needs approval", async () => {
-	const t = await setup()
+	const declaredNeeds = [{ ...need, multiple: true }, unfilled]
+	const t = await setup(declaredNeeds)
 	await t.approve()
 	expect(await t.open()).toMatchObject({
 		ok: true,
@@ -230,12 +235,26 @@ test("an app cannot fall back to an approved org Key when its publisher's mapped
 		credentialId: id,
 		orgId: t.acmeId,
 	})
-	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockResolvedValue(needs)
+	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockResolvedValue(
+		declaredNeeds,
+	)
 	await recordPackageAppPublisher({
 		db: t.db,
 		scope: { orgId: t.acmeId, packageId: t.savedPackage.id },
 		personId,
 	})
+	expect(
+		await t.apply('bea', 'owner', [
+			{
+				target: orgDefaultTarget,
+				needKey: need.key,
+				credentials: [{ id }, { id: t.credentialId }],
+			},
+		]),
+	).toMatchObject([{ error: null }])
+	expect((await t.openMany()).map((client) => client.name)).toEqual([
+		'digest-mail',
+	])
 	expect(
 		await t.apply('bea', 'owner', [
 			{ target: orgDefaultTarget, needKey: need.key, credentials: [{ id }] },
