@@ -365,6 +365,8 @@ jobs:
 
       - name: Check both Worker bundle skew directions
         if: steps.worker_bundles.outcome == 'success'
+        env:
+          PRODUCTION_URL: ${{ vars.APP_BASE_URL || 'https://kody.codes' }}
         run: |
           set -euo pipefail
           base="${MIGRATION_VALIDATION_BASE:-}"
@@ -375,12 +377,31 @@ jobs:
           old="$RUNNER_TEMP/worker-skew-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git worktree add --detach "$old" "$base"
           trap 'git worktree remove --force "$old"' EXIT
-          (
-            cd "$old"
-            npm ci --prefer-offline
-            export KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')"
-            node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
+          build_previous() (
+            cd "$old" && npm ci --prefer-offline &&
+              KODY_APP_COMMIT_SHA="$(git rev-parse 'HEAD^{tree}')" &&
+              export KODY_APP_COMMIT_SHA &&
+              node tools/check-worker-startup-bundles.ts --keep-outdir .tmp/worker-release
           )
+          if ! build_previous; then
+            echo "::warning::Cannot build Worker bundles from base $base; trying the last deployed production commit."
+            deployed="$(node --input-type=module -e '
+              import { readLiveProductionSha } from "./tools/ci/deploy-sha-guard.ts"
+              const sha = await readLiveProductionSha(new URL("/health", process.env.PRODUCTION_URL).href)
+              if (sha) console.log(sha)
+            ')"
+            if [[ ! "$deployed" =~ ^[0-9a-f]{40}$ ]] || [[ "$deployed" == "$base" ]] ||
+              ! git cat-file -e "$deployed^{commit}"; then
+              echo "::error::No distinct deployed production commit available in this checkout; cannot check Worker bundle skew against base $base."
+              exit 1
+            fi
+            git worktree remove --force "$old"
+            git worktree add --detach "$old" "$deployed"
+            if ! build_previous; then
+              echo "::error::Cannot build Worker bundles from deployed production commit $deployed; cannot check Worker bundle skew."
+              exit 1
+            fi
+          fi
           node tools/ci/worker-skew.ts .tmp/worker-release "$old" "$old/.tmp/worker-release"
 
       - name: Upload tested worker bundles

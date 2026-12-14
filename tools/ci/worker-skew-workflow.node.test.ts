@@ -1,0 +1,107 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+
+const base = 'b'.repeat(40)
+const live = 'a'.repeat(40)
+const workflow = readFileSync(
+	new URL('../../.github/workflows/validate.yml', import.meta.url),
+	'utf8',
+)
+const run = workflow
+	.match(
+		/^      - name: Check both Worker bundle skew directions\n[\s\S]*?^        run: \|\n((?:^ {10}[^\n]*\n)+)/m,
+	)?.[1]
+	?.replace(/^ {10}/gm, '')
+if (!run) throw new Error('Missing Worker bundle skew step.')
+
+function checkSkew(input: {
+	broken?: string
+	deployed?: string
+	available?: boolean
+}) {
+	const tmp = mkdtempSync(join(tmpdir(), 'worker-skew-workflow-'))
+	try {
+		return spawnSync('bash', [], {
+			env: {
+				...process.env,
+				RUNNER_TEMP: tmp,
+				GITHUB_RUN_ID: 'test',
+				GITHUB_RUN_ATTEMPT: '1',
+				MIGRATION_VALIDATION_BASE: base,
+				BROKEN: input.broken ?? '',
+				DEPLOYED: input.deployed ?? '',
+				AVAILABLE: String(input.available ?? true),
+			},
+			input: `
+git() {
+  case "$1 $2" in
+    "worktree add") mkdir -p "$4"; printf '%s' "$5" > "$4/sha" ;;
+    "worktree remove") rm "$4/sha" ;;
+    "rev-parse HEAD^{tree}") cat sha ;;
+    "cat-file -e") [[ "$AVAILABLE" == true ]] ;;
+    *) return 3 ;;
+  esac
+}
+npm() { [[ "$*" == "ci --prefer-offline" ]]; }
+node() {
+  case "$1" in
+    tools/check-worker-startup-bundles.ts)
+      echo "build $KODY_APP_COMMIT_SHA"
+      [[ " $BROKEN " != *" $KODY_APP_COMMIT_SHA "* ]] ;;
+    --input-type=module)
+      echo "read production health" >&2
+      echo "$DEPLOYED" ;;
+    tools/ci/worker-skew.ts) echo "compare against $(cat "$3/sha")" ;;
+    *) return 3 ;;
+  esac
+}
+${run}
+`,
+			encoding: 'utf8',
+		})
+	} finally {
+		rmSync(tmp, { recursive: true, force: true })
+	}
+}
+
+test('compares against a buildable base without checking live production', () => {
+	const result = checkSkew({})
+	expect(result.status).toBe(0)
+	expect(result.stdout).toContain(`compare against ${base}`)
+	expect(result.stderr).not.toContain('read production health')
+})
+
+test('compares against the deployed checkout when the base build fails', () => {
+	const result = checkSkew({ broken: base, deployed: live })
+	expect(result.status).toBe(0)
+	expect(result.stdout).toContain(`build ${base}`)
+	expect(result.stdout).toContain(`build ${live}`)
+	expect(result.stdout).toContain(`compare against ${live}`)
+})
+
+test.each([
+	['', true],
+	[base, true],
+	['not-a-sha', true],
+	[live, false],
+] as const)(
+	'fails closed without a distinct, available deployed SHA (%s)',
+	(deployed, available) => {
+		const result = checkSkew({ broken: base, deployed, available })
+		expect(result.status).toBe(1)
+		expect(result.stdout).toContain('No distinct deployed production commit')
+		expect(result.stdout).not.toContain('compare against')
+	},
+)
+
+test('fails closed if the deployed build fails too', () => {
+	const result = checkSkew({ broken: `${base} ${live}`, deployed: live })
+	expect(result.status).toBe(1)
+	expect(result.stdout).toContain(
+		`Cannot build Worker bundles from deployed production commit ${live}`,
+	)
+	expect(result.stdout).not.toContain('compare against')
+})
