@@ -64,6 +64,22 @@ test('finds the public signatures of wrapped and aliased exports', () => {
 	).toThrow('must export an RPC class named Missing')
 })
 
+test.each(['export *', 'export type *'])(
+	'chained %s resolves only runtime RPC exports',
+	(statement) => {
+		const program = createProgram(`export * from './barrel.ts'`, {
+			'barrel.ts': `${statement} from './impl.ts'`,
+			'impl.ts': 'export class Ledger { read() {} }',
+		})
+		const read = () => readRpcMethods(program, entry, 'Ledger', 'service')
+		if (statement === 'export *') {
+			expect(read()).toEqual({ read: ['(): void'] })
+		} else {
+			expect(read).toThrow('must export an RPC class named Ledger')
+		}
+	},
+)
+
 test('changing a nested RPC payload type changes the manifest even when the method text stays the same', () => {
 	const manifest = (id: string) =>
 		readRpcContract(

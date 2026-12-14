@@ -253,6 +253,36 @@ function collectRpcTypes(program: ts.Program, root: string) {
 	}
 }
 
+function hasRuntimeExport(
+	checker: ts.TypeChecker,
+	module: ts.Symbol,
+	name: string,
+	seen = new Set<ts.Symbol>(),
+): boolean {
+	if (seen.has(module)) return false
+	seen.add(module)
+	const source = module.valueDeclaration
+	if (!source || !ts.isSourceFile(source)) return false
+	if (module.exports?.has(ts.escapeLeadingUnderscores(name))) {
+		return Boolean(
+			checker.getTypeOfSymbolAtLocation(module, source).getProperty(name),
+		)
+	}
+	if (name === 'default') return false
+	return source.statements.some((node) => {
+		if (
+			!ts.isExportDeclaration(node) ||
+			node.isTypeOnly ||
+			node.exportClause ||
+			!node.moduleSpecifier
+		) {
+			return false
+		}
+		const target = checker.getSymbolAtLocation(node.moduleSpecifier)
+		return target ? hasRuntimeExport(checker, target, name, seen) : false
+	})
+}
+
 export function readRpcMethods(
 	program: ts.Program,
 	entry: string,
@@ -281,11 +311,8 @@ export function readRpcMethods(
 			.getConstructSignatures()[0]
 	if (
 		!constructor ||
-		exported?.declarations?.every(
-			(node) =>
-				ts.isExportSpecifier(node) &&
-				(node.isTypeOnly || node.parent.parent.isTypeOnly),
-		)
+		!moduleSymbol ||
+		!hasRuntimeExport(checker, moduleSymbol, exportName)
 	) {
 		throw new Error(`${entry} must export an RPC class named ${exportName}`)
 	}
