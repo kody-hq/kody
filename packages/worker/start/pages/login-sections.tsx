@@ -152,22 +152,27 @@ export type LoginFormSharedProps = {
 	onFieldEdit: () => void
 }
 
-export function AuthForm(
-	props: LoginFormSharedProps & {
-		isSignup: boolean
-		signupUsername: string
-		signupEmail: string
-		usernameConfirming: boolean
-		onSignupUsernameInput: (value: string) => void
-		onSignupEmailInput: (value: string) => void
-		submitLabel: string
-		submitBusyLabel: string
-		requiresRestart?: boolean
-		reserveMessage?: boolean
-		onSubmit: (event: FormEvent<HTMLFormElement>) => void
-		onPasskeySignIn: () => void
-	},
-) {
+export function AuthForm({
+	onTurnstileMount,
+	...props
+}: LoginFormSharedProps & {
+	isSignup: boolean
+	signupUsername: string
+	signupEmail: string
+	usernameConfirming: boolean
+	onSignupUsernameInput: (value: string) => void
+	onSignupEmailInput: (value: string) => void
+	submitLabel: string
+	submitBusyLabel: string
+	requiresRestart?: boolean
+	reserveMessage?: boolean
+	onSubmit: (event: FormEvent<HTMLFormElement>) => void
+	onPasskeySignIn: () => void
+	onTurnstileMount?: (node: HTMLDivElement | null) => (() => void) | undefined
+	turnstileStatus?: 'loading' | 'pending' | 'ready' | 'error'
+	deviceSignIn?: boolean
+	onRetryTurnstile?: () => void
+}) {
 	const statusId = `${props.handleId}-form-status`
 	const invalidFields = invalidFieldsForMessage(props.status, props.message, [
 		'email',
@@ -283,10 +288,34 @@ export function AuthForm(
 				/>
 			</div>
 			{props.turnstileSiteKey ? (
-				<div
-					className={turnstileWidgetClassName}
-					data-sitekey={props.turnstileSiteKey}
-				></div>
+				<div>
+					<div
+						ref={onTurnstileMount}
+						className={turnstileWidgetClassName}
+						data-sitekey={props.turnstileSiteKey}
+					/>
+					<p role="status" css={formMessageCss}>
+						{props.isInteractive && props.turnstileStatus === 'loading'
+							? 'Loading the human check…'
+							: props.isInteractive && props.turnstileStatus === 'pending'
+								? 'Complete the human check to continue.'
+								: props.isInteractive && props.turnstileStatus === 'error'
+									? props.deviceSignIn
+										? 'The human check could not run. Retry it, or use Sign in with another device below.'
+										: 'The human check could not run. Retry it, or open this page in another browser.'
+									: null}
+					</p>
+					{props.isInteractive && props.turnstileStatus === 'error' ? (
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							onClick={props.onRetryTurnstile}
+						>
+							Retry human check
+						</Button>
+					) : null}
+				</div>
 			) : null}
 			{props.isSignup ? (
 				<label css={rememberCss}>
@@ -315,6 +344,9 @@ export function AuthForm(
 				disabled={
 					props.requiresRestart ||
 					props.isSubmitting ||
+					(Boolean(props.turnstileSiteKey) &&
+						props.isInteractive &&
+						props.turnstileStatus !== 'ready') ||
 					(props.isSignup && !props.isInteractive)
 				}
 				variant="primary"

@@ -3,12 +3,16 @@
 // Low-JavaScript fallback for Kody's sign-in forms (ADR 0094). Older browsers
 // (for example e-readers on Chromium 80) may not run the page's app
 // JavaScript, which is what normally draws the Turnstile human check. When
-// the page has not hydrated a few seconds after load, this plain ES5 script
+// the page has not hydrated a few seconds after the DOM is ready, this script
 // draws the check itself so the server-rendered form can still be posted.
 ;(function () {
 	var hydratedAttribute = 'data-hydrated'
+	function isHydrated() {
+		return document.documentElement.getAttribute(hydratedAttribute) === 'true'
+	}
 	// Point at the page's other options when the check cannot run here.
 	function showHelp() {
+		if (isHydrated()) return true
 		var notes = document.querySelectorAll('[data-human-check-help]')
 		for (var index = 0; index < notes.length; index += 1) {
 			notes[index].removeAttribute('hidden')
@@ -16,36 +20,66 @@
 		return true
 	}
 	function renderFallbackChecks() {
-		if (document.documentElement.getAttribute(hydratedAttribute) === 'true') {
-			return
-		}
+		if (isHydrated()) return
 		var boxes = document.querySelectorAll('.kody-turnstile[data-sitekey]')
 		if (!boxes.length) return
-		window.__kodyTurnstileFallback = function () {
-			if (!window.turnstile) return
+		function renderChecks() {
+			if (isHydrated()) return
+			if (!window.turnstile) {
+				showHelp()
+				return
+			}
 			for (var index = 0; index < boxes.length; index += 1) {
 				var box = boxes[index]
 				if (box.getAttribute('data-turnstile-rendered') === 'true') continue
-				box.setAttribute('data-turnstile-rendered', 'true')
-				box.setAttribute('data-turnstile-fallback', 'true')
-				window.turnstile.render(box, {
-					sitekey: box.getAttribute('data-sitekey'),
-					'response-field-name': 'turnstileToken',
-					'error-callback': showHelp,
-					'unsupported-callback': showHelp,
-				})
+				try {
+					var widgetId = window.turnstile.render(box, {
+						sitekey: box.getAttribute('data-sitekey'),
+						'response-field-name': 'turnstileToken',
+						'error-callback': showHelp,
+						'unsupported-callback': showHelp,
+						'timeout-callback': showHelp,
+					})
+					if (!widgetId) {
+						showHelp()
+						continue
+					}
+					box.setAttribute('data-turnstile-rendered', 'true')
+					box.setAttribute('data-turnstile-fallback', 'true')
+					box.setAttribute('data-turnstile-widget-id', widgetId)
+				} catch {
+					showHelp()
+				}
 			}
+		}
+		if (window.turnstile) {
+			renderChecks()
+			return
 		}
 		var script = document.createElement('script')
 		script.src =
-			'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__kodyTurnstileFallback'
+			'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
 		script.async = true
-		script.onerror = showHelp
+		script.setAttribute('data-kody-turnstile', 'true')
+		var timeout = setTimeout(function () {
+			script.remove()
+			showHelp()
+		}, 10000)
+		script.onload = function () {
+			clearTimeout(timeout)
+			renderChecks()
+		}
+		script.onerror = function () {
+			clearTimeout(timeout)
+			script.remove()
+			showHelp()
+		}
 		document.head.appendChild(script)
 	}
 	function start() {
 		setTimeout(renderFallbackChecks, 2500)
 	}
-	if (document.readyState === 'complete') start()
-	else window.addEventListener('load', start)
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', start)
+	} else start()
 })()

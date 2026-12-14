@@ -33,6 +33,11 @@ type TurnstileApi = {
 			 * captures as TurnstileError (KODY-6E).
 			 */
 			'error-callback'?: (errorCode: string | number) => boolean | void
+			'unsupported-callback'?: () => void
+			'before-interactive-callback'?: () => void
+			'expired-callback'?: () => void
+			'timeout-callback'?: () => void
+			callback?: () => void
 		},
 	): string
 	reset?(container: HTMLElement | string): void
@@ -53,6 +58,8 @@ function getTurnstileApi() {
  */
 const turnstileScriptFailedToLoadMessage = 'Turnstile script failed to load.'
 const turnstileApiDidNotInitializeMessage = 'Turnstile API did not initialize.'
+const turnstileScriptTimeoutMs = 10_000
+const turnstileChallengeTimeoutMs = 15_000
 
 function loadTurnstileScript() {
 	const existingApi = getTurnstileApi()
@@ -64,26 +71,32 @@ function loadTurnstileScript() {
 			'script[data-kody-turnstile]',
 		)
 		const script = existingScript ?? document.createElement('script')
+		const cleanUp = () => {
+			clearTimeout(timeout)
+			script.removeEventListener('load', handleLoad)
+			script.removeEventListener('error', handleError)
+		}
 		const fail = (message: string) => {
-			// Clear so a later render attempt can inject a fresh script tag
-			// (one blocked load must not pin the page for the whole session).
-			turnstileScriptPromise = null
-			if (!existingScript) {
-				script.remove()
-			}
+			cleanUp()
+			script.remove()
 			reject(new Error(message))
 		}
 		const handleLoad = () => {
 			const api = getTurnstileApi()
-			if (api) resolve(api)
-			else fail(turnstileApiDidNotInitializeMessage)
+			if (!api) {
+				fail(turnstileApiDidNotInitializeMessage)
+				return
+			}
+			cleanUp()
+			resolve(api)
 		}
-		script.addEventListener('load', handleLoad, { once: true })
-		script.addEventListener(
-			'error',
+		const handleError = () => fail(turnstileScriptFailedToLoadMessage)
+		const timeout = setTimeout(
 			() => fail(turnstileScriptFailedToLoadMessage),
-			{ once: true },
+			turnstileScriptTimeoutMs,
 		)
+		script.addEventListener('load', handleLoad)
+		script.addEventListener('error', handleError)
 		if (!existingScript) {
 			script.src =
 				'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
@@ -92,6 +105,8 @@ function loadTurnstileScript() {
 			script.dataset.kodyTurnstile = 'true'
 			document.head.append(script)
 		}
+	}).finally(() => {
+		turnstileScriptPromise = null
 	})
 	return turnstileScriptPromise
 }
@@ -146,9 +161,10 @@ function abandonOrphanedTurnstileWidget(
 	container: HTMLElement,
 	mount = ensureTurnstileMount(container),
 ) {
+	const widgetId = container.dataset.turnstileWidgetId
 	clearTurnstileRenderedMarker(container)
 	try {
-		api.remove?.(mount)
+		api.remove?.(widgetId || mount)
 	} catch {
 		// Widget is already gone from Turnstile's registry; ignore.
 	}
@@ -196,25 +212,88 @@ export async function renderTurnstileWidgets(siteKey: string | null) {
 	for (const container of document.querySelectorAll<HTMLElement>(
 		`.${turnstileWidgetClassName}`,
 	)) {
-		const mount = ensureTurnstileMount(container)
-		if (container.dataset.turnstileRendered === 'true') {
-			if (isTurnstileWidgetAlive(mount)) continue
-			abandonOrphanedTurnstileWidget(api, container, mount)
+		renderTurnstileWidget(api, container, siteKey)
+	}
+}
+
+function renderTurnstileWidget(
+	api: TurnstileApi,
+	container: HTMLElement,
+	siteKey: string,
+	options?: {
+		onStatus: (status: 'pending' | 'ready' | 'error') => void
+		onInteractive: () => void
+	},
+) {
+	if (container.dataset.turnstileFallback === 'true') {
+		delete container.dataset.turnstileFallback
+		abandonOrphanedTurnstileWidget(api, container, container)
+	}
+	const mount = ensureTurnstileMount(container)
+	if (container.dataset.turnstileRendered === 'true') {
+		if (isTurnstileWidgetAlive(mount) && !options) return
+		abandonOrphanedTurnstileWidget(api, container, mount)
+	}
+	try {
+		const widgetId = api.render(mount, {
+			sitekey: siteKey,
+			'response-field-name': turnstileResponseFieldName,
+			'error-callback': options
+				? () => {
+						options.onStatus('error')
+						return true
+					}
+				: handleTurnstileWidgetError,
+			...(options && {
+				'unsupported-callback': () => options.onStatus('error'),
+				'before-interactive-callback': options.onInteractive,
+				'expired-callback': () => options.onStatus('pending'),
+				'timeout-callback': () => options.onStatus('error'),
+				callback: () => options.onStatus('ready'),
+			}),
+		})
+		container.dataset.turnstileRendered = 'true'
+		if (widgetId) {
+			container.dataset.turnstileWidgetId = widgetId
+		} else {
+			options?.onStatus('error')
 		}
-		try {
-			const widgetId = api.render(mount, {
-				sitekey: siteKey,
-				'response-field-name': turnstileResponseFieldName,
-				'error-callback': handleTurnstileWidgetError,
-			})
-			container.dataset.turnstileRendered = 'true'
-			if (widgetId) {
-				container.dataset.turnstileWidgetId = widgetId
-			}
-		} catch (error) {
-			clearTurnstileRenderedMarker(container)
-			throw error
-		}
+	} catch (error) {
+		clearTurnstileRenderedMarker(container)
+		throw error
+	}
+}
+
+export async function renderLoginTurnstile(
+	container: HTMLElement,
+	siteKey: string,
+	signal: AbortSignal,
+	onStatus: (status: 'pending' | 'ready' | 'error') => void,
+) {
+	let timeout: ReturnType<typeof setTimeout> | undefined
+	const stopWaiting = () => {
+		clearTimeout(timeout)
+		signal.removeEventListener('abort', stopWaiting)
+	}
+	const reportStatus = (status: 'pending' | 'ready' | 'error') => {
+		stopWaiting()
+		if (!signal.aborted) onStatus(status)
+	}
+	try {
+		const api = await loadTurnstileScript()
+		if (signal.aborted) return
+		onStatus('pending')
+		timeout = setTimeout(
+			() => reportStatus('error'),
+			turnstileChallengeTimeoutMs,
+		)
+		signal.addEventListener('abort', stopWaiting, { once: true })
+		renderTurnstileWidget(api, container, siteKey, {
+			onStatus: reportStatus,
+			onInteractive: stopWaiting,
+		})
+	} catch {
+		reportStatus('error')
 	}
 }
 

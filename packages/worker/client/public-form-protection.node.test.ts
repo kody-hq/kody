@@ -1,6 +1,9 @@
 import { expect, test, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import {
 	readPublicFormProtection,
+	renderLoginTurnstile,
 	renderTurnstileWidgets,
 	resetTurnstileWidgets,
 } from '#client/public-form-protection.ts'
@@ -251,6 +254,9 @@ test('renderTurnstileWidgets soft-fails when the Turnstile script fails to load'
 		addEventListener(type: string, handler: EventListener) {
 			listeners.set(type, handler)
 		},
+		removeEventListener(type: string) {
+			listeners.delete(type)
+		},
 		remove: vi.fn(),
 	}
 
@@ -270,4 +276,95 @@ test('renderTurnstileWidgets soft-fails when the Turnstile script fails to load'
 	expect(script.remove).toHaveBeenCalled()
 
 	vi.unstubAllGlobals()
+})
+
+test('login reports an unsupported widget and can retry in the same form', async () => {
+	const container = createContainer({})
+	const render = vi.fn(
+		(
+			_mount: HTMLElement,
+			_options: { 'unsupported-callback': () => void; callback: () => void },
+		) => 'widget-id',
+	)
+	const remove = vi.fn()
+	const status = vi.fn()
+	using _globals = stubTurnstile([container], { render, remove })
+	const first = new AbortController()
+	await renderLoginTurnstile(container, 'site-key', first.signal, status)
+	expect(status).toHaveBeenLastCalledWith('pending')
+	const firstOptions = render.mock.calls[0]?.[1]
+	firstOptions?.['unsupported-callback']()
+	expect(status).toHaveBeenLastCalledWith('error')
+
+	first.abort()
+	await renderLoginTurnstile(
+		container,
+		'site-key',
+		new AbortController().signal,
+		status,
+	)
+	expect(remove).toHaveBeenCalledWith('widget-id')
+	firstOptions?.callback()
+	expect(status).toHaveBeenLastCalledWith('pending')
+	const secondOptions = render.mock.calls[1]?.[1]
+	secondOptions?.callback()
+	expect(status).toHaveBeenLastCalledWith('ready')
+})
+
+test('login reports a challenge that never becomes interactive or returns a token', async () => {
+	vi.useFakeTimers()
+	const container = createContainer({})
+	using _globals = stubTurnstile([container], {
+		render: vi.fn(() => 'widget-id'),
+	})
+	try {
+		const status = vi.fn()
+		await renderLoginTurnstile(
+			container,
+			'site-key',
+			new AbortController().signal,
+			status,
+		)
+		await vi.advanceTimersByTimeAsync(15_000)
+		expect(status.mock.calls).toEqual([['pending'], ['error']])
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('the plain sign-in fallback shows help if Turnstile throws before rendering', () => {
+	const render = vi.fn(() => {
+		throw new Error('widget not available')
+	})
+	const boxAttributes = new Map([['data-sitekey', 'site-key']])
+	const showHelp = vi.fn()
+	const listen = vi.fn()
+	runInNewContext(
+		readFileSync(
+			new URL('../public/auth-fallback.js', import.meta.url),
+			'utf8',
+		),
+		{
+			window: { turnstile: { render } },
+			document: {
+				readyState: 'interactive',
+				documentElement: { getAttribute: () => null },
+				addEventListener: listen,
+				querySelectorAll: (selector: string) =>
+					selector === '[data-human-check-help]'
+						? [{ removeAttribute: showHelp }]
+						: [
+								{
+									getAttribute: boxAttributes.get.bind(boxAttributes),
+									setAttribute: boxAttributes.set.bind(boxAttributes),
+								},
+							],
+			},
+			setTimeout: (fn: () => void) => fn(),
+		},
+	)
+	expect(listen).not.toHaveBeenCalled()
+	expect(render).toHaveBeenCalledOnce()
+	expect(boxAttributes.has('data-turnstile-rendered')).toBe(false)
+	expect(showHelp).toHaveBeenCalledWith('hidden')
 })

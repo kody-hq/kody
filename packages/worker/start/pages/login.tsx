@@ -20,8 +20,7 @@ import { fathomEventNames, trackFathomEvent } from '#client/fathom-events.ts'
 import {
 	emptyPublicFormProtection,
 	readPublicFormProtection,
-	renderTurnstileWidgets,
-	resetTurnstileWidgets,
+	renderLoginTurnstile,
 } from '#client/public-form-protection.ts'
 import { resolvePasswordAuthRedirect } from '#client/routes/resolve-password-auth-redirect.ts'
 import {
@@ -144,6 +143,39 @@ export function LoginPage({
 	const lifecycle = useRef<AbortController | null>(null)
 	const signupStartedTracked = useRef(false)
 	const { providers: authProviders, turnstileSiteKey } = authConfig
+	const turnstileAttempt = useRef<AbortController | null>(null)
+	const turnstileContainer = useRef<HTMLDivElement | null>(null)
+	const [turnstileStatus, setTurnstileStatus] = useState<
+		'loading' | 'pending' | 'ready' | 'error'
+	>('loading')
+	const startTurnstile = useCallback(
+		(node: HTMLDivElement) => {
+			if (!turnstileSiteKey) return
+			turnstileAttempt.current?.abort()
+			const attempt = new AbortController()
+			turnstileAttempt.current = attempt
+			setTurnstileStatus('loading')
+			void renderLoginTurnstile(
+				node,
+				turnstileSiteKey,
+				attempt.signal,
+				setTurnstileStatus,
+			)
+		},
+		[turnstileSiteKey],
+	)
+	const trackTurnstile = useCallback(
+		(node: HTMLDivElement | null) => {
+			if (!node) return
+			turnstileContainer.current = node
+			startTurnstile(node)
+			return () => {
+				turnstileAttempt.current?.abort()
+				turnstileContainer.current = null
+			}
+		},
+		[startTurnstile],
+	)
 	const searchParams = new URL(currentHref, 'https://kody.local').searchParams
 	const indexParam = searchParams.get('index')
 	const addIndex =
@@ -156,7 +188,6 @@ export function LoginPage({
 			if (!node) return
 			const controller = new AbortController()
 			lifecycle.current = controller
-			if (turnstileSiteKey) renderTurnstileWidgets(turnstileSiteKey)
 			if (mode === 'signup' && !signupStartedTracked.current) {
 				signupStartedTracked.current = trackFathomEvent(
 					fathomEventNames.signupStarted,
@@ -168,7 +199,7 @@ export function LoginPage({
 			}
 		},
 		// oxlint-disable-next-line react/exhaustive-deps -- restart the lifecycle on each auth navigation
-		[mode, currentHref, turnstileSiteKey],
+		[mode, currentHref],
 	)
 	function sendFormEvent(event: Parameters<typeof flowActor.send>[0]) {
 		if (lifecycle.current?.signal.aborted) return false
@@ -185,7 +216,9 @@ export function LoginPage({
 	 */
 	function setSubmitError(nextMessage: string) {
 		if (lifecycle.current?.signal.aborted) return
-		resetTurnstileWidgets()
+		if (turnstileStatus === 'ready' && turnstileContainer.current) {
+			startTurnstile(turnstileContainer.current)
+		}
 		if (addExpectedActor) setRequiresRestart(true)
 		sendFormEvent({ type: 'RESPONSE_ERROR', data: { message: nextMessage } })
 	}
@@ -244,6 +277,12 @@ export function LoginPage({
 				type: 'VALIDATION_ERROR',
 				data: { message: clientValidation.message },
 			})
+			return
+		}
+		if (turnstileSiteKey && !protection.turnstileToken) {
+			if (turnstileStatus === 'ready' && turnstileContainer.current) {
+				startTurnstile(turnstileContainer.current)
+			}
 			return
 		}
 
@@ -552,6 +591,14 @@ export function LoginPage({
 			<AuthForm
 				handleId={handleId}
 				turnstileSiteKey={turnstileSiteKey}
+				onTurnstileMount={trackTurnstile}
+				turnstileStatus={turnstileStatus}
+				deviceSignIn={deviceSignIn}
+				onRetryTurnstile={() => {
+					if (turnstileContainer.current) {
+						startTurnstile(turnstileContainer.current)
+					}
+				}}
 				status={restartError || formErrorMessage ? 'error' : status}
 				message={restartError ?? message ?? formErrorMessage}
 				reserveMessage={isAdding}
