@@ -13,13 +13,6 @@ import {
 } from './snapshot.ts'
 import { orgTransferTables } from './tables.ts'
 
-// These tables need no transfer and remain only until the contract drop.
-const tablesPendingContractDrop = new Set([
-	'unified_permission_backfill_progress',
-	'unified_permission_backfill_snapshots',
-	'unified_permission_cutover_members',
-])
-
 test('every owner-keyed account table has an org transfer decision', () => {
 	const accountTables = new Set(
 		accountUserDataTargets.map((target) =>
@@ -27,8 +20,7 @@ test('every owner-keyed account table has an org transfer decision', () => {
 		),
 	)
 	const missing = [...accountTables].filter(
-		(table) =>
-			!(table in orgTransferTables) && !tablesPendingContractDrop.has(table),
+		(table) => !(table in orgTransferTables),
 	)
 	expect(
 		missing,
@@ -50,11 +42,7 @@ test('every org-scoped table in the migrated app schema has a transfer decision'
 		expect(
 			tables
 				.map(({ name }) => name)
-				.filter(
-					(name) =>
-						!Object.hasOwn(orgTransferTables, name) &&
-						!tablesPendingContractDrop.has(name),
-				),
+				.filter((name) => !Object.hasOwn(orgTransferTables, name)),
 			'Classify new org-scoped tables in org-transfer/tables.ts',
 		).toEqual([])
 	} finally {

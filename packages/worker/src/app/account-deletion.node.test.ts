@@ -7,10 +7,7 @@ import {
 	deleteUserAccount,
 	getAccountDeletionD1UserColumnCoverage,
 } from './account-deletion.ts'
-import {
-	accountUserDataExcludedOwnerIds,
-	accountUserDataPendingDropTables,
-} from '#worker/account/data-targets.ts'
+import { accountUserDataExcludedOwnerIds } from '#worker/account/data-targets.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
 import {
 	putStagedJson,
@@ -1103,13 +1100,6 @@ test('account deletion coverage matches the migrated APP_DB schema', () => {
 		const columns = db
 			.prepare(`PRAGMA table_info(${quoteSqlIdentifier(table)})`)
 			.all() as Array<{ name: string }>
-		if (
-			(accountUserDataPendingDropTables as ReadonlyArray<string>).includes(
-				table,
-			)
-		) {
-			continue
-		}
 		for (const column of columns) {
 			if (column.name === 'user_id' || column.name.endsWith('_user_id')) {
 				liveUserColumns.add(`${table}.${column.name}`)
