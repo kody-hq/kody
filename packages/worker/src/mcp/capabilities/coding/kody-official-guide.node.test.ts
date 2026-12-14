@@ -110,6 +110,22 @@ test('codingGuideGet serves public bundled guides and hides admin-only docs from
 	expect(adminResult.body).toContain('fleet.entitlement.crossed')
 })
 
+test.each([
+	'migrating-from-placeholders',
+	'secret-mounts-for-bundled-dependents',
+])(
+	'codingGuideGet keeps the legacy credentials section %s reachable',
+	async (slug) => {
+		const result = await kodyOfficialGuideCapability.handler(
+			{ guide: 'credentials', section: slug },
+			ctx,
+		)
+		expect(result.bodyMode).toBe('section')
+		expect(result.section?.slug).toBe(slug)
+		expect(result.body).toContain(`credential-migration.md#${slug}`)
+	},
+)
+
 test('codingGuideGet focuses line anchors and rejects lines past the end', async () => {
 	const line = await kodyOfficialGuideCapability.handler(
 		{ guide: 'package_authoring', section: 'L1' },

@@ -719,6 +719,16 @@ resumable chunks in 256 KiB multiples; start at 8 MiB.
 - Declaring OAuth scopes on a need. A missing scope shows up as a 401 or 403
   with `x-kody-credential-hint`.
 
+## Secret mounts for bundled dependents
+
+See
+[how to retire legacy secret mounts](./credential-migration.md#secret-mounts-for-bundled-dependents).
+
+## Migrating from placeholders
+
+See
+[how to replace legacy placeholders](./credential-migration.md#migrating-from-placeholders).
+
 ## Where to go next
 
 - [Migrate legacy credential references](./credential-migration.md): replace
