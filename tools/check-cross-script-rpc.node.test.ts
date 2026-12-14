@@ -229,6 +229,41 @@ test('changing an inferred schema behind a typeof query changes the RPC manifest
 	)
 })
 
+test('tracks aliases and literals behind mapped schema properties', () => {
+	const manifest = (wildcard: string) =>
+		readRpcContract(
+			createProgram(`
+				declare function schema<T>(shape: T): { [K in keyof T]: T[K] }
+				const wildcard = '${wildcard}' as const
+				type Dependencies = { [name: string]: typeof wildcard }
+				declare const dependencies: Dependencies
+				const replySchema = schema({ dependencies })
+				type Reply = typeof replySchema
+				export class Ledger {
+					read(): Reply { return replySchema }
+				}
+			`),
+			path.dirname(entry),
+			[
+				{
+					entry: 'rpc-entry.ts',
+					exportName: 'Ledger',
+					kind: 'service',
+					caller: 'origin',
+					script: 'platform',
+					binding: 'LEDGER',
+					environment: 'production',
+				},
+			],
+		)
+	const before = manifest('*')
+	const after = manifest('latest')
+	expect(before.contracts).toEqual(after.contracts)
+	expect(before.types['rpc-entry.ts:Dependencies']).toBeDefined()
+	expect(before.types['typeof rpc-entry.ts:wildcard']).toEqual(['"*"'])
+	expect(after.types['typeof rpc-entry.ts:wildcard']).toEqual(['"latest"'])
+})
+
 test('changing a constructor input behind a typeof query changes the RPC manifest', () => {
 	const manifest = (optional: string) =>
 		readRpcContract(

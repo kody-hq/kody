@@ -235,7 +235,7 @@ function collectRpcTypes(program: ts.Program, root: string) {
 				checker.getTypeArguments(object as ts.TypeReference).forEach(visitType)
 			} else if (
 				!type.aliasSymbol &&
-				object.objectFlags & ts.ObjectFlags.Anonymous
+				object.objectFlags & (ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped)
 			) {
 				for (const member of type.getProperties()) {
 					visitType(checker.getTypeOfSymbol(member))
