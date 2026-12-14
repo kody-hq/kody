@@ -351,12 +351,24 @@ test('the plain sign-in fallback shows help if Turnstile throws before rendering
 	const boxAttributes = new Map([['data-sitekey', 'site-key']])
 	const showHelp = vi.fn()
 	const listen = vi.fn()
+	const listenToForm =
+		vi.fn<
+			(
+				type: string,
+				submit: (event: { preventDefault: () => void }) => void,
+			) => void
+		>()
+	const token = { value: '' }
 	runInNewContext(readAuthFallback(), {
 		window: { turnstile: { render } },
 		document: {
 			readyState: 'interactive',
 			documentElement: { getAttribute: () => null },
 			addEventListener: listen,
+			querySelector: () => ({
+				addEventListener: listenToForm,
+				elements: { namedItem: () => token },
+			}),
 			querySelectorAll: (selector: string) =>
 				selector === '[data-human-check-help]'
 					? [{ removeAttribute: showHelp }]
@@ -373,4 +385,12 @@ test('the plain sign-in fallback shows help if Turnstile throws before rendering
 	expect(render).toHaveBeenCalledOnce()
 	expect(boxAttributes.has('data-turnstile-rendered')).toBe(false)
 	expect(showHelp).toHaveBeenCalledWith('hidden')
+	const [eventType, submit] = listenToForm.mock.calls[0]!
+	expect(eventType).toBe('submit')
+	const preventDefault = vi.fn()
+	submit({ preventDefault })
+	expect(preventDefault).toHaveBeenCalledOnce()
+	token.value = 'verified-token'
+	submit({ preventDefault })
+	expect(preventDefault).toHaveBeenCalledOnce()
 })

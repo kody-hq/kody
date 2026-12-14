@@ -7,12 +7,14 @@
 // draws the check itself so the server-rendered form can still be posted.
 ;(function () {
 	var hydratedAttribute = 'data-hydrated'
+	var checkFailed = false
 	function isHydrated() {
 		return document.documentElement.getAttribute(hydratedAttribute) === 'true'
 	}
 	// Point at the page's other options when the check cannot run here.
 	function showHelp() {
 		if (isHydrated()) return true
+		checkFailed = true
 		var notes = document.querySelectorAll('[data-human-check-help]')
 		for (var index = 0; index < notes.length; index += 1) {
 			notes[index].removeAttribute('hidden')
@@ -23,6 +25,14 @@
 		if (isHydrated()) return
 		var boxes = document.querySelectorAll('.kody-turnstile[data-sitekey]')
 		if (!boxes.length) return
+		var form = document.querySelector('form[data-public-auth-form]')
+		if (form) {
+			form.addEventListener('submit', function (event) {
+				if (isHydrated() || !checkFailed) return
+				var token = form.elements.namedItem('turnstileToken')
+				if (!token || !token.value) event.preventDefault()
+			})
+		}
 		function renderChecks() {
 			if (isHydrated()) return
 			if (!window.turnstile) {

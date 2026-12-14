@@ -74,3 +74,28 @@ test('ordinary password verification keeps its original return URL', async () =>
 		'/verify?redirectTo=%2Faccount%2Fsecurity',
 	)
 })
+
+test('a missing human-check token redirects back to plain login without credentials', async () => {
+	authenticateWebsite.mockResolvedValueOnce({
+		status: 400,
+		data: { error: 'Please complete the human verification challenge.' },
+		headers: new Headers(),
+	})
+	const response = await loginDocumentPost({
+		request: new Request(
+			'https://kody.test/login?plain=1&redirectTo=%2Faccount%2Fsecurity',
+			{
+				method: 'POST',
+				headers: { Origin: 'https://kody.test' },
+				body: new URLSearchParams({
+					email: 'demo@example.test',
+					password: 'test-password',
+				}),
+			},
+		),
+	})
+	expect(response.status).toBe(303)
+	expect(response.headers.get('Location')).toBe(
+		'/login?plain=1&redirectTo=%2Faccount%2Fsecurity&formError=human_check',
+	)
+})

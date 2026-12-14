@@ -16,6 +16,10 @@ import {
 } from '../../universal/auth-form-errors.ts'
 import { mediaType } from '@kody-internal/shared/media-type.ts'
 import { deletedAccountAddMessage } from '#universal/account-switching.ts'
+import {
+	isPlainDocumentSearch,
+	plainDocumentQueryParam,
+} from '#universal/limited-browser.ts'
 
 export function isSameOriginFormPost(request: Request) {
 	const requestOrigin = new URL(request.url).origin
@@ -115,8 +119,10 @@ function pagePath(
 	error?: AuthFormError,
 	adding = false,
 	reauthIndex?: string | null,
+	plain = false,
 ) {
 	const params = new URLSearchParams()
+	if (plain) params.set(plainDocumentQueryParam, '1')
 	if (redirectTo) params.set('redirectTo', redirectTo)
 	if (error) params.set('formError', error)
 	if (adding) params.set('intent', 'add-account')
@@ -159,6 +165,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 	])
 	const url = new URL(request.url)
 	const redirectTo = normalizeRedirectTo(url.searchParams.get('redirectTo'))
+	const plain = isPlainDocumentSearch(url.search)
 	if (!isSameOriginFormPost(request)) {
 		await discardUnreadRequestBody(request)
 		return new Response('Cross-origin sign-in is not allowed.', {
@@ -169,7 +176,9 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 	const form = await readUrlEncodedForm(request)
 	if (!form) {
 		await discardUnreadRequestBody(request)
-		return seeOther(pagePath('/login', redirectTo, 'invalid'))
+		return seeOther(
+			pagePath('/login', redirectTo, 'invalid', false, null, plain),
+		)
 	}
 	const env = getStartRequestEnv()
 	const adding = url.searchParams.get('intent') === 'add-account'
@@ -198,6 +207,7 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 				errorForStatus(result.status, data.error),
 				adding,
 				reauthIndex,
+				plain,
 			),
 			cookies,
 		)

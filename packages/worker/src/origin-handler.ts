@@ -35,6 +35,7 @@ import {
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import {
 	isLimitedBrowserUserAgent,
+	isPlainDocumentSearch,
 	plainDocumentQueryParam,
 } from '#universal/limited-browser.ts'
 import {
@@ -289,6 +290,9 @@ const appHandler = withCors({
 						url.searchParams.get('redirectTo'),
 					)
 					if (redirectTo) pageUrl.searchParams.set('redirectTo', redirectTo)
+					if (isPlainDocumentSearch(url.search)) {
+						pageUrl.searchParams.set(plainDocumentQueryParam, '1')
+					}
 					pageUrl.searchParams.set('formError', 'rate_limited')
 					await discardUnreadRequestBody(request)
 					return new Response(null, {
