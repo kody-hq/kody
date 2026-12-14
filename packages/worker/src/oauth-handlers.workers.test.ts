@@ -1331,6 +1331,13 @@ test('MCP discovery locks OAuth consent and token exchange to the requested org'
 	await expect(wrongRefresh.json()).resolves.toMatchObject({
 		error: 'invalid_target',
 	})
+	const [, grantId] = tokens.refresh_token.split(':')
+	await env.OAUTH_KV.delete(`grant:${personId}:${grantId}`)
+	const revokedRefresh = await refresh(resource)
+	expect(revokedRefresh.status).toBe(400)
+	await expect(revokedRefresh.json()).resolves.toMatchObject({
+		error: 'invalid_grant',
+	})
 })
 
 test('worker entrypoint completes ChatGPT-shaped CIMD authorize and token exchange', async () => {

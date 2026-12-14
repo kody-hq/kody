@@ -415,15 +415,24 @@ async function routeMcpOAuthTokenRequest(
 					{ type: 'json' },
 				))
 			const boundOrgId = readOrgIdFromGrantMetadata(grant?.metadata)
-			const requested =
-				parts &&
-				boundOrgId &&
-				(await loadOrgBindingForSlug(
-					input.env.APP_DB,
-					parts.userId,
-					scoped.orgSlug,
-				))
 			await discardUnreadRequestBody(input.request)
+			if (!parts || !boundOrgId) {
+				return {
+					response: addOAuthTokenCorsHeaders(
+						oauthErrorResponse(
+							'invalid_grant',
+							'The OAuth grant is no longer valid.',
+						),
+						input.request,
+					),
+					grantType,
+				}
+			}
+			const requested = await loadOrgBindingForSlug(
+				input.env.APP_DB,
+				parts.userId,
+				scoped.orgSlug,
+			)
 			if (!requested || requested.org.id !== boundOrgId) {
 				return {
 					response: addOAuthTokenCorsHeaders(
