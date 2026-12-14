@@ -79,7 +79,10 @@ export function createCallerScopePass() {
 	}
 }
 
-export type CredentialCallerScopes = Map<string, Array<CallerPool>>
+type CredentialCallerScopes = {
+	byPackage: Map<string, Array<CallerPool>>
+	publisherByPackage: Map<string, string | null>
+}
 
 /** Bump when the computed scopes change shape or meaning. */
 const callerScopesCacheVersion = 1
@@ -322,6 +325,15 @@ export async function readCredentialCallerScopes(
 		scopeCacheKey(input, inputs))
 	if (!cacheKey) return null
 	const paging = input.paging
+	const expand = (
+		scopes: CachedCallerScopes,
+		candidates = inputs.candidates,
+	): CredentialCallerScopes => ({
+		byPackage: expandScopes(scopes, candidates, input.packageIds),
+		publisherByPackage: new Map(
+			inputs.apps.map((app) => [app.package_id, app.published_by_person_id]),
+		),
+	})
 	if (
 		paging?.evidence?.cacheKey === cacheKey &&
 		(paging.mode === 'completed' ||
@@ -333,7 +345,7 @@ export async function readCredentialCallerScopes(
 			paging.validated()
 			if (cache) await storeCachedScopes(cache, cacheKey, scopes)
 		}
-		return expandScopes(scopes, inputs.candidates, input.packageIds)
+		return expand(scopes)
 	}
 	const request = () =>
 		new CallerScopesNeedPages({
@@ -349,7 +361,7 @@ export async function readCredentialCallerScopes(
 		? await (input.pass?.readCache(cache, cacheKey) ??
 				readCachedScopes(cache, cacheKey))
 		: null
-	if (cached) return expandScopes(cached, inputs.candidates, input.packageIds)
+	if (cached) return expand(cached)
 	if (paging?.mode === 'reuse') {
 		const requested = new Set(input.packageIds)
 		const candidates = inputs.candidates.filter((id) => requested.has(id))
@@ -361,7 +373,7 @@ export async function readCredentialCallerScopes(
 				batchSize: callerScopePageSize,
 			},
 		)
-		return scopes && expandScopes(scopes, candidates, input.packageIds)
+		return scopes && expand(scopes, candidates)
 	}
 	const callers = scopeCallers(inputs)
 	if (paging?.mode === 'request' && callers.length > callerScopePageSize)
@@ -371,7 +383,7 @@ export async function readCredentialCallerScopes(
 		throw request()
 	if (!computed) return null
 	if (cache) await storeCachedScopes(cache, cacheKey, computed)
-	return expandScopes(computed, inputs.candidates, input.packageIds)
+	return expand(computed)
 }
 
 async function scopeCacheKey(input: ScopeInput, inputs: ScopeInputs) {
@@ -496,10 +508,10 @@ function expandScopes(
 	scopes: CachedCallerScopes,
 	candidates: ReadonlyArray<string>,
 	requested: ReadonlyArray<string>,
-): CredentialCallerScopes {
+): CredentialCallerScopes['byPackage'] {
 	const requestedIds = new Set(requested)
 	const requestedCandidates = candidates.filter((id) => requestedIds.has(id))
-	const byPackage: CredentialCallerScopes = new Map()
+	const byPackage: CredentialCallerScopes['byPackage'] = new Map()
 	for (const { pool, packages } of scopes.callers) {
 		const ids =
 			packages === 'all'

@@ -60,6 +60,7 @@ import {
 	loadCredentialMappings,
 } from './credential-mappings.ts'
 import {
+	isRecordedCredentialPublisher,
 	resolveDeclaredCredentialNeed,
 	type CredentialNeedMappingLayers,
 } from './resolve-declared-credential-need.ts'
@@ -512,9 +513,9 @@ function pickOne(input: {
  */
 async function loadNeedMappingLayers(
 	ctx: CredentialClientContext,
-	input: { request: RequestContext; key: string },
+	input: { request: RequestContext; key: string; packageId: string | null },
 ): Promise<CredentialNeedMappingLayers> {
-	const packageId = await mappingPackageIdFor(ctx, input.key)
+	const { packageId } = input
 	if (!packageId) return {}
 	const enablementId = enablementIdOf(input.request)
 	const rows = await loadCredentialMappings({
@@ -780,14 +781,27 @@ async function resolveKey(
 	if (!picks) {
 		// Mappings belong to declared needs; a row left by a removed need is ignored.
 		const resolution = need
-			? resolveDeclaredCredentialNeed(
-					need,
-					usable,
-					await loadNeedMappingLayers(ctx, {
-						request: requireActorRequest(ctx),
-						key,
-					}),
-				)
+			? await (async () => {
+					const request = requireActorRequest(ctx)
+					const packageId = await mappingPackageIdFor(ctx, key)
+					const [layers, isPublisher] = await Promise.all([
+						loadNeedMappingLayers(ctx, { request, key, packageId }),
+						need.supplier === 'publisher' && packageId
+							? isRecordedCredentialPublisher({
+									db: ctx.env.APP_DB,
+									orgId: request.org.id,
+									packageId,
+									personId: request.actor?.userId ?? null,
+								})
+							: false,
+					])
+					return resolveDeclaredCredentialNeed(
+						need,
+						usable,
+						layers,
+						isPublisher,
+					)
+				})()
 			: null
 		if (resolution?.mapping) {
 			const mapped = await readMappedNeed(resolution.mapping, {

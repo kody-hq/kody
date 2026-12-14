@@ -58,6 +58,10 @@ import {
 import type { PackageCredentialsTab } from '#universal/package-credentials-page.ts'
 import { buildNeedCreateUrl } from './need-create-url.ts'
 import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
+import {
+	acceptsPublisherCredential,
+	isRecordedCredentialPublisher,
+} from './resolve-declared-credential-need.ts'
 
 export type PackageMappingScope = {
 	env: Env
@@ -68,6 +72,7 @@ export type PackageMappingScope = {
 	actorPersonalOrgId?: OwnerId
 	savedPackage: SavedPackageRecord
 	canManage: boolean
+	isPublisher: boolean
 	/** Needs a saved credential fills; secret-provider needs are left out. */
 	needs: Array<SavedCredentialNeed>
 	usable: Array<UsableCredential>
@@ -212,7 +217,7 @@ export async function loadPackageMappingScope(input: {
 	const hasWebhookSecrets = triggers.some(
 		(trigger) => trigger.webhookSecretNeedKeys?.length,
 	)
-	const [eligibleIds, { rows, usernames }] = await Promise.all([
+	const [eligibleIds, { rows, usernames }, isPublisher] = await Promise.all([
 		mapWithConcurrency(
 			hasWebhookSecrets
 				? usable.filter((credential) => credential.scope === 'org')
@@ -242,6 +247,13 @@ export async function loadPackageMappingScope(input: {
 				rows.map((row) => row.updatedByUserId ?? ''),
 			),
 		})),
+		needs.some((need) => need.supplier === 'publisher') &&
+			isRecordedCredentialPublisher({
+				db: input.env.APP_DB,
+				orgId: savedPackage.userId,
+				packageId: savedPackage.id,
+				personId: actorId,
+			}),
 	])
 	return {
 		env: input.env,
@@ -252,6 +264,7 @@ export async function loadPackageMappingScope(input: {
 		actorPersonalOrgId: input.actorPersonalOrgId,
 		savedPackage,
 		canManage: input.canManage,
+		isPublisher,
 		needs,
 		usable,
 		webhookSecretCandidates: new Set(
@@ -414,6 +427,8 @@ export function effectiveMapping(
 		accepts: (credential, source) =>
 			needAcceptsKind(need.kind, credential.kind) &&
 			needAcceptsProvider(need.provider, credential.provider) &&
+			(source !== 'org' ||
+				acceptsPublisherCredential(need, credential, scope.isPublisher)) &&
 			(!isWebhookSecretMapping(
 				scope,
 				need.key,
@@ -461,9 +476,9 @@ export function effectiveMapping(
 	}
 	const resolution = resolveNeedCandidates(
 		need,
-		need.supplier === 'publisher'
-			? usable.filter((credential) => credential.scope === 'org')
-			: usable,
+		usable.filter((credential) =>
+			acceptsPublisherCredential(need, credential, scope.isPublisher),
+		),
 	)
 	if (resolution.autoPick) {
 		return {
@@ -586,7 +601,7 @@ export function buildPackageMappingPickerChoices(
 	const options = scope.usable
 		.filter(
 			(credential) =>
-				(need.supplier !== 'publisher' || credential.scope === 'org') &&
+				acceptsPublisherCredential(need, credential, scope.isPublisher) &&
 				needAcceptsKind(need.kind, credential.kind) &&
 				needAcceptsProvider(need.provider, credential.provider),
 		)

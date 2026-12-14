@@ -450,8 +450,8 @@ export async function resolveMappingChanges(
 			)
 			const usable =
 				!webhookSecret &&
-				change.target.type === 'default' &&
-				change.target.layer === 'org'
+				orgLevel &&
+				(need.supplier !== 'publisher' || !scope.isPublisher)
 					? scope.usable.filter((credential) => credential.scope === 'org')
 					: scope.usable
 			const picked = change.credentials.map((pick) =>
@@ -811,6 +811,24 @@ export async function writeMappingChanges(
 				change,
 				'not_allowed',
 				`Credential need "${need.key}" is supplied by the executor. Org-level mappings cannot set it.`,
+			)
+		}
+		if (
+			need?.supplier === 'publisher' &&
+			orgLevel &&
+			change.credentialIds?.some(
+				(id) =>
+					!scope.usable.some(
+						(credential) =>
+							credential.id === id &&
+							(credential.scope === 'org' || scope.isPublisher),
+					),
+			)
+		) {
+			throw new MappingWriteRefused(
+				change,
+				'not_allowed',
+				'Only the publisher can map their own personal credential as the org default.',
 			)
 		}
 	}

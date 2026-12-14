@@ -33,7 +33,7 @@ import {
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
-	checkPermission,
+	profileChainAllows,
 	computeEffectivePermissions,
 	listScopeIncludes,
 	loadResourceListScope,
@@ -633,11 +633,11 @@ async function loadUsableCredentials(input: {
 			: null
 		const profileAllows = (row: (typeof personalRows)[number]) =>
 			!profileAccess ||
-			checkPermission(profileAccess, `${row.family}:use`, {
+			profileChainAllows(profileAccess, `${row.family}:use`, {
 				type: 'credential',
 				id: row.id,
 				orgId: orgId as OwnerId,
-			}).allowed
+			})
 		usable.push(
 			...personalRows
 				.filter((row) => tokenAllows(row.family) && profileAllows(row))
