@@ -1197,7 +1197,7 @@ test('MCP discovery locks OAuth consent and token exchange to the requested org'
 		.first<string>('slug'))!
 
 	const requestedSlug = orgSlug.toUpperCase()
-	const resource = `${mcpResource}?org=${requestedSlug}&profile=retired`
+	const resource = `${mcpResource}?org=${requestedSlug}&profile=retired&foo=1`
 	for (const headers of [undefined, { Authorization: 'Bearer invalid' }]) {
 		const challenge = await workerFetch(new Request(resource, { headers }))
 		expect(challenge.status).toBe(401)
@@ -1205,7 +1205,7 @@ test('MCP discovery locks OAuth consent and token exchange to the requested org'
 			.get('WWW-Authenticate')
 			?.match(/resource_metadata="([^"]+)"/)?.[1]
 		expect(metadataUrl).toBe(
-			`https://heykody.dev/.well-known/oauth-protected-resource/mcp?org=${requestedSlug}&profile=retired`,
+			`https://heykody.dev/.well-known/oauth-protected-resource/mcp?org=${requestedSlug}&profile=retired&foo=1`,
 		)
 		const metadata = await workerFetch(new Request(metadataUrl!))
 		expect(metadata.status).toBe(200)

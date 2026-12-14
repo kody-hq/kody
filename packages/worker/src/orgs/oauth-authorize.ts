@@ -25,11 +25,10 @@ export type AuthorizeConsentOrg = {
 }
 
 export function parseScopedMcpResource(resource: string, origin: string) {
-	const { canonicalResource: strippedResource, orgSlug } =
-		stripOrgFromResourceUri(resource)
+	const orgSlug = readOrgSlugFromUrl(resource)
 	if (!orgSlug) return null
-	const resourceUrl = new URL(strippedResource)
-	resourceUrl.searchParams.delete('profile')
+	const resourceUrl = new URL(resource)
+	resourceUrl.search = ''
 	const canonicalResource = mcpOAuthResourceUri(origin)
 	if (resourceUrl.href !== canonicalResource) return null
 	return { canonicalResource, orgSlug }
@@ -79,9 +78,12 @@ export async function resolveAuthorizeOrg(input: {
 		try {
 			const resourceUrl = new URL(stripped.canonicalResource)
 			const canonicalUrl = new URL(canonical)
-			// Retired connection profiles used `?profile=`; old client URLs may
-			// still carry it, and it must not change the `/mcp` audience.
-			resourceUrl.searchParams.delete('profile')
+			if (stripped.orgSlug) {
+				resourceUrl.search = ''
+			} else {
+				// Old unscoped connection URLs may still carry a retired profile.
+				resourceUrl.searchParams.delete('profile')
+			}
 			if (
 				resourceUrl.searchParams.size === 0 &&
 				resourceUrl.origin === canonicalUrl.origin &&
