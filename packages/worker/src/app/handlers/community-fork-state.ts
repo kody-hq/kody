@@ -1,7 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
-import { viewerCanReadSavedPackage } from '#app/package-viewer-access.ts'
+import { viewerCanReadSavedPackage } from '#worker/authorization/package-viewer-access.ts'
 import { getActiveCommunityForkClaim } from '#worker/community/fork-claims.ts'
 import { findExistingCommunityFork } from '#worker/community/service.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'

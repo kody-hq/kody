@@ -2,7 +2,10 @@
  * soft-delete-read-filter: opt-out — person lookup reads `users.deleted_at`
  * so a tombstoned person cannot fall through to a leftover personal org row.
  */
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	personIdFromStored,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { AccountSuspendedError } from '#worker/account/account-suspension.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
@@ -10,14 +13,23 @@ import { getUserRolesAndPermissions } from './permissions-db.ts'
 import { resolveDisplayName } from './username.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
+import {
+	backgroundTeamOrgBinding,
+	type RequestOrgBinding,
+} from '#worker/request-context/request-context.ts'
 
 const backgroundMcpUserCacheTtlMs = 60_000
 const backgroundMcpUserCacheMaxEntries = 1_000
 
-const backgroundMcpUserCaches = createPromiseLruCacheByBinding<McpUserContext>({
-	ttlMs: backgroundMcpUserCacheTtlMs,
-	limit: backgroundMcpUserCacheMaxEntries,
-})
+type BackgroundMcpUser = McpUserContext & {
+	[backgroundTeamOrgBinding]?: RequestOrgBinding
+}
+
+const backgroundMcpUserCaches =
+	createPromiseLruCacheByBinding<BackgroundMcpUser>({
+		ttlMs: backgroundMcpUserCacheTtlMs,
+		limit: backgroundMcpUserCacheMaxEntries,
+	})
 
 function isMissingRbacTableError(error: unknown) {
 	if (!(error instanceof Error)) return false
@@ -49,7 +61,7 @@ function isMissingOrgsTableError(error: unknown) {
 async function loadBackgroundTeamOrg(
 	db: D1Database,
 	ownerId: string,
-): Promise<McpUserContext> {
+): Promise<BackgroundMcpUser> {
 	let org: {
 		slug: string
 		display_name: string | null
@@ -90,13 +102,17 @@ async function loadBackgroundTeamOrg(
 		displayName,
 		roles: ['user'],
 		permissions: [],
+		[backgroundTeamOrgBinding]: {
+			org: { id: ownerIdFromStored(ownerId), slug: org.slug.trim() || null },
+			role: 'owner',
+		},
 	}
 }
 
 async function loadBackgroundMcpUser(
 	db: D1Database,
 	userId: string,
-): Promise<McpUserContext> {
+): Promise<BackgroundMcpUser> {
 	const user = await db
 		.prepare(
 			`SELECT id, email, username, display_name, stable_user_id,
@@ -212,7 +228,7 @@ async function loadBackgroundMcpUser(
 export async function resolveBackgroundMcpUser(
 	db: D1Database,
 	userId: string,
-): Promise<McpUserContext> {
+): Promise<BackgroundMcpUser> {
 	return await backgroundMcpUserCaches.for(db).getOrCreate({
 		cacheKey: userId,
 		create: () => loadBackgroundMcpUser(db, userId),
