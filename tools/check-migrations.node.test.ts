@@ -1063,15 +1063,26 @@ test('checkNewMigrationOwnerColumnNames rejects user_id, owner_user_id, and owne
 					'ALTER TABLE legacy RENAME COLUMN user_id TO org_id;',
 				].join('\n'),
 			},
+			{
+				filename: '0419-quoted-and-ctas-bad.sql',
+				content: [
+					'CREATE TABLE quoted ("a--b" TEXT, \'user_id\' TEXT);',
+					'CREATE TABLE ctas AS SELECT id, org_id AS owner_id FROM bar;',
+				].join('\n'),
+			},
 		],
 	})
-	expect(errors).toHaveLength(5)
+	expect(errors).toHaveLength(7)
 	expect(errors[0]).toContain('0415-new-table-bad.sql')
 	expect(errors[0]).toContain('"user_id"')
 	expect(errors[1]).toContain('"owner_user_id"')
 	expect(errors[2]).toContain('"owner_id"')
 	expect(errors[3]).toContain('0416-alter-add-bad.sql')
 	expect(errors[4]).toContain('0417-rename-to-bad.sql')
+	expect(errors[5]).toContain('0419-quoted-and-ctas-bad.sql')
+	expect(errors[5]).toContain('"user_id"')
+	expect(errors[6]).toContain('0419-quoted-and-ctas-bad.sql')
+	expect(errors[6]).toContain('"owner_id"')
 	for (const error of errors) {
 		expect(error).toContain('org_id')
 		expect(error).toContain('person_id')
