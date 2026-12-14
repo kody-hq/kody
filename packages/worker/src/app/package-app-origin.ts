@@ -587,7 +587,11 @@ function createPackageAppAdmissionRead(input: {
 							() =>
 								readPackageAppAdmission({
 									db: input.env.APP_DB,
-									...(edgeKv && { snapshotKv: edgeKv }),
+									...(edgeKv &&
+										(typeof __KODY_APP_FRONT__ !== 'undefined' &&
+										__KODY_APP_FRONT__
+											? { preferAdmissionRecord: true }
+											: { snapshotKv: edgeKv })),
 									handle: input.packagePath.username,
 									slug: input.packagePath.kodyId,
 									...(input.boundPackageId && {
