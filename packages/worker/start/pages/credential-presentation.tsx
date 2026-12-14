@@ -3,7 +3,8 @@ import type { CredentialListItem } from '#universal/credential-contracts.ts'
 import { credentialStatusLabel } from '#universal/credentials-list.ts'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../components/icon.tsx'
-import type { ReactNode } from 'react'
+import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
+import { useRouter } from '@tanstack/react-router'
 
 export function credentialTypeLabel(kind: CredentialListItem['kind']) {
 	return {
@@ -57,6 +58,27 @@ export function CredentialStatus({
 	)
 }
 
+/** A router navigation can change the fragment without a native hashchange. */
+export function useCredentialFragment() {
+	const router = useRouter()
+	const subscribe = useCallback(
+		(notify: () => void) => {
+			const unsubscribe = router.subscribe('onRendered', notify)
+			window.addEventListener('hashchange', notify)
+			return () => {
+				unsubscribe()
+				window.removeEventListener('hashchange', notify)
+			}
+		},
+		[router],
+	)
+	return useSyncExternalStore(
+		subscribe,
+		() => window.location.hash.slice(1),
+		() => '',
+	)
+}
+
 export function CredentialSection({
 	title,
 	summary,
@@ -66,8 +88,24 @@ export function CredentialSection({
 	summary?: ReactNode
 	children: ReactNode
 }) {
+	const fragment = useCredentialFragment()
+	const reveal = useCallback(
+		(section: HTMLDetailsElement | null) => {
+			if (!section || !fragment) return
+			const target = document.getElementById(fragment)
+			if (!target || !section.contains(target)) return
+			section.open = true
+			// Let the router restore scroll and the placement editor render first.
+			const frame = requestAnimationFrame(() =>
+				target.scrollIntoView({ block: 'start', behavior: 'instant' }),
+			)
+			return () => cancelAnimationFrame(frame)
+		},
+		[fragment],
+	)
 	return (
 		<details
+			ref={reveal}
 			css={{
 				borderTop: `1px solid ${colors.borderSubtle}`,
 				'&[open] > summary svg': { transform: 'rotate(180deg)' },

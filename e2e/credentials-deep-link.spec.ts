@@ -66,7 +66,17 @@ test('a deep link focuses one credential and Edit keeps the URL and scroll', asy
 	await page.reload()
 	await waitForClientHydration(page)
 	await expect(heading).toBeInViewport()
-	await page.goto(deepLink! + '#fill-placement')
+	// Client navigation uses pushState, which skips native fragment reveal.
+	for (const anchor of ['local-reads', 'fill-placement']) {
+		await page.evaluate(
+			(hash) => window.history.pushState(null, '', hash),
+			'#' + anchor,
+		)
+		const target = page.locator('#' + anchor)
+		await expect(target).toBeVisible()
+		await expect(target).toBeInViewport()
+	}
+	await expect(page.locator('#fill-placement form')).toBeVisible()
 	await page.reload()
 	await waitForClientHydration(page)
 	await expect(
