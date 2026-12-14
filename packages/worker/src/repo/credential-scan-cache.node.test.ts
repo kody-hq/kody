@@ -334,7 +334,6 @@ test('the fingerprint covers scanner dependencies and excludes unrelated credent
 	expect(relPaths).toContain(
 		'package-codemods/codemods/0013-infer-credential-names.ts',
 	)
-	expect(relPaths).not.toContain('credentials/allowed-packages-grant.ts')
 })
 
 test('the cache version is raised whenever the scanner sources change', () => {

@@ -6,7 +6,7 @@
 ## Context
 
 Since the
-[0068 amendment of 2026-10-24](./0068-credentials-own-placement-scoped-clients.md#amendment-2026-10-24-package-apps-run-as-their-publisher),
+[0068 amendment of 2026-10-24](../architecture/credentials.md#amendment-2026-10-24-package-apps-run-as-their-publisher),
 app authors had to anticipate the capability needs of every package they
 imported. Missing declarations surfaced as runtime failures rather than publish
 feedback.

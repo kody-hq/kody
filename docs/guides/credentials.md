@@ -740,7 +740,7 @@ during migration, and publish and runtime warn on each legacy use. When a need
 is declared and mapped, a legacy reference resolves that mapped credential ID
 first and falls back to the name only when no mapping applies. Removal is a
 separate, later step
-([ADR 0068 sunset amendment](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md#amendment-2026-11-19-credential-reference-sunset)).
+([ADR 0068 sunset amendment](../contributing/architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset)).
 Do not add new legacy references, and do not paste the old template into docs,
 prompts, or examples.
 

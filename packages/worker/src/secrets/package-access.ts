@@ -136,7 +136,7 @@ async function loadImplicitUserSecretReadAccess(input: {
 	})
 }
 
-export async function savedPackageImplicitUserSecretReadAccessKind(input: {
+async function savedPackageImplicitUserSecretReadAccessKind(input: {
 	db: D1Database
 	userId: OwnerId
 	savedPackage: SavedPackageRecord
