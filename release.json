@@ -1,9 +1,9 @@
 {
-	"commit": "d8ce7be4589d11efc929ef71ef1506d491bd9824",
+	"commit": "41b51934caf20d0f5860a1b43bb8fd20df668f58",
 	"versions": {
-		"platform": "a0f5453e-1aa8-4bef-b410-7f5b1c1ca4b6",
-		"runtime": "9ec052fa-5e30-4326-831c-70628c28f99f",
-		"origin": "ed7681e0-163a-44bd-b100-860720a4c637"
+		"platform": "6b0f3517-4acf-4319-823d-8ec3805a7734",
+		"runtime": "cc9aa5cb-9b57-4218-97be-cb452ac1a2d6",
+		"origin": "0f202be0-74db-4f9a-80d7-f61b9f1bd572"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "b18923c05e09c1963583b667f9bfaa783b66b66f:0435-drop-dead-permission-tables.sql",
