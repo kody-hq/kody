@@ -8,7 +8,7 @@ import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -139,7 +139,7 @@ async function setup() {
 		})
 	}
 	const personalOf = (username: Person) =>
-		personalOrgId(personIdFromStored(ids[username]))
+		brandPersonKeyedOwner(personIdFromStored(ids[username]))
 	// Bea owns Acme, Cy owns Tidewater; Ann is a member of both. Both orgs
 	// have a GitHub app.
 	const team = async (slug: string, owner: Person) => {

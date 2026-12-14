@@ -5,7 +5,6 @@ import {
 	orgResource,
 	type ResourceListScope,
 } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import {
 	requireMcpRequest,
@@ -639,7 +638,7 @@ export async function runJobNowFromArgs(input: {
 		await import('#worker/jobs/manager-client.ts')
 	const result = await runJobNowFollowViaManager({
 		env: input.env,
-		userId: ownerIdFromCaller(input.callerContext),
+		userId: requireMcpRequest(input.callerContext).org.id,
 		jobId: input.args.id,
 		callerContext: input.callerContext,
 		wait: input.args.wait ?? false,
@@ -651,7 +650,7 @@ export async function runJobNowFromArgs(input: {
 	if (result.status === 'in_progress') return result
 	const enablementHint = await resolveCronJobEnablementHint({
 		env: input.env,
-		orgId: ownerIdFromCaller(input.callerContext),
+		orgId: requireMcpRequest(input.callerContext).org.id,
 		jobId: result.job.id,
 		jobName: result.job.name,
 		enabled: result.job.enabled,
@@ -683,14 +682,14 @@ export async function updateJobFromArgs(input: {
 	})
 	logJobSchedulerEvent({
 		event: 'job_updated',
-		userId: ownerIdFromCaller(input.callerContext),
+		userId: requireMcpRequest(input.callerContext).org.id,
 		jobId: updated.id,
 		scheduleType: updated.schedule.type,
 		nextRunAt: updated.nextRunAt,
 	})
 	const enablementHint = await resolveCronJobEnablementHint({
 		env: input.env,
-		orgId: ownerIdFromCaller(input.callerContext),
+		orgId: requireMcpRequest(input.callerContext).org.id,
 		jobId: updated.id,
 		jobName: updated.name,
 		enabled: updated.enabled,

@@ -45,11 +45,12 @@ export async function createOpenApiTestHarness(
 	const userId = testStableUserIdFromEmail(email)
 	sqlite
 		.prepare(
-			`INSERT INTO users (id, username, email, password_hash, stable_user_id, email_verified_at, suspended_at)
-			 VALUES (1, 'api-user', ?, 'hash', ?, ?, ?)`,
+			`INSERT INTO users (id, username, email, password_hash, stable_user_id, personal_org_id, email_verified_at, suspended_at)
+			 VALUES (1, 'api-user', ?, 'hash', ?, ?, ?, ?)`,
 		)
 		.run(
 			email,
+			userId,
 			userId,
 			input.emailVerified === false ? null : '2026-01-01T00:00:00.000Z',
 			input.suspended ? '2026-01-01T00:00:00.000Z' : null,

@@ -1,5 +1,4 @@
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	authorize,
 	authorizeOrgWide,
@@ -44,7 +43,7 @@ export async function authorizeSecret(
 	const name = input.name.trim()
 	const found = await findSecret({
 		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		name,
 		scope: input.scope ?? undefined,
 		storageContext: input.storageContext ?? null,
@@ -71,7 +70,7 @@ export async function authorizeSecretSet(
 	const name = input.name.trim()
 	const existing = await findSecret({
 		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
+		userId: requireMcpRequest(ctx.callerContext).org.id,
 		name,
 		scope: input.scope,
 		storageContext: input.storageContext,

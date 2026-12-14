@@ -2,7 +2,6 @@ import {
 	listScopeIncludes,
 	loadResourceListScope,
 } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -46,7 +45,7 @@ export const jobListCapability = defineDomainCapability(
 			const [inspection, scope] = await Promise.all([
 				inspectJobsForUser({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 				}),
 				loadResourceListScope({ env: ctx.env, request }, 'job:read', 'job'),
 			])
@@ -57,7 +56,7 @@ export const jobListCapability = defineDomainCapability(
 				visibleJobs.map(async (job) => {
 					const enablementHint = await resolveCronJobEnablementHint({
 						env: ctx.env,
-						orgId: ownerIdFromCaller(ctx.callerContext),
+						orgId: requireMcpRequest(ctx.callerContext).org.id,
 						jobId: job.id,
 						jobName: job.name,
 						enabled: job.enabled,

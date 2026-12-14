@@ -4,6 +4,7 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { readPublishedPayloadStream } from './published-payload-kv.ts'
 import {
+	buildPackageAppWorkerTemplateKvKey,
 	deletePublishedSourceSnapshot,
 	readPublishedSourceSnapshot,
 	type BundleArtifactKind,
@@ -600,6 +601,58 @@ test('an artifact whose linked dependency modules are gone reads as missing', as
 		expect.objectContaining({ prefix: linkedDependencyPrefix }),
 	)
 })
+
+test.each(['inline', 'linked'] as const)(
+	'a published app template inlines linked groups only within its size budget (%s)',
+	async (mode) => {
+		const { env, store } = fakeKvEnv()
+		const get = vi.spyOn(env.BUNDLE_ARTIFACTS_KV, 'get')
+		const linkedModule = `${linkedDependencyPrefix}/main.js`
+		const artifact = linkedBuildArtifact({
+			kind: 'app',
+			publishedCommit: `template-${mode}`,
+			packageBindingRewrite: 2,
+			...(mode === 'linked' && {
+				modules: {
+					...linkedBuildArtifact().modules,
+					[linkedModule]: ' '.repeat(4 * 1024 * 1024),
+				},
+			}),
+		})
+		const kvKey = await writePublishedBundleArtifact({ env, artifact })
+		const templateKey = buildPackageAppWorkerTemplateKvKey(artifact)
+		const stored = JSON.parse(store.get(kvKey)!)
+		const template = JSON.parse(store.get(templateKey)!)
+		expect(stored.linkedArtifacts).toHaveLength(1)
+		expect(stored.modules[linkedModule]).toBeUndefined()
+		const { sha256 } = stored.linkedArtifacts[0]
+		const groupKey = `linked-artifact:v1:${artifact.sourceId}:${artifact.publishedCommit}:${sha256}`
+		if (mode === 'inline') {
+			expect(template.linkedArtifacts).toBeUndefined()
+			expect(template.modules[linkedModule]).toBe(
+				artifact.modules[linkedModule],
+			)
+		} else {
+			expect(template.linkedArtifacts).toEqual(stored.linkedArtifacts)
+			expect(template.modules[linkedModule]).toBeUndefined()
+		}
+		get.mockClear()
+		const verify = vi.fn(async () => true)
+		const { app } = await readPackageAppWorkerTemplate({
+			env,
+			sourceId: artifact.sourceId,
+			publishedCommit: artifact.publishedCommit,
+			appEntry: artifact.entryPoint,
+			clientEntry: null,
+			verify,
+		})
+		expect(app?.modules).toEqual(artifact.modules)
+		expect(verify).toHaveBeenCalledExactlyOnceWith(app)
+		expect(get.mock.calls.map(([key]) => key)).toEqual(
+			mode === 'inline' ? [templateKey] : [templateKey, groupKey],
+		)
+	},
+)
 
 test('an artifact stored with its linked dependency modules inline still reads', async () => {
 	const { env, store } = fakeKvEnv()

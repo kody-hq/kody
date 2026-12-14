@@ -1,13 +1,15 @@
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
 import { recordSkillFileRead } from '#worker/package-registry/skill-read-events.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { authorizeRepoSessionPackageRead } from './authorize-repo-session-package.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import {
 	FileAnchorError,
 	readAnchoredText,
@@ -46,7 +48,7 @@ export const repoReadFileCapability = defineDomainCapability(
 		outputSchema: repoReadFileOutputSchema,
 		async handler(args, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			const source = await authorizeRepoSessionPackageRead({
 				env: ctx.env,
 				request: ctx.callerContext.request,

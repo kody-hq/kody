@@ -12,11 +12,13 @@
  * new signups mint a distinct `orgs.id` recorded on `users.personal_org_id`
  * (ADR 0063 / #3053). Resolve that id with `personalOrgIdForPerson` (and
  * related helpers), not by assuming it equals the person id.
- * `personalOrgId(person)` only brands a person id into `OwnerId` for
+ * `brandPersonKeyedOwner(person)` only brands a person id into `OwnerId` for
  * **person-keyed** storage. Mixing the brands is a compile error. Ids are
  * opaque (random hex or legacy SHA-256(email)) and never public. See
  * docs/contributing/decisions/0060-owner-and-person-ids.md.
- * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+ *
+ * Permanent: legacy equal-id orgs stay keyed at their stable user id
+ * indefinitely (ADR 0063).
  */
 import { toHex } from './hex.ts'
 
@@ -100,11 +102,13 @@ export function ownerIdFromStored<T extends string | null | undefined>(
  * This is **not** the personal org resolver. After #3053 phase 3, personal org
  * ids come from `users.personal_org_id` via `personalOrgIdForPerson` /
  * `personalOrgIdFromUserRow` / `loadPersonalOrgIdForPerson`. Legacy personal
- * orgs still have `orgs.id === person id`; new signups mint a distinct org id.
- * Acting in any org other than the caller's personal org must go through an
- * explicit membership or grant check.
- * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+ * orgs retain `orgs.id === person id` indefinitely (ADR 0063); new signups
+ * mint a distinct org id. Acting in any org other than the caller's personal
+ * org must go through an explicit membership or grant check.
+ *
+ * Permanent: person-keyed storage and legacy equal-id orgs stay keyed at the
+ * person id indefinitely (ADR 0063).
  */
-export function personalOrgId(person: PersonId): OwnerId {
+export function brandPersonKeyedOwner(person: PersonId): OwnerId {
 	return person as string as OwnerId
 }

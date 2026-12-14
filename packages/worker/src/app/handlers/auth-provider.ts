@@ -82,7 +82,7 @@ import { usernameFromEmail } from '#worker/identity/username.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import {
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { readGuestAccountByClaimCode } from '#worker/guest/guest-accounts.ts'
@@ -363,7 +363,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 			} = {},
 		) {
 			// Authentication sessions are person-owned.
-			const stableUserId = personalOrgId(
+			const stableUserId = brandPersonKeyedOwner(
 				personIdFromStored(user.stable_user_id),
 			)
 			const rawPostLoginPath =
@@ -712,7 +712,9 @@ export function createAuthProviderCallbackHandler(env: Env) {
 			try {
 				await assertAccountWritableDb(
 					env.APP_DB,
-					personalOrgId(personIdFromStored(existingUser.stable_user_id)),
+					brandPersonKeyedOwner(
+						personIdFromStored(existingUser.stable_user_id),
+					),
 				)
 			} catch (error) {
 				if (error instanceof AccountDeletionInProgressError) {
@@ -730,7 +732,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 						d1: env.APP_DB,
 						helpers,
 						userId: existingUser.id,
-						stableUserId: personalOrgId(
+						stableUserId: brandPersonKeyedOwner(
 							personIdFromStored(existingUser.stable_user_id),
 						),
 						unusablePasswordHash: unusablePasswordHash.reclaimedUnverified,
@@ -791,7 +793,7 @@ export function createAuthProviderCallbackHandler(env: Env) {
 				if ((stamped.meta.changes ?? 0) === 1) {
 					recordOnboardingFunnelEvent(env, {
 						stage: 'email_verified',
-						userId: personalOrgId(
+						userId: brandPersonKeyedOwner(
 							personIdFromStored(existingUser.stable_user_id),
 						),
 					})

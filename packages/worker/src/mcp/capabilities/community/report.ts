@@ -1,4 +1,4 @@
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { reportCommunityListing } from '#worker/community/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -35,7 +35,7 @@ export const communityReportCapability = defineDomainCapability(
 			const report = await reportCommunityListing({
 				env: ctx.env,
 				// person-keyed (not personal org)
-				userId: personalOrgId(user.userId),
+				userId: brandPersonKeyedOwner(user.userId),
 				listingId: args.listing_id,
 				reason: args.reason,
 			})

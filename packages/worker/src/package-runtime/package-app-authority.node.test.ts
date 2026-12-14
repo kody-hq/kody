@@ -2,7 +2,7 @@ import type * as PackageAppProfileModule from './package-app-profile.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -572,7 +572,7 @@ test('revoked grant: the next visitor-need call fails, and credential handles st
 
 test('visitor credential requests use the visitor personal binding', async () => {
 	const t = await setup()
-	const visitorOrgId = personalOrgId(personIdFromStored(t.member))
+	const visitorOrgId = brandPersonKeyedOwner(personIdFromStored(t.member))
 	const request = await createPackageAppVisitorPersonalRequest({
 		db: t.db,
 		visitor: {
@@ -617,7 +617,7 @@ test('runs-as credential handles resolve as the live runs-as person, and stop wh
 
 test('credential gap: a profile visitor only reaches a visitor-need credential its profile was granted', async () => {
 	const t = await setup()
-	const personalOrg = personalOrgId(personIdFromStored(t.outsider))
+	const personalOrg = brandPersonKeyedOwner(personIdFromStored(t.outsider))
 	const credentialId = 'cred_github'
 	const credential = {
 		type: 'credential' as const,

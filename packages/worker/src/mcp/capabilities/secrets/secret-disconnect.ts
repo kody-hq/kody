@@ -1,9 +1,11 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { assertPackageCanAccessResolvedSecret } from '#worker/secrets/package-access.ts'
 import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
@@ -59,7 +61,7 @@ export const secretDisconnectCapability = defineDomainCapability(
 			if (args.scope === 'user' && authorityPackageId) {
 				const existing = await findSecret({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					name: args.name,
 					scope: 'user',
 					storageContext,
@@ -69,7 +71,7 @@ export const secretDisconnectCapability = defineDomainCapability(
 						env: ctx.env,
 						baseUrl: ctx.callerContext.baseUrl,
 						orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-						userId: ownerIdFromCaller(ctx.callerContext),
+						userId: requireMcpRequest(ctx.callerContext).org.id,
 						storageContext,
 						authorityPackageId,
 						secretName: args.name,
@@ -85,7 +87,7 @@ export const secretDisconnectCapability = defineDomainCapability(
 						args.scope === 'user'
 							? orgAuditWriterFromCaller(ctx.env, ctx.callerContext)
 							: null,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					userId: requireMcpRequest(ctx.callerContext).org.id,
 					name: args.name,
 					scope: args.scope,
 					storageContext,

@@ -1,6 +1,6 @@
 import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
@@ -383,7 +383,7 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 		),
 	).resolves.toMatchObject({ body: { code: 'credential_denied' } })
 
-	const beaOrgId = personalOrgId(t.people.bea.personId)
+	const beaOrgId = brandPersonKeyedOwner(t.people.bea.personId)
 	await t.storeKey({ ownerId: beaOrgId, name: 'my-key' })
 	const personalPackageId = await t.savePackage({
 		ownerId: beaOrgId,

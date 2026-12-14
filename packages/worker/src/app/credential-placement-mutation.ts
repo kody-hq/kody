@@ -21,7 +21,6 @@ import {
 } from '#worker/credentials/credential-ids.ts'
 import { recordOwnerFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { loadPinnedCredentialEditTarget } from '#worker/credentials/credential-edit-target.ts'
 import type { CredentialFillPlacementView } from '#universal/credential-fill-placement.ts'
 
@@ -69,7 +68,7 @@ export async function setCredentialRequestProfile(input: {
 			)
 		inject = parsed.data
 	}
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	try {
 		const credential = await getOrgCredential(
 			input.env.APP_DB,
@@ -143,7 +142,7 @@ export async function setCredentialPlacement(input: {
 		)
 	}
 	const request = input.user.request
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	try {
 		const id = credentialId
 		const orgCredential = await getOrgCredential(input.env.APP_DB, orgId, id)

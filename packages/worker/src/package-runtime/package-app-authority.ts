@@ -11,6 +11,7 @@ import {
 	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import type {
 	OrgRole,
 	RequestContext,
@@ -72,6 +73,7 @@ export type PackageAppRunsAs =
 	| {
 			status: 'ready'
 			personId: PersonId
+			personalOrgId?: OwnerId
 			source: PackageAppRunsAsSource
 			role: OrgRole
 			email: string
@@ -204,11 +206,16 @@ export async function readPackageAppRunsAs(
 		}
 		const person = await dbPrimary
 			.prepare(
-				`SELECT username, email, display_name FROM users
+				`SELECT username, email, display_name, personal_org_id FROM users
 				 WHERE stable_user_id = ? AND suspended_at IS NULL AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
 			)
 			.bind(actor.userId)
-			.first<{ username: string; email: string; display_name: string }>()
+			.first<{
+				username: string
+				email: string
+				display_name: string
+				personal_org_id: string | null
+			}>()
 		if (!person)
 			return {
 				status: 'unavailable',
@@ -218,6 +225,10 @@ export async function readPackageAppRunsAs(
 		return {
 			status: 'ready',
 			personId: actor.userId,
+			personalOrgId: personalOrgIdFromUserRow({
+				personal_org_id: person.personal_org_id,
+				stable_user_id: actor.userId,
+			}),
 			source: 'publisher',
 			role,
 			username: person.username ?? '',
@@ -238,6 +249,7 @@ export async function readPackageAppRunsAs(
 		.prepare(
 			`SELECT a.published_by_person_id,
 			        u.stable_user_id,
+			        u.personal_org_id,
 			        u.username,
 			        u.email,
 			        u.display_name
@@ -253,6 +265,7 @@ export async function readPackageAppRunsAs(
 		.first<{
 			published_by_person_id: string | null
 			stable_user_id: string | null
+			personal_org_id: string | null
 			username: string | null
 			email: string | null
 			display_name: string | null
@@ -305,16 +318,25 @@ export async function readPackageAppRunsAs(
 			message: packageAppRunsAsUnavailableMessages['profile-unavailable'],
 		}
 	}
+	const personalOrgId = personalOrgIdFromUserRow({
+		personal_org_id: row.personal_org_id,
+		stable_user_id: row.stable_user_id,
+	})
 	return {
 		status: 'ready',
 		personId,
+		personalOrgId,
 		source: 'publisher',
 		role: binding.role,
 		email: row.email ?? '',
 		username,
 		displayName: row.display_name?.trim() || username,
 		request: deriveRequestContext({
-			user: { userId: personId, username: username || undefined },
+			user: {
+				userId: personId,
+				personalOrgId,
+				username: username || undefined,
+			},
 			source: { kind: 'package-app' },
 			orgBinding: binding,
 			profileId: profile.profileId,

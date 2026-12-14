@@ -730,7 +730,7 @@ test('softDeleteUserAccount resumes after a sole-member org lease refusal', asyn
 	})
 	const writePromise = withAccountWriteLease({
 		db: appDb,
-		stableUserId: ownerIdFromStored(stableUserId),
+		ownerId: ownerIdFromStored(stableUserId),
 		env,
 		holder: 'packageSave',
 		write: async () => {
@@ -805,7 +805,7 @@ test('softDeleteOrg refuses while an org OwnerId write lease is held', async () 
 	})
 	const writePromise = withAccountWriteLease({
 		db: appDb,
-		stableUserId: orgId,
+		ownerId: orgId,
 		env,
 		holder: 'packageSave',
 		write: async () => {

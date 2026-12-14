@@ -2,7 +2,7 @@ import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -96,7 +96,7 @@ async function setup() {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-tools'`)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
-	const personalId = personalOrgId(personId)
+	const personalId = brandPersonKeyedOwner(personId)
 	const storeSecret = async (ownerId: OwnerId, name: string) => {
 		await saveSecret({
 			env,

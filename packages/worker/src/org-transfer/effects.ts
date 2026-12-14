@@ -77,7 +77,7 @@ export function defaultOrgTransferEffects(input: {
 			withAccountWriteLease({
 				db: env.APP_DB,
 				env,
-				stableUserId: ownerId,
+				ownerId: ownerId,
 				holder: 'admin-org-resource-transfer',
 				write,
 			}),

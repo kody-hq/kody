@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { buildUserAvatarR2Key } from '#worker/community/avatar.ts'
@@ -32,7 +32,7 @@ import {
 // person's stable id, so every format must keep producing the same value for
 // an owner as it did for that person's stable user id.
 const stableId = '0123456789abcdef'.repeat(4)
-const owner = personalOrgId(personIdFromStored(stableId))
+const owner = brandPersonKeyedOwner(personIdFromStored(stableId))
 
 test('owner-keyed Durable Object names are frozen', () => {
 	expect({

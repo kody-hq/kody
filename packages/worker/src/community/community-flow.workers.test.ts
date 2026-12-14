@@ -1,7 +1,7 @@
 import {
 	personIdFromStored,
 	type PersonId,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -186,7 +186,7 @@ async function seedOwnerPackage(input: {
 
 	await insertSavedPackage(env.APP_DB, {
 		id: input.packageId,
-		user_id: personalOrgId(input.owner.userId),
+		user_id: brandPersonKeyedOwner(input.owner.userId),
 		name: packageName,
 		kody_id: input.kodyId,
 		description: 'Community flow integration test package',
@@ -203,7 +203,7 @@ async function seedOwnerPackage(input: {
 
 	const entitySource: EntitySourceRow = {
 		id: input.sourceId,
-		user_id: personalOrgId(input.owner.userId),
+		user_id: brandPersonKeyedOwner(input.owner.userId),
 		entity_kind: 'package',
 		entity_id: input.packageId,
 		repo_id: `package-${input.packageId}`,
@@ -526,7 +526,7 @@ test('public package flow works end-to-end through capability handlers', async (
 	await banCommunityUser({
 		env: testEnv,
 		adminUserId: admin.userId,
-		userId: personalOrgId(reporter.userId),
+		userId: brandPersonKeyedOwner(reporter.userId),
 		reason: 'Repeated abusive reports',
 	})
 	await expect(
@@ -571,7 +571,7 @@ test('one-click install publishes clean listings and keeps unresolvable forks in
 		installCommunityListing({
 			env: testEnv,
 			baseUrl,
-			userId: personalOrgId(installer.userId),
+			userId: brandPersonKeyedOwner(installer.userId),
 			userEmail: installer.email,
 			expectedPackageScope: installer.username,
 			listingId,

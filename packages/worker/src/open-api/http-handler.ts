@@ -599,7 +599,7 @@ async function withOperationWriteLease<T>(input: {
 		(write, timing) => {
 			const lease = {
 				db: input.env.APP_DB,
-				stableUserId: input.stableUserId,
+				ownerId: input.stableUserId,
 				env: input.env,
 				serverTiming: timing,
 				write,

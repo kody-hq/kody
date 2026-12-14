@@ -4,7 +4,7 @@ import {
 } from '#worker/execution-contexts/notices.ts'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	type OwnerId,
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -131,7 +131,7 @@ export async function deriveWaitingItemsForStableUser(input: {
 			}>()
 		if (!userRow) return []
 		// person-keyed (not personal org): agent OAuth grants and similar
-		const actorStableUserId = personalOrgId(input.personId)
+		const actorStableUserId = brandPersonKeyedOwner(input.personId)
 		const orgId =
 			input.orgId ??
 			(await loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId))

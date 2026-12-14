@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -58,7 +57,7 @@ export const webhookListCapability = defineDomainCapability(
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
 				baseUrl: ctx.callerContext.baseUrl,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				packageId: args.packageId,
 				kodyId: args.kodyId,
 			})

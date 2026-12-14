@@ -4,7 +4,7 @@ import { reportDeadLetterFailure } from './report.ts'
 import { parkDeadLetterMessage } from './store.ts'
 
 /** Matches max_retries on the DLQ consumers in packages/worker/wrangler.jsonc. */
-const deadLetterConsumerMaxRetries = 100
+export const deadLetterConsumerMaxRetries = 100
 const deadLetterConsumerRetryDelaySeconds = 60
 /**
  * The DLQs use Cloudflare's default 4-day message retention, so the whole

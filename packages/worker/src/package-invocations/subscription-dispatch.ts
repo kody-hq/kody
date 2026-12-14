@@ -4,7 +4,7 @@ import { listJsonSchemaSubsetValueErrors } from '@kody-internal/shared/json-sche
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import type { createMcpCallerContext } from '#mcp/context.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import {
 	requestLineage,
 	type EnablementRun,
@@ -395,7 +395,7 @@ export function createRunPackageEventTools(input: {
 		)
 		if (known) return known
 		const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-			userId: ownerIdFromCaller(input.callerContext),
+			userId: requireMcpRequest(input.callerContext).org.id,
 			packageId,
 		})
 		if (!savedPackage) {
@@ -462,7 +462,7 @@ export function createPackageEventTools(input: {
 			if (!sourceId) {
 				throw new Error('events.dispatch requires a published package source.')
 			}
-			const packageOwnerId = ownerIdFromCaller(input.callerContext)
+			const packageOwnerId = callerRequest.org.id
 			const sourceManifest = await loadServingPackageManifestBySourceId({
 				env: input.env,
 				baseUrl: input.baseUrl,

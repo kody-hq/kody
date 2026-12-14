@@ -49,6 +49,7 @@ const credentialStampPrefix = 'credential-stamp'
 const packageAppTemplateVersion = 1
 const packageAppTemplatePrefix = 'package-app-template'
 const packageAppClientPointerPrefix = 'package-app-client'
+const packageAppInlineTemplateCharacterBudget = 4 * 1024 * 1024
 // KV also caches misses; keep backfills and same-commit repairs from trailing for a day.
 const publishedCommitCacheTtlSeconds = 120
 // Bump when the credential-use scanner changes so stale answers are recomputed.
@@ -910,12 +911,13 @@ export async function writePublishedBundleArtifact(input: {
 		env: input.env,
 		modules: input.artifact.modules,
 	})
-	const { modules, linkedArtifacts } = await storeLinkedArtifactGroups({
-		kv,
-		sourceId: input.artifact.sourceId,
-		publishedCommit: input.artifact.publishedCommit,
-		modules: serializedModules.modules,
-	})
+	const { modules, linkedArtifacts, linkedCharacters } =
+		await storeLinkedArtifactGroups({
+			kv,
+			sourceId: input.artifact.sourceId,
+			publishedCommit: input.artifact.publishedCommit,
+			modules: serializedModules.modules,
+		})
 	const hasWasmModules = Object.keys(serializedModules.wasmModules).length > 0
 	const stored = {
 		...input.artifact,
@@ -927,20 +929,38 @@ export async function writePublishedBundleArtifact(input: {
 			? { ...stored, wasmModules: serializedModules.wasmModules }
 			: stored,
 	)
+	const templateWasm = hasWasmModules && {
+		wasmModules: wasmModuleRecordsForTemplate({
+			records: serializedModules.wasmModules,
+			artifactKvKey: kvKey,
+		}),
+	}
+	// Keep indexed artifacts deduplicated and hash-verified; only the bounded
+	// serving copy removes a serial KV lookup on each cold isolate.
+	let template = templateWasm
+		? JSON.stringify({ ...stored, ...templateWasm })
+		: serialized
+	if (
+		input.artifact.kind === 'app' &&
+		input.artifact.artifactName === null &&
+		linkedArtifacts.length > 0 &&
+		template.length + linkedCharacters <=
+			packageAppInlineTemplateCharacterBudget
+	) {
+		const inline = JSON.stringify({
+			...input.artifact,
+			modules: serializedModules.modules,
+			...templateWasm,
+		})
+		if (inline.length <= packageAppInlineTemplateCharacterBudget)
+			template = inline
+	}
 	await Promise.all([
 		putPublishedPayload(kv, kvKey, serialized),
 		writePackageAppWorkerTemplatePart({
 			kv,
 			artifact: input.artifact,
-			serialized: hasWasmModules
-				? JSON.stringify({
-						...stored,
-						wasmModules: wasmModuleRecordsForTemplate({
-							records: serializedModules.wasmModules,
-							artifactKvKey: kvKey,
-						}),
-					})
-				: serialized,
+			serialized: template,
 		}),
 	])
 	return kvKey

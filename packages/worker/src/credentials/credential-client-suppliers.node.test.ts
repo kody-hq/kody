@@ -1,5 +1,5 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { saveSecret } from '#worker/secrets/service.ts'
@@ -336,7 +336,7 @@ test('an app opening an executor need as its runs-as person is refused, not fill
 test('executor visitor credentials are isolated by grant and filtered against the visitor', async () => {
 	const t = await setup()
 	const publisherCredentialId = await t.storeKey('publisher-db', 'database')
-	const personalOrgIdForAnn = personalOrgId(t.people.ann.personId)
+	const personalOrgIdForAnn = brandPersonKeyedOwner(t.people.ann.personId)
 	await saveSecret({
 		env: t.env,
 		userId: personalOrgIdForAnn,
@@ -575,7 +575,7 @@ test('legacy visitor handles still require live consent after grant revoke', asy
 
 test('an outside-org visitor with no acting request opens only their own executor credential', async () => {
 	const t = await setup()
-	const visitorOrg = personalOrgId(t.people.ann.personId)
+	const visitorOrg = brandPersonKeyedOwner(t.people.ann.personId)
 	await saveSecret({
 		env: t.env,
 		userId: visitorOrg,

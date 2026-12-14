@@ -18,7 +18,7 @@ import { createDb, usersTable } from '#worker/db.ts'
 import { isUsablePasswordHash } from '#worker/identity/usable-password.ts'
 import type { OAuthGrantHelpers } from '#worker/oauth-grants.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { verifyPassword } from '@kody-internal/shared/password-hash.ts'
@@ -219,7 +219,9 @@ export async function changeAccountPassword({
 		helpers,
 		userId: user.userId,
 		// Password sessions are person-owned.
-		stableUserId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
+		stableUserId: brandPersonKeyedOwner(
+			personIdFromStored(userRecord.stable_user_id),
+		),
 		password: newPassword,
 	})
 

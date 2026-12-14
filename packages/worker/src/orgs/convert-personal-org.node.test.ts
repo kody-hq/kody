@@ -1,6 +1,6 @@
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -284,7 +284,7 @@ test('convertPersonalOrg demotes equal-id personal org and moves person surfaces
 		displayName: 'Ada Lovelace',
 		avatarKey: 'avatars/ada.png',
 	})
-	const convertedOrgId = personalOrgId(personId)
+	const convertedOrgId = brandPersonKeyedOwner(personId)
 	await seedOwnedSurfaces(db, convertedOrgId, personId)
 
 	await db
@@ -461,7 +461,7 @@ test('convertPersonalOrg refuses while personal credentials are granted into oth
 		email: 'granted@example.com',
 		username: 'granted',
 	})
-	const convertedOrgId = personalOrgId(personId)
+	const convertedOrgId = brandPersonKeyedOwner(personId)
 	await seedOwnedSurfaces(db, convertedOrgId, personId)
 	await db
 		.prepare(
@@ -600,7 +600,7 @@ test('convertPersonalOrg stages MCP hub transfers before identity rewrite and di
 		email: 'mcp@example.com',
 		username: 'mcp-user',
 	})
-	const convertedOrgId = personalOrgId(personId)
+	const convertedOrgId = brandPersonKeyedOwner(personId)
 	;(env as { MCP_CLIENT_HUB?: unknown }).MCP_CLIENT_HUB = {}
 	await db
 		.prepare(
@@ -666,7 +666,7 @@ test('convertPersonalOrg preserves import error when staged discard fails', asyn
 		email: 'mcp-discard@example.com',
 		username: 'mcp-discard',
 	})
-	const convertedOrgId = personalOrgId(personId)
+	const convertedOrgId = brandPersonKeyedOwner(personId)
 	;(env as { MCP_CLIENT_HUB?: unknown }).MCP_CLIENT_HUB = {}
 	await db
 		.prepare(
@@ -705,7 +705,7 @@ test('convertPersonalOrg finalizes MCP remove/connect only after identity rewrit
 		email: 'mcp-ok@example.com',
 		username: 'mcp-ok',
 	})
-	const convertedOrgId = personalOrgId(personId)
+	const convertedOrgId = brandPersonKeyedOwner(personId)
 	;(env as { MCP_CLIENT_HUB?: unknown }).MCP_CLIENT_HUB = {}
 	await db
 		.prepare(
@@ -751,7 +751,7 @@ test('convertPersonalOrg reports mcp_servers follow-up when finalize fails after
 		email: 'mcp-finalize@example.com',
 		username: 'mcp-finalize',
 	})
-	const convertedOrgId = personalOrgId(personId)
+	const convertedOrgId = brandPersonKeyedOwner(personId)
 	;(env as { MCP_CLIENT_HUB?: unknown }).MCP_CLIENT_HUB = {}
 	await db
 		.prepare(
@@ -904,7 +904,7 @@ test('credential preparation failure leaves identity, ownership, and earlier cip
 		email: 'prepare-failure@example.com',
 		username: 'prepare-failure',
 	})
-	await seedOwnedSurfaces(db, personalOrgId(personId), personId)
+	await seedOwnedSurfaces(db, brandPersonKeyedOwner(personId), personId)
 	// Secret preparation succeeds first, then this integration fails to decrypt.
 	sqlite.exec(
 		`UPDATE user_integrations SET access_token_encrypted = 'invalid-ciphertext'`,
@@ -928,7 +928,7 @@ test('a late D1 failure rolls back identity, ciphertext, resource owners and sta
 		email: 'batch-failure@example.com',
 		username: 'batch-failure',
 	})
-	const oldOrgId = personalOrgId(personId)
+	const oldOrgId = brandPersonKeyedOwner(personId)
 	await seedOwnedSurfaces(db, oldOrgId, personId)
 	;(env as { MCP_CLIENT_HUB?: unknown }).MCP_CLIENT_HUB = {}
 	await db

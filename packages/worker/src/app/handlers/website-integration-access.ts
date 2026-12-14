@@ -14,7 +14,6 @@ import {
 	findOauthAppReusedByConfig,
 	type OauthAppConfigInput,
 } from '#worker/integrations/service.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { PermissionDeniedError } from '#universal/permission-denied.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { MemberCreationPermission } from '#worker/authorization/member-creation-permissions.ts'
@@ -50,7 +49,7 @@ export async function requireWebsiteIntegrationPermission(input: {
 			if (input.connectionName == null) throw error
 			if (!(error instanceof AuthorizationError)) throw error
 		}
-		const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+		const orgId = request.org.id
 		const credentialId = await findIntegrationCredentialId({
 			env: input.env,
 			userId: orgId,
@@ -95,10 +94,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 	if (!input.clientSecret?.trim()) {
 		const reused = await findOauthAppReusedByConfig({
 			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
+			userId: input.user.request.org.id,
 			config: input.config,
 			appSlug: input.appSlug,
 		})
@@ -106,10 +102,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			const connectionName = canonicalIntegrationName(input.config.name)
 			const existing = await findIntegrationCredentialId({
 				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
+				userId: input.user.request.org.id,
 				name: connectionName,
 			})
 			if (!existing) {
