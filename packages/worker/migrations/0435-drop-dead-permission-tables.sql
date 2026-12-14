@@ -1,0 +1,5 @@
+DROP TABLE access_write_guard;
+DROP TABLE unified_permission_cutover;
+DROP TABLE unified_permission_backfill_progress;
+DROP TABLE unified_permission_backfill_snapshots;
+DROP TABLE unified_permission_cutover_members;
