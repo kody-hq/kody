@@ -29,7 +29,7 @@ import { loadViewerPrivateCommunityForks } from '#app/community-forks-data.ts'
 import {
 	loadSavedPackageViewerAccess,
 	savedPackageViewerAllows,
-} from '#app/package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 import { setRequestDataCacheLookup } from '#app/request-cache.ts'
 import {
 	countCommunityForksByListingIds,
