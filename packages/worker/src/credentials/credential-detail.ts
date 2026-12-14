@@ -21,7 +21,6 @@ import {
 import { readCredentialHostSettings } from './credential-hosts.ts'
 import { loadPublishedCredentialNeeds } from './credential-needs-closure.ts'
 import { savedCredentialNeeds } from './credential-needs.ts'
-import { isPackageCredentialSuppliersEnabled } from './credential-suppliers-flag.ts'
 import { readFillPlacementObservation } from './fill-placement-observations.ts'
 
 /** Each package costs a closure read, so usage checks the most recent ones. */
@@ -94,26 +93,7 @@ async function listUsage(input: {
 	packages: ReadonlyArray<SavedPackageRecord>
 }) {
 	// Shared org/personal/MCP rows load once; package-bound Keys are batched
-	// (KODY-BD). Closures still run per package in parallel, but the suppliers
-	// flag is evaluated once for the org and threaded with `request` so nested
-	// dependency walks share the same memo (Sentry KODY-BW / KODY-BT /
-	// KODY-BV), and every package's entity-source row loads in one batch
-	// (KODY-C1). A flag failure marks usage unreadable once instead of failing
-	// the whole detail.
-	let supplierSemanticsEnabled: boolean
-	try {
-		supplierSemanticsEnabled = await isPackageCredentialSuppliersEnabled({
-			db: input.env.APP_DB,
-			orgId: input.orgId,
-			request: input.request,
-		})
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'credentials.detail.usage' },
-			extra: { orgId: input.orgId },
-		})
-		return { usage: [], unreadable: input.packages.length }
-	}
+	// (KODY-BD). Entity-source rows load in one batch (KODY-C1).
 	let usableByPackage: Map<string, Array<UsableCredential>>
 	let needResults: Awaited<ReturnType<typeof loadPackageNeeds>>
 	try {
@@ -128,7 +108,6 @@ async function listUsage(input: {
 				request: input.request,
 				orgId: input.orgId,
 				packages: input.packages,
-				supplierSemanticsEnabled,
 			}),
 		])
 	} catch (error) {
@@ -193,7 +172,6 @@ async function loadPackageNeeds(input: {
 	request: RequestContext
 	orgId: string
 	packages: ReadonlyArray<SavedPackageRecord>
-	supplierSemanticsEnabled: boolean
 }) {
 	let sourcesById: Map<string, EntitySourceRow>
 	try {
@@ -218,7 +196,6 @@ async function loadPackageNeeds(input: {
 						userId: input.orgId,
 						sourceId: pkg.sourceId,
 						source: sourcesById.get(pkg.sourceId) ?? null,
-						supplierSemanticsEnabled: input.supplierSemanticsEnabled,
 						request: input.request,
 					}),
 				)

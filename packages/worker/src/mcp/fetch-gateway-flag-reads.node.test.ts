@@ -11,7 +11,6 @@ import {
 import { expect, test, vi } from 'vitest'
 import { credentialNeedEnforcementFlagKey } from '#universal/feature-flags/registry.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
@@ -118,14 +117,9 @@ async function setup() {
 		)
 		.bind(credentialNeedEnforcementFlagKey)
 		.run()
-	// Declares the token; the supplier flag read is the real one.
+	// Declares the token without loading a package artifact.
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockImplementation(
-		async (input) => {
-			await isPackageCredentialSuppliersEnabled({
-				db: input.env.APP_DB,
-				orgId: input.userId,
-				request: input.request,
-			})
+		async () => {
 			return [
 				{
 					key: 'GITHUB_TOKEN',
@@ -179,7 +173,7 @@ async function setup() {
 	return { fetchInExecution, takeFlagReads }
 }
 
-test('fetches in one execution read each flag and org owner once; a new execution rereads execution-scoped flags', async () => {
+test('fetches in one execution read the enforcement flag once; a new execution rereads execution-scoped flags', async () => {
 	const t = await setup()
 	t.takeFlagReads()
 
@@ -187,14 +181,11 @@ test('fetches in one execution read each flag and org owner once; a new executio
 	const firstFetch = t.takeFlagReads()
 	expect(firstFetch.map((query) => query.match(/FROM (\w+)/)?.[1])).toEqual([
 		'feature_flags',
-		'org_memberships',
 	])
 	await t.fetchInExecution('execution-1')
 	await t.fetchInExecution('execution-1')
 	expect(t.takeFlagReads()).toEqual([])
 
-	// The supplier flag is reused across executions for its 15 s org TTL, so
-	// only the execution-scoped global flag read repeats.
 	await t.fetchInExecution('execution-2')
-	expect(t.takeFlagReads()).toEqual(firstFetch.slice(0, 1))
+	expect(t.takeFlagReads()).toEqual(firstFetch)
 })

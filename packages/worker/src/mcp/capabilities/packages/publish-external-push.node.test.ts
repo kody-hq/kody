@@ -931,12 +931,14 @@ test('an external publish superseded during artifact rebuild cannot report succe
 test('durable re-entry remaps RepoSession already_published to published when tip moved vs baseline', async () => {
 	// Single-attempt dispatched path: overlapping inline work advanced the tip,
 	// then durable re-entry sees tip==HEAD. Status must still be published.
+	const aliasNotice = 'Warning: ownerCredentialForVisitors is deprecated.'
 	setupDefaultMocks({
 		head: 'commit-new',
 		publish: {
 			status: 'already_published',
 			published_commit: 'commit-new',
 			phase_timings: { clone_ms: 3 },
+			credential_supplier_alias_notice: aliasNotice,
 		},
 		targets: [moduleTarget],
 	})
@@ -960,6 +962,7 @@ test('durable re-entry remaps RepoSession already_published to published when ti
 		pending_secret_package_approvals: null,
 		allowed_packages_publish_notice: null,
 		phase_timings: { clone_ms: 3, ...allPhaseTimings },
+		credential_supplier_alias_notice: aliasNotice,
 	})
 	expect(mockModule.dispatchDurableRun).not.toHaveBeenCalled()
 	expect(mockModule.rebuildPublishedPackageArtifact).toHaveBeenCalledWith(

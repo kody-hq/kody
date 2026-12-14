@@ -145,8 +145,25 @@ export function parseAuthoredPackageJson(input: {
 	if (input.mode === 'published') {
 		parsed = dropRetiredOnceJobs(parsed)
 	}
+	const storedPublisherAliasKeys: Array<string> = []
 	const invalidCredentialSlots =
-		input.mode === 'published' ? splitPublishedCredentials(parsed) : null
+		input.mode === 'published'
+			? splitPublishedCredentials(parsed, storedPublisherAliasKeys)
+			: null
+	if (
+		input.mode !== 'published' &&
+		isPlainRecord(parsed) &&
+		isPlainRecord(parsed.kody) &&
+		isPlainRecord(parsed.kody.credentials)
+	) {
+		for (const [key, slot] of Object.entries(parsed.kody.credentials)) {
+			const normalized = normalizeStoredCredentialSupplierAlias(slot)
+			if (normalized !== slot) {
+				storedPublisherAliasKeys.push(key)
+				parsed.kody.credentials[key] = normalized
+			}
+		}
+	}
 	if (input.mode === 'published') dropInvalidPublishedMachineNeeds(parsed)
 	const result = authoredPackageJsonSchema.safeParse(parsed)
 	if (!result.success) {
@@ -213,6 +230,9 @@ export function parseAuthoredPackageJson(input: {
 	}
 	manifest.kody.id = expectedKodyId
 	const authored = manifest as AuthoredPackageJson
+	if (storedPublisherAliasKeys.length > 0) {
+		authored.kody.storedPublisherAliasKeys = storedPublisherAliasKeys
+	}
 	if (invalidCredentialSlots) {
 		authored.kody.invalidCredentialSlots = invalidCredentialSlots
 	}
@@ -306,6 +326,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  */
 function splitPublishedCredentials(
 	parsed: unknown,
+	storedPublisherAliasKeys: Array<string>,
 ): Record<string, string> | null {
 	if (!isPlainRecord(parsed) || !isPlainRecord(parsed.kody)) return null
 	const kody = parsed.kody
@@ -321,12 +342,14 @@ function splitPublishedCredentials(
 	}
 	const valid: Array<[string, unknown]> = []
 	const invalid: Array<[string, string]> = []
-	for (const [name, slot] of Object.entries(credentials)) {
+	for (const [name, storedSlot] of Object.entries(credentials)) {
+		const slot = normalizeStoredCredentialSupplierAlias(storedSlot)
 		const result = packageCredentialsSchema.safeParse(
 			Object.fromEntries([[name, slot]]),
 		)
 		if (result.success) {
 			valid.push([name, slot])
+			if (slot !== storedSlot) storedPublisherAliasKeys.push(name)
 			continue
 		}
 		invalid.push([
@@ -341,6 +364,26 @@ function splitPublishedCredentials(
 	}
 	kody.credentials = Object.fromEntries(valid)
 	return invalid.length > 0 ? Object.fromEntries(invalid) : null
+}
+
+function normalizeStoredCredentialSupplierAlias(slot: unknown) {
+	if (
+		!isPlainRecord(slot) ||
+		slot.ownerCredentialForVisitors !== true ||
+		(slot.supplier !== undefined && slot.supplier !== 'publisher')
+	) {
+		return slot
+	}
+	const { ownerCredentialForVisitors: _alias, ...rest } = slot
+	return { ...rest, supplier: 'publisher' }
+}
+
+export function credentialSupplierAliasPublishNotice(
+	manifest: AuthoredPackageJson,
+) {
+	return manifest.kody.storedPublisherAliasKeys?.length
+		? 'Warning: ownerCredentialForVisitors is deprecated. Use supplier: "publisher" on those credential needs instead.'
+		: null
 }
 
 // Publishes before `kody.machine` existed kept the key unvalidated and never

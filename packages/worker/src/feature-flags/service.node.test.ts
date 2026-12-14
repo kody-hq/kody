@@ -827,7 +827,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			expected: { enabled: true, source: 'global' },
 			globals: [
 				{
-					key: 'package-credential-suppliers',
+					key: 'execution-contexts',
 					enabled: 1,
 					rollout_percent: null,
 					audience: 'everyone',
@@ -842,7 +842,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			expected: { enabled: false, source: 'global' },
 			globals: [
 				{
-					key: 'package-credential-suppliers',
+					key: 'execution-contexts',
 					enabled: 1,
 					rollout_percent: null,
 					audience: 'experiments_opt_in',
@@ -858,7 +858,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			optIn: 1,
 			globals: [
 				{
-					key: 'package-credential-suppliers',
+					key: 'execution-contexts',
 					enabled: 1,
 					rollout_percent: null,
 					audience: 'experiments_opt_in',
@@ -873,7 +873,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			expected: { enabled: true, source: 'override' },
 			globals: [
 				{
-					key: 'package-credential-suppliers',
+					key: 'execution-contexts',
 					enabled: 0,
 					rollout_percent: null,
 					audience: 'everyone',
@@ -884,7 +884,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			],
 			overrides: [
 				{
-					flag_key: 'package-credential-suppliers',
+					flag_key: 'execution-contexts',
 					user_id: 3,
 					enabled: 1,
 					updated_by: null,
@@ -921,7 +921,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			},
 		}) as D1Database
 		await expect(
-			evaluateFeatureFlag(counted, 'package-credential-suppliers', 3),
+			evaluateFeatureFlag(counted, 'execution-contexts', 3),
 		).resolves.toEqual(scenario.expected)
 		expect({ scenario: scenario.name, batches, prepares }).toEqual({
 			scenario: scenario.name,

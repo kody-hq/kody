@@ -1,6 +1,9 @@
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
-import { buildPublishedSourceManifestSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	buildPublishedCredentialNeedsKvKey,
+	buildPublishedSourceManifestSnapshotKvKey,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { exportRunRecords } from '#worker/run-records/service.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import {
@@ -142,6 +145,13 @@ async function seedSubscribedPackage(input: {
 			},
 		},
 	}
+	input.bundleKv.set(
+		buildPublishedCredentialNeedsKvKey({
+			sourceId,
+			publishedCommit: 'commit-1',
+		}),
+		'[]',
+	)
 	input.bundleKv.set(
 		buildPublishedSourceManifestSnapshotKvKey({
 			sourceId,

@@ -122,8 +122,7 @@ personal orgs only invite package collaborators through the
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: Kody packages and
 > credentials: declare, map, and lock
 
-A published `supplier: "publisher"` need (when `package-credential-suppliers` is
-on), or `ownerCredentialForVisitors: true`, uses the owner's credential without
+A published `supplier: "publisher"` need uses the owner's credential without
 caller substitution. See
 [credential suppliers](./credentials.md#choose-who-supplies-a-package-credential).
 

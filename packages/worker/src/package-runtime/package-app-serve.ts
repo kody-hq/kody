@@ -111,10 +111,6 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import {
-	isPackageCredentialSuppliersEnabled,
-	type PackageCredentialSuppliersAdmissionFlag,
-} from '#worker/credentials/credential-suppliers-flag.ts'
-import {
 	CredentialClientError,
 	openCredentialClient,
 } from '#worker/credentials/credential-client.ts'
@@ -1314,7 +1310,6 @@ async function servePackageAppRequestWithId(input: {
 	approvedPublishedCommit?: string | null
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
-	admissionSupplierFlag?: PackageCredentialSuppliersAdmissionFlag
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1791,23 +1786,6 @@ async function servePackageAppRequestWithId(input: {
 			scheduleWorkerWaitUntil(endPackageAppVisit(env.APP_DB, nonce, lazyVisit))
 	}
 	try {
-		// The supplier flag depends only on the owning org, so it runs beside
-		// the manifest and billing reads instead of after them.
-		const suppliersEnabledPending = pushServerTiming(
-			serverTiming,
-			'credentialSuppliers',
-			() =>
-				isPackageCredentialSuppliersEnabled({
-					db: env.APP_DB,
-					orgId: owner.userId,
-					request,
-					...(input.admissionSupplierFlag && {
-						admissionFlag: input.admissionSupplierFlag,
-					}),
-				}),
-		)
-		// Settled below or abandoned on refusal; never an unhandled rejection.
-		suppliersEnabledPending.catch(() => {})
 		const refusal = refuseUnapprovedAnonymousServe({
 			visitor,
 			approvedPublishedCommit: anonymousCommit,
@@ -1857,7 +1835,6 @@ async function servePackageAppRequestWithId(input: {
 					sourceId: savedPackage.sourceId,
 					source,
 					loadManifest: async () => (await manifestRead).manifest,
-					supplierSemanticsEnabled: true,
 					packageAppCache: true,
 				}),
 			),
@@ -1897,22 +1874,20 @@ async function servePackageAppRequestWithId(input: {
 			packageManifest.manifest,
 		)
 		appDescription = packageManifest.manifest.kody.description
-		const suppliersEnabled = await suppliersEnabledPending
-		const credentialNeeds =
-			suppliersEnabled || !visitor
-				? await needsRead.catch((error: unknown) => {
-						if (
-							!suppliersEnabled &&
-							error instanceof PublishedCredentialNeedsMissingError
-						)
-							return null
-						throw error
-					})
-				: []
+		const credentialNeeds = await needsRead.catch((error: unknown) => {
+			if (
+				!visitor &&
+				!identity &&
+				error instanceof PublishedCredentialNeedsMissingError
+			) {
+				return null
+			}
+			throw error
+		})
 		const visitorNeeds = savedCredentialNeeds(credentialNeeds ?? [])
-		const executorNeeds = suppliersEnabled
-			? visitorNeeds.filter((need) => need.supplier === 'executor')
-			: []
+		const executorNeeds = visitorNeeds.filter(
+			(need) => need.supplier === 'executor',
+		)
 		const requiredExecutorNeeds = executorNeeds.filter(
 			(need) => need.required !== false,
 		)

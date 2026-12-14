@@ -1264,33 +1264,12 @@ test('from the cutover the path address answers every method with a 308 to the a
 	}
 })
 
-async function ensureSupplierFlagTables() {
-	await env.APP_DB.batch([
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flags (
-				key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT
-			)`,
-		),
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flag_user_overrides (
-				flag_key TEXT, user_id INTEGER, enabled INTEGER, PRIMARY KEY (flag_key, user_id)
-			)`,
-		),
-		env.APP_DB.prepare(
-			`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (
-				flag_key TEXT, org_id TEXT, enabled INTEGER, PRIMARY KEY (flag_key, org_id)
-			)`,
-		),
-	])
-}
-
 test('a package-app request reads its handle once, whether or not the handle exists', async () => {
 	configureOrigins({
 		packageAppBaseUrl: packageAppOrigin,
 		runtime: 'production',
 	})
 	await seedOwnerSessionCookie()
-	await ensureSupplierFlagTables()
 	const mutableEnv = env as unknown as Record<string, unknown>
 	const realDb = env.APP_DB
 	const handleReads: Array<string> = []
@@ -1466,7 +1445,6 @@ test('a package-app request looks its package slug up once, hit or miss', async 
 		runtime: 'production',
 	})
 	await seedPackageAppAccessFixture()
-	await ensureSupplierFlagTables()
 	const { orgId, privateApp } = accessFixture
 	await env.APP_DB.prepare(
 		`INSERT OR REPLACE INTO package_slug_redirects (

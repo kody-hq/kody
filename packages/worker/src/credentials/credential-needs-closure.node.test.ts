@@ -26,7 +26,6 @@ const mocks = vi.hoisted(() => ({
 	manifests: new Map<string, unknown>(),
 	snapshots: new Map<string, Record<string, string>>(),
 	artifactInvalidationCutoffs: new Map<string, string>(),
-	supplierFlag: vi.fn(async () => false),
 	reachability: vi.fn(),
 }))
 
@@ -48,10 +47,6 @@ vi.mock(
 		}
 	},
 )
-
-vi.mock('./credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: mocks.supplierFlag,
-}))
 
 vi.mock(
 	'#worker/package-runtime/published-runtime-artifacts.ts',
@@ -204,8 +199,6 @@ beforeEach(() => {
 	mocks.manifests.clear()
 	mocks.snapshots.clear()
 	mocks.artifactInvalidationCutoffs.clear()
-	mocks.supplierFlag.mockReset()
-	mocks.supplierFlag.mockResolvedValue(false)
 })
 
 test('a stored pre-migration closure includes verification and challenge needs without republishing', async () => {
@@ -369,7 +362,6 @@ test('publish stores own needs plus each imported package closure, and reads it 
 })
 
 test('pinned closures preserve supplier and required status on readback', async () => {
-	mocks.supplierFlag.mockResolvedValue(true)
 	addPackage({
 		name: '@fixture/dependency',
 		sourceId: 'src-dependency',
@@ -431,26 +423,9 @@ test('pinned closures preserve supplier and required status on readback', async 
 			from: '@fixture/dependency',
 		}),
 	])
-	mocks.supplierFlag.mockResolvedValue(false)
-	await expect(
-		loadPublishedCredentialNeeds({
-			env,
-			userId: 'org-1',
-			sourceId: 'src-root',
-		}),
-	).resolves.toEqual([
-		{
-			key: 'calendar',
-			provider: 'calendar',
-			description: 'Visitor calendar.',
-			multiple: false,
-			from: '@fixture/dependency',
-		},
-	])
 })
 
 test('published visitor needs cannot reference publisher-supplied credentials', async () => {
-	mocks.supplierFlag.mockResolvedValue(true)
 	const packageManifest = {
 		...manifest('@fixture/app', {
 			database: {
@@ -504,30 +479,6 @@ test('a dependency that declares the same key with another kind is a conflict', 
 		files: { 'index.ts': "import pat from 'kody:@acme/gh-pat'" },
 	})
 	expect(conflicts).toHaveLength(1)
-})
-
-test('supplierSemanticsEnabled is reused through dependency recursion (KODY-BT)', async () => {
-	mocks.supplierFlag.mockResolvedValue(true)
-	addPackage({
-		name: '@acme/leaf',
-		sourceId: 'src-leaf',
-		commit: 'c1',
-		credentials: { openai: { kind: 'secret', description: 'OpenAI.' } },
-	})
-	addPackage({
-		name: '@acme/mid',
-		sourceId: 'src-mid',
-		commit: 'c1',
-		files: { 'index.ts': "import leaf from 'kody:@acme/leaf'" },
-	})
-	await computeCredentialNeedsForPublishOrBackfill({
-		env,
-		userId: 'org-1',
-		manifest: manifest('@acme/root', undefined),
-		files: { 'index.ts': "import mid from 'kody:@acme/mid'" },
-		supplierSemanticsEnabled: false,
-	})
-	expect(mocks.supplierFlag).not.toHaveBeenCalled()
 })
 
 test('a published reader requires a stored closure even when source is available', async () => {
@@ -780,7 +731,6 @@ test('staged credential needs use verified pins and still resolve uncovered impo
 })
 
 test('a transitive staging pin preserves its importer supplier override unless the root also imports it', async () => {
-	mocks.supplierFlag.mockResolvedValue(true)
 	const need = {
 		key: 'calendar',
 		provider: 'calendar',
@@ -1051,7 +1001,6 @@ test('an uncovered export must verify at the observed revision even if the root 
 
 test('staged credential verification follows rebuilt edges or exact historical artifact pins', async () => {
 	consoleWarn.mockImplementation(() => {})
-	mocks.supplierFlag.mockResolvedValue(true)
 	const wrapper = manifest('@acme/wrapper', {
 		calendar: {
 			kind: 'secret',

@@ -1337,7 +1337,6 @@ test.each(['fast_forwarded', 'main_moved'] as const)(
 				env,
 				userId: dst,
 				sourceId: stage.sourceId,
-				supplierSemanticsEnabled: false,
 			}),
 		).resolves.toEqual([expect.objectContaining({ key: 'fixture' })])
 		expect(

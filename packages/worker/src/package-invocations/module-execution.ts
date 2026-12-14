@@ -35,7 +35,6 @@ import {
 	openCredentialClient,
 } from '#worker/credentials/credential-client.ts'
 import { newRunCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
-import { isPackageCredentialSuppliersEnabled } from '#worker/credentials/credential-suppliers-flag.ts'
 import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
 import {
 	budgetLimitErrorCode,
@@ -192,15 +191,7 @@ async function requiredExecutorCredentialError(input: {
 }): Promise<PackageInvocationResponse | null> {
 	const request = input.callerContext.request
 	if (!request?.actor) return null
-	if (
-		enablementIdOf(request) ||
-		request.credential.kind === 'package-app' ||
-		!(await isPackageCredentialSuppliersEnabled({
-			db: input.env.APP_DB,
-			orgId: request.org.id,
-			request,
-		}))
-	) {
+	if (enablementIdOf(request) || request.credential.kind === 'package-app') {
 		return null
 	}
 	const runNeeds = await loadRunCredentialNeeds({

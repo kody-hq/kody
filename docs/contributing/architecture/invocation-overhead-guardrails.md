@@ -70,8 +70,7 @@ Phases, in request order (a phase appears only when its work ran):
 | `resolveSavedPackage` | saved package for the slug (serve)                                                                 |
 | `manifest`            | cached invoke manifest                                                                             |
 | `billing`             | cross-org billing context (ADR 0094), in parallel with `manifest`                                  |
-| `credentialSuppliers` | `package-credential-suppliers` flag, in parallel with `manifest`                                   |
-| `credentialNeeds`     | published credential needs (only when the flag is on)                                              |
+| `credentialNeeds`     | published credential needs                                                                         |
 | `executorGrant`       | outsider grant for executor needs                                                                  |
 | `usageGate`           | compute include / credits gate                                                                     |
 | `appLoader`           | worker build (cached) + loader stub; nested `appTemplate` on a cold build, `visitorGrant`          |
@@ -147,15 +146,6 @@ caches come in two tiers with different correctness arguments (see
   statically reference `kody.mcp`; hello-world and other non-MCP apps pass a
   lazy loader so `listMcpServerNames` runs only if author code first touches
   `kody.mcp`.
-- **Package-credential-suppliers flag** — `isPackageCredentialSuppliersEnabled`
-  answer per org, TTL **15 s** (same clock as invoke freshness and the caller
-  feature-flag cache). The answer depends only on the org (evaluated as its
-  owner), so the org key cannot leak across visitors; failures are never
-  retained. A miss reads the owner, opt-in, user, org, and global rows in one
-  statement. Public app admission can include this projection in its primary
-  read and reuse it for the admitted package's owner, without a second D1 call
-  or extending freshness beyond the admission read's start. A flag flip reaches
-  package apps within one window.
 - **Package-app worker template** — publish writes
   `package-app-template:v1:{sourceId}:{commit}` (the `app` bundle) and
   `package-app-client:v1:{sourceId}:{commit}` (the client module name) when it
