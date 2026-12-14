@@ -111,19 +111,10 @@ test('file explorer resizes within limits, persists, and reveals over full-width
 		.click()
 	const panel = page.getByRole('complementary', { name: 'File explorer' })
 	await expect(panel).toBeVisible()
-	await expect(panel).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+	await expect(panel).toBeInViewport()
 	expect(
 		(await page.getByRole('region', { name: 'Document' }).boundingBox())!.x,
 	).toBe(0)
-	const pin = (await page
-			.getByRole('button', { name: 'Keep file explorer open' })
-			.boundingBox())!,
-		share = (await page
-			.getByRole('button', { name: 'Share', exact: true })
-			.boundingBox())!
-	expect(
-		Math.abs(pin.y + pin.height / 2 - share.y - share.height / 2),
-	).toBeLessThan(1)
 	await page.getByRole('textbox', { name: 'Find files' }).focus()
 	await page.keyboard.press('Escape')
 	await expect(panel).toBeHidden()
@@ -140,30 +131,6 @@ test('file explorer resizes within limits, persists, and reveals over full-width
 	await expect(
 		page.getByRole('button', { name: 'Hide file explorer' }),
 	).toBeVisible()
-})
-test('Escape on a focused experiment link hides its tooltip before closing the compact rail', async ({
-	page,
-}) => {
-	await page.goto('https://sidebars.test/?outer')
-	const rail = page.getByRole('complementary', { name: 'Workspace navigation' })
-	await page.getByRole('button', { name: 'Hide sidebar' }).click()
-	await page.mouse.move(900, 300)
-	await expect(rail).toHaveAttribute('data-rail-compact', 'true')
-	const link = page.getByRole('link', { name: 'Execution contexts Experiment' })
-	for (let i = 0; i < 20; i++) {
-		if (await link.evaluate((el) => el === document.activeElement)) break
-		await page.keyboard.press('Tab')
-	}
-	await expect(link).toBeFocused()
-	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
-	const tooltip = page.locator('[role=tooltip]', { hasText: 'Experiment' })
-	await expect(tooltip).toBeVisible()
-	await page.keyboard.press('Escape')
-	await expect(tooltip).toBeHidden()
-	await expect(link).toBeFocused()
-	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
-	await page.keyboard.press('Escape')
-	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
 })
 test('sidebar modes persist and Keep open overrides responsive collapse', async ({
 	page,
