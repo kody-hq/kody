@@ -247,7 +247,7 @@ export async function writeFileAtomic(
 	}
 }
 
-export function skillRefreshEntryPath(): string {
+function skillRefreshEntryPath(): string {
 	return fileURLToPath(new URL('./skill-refresh.js', import.meta.url))
 }
 

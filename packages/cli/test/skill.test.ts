@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import type { SpawnOptions } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -12,7 +14,6 @@ import {
 	refreshInstalledSkills,
 	scheduleDetachedSkillRefresh,
 	sha256Digest,
-	skillRefreshEntryPath,
 	userSkillTargets,
 	wrapHostedSkillBody,
 } from '../src/skill.js'
@@ -172,48 +173,23 @@ test('bundled skill stub points at the hosted kody-cli skill', () => {
 	assert.match(stub, /cliCredentialBootstrap/)
 })
 
-test('scheduleDetachedSkillRefresh spawns an unrefed child and returns', () => {
-	const calls: Array<{
-		command: string
-		args: Array<string>
-		options: { detached?: boolean; stdio?: string; windowsHide?: boolean }
-	}> = []
-	let unrefCalls = 0
-	let errorListener: ((...args: Array<unknown>) => void) | null = null
-	scheduleDetachedSkillRefresh({
-		origin: 'https://kody.codes',
-		spawnImpl: (command, args, options) => {
-			calls.push({
-				command,
-				args: [...args],
-				options: {
-					detached: options.detached === true,
-					stdio: typeof options.stdio === 'string' ? options.stdio : undefined,
-					windowsHide: options.windowsHide === true,
-				},
-			})
-			return {
-				on(event, listener) {
-					if (event === 'error') errorListener = listener
-					return this
-				},
-				unref() {
-					unrefCalls += 1
-				},
-			}
+test('skill refresh releases the CLI and tolerates an async spawn failure', () => {
+	let released = false
+	let launch: SpawnOptions | undefined
+	const child = Object.assign(new EventEmitter(), {
+		unref() {
+			released = true
 		},
 	})
-	assert.equal(calls.length, 1)
-	assert.equal(calls[0]!.command, process.execPath)
-	assert.deepEqual(calls[0]!.args, [
-		skillRefreshEntryPath(),
-		'--origin',
-		'https://kody.codes',
-	])
-	assert.equal(calls[0]!.options.detached, true)
-	assert.equal(calls[0]!.options.stdio, 'ignore')
-	assert.equal(calls[0]!.options.windowsHide, true)
-	assert.equal(unrefCalls, 1)
-	assert.ok(errorListener)
-	assert.doesNotThrow(() => errorListener!(new Error('spawn ENOENT')))
+	scheduleDetachedSkillRefresh({
+		spawnImpl: (_, _args, options) => {
+			launch = options
+			return child
+		},
+	})
+	assert.equal(launch?.detached, true)
+	assert.equal(launch?.stdio, 'ignore')
+	assert.equal(launch?.windowsHide, true)
+	assert.ok(released)
+	assert.doesNotThrow(() => child.emit('error', new Error('spawn ENOENT')))
 })

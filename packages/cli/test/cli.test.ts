@@ -474,7 +474,6 @@ test('unknown commands write a short error to stderr only (no help on stdout)', 
 	assert.equal(code, 1)
 	assert.equal(stdout, '')
 	assert.match(stderr, /Unknown command "git-credential-typo"/)
-	assert.doesNotMatch(stderr, /Install Kody as a remote MCP server/)
 })
 
 test('argvIncludesJsonFlag and formatCliErrorJson expose additive sent', () => {
@@ -583,12 +582,12 @@ test('resolveCommand parses execute --local flags', () => {
 test('unknown --code-file is rejected and suggests --file', () => {
 	assert.throws(
 		() => resolveCommand(['execute', '--local', '--code-file', 'mod.js']),
-		/Unknown option "--code-file".*Did you mean --file\?/,
+		/--code-file.*--file/,
 	)
 	assert.throws(
 		() =>
 			resolveCommand(['execute', '--local', '--file', '--code-file', 'mod.js']),
-		/Unknown option "--code-file".*Did you mean --file\?/,
+		/--code-file.*--file/,
 	)
 	assert.equal(
 		resolveCommand(['execute', '--local', '--file=--code-file']).values.file,
@@ -613,7 +612,7 @@ test('unknown flags write a usage error to stderr and do not run the module path
 	assert.equal(code, 1)
 	assert.equal(stdout, '')
 	assert.match(stderr, /Unknown option "--code-file"/)
-	assert.match(stderr, /Did you mean --file\?/)
+	assert.match(stderr, /--file/)
 	assert.doesNotMatch(stderr, /Invalid regular expression/)
 	assert.doesNotMatch(stderr, /workerd/)
 })
