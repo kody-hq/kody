@@ -12,8 +12,8 @@ function sqlString(value: string) {
 	return `'${value.replaceAll("'", "''")}'`
 }
 
-const noMatch =
-	'No pending or approved webhook apply destination matches this link.'
+const unavailableApprovalLink =
+	'No pending or approved webhook apply destination matches this link, or you cannot approve it. Ask someone with Write on the package to open it.'
 
 const destinationJson = JSON.stringify({
 	method: 'POST',
@@ -210,17 +210,12 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		await button.click()
 		return (await response).text()
 	}
-	/** Package Write denial: the team rows were found, then refused. */
-	function expectWriteDenied(body: string) {
-		expect(body).toContain('Missing package:write')
-		expect(body).not.toContain(noMatch)
-	}
 	/** Org binding denial: the session is not a member of the requested org. */
 	function expectOrgDenied(body: string) {
 		expect(body).toContain('Organization not found')
 	}
-	function expectNoMatch(body: string) {
-		expect(body).toContain(noMatch)
+	function expectUnavailable(body: string) {
+		expect(body).toContain(unavailableApprovalLink)
 	}
 
 	const cookies: Partial<
@@ -254,7 +249,7 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 	await expect(page.getByText('fp-allow')).toHaveCount(0)
 	await actAs('member')
 	await openApproval(page, allowLink)
-	await expect(errorCard).toContainText('Missing package:write')
+	await expect(errorCard).toContainText(unavailableApprovalLink)
 	await expect(card).toHaveCount(0)
 
 	// Page load: the owner's other scopes do not own the team's rows.
@@ -263,7 +258,7 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 		page,
 		approvalPath({ handle: teamHandle, fingerprint: 'fp-allow' }),
 	)
-	await expect(errorCard).toContainText(noMatch)
+	await expect(errorCard).toContainText(unavailableApprovalLink)
 	await openApproval(
 		page,
 		approvalPath({
@@ -272,13 +267,13 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 			org: other.slug,
 		}),
 	)
-	await expect(errorCard).toContainText(noMatch)
+	await expect(errorCard).toContainText(unavailableApprovalLink)
 
 	// Allow/Reject: a member without Write and a non-member each open their
 	// own approval and redirect the decision at the team's pending row.
 	for (const [person, button, expectDenied] of [
-		['member', allow, expectWriteDenied],
-		['member', reject, expectWriteDenied],
+		['member', allow, expectUnavailable],
+		['member', reject, expectUnavailable],
 		['outsider', allow, expectOrgDenied],
 		['outsider', reject, expectOrgDenied],
 	] as const) {
@@ -300,8 +295,8 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 
 	// Allow/Reject: the owner's page cannot be pointed at another org's scope.
 	for (const [target, button, expectDenied] of [
-		[other.slug, allow, expectNoMatch],
-		[other.slug, reject, expectNoMatch],
+		[other.slug, allow, expectUnavailable],
+		[other.slug, reject, expectUnavailable],
 		[vault.slug, allow, expectOrgDenied],
 		[vault.slug, reject, expectOrgDenied],
 	] as const) {
@@ -318,7 +313,7 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 
 	// The owner approves one team destination and rejects another.
 	await openApproval(page, allowLink)
-	expect(await decide(allow)).not.toContain(noMatch)
+	expect(await decide(allow)).not.toContain(unavailableApprovalLink)
 	await expect(message).toContainText('Destination approved')
 	await openApproval(page, allowLink)
 	await expect(card).toContainText('This exact destination is already approved')
@@ -327,7 +322,7 @@ INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES
 	expect(await decide(reject)).toContain('Approval rejected')
 	await expect(errorCard).toContainText('Approval rejected')
 	await openApproval(page, rejectLink)
-	await expect(errorCard).toContainText(noMatch)
+	await expect(errorCard).toContainText(unavailableApprovalLink)
 
 	// Personal org links still work without an org.
 	const personalLink = approvalPath({

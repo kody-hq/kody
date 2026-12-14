@@ -162,13 +162,13 @@ test('emailMessageDelete and emailMessageClassify need the grant on the message 
 
 	await expect(
 		emailMessageDeleteCapability.handler({ message_id: 'msg-billing' }, member),
-	).rejects.toThrow('Missing email:delete on email inbox "billing".')
+	).rejects.toThrow('Missing email:delete on this inbox.')
 	await expect(
 		emailMessageClassifyCapability.handler(
 			{ message_id: 'msg-billing', classification: 'spam' },
 			member,
 		),
-	).rejects.toThrow('Missing email:write on email inbox "billing".')
+	).rejects.toThrow('Missing email:write on this inbox.')
 	await expect(
 		emailMessageDeleteCapability.handler(
 			{ message_id: 'msg-no-inbox' },
@@ -207,14 +207,14 @@ test('website Delete and Classify/Archive need the grant on the message inbox', 
 
 	await expect(
 		deleteAccountEmailMessage({ ...ctx, messageId: 'msg-billing' }),
-	).rejects.toThrow('Missing email:delete on email inbox "billing".')
+	).rejects.toThrow('Missing email:delete on this inbox.')
 	await expect(
 		classifyAccountEmailMessage({
 			...ctx,
 			messageId: 'msg-billing',
 			classification: 'spam',
 		}),
-	).rejects.toThrow('Missing email:write on email inbox "billing".')
+	).rejects.toThrow('Missing email:write on this inbox.')
 	await expect(
 		classifyAccountEmailMessage({
 			...ctx,
@@ -237,7 +237,7 @@ test('emailMessageGet, emailMessageList and emailMessageSearch read only the inb
 
 	await expect(
 		emailMessageGetCapability.handler({ message_id: 'msg-billing' }, member),
-	).rejects.toThrow('Missing email:read on email inbox "billing".')
+	).rejects.toThrow('Missing email:read on this inbox.')
 	await expect(
 		emailMessageGetCapability.handler({ message_id: 'msg-no-inbox' }, member),
 	).rejects.toBeInstanceOf(AuthorizationError)
@@ -258,13 +258,13 @@ test('emailMessageGet, emailMessageList and emailMessageSearch read only the inb
 			{ inbox_id: billingInbox, limit: 10 },
 			member,
 		),
-	).rejects.toThrow('Missing email:read on email inbox "billing".')
+	).rejects.toThrow('Missing email:read on this inbox.')
 	await expect(
 		emailMessageSearchCapability.handler(
 			{ query: 'invoice', inbox_id: billingInbox, limit: 10 },
 			member,
 		),
-	).rejects.toThrow('Missing email:read on email inbox "billing".')
+	).rejects.toThrow('Missing email:read on this inbox.')
 	await emailMessageSearchCapability.handler(
 		{ query: 'invoice', limit: 10 },
 		member,
