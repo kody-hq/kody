@@ -304,11 +304,10 @@ export function readRpcMethods(
 				const method = member.valueDeclaration
 				if (
 					!method ||
+					!ts.isMethodDeclaration(method) ||
 					ts.getCombinedModifierFlags(method) &
 						(ts.ModifierFlags.Private | ts.ModifierFlags.Protected) ||
-					(ts.isClassElement(method) &&
-						method.name &&
-						ts.isPrivateIdentifier(method.name)) ||
+					ts.isPrivateIdentifier(method.name) ||
 					(method.parent &&
 						ts.isClassDeclaration(method.parent) &&
 						method.parent.getSourceFile().isDeclarationFile &&

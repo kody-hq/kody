@@ -55,7 +55,6 @@ test('finds the public signatures of wrapped and aliased exports', () => {
 	expect(readRpcMethods(program, entry, 'Ledger', 'durable-object')).toEqual({
 		lookup: ['(id: string): boolean', '(id: number): boolean'],
 		read: ['(value: string): string'],
-		write: ['(data: string, sync?: boolean): boolean'],
 	})
 	expect(() =>
 		readRpcMethods(program, entry, 'TypeOnly', 'durable-object'),
