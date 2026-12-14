@@ -26,7 +26,10 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { isInboundEmailApprovalTopic } from '#universal/credential-contracts.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { listPackageEmittedEvents } from '#worker/package-registry/manifest.ts'
+import {
+	listPackageEmittedEvents,
+	packageEventTopicScope,
+} from '#worker/package-registry/manifest.ts'
 import type { PackageEventsDispatchQueueMessage } from '#worker/package-events/dispatch-queue-producer.ts'
 import {
 	buildPackageSubscriptionArtifactName,
@@ -48,6 +51,7 @@ import {
 	internalPackageEventSubscriptionTokenId,
 	maxPackageRuntimeInvokeDepth,
 	normalizeNullableString,
+	sourceRevisionChangedErrorCode,
 	syntheticPackageSubscriptionSource,
 	type LoadedPackageEventSubscription,
 	type PackageInvocationResponse,
@@ -56,6 +60,12 @@ import {
 import { invokeSavedPackageModule } from './idempotent-module-invocation.ts'
 import { buildJsonErrorResponse } from './responses.ts'
 import { loadMatchingPackageSubscriptions } from './admin-package-subscriptions.ts'
+import {
+	hasLivePackageEventSourceAccess,
+	loadCrossOrgPackageSubscriptions,
+	type CrossOrgPackageSubscription,
+	type PackageEventSourceOrg,
+} from './cross-org-package-subscriptions.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -199,7 +209,7 @@ export type PackageEventDeliveryResult = {
 
 /**
  * Deliver a package event from the queue or the inline fallback. Resolve the
- * emitting org's matching subscriptions and invoke each handler through the
+ * matching local and cross-org subscriptions and invoke each handler through the
  * idempotency ledger. Throws when subscriber discovery fails or an invocation
  * fails before user code ran (both retryable via Queue redelivery); user
  * handler failures are terminal and reported in the returned summary (the
@@ -263,9 +273,52 @@ export async function deliverPackageEvent(input: {
 	const subscribers: PackageEventDeliveryResult['subscribers'] = []
 	const retryableInfrastructureErrors: Array<Error> = []
 	const reclaimDeferrals: Array<InvocationReclaimDeferred> = []
+	const scope = packageEventTopicScope(message.topic)
+	const crossOrg: Array<
+		CrossOrgPackageSubscription & { sourceOrg: PackageEventSourceOrg }
+	> = []
+	if (scope && message.invokeDepth <= maxPackageRuntimeInvokeDepth) {
+		const sourceOrg = { id: message.userId, slug: scope }
+		try {
+			const candidates = await loadCrossOrgPackageSubscriptions({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				sourceOrg,
+				topic: message.topic,
+			})
+			for (const candidate of candidates) {
+				if (candidate.status === 'rejected') {
+					retryableInfrastructureErrors.push(
+						new Error('Failed to load a cross-org subscription manifest.', {
+							cause: candidate.reason,
+						}),
+					)
+				} else if (
+					candidate.value &&
+					packageEventFiltersMatchPayload({
+						filters: candidate.value.subscription.filters,
+						payload: message.payload,
+					})
+				) {
+					crossOrg.push({ ...candidate.value, sourceOrg })
+				}
+			}
+		} catch (error) {
+			retryableInfrastructureErrors.push(
+				new Error('Failed to discover cross-org subscriptions.', {
+					cause: error,
+				}),
+			)
+		}
+	}
 	await runQueueableDynamicWorkerWork(async () => {
-		for (const { savedPackage, subscription } of subscriptions) {
-			const response = await invokePackageSubscription({
+		const targets = [
+			...subscriptions.map((entry) => ({ ...entry, sourceOrg: null })),
+			...crossOrg,
+		]
+		for (const target of targets) {
+			const { savedPackage, subscription } = target
+			const invocation: SubscriptionInvocationInput = {
 				env: input.env,
 				baseUrl: input.baseUrl,
 				savedPackage,
@@ -279,12 +332,50 @@ export async function deliverPackageEvent(input: {
 				}),
 				source: `package:${message.source.kodyId}`,
 				actorTokenId: `${internalPackageEventSubscriptionTokenId}:${message.source.packageId}`,
-				request: packageEventRequestSource(message),
+				request: target.sourceOrg
+					? {
+							kind: 'platform-event',
+							sourceId: internalPackageEventSubscriptionTokenId,
+						}
+					: packageEventRequestSource(message),
+				...(target.sourceOrg
+					? {
+							crossOrgEvent: {
+								sourceOrg: target.sourceOrg,
+								subscriberCommit: target.commit,
+							},
+							enablerIds: target.enablerIds,
+						}
+					: {}),
 				runtimeInvokeDepth: message.invokeDepth,
 				deferInProgressInvocations: input.deferInProgressInvocations,
 				resourceEventDepth: message.resourceEventDepth,
 				waitUntil: input.waitUntil,
-			})
+			}
+			let response: PackageInvocationResponse
+			try {
+				response = await invokePackageSubscription(invocation)
+			} catch (error) {
+				if (!target.sourceOrg) throw error
+				retryableInfrastructureErrors.push(
+					new Error('Failed to deliver a cross-org subscription.', {
+						cause: error,
+					}),
+				)
+				continue
+			}
+			if (
+				target.sourceOrg &&
+				response.status === 202 &&
+				response.body['skipped']
+			)
+				continue
+			if (
+				target.sourceOrg &&
+				response.status === 409 &&
+				readInvocationError(response).code === sourceRevisionChangedErrorCode
+			)
+				continue
 			const retryableCode =
 				readPreExecutionPackageInvocationInfrastructureCode(response)
 			const deferral = input.deferInProgressInvocations
@@ -582,6 +673,7 @@ export type SubscriptionInvocationInput = {
 	audience?: EnablementAudience | null
 	/** Run only enablements turned on by these people (admin events). */
 	enablerIds?: ReadonlyArray<string>
+	crossOrgEvent?: { sourceOrg: PackageEventSourceOrg; subscriberCommit: string }
 	/**
 	 * Inbound From, for per-sender enablement matching. Address, domain, and
 	 * `any_authenticated` also need `inboundFromAuthenticated`.
@@ -742,6 +834,16 @@ export async function invokePackageSubscription(
 	let deferred: PackageInvocationResponse | null = null
 	let reclaimAtMs = -Infinity
 	for (const run of runs) {
+		if (
+			input.crossOrgEvent &&
+			!(await hasLivePackageEventSourceAccess({
+				db: input.env.APP_DB,
+				sourceOrg: input.crossOrgEvent.sourceOrg,
+				personId: run.enabler.userId,
+			}))
+		) {
+			continue
+		}
 		const response = await invokeSubscriptionOnce(
 			input.paramsForRun
 				? {
@@ -763,7 +865,12 @@ export async function invokePackageSubscription(
 			reclaimAtMs = deferral.reclaimAtMs
 		}
 	}
-	if (!selected) throw new Error('Expected at least one enablement run.')
+	if (!selected) {
+		return {
+			status: 202,
+			body: { ok: true, skipped: { reason: 'source_org_access' } },
+		}
+	}
 	return deferred ?? selected
 }
 
@@ -809,6 +916,11 @@ async function invokeSubscriptionOnce(
 		notFoundCode: 'subscription_not_found',
 		executionTarget: { kind: 'subscription', name: topic },
 		runtimeInvokeDepth: input.runtimeInvokeDepth ?? 0,
+		...(input.crossOrgEvent
+			? {
+					pinnedSubscriptionCommit: input.crossOrgEvent.subscriberCommit,
+				}
+			: {}),
 		waitUntil: input.waitUntil,
 	})
 }

@@ -483,6 +483,10 @@ const packageSubscriptionDefinitionSchema = z.object({
 	handler: z.string().min(1),
 	description: z.string().min(1).optional(),
 	filters: z.record(z.string().min(1), z.unknown()).optional(),
+	sourceOrg: z
+		.string()
+		.regex(/^[a-z0-9][a-z0-9._-]*$/)
+		.optional(),
 	execution: automationExecutionSchema.optional(),
 })
 

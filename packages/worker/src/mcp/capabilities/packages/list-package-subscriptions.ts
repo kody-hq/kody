@@ -22,6 +22,7 @@ const packageSubscriptionSchema = z.object({
 	handler: z.string(),
 	description: z.string().nullable(),
 	filters: z.record(z.string(), z.unknown()).nullable(),
+	source_org: z.string().optional(),
 })
 
 export const listPackageSubscriptionsCapability = defineDomainCapability(
@@ -190,6 +191,9 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 						handler: definition.handler,
 						description: definition.description ?? null,
 						filters: definition.filters ?? null,
+						...(definition.sourceOrg === undefined
+							? {}
+							: { source_org: definition.sourceOrg }),
 					})
 				}
 			}

@@ -28,7 +28,12 @@ const { listPackageSubscriptionsCapability } =
 
 type Subscriptions = Record<
 	string,
-	{ handler: string; description?: string; filters?: unknown }
+	{
+		handler: string
+		description?: string
+		filters?: unknown
+		sourceOrg?: string
+	}
 >
 
 function stubPackages(
@@ -100,6 +105,21 @@ const messageHandler = {
 	description: 'Message handler',
 	filters: { channelIds: ['123'] },
 }
+
+test('listPackageSubscriptionsCapability reports the declared source org', async () => {
+	stubPackages([
+		{
+			id: 'package-1',
+			kodyId: 'receiver',
+			sourceId: 'source-1',
+			subscriptions: {
+				'@acme/redesign.queued': { ...messageHandler, sourceOrg: 'acme' },
+			},
+		},
+	])
+	const result = await listSubscriptions({ topic: '@acme/redesign.queued' })
+	expect(result.subscriptions).toMatchObject([{ source_org: 'acme' }])
+})
 
 test('listPackageSubscriptionsCapability filters, sorts, and skips broken manifests', async () => {
 	stubPackages([

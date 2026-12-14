@@ -15,6 +15,7 @@ import {
 	getPackageAppClientExternals,
 	getPackageAppEntryPath,
 	listPackageEmittedEvents,
+	listPackageSubscriptions,
 	parseAuthoredPackageJson,
 } from './manifest.ts'
 import {
@@ -26,6 +27,31 @@ import {
 } from './types.ts'
 
 const parser = await loadModuleSourceParser()
+
+test('subscription sourceOrg must match the scope of a package-emitted topic', () => {
+	const parse = (topic: string, sourceOrg?: string) =>
+		parseAuthoredPackageJson({
+			content: JSON.stringify({
+				name: '@example/receiver',
+				kody: {
+					description: 'Receive an event.',
+					subscriptions: {
+						[topic]: { handler: './src/receive.ts', sourceOrg },
+					},
+				},
+			}),
+		})
+	expect(
+		listPackageSubscriptions(parse('@acme/redesign.queued', 'acme')),
+	).toMatchObject([{ topic: '@acme/redesign.queued', sourceOrg: 'acme' }])
+	expect(
+		listPackageSubscriptions(parse('@acme/redesign.queued'))[0],
+	).not.toHaveProperty('sourceOrg')
+	expect(() => parse('@acme/redesign.queued', 'unrelated')).toThrow(
+		/sourceOrg must match/,
+	)
+	expect(() => parse('repo.pushed', 'acme')).toThrow(/sourceOrg must match/)
+})
 
 test('manifest and public webhook verification share the signed payload enum and types', () => {
 	const authored =
