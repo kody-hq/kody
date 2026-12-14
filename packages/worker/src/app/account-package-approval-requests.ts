@@ -5,6 +5,8 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { deferWork } from '#worker/deferred-work.ts'
+import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import {
 	describeCredentialNeedChange,
 	describeCredentialNeedForReview,
@@ -585,6 +587,20 @@ export async function approveWentPublicRequest(input: {
 			error:
 				'Public serving was turned off while approving. Reload and request internet visibility again if you still want it on.',
 		}
+	}
+	if (livePackage.hasApp) {
+		const commit = summary.publishedCommit
+		void deferWork(packageAppPrewarmFailureLabel, async () => {
+			const { prewarmPublishedPackageApp } =
+				await import('#worker/package-runtime/package-app-prewarm.ts')
+			await prewarmPublishedPackageApp({
+				env: input.env,
+				userId: livePackage.userId,
+				packageId: livePackage.id,
+				sourceId: livePackage.sourceId,
+				commit,
+			})
+		})
 	}
 	return { ok: true }
 }

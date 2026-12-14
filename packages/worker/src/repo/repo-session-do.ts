@@ -5,6 +5,7 @@ import {
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
+import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
 import type {
 	PreviewPromotionReply,
@@ -548,7 +549,20 @@ class RepoSessionBase extends DurableObject<Env> {
 		const { PackageServingUpdateQueue } =
 			await import('./package-serving-update.ts')
 		this.packageServingUpdateQueue ??= new PackageServingUpdateQueue()
-		return await this.packageServingUpdateQueue.run(this.env, update)
+		const result = await this.packageServingUpdateQueue.run(this.env, update)
+		if (update.kind === 'advance' && result.advanced && result.packageId) {
+			const { packageId } = result
+			this.ctx.waitUntil(
+				import('#worker/package-runtime/package-app-prewarm.ts')
+					.then(({ prewarmPublishedPackageApp }) =>
+						prewarmPublishedPackageApp({ env: this.env, ...update, packageId }),
+					)
+					.catch((error: unknown) => {
+						reportHandledError(packageAppPrewarmFailureLabel, error)
+					}),
+			)
+		}
+		return result
 	}
 
 	readonly workspace = new Workspace({

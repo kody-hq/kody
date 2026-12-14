@@ -3,6 +3,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
 
 const mockModule = vi.hoisted(() => ({
 	getPackageApprovalRequest: vi.fn(),
@@ -13,6 +14,11 @@ const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
 	updateSavedPackage: vi.fn(),
 	getEntitySourceById: vi.fn(),
+	prewarmPublishedPackageApp: vi.fn(),
+}))
+
+vi.mock('#worker/package-runtime/package-app-prewarm.ts', () => ({
+	prewarmPublishedPackageApp: mockModule.prewarmPublishedPackageApp,
 }))
 
 vi.mock('#worker/package-capabilities/approval-requests-repo.ts', () => ({
@@ -58,6 +64,7 @@ beforeEach(() => {
 	mockModule.getSavedPackageById.mockReset()
 	mockModule.updateSavedPackage.mockReset()
 	mockModule.getEntitySourceById.mockReset()
+	mockModule.prewarmPublishedPackageApp.mockReset()
 })
 
 function stubApproveWentPublicHappyPath() {
@@ -111,6 +118,43 @@ function savedPackage(isInternetVisible = false) {
 		updatedAt: '2026-01-01T00:00:00.000Z',
 	}
 }
+
+test('going public schedules prewarm after committing visibility without another serving advance', async () => {
+	stubApproveWentPublicHappyPath()
+	const env = {} as Env
+	const pending = Promise.withResolvers<boolean>()
+	const work: Array<Promise<unknown>> = []
+	mockModule.updateSavedPackage.mockReturnValueOnce(pending.promise)
+	const approved = runWithDeferredWork(
+		(promise) => work.push(promise),
+		() =>
+			approveWentPublicRequest({
+				env,
+				request: new Request('https://kody.test'),
+				savedPackage: savedPackage(),
+				ownerUserId: 'owner-1',
+				actorUserId: 'actor',
+				requestId: 'req-went',
+			}),
+	)
+	await expect
+		.poll(() => mockModule.updateSavedPackage.mock.calls.length)
+		.toBe(1)
+	expect(work).toHaveLength(0)
+	pending.resolve(true)
+	await expect(approved).resolves.toEqual({ ok: true })
+	expect(work).toHaveLength(1)
+	await Promise.all(work)
+	expect(mockModule.prewarmPublishedPackageApp).toHaveBeenCalledExactlyOnceWith(
+		{
+			env,
+			userId: 'owner-1',
+			packageId: 'pkg-1',
+			sourceId: 'source-1',
+			commit: 'deadbeef',
+		},
+	)
+})
 
 test('approveWentPublicRequest fails closed when clear bumps updated_at after claim without re-opening the ask', async () => {
 	stubApproveWentPublicHappyPath()

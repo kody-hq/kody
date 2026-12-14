@@ -161,6 +161,26 @@ export async function loadVerifiedPacedD1NightChain(input: {
 			)
 		}
 	}
+	const chainByDay = new Map(
+		chain.map(({ manifest }) => [manifest.day, manifest]),
+	)
+	for (const { manifest } of chain) {
+		for (const [name, table] of Object.entries(manifest.tables)) {
+			if (table.mode !== 'delta') continue
+			const previous = chainByDay.get(manifest.prevDay ?? '')?.tables[name]
+			if (
+				!previous ||
+				previous.schemaHash !== table.schemaHash ||
+				previous.keyKind !== table.keyKind ||
+				previous.pk.length !== table.pk.length ||
+				previous.pk.some((column, index) => column !== table.pk[index])
+			) {
+				throw new Error(
+					`paced D1 delta has no compatible base for ${name} on ${manifest.day}`,
+				)
+			}
+		}
+	}
 	return chain.map(({ manifest, key }) => ({ manifest, key }))
 }
 

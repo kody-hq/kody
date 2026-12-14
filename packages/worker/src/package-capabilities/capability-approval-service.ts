@@ -5,6 +5,8 @@ import {
 	type HeldForApproval,
 } from './held-for-approval.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
+import { deferWork } from '#worker/deferred-work.ts'
+import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	computePackageCapabilitySet,
@@ -370,6 +372,23 @@ export async function approvePackageCapabilitySet(input: {
 		throw new CapabilityApprovalError(
 			'The held version could not be released. Reload and review the current version before approving.',
 		)
+	}
+	if (
+		!released &&
+		input.savedPackage.hasApp &&
+		input.savedPackage.isInternetVisible
+	) {
+		void deferWork(packageAppPrewarmFailureLabel, async () => {
+			const { prewarmPublishedPackageApp } =
+				await import('#worker/package-runtime/package-app-prewarm.ts')
+			await prewarmPublishedPackageApp({
+				env: input.env,
+				userId: input.ownerUserId,
+				packageId: input.savedPackage.id,
+				sourceId: input.savedPackage.sourceId,
+				commit: approval.publishedCommit,
+			})
+		})
 	}
 
 	// Going public pauses on the shared approval queue (`went_public`). The

@@ -8,6 +8,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { updateEntitySource } from '#worker/repo/entity-sources.ts'
 import { runWithRequestContext } from '#worker/request-context.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
 import {
 	PackageServingUpdateQueue,
 	type PackageServingUpdate,
@@ -38,6 +39,11 @@ import {
 
 const projection = vi.hoisted(() => ({
 	refreshSavedPackageProjection: vi.fn(async () => undefined),
+}))
+
+const prewarmPublishedPackageApp = vi.hoisted(() => vi.fn())
+vi.mock('#worker/package-runtime/package-app-prewarm.ts', () => ({
+	prewarmPublishedPackageApp,
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => projection)
@@ -146,6 +152,7 @@ const mailCredential: CapabilitySetEntry = {
 }
 
 beforeEach(() => {
+	prewarmPublishedPackageApp.mockReset()
 	credentialPruning.pruneCredentialMappingsAfterPublish.mockClear()
 	compute.entriesByCommit.clear()
 	compute.onCompute = undefined
@@ -290,6 +297,24 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 		servingCommit,
 	}
 }
+
+test('approval schedules prewarm when the public commit already serves', async () => {
+	const site = await setUp({})
+	compute.entriesByCommit.set('commit-a', [storage])
+	await expect(site.publicCommit()).resolves.toBeNull()
+	const work: Array<Promise<unknown>> = []
+	await runWithDeferredWork((promise) => work.push(promise), site.approveLive)
+	await site.expectEveryoneOn('commit-a')
+	expect(work).toHaveLength(1)
+	await Promise.all(work)
+	expect(prewarmPublishedPackageApp).toHaveBeenCalledExactlyOnceWith({
+		env: site.env,
+		userId: ownerId,
+		packageId,
+		sourceId,
+		commit: 'commit-a',
+	})
+})
 
 test('disabling internet visibility drops warm admission before writing the settings audit', async () => {
 	const site = await setUp({ approvedEntries: [storage] })

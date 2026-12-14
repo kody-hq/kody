@@ -3,6 +3,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { resolveHostedPackageAppLocation } from '@kody-internal/shared/public-urls.ts'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import { http, HttpResponse } from 'msw'
@@ -22,6 +23,13 @@ import {
 	grantPackageAppProfile,
 } from '#worker/test-support/package-app-publisher-profile.ts'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
+import { fetchRuntimeWorkerRequest } from '#worker/package-app-http.ts'
+import {
+	createPackageAppPrewarmHeader,
+	packageAppPrewarmHeader,
+	packageAppPrewarmMountParam,
+	packageAppPrewarmPath,
+} from './package-app-prewarm-protocol.ts'
 
 /**
  * A signed-in person outside the publishing team org opens an approved
@@ -45,6 +53,75 @@ beforeAll(async () => {
 })
 
 const stubHost = 'publisher-stub.example.test'
+
+test.each([
+	['visitor-app', false],
+	['a'.repeat(55), true],
+] as const)(
+	'a signed prewarm for %s starts the real Loader isolate, not the authored fetch handler',
+	async (kodyId, pathMounted) => {
+		const t = await setupServedPackageApp({
+			prewarm: true,
+			kodyId,
+			appSource:
+				'export default { fetch() { return new Response(null, { status: 418 }) } }',
+		})
+		const commit = t.savedPackage.publishedCommit
+		const now = new Date().toISOString()
+		await env.APP_DB.prepare(
+			'UPDATE entity_sources SET serving_commit = ? WHERE id = ?',
+		)
+			.bind(commit, t.savedPackage.sourceId)
+			.run()
+		const approve = () =>
+			insertPackageCapabilityApproval(env.APP_DB, {
+				id: `approval-${t.packageId}`,
+				package_id: t.packageId,
+				owner_user_id: t.appOwnerId,
+				published_commit: commit,
+				fingerprint: `fingerprint-${t.packageId}`,
+				capability_set_json: '[]',
+				dependency_snapshot_json: '{}',
+				approved_by_user_id: t.ownerId,
+				approved_at: now,
+			})
+		const { hostedUrl, appBasePath } = resolveHostedPackageAppLocation({
+			packageAppBaseUrl: 'https://packages.isolated.test',
+			appBaseUrl: 'https://app.kody.test:8788',
+			username: t.appSlug,
+			kodyId,
+		})
+		expect(appBasePath).toBe(pathMounted ? `/${kodyId}` : '')
+		const endpoint = new URL(packageAppPrewarmPath, hostedUrl)
+		if (appBasePath)
+			endpoint.searchParams.set(packageAppPrewarmMountParam, appBasePath)
+		const url = endpoint.href
+		const header = await createPackageAppPrewarmHeader({
+			secret: env.COOKIE_SECRET,
+			url,
+			packageId: t.packageId,
+			commit,
+		})
+		const call = (url: string, headers?: HeadersInit) =>
+			fetchRuntimeWorkerRequest(
+				new Request(url, { method: 'HEAD', headers }),
+				env,
+				{ waitUntil: (work) => void work },
+			)
+		expect(
+			(await call(url, { [packageAppPrewarmHeader]: 'forged' })).status,
+		).toBe(404)
+		expect(
+			(await call(url, { [packageAppPrewarmHeader]: header })).status,
+		).toBe(404)
+		await approve()
+		expect(
+			(await call(url, { [packageAppPrewarmHeader]: header })).status,
+		).toBe(204)
+		expect((await call(hostedUrl)).status).toBe(418)
+	},
+)
+
 const publisherSecret = 'synthetic-publisher-token-value'
 const visitorSecret = 'synthetic-visitor-token-value'
 
