@@ -85,14 +85,6 @@ export const kodyBrandAssets = {
 	guide: '/brand-guide',
 } as const
 
-/** Serialize the solid mark as standalone SVG markup (black fill by default). */
-export function kodyMarkSvgMarkup(fill = '#000000'): string {
-	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${kodyMarkViewBox}" role="img" aria-label="Kody">
-  <path fill="${fill}" fill-rule="evenodd" transform="${kodyMarkPathTransform}" d="${kodyMarkPathD}"/>
-</svg>
-`
-}
-
 /** Serialize the light outlined mark (filled evenodd ring + solid eyes/nose). */
 export function kodyMarkOutlinedSvgMarkup(fill = '#000000'): string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${kodyMarkViewBox}" role="img" aria-label="Kody">

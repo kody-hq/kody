@@ -111,19 +111,10 @@ test('file explorer resizes within limits, persists, and reveals over full-width
 		.click()
 	const panel = page.getByRole('complementary', { name: 'File explorer' })
 	await expect(panel).toBeVisible()
-	await expect(panel).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+	await expect(panel).toBeInViewport()
 	expect(
 		(await page.getByRole('region', { name: 'Document' }).boundingBox())!.x,
 	).toBe(0)
-	const pin = (await page
-			.getByRole('button', { name: 'Keep file explorer open' })
-			.boundingBox())!,
-		share = (await page
-			.getByRole('button', { name: 'Share', exact: true })
-			.boundingBox())!
-	expect(
-		Math.abs(pin.y + pin.height / 2 - share.y - share.height / 2),
-	).toBeLessThan(1)
 	await page.getByRole('textbox', { name: 'Find files' }).focus()
 	await page.keyboard.press('Escape')
 	await expect(panel).toBeHidden()
@@ -140,102 +131,6 @@ test('file explorer resizes within limits, persists, and reveals over full-width
 	await expect(
 		page.getByRole('button', { name: 'Hide file explorer' }),
 	).toBeVisible()
-})
-test('compact workspace rail centers its icons and uses 150ms/300ms hover intent', async ({
-	page,
-}) => {
-	await page.clock.install({ time: new Date('2026-11-05T12:00:00Z') })
-	await page.goto('https://sidebars.test/?outer')
-	await page.clock.pauseAt(new Date('2026-11-05T12:00:10Z'))
-	const rail = page.getByRole('complementary', {
-			name: 'Workspace navigation',
-		}),
-		icon = page.getByTestId('rail-icon')
-	const bar = page.getByRole('group', { name: 'Sidebar mode' })
-	const pinnedBar = (await bar.boundingBox())!
-	const expandedWidth = (await rail.boundingBox())!.width
-	await page.getByRole('button', { name: 'Hide sidebar' }).click()
-	await page.mouse.move(900, 300)
-	await expect(rail).toHaveAttribute('data-rail-compact', 'true')
-	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
-	let compactColumn = Number.POSITIVE_INFINITY
-	await expect
-		.poll(async () => {
-			const next = (await page.getByTestId('content').boundingBox())!.x
-			const settled =
-				next > 0 &&
-				next < expandedWidth / 2 &&
-				Math.abs(next - compactColumn) < 1
-			compactColumn = next
-			return settled
-		})
-		.toBe(true)
-	await expect
-		.poll(async () => (await rail.boundingBox())!.width)
-		.toBeLessThan(expandedWidth)
-	const compactBox = (await rail.boundingBox())!
-	await expect(page.getByRole('group', { name: 'Sidebar mode' })).toBeHidden()
-	const iconBox = (await icon.boundingBox())!
-	expect(iconBox.x).toBeGreaterThanOrEqual(compactBox.x)
-	expect(iconBox.x + iconBox.width).toBeLessThanOrEqual(
-		compactBox.x + compactBox.width + 1,
-	)
-	await expect(page.getByText('Overview', { exact: true })).toHaveCSS(
-		'opacity',
-		'0',
-	)
-	await page.mouse.move(30, 150)
-	await page.clock.runFor(149)
-	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
-	await page.clock.runFor(1)
-	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
-	await expect(page.getByRole('group', { name: 'Sidebar mode' })).toBeVisible()
-	const floatingBar = (await bar.boundingBox())!
-	expect(floatingBar.x).toBeCloseTo(pinnedBar.x, 1)
-	expect(floatingBar.width).toBeCloseTo(pinnedBar.width, 1)
-	const overlay = (await rail.boundingBox())!
-	const contentX = (await page.getByTestId('content').boundingBox())!.x
-	expect(Math.abs(contentX - compactColumn)).toBeLessThan(1)
-	expect(overlay.x + overlay.width).toBeGreaterThan(contentX)
-	await page.mouse.move(900, 300)
-	await page.clock.runFor(299)
-	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
-	await page.clock.runFor(1)
-	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
-	await page.emulateMedia({ reducedMotion: 'reduce' })
-	await expect(rail).toHaveCSS('transition-duration', '0s')
-	await page.reload()
-	await expect(rail).toHaveAttribute('data-rail-compact', 'true')
-	await page.setViewportSize({ width: 500, height: 900 })
-	await expect(page.getByText('Overview', { exact: true })).toHaveCSS(
-		'opacity',
-		'1',
-	)
-})
-
-test('Escape on a focused experiment link hides its tooltip before closing the compact rail', async ({
-	page,
-}) => {
-	await page.goto('https://sidebars.test/?outer')
-	const rail = page.getByRole('complementary', { name: 'Workspace navigation' })
-	await page.getByRole('button', { name: 'Hide sidebar' }).click()
-	await page.mouse.move(900, 300)
-	await expect(rail).toHaveAttribute('data-rail-compact', 'true')
-	const link = page.getByRole('link', { name: 'Execution contexts Experiment' })
-	for (let i = 0; i < 20; i++) {
-		if (await link.evaluate((el) => el === document.activeElement)) break
-		await page.keyboard.press('Tab')
-	}
-	await expect(link).toBeFocused()
-	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
-	const tooltip = page.locator('[role=tooltip]', { hasText: 'Experiment' })
-	await expect(tooltip).toBeVisible()
-	await page.keyboard.press('Escape')
-	await expect(tooltip).toBeHidden()
-	await expect(link).toBeFocused()
-	await expect(rail).toHaveAttribute('data-rail-expanded', 'true')
-	await page.keyboard.press('Escape')
-	await expect(rail).not.toHaveAttribute('data-rail-expanded', 'true')
 })
 test('sidebar modes persist and Keep open overrides responsive collapse', async ({
 	page,

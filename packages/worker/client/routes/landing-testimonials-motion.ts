@@ -51,7 +51,7 @@ export function appendFlickSample(
 	return next
 }
 
-export function flickVelocityPxPerMs(samples: ReadonlyArray<FlickSample>) {
+function flickVelocityPxPerMs(samples: ReadonlyArray<FlickSample>) {
 	const first = samples[0]
 	const last = samples.at(-1)
 	if (first == null || last == null) return 0
@@ -66,7 +66,7 @@ export function flickVelocityPxPerMs(samples: ReadonlyArray<FlickSample>) {
  * the last prior sample with the release so velocity is that final hop.
  * A pause then release has last.x near end.x, so velocity stays zero.
  */
-export function samplesForFlickVelocity(
+function samplesForFlickVelocity(
 	samples: ReadonlyArray<FlickSample>,
 	end: FlickSample,
 	windowMs = FLICK_SAMPLE_WINDOW_MS,
@@ -85,7 +85,7 @@ function clampFlickVelocity(
 	return Math.max(-maxAbs, Math.min(maxAbs, velocity))
 }
 
-export function shouldCoastFlick(
+function shouldCoastFlick(
 	velocity: number,
 	minAbs = FLICK_MIN_VELOCITY_PX_PER_MS,
 ) {
@@ -172,7 +172,7 @@ export function wrapPagerIndex(index: number, count: number) {
  * `:hover` stuck on the strip, which freezes the lane. Keyboard `focus`
  * still pauses on every pointer class.
  */
-export function canPauseOnHover(
+function canPauseOnHover(
 	query: (query: string) => { matches: boolean } = (mediaQuery) =>
 		typeof matchMedia === 'function'
 			? matchMedia(mediaQuery)
@@ -202,7 +202,7 @@ export function wrapUnitInterval(value: number, period: number) {
 }
 
 /** Off-stage park if `[hidden]` loses to `display: flex` (see styles.css). */
-export const PARKED_TRANSFORM = 'translate3d(-200vw, 0, 0)'
+const PARKED_TRANSFORM = 'translate3d(-200vw, 0, 0)'
 
 export type ParkableLaneCard = {
 	hidden: HTMLElement['hidden']

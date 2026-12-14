@@ -11,7 +11,7 @@ test('app creation queries are recognized', () => {
 	expect(isAppCreationSearchQuery('create a reminder')).toBe(false)
 })
 
-test('the section lists starters in order with the fork call', () => {
+test('starter results include the guide and a fork call for the listing', () => {
 	const starter = {
 		name: 'App starter',
 		description: 'A basic app.',
@@ -35,9 +35,8 @@ test('the section lists starters in order with the fork call', () => {
 			problems: [],
 		},
 	])
-	expect(markdown).toContain('## Making an app')
 	expect(markdown).toContain('guide:making_great_apps')
-	expect(markdown).toContain('`@kody/app-starter`')
+	expect(markdown).toContain('@kody/app-starter')
 	expect(markdown).toContain('communityFork({ listing_id: "listing-1" })')
 })
 

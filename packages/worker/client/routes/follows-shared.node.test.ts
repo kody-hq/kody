@@ -1,20 +1,11 @@
 import { expect, test } from 'vitest'
 import {
-	describeFollowEvents,
 	describePausedFollow,
 	followEventOptions,
 	followEventsToSubmit,
 	followErrorMessage,
 	initialFollowEventChoice,
 } from '#client/routes/follows-shared.ts'
-
-test('describeFollowEvents reads as a sentence in display order', () => {
-	expect(describeFollowEvents(['pushed', 'published'])).toBe(
-		'New versions and pushes',
-	)
-	expect(describeFollowEvents(['pushed'])).toBe('Pushes')
-	expect(describeFollowEvents([])).toBe('nothing')
-})
 
 test('describePausedFollow names the reason only for paused follows', () => {
 	expect(

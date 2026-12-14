@@ -80,7 +80,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 			resolve(root, 'packages/worker/public/styles.css'),
 			'utf8',
 		)
-		async function mount(
+		async function prepareFixture(
 			native,
 			needsOnboarding = false,
 			full = false,
@@ -129,6 +129,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 						daemonActions: [],
 						logins: 0,
 						registers: 0,
+						starts: 0,
 						setup: {
 							enabled: true,
 							orgSlug: 'jane',
@@ -235,6 +236,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 									return { ...state }
 								},
 								start: async () => {
+									window.fixture.starts++
 									state.running = true
 									return { ...state }
 								},
@@ -272,7 +274,35 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 					teamHasRegistration,
 				},
 			)
-			await page.addScriptTag({ content: bundled.outputFiles[0].text })
+		}
+		function renderFixture() {
+			return page.addScriptTag({ content: bundled.outputFiles[0].text })
+		}
+		async function mount(...args) {
+			await prepareFixture(...args)
+			await renderFixture()
+		}
+		// Set the registered state before the first query can open the onboarding wizard.
+		async function mountForResume({ running, inChain, teamOrg = null }) {
+			await prepareFixture(true, false, false, false, teamOrg)
+			await page.evaluate(
+				({ running, inChain }) => {
+					Object.assign(window.fixture.state, {
+						contextId: 'ec_mac',
+						hasSetup: true,
+						running,
+						onboardingSeen: true,
+					})
+					if (!window.fixture.panelOrg) window.fixture.state.cliReady = true
+					if (inChain)
+						window.fixture.setup.chain.entries = [
+							{ kind: 'context', id: 'ec_mac' },
+							{ kind: 'cloud' },
+						]
+				},
+				{ running, inChain },
+			)
+			await renderFixture()
 		}
 		const stage = (id) =>
 			page.getByTestId('desktop-setup-stages').locator(`[data-stage="${id}"]`)
@@ -742,20 +772,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 		assert.equal(await page.evaluate(() => window.fixture.registers), 1)
 		// Registered + running but missing from the personal chain must not skip
 		// putFirst on resume (failed chain put / dismissed wizard).
-		await mount(true)
-		await page.evaluate(() => {
-			Object.assign(window.fixture.state, {
-				contextId: 'ec_mac',
-				hasSetup: true,
-				running: true,
-				cliReady: true,
-				onboardingSeen: true,
-			})
-			window.fixture.setup.chain.entries = [{ kind: 'cloud' }]
-			window.fixture.puts = []
-			window.fixture.starts = 0
-		})
-		await page.evaluate(() => window.refreshFixture())
+		await mountForResume({ running: true, inChain: false })
 		await page
 			.getByRole('button', { name: 'More actions for this machine' })
 			.click()
@@ -781,29 +798,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 			{ orgSlug: 'jane', username: 'jane', contextId: 'ec_mac' },
 		])
 		// Registered + in chain but runner down must start before success.
-		await mount(true)
-		await page.evaluate(() => {
-			Object.assign(window.fixture.state, {
-				contextId: 'ec_mac',
-				hasSetup: true,
-				running: false,
-				cliReady: true,
-				onboardingSeen: true,
-			})
-			window.fixture.setup.chain.entries = [
-				{ kind: 'context', id: 'ec_mac' },
-				{ kind: 'cloud' },
-			]
-			window.fixture.puts = []
-			window.fixture.starts = 0
-			const execution = window.kodyDesktop.execution
-			const start = execution.start
-			execution.start = async () => {
-				window.fixture.starts++
-				return start()
-			}
-		})
-		await page.evaluate(() => window.refreshFixture())
+		await mountForResume({ running: false, inChain: true })
 		await page
 			.getByRole('button', { name: 'More actions for this machine' })
 			.click()
@@ -826,23 +821,7 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 		assert.equal(await page.evaluate(() => window.fixture.starts), 1)
 		// Team machine already in chain with runner down: start, then done
 		// without forcing another attach step.
-		await mount(true, false, false, false, 'acme', true)
-		await page.evaluate(() => {
-			Object.assign(window.fixture.state, { running: false })
-			window.fixture.setup.chain.entries = [
-				{ kind: 'context', id: 'ec_mac' },
-				{ kind: 'cloud' },
-			]
-			window.fixture.puts = []
-			window.fixture.starts = 0
-			const execution = window.kodyDesktop.execution
-			const start = execution.start
-			execution.start = async () => {
-				window.fixture.starts++
-				return start()
-			}
-		})
-		await page.evaluate(() => window.refreshFixture())
+		await mountForResume({ running: false, inChain: true, teamOrg: 'acme' })
 		await page
 			.getByRole('button', { name: 'More actions for this machine' })
 			.click()

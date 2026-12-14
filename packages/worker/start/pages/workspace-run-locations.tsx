@@ -25,7 +25,7 @@ import {
 	dashboardPanelCss,
 } from './workspace-dashboard-styles.ts'
 
-export const runLocationsCountsTooltip =
+const runLocationsCountsTooltip =
 	'Top-level runs from the last 7 UTC days, counted where they finished. If a context was offline, busy, or declined, the run counts on Kody cloud and the context row notes the fallback. CLI --local is kody execute --local on your machine. Package exports and child runs are excluded.'
 
 const fallbackPhrase = {

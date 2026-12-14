@@ -208,11 +208,6 @@ export function describeRanOnWithWorkerUnits(
 	return `${line.replace(/\.$/, '')}, ${units}.`
 }
 
-/** The cloud-fallback line (kept for callers that only have metadata). */
-export function describeCloudFallback(metadata: ExecutionContextRunMetadata) {
-	return describeRanOn(ranOnFromMetadata(metadata))
-}
-
 const passPhrases: Record<RoutingAttempt['outcome'], string> = {
 	ran: 'ran it',
 	offline: 'was offline',

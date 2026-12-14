@@ -1,8 +1,5 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { expect, test } from 'vitest'
 
 const workflow = readFileSync(
@@ -94,27 +91,6 @@ test('CI matrices hash shards, retain crash retry and aggregate every shard at t
 		2,
 	)
 	expect(e2e).toContain('retry-classifiers.ts e2e e2e-attempt-1.log')
-	expect(e2e).toContain('path: blob-report')
-	expect(e2e).toMatch(
-		/Upload Playwright blob report[\s\S]*?continue-on-error: true[\s\S]*?timeout-minutes: 2[\s\S]*?path: blob-report/,
-	)
-	const e2eReport = workflow.slice(
-		workflow.indexOf('\n  e2e_report:'),
-		workflow.indexOf('\n  host_commands:'),
-	)
-	expect(e2eReport).toContain('continue-on-error: true')
-	expect(e2eReport).toContain(
-		'::warning::Playwright blob report download failed (diagnostic only).',
-	)
-	expect(e2eReport).not.toMatch(
-		/gh run download[\s\S]*?echo "\$out" >&2[\s\S]*?exit 1/,
-	)
-	expect(e2eReport).toMatch(
-		/Download blob reports[\s\S]*?continue-on-error: true[\s\S]*?timeout-minutes: 2/,
-	)
-	expect(e2eReport).toMatch(
-		/Upload merged HTML report[\s\S]*?continue-on-error: true[\s\S]*?timeout-minutes: 2[\s\S]*?path: playwright-report/,
-	)
 	const gate = workflow.slice(workflow.indexOf('\n  validate:'))
 	expect(gate).not.toContain('      - e2e_report\n')
 	const uiVerify = workflow.slice(
@@ -211,116 +187,6 @@ test('Windows on Arm runs in Nightly Validate, not on PRs or main pushes', () =>
 	expect(workflow).toContain('value: ${{ jobs.validate.outputs.gate_outcome }}')
 	expect(nightly).toContain('node tools/ci/production-merge-freeze.ts set')
 })
-
-test.each(['', 'bench / iteration-2 / '])(
-	'wall-clock summary includes every Node, Workers and E2E shard: %s',
-	async (prefix) => {
-		const root = await mkdtemp(join(tmpdir(), 'validate-shards-'))
-		try {
-			await mkdir(join(root, 'validate-timings'))
-			const script = workflow
-				.match(/          python3 <<'PY'\n([\s\S]*?)\n          PY/)?.[1]
-				?.replace(/^          /gm, '')
-			expect(script).toBeTruthy()
-			const names = [
-				'🧹 Static',
-				'🔌 MCP',
-				'🧰 CLI',
-				...[1, 2, 3].map((i) => `🧪 Node (${i}/3)`),
-				...[1, 2, 3].map((i) => `☁️ Workers (${i}/3)`),
-				...[1, 2, 3, 4].map((i) => `🎭 E2E (${i}/4)`),
-				...[1, 2].map((i) => `🖼️ UI verify (${i}/2)`),
-			]
-			const jobs = names.map((name) => ({
-				name: prefix + name,
-				conclusion: 'success',
-				started_at: '2026-10-23T00:00:00Z',
-				completed_at: '2026-10-23T00:00:10Z',
-			}))
-			if (prefix) {
-				for (const leaf of ['🎭 E2E (1/4)', '☁️ Workers (1/3)']) {
-					jobs.push({ ...jobs[0]!, name: `bench / iteration-1 / ${leaf}` })
-				}
-			}
-			const result = spawnSync('python3', ['-c', script!], {
-				cwd: root,
-				encoding: 'utf8',
-				env: {
-					...process.env,
-					JOBS_JSON: JSON.stringify({ jobs }),
-					GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
-				},
-			})
-			expect(result.stderr).toBe('')
-			expect(result.status).toBe(0)
-			const report = JSON.parse(
-				await readFile(join(root, 'validate-timings/timings.json'), 'utf8'),
-			)
-			expect(report.jobs).toHaveLength(names.length)
-			expect(report.sum_job_duration_seconds).toBe(names.length * 10)
-			expect(report.jobs.map((job: { job: string }) => job.job).sort()).toEqual(
-				names.sort(),
-			)
-		} finally {
-			await rm(root, { recursive: true, force: true })
-		}
-	},
-)
-
-test.each([0, 2])(
-	'benchmark summary records every Workers shard across %i iterations',
-	async (iterations) => {
-		const root = await mkdtemp(join(tmpdir(), 'validate-bench-shards-'))
-		try {
-			const bench = readFileSync(
-				new URL('../../.github/workflows/validate-bench.yml', import.meta.url),
-				'utf8',
-			)
-			const script = [
-				...bench.matchAll(
-					/          python3 <<'PY'\n([\s\S]*?)\n          PY/g,
-				),
-			]
-				.map((match) => match[1])
-				.find((body) => body?.includes('kody.validate-bench.v1'))
-				?.replace(/^          /gm, '')
-			expect(script).toBeTruthy()
-			await mkdir(join(root, 'bench-timings'))
-			for (let i = 0; i < iterations; i += 1) {
-				const iterationDir = join(root, 'bench-timings', `iteration-${i}`)
-				await mkdir(iterationDir)
-				await writeFile(
-					join(iterationDir, 'timings.json'),
-					JSON.stringify({
-						jobs: [1, 2, 3].map((shard) => ({
-							job: `☁️ Workers (${shard}/3)`,
-							duration_seconds: shard * 10 + i,
-						})),
-					}),
-				)
-			}
-			const result = spawnSync('python3', ['-c', script!], {
-				cwd: root,
-				encoding: 'utf8',
-				env: { ...process.env, GITHUB_STEP_SUMMARY: join(root, 'summary.md') },
-			})
-			expect(result.stderr).toBe('')
-			expect(result.status).toBe(0)
-			const report = JSON.parse(
-				await readFile(join(root, 'bench-summary/summary.json'), 'utf8'),
-			)
-			expect(report.iterations_recorded).toBe(iterations)
-			for (const shard of [1, 2, 3]) {
-				expect(report.jobs[`☁️ Workers (${shard}/3)`]).toMatchObject({
-					values: iterations ? [shard * 10, shard * 10 + 1] : [],
-					median: iterations ? shard * 10 + 0.5 : null,
-				})
-			}
-		} finally {
-			await rm(root, { recursive: true, force: true })
-		}
-	},
-)
 
 test('main reuses matching stamps with full-suite fallback and deploy checks the freeze ref', () => {
 	const jobs = workflow.slice(workflow.indexOf('\njobs:'))

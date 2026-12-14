@@ -82,7 +82,7 @@ const failedTaskReportLineLimit = 200
  * The closing lines of a failed run: every failed task's own output, so the
  * diagnostics sit next to `Failed tasks:` at the end of a hook or CI log.
  */
-export function nxFailedTaskReport(output: string) {
+function nxFailedTaskReport(output: string) {
 	return nxFailedTaskNames(output).flatMap((task) => {
 		const taskOutput = nxFailedTaskOutput(output, task)
 		if (taskOutput === null) {

@@ -19,7 +19,7 @@ type CliOptionToken = {
 	inlineValue?: boolean
 }
 
-export function suggestKnownCliOption(
+function suggestKnownCliOption(
 	rawName: string,
 	knownOptions: ReadonlyArray<string>,
 ): string | null {
@@ -30,7 +30,7 @@ export function suggestKnownCliOption(
 	return suffixHit === undefined ? null : `--${suffixHit}`
 }
 
-export function unknownCliOptionError(
+function unknownCliOptionError(
 	rawName: string,
 	knownOptions: ReadonlyArray<string>,
 ): Error {

@@ -710,25 +710,25 @@ function parseOrgSlug(value: string) {
 	return slug
 }
 
-export type DoctorCheck = {
+type DoctorCheck = {
 	name: string
 	ok: boolean
 	detail: string
 }
 
-export type DoctorReport = {
+type DoctorReport = {
 	ok: boolean
 	checks: Array<DoctorCheck>
 }
 
-export type LocalLoginProbe = {
+type LocalLoginProbe = {
 	ok: boolean
 	status: number | null
 	detail: string
 	email?: string
 }
 
-export type DoctorDeps = {
+type DoctorDeps = {
 	nodeVersion: string
 	homeDir: string
 	hooksPath: string | null
@@ -744,7 +744,7 @@ export type DoctorDeps = {
 	hasLocalUsersTable?: (persistRoot: string) => boolean
 }
 
-export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
+async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
 	const checks: Array<DoctorCheck> = []
 	const major = Number.parseInt(deps.nodeVersion.replace(/^v/, ''), 10)
 	const nodeOk = Number.isFinite(major) && major >= 26
@@ -1510,7 +1510,7 @@ export function runMapCheck(input: {
 	})
 }
 
-export function localD1HasUsersTable(persistRoot: string) {
+function localD1HasUsersTable(persistRoot: string) {
 	const d1Dir = path.join(persistRoot, 'v3', 'd1', 'miniflare-D1DatabaseObject')
 	let names: Array<string>
 	try {
@@ -1539,7 +1539,7 @@ export function localD1HasUsersTable(persistRoot: string) {
 		})
 }
 
-export function defaultDoctorDeps(origin: string | null = null): DoctorDeps {
+function defaultDoctorDeps(origin: string | null = null): DoctorDeps {
 	return {
 		nodeVersion: process.version,
 		homeDir: homedir(),

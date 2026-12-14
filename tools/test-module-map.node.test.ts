@@ -1,47 +1,7 @@
 import { expect, test } from 'vitest'
-import {
-	capPrePushTests,
-	prePushTestDistance,
-	selectObservedTests,
-} from './test-module-map.ts'
+import { capPrePushTests, selectObservedTests } from './test-module-map.ts'
 
 const runLog = 'packages/worker/src/run-records/run-log-do.ts'
-
-test('prePushTestDistance ranks pushed tests, same-named tests, then directory steps', () => {
-	const pushed = [
-		runLog,
-		'packages/worker/src/run-records/run-state.node.test.ts',
-	]
-	expect(
-		prePushTestDistance(
-			'packages/worker/src/run-records/run-state.node.test.ts',
-			pushed,
-		),
-	).toBe(0)
-	expect(
-		prePushTestDistance(
-			'packages/worker/src/run-records/run-log-do.workers.test.ts',
-			pushed,
-		),
-	).toBe(1)
-	expect(
-		prePushTestDistance(
-			'packages/worker/src/run-records/run-records.workers.test.ts',
-			pushed,
-		),
-	).toBe(2)
-	expect(
-		prePushTestDistance(
-			'packages/worker/src/mcp/tools/search.workers.test.ts',
-			pushed,
-		),
-	).toBe(5)
-	expect(
-		prePushTestDistance('packages/worker/src/run-log-do.workers.test.ts', [
-			runLog,
-		]),
-	).toBe(3)
-})
 
 test('capPrePushTests keeps the closest tests and reports the rest as skipped', () => {
 	const selected = [

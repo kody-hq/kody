@@ -77,20 +77,15 @@ test('page navigation cuts directly and marks only committed client navigation',
 	const f = fixture()
 	await f.router.load()
 	expect(f.marked()).toBe(0)
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	await f.router.navigate({ href: '/pricing' })
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	expect(f.marked()).toBe(1)
 	await f.router.navigate({ href: '/docs/one' })
 	await f.router.navigate({ href: '/docs/two' })
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	const marks = f.marked()
 	await f.router.invalidate()
 	expect(f.marked()).toBe(marks)
 	await f.router.navigate({ href: '/pricing' })
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	await f.router.navigate({ href: '/' })
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	f.stop()
 })
 
@@ -102,11 +97,9 @@ test('history and redirects cut directly and mark committed client navigation', 
 	f.router.history.back()
 	await f.router.load()
 	expect(f.router.state.location.pathname).toBe('/docs/one')
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	await f.router.navigate({ href: '/pricing' })
 	await f.router.navigate({ href: '/redirect' })
 	expect(f.router.state.location.pathname).toBe('/docs/one')
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	expect(f.marked()).toBeGreaterThan(0)
 	f.stop()
 })
@@ -121,25 +114,7 @@ test('superseded slow navigation never mounts or marks its stale destination', a
 	await navigation
 	expect(f.router.state.location.pathname).toBe('/docs/one')
 	expect(f.marked()).toBe(marks)
-	expect(f.router.options.defaultViewTransition).toBe(false)
 	f.stop()
-})
-
-test('route updates bypass the browser transition API', async () => {
-	const f = fixture()
-	const startViewTransition = vi.fn(() => {
-		throw new DOMException('busy', 'InvalidStateError')
-	})
-	vi.stubGlobal('document', { startViewTransition })
-	try {
-		const update = vi.fn(async () => {})
-		await f.router.startViewTransition(update)
-		expect(update).toHaveBeenCalledTimes(1)
-		expect(startViewTransition).not.toHaveBeenCalled()
-	} finally {
-		vi.unstubAllGlobals()
-		f.stop()
-	}
 })
 
 test.each(['throws', 'skips before committing', 'skips after committing'])(

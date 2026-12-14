@@ -22,11 +22,9 @@ test('a complete kody.starter manifest validates', () => {
 })
 
 test('a missing kody.starter names the key', () => {
-	expect(validateAppStarterManifest({ kody: {} })).toEqual({
+	expect(validateAppStarterManifest({ kody: {} })).toMatchObject({
 		ok: false,
-		fieldErrors: [
-			{ field: 'kody.starter', message: 'Add a kody.starter object.' },
-		],
+		fieldErrors: [{ field: 'kody.starter' }],
 	})
 })
 

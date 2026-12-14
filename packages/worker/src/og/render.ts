@@ -60,7 +60,7 @@ export type SatoriElement = {
  * `balance` here unless it opts out. Wrapped lines come out even on every
  * card, and a description never ends on a lone word.
  */
-export function withBalancedTextWrap(
+function withBalancedTextWrap(
 	type: string,
 	props: Omit<SatoriElement['props'], 'children'>,
 	descendants: Array<SatoriChild>,

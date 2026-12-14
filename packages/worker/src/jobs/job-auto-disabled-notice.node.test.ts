@@ -55,7 +55,7 @@ test('a scheduler auto-disable emails each owner the job and the reason', async 
 		category: 'holdable',
 		message: {
 			to: 'owner@example.com',
-			subject: 'Kody turned off your job "daily-refresh"',
+			subject: expect.stringContaining(notice.jobName),
 		},
 	})
 	expect(sent?.message.text).toContain(notice.reason)

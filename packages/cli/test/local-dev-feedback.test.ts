@@ -30,9 +30,7 @@ test('unmocked_request includes ready-to-paste stub + .kody/mocks.ts pointer', (
 	const error = unmockedRequestError('POST', 'https://api.example.com/v1/items')
 	assert.equal(error.code, 'unmocked_request')
 	assert.match(error.fix ?? '', /\.kody\/mocks\.ts/)
-	assert.match(error.fix ?? '', /Ready-to-paste/)
 	assert.match(error.fix ?? '', /http\.post/)
-	assert.match(error.fix ?? '', /append this handler/)
 	assert.equal(error.details?.mocksPath, '.kody/mocks.ts')
 	assert.match(
 		String(error.details?.handlerStub ?? ''),

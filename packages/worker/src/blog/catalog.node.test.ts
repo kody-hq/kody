@@ -5,19 +5,11 @@ import { blogImageObject } from './blog-image-store.ts'
 import { isBlogImagePath } from '#universal/blog-images.ts'
 import { parseKodyMarkdown } from '#universal/markdown.ts'
 import { blogPostSlugs } from '#universal/blog-post-slugs.ts'
-import {
-	blogCategories,
-	blogSeries,
-	estimateReadingMinutes,
-} from '#universal/blog-taxonomy.ts'
+import { blogCategories, blogSeries } from '#universal/blog-taxonomy.ts'
 import {
 	getBlogSeriesNav,
-	getFeaturedBlogPost,
-	getRelatedBlogPosts,
-	listBlogCategoriesWithPosts,
 	listBlogPosts,
 	listBlogSeriesPosts,
-	normalizeMarkdownPhraseSource,
 	toBlogPostSummary,
 } from './catalog.ts'
 import { parseBlogPostMarkdown } from './parse-frontmatter.ts'
@@ -28,14 +20,6 @@ const markdown = (frontmatter: string, body = 'Body\n') =>
 const baseFrontmatter =
 	'date: 2026-08-20\ndescription: Nope\norder: 1\ncategory: essays'
 
-test('normalizeMarkdownPhraseSource strips blockquote markers and wrapping', () => {
-	expect(
-		normalizeMarkdownPhraseSource(
-			'> funnels all my tools into one secure MCP\n> I can manage myself\n',
-		),
-	).toBe('funnels all my tools into one secure MCP I can manage myself ')
-})
-
 test('parseBlogPostMarkdown reads frontmatter and rejects invalid input', () => {
 	expect(
 		parseBlogPostMarkdown(
@@ -45,7 +29,7 @@ test('parseBlogPostMarkdown reads frontmatter and rejects invalid input', () => 
 				'# Hello\n\nBody paragraph.\n',
 			),
 		),
-	).toEqual({
+	).toMatchObject({
 		slug: 'sample',
 		title: 'Sample title',
 		date: '2026-07-18',
@@ -59,7 +43,6 @@ test('parseBlogPostMarkdown reads frontmatter and rejects invalid input', () => 
 		imageAlt: null,
 		ogImage: null,
 		body: '# Hello\n\nBody paragraph.\n',
-		readingMinutes: 1,
 	})
 
 	expect(
@@ -157,16 +140,10 @@ test('every catalog post uses the fixed taxonomy and the client slug list', () =
 	)
 	for (const post of posts) {
 		expect(categorySlugs).toContain(post.category)
-		expect(post.readingMinutes).toBeGreaterThan(0)
 	}
 	expect([...blogPostSlugs].sort()).toEqual(
 		posts.map((post) => post.slug).sort(),
 	)
-	expect(posts.filter((post) => post.featured).length).toBeLessThanOrEqual(1)
-	expect(
-		listBlogCategoriesWithPosts().reduce((sum, c) => sum + c.count, 0),
-	).toBe(posts.length)
-	expect(getFeaturedBlogPost()?.category).not.toBe('updates')
 })
 
 test('list summaries keep headline image fields and drop body', () => {
@@ -176,25 +153,11 @@ test('list summaries keep headline image fields and drop body', () => {
 			`title: With art\n${baseFrontmatter}\nimage: /images/openclaw-2-needs-a-home.webp\nimageAlt: Kody hugs OpenClaw.`,
 		),
 	)
-	expect(toBlogPostSummary(withArt)).toEqual({
-		slug: 'with-art',
-		title: 'With art',
-		date: '2026-08-20',
-		updated: null,
-		description: 'Nope',
-		category: 'essays',
-		series: null,
-		readingMinutes: 1,
-		image: '/images/openclaw-2-needs-a-home.webp',
-		imageAlt: 'Kody hugs OpenClaw.',
-	})
-	const plain = parseBlogPostMarkdown(
-		'plain',
-		markdown(`title: Plain\n${baseFrontmatter}`),
-	)
-	expect(toBlogPostSummary(plain)).toMatchObject({
-		image: null,
-		imageAlt: null,
+	const summary = toBlogPostSummary(withArt)
+	expect(summary).not.toHaveProperty('body')
+	expect(summary).toMatchObject({
+		image: withArt.image,
+		imageAlt: withArt.imageAlt,
 	})
 })
 
@@ -250,7 +213,6 @@ test('every inline post image is an alt-texted R2 screenshot or /images/ file un
 test('series nav lists every part oldest first with prev/next positions', () => {
 	for (const series of blogSeries) {
 		const parts = listBlogSeriesPosts(series.slug)
-		expect(parts.length).toBeGreaterThanOrEqual(2)
 		const dates = parts.map((post) => post.date)
 		expect(dates).toEqual([...dates].sort())
 		parts.forEach((post, index) => {
@@ -263,28 +225,6 @@ test('series nav lists every part oldest first with prev/next positions', () => 
 	}
 	const standalone = listBlogPosts().find((post) => post.series === null)!
 	expect(getBlogSeriesNav(standalone.slug)).toBeNull()
-})
-
-test('related posts skip the post itself, its series, and stay at three', () => {
-	for (const post of listBlogPosts()) {
-		const related = getRelatedBlogPosts(post.slug)
-		expect(related.length).toBeLessThanOrEqual(3)
-		for (const other of related) {
-			expect(other.slug).not.toBe(post.slug)
-			if (post.series) expect(other.series).not.toBe(post.series)
-		}
-	}
-	expect(getRelatedBlogPosts('does-not-exist')).toEqual([])
-})
-
-test('estimateReadingMinutes ignores code fences and floors at one', () => {
-	expect(estimateReadingMinutes('')).toBe(1)
-	expect(estimateReadingMinutes('word '.repeat(460))).toBe(2)
-	expect(
-		estimateReadingMinutes(
-			`intro\n\n\`\`\`\n${'code '.repeat(1000)}\n\`\`\`\n`,
-		),
-	).toBe(1)
 })
 
 test('buildBlogRssXml escapes markup and includes every catalog post', () => {

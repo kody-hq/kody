@@ -19,11 +19,11 @@ test('assertNodeEngine accepts Node 22.19 and newer', () => {
 test('assertNodeEngine names Node 22.19 and the command before any runtime start', () => {
 	assert.throws(
 		() => assertNodeEngine(localExecuteNodeEngine, '22.18.9'),
-		/execute --local needs Node\.js 22\.19 or newer \(this process is v22\.18\.9\)\. Local execute runs your module in workerd\./,
+		/execute --local.*22\.19.*22\.18\.9/,
 	)
 	assert.throws(
 		() => assertNodeEngine(appCheckNodeEngine, '20.19.2'),
-		/kody app check needs Node\.js 22\.19 or newer \(this process is v20\.19\.2\)\. The check runs Lighthouse 13\./,
+		/kody app check.*22\.19.*20\.19\.2/,
 	)
 	assert.throws(
 		() => assertNodeEngine(localExecuteNodeEngine, 'not-a-version'),

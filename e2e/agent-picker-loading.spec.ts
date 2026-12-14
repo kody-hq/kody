@@ -12,6 +12,7 @@ test('the agent picker works while connection badges are loading', async ({
 }) => {
 	const user = await seedE2eUser()
 	await login({ ...user, mode: 'login' })
+	const cursor = page.getByRole('link', { name: 'Cursor', exact: true })
 	const gate = createRequestGate()
 	const requested = createRequestGate()
 	const isConnectionsList = (url: URL) => {
@@ -34,15 +35,14 @@ test('the agent picker works while connection badges are loading', async ({
 		await page.goto(`/@${user.username}/-/agents/new`)
 		await waitForClientHydration(page)
 		await requested.promise
-		const picker = page.getByTestId('account-connections-agent-grid')
-		await expect(picker).toBeVisible()
-		await expect(picker.getByTestId('onboarding-agent-cursor')).toBeEnabled()
+		await expect(cursor).toBeVisible()
+		await expect(cursor).toBeEnabled()
 	} finally {
 		gate.resolve()
 	}
 
-	await page.getByTestId('onboarding-agent-cursor').click()
+	await cursor.click()
 	await expect(
-		page.getByTestId('account-connections-agent-instructions'),
+		page.getByRole('heading', { name: /connect cursor/i }),
 	).toBeVisible()
 })

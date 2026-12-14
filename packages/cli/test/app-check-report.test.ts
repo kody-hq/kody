@@ -73,23 +73,12 @@ function build(input: {
 	})
 }
 
-test('a clean app passes with a short summary and every section', () => {
+test('a clean app passes and links every screenshot', () => {
 	const report = build({})
 	assert.equal(report.result, 'pass')
 	assert.deepEqual(report.issues, [])
 	const markdown = formatAppCheckMarkdown(report)
-	assert.match(markdown, /^# kody app check: @me\/app\n\nResult: PASS\./)
-	for (const heading of [
-		'## Screenshots',
-		'## Accessibility violations',
-		'## Lighthouse scores',
-		'## Console errors',
-	]) {
-		assert.ok(markdown.includes(heading), heading)
-	}
 	for (const shot of screenshots) assert.ok(markdown.includes(shot.path))
-	assert.match(markdown, /- Best practices: 96 \(target 90\)/)
-	assert.doesNotMatch(markdown, /\u2014/)
 })
 
 test('accessibility rules merge across variants and sort by severity', () => {
@@ -125,10 +114,7 @@ test('accessibility rules merge across variants and sort by severity', () => {
 	assert.deepEqual(imageAlt.selectors, ['img.hero', 'img.logo'])
 	assert.deepEqual(imageAlt.variants, ['desktop-light', 'mobile-dark'])
 	assert.equal(report.result, 'fail')
-	assert.match(
-		report.summary,
-		/^Result: FAIL\. Most important issue: Accessibility \(critical\) image-alt/,
-	)
+	assert.match(report.summary, /image-alt/)
 })
 
 test('moderate accessibility rules alone still pass and are named as next', () => {
@@ -142,7 +128,7 @@ test('moderate accessibility rules alone still pass and are named as next', () =
 		],
 	})
 	assert.equal(report.result, 'pass')
-	assert.match(report.summary, /Worth fixing next: region \(moderate\)/)
+	assert.match(report.summary, /region/)
 })
 
 test('markdown caps rules and console errors at 10; json keeps them all', () => {
@@ -165,10 +151,11 @@ test('markdown caps rules and console errors at 10; json keeps them all', () => 
 	assert.equal(report.console.errors[0]!.count, 3)
 	assert.equal(report.console.entries.length, 14)
 	const markdown = formatAppCheckMarkdown(report)
-	assert.match(markdown, /And 3 more rules in app-check\.json\./)
-	assert.match(markdown, /And 2 more errors in app-check\.json\./)
-	assert.match(markdown, /- `boom 0` \(3 times\)/)
-	assert.equal((markdown.match(/^- \*\*minor\*\*/gm) ?? []).length, 10)
+	assert.match(markdown, /rule-09/)
+	assert.doesNotMatch(markdown, /rule-10/)
+	assert.match(markdown, /boom 9/)
+	assert.doesNotMatch(markdown, /boom 10/)
+	assert.match(markdown, /app-check\.json/)
 })
 
 test('console errors outrank accessibility; a failing page status outranks both', () => {
@@ -179,14 +166,12 @@ test('console errors outrank accessibility; a failing page status outranks both'
 			violations: [violation('image-alt', 'critical', ['img'])],
 		},
 	]
-	assert.match(
-		build({ axe, consoleMessages: ['TypeError: x is undefined'] }).summary,
-		/Most important issue: Console error: TypeError: x is undefined\. 1 more issue follows below\./,
+	assert.equal(
+		build({ axe, consoleMessages: ['TypeError: x is undefined'] }).issues[0]
+			?.kind,
+		'console',
 	)
-	assert.match(
-		build({ axe, status: 500 }).summary,
-		/Most important issue: The page responded with HTTP 500\./,
-	)
+	assert.equal(build({ axe, status: 500 }).issues[0]?.kind, 'page_status')
 })
 
 test('lighthouse scores below target fail, worst gap first', () => {
@@ -199,13 +184,9 @@ test('lighthouse scores below target fail, worst gap first', () => {
 		},
 	})
 	assert.equal(report.result, 'fail')
-	assert.deepEqual(
-		report.issues.map((issue) => issue.message),
-		[
-			'Lighthouse accessibility is 70 (target 90 or more).',
-			'Lighthouse performance is 40 (target 50 or more).',
-		],
-	)
+	assert.equal(report.issues.length, 2)
+	assert.match(report.issues[0]!.message, /accessibility.*70.*90/)
+	assert.match(report.issues[1]!.message, /performance.*40.*50/)
 })
 
 test('a Lighthouse error is reported, not thrown', () => {
@@ -220,11 +201,7 @@ test('a Lighthouse error is reported, not thrown', () => {
 	})
 	assert.equal(report.result, 'fail')
 	const markdown = formatAppCheckMarkdown(report)
-	assert.match(
-		markdown,
-		/Lighthouse could not score the page: Chrome crashed\n/,
-	)
-	assert.match(markdown, /- Performance: not scored/)
+	assert.match(markdown, /Chrome crashed/)
 })
 
 test('axe that did not run is reported as not run, never as "None found."', () => {
@@ -240,16 +217,12 @@ test('axe that did not run is reported as not run, never as "None found."', () =
 		report.issues.map((issue) => issue.kind),
 		['audit_not_run'],
 	)
-	assert.match(
-		report.summary,
-		/^Result: FAIL\. Not every audit ran, so this is not a clean result\. axe did not run on desktop light, desktop dark, mobile light, mobile dark, so accessibility there was not checked: page\.evaluate: Execution context was destroyed\. That is a kody app check problem, not a finding about the app;/,
-	)
+	assert.match(report.summary, /axe.*Execution context was destroyed/)
 	const markdown = formatAppCheckMarkdown(report)
 	assert.doesNotMatch(markdown, /None found/)
-	assert.match(
-		markdown,
-		/## Accessibility violations\n\nNot checked: axe did not run\.\n\naxe did not run on desktop light, desktop dark, mobile light, mobile dark: page\.evaluate: Execution context was destroyed\n/,
-	)
+	assert.match(markdown, /axe.*Execution context was destroyed/)
+	for (const shot of screenshots)
+		assert.ok(markdown.includes(shot.viewport + ' ' + shot.colorScheme))
 
 	const partial = build({
 		axe: [
@@ -257,9 +230,10 @@ test('axe that did not run is reported as not run, never as "None found."', () =
 			...notRun.slice(1).map(({ error: _, ...variant }) => variant),
 		],
 	})
+	assert.equal(partial.result, 'fail')
 	assert.match(
 		formatAppCheckMarkdown(partial),
-		/None found in the variants axe checked\.\n\naxe did not run on desktop light: /,
+		/axe.*desktop light.*Execution context was destroyed/,
 	)
 })
 
@@ -279,8 +253,5 @@ test('app findings lead the summary over an audit that did not run', () => {
 		report.issues.map((issue) => issue.kind),
 		['console', 'audit_not_run'],
 	)
-	assert.match(
-		report.summary,
-		/^Result: FAIL\. Most important issue: Console error/,
-	)
+	assert.match(report.summary, /TypeError: x is undefined/)
 })

@@ -7,7 +7,6 @@ import {
 	packageJobScheduleAcceptFixtures,
 	packageJobScheduleRejectFixtures,
 } from '@kody-internal/shared/jobs/package-job-schedule-fixtures.ts'
-import { formatPackageJobScheduleSummary } from '@kody-internal/shared/jobs/package-job-schedule.ts'
 import { loadPackageManifest } from '../src/package-manifest.js'
 
 async function writeJobPackage(input: {
@@ -108,11 +107,6 @@ test('loadPackageManifest matches production accept fixtures', async () => {
 			assert.deepEqual(
 				manifest.jobs.tick?.scheduleRaw,
 				fixture.expected,
-				fixture.name,
-			)
-			assert.equal(
-				manifest.jobs.tick?.schedule,
-				formatPackageJobScheduleSummary(fixture.expected),
 				fixture.name,
 			)
 		} finally {

@@ -3,10 +3,7 @@ import {
 	packageJobScheduleAcceptFixtures,
 	packageJobScheduleRejectFixtures,
 } from './package-job-schedule-fixtures.ts'
-import {
-	formatPackageJobScheduleSummary,
-	parsePackageJobSchedule,
-} from './package-job-schedule.ts'
+import { parsePackageJobSchedule } from './package-job-schedule.ts'
 
 test.each(packageJobScheduleAcceptFixtures)(
 	'parsePackageJobSchedule accepts $name',
@@ -27,15 +24,3 @@ test.each(packageJobScheduleRejectFixtures)(
 		expect(parsed.message).toContain(fixture.messageIncludes)
 	},
 )
-
-test('formatPackageJobScheduleSummary covers cron and interval', () => {
-	expect(
-		formatPackageJobScheduleSummary({
-			type: 'cron',
-			expression: '0 9 * * *',
-		}),
-	).toBe('0 9 * * *')
-	expect(
-		formatPackageJobScheduleSummary({ type: 'interval', every: '15m' }),
-	).toBe('every 15m')
-})

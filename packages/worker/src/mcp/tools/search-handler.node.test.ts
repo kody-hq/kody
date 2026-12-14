@@ -575,12 +575,10 @@ test('search fails fast with a clear deadline error instead of hanging until the
 		await vi.advanceTimersByTimeAsync(SEARCH_DEADLINE_MS)
 		const response = await pending
 		expect(response.isError).toBe(true)
-		expect(response.structuredContent.error).toContain(
-			`Search did not finish within ${String(SEARCH_DEADLINE_MS / 1000)}s`,
-		)
-		expect(textOf(response)).toContain(
-			`Search did not finish within ${String(SEARCH_DEADLINE_MS / 1000)}s`,
-		)
+		const deadline = `${String(SEARCH_DEADLINE_MS / 1000)}s`
+		expect(response.structuredContent.error).toContain(deadline)
+		expect(textOf(response)).toContain(deadline)
+		expect(textOf(response)).toMatch(/timed out|deadline|timeout/i)
 	} finally {
 		vi.useRealTimers()
 	}

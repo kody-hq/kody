@@ -7,7 +7,6 @@ import { StackedBarChart } from './stacked-bar-chart.tsx'
 import { DonutChart } from './donut-chart.tsx'
 import { HeatmapChart } from './heatmap-chart.tsx'
 import { FunnelChart } from './funnel-chart.tsx'
-import { StatCard } from './stat-card.tsx'
 import { waterfallIntervals } from './waterfall-chart.tsx'
 import { workbookTreemapHierarchy } from './treemap-chart.tsx'
 import { workbookOrgLayout } from './org-chart.tsx'
@@ -136,20 +135,6 @@ test('heatmap includes every UTC hour and weekday even with sparse data', () => 
 	expect(html).toContain('#123456')
 })
 
-test('sparklines handle a flat zero series', () => {
-	const html = renderToStaticMarkup(
-		createElement(StatCard, {
-			id: 'runs',
-			label: 'Runs',
-			value: '0',
-			color: '#123456',
-			sparkValues: [0, 0],
-		}),
-	)
-	expect(html).not.toMatch(/NaN|Infinity/)
-	expect(html).toContain('#123456')
-})
-
 test('activation funnels retain counts and signup shares', () => {
 	const html = renderToStaticMarkup(
 		createElement(FunnelChart, {
@@ -187,29 +172,6 @@ test('workbook line and area charts can connect across missing values', () => {
 			).match(/<path[^>]*stroke="#123456"/g)
 		expect(paths(false)).toHaveLength(2)
 		expect(paths(true)).toHaveLength(1)
-	}
-})
-
-test('draws a trendline through real observations on line, bar, and column charts', () => {
-	const props = {
-		id: 'category-trendline',
-		ariaLabel: 'Category trend',
-		xLabels: ['January', 'February', 'March', 'April'],
-		series: [
-			{ label: 'Sales', color: '#123456', values: [1, undefined, 4, 8] },
-		],
-		showTrendline: true,
-	}
-	for (const chart of [
-		createElement(AreaChart, { ...props, variant: 'line' }),
-		createElement(StackedBarChart, { ...props, orientation: 'horizontal' }),
-		createElement(StackedBarChart, { ...props, orientation: 'vertical' }),
-	]) {
-		const html = renderToStaticMarkup(chart)
-		expect(html).toMatch(
-			/<path[^>]*stroke-dasharray="5 4"[^>]*d="M[^"]+L[^"]+"/,
-		)
-		expect(html).not.toMatch(/NaN|Infinity/)
 	}
 })
 

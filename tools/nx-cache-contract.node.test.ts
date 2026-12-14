@@ -286,22 +286,3 @@ test.each([
 		)
 	},
 )
-
-test('E2E cache restores blob reports for the merge job', async () => {
-	const project = await getProjectNode('worker')
-	expect(project.data.targets?.['test-e2e']?.outputs).toContain(
-		'{workspaceRoot}/blob-report',
-	)
-})
-
-// KODY_VALIDATE_LOAD only lowers workers-unit maxWorkers; measured on an
-// isolated 4-core VM, the same 104 files / 401 tests pass with and without it
-// (448s vs 526s). Hashing it would keep validate's test-workers artifact (flag
-// on) from matching the same shard with the flag off, so no cached target may
-// key on it. Full and sharded Workers runs still have distinct hashes.
-test('no cached test target keys on KODY_VALIDATE_LOAD', async () => {
-	for (const target of ['test', 'test-workers']) {
-		const inputs = await getWorkerDeclaredInputs(target)
-		expect(includesEnvInput(inputs, 'KODY_VALIDATE_LOAD')).toBe(false)
-	}
-})

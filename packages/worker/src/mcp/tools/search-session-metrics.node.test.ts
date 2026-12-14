@@ -1,16 +1,5 @@
 import { expect, test } from 'vitest'
-import {
-	observeSearchSessionCall,
-	searchCallsPerSessionMetric,
-	searchFollowupEntityLookupsMetric,
-} from './search-session-metrics.ts'
-
-test('metric names match the dashboards and the flag hypothesis', () => {
-	expect(searchCallsPerSessionMetric).toBe('search_calls_per_session')
-	expect(searchFollowupEntityLookupsMetric).toBe(
-		'search_followup_entity_lookups',
-	)
-})
+import { observeSearchSessionCall } from './search-session-metrics.ts'
 
 test('an entity lookup after a ranked search counts as a follow-up in that cohort', () => {
 	const base = { callerId: 'user-metrics', conversationId: 'conv-1' }

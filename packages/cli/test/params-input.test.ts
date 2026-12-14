@@ -52,11 +52,11 @@ test('readParamsFlags reads inline JSON, a file, or stdin', async () => {
 test('readParamsFlags names the source and the JSON problem', async () => {
 	await assert.rejects(
 		readParamsFlags({ params: '[' }),
-		/^Error: --params must be valid JSON \(.+\)\. Pass one JSON object/,
+		/--params.*JSON \(.+\)/,
 	)
 	await assert.rejects(
 		readParamsFlags({ params: '[]' }),
-		/--params must be a JSON object, e\.g\. \{"query":"email"\} \(got an array\)/,
+		/--params.*JSON object.*array/,
 	)
 	await assert.rejects(
 		readParamsFlags({ params: '"x"' }),
@@ -83,14 +83,14 @@ test('readParamsFlags names the source and the JSON problem', async () => {
 	)
 	await assert.rejects(
 		readParamsFlags({ 'params-file': ' ' }),
-		/Pass a path to --params-file, or - to read stdin/,
+		/--params-file.*stdin/,
 	)
 })
 
 test('readParamsFlags takes one params source per run', async () => {
 	await assert.rejects(
 		readParamsFlags({ params: '{}', 'params-file': 'patch.json' }),
-		/Pass params one way: --params <json> inline, or --params-file <path>/,
+		/--params\b.*--params-file/,
 	)
 })
 

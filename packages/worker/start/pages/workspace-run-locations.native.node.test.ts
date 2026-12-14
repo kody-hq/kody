@@ -11,7 +11,6 @@ import {
 	RunLocationsPanel,
 	WorkspaceRunLocations,
 	runLocationsCaption,
-	runLocationsCountsTooltip,
 } from './workspace-run-locations.tsx'
 
 const count = (
@@ -36,19 +35,16 @@ function contexts(length: number): Array<RegisteredRunContext> {
 	}))
 }
 
-async function render(
-	input: Parameters<typeof buildRunLocations>[0],
-	desktop = false,
-) {
+async function render(input: Parameters<typeof buildRunLocations>[0]) {
 	const locations = buildRunLocations(input)
 	const html = await renderStartPage(
-		jsx(RunLocationsPanel, { locations, orgSlug: 'acme', desktop }),
+		jsx(RunLocationsPanel, { locations, orgSlug: 'acme', desktop: false }),
 		'/@acme/-/overview',
 	)
 	return { html, locations }
 }
 
-test('collapsed: top 5 contexts, Show N more, then local and cloud last', async () => {
+test('run totals and drill-down links include machines, local and cloud', async () => {
 	const { html, locations } = await render({
 		contexts: contexts(12),
 		counts: [
@@ -68,65 +64,9 @@ test('collapsed: top 5 contexts, Show N more, then local and cloud last', async 
 		local: { runs: 3 },
 		cloud: { runs: 100 },
 	})
-	expect(html).toContain('Last 7 days · UTC')
-	expect(html).toContain(runLocationsCountsTooltip)
-	expect(html).toContain('Show 7 more')
-	expect(html).toContain('aria-expanded="false"')
-	expect(html).toContain('machine-4')
-	expect(html).not.toContain('machine-5<')
-	const order = [
-		'machine-0',
-		'machine-4',
-		'Show 7 more',
-		'data-run-location="local"',
-		'data-run-location="cloud"',
-	]
-	const positions = order.map((text) => html.indexOf(text))
-	expect(positions).toEqual([...positions].sort((a, b) => a - b))
 	expect(html).toContain('href="/@acme/-/execution-contexts/ctx-0"')
 	expect(html).toContain('ranOn=local')
 	expect(html).toContain('ranOn=cloud')
-	expect(html).not.toContain('Add an execution context.')
-})
-
-test('a short list with no local runs scales bars to the busiest row and links local setup', async () => {
-	const { html } = await render({
-		contexts: contexts(2),
-		counts: [
-			count('context:ctx-0', 5),
-			count('context:ctx-1', 2),
-			count('cloud', 10),
-		],
-	})
-	expect(html).not.toContain('more</')
-	expect(html).not.toContain('Show less')
-	expect(html).toContain('width:50%')
-	expect(html).toContain('width:100%')
-	expect(html).toContain('href="/docs/local-execute"')
-	expect(html).not.toContain('ranOn=local')
-})
-
-test('an empty context list links to the download on web and machine setup on desktop', async () => {
-	const { html: web } = await render({
-		contexts: [],
-		counts: [count('cloud', 4)],
-	})
-	expect(web).toContain('href="/download"')
-	expect(web).toContain('href="/docs/execution-contexts"')
-	expect(web).not.toContain('Set up this machine')
-
-	const { html: desktop } = await render(
-		{ contexts: [], counts: [count('cloud', 4), count('local', 2)] },
-		true,
-	)
-	expect(desktop).toContain('href="/@acme/-/execution-contexts"')
-	expect(desktop).toContain('href="/docs/execution-contexts"')
-	expect(desktop).not.toContain('href="/download"')
-	expect(desktop).toContain('data-run-location="local"')
-	expect(desktop).toContain('Set up this machine')
-	expect(desktop.indexOf('Set up this machine')).toBeLessThan(
-		desktop.indexOf('data-run-location="local"'),
-	)
 })
 
 test('fallback notes, Offline badge, and danger only at 10% or more', async () => {

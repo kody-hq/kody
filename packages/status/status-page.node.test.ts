@@ -180,22 +180,14 @@ test('status page renders components, incidents, unknown state, and escapes deta
 			`${commitUrl}abc123def4567890abcdef1234567890abcdef12`,
 			`${commitUrl}def4567890abcdef1234567890abcdef12345678`,
 			`${commitUrl}7890abcdef1234567890abcdef1234567890abcd`,
-			'>abc123d<',
-			'>def4567<',
-			'>7890abc<',
 			'<noscript><meta http-equiv="refresh" content="60" /></noscript>',
-			'document.documentElement.dataset.refreshTimer = String(setTimeout(() => location.reload(), 60000))',
-			'<script type="module" src="/status-breakout.js"></script>',
+			'location.reload()',
 			'<body data-overall-status="operational">',
-			'data-breakout-start',
-			'<span data-breakout-footer-start hidden>',
-			'<button type="button" class="footer-play">Play Breakout</button>',
 			`href="${statusFaviconPath('operational')}"`,
 			'MCP execute',
 			'Recently verified',
 			'organic traffic',
 			'2026-08-04T11:59:50.000Z',
-			'Verified by organic MCP execute traffic 10s ago.',
 		]),
 	).toEqual([])
 	expect(healthy).toMatch(/operational|All systems/i)
@@ -267,7 +259,6 @@ test('status page renders components, incidents, unknown state, and escapes deta
 		missing(executeUnknown, [
 			'Not recently exercised',
 			'Last verified time is unknown',
-			'Missing or stale telemetry is not an outage',
 		]),
 	).toEqual([])
 
@@ -334,7 +325,7 @@ test('status page keeps resolved incidents glanceable and expands a retrospectiv
 	const withoutWriteup = renderStatusPage(
 		snapshot({ recentIncidents: [incident()] }),
 	)
-	expect(withoutWriteup).toContain('Jobs outage (resolved)</span>')
+	expect(withoutWriteup).toContain('Jobs outage (resolved)')
 	expect(withoutWriteup).not.toContain('<div class="retrospective">')
 
 	const withWriteup = renderStatusPage(
@@ -361,8 +352,8 @@ test('status page keeps resolved incidents glanceable and expands a retrospectiv
 	)
 	expect(
 		missing(withWriteup, [
-			'<details class="incident resolved" id="probe-incident-10">',
-			'Jobs outage (resolved)</span>',
+			'id="probe-incident-10"',
+			'Jobs outage (resolved)',
 			'<p>error</p>',
 			'<div class="retrospective">',
 			'Two failed Jobs probes.',

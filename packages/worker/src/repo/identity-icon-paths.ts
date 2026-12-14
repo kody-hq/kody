@@ -47,8 +47,3 @@ export function findIdentityIconPath(
 		: identityIconAliasPaths
 	return paths.find((path) => path in files) ?? null
 }
-
-export {
-	identityIconLeafName,
-	identityIconMonogramLetter,
-} from '#universal/identity-icon-leaf.ts'

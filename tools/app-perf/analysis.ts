@@ -65,7 +65,7 @@ const isD1 = (event: ProbeEvent) => event.binding.endsWith('_DB')
  * finished. A slow call running beside a chain does not hide the chain.
  * Production latency is roughly this number times one round trip.
  */
-export function sequentialDepth(events: ReadonlyArray<ProbeEvent>) {
+function sequentialDepth(events: ReadonlyArray<ProbeEvent>) {
 	const intervals = events
 		// Local D1 often answers within the same millisecond.
 		.map((event) => [event.at, event.at + Math.max(event.ms, 0.5)] as const)
@@ -83,7 +83,7 @@ export function sequentialDepth(events: ReadonlyArray<ProbeEvent>) {
 	return Math.max(0, ...chain)
 }
 
-export function duplicateStatements(events: ReadonlyArray<ProbeEvent>) {
+function duplicateStatements(events: ReadonlyArray<ProbeEvent>) {
 	const counts = new Map<string, number>()
 	for (const event of events) {
 		if (!isD1(event) || !event.detail || event.detail.startsWith('batch(')) {

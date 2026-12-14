@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest'
 import { transientDatabaseUnavailableMessage } from '@kody-internal/shared/d1-retry.ts'
 import {
-	capabilityReportErrorText,
 	shouldRetryExecutionContextCapabilityReport,
 	shouldRetryExecutionContextCli,
 } from './retry.ts'
@@ -108,13 +107,4 @@ test('retries a capability JSON report only when the hop is add and every contex
 	expect(
 		shouldRetryExecutionContextCapabilityReport([{ id: 'ec_1' }], addLan),
 	).toBe(false)
-})
-
-test('capability report error text names each rejected context', () => {
-	expect(
-		capabilityReportErrorText([
-			{ id: 'ec_ok' },
-			{ id: 'ec_1', error: transientDatabaseUnavailableMessage },
-		]),
-	).toBe(`ec_1: ${transientDatabaseUnavailableMessage}`)
 })

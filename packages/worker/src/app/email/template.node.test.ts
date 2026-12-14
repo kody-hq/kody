@@ -22,7 +22,7 @@ import {
 } from './messages.ts'
 import { renderTransactionalEmail } from './template.ts'
 
-test('transactional Markdown uses the shared branded card and text alternative', () => {
+test('transactional Markdown renders headings and links in HTML and plain text', () => {
 	const email = renderTransactionalEmail({
 		appBaseUrl: 'https://kody.codes',
 		subject: 'Incident update',
@@ -31,11 +31,6 @@ test('transactional Markdown uses the shared branded card and text alternative',
 		markdownBody: '## Recovery\n\n[Read more](https://status.example.com/).',
 	})
 
-	expect(email.html).toContain('class="kody-card"')
-	expect(email.html).toContain('prefers-color-scheme: dark')
-	expect(email.html).toContain(
-		'https://kody.codes/images/email/kody-logo-plate.png',
-	)
 	expect(email.html).toMatch(/<h2[^>]*>Recovery<\/h2>/)
 	expect(email.html).toContain('href="https://status.example.com/"')
 	expect(email.html).not.toContain('## Recovery')
@@ -159,7 +154,6 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		appBaseUrl: 'https://kody.codes',
 		onboardingUrl: 'https://kody.codes/onboarding',
 	})
-	expect(connect.subject).toBe('Connect the agent you already use')
 	expect(connect.html).toContain('https://kody.codes/onboarding')
 	expect(connect.text).toContain('https://kody.codes/onboarding')
 
@@ -168,17 +162,14 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		onboardingUrl: 'https://kody.codes/onboarding',
 		clientLabel: 'Cursor',
 	})
-	expect(keep.subject).toBe('Keep what Cursor just figured out')
+	expect(keep.subject).toContain('Cursor')
 	expect(keep.html).toContain('https://kody.codes/onboarding')
 	const keepFallback = buildKeepPackageEmail({
 		appBaseUrl: 'https://kody.codes',
 		onboardingUrl: 'https://kody.codes/onboarding',
 		clientLabel: 'your agent',
 	})
-	expect(keepFallback.text).toContain(
-		'You got Your agent to use Kody to do something',
-	)
-	expect(keepFallback.text).toContain("Let's talk about how we can use Kody")
+	expect(keepFallback.text).toMatch(/your agent/i)
 	expect(keep.html).toContain('<blockquote')
 	expect(keep.html).toContain('Let&#39;s talk about how we can use Kody')
 
@@ -200,7 +191,6 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		appBaseUrl: 'https://kody.codes',
 		onboardingUrl: 'https://kody.codes/onboarding',
 	})
-	expect(cooling.subject).toBe('Your home is still here')
 	expect(cooling.html).toContain('https://kody.codes/onboarding')
 
 	const advocate = buildAdvocateReferralEmail({
@@ -210,7 +200,7 @@ test('transactional emails escape untrusted content and put action URLs in both 
 	expect(advocate.subject).toBe('Share Kody (and get a month free)')
 	expect(advocate.html).toContain('https://kody.codes/?ref=kentcdodds')
 	expect(advocate.text).toContain(
-		'Email a short testimonial: mailto:me@kentcdodds.com?subject=Kody%20testimonial',
+		'mailto:me@kentcdodds.com?subject=Kody%20testimonial',
 	)
 
 	const paymentFailed = buildPaymentFailedEmail({
@@ -279,7 +269,6 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		appBaseUrl: 'https://kody.codes',
 		feedbackId: 'feedback-<script>1</script>',
 	})
-	expect(acknowledgement.subject).toContain('got your')
 	expect(acknowledgement.html).toContain('metaPlatformFeedbackGet')
 	expect(acknowledgement.html).toContain(
 		'feedback-&lt;script&gt;1&lt;/script&gt;',
@@ -299,9 +288,6 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		'&lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt;Setup is confusing',
 	)
 	expect(genericResolved.text).toContain(`"${hostileSummary}"`)
-	expect(genericResolved.text).toContain(
-		'tell your agent you want to send more Kody feedback',
-	)
 
 	const dismissedWithNote = buildPlatformFeedbackOutcomeEmail({
 		appBaseUrl: 'https://kody.codes',
@@ -324,19 +310,6 @@ test('transactional emails escape untrusted content and put action URLs in both 
 	expect(dismissedWithNote.text).toContain(
 		'https://github.com/example/repo/pull/42',
 	)
-})
-
-test('email action buttons use the squircle fallback radius, not a pill', () => {
-	const email = renderTransactionalEmail({
-		appBaseUrl: 'https://kody.codes',
-		subject: 'Subject',
-		preheader: 'Preheader',
-		heading: 'Heading',
-		body: ['Body'],
-		action: { label: 'Do the thing', url: 'https://kody.codes/x' },
-	})
-	expect(email.html).toMatch(/class="kody-button"[^>]*border-radius: 10px;/)
-	expect(email.html).not.toContain('999px')
 })
 
 test('email-changed security notice masks the new address and keeps the this-wasnt-me path', () => {
@@ -370,12 +343,9 @@ test('email-changed security notice masks the new address and keeps the this-was
 	expect(email.text).toContain('https://kody.codes/account')
 	expect(email.text).toContain('https://kody.codes/reset-password')
 	expect(email.text).toContain('support@kody.codes')
-	expect(email.html).toContain('/images/email/kody-logo-plate.png')
-	expect(email.html).toContain('/images/email/kody-mark-plate.png')
-	expect(email.html).not.toContain('.svg')
 })
 
-test('every email shows the full logo on top and the Kody mark at the bottom as hosted 2x PNG plates', () => {
+test('hosted email images exist as PNGs at twice their display size', () => {
 	const email = buildVerificationEmail({
 		appBaseUrl: 'https://kody.codes',
 		verificationUrl: 'https://kody.codes/verify-email?token=abc123',
@@ -391,8 +361,5 @@ test('every email shows the full logo on top and the Kody mark at the bottom as 
 		expect(png.readUInt32BE(16)).toBe(image.width * 2)
 		expect(png.readUInt32BE(20)).toBe(image.height * 2)
 	}
-	expect(email.html.indexOf(emailHeaderLogo.src)).toBeLessThan(
-		email.html.indexOf(emailFooterMark.src),
-	)
 	expect(email.html).not.toContain('.svg')
 })

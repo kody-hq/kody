@@ -30,7 +30,7 @@ import {
 	type TokenLifetime,
 } from './seed.ts'
 
-export const rehearsalUsage = [
+const rehearsalUsage = [
 	'Usage: node tools/preview-rehearsal/run.ts <command> [flags]',
 	'',
 	'CI commands (CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; seed/json-snapshot/credentials also REHEARSAL_PASSWORD_KEY):',
