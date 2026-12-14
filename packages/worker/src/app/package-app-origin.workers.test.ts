@@ -45,6 +45,9 @@ import {
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
+import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import { packageAppAdmissionRecordKey } from '#worker/package-runtime/package-app-admission-invalidation.ts'
+import { readPackageAppAdmission } from './package-app-admission.ts'
 import { handlePackageAppOriginRequest } from './package-app-origin.ts'
 import {
 	packageAppAdmissionSnapshotKey,
@@ -1597,6 +1600,96 @@ test('anonymous package-app routing reuses a registered admission snapshot', asy
 		await env.BUNDLE_ARTIFACTS_KV.delete(key)
 		fixture.invalidate()
 	}
+})
+
+test('the primary admission record is owner scoped and falls back in one read after a revocation', async () => {
+	const fixture = await seedAdmissionRefreshFixture()
+	const { db, orgId, orgSlug, publicApp } = fixture
+	await applyAdmissionMigration()
+	const { TEST_MIGRATIONS } = env as Env & {
+		TEST_MIGRATIONS: Array<D1Migration>
+	}
+	await applyD1Migrations(
+		db,
+		TEST_MIGRATIONS.filter(({ name }) =>
+			name.endsWith('-package-app-admission-record.sql'),
+		),
+	)
+
+	const counted = createCountingD1(db)
+	const request = {
+		db: counted.db,
+		handle: orgSlug,
+		slug: publicApp.slug,
+		preferAdmissionRecord: true,
+	}
+	const work: Array<Promise<unknown>> = []
+	const commit = publicApp.approvedCommit
+	expect(
+		await runWithDeferredWork(
+			(promise) => work.push(promise),
+			() => readPackageAppAdmission(request),
+		),
+	).toMatchObject({ approvedCommit: commit })
+	expect(
+		counted.statements.filter((query) => query.startsWith('WITH owner AS')),
+	).toHaveLength(1)
+	await Promise.all(work)
+
+	const key = packageAppAdmissionRecordKey(orgSlug, publicApp.slug)
+	const cached = await db
+		.prepare(
+			'SELECT host_org_id, package_org_id FROM package_app_admission_cache_keys WHERE cache_key = ? AND admission_json IS NOT NULL',
+		)
+		.bind(key)
+		.first()
+	expect(cached).toEqual({ host_org_id: orgId, package_org_id: orgId })
+
+	const lookedUp: Array<unknown> = []
+	const intercepted = interceptAdmission(db, (row) => {
+		lookedUp.push(row?.['cached_admission'])
+	})
+	expect(
+		await readPackageAppAdmission({ ...request, db: intercepted }),
+	).toMatchObject({ approvedCommit: commit })
+	expect(lookedUp).toEqual([expect.any(String)])
+
+	await db
+		.prepare(
+			"UPDATE package_app_admission_cache_keys SET admission_json = json_set(admission_json, '$.owner_id', 'other-owner', '$.user_id', 'other-owner', '$.approved_commit', 'wrong-commit') WHERE cache_key = ?",
+		)
+		.bind(key)
+		.run()
+	expect(await readPackageAppAdmission(request)).toMatchObject({
+		org: { userId: orgId },
+		approvedCommit: commit,
+	})
+	await db
+		.prepare('DELETE FROM package_capability_approvals WHERE package_id = ?')
+		.bind(publicApp.id)
+		.run()
+	counted.reset()
+	expect(await readPackageAppAdmission(request)).toMatchObject({
+		approvedCommit: null,
+	})
+	expect(counted.roundTrips).toBe(1)
+})
+
+test('record lookup on an unmigrated database still requires primary approval', async () => {
+	const { db, orgSlug, publicApp } = await seedAdmissionRefreshFixture()
+	await applyAdmissionMigration()
+	await db
+		.prepare('DELETE FROM package_capability_approvals WHERE package_id = ?')
+		.bind(publicApp.id)
+		.run()
+	expect(
+		await readPackageAppAdmission({
+			db,
+			handle: orgSlug,
+			slug: publicApp.slug,
+			preferAdmissionRecord: true,
+		}),
+	).toMatchObject({ approvedCommit: null })
 })
 
 test('anonymous serving overlaps breaker and template reads with the manifest but denies before loading', async () => {

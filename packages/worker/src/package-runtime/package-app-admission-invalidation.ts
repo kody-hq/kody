@@ -4,6 +4,10 @@ import {
 	purgePackageAppAdmissionSnapshots,
 } from './package-app-admission-snapshot.ts'
 
+export function packageAppAdmissionRecordKey(handle: string, slug: string) {
+	return `package-app-admission-d1:v1:${JSON.stringify([handle, slug])}`
+}
+
 export async function registerPackageAppAdmissionSnapshot(input: {
 	db: D1Database
 	key: string
@@ -15,16 +19,18 @@ export async function registerPackageAppAdmissionSnapshot(input: {
 	sourceId: string
 	readStartedAt: number
 	revision: number
+	admissionJson?: string
 }) {
 	const expiresAt = input.readStartedAt + packageAppAdmissionSnapshotMaxAgeMs
+	const storeRecord = input.admissionJson !== undefined
 	const registered = await runOnD1Primary(() =>
 		input.db
 			.prepare(
 				`INSERT INTO package_app_admission_cache_keys (
 					cache_key, host_handle, host_slug, host_org_id, package_org_id,
-					package_id, source_id, expires_at_ms
+					package_id, source_id, expires_at_ms${storeRecord ? ', admission_json' : ''}
 				)
-				SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+				SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8${storeRecord ? ', ?11' : ''}
 				FROM package_app_admission_cache_revision
 				WHERE id = 1 AND revision = ?9
 				ON CONFLICT (cache_key) DO UPDATE SET
@@ -35,7 +41,7 @@ export async function registerPackageAppAdmissionSnapshot(input: {
 					package_id = excluded.package_id,
 					source_id = excluded.source_id,
 					expires_at_ms = MAX(package_app_admission_cache_keys.expires_at_ms, excluded.expires_at_ms),
-					invalidated = 0
+					invalidated = 0${storeRecord ? ', admission_json = excluded.admission_json' : ''}
 				WHERE invalidated = 0 OR package_app_admission_cache_keys.expires_at_ms <= ?10
 				RETURNING cache_key`,
 			)
@@ -50,6 +56,7 @@ export async function registerPackageAppAdmissionSnapshot(input: {
 				expiresAt,
 				input.revision,
 				Date.now(),
+				...(storeRecord ? [input.admissionJson] : []),
 			)
 			.first<{ cache_key: string }>(),
 	)
@@ -71,6 +78,7 @@ export async function flushPackageAppAdmissionInvalidations(input: {
 					`SELECT cache_key, expires_at_ms
 					FROM package_app_admission_cache_keys
 					WHERE invalidated = 1 AND expires_at_ms > ? AND cache_key > ?
+						AND cache_key NOT GLOB 'package-app-admission-d1:*'
 					ORDER BY cache_key LIMIT ?`,
 				)
 				.bind(now, cursor, purgeBatchSize)
