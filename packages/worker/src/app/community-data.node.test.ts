@@ -46,7 +46,7 @@ const mockModule = vi.hoisted(() => ({
 	),
 }))
 
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	loadSavedPackageViewerAccess: mockModule.loadSavedPackageViewerAccess,
 	savedPackageViewerAllows: mockModule.savedPackageViewerAllows,
 }))

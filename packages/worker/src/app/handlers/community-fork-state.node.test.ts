@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 	getPackageScopeByUserId: vi.fn(async () => 'viewer'),
 	viewerCanReadSavedPackage: vi.fn(async () => true),
 }))
-vi.mock('#app/package-viewer-access.ts', () => ({
+vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
 	viewerCanReadSavedPackage: mocks.viewerCanReadSavedPackage,
 }))
 vi.mock('#worker/community/service.ts', () => ({
