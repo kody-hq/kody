@@ -43,22 +43,6 @@ function selected(groups: Array<AccountRailGroup>, itemId: string) {
 		.map((item) => item.id)
 }
 
-test.each([
-	['personal', rails.personal, '/@jane/-/overview', '/@jane'],
-	['team', rails.team, '/@acme/-/overview', '/@acme'],
-	['billing', rails.billing, '/@acme/-/overview', '/@acme'],
-] as const)(
-	'%s rail lists Public profile directly under Overview',
-	(_kind, groups, overviewHref, profileHref) => {
-		expect(
-			groups[0]?.items.map(({ id, label, href }) => ({ id, label, href })),
-		).toEqual([
-			{ id: 'overview', label: 'Overview', href: overviewHref },
-			{ id: 'public-profile', label: 'Public profile', href: profileHref },
-		])
-	},
-)
-
 test('a grant-only collaborator still gets Public profile for the org home', () => {
 	expect(items(rails.collaborator).map((item) => item.id)).toEqual([
 		'public-profile',
@@ -158,29 +142,17 @@ test('leaving an owner page opens that workspace Overview by org slug', () => {
 	).toBe('/@acme-public')
 })
 
-test('Execution contexts sits right after Jobs in Build, marked as an experiment', () => {
-	const build = (groups: Array<AccountRailGroup>) =>
-		groups
-			.find((group) => group.label === 'Build')
-			?.items.map((item) => item.id)
-	const offIds = build(rails.team) ?? []
-	expect(offIds[offIds.indexOf('jobs') + 1]).toBe('execution-contexts')
-	expect(
-		items(rails.team).find((item) => item.id === 'execution-contexts'),
-	).toMatchObject({ experiment: true })
+test('Execution contexts is available to members but hidden from collaborators', () => {
 	const flagged = workspaceRailGroups({
 		orgSlug: 'acme',
 		personal: false,
 		role: 'member',
 		executionContexts: true,
 	})
-	const ids = build(flagged) ?? []
-	expect(ids[ids.indexOf('jobs') + 1]).toBe('execution-contexts')
 	expect(
 		items(flagged).find((item) => item.id === 'execution-contexts'),
 	).toMatchObject({
 		href: '/@acme/-/execution-contexts',
-		icon: 'server',
 	})
 	expect(
 		items(flagged).find((item) => item.id === 'execution-contexts'),

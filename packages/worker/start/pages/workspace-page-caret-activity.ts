@@ -1,4 +1,4 @@
-export const pageCaretLabelIdleMs = 3_000
+const pageCaretLabelIdleMs = 3_000
 export const pageCaretLabelFadeMs = 180
 
 export function pageCaretLabelTiming(
