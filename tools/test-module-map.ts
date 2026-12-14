@@ -184,10 +184,7 @@ function directorySegments(path: string) {
  * (`run-log-do.ts` and `run-log-do.workers.test.ts`), then 2 plus the number
  * of directory steps to the nearest pushed path.
  */
-export function prePushTestDistance(
-	testFile: string,
-	pushed: ReadonlyArray<string>,
-) {
+function prePushTestDistance(testFile: string, pushed: ReadonlyArray<string>) {
 	if (pushed.includes(testFile)) return 0
 	const testStem = posix.basename(testFile).replace(testFileSuffixPattern, '')
 	const testDir = directorySegments(testFile)

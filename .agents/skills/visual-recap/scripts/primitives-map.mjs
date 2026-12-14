@@ -40,7 +40,7 @@ const decisionRecordPattern = /^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/
  * @param {string} text
  * @returns {PrimitivesMap}
  */
-export function parsePrimitivesMap(text) {
+function parsePrimitivesMap(text) {
 	const lines = text.split(/\r?\n/)
 	/** @type {PrimitivesMap} */
 	const map = {
@@ -190,7 +190,7 @@ function unquote(value) {
  * @param {string} filePath
  * @param {string} root
  */
-export function pathMatchesRoot(filePath, root) {
+function pathMatchesRoot(filePath, root) {
 	const normalizedFile = filePath.replaceAll('\\', '/')
 	const isDirRoot = root.endsWith('/')
 	const normalizedRoot = root.replaceAll('\\', '/').replace(/\/$/, '')
@@ -389,7 +389,7 @@ function checkAdrPath(adrPath, repoRoot) {
  *
  * @param {string} text
  */
-export function isSupersededRecord(text) {
+function isSupersededRecord(text) {
 	const lines = text.split(/\r?\n/)
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index] ?? ''
