@@ -227,7 +227,7 @@ function escapeHtml(text: string) {
 
 type Shot = { state: string; variant: MockupVariant; file: string }
 
-export function contactSheetHtml(input: {
+function contactSheetHtml(input: {
 	name: string
 	shell: string
 	states: ReadonlyArray<string>
