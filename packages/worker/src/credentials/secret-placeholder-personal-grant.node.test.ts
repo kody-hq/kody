@@ -6,7 +6,7 @@ import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -22,7 +22,7 @@ import {
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { grantPersonalCredentialToOrg } from './personal-credentials.ts'
 import { resolveCredential } from './resolve-credential.ts'
 
@@ -91,7 +91,7 @@ async function setup() {
 		.bind(acmeId, people.ann.stableUserId, now)
 		.run()
 
-	const annOrgId = personalOrgId(people.ann.personId)
+	const annOrgId = brandPersonKeyedOwner(people.ann.personId)
 	await saveSecret({
 		env,
 		userId: annOrgId,

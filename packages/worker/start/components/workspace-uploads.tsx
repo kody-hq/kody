@@ -11,6 +11,7 @@ import {
 import { useResourceLifetime } from '../lib/primitives.ts'
 import { useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
+import { invalidatePageResources } from '../page-invalidation-cache.ts'
 import { saveFile } from '#start/server/files'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { detectFileMediaType } from '#universal/file-viewers.ts'
@@ -31,6 +32,7 @@ type Status =
 export type UploadJob = {
 	id: string
 	writeId: string
+	actorKey: string | null
 	org: string
 	parentId?: string
 	destination: string
@@ -43,6 +45,7 @@ export type UploadJob = {
 	error?: string
 }
 type Destination = {
+	actorKey: string | null
 	org: string
 	parentId?: string
 	destination: string
@@ -60,22 +63,46 @@ export function useWorkspaceUploads() {
 }
 const activeStatus = (status: Status) =>
 	['queued', 'preparing', 'uploading', 'saving'].includes(status)
-export function WorkspaceUploads({ children }: { children: ReactNode }) {
+export function WorkspaceUploads({
+	children,
+	previewJobs,
+}: {
+	children?: ReactNode
+	previewJobs?: Array<UploadJob>
+}) {
 	const [open, setOpen] = useState(true)
-	const router = useRouter(),
-		query = useQueryClient()
+	const router = useRouter()
+	const query = useQueryClient()
 	const [queue] = useState(() =>
-		createUploadQueue(() => {
-			void query.invalidateQueries({
-				predicate: (q) =>
-					q.queryKey[0] === 'page' && q.queryKey[2] === 'loadFilesPage',
-			})
-			void router.invalidate().catch(() => {})
+		createUploadQueue(({ actorKey, org }) => {
+			void invalidatePageResources(
+				query,
+				actorKey,
+				['loadFilesPage'],
+				'active',
+				{ orgSlug: org },
+			)
 		}),
 	)
-	const jobs = useSyncExternalStore(queue.subscribe, queue.read, queue.read)
-	const setJobs = queue.update
-	const patch = queue.patch
+	const queuedJobs = useSyncExternalStore(
+		queue.subscribe,
+		queue.read,
+		queue.read,
+	)
+	const [preview, setPreview] = useState(previewJobs)
+	const jobs = preview ?? queuedJobs
+	const setJobs = preview ? setPreviewJobs : queue.update
+	function setPreviewJobs(
+		change: (jobs: Array<UploadJob>) => Array<UploadJob>,
+	) {
+		setPreview((previous) => previous && change(previous))
+	}
+	const patch = preview ? patchPreview : queue.patch
+	function patchPreview(id: string, changes: Partial<UploadJob>) {
+		setPreviewJobs((items) =>
+			items.map((job) => (job.id === id ? { ...job, ...changes } : job)),
+		)
+	}
 	useResourceLifetime(() => {
 		queue.resume()
 		return queue.stop
@@ -109,6 +136,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 						...files.map((file) => ({
 							id: crypto.randomUUID(),
 							writeId: crypto.randomUUID(),
+							actorKey: destination.actorKey,
 							org: destination.org,
 							parentId: destination.parentId,
 							destination: destination.destination,
@@ -134,9 +162,11 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 				<section
 					aria-label="Uploads"
 					css={{
-						position: 'fixed',
-						right: 16,
-						bottom: 'max(16px, env(safe-area-inset-bottom))',
+						position: preview ? 'relative' : 'fixed',
+						right: preview ? undefined : 16,
+						bottom: preview
+							? undefined
+							: 'max(16px, env(safe-area-inset-bottom))',
 						width: 'min(360px, calc(100vw - 32px))',
 						zIndex: 80,
 						background: colors.surface,
@@ -340,7 +370,7 @@ export function WorkspaceUploads({ children }: { children: ReactNode }) {
 }
 
 /** Runs at most two uploads at a time and starts the next as each settles. */
-function createUploadQueue(onUploaded: () => void) {
+function createUploadQueue(onUploaded: (job: UploadJob) => void) {
 	let jobs: Array<UploadJob> = []
 	let scheduled = false
 	let stopped = false
@@ -430,7 +460,7 @@ function createUploadQueue(onUploaded: () => void) {
 							'message' in result ? result.message : 'Could not upload file.',
 						)
 					patch(job.id, { status: 'complete', progress: 1, file: undefined })
-					onUploaded()
+					onUploaded(job)
 				} catch (error) {
 					patch(job.id, {
 						status: controller.signal.aborted ? 'canceled' : 'failed',

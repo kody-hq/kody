@@ -20,7 +20,7 @@ import {
 	type UserMeterRpc,
 } from '#worker/entitlements/user-meter-client.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	accountWriteLeaseHeartbeatMs,
 	staleBlockingAccountWriteLeaseMs,
@@ -587,7 +587,7 @@ export async function assertAccountWritableDb(
 	// equal-id shape) a person id. Resolve the person by stable_user_id or
 	// personal_org_id, and the org by id (or the person's personal_org_id).
 	// Pre-Teams test DBs may lack `orgs`; treat that as no org row.
-	// Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+	// Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
 	const userStatement = db
 		.prepare(
 			`SELECT deleting_at, stable_user_id, personal_org_id
@@ -763,7 +763,7 @@ export async function measureAccountWriteLease<T>(
 
 type AccountWriteLeaseInput<T> = {
 	db: D1Database
-	stableUserId: OwnerId
+	ownerId: OwnerId
 	holder?: string
 	env: UserMeterEnv
 	serverTiming?: Array<ServerTimingEntry>
@@ -774,7 +774,7 @@ export async function withAccountWriteLease<T>(
 	input: AccountWriteLeaseInput<T>,
 ) {
 	const heldLeases = heldAccountWriteLeaseStorage.getStore()
-	if (heldLeases?.get(input.stableUserId)?.active) {
+	if (heldLeases?.get(input.ownerId)?.active) {
 		return await input.write()
 	}
 	const timing = input.serverTiming ? undefined : hostedAccountTiming.getStore()
@@ -795,7 +795,7 @@ async function holdAccountWriteLease<T>(
 ) {
 	const frame: AccountWriteLeaseFrame = { active: true }
 	const nextHeldLeases = new Map(heldLeases)
-	nextHeldLeases.set(input.stableUserId, frame)
+	nextHeldLeases.set(input.ownerId, frame)
 	try {
 		return await heldAccountWriteLeaseStorage.run(
 			nextHeldLeases,
@@ -820,7 +820,7 @@ async function holdAccountWriteLease<T>(
  */
 export async function withRunAccountWriteLease<T>(input: {
 	db: D1Database
-	stableUserId: OwnerId
+	ownerId: OwnerId
 	/** Stable per run, for example `${ecid}:${runId}`. */
 	runKey: string
 	env: UserMeterEnv
@@ -828,7 +828,7 @@ export async function withRunAccountWriteLease<T>(input: {
 	write: () => Promise<T>
 }) {
 	const heldLeases = heldAccountWriteLeaseStorage.getStore()
-	if (heldLeases?.get(input.stableUserId)?.active) {
+	if (heldLeases?.get(input.ownerId)?.active) {
 		return await input.write()
 	}
 	const env = requireUserMeterEnv(input.env)
@@ -836,7 +836,7 @@ export async function withRunAccountWriteLease<T>(input: {
 	const holder = 'execution-context run'
 	const held = await runUserMeterRpc({
 		env,
-		stableUserId: input.stableUserId,
+		stableUserId: input.ownerId,
 		operation: async (meter) =>
 			await meter.holdRunWriteLease({
 				token,
@@ -847,7 +847,7 @@ export async function withRunAccountWriteLease<T>(input: {
 	if (!held.held) {
 		return await withAccountWriteLease({
 			db: input.db,
-			stableUserId: input.stableUserId,
+			ownerId: input.ownerId,
 			holder,
 			env: input.env,
 			serverTiming: input.serverTiming,
@@ -856,12 +856,12 @@ export async function withRunAccountWriteLease<T>(input: {
 	}
 	const frame: AccountWriteLeaseFrame = { active: true }
 	const nextHeldLeases = new Map(heldLeases)
-	nextHeldLeases.set(input.stableUserId, frame)
+	nextHeldLeases.set(input.ownerId, frame)
 	let lost = false
 	const heartbeat = setInterval(() => {
 		void runUserMeterRpc({
 			env,
-			stableUserId: input.stableUserId,
+			stableUserId: input.ownerId,
 			operation: async (meter) => await meter.renewWriteLease({ token }),
 		}).then(
 			(renewed) => {
@@ -894,13 +894,13 @@ export async function withRunAccountWriteLease<T>(input: {
  */
 export async function endRunAccountWriteLease(input: {
 	env: UserMeterEnv
-	stableUserId: OwnerId
+	ownerId: OwnerId
 	runKey: string
 }) {
 	const token = await runWriteLeaseToken(input.runKey)
 	await runUserMeterRpc({
 		env: requireUserMeterEnv(input.env),
-		stableUserId: input.stableUserId,
+		stableUserId: input.ownerId,
 		operation: async (meter) => await meter.endRunWriteLease({ token }),
 	})
 }
@@ -918,7 +918,7 @@ async function runWriteLeaseToken(runKey: string) {
 
 async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 	db: D1Database
-	stableUserId: OwnerId
+	ownerId: OwnerId
 	holder?: string
 	env: UserMeterEnv
 	frame: AccountWriteLeaseFrame
@@ -927,12 +927,12 @@ async function acquireDoAccountWriteLeaseAndWrite<T>(input: {
 }) {
 	const checkAccount = () =>
 		pushServerTiming(input.serverTiming, 'accountState', () =>
-			assertAccountWritableDb(input.db, input.stableUserId),
+			assertAccountWritableDb(input.db, input.ownerId),
 		)
 	await checkAccount()
 	const lease: AccountWriteLease = {
 		token: crypto.randomUUID(),
-		stableUserId: input.stableUserId,
+		stableUserId: input.ownerId,
 		holder: input.holder ?? 'unspecified',
 		acquiredAt: utcSqliteTimestamp(),
 	}

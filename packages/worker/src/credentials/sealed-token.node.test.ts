@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parseIntegrationTokenPlaceholders } from '#mcp/secrets/placeholders.ts'
+import { parseIntegrationTokenPlaceholders } from '#worker/secrets/placeholders.ts'
 import {
 	isSealedTokenName,
 	openSealedToken,

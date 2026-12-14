@@ -16,9 +16,11 @@ import {
 import type { PackageStamp } from '#worker/credentials/package-stamp.ts'
 import { assertCanUseIntegration } from '#worker/integrations/package-access.ts'
 import { getIntegration } from '#worker/integrations/service.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import type { Capability } from '#mcp/capabilities/types.ts'
 import { canonicalIntegrationName } from './integration-shared.ts'
 import { resolveOAuthHostEditHref } from '#worker/credentials/oauth-host-edit-href.ts'
@@ -72,7 +74,7 @@ async function readGrantedPersonalConfig(input: {
 }): Promise<IntegrationRuntimeConfig | null> {
 	const { env, callerContext, name } = input
 	const request = callerContext.request ?? null
-	const orgId = ownerIdFromCaller(callerContext)
+	const orgId = requireMcpRequest(callerContext).org.id
 	const lookup = await findIntegrationLookupByName({
 		env,
 		orgId,
@@ -148,7 +150,7 @@ export async function readIntegrationRuntimeConfig(input: {
 			result.integration ?? null,
 			callerContext,
 			env.APP_DB,
-			ownerIdFromCaller(callerContext),
+			requireMcpRequest(callerContext).org.id,
 		),
 	}
 }

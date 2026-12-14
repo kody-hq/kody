@@ -116,7 +116,7 @@ export async function getCommunityIconObject(input: {
 				if (typeof input.env.APP_DB.prepare === 'function') {
 					await withAccountWriteLease({
 						db: input.env.APP_DB,
-						stableUserId: input.listing.ownerUserId,
+						ownerId: input.listing.ownerUserId,
 						env: input.env,
 						write,
 					})
@@ -374,7 +374,7 @@ async function createCommunityIconDescriptor(input: {
 	return typeof input.env.APP_DB.prepare === 'function'
 		? await withAccountWriteLease({
 				db: input.env.APP_DB,
-				stableUserId: input.listing.ownerUserId,
+				ownerId: input.listing.ownerUserId,
 				env: input.env,
 				write,
 			})

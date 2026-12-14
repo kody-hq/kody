@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { boundOrgSlugForUrls } from '#universal/community-links.ts'
 import {
@@ -131,10 +130,7 @@ export async function loadAccountWorkflowsData(input: {
 	selectedWorkflowId: string | null
 	refreshStatus?: boolean
 }): Promise<AccountWorkflowsLoaderData> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const selectedWorkflowId = input.selectedWorkflowId
 
 	const runs = await listWorkflowRunsForUser({
@@ -171,10 +167,7 @@ export async function loadAccountWorkflowDetail(input: {
 	user: AuthenticatedUser
 	workflowId: string
 }): Promise<AccountWorkflowDetail | null> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 
 	const projection = await getWorkflowProjection({
 		env: input.env,

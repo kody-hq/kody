@@ -1,5 +1,4 @@
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -11,7 +10,7 @@ import {
 import { authorizeIntegration } from '#mcp/capabilities/integrations/authorize-integration.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	assertScopesAllowedForPlatformApp,
 	getIntegration,
@@ -60,7 +59,7 @@ export const integrationSaveCapability = defineDomainCapability(
 			requireMcpUser(ctx.callerContext)
 			const existing = await getIntegration({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				name: args.name,
 			})
 			if (existing) {
@@ -95,7 +94,7 @@ export const integrationSaveCapability = defineDomainCapability(
 			}
 			const integration = await upsertIntegration({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				config,
 				...(args.accountLabel !== undefined
 					? { accountLabel: args.accountLabel }
@@ -146,7 +145,7 @@ async function savePlatformConnectionScopes(input: {
 			`Integration "${existing.name}" is a platform (built-in) connection. integrationSave only changes its authorization.scopes; it cannot change ${blocked.join(', ')}. Pass authorization with the current authorizeUrl and the full scope list.`,
 		)
 	}
-	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	const ownerId = requireMcpRequest(ctx.callerContext).org.id
 	const joined = await getJoinedIntegration({
 		env: ctx.env,
 		userId: ownerId,

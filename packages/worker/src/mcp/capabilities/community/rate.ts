@@ -1,11 +1,12 @@
-import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
+import { brandPersonKeyedOwner } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { rateCommunityListing } from '#worker/community/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
-
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 export const communityRateCapability = defineDomainCapability(
 	capabilityDomainNames.community,
 	{
@@ -47,9 +48,9 @@ export const communityRateCapability = defineDomainCapability(
 			await rateCommunityListing({
 				env: ctx.env,
 				// The rating is person-keyed (not personal org).
-				userId: personalOrgId(user.userId),
+				userId: brandPersonKeyedOwner(user.userId),
 				// communityFork keys the fork by the bound org.
-				forkOwnerId: ownerIdFromCaller(ctx.callerContext),
+				forkOwnerId: requireMcpRequest(ctx.callerContext).org.id,
 				listingId: args.listing_id,
 				stars: args.stars,
 				adaptationEffort: args.adaptation_effort,

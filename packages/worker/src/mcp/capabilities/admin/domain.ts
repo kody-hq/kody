@@ -147,7 +147,6 @@ import { adminCredentialInventoryScanCapability } from './admin-credential-inven
 import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
 import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
 import { adminCredentialAllowedPackagesWouldBlockReportCapability } from './admin-credential-allowed-packages-would-block-report.ts'
-import { adminCredentialAllowedPackagesGrandfatherCapability } from './admin-credential-allowed-packages-grandfather.ts'
 import { adminCreatorAccessBackfillCapability } from './admin-creator-access-backfill.ts'
 import { adminPreBindingArtifactRebuildCapability } from './admin-pre-binding-artifact-rebuild.ts'
 import { adminCredentialAttributionLogReportCapability } from './admin-credential-attribution-log-report.ts'
@@ -300,7 +299,6 @@ export const adminDomain = defineDomain({
 		adminLegacyCredentialUsageCapability,
 		adminCredentialPathSegmentImpactCapability,
 		adminCredentialAllowedPackagesWouldBlockReportCapability,
-		adminCredentialAllowedPackagesGrandfatherCapability,
 		adminCreatorAccessBackfillCapability,
 		adminPackageAppCapabilityMigrationReportCapability,
 		adminPackageCredentialSupplierReportCapability,

@@ -25,9 +25,9 @@ import {
 	getSavedPackageById,
 	listSavedPackagesByIds,
 } from '#worker/package-registry/repo.ts'
-import { buildSecretPackageApprovalUrl } from '#mcp/secrets/package-approval-url.ts'
-import { resolveSecretPageOrgSlug } from '#mcp/secrets/package-access.ts'
-import { findSecret } from '#mcp/secrets/service.ts'
+import { buildSecretPackageApprovalUrl } from '#worker/secrets/package-approval-url.ts'
+import { resolveSecretPageOrgSlug } from '#worker/secrets/package-access.ts'
+import { findSecret } from '#worker/secrets/service.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 
 type AllowedPackagesListEntry =
@@ -337,7 +337,7 @@ function isPackageCredentialKind(
 	return packageCredentialKinds.has(value)
 }
 
-export function readDeclaredCredentialSlots(
+function readDeclaredCredentialSlots(
 	manifestSource: string | undefined,
 ): Record<string, PackageCredentialSlot> | undefined {
 	if (manifestSource == null) return undefined

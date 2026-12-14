@@ -2,7 +2,10 @@ import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import {
 	creditAttributionForPackage,
 	type CreditAttributionRow,
@@ -11,10 +14,7 @@ import { routes } from '#universal/routes.ts'
 import { readAccountComputeOverage } from '#worker/billing/compute-overage-account.ts'
 import { getUserEntitlement } from '#worker/entitlements/service.ts'
 import { resolvePublicUsername } from '#worker/identity/user-lookup.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { loadCreditAttributionBreakdown } from '#worker/usage/credit-attribution.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
@@ -140,7 +140,7 @@ export const usageByPackageGetCapability = defineDomainCapability(
 			const user = requireMcpUser(ctx.callerContext)
 			const db = ctx.env.APP_DB
 			const now = new Date()
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			const teamSlug =
 				ownerId === personalOrgIdForPerson(user)
 					? null

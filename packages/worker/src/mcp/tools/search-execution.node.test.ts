@@ -353,6 +353,7 @@ test('executeSearchList pairs team org OwnerId with blank entitlement email', as
 				baseUrl: 'https://example.com',
 				user: {
 					userId: actorId,
+					personalOrgId: actorId,
 					email: 'teammate@example.com',
 					displayName: 'Teammate',
 					username: 'teammate',

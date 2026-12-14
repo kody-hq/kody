@@ -1,7 +1,4 @@
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import {
 	enforceWalletGuard,
 	walletGuardActorUserId,
@@ -13,7 +10,7 @@ import {
 	errorFields,
 	logMcpEvent,
 } from '#mcp/observability.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import type {
 	Capability,
 	CapabilityDefinition,
@@ -189,8 +186,8 @@ export function defineCapability<
 				{ env: ctx.env, request: ctx.callerContext.request },
 				definition.orgPermission,
 			)
-			if (definition.walletGuard) {
-				const ownerId = ownerIdFromCaller(ctx.callerContext)
+			if (definition.walletGuard && ctx.callerContext.request) {
+				const ownerId = ctx.callerContext.request.org.id
 				await enforceWalletGuard({
 					env: ctx.env,
 					ownerId,

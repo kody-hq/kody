@@ -5,7 +5,7 @@ import {
 } from '#worker/approval-bundles/service.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	approvalBundleMaxItems,
 	parseApprovalItemKey,

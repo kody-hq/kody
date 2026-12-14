@@ -56,7 +56,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.resolveSavedPackageRef,
 	listSavedPackagesWithCommunityProvenanceByUserId: async () => [],
 }))
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	listUserSecretsForSearch: async () => [],
 }))
 vi.mock('#worker/integrations/service.ts', () => ({

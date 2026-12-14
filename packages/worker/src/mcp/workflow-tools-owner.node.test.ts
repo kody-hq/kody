@@ -1,12 +1,12 @@
 import {
 	ownerIdFromStored,
 	personIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { listWorkflowRunsForUser } from '#worker/package-runtime/package-workflows.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import { createFakeRunLogNamespace } from '#worker/test-support/run-kody-registry.ts'
 import { createWorkflowTools } from './run-kody-registry.ts'
@@ -115,7 +115,7 @@ test('workflows.create keys runs and package lookup to the stamped personal org 
 		storageContext: null,
 		repoContext: null,
 	})
-	expect(ownerIdFromCaller(callerContext)).toBe('org-signup-1')
+	expect(requireMcpRequest(callerContext).org.id).toBe('org-signup-1')
 	const workflowTools = createWorkflowTools({
 		env: workflowEnv,
 		callerContext,
@@ -139,12 +139,12 @@ test('workflows.create keys runs and package lookup to the stamped personal org 
 	// Diagnostics read with the same owner the caller resolves to.
 	const listed = await listWorkflowRunsForUser({
 		env: workflowEnv,
-		userId: ownerIdFromCaller(callerContext),
+		userId: requireMcpRequest(callerContext).org.id,
 	})
 	expect(listed.map((row) => row.id)).toEqual([fromPackage.id])
 	const underDerivedId = await listWorkflowRunsForUser({
 		env: workflowEnv,
-		userId: personalOrgId(personIdFromStored('person-1')),
+		userId: brandPersonKeyedOwner(personIdFromStored('person-1')),
 	})
 	expect(underDerivedId).toEqual([])
 
@@ -233,7 +233,7 @@ test('workflows.create in a team org keys to that org and stays invisible to oth
 		(
 			await listWorkflowRunsForUser({
 				env: workflowEnv,
-				userId: ownerIdFromCaller(personalCaller),
+				userId: requireMcpRequest(personalCaller).org.id,
 			})
 		).map((row) => row.id),
 	).toEqual([personalRun.id])
@@ -241,7 +241,7 @@ test('workflows.create in a team org keys to that org and stays invisible to oth
 		(
 			await listWorkflowRunsForUser({
 				env: workflowEnv,
-				userId: ownerIdFromCaller(teamCaller),
+				userId: requireMcpRequest(teamCaller).org.id,
 			})
 		).map((row) => row.id),
 	).toEqual([teamRun.id])

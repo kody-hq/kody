@@ -2,7 +2,7 @@ import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { statusIncidentWindowPath } from '@kody-internal/shared/status-incident-window.ts'
 import { publicStatusComponentIds } from '@kody-internal/shared/status-manual-incident.ts'
 import { z } from 'zod'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {

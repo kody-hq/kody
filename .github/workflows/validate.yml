@@ -403,6 +403,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run origin-production-exports:check
 
+      - name: Cross-script RPC contracts
+        if: ${{ !cancelled() }}
+        run: npm run cross-script-rpc:check
+
+      - name: 📬 Queue consumers
+        if: ${{ !cancelled() }}
+        run: npm run queue-consumers:check
+
       - name: 🧽 Slop ratchet
         if: ${{ !cancelled() }}
         run: npm run slop-ratchet:check

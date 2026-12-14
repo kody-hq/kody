@@ -6,13 +6,13 @@ import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { IntegrationPackageAccessDeniedError } from '#worker/integrations/package-access.ts'
 import { McpServerPackageAccessDeniedError } from '#worker/mcp-client/package-access.ts'
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
-import { IntegrationHostNotAllowedError } from '#mcp/execute-modules/integration-host-allowlist.ts'
-import { SecretHostNotApprovedError } from '#mcp/secrets/errors.ts'
-import { PackageSecretAccessDeniedError } from '#mcp/secrets/package-access.ts'
+import { IntegrationHostNotAllowedError } from '#worker/integrations/integration-host-allowlist.ts'
+import { SecretHostNotApprovedError } from '#worker/secrets/errors.ts'
+import { PackageSecretAccessDeniedError } from '#worker/secrets/package-access.ts'
 import {
 	SecretProviderGrantDeniedError,
 	SecretProviderHostDeniedError,
-} from '#mcp/secrets/secret-providers/errors.ts'
+} from '#worker/secrets/secret-providers/errors.ts'
 import {
 	CredentialNotFoundError,
 	CredentialRequestRefusedError,

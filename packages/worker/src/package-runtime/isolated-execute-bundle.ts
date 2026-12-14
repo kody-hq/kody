@@ -20,7 +20,10 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
-import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
+import {
+	isMcpCallerError,
+	McpCallerError,
+} from '#worker/errors/caller-error.ts'
 import { executeBundleResourceLimitMessage } from '#mcp/execute-bundle-limit-messages.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import {
@@ -80,21 +83,30 @@ async function importsPackages(code: string) {
 export async function buildExecuteModuleBundle(input: {
 	env: Env
 	baseUrl: string
-	userId: OwnerId
+	userId: OwnerId | null
 	code: string
 	sourceFiles: Record<string, string>
 	request: RequestContext | null
 }): Promise<RuntimeBundle> {
 	if (!(await importsPackages(input.code))) {
-		return await buildAdHocExecuteBundle(input.env, input)
+		return await buildAdHocExecuteBundle(input.env, {
+			...input,
+			userId: input.userId ?? '',
+		})
 	}
+	if (!input.userId) {
+		throw new McpCallerError(
+			'Authenticated user is required to import packages.',
+		)
+	}
+	const ownerId = input.userId
 	// One org-namespaced instance per source keeps the build out of the
 	// calling isolate, and a repeat of the same module reaches the instance
 	// whose isolate already holds its bundle cache (a fresh id per build put
 	// every call in a cold isolate). The instance never touches its storage.
 	const stub = input.env.REPO_SESSION.get(
 		input.env.REPO_SESSION.idFromName(
-			await isolatedExecuteBundleInstanceName(input.userId, input.sourceFiles),
+			await isolatedExecuteBundleInstanceName(ownerId, input.sourceFiles),
 		),
 	) as unknown as IsolatedExecuteBundleStub
 	let outcome: IsolatedExecuteBundleOutcome
@@ -106,7 +118,7 @@ export async function buildExecuteModuleBundle(input: {
 			},
 			() =>
 				stub.buildIsolatedExecuteBundle({
-					userId: input.userId,
+					userId: ownerId,
 					baseUrl: input.baseUrl,
 					sourceFiles: input.sourceFiles,
 					request: input.request,
@@ -167,7 +179,7 @@ export async function runIsolatedExecuteBundleBuild(
 async function buildAdHocExecuteBundle(
 	env: Env,
 	input: {
-		userId: OwnerId
+		userId: string
 		baseUrl: string
 		sourceFiles: Record<string, string>
 	},

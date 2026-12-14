@@ -16,8 +16,8 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { listOrgReachableCredentials } from '#worker/credentials/credential-candidates.ts'
-import { listKnownSecretNameReferences } from '#mcp/secrets/secret-name-references.ts'
-import { readVaultItemConfig } from '#mcp/secrets/vault-item-config.ts'
+import { listKnownSecretNameReferences } from '#worker/secrets/secret-name-references.ts'
+import { readVaultItemConfig } from '#worker/secrets/vault-item-config.ts'
 import type { OrgTransferFinding } from '#worker/org-transfer/findings.ts'
 import { isLiveRow, type OrgTransferPlan } from '#worker/org-transfer/plan.ts'
 import type {

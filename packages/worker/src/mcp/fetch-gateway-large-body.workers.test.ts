@@ -2,12 +2,12 @@ import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
+import { saveSecret, setSecretAllowedHosts } from '#worker/secrets/service.ts'
 import { recordOwnerFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -50,7 +50,7 @@ test.each(cases)(
 			createdAt: new Date().toISOString(),
 		})
 		const personId = personIdFromStored(stableUserId)
-		const owner = personalOrgId(personId)
+		const owner = brandPersonKeyedOwner(personId)
 		const placement = { headers: true, body: true } as const
 		await saveSecret({
 			env,

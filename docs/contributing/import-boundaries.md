@@ -36,6 +36,9 @@ That config includes `client/**` and `universal/**` only.
 
 - any `#app/*` import from a file under `packages/worker/src/mcp/`
 - any `#mcp/*` import from a file under `packages/worker/src/package-registry/`
+- any `#mcp/*` import (including `#worker/mcp/*` and relative `../mcp/` paths)
+  from a file under `packages/worker/src/secrets/` or
+  `packages/worker/src/errors/`
 - any `#app/*`, `#worker/*`, or `#mcp/*` import from `packages/worker/client/**`
   or `packages/worker/universal/**` (except client test files that assert
   server/client parity)

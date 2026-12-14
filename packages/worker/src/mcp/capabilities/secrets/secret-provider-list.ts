@@ -1,11 +1,13 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { credentialFillPlacementSchema } from '#worker/credentials/fill-placement.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
-import { listBoundSecretProviders } from '#mcp/secrets/secret-providers/service.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
+import { listBoundSecretProviders } from '#worker/secrets/secret-providers/service.ts'
 import { authorizeSecretOrgWide } from './authorize-secret.ts'
 
 export const secretProviderListCapability = defineDomainCapability(
@@ -42,7 +44,7 @@ export const secretProviderListCapability = defineDomainCapability(
 			await authorizeSecretOrgWide(ctx, 'secret:use')
 			const bindings = await listBoundSecretProviders({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 			})
 			return {
 				bindings: bindings.map((binding) => ({

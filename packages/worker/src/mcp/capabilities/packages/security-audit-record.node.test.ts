@@ -5,7 +5,7 @@ import {
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { packageSecurityAuditCriterionIds } from '#universal/package-security-audit-rubric.ts'
 import { packageSecurityAuditGrades } from '#worker/package-capabilities/security-audit.test-support.ts'

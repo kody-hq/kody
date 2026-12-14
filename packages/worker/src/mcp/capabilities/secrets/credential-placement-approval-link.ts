@@ -1,14 +1,14 @@
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { secretPageOrgSlugFromCaller } from '#mcp/secrets/package-approval-url.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { secretPageOrgSlugFromCaller } from '#worker/secrets/package-approval-url.ts'
 import { readStoredCredentialPlacement } from '#worker/credentials/credential-fields.ts'
 import { pendingPlacementApprovalParts } from '#worker/credentials/fill-placement-enforcement.ts'
 import { readFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'
 import { buildCredentialPlacementApprovalUrl } from '#worker/credentials/placement-approval-links.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	formatPlacementApprovalParts,
 	placementApprovalParts,
@@ -84,7 +84,7 @@ export const credentialPlacementApprovalLinkCapability = defineDomainCapability(
 			await authorizeSecret(ctx, 'secret:use', { name, scope: 'user' })
 			const stored = await readStoredCredentialPlacement({
 				db: ctx.env.APP_DB,
-				orgId: ownerIdFromCaller(ctx.callerContext),
+				orgId: requireMcpRequest(ctx.callerContext).org.id,
 				name,
 			})
 			if (!stored) {

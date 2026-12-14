@@ -5,7 +5,7 @@ import { expect, test, vi, type Mock } from 'vitest'
 import {
 	decryptWebhookHmacSecret,
 	userWebhookHmacSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
@@ -94,7 +94,7 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	resolveSavedPackageRef: vi.fn(),
 }))
 
-vi.mock('#mcp/secrets/service.ts', () => ({
+vi.mock('#worker/secrets/service.ts', () => ({
 	resolveSecret: (...args: Array<unknown>) =>
 		secretMocks.resolveSecret(...args),
 	findSecretForUse: async (input: unknown) => {

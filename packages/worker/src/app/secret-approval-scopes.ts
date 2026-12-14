@@ -3,9 +3,9 @@ import { authorizeSecret } from '#mcp/capabilities/secrets/authorize-secret.ts'
 import {
 	applyHostApprovalScopeParams,
 	buildConnectSecretsUrl,
-} from '#mcp/secrets/host-approval.ts'
-import { isReservedSecretName } from '#mcp/secrets/name-guards.ts'
-import { listSecretLocationsByNameForUser } from '#mcp/secrets/repo.ts'
+} from '#worker/secrets/host-approval.ts'
+import { isReservedSecretName } from '#worker/secrets/name-guards.ts'
+import { listSecretLocationsByNameForUser } from '#worker/secrets/repo.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 

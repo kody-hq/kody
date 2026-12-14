@@ -1,9 +1,11 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { authorizeRepoSessionPackageRead } from './authorize-repo-session-package.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { repoSessionIdSchema, repoStatusOutputSchema } from './repo-shared.ts'
 import {
@@ -32,7 +34,7 @@ export const repoStatusCapability = defineDomainCapability(
 		outputSchema: repoStatusOutputSchema,
 		async handler(args, ctx: CapabilityContext) {
 			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			await authorizeRepoSessionPackageRead({
 				env: ctx.env,
 				request: ctx.callerContext.request,

@@ -15,7 +15,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { findSecret, saveSecret } from '#mcp/secrets/service.ts'
+import { findSecret, saveSecret } from '#worker/secrets/service.ts'
 import {
 	approveCredentialPlacement,
 	loadCredentialPlacementApprovalView,

@@ -867,5 +867,3 @@ async function parkDelivery(
 	)
 	return { kind: 'ack' }
 }
-
-export { webhookDispatchQueueName }

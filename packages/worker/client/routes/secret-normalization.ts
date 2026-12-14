@@ -1,6 +1,6 @@
 export { normalizeAllowedHosts } from '#universal/allowed-hosts.ts'
 
-/** Matches server `normalizeAllowedPackages` in `#mcp/secrets/allowed-packages.ts`. */
+/** Matches server `normalizeAllowedPackages` in `#worker/secrets/allowed-packages.ts`. */
 export function normalizeAllowedPackages(
 	packages: Array<string>,
 ): Array<string> {

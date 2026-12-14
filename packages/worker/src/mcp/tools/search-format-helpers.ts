@@ -1,5 +1,5 @@
 import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { buildKodyCapabilityAccessor } from '#mcp/kody-capability-accessors.ts'
 import { listingAheadSearchNotice } from '#universal/community-listing-ahead.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'

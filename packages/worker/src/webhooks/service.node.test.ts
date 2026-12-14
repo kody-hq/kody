@@ -7,7 +7,7 @@ import { expect, test, vi } from 'vitest'
 import {
 	decryptWebhookUrlSecret,
 	userWebhookUrlSecretContext,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import {
 	disableEnablement,
 	insertEnablement,
@@ -34,7 +34,7 @@ vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
 	assertSelfPublishedPackageResolvesNothing: async () => {},
 }))
 
-vi.mock('#mcp/secrets/service.ts', () => {
+vi.mock('#worker/secrets/service.ts', () => {
 	const resolveSecret = vi.fn(async (_input: unknown) => ({
 		found: true,
 		credentialId: 'cred-legacy-webhook-secret',

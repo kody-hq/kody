@@ -6,7 +6,6 @@ import {
 	computeEffectivePermissions,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { loadConnectionUsage } from '#worker/usage/connection-usage.ts'
 
 /**
@@ -33,10 +32,7 @@ export async function loadAccountConnectionUsageData({
 	env: Env
 	user: AuthenticatedAppUser
 }) {
-	const orgId = ownerIdFromCaller({
-		request: user.request,
-		user: user.mcpUser,
-	})
+	const orgId = user.request.org.id
 	const access = await computeEffectivePermissions({
 		env,
 		request: user.request,

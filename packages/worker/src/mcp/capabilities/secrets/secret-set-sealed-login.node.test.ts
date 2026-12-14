@@ -17,7 +17,10 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { decryptSecretValue, userSecretContext } from '#mcp/secrets/crypto.ts'
+import {
+	decryptSecretValue,
+	userSecretContext,
+} from '#worker/secrets/crypto.ts'
 import { secretSetCapability } from './secret-set.ts'
 
 const now = '2026-10-28T00:00:00.000Z'

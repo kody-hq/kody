@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import {
+	parseWorkbookRangeLink,
+	workbookRangeLinkSchema,
+} from './workbook-range-link.ts'
+import {
 	collaborativeContent,
 	createCollaborativeDocument,
 	createWorkbookUndoManager,
@@ -46,6 +50,27 @@ import {
 	workspaceWorkbookMediaType,
 	type WorkspaceWorkbook,
 } from './workspace-workbook.ts'
+
+test('workbook range links carry exactly five UUIDs in sheet and bounds order', () => {
+	const [sheetId, firstRow, firstColumn, lastRow, lastColumn] = Array.from(
+		{ length: 5 },
+		() => crypto.randomUUID(),
+	)
+	const link = [sheetId, firstRow, firstColumn, lastRow, lastColumn].join(':')
+	expect(workbookRangeLinkSchema.parse(link)).toBe(link)
+	expect(parseWorkbookRangeLink(link)).toEqual({
+		sheetId,
+		firstRow,
+		firstColumn,
+		lastRow,
+		lastColumn,
+	})
+	expect(
+		workbookRangeLinkSchema.safeParse(link.replace(sheetId!, 'not-a-uuid'))
+			.success,
+	).toBe(false)
+	expect(parseWorkbookRangeLink(link + ':' + sheetId)).toBeUndefined()
+})
 
 test('the surrounding data region stops at blank rows and columns', async () => {
 	const { workbookDataRegion } = await import('./workspace-workbook.ts')

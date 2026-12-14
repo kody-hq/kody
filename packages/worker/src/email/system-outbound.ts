@@ -4,7 +4,7 @@ import {
 	cloudflareRequestRejectionMessage,
 	sendCloudflareEmail,
 } from '#app/email/cloudflare-email.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	findNotificationRecipientUserId,
 	isNotificationEnabled,

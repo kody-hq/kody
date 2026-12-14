@@ -73,14 +73,14 @@ test('the layer boundaries forbid upward imports and never allow handler imports
 		),
 	).toMatch(/#worker\/package-registry\/\* must not import from #mcp\/\*/)
 	expect(
-		findImportBoundaryViolation(packageRegistryFile, '#mcp/secrets/service.ts'),
+		findImportBoundaryViolation(packageRegistryFile, '#mcp/fetch-gateway.ts'),
 	).toMatch(/#worker\/package-registry\/\* must not import from #mcp\/\*/)
 
 	// The app layer sits above both, so it may import downward freely.
 	expect(getImportBoundariesForFile(appFile)).toEqual([])
-	expect(findImportBoundaryViolation(appFile, '#mcp/secrets/service.ts')).toBe(
-		null,
-	)
+	expect(
+		findImportBoundaryViolation(appFile, '#worker/secrets/service.ts'),
+	).toBe(null)
 	expect(
 		findImportBoundaryViolation(appFile, '#universal/loader-data.ts'),
 	).toBe(null)
@@ -106,7 +106,7 @@ test('client and universal modules cannot import server layers', () => {
 		findImportBoundaryViolation(clientFile, '#worker/identity/permissions.ts'),
 	).toMatch(/Client and universal modules must not import/)
 	expect(
-		findImportBoundaryViolation(clientFile, '#mcp/secrets/service.ts'),
+		findImportBoundaryViolation(clientFile, '#worker/secrets/service.ts'),
 	).toMatch(/Client and universal modules must not import/)
 	expect(findImportBoundaryViolation(clientFile, '#universal/routes.ts')).toBe(
 		null,
@@ -132,6 +132,32 @@ test('client and universal modules cannot import server layers', () => {
 			clientTestFile,
 			'#worker/secrets/allowed-hosts.ts',
 		),
+	).toBe(null)
+})
+
+test('shared secrets and error primitives cannot import the MCP layer', () => {
+	const secretsFile =
+		'packages/worker/src/secrets/legacy-placeholder-gateway.ts'
+	for (const specifier of [
+		'#mcp/fetch-gateway.ts',
+		'#worker/mcp/fetch-gateway.ts',
+		'../mcp/fetch-gateway.ts',
+	]) {
+		expect(findImportBoundaryViolation(secretsFile, specifier)).toMatch(
+			/shared primitives and must not import from #mcp/,
+		)
+	}
+	expect(
+		findImportBoundaryViolation(
+			'packages/worker/src/errors/caller-error.ts',
+			'#mcp/executor.ts',
+		),
+	).toMatch(/shared primitives/)
+	expect(
+		findImportBoundaryViolation(secretsFile, '#worker/mcp-client/repo.ts'),
+	).toBe(null)
+	expect(
+		findImportBoundaryViolation(secretsFile, '#worker/fetch-gateway-props.ts'),
 	).toBe(null)
 })
 

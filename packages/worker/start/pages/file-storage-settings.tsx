@@ -1,7 +1,8 @@
 /** @jsxImportSource @emotion/react */
 import { stackCss } from '../components/layout.tsx'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { filesAccessResources } from '../files-query.ts'
+import { usePageInvalidation } from '../page-invalidation.ts'
 import { Dialog } from '../components/dialog.tsx'
 import { useRef, useState } from 'react'
 import type { z } from 'zod'
@@ -30,8 +31,7 @@ export default function FileStorageSettings({
 	orgSlug: string
 	onClose: () => void
 }) {
-	const queryClient = useQueryClient()
-	const router = useRouter()
+	const refreshFiles = usePageInvalidation(filesAccessResources)
 	const [savedStatus, setStatus] = useState<z.infer<
 		typeof fileStorageStatusSchema
 	> | null>(null)
@@ -73,16 +73,6 @@ export default function FileStorageSettings({
 				: 'Could not load storage.'
 			: '')
 	const pending = !error && (!status || credentials.isPending)
-	async function refreshFiles() {
-		await queryClient.invalidateQueries({
-			predicate: ({ queryKey: [resource, scope, loader] }) =>
-				(resource === 'page' && loader === 'loadFilesPage') ||
-				((resource === 'workspace-document' ||
-					resource === 'workspace-embed') &&
-					scope === orgSlug),
-		})
-		await router.invalidate()
-	}
 
 	return (
 		<Dialog

@@ -1,6 +1,6 @@
 import { createPrivateKey, generateKeyPairSync } from 'node:crypto'
 import { expect, test } from 'vitest'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { assertOptInCredentialValue } from './opt-in-credential-value.ts'
 import { privateKeyPemToPkcs8 } from './private-key-pem.ts'
 

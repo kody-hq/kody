@@ -6,7 +6,7 @@ let script: string
 test.beforeAll(async () => {
 	const result = await build({
 		stdin: {
-			contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceUploads,useWorkspaceUploads}from'./packages/worker/start/components/workspace-uploads.tsx';function App(){const{enqueue}=useWorkspaceUploads();const[view,setView]=useState(false);return <><input aria-label="Choose files" type="file" multiple onChange={e=>enqueue([...e.target.files],{org:'jane',parentId:'11111111-1111-4111-8111-111111111111',destination:'Assets'})}/><button onClick={()=>setView(!view)}>Navigate</button>{view?'Another page':'Workspace'}</>}createRoot(document.getElementById('root')).render(<WorkspaceUploads><App/></WorkspaceUploads>);`,
+			contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceUploads,useWorkspaceUploads}from'./packages/worker/start/components/workspace-uploads.tsx';function App(){const{enqueue}=useWorkspaceUploads();const[view,setView]=useState(false);return <><input aria-label="Choose files" type="file" multiple onChange={e=>enqueue([...e.target.files],{actorKey:'jane',org:'jane',parentId:'11111111-1111-4111-8111-111111111111',destination:'Assets'})}/><button onClick={()=>setView(!view)}>Navigate</button>{view?'Another page':'Workspace'}</>}createRoot(document.getElementById('root')).render(<WorkspaceUploads><App/></WorkspaceUploads>);`,
 			resolveDir: process.cwd(),
 			loader: 'tsx',
 		},
@@ -34,7 +34,7 @@ test.beforeAll(async () => {
 						contents: args.path.includes('react-router')
 							? `export function useRouter(){return{invalidate:async()=>{}}}export function useRouterState(){}export function createLink(component){return component}`
 							: args.path.includes('react-query')
-								? `export function useQueryClient(){return{invalidateQueries:async()=>{}}}`
+								? `export function useQueryClient(){return{cancelQueries:async()=>{},invalidateQueries:async()=>{}}}`
 								: `export async function saveFile({data,signal,fetch}){return (await fetch('/api/upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),signal})).json()}`,
 					}))
 				},

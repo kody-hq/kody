@@ -14,13 +14,12 @@ import {
 	missingCredentialResource,
 } from '#worker/credentials/credential-ids.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
-import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { resolveCallerSecretAuthority } from '#worker/secrets/secret-authority.ts'
 import { renameOrgCredential } from '#worker/credentials/credential-rename.ts'
 import { assertCredentialSecurityEditAllowed } from './credential-security-edit.ts'
 
@@ -138,7 +137,7 @@ export const credentialUpdateCapability = defineDomainCapability(
 					'Package runtimes cannot rename a credential or change its provider, inject, or placement.',
 				)
 			}
-			const orgId = ownerIdFromCaller(ctx.callerContext)
+			const orgId = requireMcpRequest(ctx.callerContext).org.id
 			const credential = await getOrgCredential(
 				ctx.env.APP_DB,
 				orgId,

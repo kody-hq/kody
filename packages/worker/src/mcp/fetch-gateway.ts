@@ -2,15 +2,11 @@ import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import {
 	loadPackageAppRunsAs,
 	createPackageAppVisitorPersonalRequest,
-	type PackageAppAuthorityScope,
-	type PackageAppVisitorGrantScope,
 } from '#worker/package-runtime/package-app-authority.ts'
-import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	reportedCallerHeader,
 	resolveReportedCaller,
 	runWithReportedCaller,
-	type ExecutedPackage,
 } from '#worker/credentials/reported-caller.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import {
@@ -22,7 +18,7 @@ import {
 	redactEchoedSecretsInError,
 	withLanding,
 	withResponseHeaders,
-} from '#mcp/secrets/echo-redaction.ts'
+} from '#worker/secrets/echo-redaction.ts'
 import {
 	createOutboundFetchDeadline,
 	outboundFetchIdleTimeoutMs,
@@ -31,11 +27,11 @@ import {
 import {
 	runAsSandboxCall,
 	type UnboundSandboxCall,
-} from '#mcp/secrets/secret-authority.ts'
+} from '#worker/secrets/secret-authority.ts'
 import { runInFeatureFlagExecution } from '#worker/feature-flags/execution-scope.ts'
 import { credentialClientHeaderName } from '#worker/credentials/credential-client-header.ts'
 import { sealTokenResponse } from '#worker/credentials/sealed-token.ts'
-import { withPathSegmentEncodingWarning } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import { withPathSegmentEncodingWarning } from '#worker/secrets/path-segment-encoding-warning.ts'
 import {
 	applyCredentialClientPlacement,
 	resolveCredentialClientPlacement,
@@ -45,11 +41,7 @@ import {
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
 import { CredentialLoginRetryLaterError } from '#worker/credentials/credential-request.ts'
 import { recordRetriedLoginSession } from '#worker/credentials/login-session-store.ts'
-import type { StorageContext } from '#mcp/storage.ts'
-import {
-	billedOrgIdOf,
-	type RequestContext,
-} from '@kody-internal/shared/request-context.ts'
+import { billedOrgIdOf } from '@kody-internal/shared/request-context.ts'
 import { consumeDailyEntitlement } from '#worker/entitlements/service.ts'
 import {
 	recordUsage,
@@ -65,11 +57,10 @@ import { normalizeChangedIntrinsicNames } from '#worker/package-runtime/intrinsi
 import { kodyDevOutboundFetch } from '#worker/package-runtime/kody-dev-simulation.ts'
 import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
 import { resolveGatewayPackageStamp } from '#worker/credentials/package-stamp.ts'
-import type { CredentialCallMapJson } from '#worker/credentials/credential-call-map.ts'
 import {
 	asCallerFacingBodyFillError,
 	expandAsPackageAppAuthority,
-} from '#mcp/secrets/legacy-placeholder-gateway.ts'
+} from '#worker/secrets/legacy-placeholder-gateway.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { externalWriteFor } from '#worker/run-records/external-writes.ts'
 import { recordRunExternalWrite } from '#worker/run-records/service.ts'
@@ -78,100 +69,9 @@ export {
 	GatewayCredentialUnavailableError,
 	isPlaceholderAuthorityFailure,
 	secretResolutionHeaderName,
-} from '#mcp/secrets/legacy-placeholder-gateway.ts'
+} from '#worker/secrets/legacy-placeholder-gateway.ts'
 
-type FetchGatewayProps = {
-	reportedCallerModules?: Readonly<Record<string, ExecutedPackage>>
-	/**
-	 * Run whose non-idempotent writes are counted (a workflow step attempt, or
-	 * an execution-context run under one), so a failed step is not retried.
-	 */
-	workflowStepRunId?: string | null
-	baseUrl: string
-	userId: OwnerId | null
-	/**
-	 * Acting user's account email when the caller context carries one.
-	 * Backs the entitlement plan lookup for the outbound-fetch quota;
-	 * when absent, the gateway reverse-resolves the account from the
-	 * stable userId so the caller's real plan still binds.
-	 */
-	email: string | null
-	/** The run's request; sealed secret providers inherit it. */
-	request: RequestContext | null
-	storageContext: StorageContext | null
-	/**
-	 * Bundler/host provenance ids that may be named as secret authority
-	 * (run package plus static/dynamic deps). Same set as
-	 * `collectPackageStorageGrantIds`. Omitted outside bundled runs.
-	 */
-	grantedSecretAuthorityPackageIds?: ReadonlyArray<string>
-	/**
-	 * CapabilityProxy / CLI `--local`: the package id the client claims, after
-	 * the proxy verified `package:execute`. It binds package-scoped buckets and
-	 * package rules but never skips the actor's Use (`claimed` stamp). Hosted
-	 * runs leave this unset; their `storageContext.packageId` and grant set are
-	 * attested.
-	 */
-	claimedPackageId?: string | null
-	/**
-	 * Trusted per-package binding (GHSA-5fv3). The host mints one gateway
-	 * binding per package in the run's grant set and sets this prop on it;
-	 * only that package's module-bound `fetch` holds the binding. Package
-	 * secret identity comes from this host-set prop, never from a request
-	 * header or any value sandbox code can set, read, replace, or nest.
-	 * Must name a package in `grantedSecretAuthorityPackageIds`.
-	 */
-	boundPackageId?: string | null
-	/** Shared globals a package app's bound fetch reported as changed. */
-	changedIntrinsics?: ReadonlyArray<string> | null
-	/**
-	 * The run (or CapabilityProxy credential) `credential()` client handles
-	 * must be bound to. Without it, a client fetch is refused.
-	 */
-	credentialClientBinding?: string | null
-	/**
-	 * Host-validated picks, used only for the legacy compatibility period.
-	 * Permanent: rows written before this field existed keep null; there is no backfill.
-	 */
-	legacyCredentialPicks?: CredentialCallMapJson | null
-	/**
-	 * Package-app runs only (ADR 0068 amendment 2026-10-24): placeholders
-	 * resolve as the app's runs-as person, and `credential()` handles carry
-	 * who they act as. `request` stays the visitor for usage attribution.
-	 */
-	packageAppAuthority?: {
-		scope: PackageAppAuthorityScope
-		grantScope: PackageAppVisitorGrantScope | null
-	} | null
-	/**
-	 * An outside-org visitor's own request, from an executor-only visit
-	 * ticket. Only resolves their executor credential handles; `request`
-	 * stays null so nothing else acts as them.
-	 */
-	executorVisitorRequest?: RequestContext | null
-	/**
-	 * Per-run HMAC key for package-scoped `packageSecrets.get` placeholders
-	 * (GHSA-5fv3). Omitted outside bundled sandbox runs.
-	 */
-	packageSecretRefKey?: string | null
-	/**
-	 * One id per execution: its gateway calls reuse feature-flag reads (see
-	 * `runInFeatureFlagExecution`), and the next execution reads again.
-	 */
-	executionId?: string | null
-	/**
-	 * Package-app runs only: audience used to verify a per-request visit
-	 * ticket. Omitted outside package-app serving.
-	 */
-	visitAudience?: {
-		host: string
-		packageId: string
-		kodyId: string
-		sourceId: string
-		publishedCommit: string | null
-	} | null
-}
-export type { FetchGatewayProps }
+import type { FetchGatewayProps } from '#worker/fetch-gateway-props.ts'
 
 /** Bindings every gateway fetch needs: secrets, quota, and usage metering. */
 export type FetchGatewayEnv = Pick<

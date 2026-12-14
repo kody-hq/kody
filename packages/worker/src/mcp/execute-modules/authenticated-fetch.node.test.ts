@@ -7,7 +7,7 @@ import {
 	createAuthenticatedFetch,
 	INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
 } from './kody-runtime-utils.ts'
-import { assertIntegrationHostAllowed } from './integration-host-allowlist.ts'
+import { assertIntegrationHostAllowed } from '#worker/integrations/integration-host-allowlist.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { hostAuthorityFromKody } from '#worker/test-support/host-integration-authority.ts'
 

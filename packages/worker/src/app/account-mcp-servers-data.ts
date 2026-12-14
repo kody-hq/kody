@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AccountMcpServersLoaderData } from '#universal/loader-data.ts'
 import {
 	listScopeIncludes,
@@ -36,10 +35,7 @@ export async function loadAccountMcpServersData(input: {
 	packageOptions?: { approvalPackageId?: string }
 	waitUntil?: (promise: Promise<unknown>) => void
 }): Promise<AccountMcpServersLoaderData> {
-	const userId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
+	const userId = input.user.request.org.id
 	const oauth = resolveMcpServerOAuthClientUrls({
 		env: input.env,
 		requestUrl: input.requestUrl,

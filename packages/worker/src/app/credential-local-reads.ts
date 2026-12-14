@@ -25,7 +25,6 @@ import {
 	orgAuditWriterFromRequest,
 	recordOrgAuditEvent,
 } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type {
 	CredentialLocalReadView,
 	CredentialLocalReadsView,
@@ -240,7 +239,7 @@ export async function loadLocalReadsApproval(input: {
 	credentialId: string
 }): Promise<LocalReadsApproval> {
 	const request = input.user.request
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	const credential = await getOrgCredential(
 		input.env.APP_DB,
 		orgId,
@@ -317,7 +316,7 @@ export async function setCredentialLocalReads(input: {
 			403,
 		)
 	}
-	const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
+	const orgId = request.org.id
 	try {
 		const credential = await getOrgCredential(
 			input.env.APP_DB,

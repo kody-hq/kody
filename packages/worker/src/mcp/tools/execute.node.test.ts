@@ -376,10 +376,21 @@ async function getExecuteRegistration(
 	mockModule.callerFeatureFlagEvaluationFailure.mockResolvedValue(null)
 	const registerTool = vi.fn()
 
+	const resolvedCallerContext =
+		callerContext.user && !callerContext.request
+			? {
+					...callerContext,
+					request: {
+						org: { id: callerContext.user.userId, slug: 'personal' },
+						membership: { role: 'member' as const },
+					},
+				}
+			: callerContext
+
 	await registerExecuteTool({
 		server: { registerTool } as never,
 		getEnv: vi.fn(() => stubEnv),
-		getCallerContext: vi.fn(() => callerContext),
+		getCallerContext: vi.fn(() => resolvedCallerContext),
 		requireDomain: vi.fn(),
 		getLoopbackExports: vi.fn(),
 		...agentExtras,

@@ -6,7 +6,6 @@ import {
 import { credentialResource } from '#worker/credentials/credential-ids.ts'
 import { loadFittedMcpServerLogo } from '#worker/mcp-client/mcp-server-logo.ts'
 import { getMcpServerSettingById } from '#worker/mcp-client/settings-service.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { orgSlugFromOrgOwnedPath } from '#universal/org-pages.ts'
 
 /**
@@ -47,10 +46,7 @@ export function createMcpServerLogoHandler(env: Env) {
 			resourceRequest: logoResourceRequest(request),
 		})
 		if (!user) return notFound()
-		const userId = ownerIdFromCaller({
-			request: user.request,
-			user: user.mcpUser,
-		})
+		const userId = user.request.org.id
 		const server = await getMcpServerSettingById({
 			env,
 			userId,

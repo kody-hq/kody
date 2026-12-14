@@ -5,7 +5,7 @@ import {
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { shellQuote } from '#worker/identity/git-author-identity.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import {
 	buildArtifactsGitAuth,

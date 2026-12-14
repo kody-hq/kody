@@ -1,12 +1,12 @@
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	authorize,
 	authorizePackageWrite,
 	packageResource,
 } from '#worker/authorization/authorize.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { previewStoragePrefix } from '#worker/package-previews/runtime-identity.ts'
 import {
 	buildPackageStorageId,
@@ -95,7 +95,7 @@ export async function authorizePackageBucketAccess(input: {
 	permission: 'package:read' | 'package:write'
 }) {
 	const packageId = packageIdFromStorageId(input.storageId) ?? input.storageId
-	const ownerId = ownerIdFromCaller(input.callerContext)
+	const ownerId = requireMcpRequest(input.callerContext).org.id
 	const saved = await getSavedPackageById(input.env.APP_DB, {
 		userId: ownerId,
 		packageId,

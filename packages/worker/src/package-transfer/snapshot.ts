@@ -1,5 +1,5 @@
 import { createJobStorageId } from '@kody-internal/shared/jobs/storage-id.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
 import { jobsData, type JobsDataEnv } from '#worker/jobs/jobs-data.ts'
 import { requirePackageIdFromJobId } from '#worker/jobs/package-job-id.ts'

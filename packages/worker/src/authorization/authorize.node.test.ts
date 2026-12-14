@@ -3,7 +3,7 @@ import type * as UnmappableCredentialsModule from '#worker/credentials/package-u
 import { orgPermissions } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -126,7 +126,9 @@ test('every person owns their implicit org and holds every org permission in it'
 	stubCompile(request)
 	const effective = await computeEffectivePermissions({ env, request })
 
-	expect(effective.orgId).toBe(personalOrgId(personIdFromStored('user-1')))
+	expect(effective.orgId).toBe(
+		brandPersonKeyedOwner(personIdFromStored('user-1')),
+	)
 	expect(effective.isOwner).toBe(true)
 	expect(effective.credentialScopes).toBeNull()
 	await expect(

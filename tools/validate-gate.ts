@@ -133,6 +133,16 @@ const parallelValidateLegs = [
 		weight: 'check',
 	},
 	{
+		name: 'cross-script-rpc',
+		command: 'npm run cross-script-rpc:check',
+		weight: 'check',
+	},
+	{
+		name: 'queue-consumers',
+		command: 'npm run queue-consumers:check',
+		weight: 'check',
+	},
+	{
 		name: 'docs',
 		command: 'npm run docs:check',
 		weight: 'check',

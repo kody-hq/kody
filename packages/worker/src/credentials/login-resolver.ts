@@ -14,8 +14,11 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
 import { z } from 'zod'
 import { readBoundedBody } from '#mcp/capabilities/integrations/read-bounded-body.ts'
 import { isPublicFetchHostname } from '#mcp/events/ssrf.ts'
-import { encryptSecretValue, userSecretContext } from '#mcp/secrets/crypto.ts'
-import { storedCredentialRevision } from '#mcp/secrets/service.ts'
+import {
+	encryptSecretValue,
+	userSecretContext,
+} from '#worker/secrets/crypto.ts'
+import { storedCredentialRevision } from '#worker/secrets/service.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import {
 	credentialAuditActions,

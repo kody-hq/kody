@@ -5,17 +5,15 @@ import {
 	executeGatewayFetch,
 	secretResolutionHeaderName,
 } from '#mcp/fetch-gateway.ts'
-import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
+import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
 import {
 	credentialCallMapSchema,
 	credentialCallMapToJson,
 	type CredentialCallMapInput,
 } from '#worker/credentials/credential-call-map.ts'
 import { capabilityProxyCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
-import {
-	entitlementEmailForOwner,
-	ownerIdFromCaller,
-} from '#worker/request-context/owner-id.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
 import { capabilityProxyWorkflowStepRunId } from './capability-proxy-workflow-step-run.ts'
 import type { ApiInvocationContext } from './context.ts'
@@ -182,7 +180,7 @@ export async function runCapabilityProxyGatewayFetchStream(input: {
 		input.request.headers,
 	)
 	const callMap = capabilityProxyCallMap(input.ctx, call.credentials)
-	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
+	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
 		? await authorizeLocalExecutePackageBinding({
 				db: input.ctx.env.APP_DB,

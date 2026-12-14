@@ -1,5 +1,4 @@
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { workflowRunRetry } from '#worker/package-runtime/workflow-statuses.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -223,7 +222,7 @@ export const workflowListCapability = defineDomainCapability(
 				await import('#worker/package-runtime/package-workflows.ts')
 			const page = await listWorkflowRunPageForUser({
 				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
+				userId: requireMcpRequest(ctx.callerContext).org.id,
 				limit: args.limit,
 				cursor: args.cursor ?? null,
 				filter: {

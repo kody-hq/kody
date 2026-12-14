@@ -1,4 +1,4 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'

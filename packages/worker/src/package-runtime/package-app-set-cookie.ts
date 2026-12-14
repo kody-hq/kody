@@ -1,7 +1,6 @@
 import {
 	isPackageAppOwnCookieName,
 	packageAppCookieNameDroppedLabel,
-	packageAppOwnCookieNameSource,
 } from '@kody-internal/shared/package-app-cookie-name.ts'
 
 /**
@@ -118,7 +117,7 @@ export function normalizeSetCookieDomain(raw: string): string {
 	return raw.trim().toLowerCase().replace(/^\./, '').replace(/\.+$/, '')
 }
 
-function normalizeResponseHostname(hostname: string): string {
+export function normalizeResponseHostname(hostname: string): string {
 	return hostname.trim().toLowerCase().replace(/\.+$/, '')
 }
 
@@ -300,147 +299,4 @@ export function logPackageAppSetCookieDomainStripped(input: {
 			domain: entry.domain,
 		})),
 	})
-}
-
-/**
- * Source embedded in the package-app Dynamic Worker so author Set-Cookie Domain
- * strips land in Activity run logs via console.warn capture.
- */
-export function createPackageAppSetCookieScrubHostSource(input: {
-	packageAppApexHostnames: ReadonlyArray<string>
-	cookiePrefix?: string
-}): string {
-	const apexJson = JSON.stringify(
-		input.packageAppApexHostnames.map((hostname) =>
-			normalizeResponseHostname(hostname),
-		),
-	)
-	const cookiePrefixJson = JSON.stringify(input.cookiePrefix ?? '')
-	return `
-const __kodyPackageAppCookieApexes = ${apexJson};
-const __kodyPackageAppCookiePrefix = ${cookiePrefixJson};
-
-${packageAppOwnCookieNameSource}
-
-function __kodyNormalizeSetCookieDomain(raw) {
-	return String(raw ?? '').trim().toLowerCase().replace(/^\\./, '').replace(/\\.+$/, '');
-}
-
-function __kodyShouldStripPackageAppSetCookieDomain(cookieDomain, responseHostname) {
-	const domain = __kodyNormalizeSetCookieDomain(cookieDomain);
-	const host = String(responseHostname ?? '').trim().toLowerCase().replace(/\\.+$/, '');
-	if (!domain || !host) return false;
-	for (const apex of __kodyPackageAppCookieApexes) {
-		if (!apex) continue;
-		if (domain === apex) return true;
-		if (domain.endsWith('.' + apex) && domain !== host) return true;
-		if (
-			apex.endsWith('.' + domain) &&
-			(host === apex || host.endsWith('.' + apex))
-		) {
-			return true;
-		}
-	}
-	return false;
-}
-
-function __kodyRewritePackageAppSetCookie(header, responseHostname) {
-	const parts = String(header ?? '').split(';');
-	const kept = [];
-	let strippedDomain = null;
-	for (let index = 0; index < parts.length; index += 1) {
-		const part = parts[index];
-		const trimmed = part.trim();
-		const match =
-			index === 0 ? null : /^domain\\s*=\\s*(.*)$/i.exec(trimmed);
-		if (!match) {
-			kept.push(part);
-			continue;
-		}
-		const rawDomain = String(match[1] ?? '').trim().replace(/^"(.*)"$/, '$1');
-		if (__kodyShouldStripPackageAppSetCookieDomain(rawDomain, responseHostname)) {
-			strippedDomain = __kodyNormalizeSetCookieDomain(rawDomain);
-			continue;
-		}
-		kept.push(part);
-	}
-	if (!strippedDomain) return { header, strippedDomain: null };
-	return {
-		header: kept
-			.map((part, index) => (index === 0 ? part.trim() : part))
-			.join(';')
-			.replace(/;\\s*;/g, ';')
-			.replace(/;\\s*$/, '')
-			.trim(),
-		strippedDomain,
-	};
-}
-
-function __kodyScrubPackageAppSetCookieDomains(response, responseHostname) {
-	if (!response) return { response, stripped: [], dropped: [] };
-	if (response.status === 101 && !response.webSocket) {
-		return { response, stripped: [], dropped: [] };
-	}
-	if (
-		!__kodyPackageAppCookieApexes.length &&
-		!__kodyPackageAppCookiePrefix
-	) {
-		return { response, stripped: [], dropped: [] };
-	}
-	const getSetCookie = response.headers?.getSetCookie;
-	const setCookies = typeof getSetCookie === 'function' ? getSetCookie.call(response.headers) : [];
-	if (!setCookies.length) return { response, stripped: [], dropped: [] };
-	const stripped = [];
-	const rewritten = [];
-	const dropped = [];
-	let changed = false;
-	for (const cookie of setCookies) {
-		const pair = String(cookie).split(';', 1)[0] ?? '';
-		const cookieName = (pair.split('=', 1)[0] ?? '').trim() || '(unknown)';
-		if (!__kodyIsPackageAppOwnCookieName(cookieName, __kodyPackageAppCookiePrefix)) {
-			changed = true;
-			dropped.push(cookieName);
-			continue;
-		}
-		const result = __kodyRewritePackageAppSetCookie(cookie, responseHostname);
-		rewritten.push(result.header);
-		if (result.strippedDomain) {
-			changed = true;
-			stripped.push({ cookieName, domain: result.strippedDomain });
-		}
-	}
-	if (!changed) return { response, stripped: [], dropped: [] };
-	const headers = new Headers(response.headers);
-	headers.delete('Set-Cookie');
-	for (const cookie of rewritten) {
-		if (!cookie) continue;
-		headers.append('Set-Cookie', cookie);
-	}
-	const nullBody =
-		response.status === 204 ||
-		response.status === 205 ||
-		response.status === 304;
-	const init = {
-		status: response.webSocket ? 200 : response.status,
-		statusText: response.statusText,
-		headers,
-	};
-	if (response.webSocket) init.webSocket = response.webSocket;
-	const rebuilt = new Response(
-		nullBody || response.webSocket ? null : response.body,
-		init,
-	);
-	if (response.webSocket && rebuilt.webSocket !== response.webSocket) {
-		Object.defineProperty(rebuilt, 'webSocket', {
-			value: response.webSocket,
-			configurable: true,
-		});
-	}
-	return {
-		stripped,
-		dropped,
-		response: rebuilt,
-	};
-}
-`
 }

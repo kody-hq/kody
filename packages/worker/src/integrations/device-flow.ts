@@ -15,7 +15,7 @@ import {
 	isSealedSecretPayload,
 	openPlatformSecret,
 	sealPlatformSecret,
-} from '#mcp/secrets/crypto.ts'
+} from '#worker/secrets/crypto.ts'
 import { checkRateLimit } from '#worker/rate-limit.ts'
 import { normalizeAllowedHosts } from '#worker/secrets/allowed-hosts.ts'
 import {

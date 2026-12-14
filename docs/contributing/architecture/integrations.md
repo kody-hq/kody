@@ -87,9 +87,8 @@ connected or whose slug is already a connection name.
 
 Encrypted in `platform_oauth_apps.client_secret_encrypted` (purpose
 `platform-oauth-client-secret`; `encryptPlatformOauthClientSecret` /
-`decryptPlatformOauthClientSecret`, `mcp/secrets/crypto.ts`), deliberately
-outside `secret_entries` so no credential reference, and no sandbox code, can
-reach it.
+`decryptPlatformOauthClientSecret`, `secrets/crypto.ts`), deliberately outside
+`secret_entries` so no credential reference, and no sandbox code, can reach it.
 
 **Invariant:** `getPlatformOauthAppClientSecret` (`platform-apps.ts`) is the
 only decrypt accessor, called only by host-side refresh

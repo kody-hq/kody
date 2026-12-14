@@ -1,4 +1,3 @@
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import {
 	AuthorizationError,
@@ -106,7 +105,7 @@ export const repoGetGitRemoteCapability = defineDomainCapability(
 			const user = requireMcpUser(ctx.callerContext)
 			const request = requireMcpRequest(ctx.callerContext)
 			const authorizeCtx = { env: ctx.env, request }
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
+			const ownerId = requireMcpRequest(ctx.callerContext).org.id
 			const gitAuthor = gitAuthorIdentityFromUser(user)
 			const { userRepo, source } = await resolveOwnedUserRepo({
 				db: ctx.env.APP_DB,

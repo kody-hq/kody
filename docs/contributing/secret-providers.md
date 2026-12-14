@@ -60,7 +60,7 @@ saved package identity to that provider id on `/@<slug>/-/secret-providers` (or
 `secretProviderBind`), plus the **Kody Key** that holds the door key and
 optional non-secret config (for example a Connect base URL). Use the door
 credential ID (`door_credential_id` in the capability); the
-[binding service](../../packages/worker/src/mcp/secrets/secret-providers/service.ts)
+[binding service](../../packages/worker/src/secrets/secret-providers/service.ts)
 also accepts a legacy door secret name.
 
 The Credentials page uses a

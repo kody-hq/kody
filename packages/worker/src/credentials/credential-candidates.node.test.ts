@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
@@ -20,7 +20,7 @@ import {
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { saveSecret } from '#mcp/secrets/service.ts'
+import { saveSecret } from '#worker/secrets/service.ts'
 import { persistIntegrationTokens } from '#worker/integrations/credentials.ts'
 import { upsertIntegration } from '#worker/integrations/service.ts'
 import {
@@ -502,7 +502,7 @@ test('a member sees only org credentials they can Use, plus their own granted pe
 	).toEqual(['gh-pat'])
 
 	const personal = await t.storeSecret({
-		ownerId: personalOrgId(t.people.ann.personId),
+		ownerId: brandPersonKeyedOwner(t.people.ann.personId),
 		name: 'ann-gh',
 		provider: 'github',
 		hosts: ['api.github.com'],
@@ -635,13 +635,13 @@ test('org-reachable credentials include each member personal credential granted 
 		provider: 'github',
 	})
 	const personal = await t.storeSecret({
-		ownerId: personalOrgId(t.people.ann.personId),
+		ownerId: brandPersonKeyedOwner(t.people.ann.personId),
 		name: 'ann-gh',
 		provider: 'github',
 		hosts: ['api.github.com'],
 	})
 	await t.storeSecret({
-		ownerId: personalOrgId(t.people.ann.personId),
+		ownerId: brandPersonKeyedOwner(t.people.ann.personId),
 		name: 'ann-ungranted',
 		provider: 'github',
 	})
@@ -822,8 +822,8 @@ test('listOrgReachableCredentials with actorPersonId excludes other members pers
 		name: 'org-shared-key',
 		provider: 'vendor',
 	})
-	const annPersonalOrg = personalOrgId(t.people.ann.personId)
-	const beaPersonalOrg = personalOrgId(t.people.bea.personId)
+	const annPersonalOrg = brandPersonKeyedOwner(t.people.ann.personId)
+	const beaPersonalOrg = brandPersonKeyedOwner(t.people.bea.personId)
 	const annSecretId = await t.storeSecret({
 		ownerId: annPersonalOrg,
 		name: 'ann-personal-key',

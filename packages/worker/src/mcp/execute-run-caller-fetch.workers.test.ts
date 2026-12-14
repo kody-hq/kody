@@ -1,7 +1,7 @@
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	ownerIdFromStored,
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 	type PersonId,
@@ -11,7 +11,7 @@ import { env } from 'cloudflare:workers'
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
-import { saveSecret, setSecretAllowedHosts } from '#mcp/secrets/service.ts'
+import { saveSecret, setSecretAllowedHosts } from '#worker/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
 import { grantPersonalCredentialToOrg } from '#worker/credentials/personal-credentials.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -120,7 +120,7 @@ async function savePersonalSecret(
 	value: string,
 	grantToOrg?: OwnerId,
 ) {
-	const owner = personalOrgId(person.personId)
+	const owner = brandPersonKeyedOwner(person.personId)
 	const name = 'probeToken'
 	await saveSecret({
 		env,
@@ -168,7 +168,7 @@ function caller(
 			username: person.username,
 			email: `${person.username}@example.com`,
 			displayName: person.username,
-			personalOrgId: personalOrgId(person.personId),
+			personalOrgId: brandPersonKeyedOwner(person.personId),
 		},
 		...(team
 			? {

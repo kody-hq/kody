@@ -9,10 +9,13 @@ const srcDir = path.resolve(import.meta.dirname)
  * Entrypoints left bare on purpose. Their RPC throws are caller-facing
  * results for sandboxed user code (host denials, missing credentials,
  * undeclared capabilities), so wrapping would page on user mistakes.
+ * `PackageAppWorker` is the sandbox wrapper prebuilt into each package app's
+ * Dynamic Worker, where the host's Sentry is not available.
  */
 const bareEntrypointAllowlist = new Map([
 	['mcp/fetch-gateway.ts', 'KodyFetchGateway'],
-	['package-runtime/package-app.ts', 'PackageAppRuntimeBridgeRpc'],
+	['package-runtime/package-app-bridge.ts', 'PackageAppRuntimeBridgeRpc'],
+	['package-runtime/package-app-worker/entry.ts', 'PackageAppWorker'],
 ])
 
 function listSourceFiles(dir: string): Array<string> {

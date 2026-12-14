@@ -6,6 +6,7 @@ import {
 	mkdir,
 	open,
 	readFile,
+	readdir,
 	rm,
 	stat,
 	writeFile,
@@ -123,6 +124,10 @@ const codemodeNormalizeModuleEntry = workerBundlerSourceEntry(
 export const moduleSourceParserModuleName = 'module-source-parser.mjs'
 const moduleSourceParserModuleEntry = workerBundlerSourceEntry(
 	moduleSourceParserModuleName,
+)
+export const packageAppWorkerSourceModuleName = 'package-app-worker-source.mjs'
+const packageAppWorkerEntry = workerBundlerSourceEntry(
+	packageAppWorkerSourceModuleName,
 )
 const generatedArtifactNames = [
 	...kodyGeneratedEsModuleNames,
@@ -345,6 +350,7 @@ async function buildStampContent(
 			),
 		)
 		.update(shellPackageJson)
+		.update(await readPackageAppWorkerSources())
 		.update(
 			await readFile(
 				path.join(
@@ -374,6 +380,29 @@ async function buildStampContent(
 		)
 		.digest('hex')
 	return JSON.stringify({ hash }, null, '\t')
+}
+
+/**
+ * Every source file the package-app sandbox wrapper bundle is built from, so
+ * an edit to any of them regenerates the module string.
+ */
+async function readPackageAppWorkerSources() {
+	const wrapperDir = path.dirname(packageAppWorkerEntry)
+	const wrapperFiles = (await readdir(wrapperDir))
+		.filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+		.sort()
+		.map((name) => path.join(wrapperDir, name))
+	const sources = await Promise.all(
+		[
+			...wrapperFiles,
+			path.join(
+				repoRoot,
+				'packages/worker/src/package-runtime/package-app-bridge-methods.ts',
+			),
+			path.join(repoRoot, 'packages/shared/src/package-app-cookie-name.ts'),
+		].map(async (file) => `${file}\n${await readFile(file, 'utf8')}`),
+	)
+	return sources.join('\n')
 }
 
 async function pathExists(filePath: string) {
@@ -476,6 +505,7 @@ export async function ensureWorkerBundlerModules() {
 	})
 	await buildLocalExecuteRuntimeSupportModule()
 	await buildIsomorphicGitModule()
+	await buildPackageAppWorkerSourceModule()
 	await build({
 		entryPoints: {
 			'postal-mime': postalMimeModuleEntry,
@@ -542,6 +572,57 @@ async function buildLocalExecuteRuntimeSupportModule() {
 		],
 		logLevel: 'silent',
 	})
+}
+
+/**
+ * The package-app sandbox wrapper is the entry module of every package app's
+ * Dynamic Worker, so the host needs its code as text, not as a module it can
+ * import. Bundle the typed sources to one ES module and store that text as a
+ * string export. Identifiers stay unminified: the host binds the config and
+ * appends shared sandbox fragments by name in the same module scope.
+ */
+async function buildPackageAppWorkerSourceModule() {
+	const result = await build({
+		entryPoints: [packageAppWorkerEntry],
+		bundle: true,
+		format: 'esm',
+		platform: 'neutral',
+		target: 'es2022',
+		minifyWhitespace: true,
+		minifySyntax: true,
+		write: false,
+		plugins: [
+			{
+				name: 'package-app-worker-externals',
+				setup(pluginBuild) {
+					pluginBuild.onResolve({ filter: /^(cloudflare|node):/ }, (args) => ({
+						path: args.path,
+						external: true,
+					}))
+					pluginBuild.onResolve(
+						{ filter: /^@kody-internal\/shared\// },
+						(args) => ({
+							path: path.join(
+								repoRoot,
+								'packages/shared/src',
+								args.path.slice('@kody-internal/shared/'.length),
+							),
+						}),
+					)
+				},
+			},
+			kodyPackageImportsPlugin,
+		],
+		logLevel: 'silent',
+	})
+	const source = result.outputFiles[0]?.text
+	if (!source) {
+		throw new Error('The package-app sandbox wrapper bundle was empty.')
+	}
+	await writeFile(
+		path.join(workerBundlerGeneratedDir, packageAppWorkerSourceModuleName),
+		`export const packageAppWorkerSource = ${JSON.stringify(source)};\n`,
+	)
 }
 
 async function buildIsomorphicGitModule() {

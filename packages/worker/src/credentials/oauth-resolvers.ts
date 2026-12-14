@@ -14,7 +14,7 @@ import { assertCanUseIntegration } from '#worker/integrations/package-access.ts'
 import { getIntegrationFillPlacement } from '#worker/integrations/repo.ts'
 import { getJoinedIntegration } from '#worker/integrations/service.ts'
 import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
-import { assertIntegrationAllowsHost } from '#mcp/execute-modules/integration-host-allowlist.ts'
+import { assertIntegrationAllowsHost } from '#worker/integrations/integration-host-allowlist.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	authorizeActorPersonalUse,

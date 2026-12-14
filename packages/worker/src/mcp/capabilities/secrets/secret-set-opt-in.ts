@@ -26,13 +26,12 @@ import {
 	type OrgAuditWriter,
 	orgAuditWriterFromRequest,
 } from '#worker/orgs/org-audit.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { assertCredentialSecurityEditAllowed } from './credential-security-edit.ts'
-import type { SaveSecretCredential } from '#mcp/secrets/service.ts'
-import type { secretScopeValues } from '#mcp/secrets/types.ts'
+import type { SaveSecretCredential } from '#worker/secrets/service.ts'
+import type { secretScopeValues } from '#worker/secrets/types.ts'
 
 const storedKindValues = ['secret', ...optInStoredCredentialKinds] as const
 
@@ -124,7 +123,7 @@ export async function planOptInCredentialFields(
 	ctx: CapabilityContext,
 	input: { input: OptInInput; authorityPackageId: string | null | undefined },
 ): Promise<OptInCredentialPlan> {
-	const orgId = ownerIdFromCaller(ctx.callerContext)
+	const orgId = requireMcpRequest(ctx.callerContext).org.id
 	const { inject, placement } = input.input
 	const touchesSecurityFields = inject !== undefined || placement !== undefined
 	const existing = touchesSecurityFields
@@ -369,7 +368,7 @@ export async function applyCredentialFieldsOnly(
 ): Promise<CredentialReport> {
 	const updated = await updateCredentialFields({
 		db: ctx.env.APP_DB,
-		orgId: ownerIdFromCaller(ctx.callerContext),
+		orgId: requireMcpRequest(ctx.callerContext).org.id,
 		credentialId: plan.credentialId,
 		update: plan.update,
 		placementOrigin: 'explicit',

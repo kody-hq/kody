@@ -30,7 +30,7 @@ import { secretListCapability } from '#mcp/capabilities/secrets/secret-list.ts'
 import { secretSetCapability } from '#mcp/capabilities/secrets/secret-set.ts'
 import { getOrgCredential } from '#worker/credentials/credential-ids.ts'
 import { enforceFillPlacement } from '#worker/credentials/fill-placement-enforcement.ts'
-import { SecretPlacementError } from '#mcp/secrets/secret-placement.ts'
+import { SecretPlacementError } from '#worker/secrets/secret-placement.ts'
 
 const now = '2026-10-12T00:00:00.000Z'
 

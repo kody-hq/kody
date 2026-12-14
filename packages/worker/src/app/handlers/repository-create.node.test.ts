@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as AccessCompileModule from '#worker/authorization/access-compile.ts'

@@ -1,9 +1,9 @@
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { fileStoreRpc } from '#worker/files/client.ts'
 import { linkedArtifactSourceKvPrefix } from '#worker/package-runtime/linked-artifact-store.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
-	personalOrgId,
+	brandPersonKeyedOwner,
 	personIdFromStored,
 	type OwnerId,
 	type PersonId,
@@ -1841,19 +1841,19 @@ export async function createAccountExportManifest(input: {
 	/**
 	 * Person id for OAuth grants. Defaults to the same bytes as the owner id
 	 * (legacy equal-id personal orgs).
-	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+	 * Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
 	 */
 	personUserId?: PersonId
 	/**
 	 * Backward-compatible single id: used as owner when `ownerUserId` is
 	 * omitted, and as person when `personUserId` is omitted.
-	 * Remove when: no org still has the legacy equal-id shape (`orgs.id` equals the person's stable user id, #3053).
+	 * Permanent: legacy equal-id orgs stay keyed at their stable user id indefinitely (ADR 0063).
 	 */
 	mcpUserId?: OwnerId
 	generatedAt?: string
 }): Promise<AccountExportManifest> {
 	const { ownerUserId, personUserId } = resolveAccountExportUserIds(input)
-	const personKeyedOwnerId = personalOrgId(personUserId)
+	const personKeyedOwnerId = brandPersonKeyedOwner(personUserId)
 	const warnings: Array<string> = []
 	const generatedAt = input.generatedAt ?? new Date().toISOString()
 	const [d1Sections, inventoryCounts, oauthGrantCount] = await Promise.all([
@@ -1896,7 +1896,7 @@ export async function createAccountExport(input: {
 	generatedAt?: string
 }): Promise<AccountExportFile> {
 	const { ownerUserId, personUserId } = resolveAccountExportUserIds(input)
-	const personKeyedOwnerId = personalOrgId(personUserId)
+	const personKeyedOwnerId = brandPersonKeyedOwner(personUserId)
 	const warnings: Array<string> = []
 	const generatedAt = input.generatedAt ?? new Date().toISOString()
 	const [d1, inventory, oauthGrants] = await Promise.all([
@@ -2052,7 +2052,7 @@ export async function readAccountExportSection(input: {
 	startAfter?: string
 }): Promise<AccountExportSectionResult> {
 	const { ownerUserId, personUserId } = resolveAccountExportUserIds(input)
-	const personKeyedOwnerId = personalOrgId(personUserId)
+	const personKeyedOwnerId = brandPersonKeyedOwner(personUserId)
 	const warnings: Array<string> = []
 	if (input.section === 'r2_object') {
 		return await readR2ObjectSection({

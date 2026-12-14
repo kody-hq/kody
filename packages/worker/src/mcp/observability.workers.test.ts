@@ -4,7 +4,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
@@ -49,7 +49,7 @@ vi.mock('#worker/package-registry/service.ts', () => ({
 		packageServiceMockModule.refreshSavedPackageProjection(...args),
 }))
 
-vi.mock('#mcp/secrets/pending-package-secret-approvals.ts', () => ({
+vi.mock('#worker/secrets/pending-package-secret-approvals.ts', () => ({
 	buildPendingPackageSecretApprovalsSummary: (...args: Array<unknown>) =>
 		pendingSecretsMockModule.buildPendingPackageSecretApprovalsSummary(...args),
 	formatPendingPackageSecretApprovalsGuidance: (...args: Array<unknown>) =>

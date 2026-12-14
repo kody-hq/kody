@@ -8,7 +8,7 @@ import {
 	saveSecret,
 	setSecretAllowedHosts,
 	setSecretAllowedPackages,
-} from '#mcp/secrets/service.ts'
+} from '#worker/secrets/service.ts'
 import { ensureCreditWalletTestSchema } from '#worker/billing/test-schema.ts'
 import { reportedCallerHeader } from '#worker/credentials/reported-caller.ts'
 import { ensurePersonalOrg } from '#worker/orgs/provision.ts'

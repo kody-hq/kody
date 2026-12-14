@@ -1,4 +1,4 @@
-import { McpCallerError } from './caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 /**
  * The caller used a request shape this server no longer accepts. The API

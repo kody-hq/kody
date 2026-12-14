@@ -182,9 +182,16 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 		{ sourceId: 'dependency', kodyId: 'dependency', publishedCommit },
 	]
 	const compiled = await bundleFor('same-root')()
+	const linkedModule = `.__kody_linked__/artifacts/${'ab'.repeat(48)}/cd12/main.js`
+	const linkedSource = 'export const dep = "D2"'
+	const modules = {
+		...compiled.modules,
+		[linkedModule]: linkedSource,
+	}
 	await persistPublishedBundleArtifact({
 		...identity,
 		...compiled,
+		modules,
 		source: await source(),
 		dependencies: dependencies('D2'),
 		packageContext: null,
@@ -202,6 +209,7 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 	const current = await read()
 	expect(current?.artifact?.dependencies).toEqual(dependencies('D2'))
 	expect((await template()).app?.dependencies).toEqual(dependencies('D2'))
+	expect((await template()).app?.modules[linkedModule]).toBe(linkedSource)
 	if (!current?.artifact) throw new Error('Expected the D2 artifact.')
 
 	// The late write changes the pin without changing the module digest.
@@ -214,12 +222,14 @@ test('a delayed D1 write cannot replace an indexed D2 app bundle or its template
 	expect((await template()).app).toBeNull()
 
 	// An overwrite of module bytes alone is also rejected.
+	const late = await bundleFor('late-D1')()
 	await writePublishedBundleArtifact({
 		env,
 		kvKey: current.row.kvKey,
 		artifact: {
 			...current.artifact,
-			...(await bundleFor('late-D1')()),
+			...late,
+			modules: { ...late.modules, [linkedModule]: linkedSource },
 			dependencies: dependencies('D2'),
 		},
 	})

@@ -9,16 +9,18 @@
 import { z } from 'zod'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
-import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	listPinnedConnectionsForOrg,
 	wipePinnedConnection,
 } from '#worker/integrations/pinned-connections.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import {
+	requireMcpUser,
+	requireMcpRequest,
+} from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 
 const memberConnectionSchema = z.object({
 	credential_id: z.string(),
@@ -72,7 +74,7 @@ export const integrationMemberConnectionListCapability = defineDomainCapability(
 			)
 			const connections = await listPinnedConnectionsForOrg({
 				db: ctx.env.APP_DB,
-				pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
+				pinnedOrgId: requireMcpRequest(ctx.callerContext).org.id,
 				...(args.app_slug ? { appSlug: args.app_slug } : {}),
 			})
 			return {
@@ -139,7 +141,7 @@ export const integrationMemberConnectionRevokeCapability =
 			)
 			const [connection] = await listPinnedConnectionsForOrg({
 				db: ctx.env.APP_DB,
-				pinnedOrgId: ownerIdFromCaller(ctx.callerContext),
+				pinnedOrgId: requireMcpRequest(ctx.callerContext).org.id,
 				credentialId: args.credential_id,
 			})
 			if (!connection) {

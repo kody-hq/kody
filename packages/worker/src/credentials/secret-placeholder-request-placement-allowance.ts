@@ -9,11 +9,11 @@
  * Remove when: every secret credential row has a stored placement (null placements backfilled).
  */
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { isReservedSecretName } from '#mcp/secrets/name-guards.ts'
-import { findSecret } from '#mcp/secrets/service.ts'
+import { isReservedSecretName } from '#worker/secrets/name-guards.ts'
+import { findSecret } from '#worker/secrets/service.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import type { SecretScope } from '#mcp/secrets/types.ts'
-import type { StorageContext } from '#mcp/storage.ts'
+import type { SecretScope } from '#worker/secrets/types.ts'
+import type { StorageContext } from '#worker/storage-context.ts'
 import type { CredentialFillPlacement } from '#worker/credentials/fill-placement.ts'
 import { resolveEffectiveFillPlacement } from '#worker/credentials/fill-placement-enforcement.ts'
 import {

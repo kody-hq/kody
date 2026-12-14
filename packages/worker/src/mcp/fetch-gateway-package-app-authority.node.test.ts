@@ -1,12 +1,12 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	expandSecretPlaceholders,
 	GatewayCredentialUnavailableError,
 	isPlaceholderAuthorityFailure,
 } from '#mcp/fetch-gateway.ts'
-import { SecretPlacementError } from '#mcp/secrets/secret-placement.ts'
+import { SecretPlacementError } from '#worker/secrets/secret-placement.ts'
 import * as credentialResolution from '#worker/credentials/resolve-credential.ts'
 import { PackageAppRunsAsUnavailableError } from '#worker/package-runtime/package-app-authority.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'

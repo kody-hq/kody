@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
-import { McpCallerError } from '#mcp/caller-error.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { wrapArtifactsGitHttpError } from '#worker/repo/artifacts-git-retry.ts'

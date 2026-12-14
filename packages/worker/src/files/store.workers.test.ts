@@ -1,4 +1,7 @@
-import { openFileShareValue, sealFileShareValue } from '#mcp/secrets/crypto.ts'
+import {
+	openFileShareValue,
+	sealFileShareValue,
+} from '#worker/secrets/crypto.ts'
 import {
 	env,
 	runInDurableObject,

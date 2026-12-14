@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
-import { sealPlatformSecret } from '#mcp/secrets/crypto.ts'
+import { sealPlatformSecret } from '#worker/secrets/crypto.ts'
 import {
 	completeDevicePendingSession,
 	consumeDevicePendingSession,

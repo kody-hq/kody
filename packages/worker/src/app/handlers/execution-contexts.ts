@@ -4,7 +4,7 @@ import {
 	callCapabilityAsWebsite,
 	websiteCapabilityContext,
 } from '#app/website-capability.ts'
-import { isMcpCallerError } from '#mcp/caller-error.ts'
+import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { resolvePersonId } from '#mcp/capabilities/access/shared.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
