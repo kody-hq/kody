@@ -86,7 +86,7 @@ vi.mock('#worker/repo/artifacts.ts', () => ({
 	resolveArtifactSourceHead: mocks.resolveArtifactSourceHead,
 	resolveArtifactSourceBranchTip: mocks.resolveArtifactSourceBranchTip,
 }))
-vi.mock('#worker/app/package-merge-requests.ts', () => ({
+vi.mock('#worker/package-capabilities/package-merge-requests.ts', () => ({
 	openKodyPackageMergeRequest: mocks.openKodyPackageMergeRequest,
 	recordKodyPackageMergeRequestHistory:
 		mocks.recordKodyPackageMergeRequestHistory,

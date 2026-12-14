@@ -71,3 +71,8 @@ declare module '*/node_modules/.kody-generated/module-source-parser.mjs' {
 declare module '*/node_modules/.kody-generated/disposable-email-domains.mjs' {
 	export { disposableEmailDomainList } from './identity/disposable-email-domains-module.ts'
 }
+
+declare module '*/node_modules/.kody-generated/package-app-worker-source.mjs' {
+	/** Bundled text of `package-runtime/package-app-worker/entry.ts`. */
+	export const packageAppWorkerSource: string
+}

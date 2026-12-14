@@ -2,9 +2,20 @@
 	"$schema": "../../node_modules/nx/schemas/project-schema.json",
 	"name": "platform-worker",
 	"projectType": "application",
+	"implicitDependencies": ["worker", "@kody-internal/shared"],
 	"targets": {
 		"build": {
 			"executor": "nx:run-commands",
+			"inputs": [
+				"default",
+				"^default",
+				"{workspaceRoot}/docs/guides/**/*",
+				"{workspaceRoot}/tools/**/*",
+				"{workspaceRoot}/vite.config.ts",
+				"{workspaceRoot}/wrangler-env.ts",
+				{ "env": "CLOUDFLARE_ENV" }
+			],
+			"outputs": ["{projectRoot}/.wrangler/platform-dry-run"],
 			"options": {
 				"command": "npm run platform:build"
 			}

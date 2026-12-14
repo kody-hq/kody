@@ -9,7 +9,7 @@ import {
 	sessionRequestFor,
 	viewerCanExecutePackageApp,
 	visitSessionRequestFor,
-} from '#app/package-viewer-access.ts'
+} from '#worker/authorization/package-viewer-access.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { appListCapability } from '#mcp/capabilities/packages/app-list.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'

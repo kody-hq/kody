@@ -146,62 +146,15 @@ export async function rewriteNullPackagesInvokeErrorMessage(input: {
 }
 
 /**
- * Self-contained package-app host helpers that mirror
- * `rewriteNullPackagesInvokeErrorMessage` for fetch/realtime catch paths
- * (generated workers cannot import TypeScript modules). `enabled` is precomputed
- * at worker build from the hydrated module graph via
- * `modulesContainUnboundPackagesInvokeAccess`.
+ * Message parts the package-app sandbox wrapper
+ * (`package-app-worker/errors.ts`) uses to mirror
+ * `rewriteNullPackagesInvokeErrorMessage` on its fetch and realtime catch
+ * paths. They reach the wrapper as config data.
  */
-export function createNullPackagesInvokeRewriteHostSource(input: {
-	enabled: boolean
-}) {
-	const packagesNextStep = buildUnboundRuntimeHelperNextStep('packages')
-	const unboundHelperSuffix =
-		'The optional kody:runtime export "packages" is not bound in this execution context, which likely caused `packages.invoke` to fail.'
-	return `
-const __kodyRewriteNullPackagesInvoke = ${input.enabled ? 'true' : 'false'};
-const __kodyPackagesUnboundNextStep = ${JSON.stringify(packagesNextStep)};
-const __kodyPackagesUnboundHelperSuffix = ${JSON.stringify(unboundHelperSuffix)};
-function rewriteNullPackagesInvokeErrorMessage(originalMessage) {
-	if (!__kodyRewriteNullPackagesInvoke) return null;
-	if (
-		!/Cannot read properties of null \\(reading 'invoke'\\)/.test(
-			originalMessage,
-		)
-	) {
-		return null;
-	}
-	if (originalMessage.includes(__kodyPackagesUnboundNextStep)) return null;
-	let unboundHelper = originalMessage;
-	if (
-		!/The optional kody:runtime export "packages" is not bound in this execution context/.test(
-			originalMessage,
-		)
-	) {
-		const helperSeparator = /[.!?]\\s*$/.test(originalMessage) ? ' ' : '. ';
-		unboundHelper =
-			originalMessage + helperSeparator + __kodyPackagesUnboundHelperSuffix;
-	}
-	const nextStepSeparator = /[.!?]\\s*$/.test(unboundHelper) ? ' ' : '. ';
-	return unboundHelper + nextStepSeparator + __kodyPackagesUnboundNextStep;
-}
-function enrichUnboundPackagesInvokeError(error) {
-	const originalMessage =
-		error && typeof error.message === 'string'
-			? error.message
-			: String(error);
-	const rewrittenMessage =
-		rewriteNullPackagesInvokeErrorMessage(originalMessage);
-	if (!rewrittenMessage) return error;
-	const enriched = new Error(rewrittenMessage);
-	enriched.name =
-		error && typeof error.name === 'string' ? error.name : 'Error';
-	if (error && typeof error.stack === 'string') {
-		enriched.stack = error.stack.replace(originalMessage, rewrittenMessage);
-	}
-	return enriched;
-}
-`.trim()
+export const nullPackagesInvokeRewriteMessages = {
+	packagesUnboundNextStep: buildUnboundRuntimeHelperNextStep('packages'),
+	packagesUnboundHelperSuffix:
+		'The optional kody:runtime export "packages" is not bound in this execution context, which likely caused `packages.invoke` to fail.',
 }
 
 /**

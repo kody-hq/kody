@@ -28,6 +28,7 @@ test('ship files leave out desktop and CLI tests, markdown, and release tooling'
 		'packages/cli/skills/kody/SKILL.md',
 		'packages/cli/package.json',
 		'packages/cli/tsconfig.build.json',
+		'packages/shared/package.json',
 	])
 		assert.equal(isShipFile(file), true, file)
 	for (const file of [
@@ -264,11 +265,18 @@ test('fixture changes that ship change the fingerprint', () => {
 		const electron = repo.commit('electron bump')
 		repo.write('patches/ignore+7.0.5.patch', 'diff\n')
 		const patched = repo.commit('patch a CLI dependency')
+		repo.write('packages/shared/package.json', {
+			name: '@kody-internal/shared',
+			exports: { './*': './src/*' },
+			sideEffects: false,
+		})
+		const shared = repo.commit('change shared package metadata')
 		for (const [from, head] of [
 			[base, desktop],
 			[desktop, cli],
 			[cli, electron],
 			[electron, patched],
+			[patched, shared],
 		]) {
 			const result = inRepo(repo.dir, () => compareShipInputs(from, head))
 			assert.equal(result.changed, true)

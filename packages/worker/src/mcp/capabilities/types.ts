@@ -131,6 +131,8 @@ export type CapabilityDefinition<
 	requiredRole?: RoleName
 	/** Site-admin permission (separate from org permissions). */
 	requiredPermission?: PermissionString
+	/** Refuse calls that would defer site access and audit to a triggered actor. */
+	allowTriggeredSiteAccess?: false
 	featureFlag?: FeatureFlagKey
 	source?: CapabilitySource
 	mcpServer?: CapabilityMcpServerMetadata

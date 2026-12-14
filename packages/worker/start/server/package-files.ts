@@ -64,7 +64,7 @@ export const loadPackageFiles = createServerFn({ method: 'GET' })
 			import('../../src/app/package-files-data.ts'),
 			import('../../src/app/page-auth.ts'),
 			import('../../src/package-registry/repo.ts'),
-			import('../../src/app/package-viewer-access.ts'),
+			import('#worker/authorization/package-viewer-access.ts'),
 			import('../../src/orgs/repo.ts'),
 			import('./document-head.ts'),
 		])
