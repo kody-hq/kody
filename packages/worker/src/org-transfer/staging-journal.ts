@@ -1,3 +1,11 @@
+import {
+	orgTransferStagingAbortSources,
+	orgTransferStagingCommitSources,
+	orgTransferStagingExpirySources,
+	orgTransferStagingTerminalStates,
+	type OrgTransferStagingState,
+} from './staging-state.ts'
+
 const orgTransferFreezeMs = 5 * 60_000
 
 export function orgTransferStagingStartedAt(expiresAt: number) {
@@ -89,7 +97,7 @@ export async function abortOrgTransferStaging(
 	const aborted = await db
 		.prepare(
 			`UPDATE org_transfer_staging SET state = 'aborted'
-			 WHERE transfer_id = ? AND state = 'staging'`,
+			 WHERE transfer_id = ? AND state IN ${orgTransferStagingAbortSources}`,
 		)
 		.bind(transferId)
 		.run()
@@ -121,7 +129,7 @@ export async function resolveOrgTransferStorageHold(
 		await db
 			.prepare(
 				`UPDATE org_transfer_staging SET state = 'aborted'
-				 WHERE transfer_id = ? AND ${owner} = ? AND state = 'staging'
+				 WHERE transfer_id = ? AND ${owner} = ? AND state IN ${orgTransferStagingExpirySources}
 				   AND expires_at_ms <= unixepoch('subsec') * 1000`,
 			)
 			.bind(hold.transferId, hold.ownerId)
@@ -137,7 +145,7 @@ export async function resolveOrgTransferStorageHold(
 			   AND (
 				EXISTS (SELECT 1 FROM org_transfer_staged_resources r
 					WHERE r.transfer_id = s.transfer_id AND r.kind = 'storage' AND r.resource_key = ?)
-				OR (s.state IN ('committed', 'aborted') AND EXISTS (
+				OR (s.state IN ${orgTransferStagingTerminalStates} AND EXISTS (
 					SELECT 1 FROM json_each(s.storage_ids_json) WHERE value = ?
 				))
 			   )`,
@@ -150,7 +158,7 @@ export async function resolveOrgTransferStorageHold(
 			hold.storageId,
 			hold.storageId,
 		)
-		.first<{ state: 'staging' | 'committed' | 'aborted' | 'cleaned' }>()
+		.first<{ state: OrgTransferStagingState | 'cleaned' }>()
 	return row?.state ?? null
 }
 
@@ -163,7 +171,7 @@ export function commitOrgTransferStagingStatements(
 			.prepare(
 				`SELECT CASE WHEN NOT EXISTS (
 					SELECT 1 FROM org_transfer_staging
-					WHERE transfer_id = ? AND fingerprint = ? AND state = 'staging'
+					WHERE transfer_id = ? AND fingerprint = ? AND state IN ${orgTransferStagingCommitSources}
 					  AND verified_at_ms IS NOT NULL
 					  AND expires_at_ms > unixepoch('subsec') * 1000
 				) THEN json('org transfer staging expired or no longer active') END`,

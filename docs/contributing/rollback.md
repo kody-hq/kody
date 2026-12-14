@@ -192,6 +192,47 @@ Cross-script RPC changes keep the previous shape for one deploy, so rolling the
 caller first leaves new callees serving the old caller. Re-check health after
 each script.
 
+### Staged org transfers
+
+Stop requesting org-transfer applies through `adminCredentialTransfer`,
+`adminOrgResourceTransfer`, and `adminPackageTransfer`. There is no
+apply-specific kill switch; this is an operator pause, not an enforcement
+boundary. If it is insufficient, use a forward fix that refuses new applies at
+admission. Keep the Workflow binding, publication readers, status checks, and
+the `repo_session_cleanup` scheduled lane running. Account for every in-flight
+instance and its staging journal before rolling any transfer Worker. For
+terminated instances, wait for the hold to expire, then check that the journal
+is aborted and cleaned. Do not probe target storage before collecting janitor
+evidence; a read can finish an expired hold itself.
+
+Record the version IDs from the last successful Deploy for origin, platform,
+runtime, and jobs. Check that this tuple handles the live StorageRunner RPCs,
+job-transfer fencing, and committed artifact publication pointers. An additive
+migration alone does not make a pre-transfer tuple safe: an older reader can
+miss the transfer namespace even though its SQL still works. If an apply
+committed, use a forward fix to recover it. A Worker rollback does not revert
+ownership, storage, or the publication pointer.
+
+The janitor removes staging resources in batches; aborted artifact writes get a
+three-minute grace after hold expiry. Do not delete the remaining receipts or
+fences by age alone:
+
+- Keep a terminal `org_transfer_staging` row until cleanup has completed, no
+  publication pointer references it, and a delayed or restored Workflow or
+  StorageRunner hold cannot still use it. Preserve committed receipts needed to
+  distinguish a completed cutover from an abort.
+- Keep a publication pointer until that source and commit cannot be selected by
+  serving, pinned listings, export, retention, or restore. Retire the pointer
+  with the artifact retention lifecycle, not the staging janitor; deleting a
+  live pointer can make readers resolve old canonical artifacts.
+- Keep a `job_owner_transfer_aborts` fence until a delayed forward job-owner
+  write for that transfer is impossible, including across database restore.
+  APP_DB cleanup alone does not establish this in JOBS_DB.
+
+Terminal-row pruning is deferred until those conditions are enforced. Workflow
+status retention is not proof that cross-Worker requests or restored state
+cannot replay.
+
 ### Callee-only rollback
 
 Rolling back only `kody-platform`, `kody-runtime`, `kody-jobs` or

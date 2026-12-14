@@ -8,6 +8,11 @@ import {
 	abortOrgTransferStaging,
 	type OrgTransferJobUndo,
 } from './staging-journal.ts'
+import {
+	orgTransferStagingExpirySources,
+	orgTransferStagingTerminalStates,
+	type OrgTransferStagingState,
+} from './staging-state.ts'
 
 const artifactWriterGraceMs = 3 * 60_000
 export const orgTransferCleanupPageSize = 32
@@ -26,7 +31,7 @@ export async function cleanupOrgTransferStaging(input: {
 		await db
 			.prepare(
 				`UPDATE org_transfer_staging SET state = 'aborted'
-		 WHERE transfer_id = ? AND state = 'staging' AND expires_at_ms <= ?`,
+		 WHERE transfer_id = ? AND state IN ${orgTransferStagingExpirySources} AND expires_at_ms <= ?`,
 			)
 			.bind(transferId, now)
 			.run()
@@ -39,7 +44,7 @@ export async function cleanupOrgTransferStaging(input: {
 		.first<{
 			source_owner_id: OwnerId
 			target_owner_id: OwnerId
-			state: 'staging' | 'aborted' | 'committed'
+			state: OrgTransferStagingState
 			expires_at_ms: number
 			job_undo_json: string | null
 		}>()
@@ -140,7 +145,7 @@ export async function cleanupOrgTransferStaging(input: {
 	const finish = db
 		.prepare(
 			`UPDATE org_transfer_staging SET cleaned_at_ms = ?, job_undo_json = NULL
-		 WHERE transfer_id = ? AND state != 'staging' AND cleaned_at_ms IS NULL
+		 WHERE transfer_id = ? AND state IN ${orgTransferStagingTerminalStates} AND cleaned_at_ms IS NULL
 		  AND (state = 'committed' OR job_undo_json IS NULL)
 		  AND NOT EXISTS (SELECT 1 FROM org_transfer_staged_resources WHERE transfer_id = ?)`,
 		)

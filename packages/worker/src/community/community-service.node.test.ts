@@ -256,9 +256,9 @@ function createClaimsDb() {
 		PRIMARY KEY (owner_id, listing_id)
 	)`)
 	for (const migration of [
-		'0436-org-transfer-staging.sql',
-		'0437-org-transfer-artifacts.sql',
-		'0439-org-transfer-reconciliation.sql',
+		'0451-org-transfer-staging.sql',
+		'0452-org-transfer-artifacts.sql',
+		'0454-org-transfer-reconciliation.sql',
 	]) {
 		sqlite.exec(
 			readFileSync(
