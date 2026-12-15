@@ -11,11 +11,11 @@ import {
 import {
 	patchWorkspacePresentation,
 	presentationNoteCues,
-	publicWorkspacePresentation,
 	readWorkspacePresentation,
 	resolvePresentationReveal,
 	workspacePresentationMediaType,
 } from './workspace-presentation.ts'
+import { publicWorkspacePresentation } from './public-workspace-presentation.ts'
 
 test('concurrent edits to separate slides survive merging and checkpointing', () => {
 	const slides = ['First', 'Second'].map((title) => ({
