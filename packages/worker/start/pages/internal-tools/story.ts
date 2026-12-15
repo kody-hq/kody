@@ -1,5 +1,5 @@
 /**
- * Copy and scene data for `/internal-tools`. Present-tense Kody claims here
+ * Copy and scene data for `/for/internal-tools`. Present-tense Kody claims here
  * must match shipped behavior (see docs/guides): credentials injected at the
  * request boundary for approved hosts, package repos and publishes, Use /
  * Contribute / Manage grants, teams, publish approval, triggers, Activity,

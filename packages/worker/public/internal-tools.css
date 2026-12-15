@@ -1,5 +1,5 @@
 /*
- * /internal-tools: a scroll-told story. One rAF loop (scroll-scene.ts) writes
+ * /for/internal-tools: a scroll-told story. One rAF loop (scroll-scene.ts) writes
  * `--p` (0 → 1) on each scene root; everything below is CSS math on it.
  * Elements with a segment window carry `--a` / `--b` and derive `--t` (linear)
  * and `--e` (eased). Without JS or with reduced motion, scenes are not pinned

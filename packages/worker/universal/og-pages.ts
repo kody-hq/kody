@@ -193,7 +193,7 @@ export const publicOgPages = {
 		ogTitle: 'Internal Tools Built by AI Agents, Governed in One Place | Kody',
 		ogDescription:
 			'Developers and everyone else are building internal tools with AI agents. Kody hosts them with credentials no agent sees, access that matches your org, and a record of every run.',
-		path: '/internal-tools',
+		path: '/for/internal-tools',
 	},
 	'with-tanstack': {
 		imageTitle: 'Kody + TanStack',
