@@ -88,8 +88,9 @@ configured source, assuming the scheduled ticks run and complete.
 
 Staging checkpoints record the digests of flushed parts. Finalizing a table uses
 those digests without rereading the part bodies. A checkpoint from before
-digests were recorded backfills them once from its existing parts. The sealer
-still independently verifies the parts and writes the sealed table tips last.
+digests were recorded backfills them from its existing parts, checkpointing each
+tick's digest prefix before yielding. The sealer still independently verifies
+the parts and writes the sealed table tips last.
 
 In `dr_d1_paced_backup_tick`, use `sealProgress` to compare the frontier across
 ticks for the same day and source `binding`. Its entries report the next

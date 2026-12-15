@@ -76,7 +76,7 @@ test('legacy mid-table checkpoint backfills only its existing part digests', asy
 	).resolves.toMatchObject({ nightsSealed: 0 })
 	const key = pacedD1StagingProgressKey(day, 'kody')
 	const checkpoint = JSON.parse((await client.getText(key))!.text)
-	expect(checkpoint.partCount).toBeGreaterThan(0)
+	expect(checkpoint.partCount).toBeGreaterThan(1)
 	expect(checkpoint.partDigests).toHaveLength(checkpoint.partCount)
 	delete checkpoint.partDigests
 	await client.put(key, JSON.stringify(checkpoint))
@@ -84,15 +84,41 @@ test('legacy mid-table checkpoint backfills only its existing part digests', asy
 	const beforePointer: Array<string> = []
 	const pointer = pacedD1StagingDataKey(day, 'kody', 'items')
 	const getBytes = client.getBytes.bind(client)
+	let slow = true
 	client.getBytes = async (key) => {
-		if (!objects.has(pointer) && key.includes('.parts/'))
+		if (!objects.has(pointer) && key.includes('.parts/')) {
 			beforePointer.push(key)
+			if (slow) vi.setSystemTime(Date.now() + 65_000)
+		}
 		return getBytes(key)
 	}
+	const onPage = vi.fn()
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		vi.setSystemTime(at('01:05'))
+		await expect(
+			runD1PacedBackupTick({
+				...tick,
+				now: at('01:05'),
+				walkerOpts: { ...tick.walkerOpts, onPage },
+			}),
+		).resolves.toMatchObject({
+			nightsSealed: 0,
+			walkProgress: [{ rowsRead: 0, yieldReason: 'walk-wall-budget' }],
+		})
+		expect(onPage).not.toHaveBeenCalled()
+		const partial = JSON.parse((await client.getText(key))!.text)
+		expect(partial.partDigests).toHaveLength(1)
+		expect(partial.lastRowid).toBe(checkpoint.lastRowid)
+		expect(objects.has(pointer)).toBe(false)
+	} finally {
+		vi.useRealTimers()
+	}
+	slow = false
 	await expect(
 		runD1PacedBackupTick({
 			...tick,
-			now: at('01:05'),
+			now: at('01:10'),
 		}),
 	).resolves.toMatchObject({ nightsSealed: 1 })
 	expect(beforePointer).toEqual(

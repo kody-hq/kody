@@ -361,40 +361,36 @@ async function flushTablePart(input: {
 /**
  * Backfill digests for checkpoints written before part digests were saved.
  */
-async function readLegacyPartDigests(input: {
+async function readLegacyPartDigest(input: {
 	s3: DrBackupS3Client
 	day: string
 	databaseName: string
 	table: string
-	partCount: number
-}): Promise<NonNullable<WalkProgress['partDigests']>> {
-	const digests: NonNullable<WalkProgress['partDigests']> = []
-	for (let partIndex = 0; partIndex < input.partCount; partIndex += 1) {
-		const readDigest = async (key: string) => {
-			const bytes = await input.s3.getBytes(key)
-			if (!bytes) throw new Error(`paced D1 missing staging part ${key}`)
-			return sha256HexOfBytes(bytes)
-		}
-		digests.push({
-			data: await readDigest(
-				pacedD1StagingDataPartKey(
-					input.day,
-					input.databaseName,
-					input.table,
-					partIndex,
-				),
-			),
-			index: await readDigest(
-				pacedD1StagingIndexPartKey(
-					input.day,
-					input.databaseName,
-					input.table,
-					partIndex,
-				),
-			),
-		})
+	partIndex: number
+}): Promise<NonNullable<WalkProgress['partDigests']>[number]> {
+	const readDigest = async (key: string) => {
+		const bytes = await input.s3.getBytes(key)
+		if (!bytes) throw new Error(`paced D1 missing staging part ${key}`)
+		return sha256HexOfBytes(bytes)
 	}
-	return digests
+	return {
+		data: await readDigest(
+			pacedD1StagingDataPartKey(
+				input.day,
+				input.databaseName,
+				input.table,
+				input.partIndex,
+			),
+		),
+		index: await readDigest(
+			pacedD1StagingIndexPartKey(
+				input.day,
+				input.databaseName,
+				input.table,
+				input.partIndex,
+			),
+		),
+	}
 }
 
 async function finalizeTableParts(input: {
@@ -685,7 +681,7 @@ async function loadProgress(
 			progress.partDigests !== undefined &&
 			(!progress.currentTable ||
 				!Array.isArray(progress.partDigests) ||
-				progress.partDigests.length !== progress.partCount ||
+				progress.partDigests.length > progress.partCount ||
 				!progress.partDigests.every(
 					(part) =>
 						part &&
@@ -1288,20 +1284,28 @@ async function workSourceTick(input: {
 		return remainingTables[0] ?? null
 	}
 
-	while (true) {
-		const table = pickNext()
+	const remainingBudget = () => {
 		const elapsed = budgetElapsed()
 		const walkBudgetLeft =
 			input.timeBudgetMs -
 			(elapsed - input.priorSealElapsedMs - (sealProgress?.elapsedMs ?? 0))
 		const sealBudgetLeft = input.sealTimeBudgetMs - elapsed
-		const budgetLeft = Math.min(walkBudgetLeft, sealBudgetLeft)
-		const wallYieldReason =
-			walkBudgetLeft < sealBudgetLeft ? 'walk-wall-budget' : 'seal-wall-budget'
-		if (table && budgetLeft <= 0) {
+		return {
+			ms: Math.min(walkBudgetLeft, sealBudgetLeft),
+			reason:
+				walkBudgetLeft < sealBudgetLeft
+					? ('walk-wall-budget' as const)
+					: ('seal-wall-budget' as const),
+		}
+	}
+
+	while (true) {
+		const table = pickNext()
+		let budget = remainingBudget()
+		if (table && budget.ms <= 0) {
 			await persistProgress(input.s3, progress)
 			await persistNightMeta(input.s3, meta)
-			return yieldTick(wallYieldReason, table.name)
+			return yieldTick(budget.reason, table.name)
 		}
 
 		if (!table) {
@@ -1375,20 +1379,24 @@ async function workSourceTick(input: {
 		const summary = input.tableSummary(table.name)
 		let partCount = sameTable ? progress.partCount : 0
 		const partDigests = [...(sameTable ? (progress.partDigests ?? []) : [])]
-		if (partCount > 0 && partDigests.length === 0) {
+		if (partDigests.length < partCount) {
 			const started = Date.now()
-			partDigests.push(
-				...(await readLegacyPartDigests({
-					s3: input.s3,
-					day: input.day,
-					databaseName: input.source.name,
-					table: table.name,
-					partCount,
-				})),
-			)
+			while (partDigests.length < partCount && remainingBudget().ms > 0) {
+				partDigests.push(
+					await readLegacyPartDigest({
+						s3: input.s3,
+						day: input.day,
+						databaseName: input.source.name,
+						table: table.name,
+						partIndex: partDigests.length,
+					}),
+				)
+			}
 			progress = { ...progress, partDigests }
 			await persistProgress(input.s3, progress)
 			summary.finalizeMs += Date.now() - started
+			budget = remainingBudget()
+			if (budget.ms <= 0) return yieldTick(budget.reason, table.name)
 		}
 		const writer = createTickTableWriter()
 		const resumePrevIndexPart = resuming ? progress.prevIndexPart : 0
@@ -1546,7 +1554,7 @@ async function workSourceTick(input: {
 				: undefined,
 			opts: {
 				...hostWalkerOpts,
-				budgetMs: hostWalkerOpts.budgetMs ?? budgetLeft,
+				budgetMs: hostWalkerOpts.budgetMs ?? budget.ms,
 				budgetBytes: hostWalkerOpts.budgetBytes ?? tickByteBudget,
 				shouldStop: () =>
 					stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
@@ -1664,7 +1672,7 @@ async function workSourceTick(input: {
 				stopForByteBudget && result.yieldReason !== 'd1-backoff'
 					? 'byte-budget'
 					: result.yieldReason === 'wall-budget'
-						? wallYieldReason
+						? budget.reason
 						: result.yieldReason
 			return yieldTick(reason, table.name)
 		}
