@@ -116,6 +116,11 @@ const handWrittenSubjectMatches: Record<
 		reason:
 			'Leaves out package-subject grants: a package using a credential is not a person with access to the org.',
 	},
+	'credentials/credential-direct-grants.ts': {
+		count: 4,
+		reason:
+			'Enumerates and labels direct grant subjects for display, without resolving grants to a person.',
+	},
 	'package-transfer/credentials.ts': {
 		count: 1,
 		reason:
