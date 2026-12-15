@@ -430,6 +430,8 @@ export async function writePublishedCredentialNeeds(input: {
 				'A different credential-needs revision is pending. Retry the write.',
 			)
 		if (new TextEncoder().encode(payload).byteLength > 1_048_576) {
+			if (input.observedRevision !== undefined)
+				throw new Error('Credential needs exceed the D1 payload limit.')
 			const result = await db
 				.prepare(
 					`DELETE FROM package_app_credential_needs
@@ -466,8 +468,24 @@ export async function writePublishedCredentialNeeds(input: {
 				)
 				.bind(...scope, revision, payload, expectedRevision)
 				.run()
-			if (result.meta.changes !== 1)
-				throw new Error('Credential-needs revision changed. Retry the write.')
+			if (result.meta.changes !== 1) {
+				if (input.observedRevision !== undefined || expectedRevision !== null)
+					throw new Error('Credential-needs revision changed. Retry the write.')
+				const bootstrapSource = await runOnD1Primary(() =>
+					db
+						.prepare(
+							`SELECT 1 FROM entity_sources source
+							WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
+								${andLiveDeletedAtSql('source')}
+								AND NOT EXISTS (SELECT 1 FROM saved_packages WHERE id = source.entity_id)`,
+						)
+						.bind(input.userId, input.sourceId)
+						.first(),
+				)
+				if (!bootstrapSource)
+					throw new Error('Credential-needs revision changed. Retry the write.')
+				revision = undefined
+			}
 		}
 	}
 	await putPublishedPayload(kv, key, payload)
