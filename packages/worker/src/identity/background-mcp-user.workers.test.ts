@@ -396,6 +396,59 @@ test.each([false, true])(
 	expectTeamPublishRoute,
 )
 
+test('scheduled job attribution reloads the live stamp for a legacy person caller', async () => {
+	const db = env.APP_DB
+	await ensureUsersTestSchema({ db })
+	const email = `bg-job-person-${crypto.randomUUID()}@example.com`
+	const stableUserId = testStableUserIdFromEmail(email)
+	const username = `bgjob-${crypto.randomUUID().slice(0, 8)}`
+	await seedAccount({ db, email, username, stableUserId })
+	const personalOrgId = ownerIdFromStored(
+		testStableUserIdFromEmail(`bg-job-org-${crypto.randomUUID()}@example.com`),
+	)
+	await db
+		.prepare('UPDATE users SET personal_org_id = ? WHERE stable_user_id = ?')
+		.bind(personalOrgId, stableUserId)
+		.run()
+
+	const user = {
+		userId: personIdFromStored(stableUserId),
+		email,
+		username,
+		displayName: username,
+	}
+	const callerContext = {
+		...createMcpCallerContextWire({
+			baseUrl: 'https://example.com',
+			executionOrigin: 'background',
+			user,
+		}),
+		user,
+	}
+	await withoutBlankStampFallback(async () => {
+		await expect(
+			resolveScheduledJobRunRequestForOwner({
+				db,
+				ownerId: ownerIdFromStored(stableUserId),
+				callerContext,
+				source: {
+					kind: 'schedule',
+					jobId: 'job-1',
+					enablement: {
+						id: 'enablement-1',
+						enabler: { userId: user.userId, username },
+						role: 'owner',
+					},
+				},
+			}),
+		).resolves.toMatchObject({
+			org: { id: personalOrgId, slug: username },
+			actor: { userId: user.userId, username },
+			membership: { role: 'owner' },
+		})
+	})
+})
+
 test('background person callers still require a personal org stamp', async () => {
 	await ensureUsersTestSchema({ db: env.APP_DB })
 	const email = `bg-unstamped-${crypto.randomUUID()}@example.com`
@@ -433,6 +486,14 @@ test('background person callers still require a personal org stamp', async () =>
 			},
 		})
 		expect(wire.orgBinding).toBeNull()
+		await expect(
+			resolveScheduledJobRunRequestForOwner({
+				db: env.APP_DB,
+				ownerId: ownerIdFromStored(stableUserId),
+				callerContext: { ...wire, user: wire.user! },
+				source: { kind: 'schedule', jobId: 'job-1' },
+			}),
+		).rejects.toThrow(/Missing users\.personal_org_id/)
 		expect(() =>
 			parseMcpCallerContext(JSON.parse(JSON.stringify(wire)), {
 				kind: 'schedule',

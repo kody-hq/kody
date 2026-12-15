@@ -6,7 +6,6 @@ import { isStorageEstimateReadError } from '#worker/storage-estimate-error.ts'
 import { resolveBackgroundMcpUser } from '#worker/identity/background-mcp-user.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import {
-	backgroundTeamOrgBinding,
 	deriveRequestContext,
 	type RequestOrgBinding,
 	type RequestSource,
@@ -169,7 +168,8 @@ export async function resolveScheduledJobRunRequestForOwner(input: {
 	callerContext: PersistedJobCallerContext | null
 	source: RequestSource
 }): Promise<RequestContext | null> {
-	const storedUser = input.callerContext?.user
+	const { callerContext } = input
+	const storedUser = callerContext?.user
 	const enablement =
 		input.source.kind === 'schedule' ? input.source.enablement : undefined
 	try {
@@ -182,16 +182,21 @@ export async function resolveScheduledJobRunRequestForOwner(input: {
 			if (!binding) return null
 			return resolveScheduledJobRunRequest({ ...input, orgBinding: binding })
 		}
-		const backgroundUser =
-			storedUser?.email === '' &&
-			!storedUser.personalOrgId &&
+		if (
+			callerContext &&
+			storedUser &&
+			!storedUser.personalOrgId?.trim() &&
 			String(storedUser.userId) === String(input.ownerId)
-				? await resolveBackgroundMcpUser(input.db, input.ownerId)
-				: null
-		return resolveScheduledJobRunRequest({
-			...input,
-			orgBinding: backgroundUser?.[backgroundTeamOrgBinding],
-		})
+		) {
+			const user = await resolveBackgroundMcpUser(input.db, input.ownerId)
+			if (user.userId === storedUser.userId) {
+				return resolveScheduledJobRunRequest({
+					...input,
+					callerContext: { ...callerContext, user },
+				})
+			}
+		}
+		return resolveScheduledJobRunRequest(input)
 	} catch (error) {
 		throw markPreExecutionTransientError(error)
 	}
