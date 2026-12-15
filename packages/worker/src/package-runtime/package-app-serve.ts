@@ -935,8 +935,13 @@ function recordPackageAppDispatchTiming(
 ) {
 	if (response.webSocket || response.status === 101) return
 	const value = response.headers.get(packageAppDispatchTimingHeader)
-	const [dispatch, diagnostics, wrapperToUserFetch, wrapperPhases] =
-		value?.split(';', 4) ?? []
+	const [
+		dispatch,
+		diagnostics,
+		wrapperToUserFetch,
+		wrapperPhases,
+		childConstructedAt,
+	] = value?.split(';', 5) ?? []
 	const match = dispatch?.match(
 		/^([01]),([0-9]{1,15}),([0-9]{0,15}),([0-9]{0,15})$/,
 	)
@@ -946,6 +951,9 @@ function recordPackageAppDispatchTiming(
 	const isolateMs = Math.max(
 		0,
 		Math.min(dispatchMs, Number(childStartedAt) - startedAt),
+	)
+	const measured = diagnostics?.match(
+		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})(?:,(hit|miss)?)?$/,
 	)
 	timings.push({
 		name: 'appIsolate',
@@ -965,6 +973,17 @@ function recordPackageAppDispatchTiming(
 			name: 'appPreEntry',
 			durationMs: isolateMs - callbackMs,
 			desc: 'unattributed',
+		})
+		recordPackageAppPreEntryTimeline(timings, {
+			dispatchAt: startedAt,
+			responseAt: endedAt,
+			fetchAt: Number(childStartedAt),
+			constructAt:
+				childConstructedAt && /^[0-9]{1,15}$/.test(childConstructedAt)
+					? Number(childConstructedAt)
+					: undefined,
+			moduleToFetch: measured?.[1] ? Number(measured[1]) : undefined,
+			loaderCallback,
 		})
 	}
 	if (wrapperToUserFetch && /^[0-9]{1,15}$/.test(wrapperToUserFetch)) {
@@ -997,9 +1016,6 @@ function recordPackageAppDispatchTiming(
 			durationMs: Math.min(dispatchMs, Number(handlerMs)),
 		})
 	}
-	const measured = diagnostics?.match(
-		/^([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15}),([0-9]{0,15})(?:,(hit|miss)?)?$/,
-	)
 	if (cold === '1' && !measured?.[1]) {
 		timings.push({
 			name: 'appModuleToFetch',
@@ -1027,6 +1043,85 @@ function recordPackageAppDispatchTiming(
 			}
 		}
 	}
+}
+
+function recordPackageAppPreEntryTimeline(
+	timings: Array<ServerTimingEntry>,
+	{
+		dispatchAt,
+		responseAt,
+		fetchAt,
+		constructAt,
+		moduleToFetch,
+		loaderCallback,
+	}: {
+		dispatchAt: number
+		responseAt: number
+		fetchAt: number
+		constructAt?: number
+		moduleToFetch?: number
+		loaderCallback?: { start?: number; end?: number }
+	},
+) {
+	if (
+		!constructAt ||
+		constructAt < dispatchAt ||
+		constructAt > fetchAt ||
+		fetchAt > responseAt
+	) {
+		return
+	}
+	const moduleAt =
+		moduleToFetch === undefined ? undefined : fetchAt - moduleToFetch
+	const observedModuleAt =
+		moduleAt !== undefined && moduleAt >= dispatchAt && moduleAt <= constructAt
+			? moduleAt
+			: undefined
+	const firstChildAt = observedModuleAt ?? constructAt
+	const childBoundary =
+		observedModuleAt === undefined ? 'constructor' : 'module'
+	const { start, end } = loaderCallback ?? {}
+	if (
+		start !== undefined &&
+		end !== undefined &&
+		start <= end &&
+		start <= firstChildAt &&
+		end >= dispatchAt
+	) {
+		const callbackStart = Math.max(dispatchAt, start)
+		const callbackEnd = Math.min(firstChildAt, end)
+		timings.push(
+			{
+				name: 'appDispatchToLoaderCallback',
+				durationMs: callbackStart - dispatchAt,
+			},
+			{
+				name: 'appLoaderCallbackInDispatch',
+				durationMs: callbackEnd - callbackStart,
+			},
+			{
+				name: 'appLoaderCallbackToChild',
+				durationMs: firstChildAt - callbackEnd,
+				desc: childBoundary,
+			},
+		)
+	} else {
+		timings.push({
+			name: 'appDispatchToChild',
+			durationMs: firstChildAt - dispatchAt,
+			desc: childBoundary,
+		})
+	}
+	if (observedModuleAt !== undefined) {
+		timings.push({
+			name: 'appChildModuleToConstruct',
+			durationMs: constructAt - observedModuleAt,
+		})
+	}
+	timings.push({
+		name: 'appChildConstructToFetch',
+		durationMs: fetchAt - constructAt,
+	})
 }
 
 /**
