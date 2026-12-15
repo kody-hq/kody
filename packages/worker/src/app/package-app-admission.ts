@@ -123,18 +123,17 @@ export async function readPackageAppAdmission(input: {
 						AND ${servedPackageCapabilityApprovalFilterSql}
 					ORDER BY ${servedPackageCapabilityApprovalOrderSql}
 					LIMIT 1
-				)
-				${
-					record
-						? `SELECT cached.admission_json AS cached_admission,
+				)`
+		const admission = record
+			? `SELECT cached.admission_json AS cached_admission,
 					cached.host_org_id AS cached_owner_id, cached.package_id AS cached_package_id,
 					cached.source_id AS cached_source_id, live.*
 					FROM (SELECT 1) LEFT JOIN cached ON 1
 					LEFT JOIN (${live}) live ON cached.admission_json IS NULL`
-						: live
-				}`
+			: live
 		const sql = record?.projectArtifacts
-			? `SELECT admitted.*, (
+			? `${statement}, admitted AS (${admission})
+			SELECT admitted.*, (
 				SELECT json_object('revision', n.revision, 'epoch', n.epoch, 'hostname', (
 					SELECT ch.hostname FROM package_app_custom_hostnames ch
 					JOIN orgs live_owner ON live_owner.id = p.user_id${andActiveOrgSql('live_owner')}
@@ -154,8 +153,8 @@ export async function readPackageAppAdmission(input: {
 					AND n.published_commit = COALESCE(admitted.approved_commit,
 						CASE WHEN json_valid(admitted.cached_admission)
 							THEN json_extract(admitted.cached_admission, '$.approved_commit') END)
-			) AS live_artifacts FROM (${statement}) admitted`
-			: statement
+			) AS live_artifacts FROM admitted`
+			: `${statement} ${admission}`
 		return runOnD1Primary(() =>
 			input.db
 				.prepare(sql)
