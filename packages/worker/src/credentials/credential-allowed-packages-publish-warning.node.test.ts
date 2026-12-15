@@ -1,15 +1,20 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { createInlinePublishHeavyWork } from '#worker/repo/publish-work.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	buildCredentialAllowedPackagesPublishWarningNotice,
 	buildCredentialAllowedPackagesPublishWarnings,
-	collectLiteralUserSecretNames,
 	filesForPackageSourceRoot,
 } from './credential-allowed-packages-publish-warning.ts'
-import { scanPackageCredentials } from './credential-inventory-scan.ts'
+import {
+	collectLiteralUserSecretNames,
+	scanPackageCredentials,
+} from './credential-inventory-scan.ts'
+import * as inventoryScanner from './credential-inventory-scan.ts'
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
 const userId = ownerIdFromStored('org-owner')
@@ -116,7 +121,10 @@ test('collectLiteralUserSecretNames skips package/session scopes and integration
 			},
 		},
 	})
-	expect(collectLiteralUserSecretNames(scan)).toEqual(['SLOT_KEY', 'USER_KEY'])
+	expect(collectLiteralUserSecretNames(scan, scan.slots)).toEqual([
+		'SLOT_KEY',
+		'USER_KEY',
+	])
 })
 
 test('builder warns when the package is not on a non-empty allowed list', async () => {
@@ -181,6 +189,72 @@ test('builder stays quiet when the list is empty or already includes the package
 		}),
 	).resolves.toBeNull()
 })
+
+test.each([
+	{ allowedPackages: ['pkg-other'], warns: true },
+	{ allowedPackages: ['pkg-demo'], warns: false },
+])(
+	'publish notices use the checked inventory without a second scan (warns=$warns)',
+	async ({ allowedPackages, warns }) => {
+		const { env } = seedEnv({
+			allowedPackages,
+			packages: [{ id: 'pkg-demo', name: '@owner/demo', kodyId: 'demo' }],
+			secretName: 'DEMO_KEY',
+		})
+		const source = {
+			id: 'source-pkg-demo',
+			entity_kind: 'package',
+			entity_id: 'pkg-demo',
+			user_id: userId,
+			source_root: 'packages/demo',
+		} as EntitySourceRow
+		const files = packageFiles('DEMO_KEY')
+		const work = createInlinePublishHeavyWork({
+			env: env as Env,
+			userId,
+			publishedFilesSourceRoot: source.source_root,
+			publishedFiles: Object.fromEntries(
+				Object.entries(files).map(([path, content]) => [
+					`packages/demo/${path}`,
+					content,
+				]),
+			),
+		})
+		const scan = vi.spyOn(inventoryScanner, 'scanPackageCredentials')
+		try {
+			const checks = await work.runChecks({
+				mode: 'authoring',
+				baseUrl,
+				manifestPath: 'packages/demo/package.json',
+				sourceRoot: source.source_root,
+				requirePackageDocs: false,
+				typecheckRanOffWorker: true,
+				deferBundleCheckToRebuild: true,
+			})
+			expect(checks).toMatchObject({
+				ok: true,
+				literalUserSecretNames: ['DEMO_KEY'],
+			})
+			expect(scan).toHaveBeenCalled()
+			scan.mockClear()
+
+			const notices = await work.loadNotices({
+				source,
+				nextCommit: 'commit-new',
+				baseUrl,
+				literalUserSecretNames: checks.literalUserSecretNames,
+			})
+			if (warns) {
+				expect(notices.allowedPackagesPublishNotice).toContain('DEMO_KEY')
+			} else {
+				expect(notices.allowedPackagesPublishNotice).toBeNull()
+			}
+			expect(scan).not.toHaveBeenCalled()
+		} finally {
+			scan.mockRestore()
+		}
+	},
+)
 
 test('filesForPackageSourceRoot strips strictly with no fallback', () => {
 	const nested = filesForPackageSourceRoot(

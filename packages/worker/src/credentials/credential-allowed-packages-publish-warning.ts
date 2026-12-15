@@ -13,8 +13,8 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
+	collectLiteralUserSecretNames,
 	scanPackageCredentials,
-	type PackageCredentialScan,
 } from '#worker/credentials/credential-inventory-scan.ts'
 import {
 	type PackageCredentialSlotKind,
@@ -84,29 +84,6 @@ function formatCredentialAllowedPackagesPublishWarnings(
 		.join('\n\n')
 }
 
-/**
- * Literal user-scope secret names the package fills (placeholders, secret
- * slots, and secretJwtSign names). Computed names are not in the scan
- * references and are skipped silently.
- */
-export function collectLiteralUserSecretNames(
-	scan: PackageCredentialScan,
-): Array<string> {
-	const names = new Set<string>()
-	for (const reference of scan.references) {
-		if (reference.nameKind !== 'secret') continue
-		if (reference.scope === 'package' || reference.scope === 'session') continue
-		names.add(reference.name)
-	}
-	for (const slot of scan.slots) {
-		if (slot.kind === 'secret') names.add(slot.name)
-	}
-	for (const name of scan.jwtSignSecretNames) {
-		names.add(name)
-	}
-	return [...names].sort((left, right) => left.localeCompare(right))
-}
-
 function resolveAllowedPackagesListEntries(input: {
 	allowedPackages: ReadonlyArray<string>
 	packagesById: ReadonlyMap<
@@ -143,6 +120,7 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
+	literalUserSecretNames?: ReadonlyArray<string>
 }): Promise<string | null> {
 	try {
 		const warnings = await buildCredentialAllowedPackagesPublishWarnings(input)
@@ -159,8 +137,8 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 
 /**
  * Resolve the saved package then build the notice. Lookup and scan
- * failures are reported and tolerated, so a transient D1 error never fails
- * publish or save.
+ * failures leave the notice unevaluated (undefined), unlike an evaluated
+ * result with no warning (null).
  */
 export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
@@ -171,14 +149,15 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-}): Promise<string | null> {
+	literalUserSecretNames?: ReadonlyArray<string>
+}): Promise<string | null | undefined> {
 	try {
 		const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 			userId: input.userId,
 			packageId: input.packageId,
 		})
-		if (!savedPackage) return null
-		return await buildCredentialAllowedPackagesPublishWarningNotice({
+		if (!savedPackage) return undefined
+		const warnings = await evaluateCredentialAllowedPackagesPublishWarnings({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
@@ -189,13 +168,17 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 			files: input.files,
 			sourceRoot: input.sourceRoot,
 			slots: input.slots,
+			...(input.literalUserSecretNames === undefined
+				? {}
+				: { literalUserSecretNames: input.literalUserSecretNames }),
 		})
+		return formatCredentialAllowedPackagesPublishWarnings(warnings)
 	} catch (error) {
 		reportHandledError(
 			'load-credential-allowed-packages-publish-warning-notice',
 			error,
 		)
-		return null
+		return undefined
 	}
 }
 
@@ -223,7 +206,7 @@ export function filesForPackageSourceRoot(
 	)
 }
 
-export async function buildCredentialAllowedPackagesPublishWarnings(input: {
+type CredentialAllowedPackagesPublishWarningsInput = {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	baseUrl: string
 	userId: OwnerId
@@ -234,90 +217,14 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-}): Promise<Array<CredentialAllowedPackagesPublishWarning>> {
+	literalUserSecretNames?: ReadonlyArray<string>
+}
+
+export async function buildCredentialAllowedPackagesPublishWarnings(
+	input: CredentialAllowedPackagesPublishWarningsInput,
+): Promise<Array<CredentialAllowedPackagesPublishWarning>> {
 	try {
-		const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
-		let scan: PackageCredentialScan
-		try {
-			scan = await scanPackageCredentials({
-				files: scopedFiles,
-				slots:
-					input.slots ??
-					readDeclaredCredentialSlots(scopedFiles['package.json']),
-			})
-		} catch (error) {
-			reportHandledError(
-				'build-credential-allowed-packages-publish-warnings-scan',
-				error,
-			)
-			return []
-		}
-		const secretNames = collectLiteralUserSecretNames(scan)
-		if (secretNames.length === 0) return []
-
-		const storageContext = {
-			sessionId: null,
-			appId: null,
-			packageId: input.packageId,
-			storageId: null,
-		}
-		const mismatched: Array<{
-			name: string
-			allowedPackages: Array<string>
-		}> = []
-		for (const name of secretNames) {
-			const found = await findSecret({
-				env: input.env,
-				userId: input.userId,
-				name,
-				scope: 'user',
-				storageContext,
-			})
-			if (!found.found || found.scope !== 'user') continue
-			if (found.allowedPackages.length === 0) continue
-			if (found.allowedPackages.includes(input.packageId)) continue
-			mismatched.push({ name, allowedPackages: found.allowedPackages })
-		}
-		if (mismatched.length === 0) return []
-
-		const allowedIds = [
-			...new Set(mismatched.flatMap((entry) => entry.allowedPackages)),
-		]
-		const packages = await listSavedPackagesByIds(input.env.APP_DB, {
-			userId: input.userId,
-			packageIds: allowedIds,
-		})
-		const packagesById = new Map(
-			packages.map((saved) => [
-				saved.id,
-				{ id: saved.id, name: saved.name, kodyId: saved.kodyId },
-			]),
-		)
-
-		const orgSlug = await resolveSecretPageOrgSlug({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			orgSlug: input.orgSlug,
-		})
-		if (!orgSlug) return []
-
-		return mismatched.map((entry) => ({
-			credentialName: entry.name,
-			allowedEntries: resolveAllowedPackagesListEntries({
-				allowedPackages: entry.allowedPackages,
-				packagesById,
-			}),
-			packageDisplayName: input.packageDisplayName,
-			approvalUrl: buildSecretPackageApprovalUrl({
-				baseUrl: input.baseUrl,
-				orgSlug,
-				name: entry.name,
-				scope: 'user',
-				packageId: input.packageId,
-				kodyId: input.kodyId,
-				storageContext,
-			}),
-		}))
+		return await evaluateCredentialAllowedPackagesPublishWarnings(input)
 	} catch (error) {
 		reportHandledError(
 			'build-credential-allowed-packages-publish-warnings',
@@ -325,6 +232,86 @@ export async function buildCredentialAllowedPackagesPublishWarnings(input: {
 		)
 		return []
 	}
+}
+
+async function evaluateCredentialAllowedPackagesPublishWarnings(
+	input: CredentialAllowedPackagesPublishWarningsInput,
+): Promise<Array<CredentialAllowedPackagesPublishWarning>> {
+	let secretNames = input.literalUserSecretNames
+	if (secretNames === undefined) {
+		const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
+		const scan = await scanPackageCredentials({
+			files: scopedFiles,
+			slots:
+				input.slots ?? readDeclaredCredentialSlots(scopedFiles['package.json']),
+		})
+		secretNames = collectLiteralUserSecretNames(scan, scan.slots)
+	}
+	if (secretNames.length === 0) return []
+
+	const storageContext = {
+		sessionId: null,
+		appId: null,
+		packageId: input.packageId,
+		storageId: null,
+	}
+	const mismatched: Array<{
+		name: string
+		allowedPackages: Array<string>
+	}> = []
+	for (const name of secretNames) {
+		const found = await findSecret({
+			env: input.env,
+			userId: input.userId,
+			name,
+			scope: 'user',
+			storageContext,
+		})
+		if (!found.found || found.scope !== 'user') continue
+		if (found.allowedPackages.length === 0) continue
+		if (found.allowedPackages.includes(input.packageId)) continue
+		mismatched.push({ name, allowedPackages: found.allowedPackages })
+	}
+	if (mismatched.length === 0) return []
+
+	const allowedIds = [
+		...new Set(mismatched.flatMap((entry) => entry.allowedPackages)),
+	]
+	const packages = await listSavedPackagesByIds(input.env.APP_DB, {
+		userId: input.userId,
+		packageIds: allowedIds,
+	})
+	const packagesById = new Map(
+		packages.map((saved) => [
+			saved.id,
+			{ id: saved.id, name: saved.name, kodyId: saved.kodyId },
+		]),
+	)
+
+	const orgSlug = await resolveSecretPageOrgSlug({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		orgSlug: input.orgSlug,
+	})
+	if (!orgSlug) return []
+
+	return mismatched.map((entry) => ({
+		credentialName: entry.name,
+		allowedEntries: resolveAllowedPackagesListEntries({
+			allowedPackages: entry.allowedPackages,
+			packagesById,
+		}),
+		packageDisplayName: input.packageDisplayName,
+		approvalUrl: buildSecretPackageApprovalUrl({
+			baseUrl: input.baseUrl,
+			orgSlug,
+			name: entry.name,
+			scope: 'user',
+			packageId: input.packageId,
+			kodyId: input.kodyId,
+			storageContext,
+		}),
+	}))
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

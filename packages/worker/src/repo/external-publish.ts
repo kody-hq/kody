@@ -682,6 +682,7 @@ export async function publishFromExternalRef(input: {
 			source,
 			nextCommit: input.newCommit,
 			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
+			literalUserSecretNames: checks.literalUserSecretNames,
 			...(checks.manifest?.kody?.credentials
 				? { slots: checks.manifest.kody.credentials }
 				: {}),
@@ -695,9 +696,9 @@ export async function publishFromExternalRef(input: {
 			? { credential_supplier_alias_notice: supplierAliasNotice }
 			: {}),
 		...(secretMountCompat ? { secret_mount_compat: secretMountCompat } : {}),
-		...(allowedPackagesPublishNotice
-			? { allowed_packages_publish_notice: allowedPackagesPublishNotice }
-			: {}),
+		...(allowedPackagesPublishNotice === undefined
+			? {}
+			: { allowed_packages_publish_notice: allowedPackagesPublishNotice }),
 	}
 	if (sameCommitRepublish) {
 		// Same tip: the pointer already serves this commit, so skip lock and

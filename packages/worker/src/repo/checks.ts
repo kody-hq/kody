@@ -190,6 +190,7 @@ export type RepoCheckRunResult =
 			results: Array<RepoCheckResult>
 			manifest: AuthoredPackageJson
 			sourceFiles: Record<string, string>
+			literalUserSecretNames?: Array<string>
 	  }
 	| {
 			ok: false
@@ -247,6 +248,7 @@ function toRepoCheckRunResult(input: {
 	results: Array<RepoCheckResult>
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
+	literalUserSecretNames?: Array<string> | undefined
 }): RepoCheckRunResult {
 	const ok = input.results.every((result) => result.ok)
 	if (ok) {
@@ -255,6 +257,9 @@ function toRepoCheckRunResult(input: {
 			results: input.results,
 			manifest: input.manifest,
 			sourceFiles: input.sourceFiles,
+			...(input.literalUserSecretNames === undefined
+				? {}
+				: { literalUserSecretNames: input.literalUserSecretNames }),
 		}
 	}
 	return {
@@ -2895,6 +2900,7 @@ export async function runRepoChecks(input: {
 		results,
 		manifest,
 		sourceFiles,
+		literalUserSecretNames: credentialPatternCheck.literalUserSecretNames,
 	})
 }
 
