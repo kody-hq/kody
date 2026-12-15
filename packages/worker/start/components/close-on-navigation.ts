@@ -1,5 +1,5 @@
 import { useRouter } from '@tanstack/react-router'
-import { useCallback, type RefObject } from 'react'
+import { useCallback, type MouseEvent, type RefObject } from 'react'
 
 /**
  * Ref callback that runs `close` with the node after each navigation that
@@ -31,4 +31,35 @@ export function useCloseOnNavigation<T extends Element>(
 
 export function closeDetails(details: HTMLDetailsElement) {
 	details.open = false
+}
+
+export function mobileNavigationLink(event: MouseEvent<HTMLElement>) {
+	if (
+		event.defaultPrevented ||
+		event.button !== 0 ||
+		event.metaKey ||
+		event.altKey ||
+		event.ctrlKey ||
+		event.shiftKey ||
+		!(event.target instanceof Element)
+	) {
+		return null
+	}
+	const link = event.target.closest<HTMLAnchorElement>('a[href]')
+	if (
+		!link ||
+		!event.currentTarget.contains(link) ||
+		(link.target && link.target !== '_self') ||
+		link.hasAttribute('download')
+	) {
+		return null
+	}
+	if (link.href === link.ownerDocument.location.href) event.preventDefault()
+	return link
+}
+
+export function closeDetailsOnLinkClick(event: MouseEvent<HTMLDetailsElement>) {
+	if (!mobileNavigationLink(event)) return
+	closeDetails(event.currentTarget)
+	event.currentTarget.querySelector('summary')?.focus({ preventScroll: true })
 }

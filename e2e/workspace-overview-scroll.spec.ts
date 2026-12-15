@@ -82,6 +82,24 @@ for (const viewport of viewports) {
 		expect(cold.mainTop).toBeGreaterThanOrEqual(0)
 		expect(cold.mainTop).toBeLessThan(viewport.height / 2)
 
+		const mobileMenu = page.locator('[data-account-navigation] > details')
+		if (viewport.name === 'mobile') {
+			const toggle = mobileMenu.locator('summary')
+			const active = mobileMenu.getByRole('link', { name: 'Overview' })
+			const documentStart = await page.evaluate(() => performance.timeOrigin)
+			await toggle.click()
+			await expect(active).toHaveAttribute('aria-current', 'page')
+			expect(await readScroll(page)).toEqual(cold)
+			await active.click()
+			await expect(mobileMenu).toHaveJSProperty('open', false)
+			await expect(toggle).toBeFocused()
+			await expect(page).toHaveURL(overview)
+			expect(await page.evaluate(() => performance.timeOrigin)).toBe(
+				documentStart,
+			)
+			expect(await readScroll(page)).toEqual(cold)
+		}
+
 		// Entering Overview from a scrolled workspace page must not keep the offset.
 		await page.goto(`/@${user.username}/-/credentials/new?kind=secret`)
 		await waitForClientHydration(page)
@@ -99,6 +117,7 @@ for (const viewport of viewports) {
 				.first()
 			await menu.locator('summary').click()
 			await menu.locator(`nav a[href="${overview}"]`).click()
+			await expect(menu).toHaveJSProperty('open', false)
 		} else {
 			await page.locator(`a[href="${overview}"]:visible`).first().click()
 		}

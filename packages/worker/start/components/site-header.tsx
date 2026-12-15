@@ -9,8 +9,12 @@ import { BrandContextMenu } from './brand-context-menu.tsx'
 import { FeaturesMenu } from './features-menu.tsx'
 import { KodyMark } from './kody-mark.tsx'
 import { SiteLink } from './site-link.tsx'
-import { lazy, Suspense, useState } from 'react'
-import { useCloseOnNavigation } from './close-on-navigation.ts'
+import { lazy, Suspense, useRef, useState } from 'react'
+import {
+	closeDetails,
+	mobileNavigationLink,
+	useCloseOnNavigation,
+} from './close-on-navigation.ts'
 import type { OrganizationSession } from './org-switcher.tsx'
 import {
 	colors,
@@ -67,6 +71,7 @@ const menuPanelId = 'site-menu'
 
 export function SiteHeader(props: SiteHeaderProps) {
 	const [menuOpen, setMenuOpen] = useState(false)
+	const menuToggle = useRef<HTMLButtonElement>(null)
 	const personal = props.organizationSession?.organizations.find(
 		(org) => org.personal,
 	)
@@ -208,6 +213,7 @@ export function SiteHeader(props: SiteHeaderProps) {
 					variant="secondary"
 					iconOnly
 					type="button"
+					ref={menuToggle}
 					popoverTarget={menuPanelId}
 					aria-label="Menu"
 					aria-expanded={menuOpen ? 'true' : 'false'}
@@ -225,6 +231,16 @@ export function SiteHeader(props: SiteHeaderProps) {
 					id={menuPanelId}
 					popover="auto"
 					css={menuPanelCss}
+					onClickCapture={(event) => {
+						const link = mobileNavigationLink(event)
+						if (!link) return
+						const submenu = link.closest('details')
+						if (submenu && event.currentTarget.contains(submenu)) {
+							closeDetails(submenu)
+						}
+						dismissOpenPopoverPanel(event.currentTarget)
+						menuToggle.current?.focus({ preventScroll: true })
+					}}
 					onToggle={(event) => onMenuToggle(event.nativeEvent)}
 				>
 					<div css={menuGroupCss}>

@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import {
 	closeDetails,
+	closeDetailsOnLinkClick,
 	useCloseOnNavigation,
 } from '../components/close-on-navigation.ts'
 import type { CSSObject } from '@emotion/react'
@@ -185,6 +186,7 @@ const accountMobileNavLinkCss: CSSObject = {
 
 const accountMobileMenuCss: CSSObject = {
 	display: 'none',
+	position: 'relative',
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.75rem',
 	background: colors.surface,
@@ -205,11 +207,21 @@ const accountMobileMenuCss: CSSObject = {
 		flex: 'none',
 		color: colors.textMuted,
 	},
-	'& > nav': {
+	'& > div': {
+		position: 'absolute',
+		top: '100%',
+		insetInline: 0,
+		zIndex: 1,
+		maxHeight: '65dvh',
+		overflowY: 'auto',
+		border: `1px solid ${colors.border}`,
+		borderRadius: '0.75rem',
+		background: colors.surface,
+	},
+	'& nav': {
 		display: 'grid',
 		gap: '0.1rem',
 		padding: `${spacing.sm} ${spacing.sm} ${spacing.sm}`,
-		borderTop: `1px solid ${colors.border}`,
 	},
 	[accountManagementNarrowMq]: {
 		display: 'block',
@@ -296,7 +308,11 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 						{renderRailGroups(props.groups, accountNavLinkCss)}
 					</div>
 				</nav>
-				<details css={accountMobileMenuCss} ref={closeOnNavigation}>
+				<details
+					css={accountMobileMenuCss}
+					ref={closeOnNavigation}
+					onClickCapture={closeDetailsOnLinkClick}
+				>
 					<summary>
 						{renderIcon('menu', { size: '1.05em' })}
 						<span>
@@ -306,16 +322,18 @@ export function AccountManagementLinkNav(props: AccountManagementLinkNavProps) {
 							<span css={accountMobileMenuCurrentCss}>{current.label}</span>
 						) : null}
 					</summary>
-					<nav aria-label={props.label}>
-						{showDrawerSwitcher && props.workspaceSwitcher ? (
-							<WorkspaceSwitcher
-								{...props.workspaceSwitcher}
-								placement="drawer"
-							/>
-						) : null}
-						{renderRailGroups(props.groups, accountMobileNavLinkCss)}
-					</nav>
-					{props.mobileFooter}
+					<div>
+						<nav aria-label={props.label}>
+							{showDrawerSwitcher && props.workspaceSwitcher ? (
+								<WorkspaceSwitcher
+									{...props.workspaceSwitcher}
+									placement="drawer"
+								/>
+							) : null}
+							{renderRailGroups(props.groups, accountMobileNavLinkCss)}
+						</nav>
+						{props.mobileFooter}
+					</div>
 				</details>
 			</>
 		)

@@ -2,6 +2,7 @@
 import { stackCss } from '../components/layout.tsx'
 import {
 	closeDetails,
+	closeDetailsOnLinkClick,
 	useCloseOnNavigation,
 } from '../components/close-on-navigation.ts'
 import { SiteLink } from '../components/site-link.tsx'
@@ -59,7 +60,11 @@ function DocsShell(input: {
 					{renderDocsNavSections(current, currentSection, isAdmin)}
 				</nav>
 			</aside>
-			<details css={docsMobileMenuCss} ref={closeOnNavigation}>
+			<details
+				css={docsMobileMenuCss}
+				ref={closeOnNavigation}
+				onClickCapture={closeDetailsOnLinkClick}
+			>
 				<summary>
 					{renderIcon('menu', { size: '1.05em' })}
 					<span>Docs</span>
@@ -298,6 +303,7 @@ const docsNavSectionCss = {
 
 const docsMobileMenuCss = {
 	display: 'none',
+	position: 'relative',
 	margin: `clamp(${spacing.lg}, 4vw, ${spacing.xl}) 0 0`,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.75rem',
@@ -321,10 +327,18 @@ const docsMobileMenuCss = {
 	},
 	overflow: 'visible' as const,
 	'& > nav': {
+		position: 'absolute',
+		top: '100%',
+		insetInline: 0,
+		zIndex: 1,
+		maxHeight: '65dvh',
+		overflowY: 'auto',
+		border: `1px solid ${colors.border}`,
+		borderRadius: '0.75rem',
+		background: colors.surface,
 		paddingBlock: `${spacing.sm} ${spacing.sm}`,
 		paddingRight: spacing.sm,
 		paddingLeft: docsNavScrollerInset,
-		borderTop: `1px solid ${colors.border}`,
 	},
 	'& h2 a': {
 		display: 'inline-flex',
