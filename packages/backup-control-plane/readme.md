@@ -6,7 +6,7 @@ drills, and runs graduated production restore. It is intentionally separate from
 application cron and does not use `DynamicCallableWorkflow`.
 
 D1 data is captured by the paced lane in the production worker (`d1-paced/...`).
-The full seal (hourly `:45` cron and the `kody-production-seal-day` Workflow)
+The full seal (15-minute cron and the `kody-production-seal-day` Workflow)
 requires each `D1_PACED_SOURCES` sealed paced night and signs a schema-v3 full
 manifest that lists them under `d1Paced`. See
 [docs/contributing/disaster-recovery.md](../../docs/contributing/disaster-recovery.md).
@@ -37,7 +37,7 @@ it must never appear in Wrangler config, logs, manifests, evidence, or signed
 URLs.
 
 The operator **Seal day** action enqueues workflow `kody-production-seal-day`
-(instance id `seal-day-<day>`) and redirects to `/seal-status`. The hourly
+(instance id `seal-day-<day>`) and redirects to `/seal-status`. The scheduled
 `sealRecentCompleteDays` scan is a synchronous `sealFullBackupDay` call.
 
 ## Deploy
