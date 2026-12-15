@@ -1724,6 +1724,7 @@ test('anonymous serving overlaps breaker and template reads with the manifest bu
 	const reads: Array<string> = []
 	let readsBeforeManifestResolved: Array<string> | undefined
 	const loader = { get: vi.fn(), load: vi.fn() }
+	const template = Promise.withResolvers<null>()
 	const now = Date.now()
 	const mutableEnv = env as unknown as {
 		BUNDLE_ARTIFACTS_KV: unknown
@@ -1738,7 +1739,7 @@ test('anonymous serving overlaps breaker and template reads with the manifest bu
 				readsBeforeManifestResolved = reads.slice()
 				return manifest
 			}
-			if (key === templateKey) throw new Error('Unused template read failed')
+			if (key === templateKey) return template.promise
 			if (key === breakerKey) {
 				return {
 					v: 1,
@@ -1777,6 +1778,7 @@ test('anonymous serving overlaps breaker and template reads with the manifest bu
 		expect(loader.get).not.toHaveBeenCalled()
 		expect(loader.load).not.toHaveBeenCalled()
 	} finally {
+		template.resolve(null)
 		mutableEnv.BUNDLE_ARTIFACTS_KV = realKv
 		mutableEnv.APP_LOADER = realLoader
 		resetIsolateState()
@@ -2020,6 +2022,31 @@ function interceptAdmission(
 		},
 	}
 }
+
+test('an admission error starts neither app preparation nor the loader', async () => {
+	const { db, wildcard, invalidate } = await seedAdmissionRefreshFixture()
+	const error = new Error('admission read failed')
+	const get = vi.fn()
+	const load = vi.fn()
+	const readArtifact = vi.fn()
+	try {
+		await expect(
+			handlePackageAppOriginRequest(new Request(wildcard), {
+				...env,
+				APP_DB: interceptAdmission(db, () => {
+					throw error
+				}),
+				BUNDLE_ARTIFACTS_KV: { get: readArtifact } as unknown as KVNamespace,
+				APP_LOADER: { get, load } as unknown as Env['APP_LOADER'],
+			}),
+		).rejects.toThrow(error)
+		expect(readArtifact).not.toHaveBeenCalled()
+		expect(get).not.toHaveBeenCalled()
+		expect(load).not.toHaveBeenCalled()
+	} finally {
+		invalidate()
+	}
+})
 
 test('an admission snapshot read before approval invalidation cannot restore the revoked approval', async () => {
 	const { db, publicApp, invalidate, asset, wildcard } =

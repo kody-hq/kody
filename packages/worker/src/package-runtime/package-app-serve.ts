@@ -1912,6 +1912,8 @@ async function servePackageAppRequestWithId(input: {
 						publishedCommit,
 						sourceRead,
 						manifest: manifestRead,
+						prefetchRootLocation:
+							!visitor && request.method === 'GET' && Boolean(anonymousCommit),
 						serverTiming,
 						runtime: {
 							servingUsername: packagePath.username,
