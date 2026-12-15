@@ -1,9 +1,9 @@
 {
-	"commit": "7bf35794c949f71c4a1611180608330c60f893c6",
+	"commit": "826ec9b5bbdd0a0b81be2490dd88d436c189e66d",
 	"versions": {
-		"platform": "6240bcd5-9fee-42d2-bf46-fae3bf624270",
-		"runtime": "865890d7-af45-4036-96eb-154556563657",
-		"origin": "9f54e361-65eb-4550-9560-b23931162f11"
+		"platform": "358bd71f-b0f9-483b-ad52-9b9f2ccfa8d3",
+		"runtime": "957007f4-4b29-42e5-8ff6-9865cb5a5b92",
+		"origin": "d7116117-1ea9-4ccf-aa11-1819803e028f"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "7d211f39936a529021181bdec1de310f266ba7f8:0448-package-merge-request-upstream-absorb.sql",
