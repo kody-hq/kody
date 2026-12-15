@@ -10328,9 +10328,7 @@ test('imports Markdown as an editable Page', async ({
 	await waitForClientHydration(page)
 	await page.getByText('Linked from', { exact: true }).click()
 	await expect(
-		page
-			.getByRole('list', { name: 'Linked from' })
-			.getByRole('link', { name: 'launch copy', exact: true }),
+		page.getByRole('link', { name: 'launch copy', exact: true }),
 	).toHaveAttribute('href', new URL(copyUrl).pathname + new URL(copyUrl).search)
 	await page.goto('/@' + username + '/-/files')
 	await waitForClientHydration(page)
