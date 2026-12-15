@@ -1,9 +1,7 @@
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import {
-	userMeterDailyCounterRetentionDays,
-	type UserMeterDailyTrendResult,
-} from '#worker/entitlements/user-meter-do.ts'
+import type { UserMeterDailyTrendResult } from '#worker/entitlements/user-meter-do.ts'
+import { userMeterDailyCounterRetentionDays } from '#worker/entitlements/user-meter-retention.ts'
 import {
 	type UserMeterEnv,
 	userMeterRpc,

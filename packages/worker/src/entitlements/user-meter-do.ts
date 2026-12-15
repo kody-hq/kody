@@ -30,14 +30,7 @@ import {
 	isDailyEntitlementResource,
 	type DailyEntitlementResource,
 } from '#universal/plans.ts'
-
-/**
- * Retention window for UserMeter daily rows (`daily_counters`,
- * `inbound_delivery_claims`, and `dynamic_worker_days`). Enforcement needs
- * today and, for execute/outbound, the current UTC week (Monday–Sunday).
- * Fourteen days covers that week plus a second week of recent history.
- */
-export const userMeterDailyCounterRetentionDays = 14
+import { userMeterDailyCounterRetentionDays } from './user-meter-retention.ts'
 
 const metaSchemaVersionKey = 'schema_version'
 /** Bump when initializeSchema DDL changes; warm objects skip DDL. */

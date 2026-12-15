@@ -60,7 +60,7 @@ export async function buildAppWorker(
 		assert(main.bytes < 12_000_000)
 		for (const input of Object.keys(main.inputs)) {
 			assert(
-				!/packages\/worker\/src\/runtime-worker\.ts$|capability-manifest\.generated\.mjs$|@univerjs\/engine-render|typescript\/lib\/typescript\.js/.test(
+				!/packages\/worker\/src\/(?:runtime-worker|entitlements\/user-meter-do)\.ts$|capability-manifest\.generated\.mjs$|@univerjs\/engine-render|typescript\/lib\/typescript\.js/.test(
 					input,
 				),
 				input,
