@@ -20,7 +20,6 @@ import {
 	type DailyEntitlementResource,
 } from '#universal/plans.ts'
 import {
-	userMeterDailyCounterRetentionDays,
 	userMeterMirrorUpdatedAtToken,
 	type UserMeterDailyTrendCounterRow,
 	type UserMeterDailyTrendUniqueWorkerDayRow,
@@ -28,6 +27,7 @@ import {
 	type UserMeterStorageBytesState,
 	type UserMeterWriteLeaseEntry,
 } from '#worker/entitlements/user-meter-do.ts'
+import { userMeterDailyCounterRetentionDays } from '#worker/entitlements/user-meter-retention.ts'
 
 type MeterRow = { count: number; revision: number }
 type StorageRow = { bytes: number; revision: number; updatedAt: string }

@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
-import { userMeterDailyCounterRetentionDays } from '#worker/entitlements/user-meter-do.ts'
+import { userMeterDailyCounterRetentionDays } from '#worker/entitlements/user-meter-retention.ts'
 import {
 	readAccountUsageTrend,
 	usageTrendMonthHistoryMonths,
