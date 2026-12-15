@@ -93,6 +93,32 @@ test('gallery account menus open the sample picker', async ({ page }) => {
 	).toBeVisible()
 })
 
+test('gallery mobile header closes the Features submenu and restores focus', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.goto('/dev/ui#site-header')
+	await waitForClientHydration(page)
+	const header = page.locator('[data-ui-gallery-section="site-header"]')
+	const toggle = header.getByRole('button', { name: 'Menu', exact: true })
+	const panel = header.locator('#site-menu')
+	const features = panel.locator('details').filter({ hasText: 'Features' })
+	await toggle.click()
+	await features.locator('summary').click()
+	const link = features.getByRole('link', { name: 'Explore all features' })
+	await expect(link).toBeVisible()
+	if (pinnedBrowserEndpoint()) {
+		await expect(panel).toHaveScreenshot('gallery-site-header-menu-mobile.png')
+	}
+	await link.evaluate((element) => {
+		element.setAttribute('href', window.location.href)
+	})
+	await link.click()
+	await expect(features).toHaveJSProperty('open', false)
+	await expect(panel).toBeHidden()
+	await expect(toggle).toBeFocused()
+})
+
 test.describe('Dialog', () => {
 	test.beforeEach(async ({ page }) => {
 		await page.emulateMedia({ reducedMotion: 'reduce' })
