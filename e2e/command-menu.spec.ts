@@ -5,6 +5,7 @@ import {
 	waitForClientHydration,
 } from './playwright-utils.ts'
 import { saveKeyThroughUi } from './account-fixtures.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 
@@ -142,6 +143,73 @@ test('resource search finds a saved credential without exposing its value', asyn
 	await search.press('Enter')
 	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/credentials/`))
 	await expect(dialog).not.toBeVisible()
+})
+
+test('Community packages follow workspace results and can be hidden across reloads', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(90_000)
+	const id = Date.now()
+	const user = await seedE2eUser({ email: `finder-${id}@example.com` })
+	const publisher = await seedE2eUser({ email: `publisher-${id}@example.com` })
+	const term = `example-${id}`
+	const ownPackage = `${term}-workspace`
+	const listing = `${term}-community`
+	executeE2eD1Command(`
+		INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, is_private)
+		SELECT '${ownPackage}', id, '@${user.username}/${ownPackage}', '${ownPackage}', '', 'source-${ownPackage}', 1
+		FROM orgs WHERE slug = '${user.username}';
+		INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, is_private)
+		SELECT '${listing}', id, '@${publisher.username}/${listing}', '${listing}', '', 'source-${listing}', 0
+		FROM orgs WHERE slug = '${publisher.username}';
+		INSERT INTO community_listings (id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit)
+		SELECT 'listing-${listing}', user_id, id, source_id, kody_id, name, 'Example listing', 'MIT', 'example-commit'
+		FROM saved_packages WHERE id = '${listing}';
+	`)
+	await login({ ...user, mode: 'login' })
+	await page.goto('/account')
+	await waitForClientHydration(page)
+	const trigger = page.getByRole('button', {
+		name: 'Search and commands',
+		exact: true,
+	})
+	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
+	const search = dialog.getByRole('combobox', { name: 'Search Kody' })
+	const toggle = dialog.getByRole('button', { name: 'Community packages' })
+	const group = dialog.getByRole('group', { name: 'Community', exact: true })
+	const options = dialog.getByRole('listbox').getByRole('option')
+	await trigger.click()
+	await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+	await search.fill(`repo: ${term}`)
+	const result = group.getByRole('option')
+	await expect(result).toContainText(`@${publisher.username}/${listing}`)
+	await expect(
+		result.getByText(`@${publisher.username}`, { exact: true }),
+	).toBeVisible()
+	await expect(options.first()).toContainText(ownPackage)
+
+	await toggle.click()
+	await expect(group).not.toBeVisible()
+	await page.reload()
+	await waitForClientHydration(page)
+	await trigger.click()
+	await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+	await search.fill(`repo: ${term}`)
+	await expect(options).toHaveCount(1)
+	await expect(group).not.toBeVisible()
+
+	await toggle.click()
+	await search.fill(`@${publisher.username}/${listing}`)
+	await expect(result).toBeVisible()
+	await result.click()
+	await expect(page).toHaveURL(
+		new RegExp(`/@${publisher.username}/${listing}$`),
+	)
+	await expect(
+		page.getByText('Example listing', { exact: true }).first(),
+	).toBeVisible()
 })
 
 test('custom shortcuts detect conflicts, survive reload, and work with a narrow menu', async ({
