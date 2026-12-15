@@ -4,6 +4,7 @@ import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	createPromiseLruCacheByBinding,
@@ -367,13 +368,40 @@ export function buildPublishedCredentialNeedsKvKey(input: {
 	return `${credentialNeedsPrefix}:v${credentialNeedsVersion}:${input.sourceId}:${input.publishedCommit}`
 }
 
-export async function writePublishedCredentialNeeds(input: {
+export async function hasCompletePublishedCredentialNeeds(input: {
 	env: Env
-	userId?: string
+	userId: string
 	sourceId: string
 	publishedCommit: string
-	needs: unknown
 }) {
+	const row = await runOnD1Primary(() =>
+		input.env.APP_DB.prepare(
+			`SELECT 1 FROM package_app_credential_needs needs
+			JOIN entity_sources source ON source.id = needs.source_id
+				AND source.user_id = needs.org_id AND source.entity_id = needs.package_id
+				AND source.entity_kind = 'package'${andLiveDeletedAtSql('source')}
+			JOIN saved_packages package ON package.id = needs.package_id
+				AND package.user_id = needs.org_id AND package.source_id = source.id${andLiveDeletedAtSql('package')}
+			WHERE needs.org_id = ? AND needs.source_id = ? AND needs.published_commit = ?
+				AND needs.complete = 1`,
+		)
+			.bind(input.userId, input.sourceId, input.publishedCommit)
+			.first(),
+	)
+	return row !== null
+}
+
+export async function writePublishedCredentialNeeds(
+	input: {
+		env: Env
+		sourceId: string
+		publishedCommit: string
+		needs: unknown
+	} & (
+		| { userId?: string; refreshIncomplete?: undefined }
+		| { userId: string; refreshIncomplete: true }
+	),
+) {
 	const kv = getBundleArtifactsKv(input.env)
 	const key = buildPublishedCredentialNeedsKvKey(input)
 	const payload = JSON.stringify(input.needs)
@@ -382,6 +410,7 @@ export async function writePublishedCredentialNeeds(input: {
 	if (input.userId) {
 		const scope = [input.userId, input.sourceId, input.publishedCommit] as const
 		if (new TextEncoder().encode(payload).byteLength > 1_048_576) {
+			if (input.refreshIncomplete) return false
 			await db
 				.prepare(
 					`DELETE FROM package_app_credential_needs
@@ -391,7 +420,7 @@ export async function writePublishedCredentialNeeds(input: {
 				.run()
 		} else {
 			revision = crypto.randomUUID()
-			await db
+			const result = await db
 				.prepare(
 					`INSERT INTO package_app_credential_needs
 						(org_id, package_id, source_id, published_commit, epoch, revision, payload_json, complete)
@@ -405,10 +434,12 @@ export async function writePublishedCredentialNeeds(input: {
 						${andLiveDeletedAtSql('source')}
 					ON CONFLICT (org_id, package_id, source_id, published_commit) DO UPDATE
 					SET epoch = excluded.epoch, revision = excluded.revision,
-						payload_json = excluded.payload_json, complete = 0`,
+						payload_json = excluded.payload_json, complete = 0
+						${input.refreshIncomplete ? 'WHERE package_app_credential_needs.complete = 0' : ''}`,
 				)
 				.bind(...scope, revision, payload)
 				.run()
+			if (input.refreshIncomplete && result.meta.changes === 0) return false
 		}
 	}
 	await putPublishedPayload(kv, key, payload)
@@ -422,6 +453,7 @@ export async function writePublishedCredentialNeeds(input: {
 			.bind(input.userId, input.sourceId, input.publishedCommit, revision)
 			.run()
 	}
+	return true
 }
 
 /** The stored closure as written, or null when that publish stored none. */

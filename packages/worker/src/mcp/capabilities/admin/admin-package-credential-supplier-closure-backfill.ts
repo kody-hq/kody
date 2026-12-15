@@ -4,6 +4,7 @@ import { packageSourceFiles } from '#worker/credentials/credential-needs-closure
 import { readStoredCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
+	hasCompletePublishedCredentialNeeds,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -169,7 +170,23 @@ async function repairVersion({
 			...(supplier === 'executor' ? { required } : {}),
 		})
 	}
-	if (patch.size === 0) return 'skipped'
+	if (patch.size === 0) {
+		const complete = await attempt(() =>
+			hasCompletePublishedCredentialNeeds(input),
+		)
+		if (complete.kind === 'failure') return 'closureReadError'
+		if (complete.value) return 'skipped'
+		if (dryRun) return 'wouldUpdate'
+		const write = await attempt(() =>
+			writePublishedCredentialNeeds({
+				...input,
+				needs: raw,
+				refreshIncomplete: true,
+			}),
+		)
+		if (write.kind === 'failure') return 'writeError'
+		return write.value ? 'updated' : 'skipped'
+	}
 	// An own need can absorb the same key from a dependency without keeping
 	// its provenance. Only a dependency-free source proves the patch is safe.
 	const source = storedSource ?? (await attempt(readSource))
@@ -339,7 +356,7 @@ export const adminPackageCredentialSupplierClosureBackfillCapability =
 		idempotent: true,
 		name: 'adminPackageCredentialSupplierClosureBackfill',
 		description:
-			'Repairs missing supplier fields in existing serving and latest credential closures using stored manifests only. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.',
+			'Repairs missing supplier fields in existing serving and latest credential closures using stored manifests, and refreshes D1 revisions for matching closures without a complete row. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.',
 		keywords: ['admin', 'credentials', 'closure', 'supplier', 'backfill'],
 		inputSchema: z.object({
 			cursor: count.default(0),
