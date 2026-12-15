@@ -40,6 +40,13 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 	const response = await page.goto(`/@${user.username}/-/execution-contexts`)
 	expect(response?.status()).toBe(200)
 	await waitForClientHydration(page)
+	const question = 'What is an execution context?'
+	await page.getByRole('button', { name: question }).click()
+	const explainer = page.getByRole('dialog', { name: question })
+	await expect(
+		explainer.getByRole('link', { name: 'Execution contexts' }),
+	).toHaveAttribute('href', '/docs/execution-contexts')
+	await page.keyboard.press('Escape')
 	await page.getByRole('link', { name: 'Audit machine', exact: true }).click()
 	await expect(page).toHaveURL(new RegExp(`/execution-contexts/${contextId}$`))
 	await expect(
