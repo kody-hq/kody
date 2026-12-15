@@ -173,6 +173,47 @@ test('capability approval hides raw ids in a collapsed Details disclosure and dr
 	expect(details).toContain('aria-label="Copy Package storage ID (chart-kit)"')
 })
 
+test('an approved capability set offers an agent prompt instead of another approval', async () => {
+	const data = loaderData()
+	const main = beforeDetails(
+		await render(
+			loaderData({
+				package: { ...data.package, isInternetVisible: true },
+				fingerprintMatchesApproval: true,
+				review: { ...data.review, previousCommit: publishedCommit },
+			}),
+		),
+	)
+	expect(main).toContain('Package capabilities')
+	expect(main).toContain('Already approved')
+	expect(main).toContain('These capabilities are already approved for ')
+	expect(main).toContain('@kody/mau-chart')
+	expect(main).toContain('Copy prompt for your agent')
+	expect(main).not.toContain('data-testid="package-approve-capabilities"')
+})
+
+test('a held publish or pending app access still needs approval with a matching fingerprint', async () => {
+	const data = loaderData()
+	const approved = loaderData({
+		fingerprintMatchesApproval: true,
+		review: { ...data.review, previousCommit: publishedCommit },
+	})
+	const held = await render({
+		...approved,
+		package: { ...data.package, isInternetVisible: true },
+		review: { ...approved.review, isHeld: true },
+	})
+	expect(held).toContain('Re-approve capability set')
+	expect(held).not.toContain('Copy prompt for your agent')
+	const appAccess = await render({
+		...approved,
+		appAccessReview: { status: 'pending', reasons: [] },
+	})
+	expect(appAccess).toContain('data-testid="package-approve-capabilities"')
+	expect(appAccess).toContain('Approve app access')
+	expect(appAccess).not.toContain('Copy prompt for your agent')
+})
+
 test('held capability review shows added hosts, changed app access, and removals without showing resource IDs', async () => {
 	const data = loaderData()
 	const previousCommit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -541,7 +582,8 @@ test('credential-needs-only copy wins over an already internet-visible package',
 
 	expect(html).toContain('Approve credential needs')
 	expect(html).toContain('The previously published version can use these.')
-	expect(html).not.toContain('This capability set is already approved')
+	expect(html).not.toContain('These capabilities are already approved for ')
+	expect(html).not.toContain('Copy prompt for your agent')
 	expect(html).not.toContain('2026-10-16T04:36:41Z')
 	expect(html).not.toContain(
 		'It is internet-visible, so requests from anyone can run code that uses it.',
@@ -854,6 +896,7 @@ test('a go-public request folds into the capability Approve as one decision', as
 		'Check what this package can use, then approve once. That turns on internet-visible serving.',
 	)
 	expect(alreadyPinned).toContain('Approve and make internet-visible')
+	expect(alreadyPinned).not.toContain('Copy prompt for your agent')
 	expect(alreadyPinned).not.toContain('That records the capability set')
 	const approve = html.slice(
 		html.indexOf('data-testid="package-approve-capabilities"'),
