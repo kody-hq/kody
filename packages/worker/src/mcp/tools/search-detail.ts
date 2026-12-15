@@ -6,8 +6,7 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { callerHasRole } from '#mcp/capabilities/access-control.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
-import { importGuideCatalog } from '#worker/guide-catalog-modules.ts'
-import { resolveVisibleCatalogGuide } from '#worker/guides/resolve-catalog-guide.ts'
+import { loadVisibleGuide } from '#worker/guide-catalog-modules.ts'
 import {
 	getJoinedIntegration,
 	toJoinedIntegrationConfig,
@@ -98,10 +97,9 @@ export async function resolveEntityDetail(input: {
 	}
 
 	if (ref.type === 'guide') {
-		const { guides } = await importGuideCatalog()
 		// Entity lookup: catalog id, slug, or a merged-doc alias.
 		const includeAdmin = callerHasRole(input.callerContext, 'admin')
-		const { guide, aliasSection } = resolveVisibleCatalogGuide(guides, ref.id, {
+		const { guide, aliasSection } = await loadVisibleGuide(ref.id, {
 			includeAdmin,
 		})
 		const section = ref.section ?? aliasSection
