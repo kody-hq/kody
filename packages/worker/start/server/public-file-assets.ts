@@ -105,7 +105,7 @@ export async function publicFileAssetHttp({
 			const deckId = z.uuid().parse(query.get('deck'))
 			const [{ resolvePublicFileScope }, { fileRoomRpc }] = await Promise.all([
 				import('../../src/files/public-links.ts'),
-				import('../../src/files/room.ts'),
+				import('../../src/files/room-client.ts'),
 			])
 			const { ownerId } = await resolvePublicFileScope(
 				env,

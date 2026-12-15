@@ -27,7 +27,7 @@ async function memberPresentation(data: {
 	] = await Promise.all([
 		import('./mutation-context.ts'),
 		import('../../src/files/collaboration-access.ts'),
-		import('../../src/files/room.ts'),
+		import('../../src/files/room-client.ts'),
 		import('../../src/files/client.ts'),
 	])
 	return withWebsiteRead(
@@ -140,7 +140,7 @@ export const loadPublicPresentationPosition = createServerFn({ method: 'GET' })
 		] = await Promise.all([
 			import('./request-env.ts'),
 			import('../../src/files/public-links.ts'),
-			import('../../src/files/room.ts'),
+			import('../../src/files/room-client.ts'),
 			import('@tanstack/react-start/server'),
 			import('#universal/workspace-presentation.ts'),
 		])

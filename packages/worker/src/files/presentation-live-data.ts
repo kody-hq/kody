@@ -11,7 +11,7 @@ import {
 } from '#universal/workspace-presentation.ts'
 import { fileCollaborationAccess } from './collaboration-access.ts'
 import { fileStoreRpc } from './client.ts'
-import { fileRoomRpc } from './room.ts'
+import { fileRoomRpc } from './room-client.ts'
 
 export async function readPresentationLiveData(
 	env: Env,
