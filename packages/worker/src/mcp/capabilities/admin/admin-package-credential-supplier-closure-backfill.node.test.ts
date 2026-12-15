@@ -9,6 +9,8 @@ import {
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
+	readPublishedCredentialNeedsRevision,
+	writePublishedCredentialNeeds,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { adminPackageCredentialSupplierClosureBackfillCapability } from './admin-package-credential-supplier-closure-backfill.ts'
 
@@ -97,8 +99,86 @@ function setupBackfill() {
 		store.set(key, JSON.stringify(needs))
 		return key
 	}
-	return { db, repair, put, remove, store, seedVersion }
+	return { db, repair, put, remove, store, seedVersion, env: context.env }
 }
+
+test('a stale refresh cannot take over a newer pending repair', async () => {
+	const { db, env, put, store, seedVersion } = setupBackfill()
+	const artifact = {
+		env,
+		userId: 'owner',
+		sourceId: 'source',
+		publishedCommit: 'latest',
+	}
+	const old = [{ supplier: 'publisher' }]
+	const repaired = [{ supplier: 'executor' }]
+	const key = seedVersion('latest', {}, old)
+	await writePublishedCredentialNeeds({ ...artifact, needs: old })
+	const observedRevision = await readPublishedCredentialNeedsRevision(artifact)
+	const resume = Promise.withResolvers<void>()
+	const pending = Promise.withResolvers<void>()
+	put.mockImplementationOnce(async () => {
+		pending.resolve()
+		await resume.promise
+		store.set(key, JSON.stringify(repaired))
+	})
+	const repair = writePublishedCredentialNeeds({
+		...artifact,
+		needs: repaired,
+		observedRevision,
+	})
+	try {
+		await pending.promise
+		await expect(
+			writePublishedCredentialNeeds({
+				...artifact,
+				needs: old,
+				observedRevision,
+			}),
+		).rejects.toThrow('Credential-needs revision changed.')
+		const latest = await readPublishedCredentialNeedsRevision(artifact)
+		expect(latest).toMatchObject({
+			complete: 0,
+			payload_json: JSON.stringify(repaired),
+		})
+		await expect(
+			writePublishedCredentialNeeds({
+				...artifact,
+				needs: old,
+				observedRevision: latest,
+			}),
+		).rejects.toThrow('A different credential-needs revision is pending.')
+		expect(store.get(key)).toBe(JSON.stringify(old))
+	} finally {
+		resume.resolve()
+		await repair
+	}
+	expect(
+		db.prepare('SELECT complete FROM package_app_credential_needs').get(),
+	).toMatchObject({ complete: 1 })
+	expect(store.get(key)).toBe(JSON.stringify(repaired))
+})
+
+test('a revision lost during the legacy write is not reported as complete', async () => {
+	const { db, env, put } = setupBackfill()
+	put.mockImplementationOnce(async () => {
+		db.exec("UPDATE package_app_credential_needs SET revision = 'superseded'")
+	})
+	await expect(
+		writePublishedCredentialNeeds({
+			env,
+			userId: 'owner',
+			sourceId: 'source',
+			publishedCommit: 'latest',
+			needs: [],
+		}),
+	).rejects.toThrow('Credential-needs revision changed before completion.')
+	expect(
+		db
+			.prepare('SELECT revision, complete FROM package_app_credential_needs')
+			.get(),
+	).toMatchObject({ revision: 'superseded', complete: 0 })
+})
 
 test('dry-run changes nothing, apply repairs only incomplete closures, and rerunning is a no-op', async () => {
 	const { db, repair, put, remove, store, seedVersion } = setupBackfill()

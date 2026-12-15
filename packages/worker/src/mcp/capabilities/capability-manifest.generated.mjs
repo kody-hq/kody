@@ -16986,6 +16986,11 @@ export const capabilityManifest = {
 								"minimum": 0,
 								"maximum": 9007199254740991
 							},
+							"pendingRevision": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
 							"totalLegacy": {
 								"type": "integer",
 								"minimum": 0,
@@ -17021,6 +17026,7 @@ export const capabilityManifest = {
 						"required": [
 							"totalScanned",
 							"alreadyStored",
+							"pendingRevision",
 							"totalLegacy",
 							"backfillable",
 							"noSnapshot",
@@ -17031,7 +17037,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialNeedsBackfillInput = {\n\t/** Defaults to dryRun. */\n\tmode?: \"dryRun\" | \"apply\"\n\t/** Opaque nextCursor returned by this mode. */\n\tcursor?: string\n\t/** Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10. */\n\tlimit?: number\n\t/** Exact stable owner IDs and saved package IDs. Omit to scan all packages. */\n\ttargets?: Array<{\n\townerId: string\n\tpackageId: string\n}>\n}",
-					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\tpendingRevision: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "adminCredentialNeedsBackfillIdentify",

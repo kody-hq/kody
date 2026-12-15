@@ -368,7 +368,7 @@ export function buildPublishedCredentialNeedsKvKey(input: {
 	return `${credentialNeedsPrefix}:v${credentialNeedsVersion}:${input.sourceId}:${input.publishedCommit}`
 }
 
-export async function hasCurrentPublishedCredentialNeeds(input: {
+export async function readPublishedCredentialNeedsRevision(input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -376,34 +376,40 @@ export async function hasCurrentPublishedCredentialNeeds(input: {
 }) {
 	const row = await runOnD1Primary(() =>
 		input.env.APP_DB.prepare(
-			`SELECT 1 FROM package_app_credential_needs needs
+			`SELECT needs.revision, needs.payload_json, needs.complete,
+				(needs.complete = 1 AND needs.epoch = rollout.epoch) AS current
+			FROM package_app_credential_needs needs
 			JOIN entity_sources source ON source.id = needs.source_id
 				AND source.user_id = needs.org_id AND source.entity_id = needs.package_id
 				AND source.entity_kind = 'package'${andLiveDeletedAtSql('source')}
 			JOIN saved_packages package ON package.id = needs.package_id
 				AND package.user_id = needs.org_id AND package.source_id = source.id${andLiveDeletedAtSql('package')}
 			JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
-				AND needs.epoch = rollout.epoch
-			WHERE needs.org_id = ? AND needs.source_id = ? AND needs.published_commit = ?
-				AND needs.complete = 1`,
+			WHERE needs.org_id = ? AND needs.source_id = ? AND needs.published_commit = ?`,
 		)
 			.bind(input.userId, input.sourceId, input.publishedCommit)
-			.first(),
+			.first<{
+				revision: string
+				payload_json: string
+				complete: number
+				current: number
+			}>(),
 	)
-	return row !== null
+	return row
 }
 
-export async function writePublishedCredentialNeeds(
-	input: {
-		env: Env
-		sourceId: string
-		publishedCommit: string
-		needs: unknown
-	} & (
-		| { userId?: string; refreshStale?: undefined }
-		| { userId: string; refreshStale: true }
-	),
-) {
+export type PublishedCredentialNeedsRevision = Awaited<
+	ReturnType<typeof readPublishedCredentialNeedsRevision>
+>
+
+export async function writePublishedCredentialNeeds(input: {
+	env: Env
+	sourceId: string
+	publishedCommit: string
+	needs: unknown
+	userId?: string
+	observedRevision?: PublishedCredentialNeedsRevision
+}) {
 	const kv = getBundleArtifactsKv(input.env)
 	const key = buildPublishedCredentialNeedsKvKey(input)
 	const payload = JSON.stringify(input.needs)
@@ -411,15 +417,28 @@ export async function writePublishedCredentialNeeds(
 	let revision: string | undefined
 	if (input.userId) {
 		const scope = [input.userId, input.sourceId, input.publishedCommit] as const
+		const observed =
+			input.observedRevision === undefined
+				? await readPublishedCredentialNeedsRevision({
+						...input,
+						userId: input.userId,
+					})
+				: input.observedRevision
+		const expectedRevision = observed?.revision ?? null
+		if (observed?.complete === 0 && observed.payload_json !== payload)
+			throw new Error(
+				'A different credential-needs revision is pending. Retry the write.',
+			)
 		if (new TextEncoder().encode(payload).byteLength > 1_048_576) {
-			if (input.refreshStale) return false
-			await db
+			const result = await db
 				.prepare(
 					`DELETE FROM package_app_credential_needs
-					WHERE org_id = ?1 AND source_id = ?2 AND published_commit = ?3`,
+					WHERE org_id = ?1 AND source_id = ?2 AND published_commit = ?3 AND revision = ?4`,
 				)
-				.bind(...scope)
+				.bind(...scope, expectedRevision)
 				.run()
+			if (expectedRevision !== null && result.meta.changes !== 1)
+				throw new Error('Credential-needs revision changed. Retry the write.')
 		} else {
 			revision = crypto.randomUUID()
 			const result = await db
@@ -434,33 +453,38 @@ export async function writePublishedCredentialNeeds(
 					JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
 					WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
 						${andLiveDeletedAtSql('source')}
+						AND (?6 IS NULL OR EXISTS (
+							SELECT 1 FROM package_app_credential_needs previous
+							WHERE previous.org_id = source.user_id AND previous.package_id = package.id
+								AND previous.source_id = source.id AND previous.published_commit = ?3
+								AND previous.revision = ?6
+						))
 					ON CONFLICT (org_id, package_id, source_id, published_commit) DO UPDATE
 					SET epoch = excluded.epoch, revision = excluded.revision,
 						payload_json = excluded.payload_json, complete = 0
-						${
-							input.refreshStale
-								? `WHERE package_app_credential_needs.complete = 0
-							OR package_app_credential_needs.epoch <> excluded.epoch`
-								: ''
-						}`,
+					WHERE package_app_credential_needs.revision = ?6`,
 				)
-				.bind(...scope, revision, payload)
+				.bind(...scope, revision, payload, expectedRevision)
 				.run()
-			if (input.refreshStale && result.meta.changes === 0) return false
+			if (result.meta.changes !== 1)
+				throw new Error('Credential-needs revision changed. Retry the write.')
 		}
 	}
 	await putPublishedPayload(kv, key, payload)
 	packageAppCredentialNeedsCache.for(kv).delete(key)
 	if (revision) {
-		await db
+		const result = await db
 			.prepare(
 				`UPDATE package_app_credential_needs SET complete = 1
 				WHERE org_id = ? AND source_id = ? AND published_commit = ? AND revision = ?`,
 			)
 			.bind(input.userId, input.sourceId, input.publishedCommit, revision)
 			.run()
+		if (result.meta.changes !== 1)
+			throw new Error(
+				'Credential-needs revision changed before completion. Retry the write.',
+			)
 	}
-	return true
 }
 
 /** The stored closure as written, or null when that publish stored none. */

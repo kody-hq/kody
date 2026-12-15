@@ -15,7 +15,7 @@ import {
 	servedPackageCapabilityApprovalOrderSql,
 } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import {
-	hasCurrentPublishedCredentialNeeds,
+	readPublishedCredentialNeedsRevision,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -202,6 +202,7 @@ export async function runCredentialNeedsBackfill(input: {
 	const counts = {
 		totalScanned: page.length,
 		alreadyStored: 0,
+		pendingRevision: 0,
 		totalLegacy: 0,
 		backfillable: 0,
 		noSnapshot: 0,
@@ -218,23 +219,21 @@ export async function runCredentialNeedsBackfill(input: {
 			publishedCommit: row.published_commit,
 		}
 		try {
+			const observedRevision =
+				await readPublishedCredentialNeedsRevision(artifact)
 			const stored = await readPublishedCredentialNeeds(artifact)
 			if (stored !== null) {
-				if (
-					mode === 'dryRun' ||
-					(await hasCurrentPublishedCredentialNeeds(artifact))
-				) {
+				if (observedRevision?.current) {
 					counts.alreadyStored++
-				} else if (
+				} else {
+					counts.pendingRevision++
+					if (mode === 'dryRun') continue
 					await writePublishedCredentialNeeds({
 						...artifact,
 						needs: stored,
-						refreshStale: true,
+						observedRevision,
 					})
-				) {
 					counts.written++
-				} else {
-					counts.alreadyStored++
 				}
 				continue
 			}
@@ -267,20 +266,15 @@ export async function runCredentialNeedsBackfill(input: {
 					'Published credential needs conflict with a dependency.',
 				)
 			}
+			const latestRevision =
+				await readPublishedCredentialNeedsRevision(artifact)
 			const latest = await readPublishedCredentialNeeds(artifact)
-			if (latest !== null) {
-				if (await hasCurrentPublishedCredentialNeeds(artifact)) continue
-				if (
-					!(await writePublishedCredentialNeeds({
-						...artifact,
-						needs: latest,
-						refreshStale: true,
-					}))
-				)
-					continue
-			} else {
-				await writePublishedCredentialNeeds({ ...artifact, needs })
-			}
+			if (latest !== null && latestRevision?.current) continue
+			await writePublishedCredentialNeeds({
+				...artifact,
+				needs: latest ?? needs,
+				observedRevision: latestRevision,
+			})
 			counts.written++
 		} catch (error) {
 			reportHandledError('credential-needs-backfill-version', error)

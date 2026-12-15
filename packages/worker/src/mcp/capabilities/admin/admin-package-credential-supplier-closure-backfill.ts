@@ -4,7 +4,8 @@ import { packageSourceFiles } from '#worker/credentials/credential-needs-closure
 import { readStoredCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
-	hasCurrentPublishedCredentialNeeds,
+	readPublishedCredentialNeedsRevision,
+	type PublishedCredentialNeedsRevision,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -85,6 +86,7 @@ async function repairVersion({
 	dryRun,
 	raw,
 	stored,
+	observedRevision,
 	readManifestSnapshot,
 	readSource,
 }: {
@@ -92,6 +94,7 @@ async function repairVersion({
 	dryRun: boolean
 	raw: Array<unknown>
 	stored: NonNullable<ReturnType<typeof readStoredCredentialNeeds>>
+	observedRevision: PublishedCredentialNeedsRevision
 	readManifestSnapshot: () => ReturnType<
 		typeof readPublishedSourceManifestSnapshot
 	>
@@ -171,21 +174,17 @@ async function repairVersion({
 		})
 	}
 	if (patch.size === 0) {
-		const complete = await attempt(() =>
-			hasCurrentPublishedCredentialNeeds(input),
-		)
-		if (complete.kind === 'failure') return 'closureReadError'
-		if (complete.value) return 'skipped'
+		if (observedRevision?.current) return 'skipped'
 		if (dryRun) return 'wouldUpdate'
 		const write = await attempt(() =>
 			writePublishedCredentialNeeds({
 				...input,
 				needs: raw,
-				refreshStale: true,
+				observedRevision,
 			}),
 		)
 		if (write.kind === 'failure') return 'writeError'
-		return write.value ? 'updated' : 'skipped'
+		return 'updated'
 	}
 	// An own need can absorb the same key from a dependency without keeping
 	// its provenance. Only a dependency-free source proves the patch is safe.
@@ -207,7 +206,7 @@ async function repairVersion({
 		return fields ? { ...entry, ...fields } : entry
 	})
 	const write = await attempt(() =>
-		writePublishedCredentialNeeds({ ...input, needs }),
+		writePublishedCredentialNeeds({ ...input, needs, observedRevision }),
 	)
 	return write.kind === 'failure' ? 'writeError' : 'updated'
 }
@@ -219,6 +218,10 @@ async function inspectVersion(
 	outcome: RepairOutcome
 	supplierMismatch?: boolean | null
 }> {
+	const revision = await attempt(() =>
+		readPublishedCredentialNeedsRevision(input),
+	)
+	if (revision.kind === 'failure') return { outcome: 'closureReadError' }
 	const closure = await attempt(() => readPublishedCredentialNeeds(input))
 	if (closure.kind === 'failure') return { outcome: 'closureReadError' }
 	const raw = closure.value
@@ -252,6 +255,7 @@ async function inspectVersion(
 		dryRun,
 		raw,
 		stored,
+		observedRevision: revision.value,
 		readManifestSnapshot,
 		readSource,
 	})

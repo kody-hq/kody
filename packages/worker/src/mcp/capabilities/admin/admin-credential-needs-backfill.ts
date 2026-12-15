@@ -60,6 +60,7 @@ export const adminCredentialNeedsBackfillCapability = defineDomainCapability(
 		outputSchema: z.object({
 			totalScanned: countSchema,
 			alreadyStored: countSchema,
+			pendingRevision: countSchema,
 			totalLegacy: countSchema,
 			backfillable: countSchema,
 			noSnapshot: countSchema,
@@ -76,7 +77,7 @@ export const adminCredentialNeedsBackfillCapability = defineDomainCapability(
 				{
 					resultOf: (result) => (result.failed ? 'failure' : 'success'),
 					successReason: (result) =>
-						`mode=${mode};scanned=${result.totalScanned};legacy=${result.totalLegacy};backfillable=${result.backfillable};no_snapshot=${result.noSnapshot};written=${result.written};failed=${result.failed}`,
+						`mode=${mode};scanned=${result.totalScanned};pending_revision=${result.pendingRevision};legacy=${result.totalLegacy};backfillable=${result.backfillable};no_snapshot=${result.noSnapshot};written=${result.written};failed=${result.failed}`,
 				},
 			)
 		},
