@@ -7,6 +7,10 @@
  * nothing is ever granted from what a run did.
  */
 import {
+	chunkArray,
+	maxD1BoundParameters,
+} from '@kody-internal/shared/chunk.ts'
+import {
 	readStoredOrgPermissions,
 	type OrgPermission,
 } from '@kody-internal/shared/org-permissions.ts'
@@ -738,15 +742,26 @@ export async function packageAppProfileGrantsNotHeld(input: {
 				profileIds: [input.profileId],
 			})
 		).get(input.profileId) ?? []
+	return addedProfilePermissions(input.grants, current)
+}
+
+function addedProfilePermissions(
+	grants: ReadonlyArray<RequestedProfileGrant>,
+	current: Iterable<{
+		resourceType: string
+		resourceId: string
+		permissions: Iterable<string>
+	}>,
+) {
 	const held = new Map<string, Set<string>>()
 	for (const grant of current) {
 		const key = `${grant.resourceType}:${grant.resourceId}`
-		const set = held.get(key) ?? new Set<string>()
+		let set = held.get(key)
+		if (!set) held.set(key, (set = new Set()))
 		for (const permission of grant.permissions) set.add(permission)
-		held.set(key, set)
 	}
 	const added: Array<RequestedProfileGrant> = []
-	for (const grant of input.grants) {
+	for (const grant of grants) {
 		const have = held.get(`${grant.resourceType}:${grant.resourceId}`)
 		const fresh = grant.permissions.filter(
 			(permission) => !have?.has(permission),
@@ -772,6 +787,67 @@ export async function loadPackageAppProfileSiteRole(input: {
 	return row?.site_role ?? null
 }
 
+async function loadAppProfileGrantRows(input: {
+	db: D1Database
+	orgId: string
+	profileId: string
+}) {
+	const { results } = await input.db
+		.prepare(
+			`SELECT g.id, g.resource_type, g.resource_id, g.expires_at, g.preset,
+				g.created_by_user_id, g.origin, g.allow_unmappable_credential_changes, gp.permission
+			 FROM grants g LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
+			 WHERE g.org_id = ? AND g.subject_type = 'profile' AND g.subject_id = ?
+			   AND g.deleted_at IS NULL`,
+		)
+		.bind(input.orgId, input.profileId)
+		.all<{
+			id: string
+			resource_type: string
+			resource_id: string
+			expires_at: string | null
+			preset: string | null
+			created_by_user_id: string
+			origin: string
+			allow_unmappable_credential_changes: number
+			permission: string | null
+		}>()
+	const grants = new Map<
+		string,
+		{
+			id: string
+			resourceType: string
+			resourceId: string
+			expiresAt: string | null
+			preset: string | null
+			createdByUserId: string
+			origin: string
+			allowUnmappableCredentialChanges: number
+			permissions: Set<string>
+		}
+	>()
+	for (const row of results) {
+		let grant = grants.get(row.id)
+		if (!grant) {
+			grant = {
+				id: row.id,
+				resourceType: row.resource_type,
+				resourceId: row.resource_id,
+				expiresAt: row.expires_at,
+				preset: row.preset,
+				createdByUserId: row.created_by_user_id,
+				origin: row.origin,
+				allowUnmappableCredentialChanges:
+					row.allow_unmappable_credential_changes,
+				permissions: new Set(),
+			}
+			grants.set(row.id, grant)
+		}
+		if (row.permission !== null) grant.permissions.add(row.permission)
+	}
+	return [...grants.values()]
+}
+
 /** Replace the profile's grants and return the permissions added for audit. */
 export async function replacePackageAppProfileGrants(input: {
 	db: D1Database
@@ -782,7 +858,46 @@ export async function replacePackageAppProfileGrants(input: {
 	now: string
 }): Promise<Array<RequestedProfileGrant>> {
 	const { db } = input
-	const added = await packageAppProfileGrantsNotHeld(input)
+	const now = new Date().toISOString()
+	const current = await loadAppProfileGrantRows(input)
+	const retained = new Set<string>()
+	const currentByResource = new Map<string, typeof current>()
+	for (const grant of current) {
+		const key = `${grant.resourceType}:${grant.resourceId}`
+		let rows = currentByResource.get(key)
+		if (!rows) currentByResource.set(key, (rows = []))
+		rows.push(grant)
+	}
+	for (const grant of input.grants) {
+		const keep = currentByResource
+			.get(resourceGrantKey(grant.resourceType, grant.resourceId))
+			?.find(
+				(row) =>
+					!retained.has(row.id) &&
+					row.expiresAt === null &&
+					row.preset === null &&
+					row.createdByUserId === input.publisherId &&
+					row.origin === 'manual' &&
+					row.allowUnmappableCredentialChanges === 0 &&
+					row.permissions.size === grant.permissions.length &&
+					grant.permissions.every((permission) =>
+						row.permissions.has(permission),
+					),
+			)
+		if (keep) retained.add(keep.id)
+		else break
+	}
+	if (retained.size === current.length && retained.size === input.grants.length)
+		return []
+	const added = addedProfilePermissions(
+		input.grants,
+		current
+			.filter((row) => row.expiresAt === null || row.expiresAt > now)
+			.map((row) => ({
+				...row,
+				permissions: readStoredOrgPermissions([...row.permissions]),
+			})),
+	)
 	const statements: Array<D1PreparedStatement> = [
 		db
 			.prepare(
@@ -792,33 +907,50 @@ export async function replacePackageAppProfileGrants(input: {
 			)
 			.bind(input.now, input.now, input.orgId, input.profileId),
 	]
-	for (const grant of input.grants) {
-		const grantId = `grant_${crypto.randomUUID()}`
+	const insertions = input.grants.map((grant) => ({
+		...grant,
+		id: `grant_${crypto.randomUUID()}`,
+	}))
+	for (const batch of chunkArray(
+		insertions,
+		Math.floor(maxD1BoundParameters / 8),
+	)) {
 		statements.push(
 			db
 				.prepare(
 					`INSERT INTO grants (
-						id, org_id, resource_type, resource_id, subject_type, subject_id,
-						preset, created_by_user_id, created_at, updated_at, origin, expires_at
-					) VALUES (?, ?, ?, ?, 'profile', ?, NULL, ?, ?, ?, 'manual', NULL)`,
+					id, org_id, resource_type, resource_id, subject_type, subject_id,
+					preset, created_by_user_id, created_at, updated_at, origin, expires_at
+				) VALUES ${batch.map(() => "(?, ?, ?, ?, 'profile', ?, NULL, ?, ?, ?, 'manual', NULL)").join(', ')}`,
 				)
 				.bind(
-					grantId,
-					input.orgId,
-					grant.resourceType,
-					grant.resourceId,
-					input.profileId,
-					input.publisherId,
-					input.now,
-					input.now,
+					...batch.flatMap((grant) => [
+						grant.id,
+						input.orgId,
+						grant.resourceType,
+						grant.resourceId,
+						input.profileId,
+						input.publisherId,
+						input.now,
+						input.now,
+					]),
 				),
-			...grant.permissions.map((permission) =>
-				db
-					.prepare(
-						`INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)`,
-					)
-					.bind(grantId, permission),
-			),
+		)
+	}
+	const permissions = insertions.flatMap((grant) =>
+		grant.permissions.map((permission) => [grant.id, permission]),
+	)
+	for (const batch of chunkArray(
+		permissions,
+		Math.floor(maxD1BoundParameters / 2),
+	)) {
+		statements.push(
+			db
+				.prepare(
+					`INSERT INTO grant_permissions (grant_id, permission)
+				 VALUES ${batch.map(() => '(?, ?)').join(', ')}`,
+				)
+				.bind(...batch.flat()),
 		)
 	}
 	await db.batch(statements)
