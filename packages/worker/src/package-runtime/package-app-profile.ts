@@ -858,7 +858,6 @@ export async function replacePackageAppProfileGrants(input: {
 	now: string
 }): Promise<Array<RequestedProfileGrant>> {
 	const { db } = input
-	const now = new Date().toISOString()
 	const current = await loadAppProfileGrantRows(input)
 	const retained = new Set<string>()
 	const currentByResource = new Map<string, typeof current>()
@@ -892,7 +891,7 @@ export async function replacePackageAppProfileGrants(input: {
 	const added = addedProfilePermissions(
 		input.grants,
 		current
-			.filter((row) => row.expiresAt === null || row.expiresAt > now)
+			.filter((row) => row.expiresAt === null || row.expiresAt > input.now)
 			.map((row) => ({
 				...row,
 				permissions: readStoredOrgPermissions([...row.permissions]),
