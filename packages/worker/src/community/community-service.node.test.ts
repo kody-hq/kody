@@ -1125,6 +1125,7 @@ test('absorbCommunityForkUpstream records the current listing pin and is idempot
 	mockModule.getCommunityListingById.mockResolvedValue(
 		sampleListing({ pinnedCommit: 'commit-2' }),
 	)
+	mockModule.resolveListingPinAncestry.mockResolvedValue(true)
 	mockModule.updateCommunityForkOriginCommit.mockResolvedValue(
 		forkRecord({ originCommit: 'commit-2' }),
 	)
@@ -1143,6 +1144,7 @@ test('absorbCommunityForkUpstream records the current listing pin and is idempot
 			forkerUserId: 'user-2',
 			forkedPackageId: 'package-fork-1',
 			originCommit: 'commit-2',
+			expectedOriginCommit: 'commit-1',
 		},
 	)
 
@@ -1223,6 +1225,26 @@ test('publish validation accepts the listing pin or its ancestor and rejects unr
 		/commit-unrelated is not in the listing's history \(pin commit-pin\)/
 	await expect(validate(unrelated.originCommit)).rejects.toThrow(message)
 	await expect(absorbCommunityForkUpstream(unrelated)).rejects.toThrow(message)
+	expect(mockModule.updateCommunityForkOriginCommit).not.toHaveBeenCalled()
+})
+
+test('absorption refuses a listing pin that diverged from the current origin', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue(forkedSavedPackage())
+	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(forkRecord())
+	mockModule.getCommunityListingById.mockResolvedValue(
+		sampleListing({ pinnedCommit: 'commit-new-root' }),
+	)
+	mockModule.resolveListingPinAncestry.mockResolvedValue(false)
+	mockModule.updateCommunityForkOriginCommit.mockClear()
+
+	await expect(
+		absorbCommunityForkUpstream({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-2'),
+			packageId: 'package-fork-1',
+			originCommit: 'commit-new-root',
+		}),
+	).rejects.toThrow(/descends from the current origin_commit/)
 	expect(mockModule.updateCommunityForkOriginCommit).not.toHaveBeenCalled()
 })
 

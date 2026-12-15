@@ -1321,7 +1321,7 @@ export async function mergePackageMergeRequest(input: {
 	expectedHeadCommit: string
 	expectedBaseCommit: string
 	credentialNeedsApproved?: boolean
-}): Promise<PackageMergeRequestResult> {
+}): Promise<PackageMergeRequestResult & { upstream_absorb_warning?: string }> {
 	const access = await loadPackageAccess({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
@@ -1409,6 +1409,7 @@ export async function mergePackageMergeRequest(input: {
 			}),
 	)
 	if (result.status === 'merged') {
+		let upstreamAbsorbWarning: string | undefined
 		if (
 			input.via === 'website' &&
 			(request.absorbedUpstreamCommit ||
@@ -1462,6 +1463,9 @@ export async function mergePackageMergeRequest(input: {
 					'acknowledge-community-fork-upstream-after-merge',
 					error,
 				)
+				if (request.absorbedUpstreamCommit) {
+					upstreamAbsorbWarning = `Upstream commit ${request.absorbedUpstreamCommit} was not recorded as absorbed. If it is still valid, you can absorb it separately with repoPublishSession and absorbed_upstream_commit.`
+				}
 			}
 		}
 		await resolvePackageMergeRequest(input.env.APP_DB, {
@@ -1496,6 +1500,9 @@ export async function mergePackageMergeRequest(input: {
 				event: 'merged',
 				actorUserId: input.mergerUserId,
 			})
+		}
+		if (upstreamAbsorbWarning) {
+			return { ...result, upstream_absorb_warning: upstreamAbsorbWarning }
 		}
 	}
 	return result

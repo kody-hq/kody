@@ -251,8 +251,9 @@ requested `absorbed_upstream_commit`. The merge request page shows the commit.
 listing pin advances in the meantime, absorbing the earlier commit does not
 clear the newer update. The absorb path still opens a full repo session (clone +
 checks); there is no metadata-only absorb. While the session is open its scratch
-counts toward `storage_bytes`; a successful publish releases that scratch so it
-cannot strand your package app over the Free storage limit. See
+counts toward `storage_bytes`. Publishing directly releases the scratch. Opening
+a merge request for a locked package keeps the session and its scratch active.
+Call `repoDiscardSession` when you no longer need the session. See
 [Repo sessions](./repo-sessions.md#when-to-use-other-repo-capabilities).
 
 When the listing owner republishes with a new pinned commit, packages in your

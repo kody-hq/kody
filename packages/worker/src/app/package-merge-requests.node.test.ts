@@ -98,6 +98,12 @@ const mockModule = vi.hoisted(() => {
 			async (): Promise<{ pinnedCommit: string } | null> => null,
 		),
 		checkSourceRepoCommitAncestry: vi.fn(async () => ({ isAncestor: false })),
+		listingPinIsAncestorOfForkTip: vi.fn(
+			async (_input: {
+				listingPinnedCommit: string
+				forkTip: string
+			}): Promise<boolean | null> => false,
+		),
 		absorbCommunityForkUpstream: vi.fn(
 			async (
 				_input: Parameters<
@@ -244,7 +250,8 @@ vi.mock('#worker/community/service.ts', async (importOriginal) => ({
 		callMock(mockModule.absorbCommunityForkUpstream, args),
 }))
 vi.mock('#worker/community/fork-listing-ancestry.ts', () => ({
-	listingPinIsAncestorOfForkTip: async () => false,
+	listingPinIsAncestorOfForkTip: (...args: Array<unknown>) =>
+		callMock(mockModule.listingPinIsAncestorOfForkTip, args),
 }))
 vi.mock('#worker/repo/commit-ancestry.ts', () => ({
 	checkSourceRepoCommitAncestry: (...args: Array<unknown>) =>
@@ -941,7 +948,52 @@ test('website merge acknowledges an upstream commit contained in the merged tree
 	})
 })
 
-test('publishing and merging a locked fork records the upstream pin without requiring it in the merged tree', async () => {
+test.each([
+	{
+		scenario:
+			'records the upstream pin without requiring it in the merged tree',
+		expectedOrigin: 'upstream-pin',
+		warns: false,
+	},
+	{
+		scenario: 'records a valid earlier pin without clearing the newer update',
+		nextPin: 'upstream-next',
+		pinAncestry: true,
+		expectedOrigin: 'upstream-pin',
+		warns: false,
+	},
+	{
+		scenario: 'warns when the current listing history is unreadable',
+		nextPin: 'upstream-next',
+		pinAncestry: null,
+		expectedOrigin: 'upstream-old',
+		warns: true,
+	},
+	{
+		scenario:
+			'warns when the stored commit is not in the current listing history',
+		nextPin: 'upstream-next',
+		pinAncestry: false,
+		expectedOrigin: 'upstream-old',
+		warns: true,
+	},
+	{
+		scenario: 'does not roll back an already absorbed newer pin',
+		nextPin: 'upstream-next',
+		pinAncestry: true,
+		newerOrigin: true,
+		expectedOrigin: 'upstream-next',
+		warns: false,
+	},
+	{
+		scenario: 'does not overwrite an origin advanced during the ancestry check',
+		nextPin: 'upstream-next',
+		pinAncestry: true,
+		racingOrigin: true,
+		expectedOrigin: 'upstream-next',
+		warns: true,
+	},
+])('publishing and merging a locked fork $scenario', async (fixture) => {
 	using sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	sqlite.exec(`
@@ -997,6 +1049,11 @@ test('publishing and merging a locked fork records the upstream pin without requ
 	mockModule.getPackageMergeRequest
 		.mockImplementationOnce(requests.getPackageMergeRequest)
 		.mockImplementationOnce(requests.getPackageMergeRequest)
+	mockModule.resolvePackageMergeRequest.mockImplementationOnce((...args) =>
+		requests.resolvePackageMergeRequest(
+			...(args as Parameters<typeof requests.resolvePackageMergeRequest>),
+		),
+	)
 	const packageRef = { userId: 'owner-1', packageId: 'package-1' }
 	const loadFork = async () =>
 		await community.getCommunityForkByForkedPackageId(APP_DB, {
@@ -1073,16 +1130,65 @@ test('publishing and merging a locked fork records the upstream pin without requ
 		originCommit: 'upstream-old',
 		listingAhead: true,
 	})
+	const nextPin = fixture.nextPin
+	const advanceOrigin = () =>
+		sqlite
+			.prepare('UPDATE community_forks SET origin_commit = ?')
+			.run('upstream-next')
+	if (nextPin) {
+		sqlite
+			.prepare('UPDATE community_listings SET pinned_commit = ?')
+			.run(nextPin)
+		if (fixture.newerOrigin) advanceOrigin()
+		mockModule.listingPinIsAncestorOfForkTip.mockImplementationOnce(
+			async () => fixture.pinAncestry ?? null,
+		)
+	}
+	if (fixture.newerOrigin) {
+		const isAncestor = async (input: {
+			listingPinnedCommit: string
+			forkTip: string
+		}) =>
+			input.listingPinnedCommit === 'upstream-pin' && input.forkTip === nextPin
+		mockModule.listingPinIsAncestorOfForkTip
+			.mockImplementationOnce(isAncestor)
+			.mockImplementationOnce(isAncestor)
+	} else if (!fixture.warns || fixture.racingOrigin) {
+		mockModule.listingPinIsAncestorOfForkTip.mockImplementationOnce(
+			async ({ listingPinnedCommit, forkTip }) => {
+				if (fixture.racingOrigin) advanceOrigin()
+				return (
+					listingPinnedCommit === 'upstream-old' && forkTip === 'upstream-pin'
+				)
+			},
+		)
+	}
+	const merged = await mergePackageMergeRequest({
+		env,
+		packageId: 'package-1',
+		requestId: result.request_id,
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'base-1',
+		expectedBaseCommit: 'base-1',
+	})
+	expect(merged.status).toBe('merged')
+	if (fixture.warns) {
+		expect(merged.upstream_absorb_warning).toContain(
+			'Upstream commit upstream-pin was not recorded as absorbed.',
+		)
+		expect(merged.upstream_absorb_warning).toContain(
+			'absorb it separately with repoPublishSession and absorbed_upstream_commit',
+		)
+	} else {
+		expect(merged.upstream_absorb_warning).toBeUndefined()
+	}
 	await expect(
-		mergePackageMergeRequest({
-			env,
+		requests.getPackageMergeRequest(APP_DB, {
+			id: result.request_id,
 			packageId: 'package-1',
-			requestId: result.request_id,
 			ownerUserId: 'owner-1',
-			mergerUserId: 'owner-1',
-			via: 'website',
-			expectedHeadCommit: 'base-1',
-			expectedBaseCommit: 'base-1',
 		}),
 	).resolves.toMatchObject({ status: 'merged' })
 
@@ -1095,8 +1201,8 @@ test('publishing and merging a locked fork records the upstream pin without requ
 		publishedRevision: { sourceId: 'source-1', commit: 'merge-1' },
 	})
 	await expect(provenance()).resolves.toMatchObject({
-		originCommit: 'upstream-pin',
-		listingAhead: false,
+		originCommit: fixture.expectedOrigin,
+		listingAhead: fixture.expectedOrigin !== (nextPin ?? 'upstream-pin'),
 	})
 })
 

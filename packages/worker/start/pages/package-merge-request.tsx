@@ -306,7 +306,10 @@ export function PackageMergeRequestDetailRoute(props: {
 	]
 	if (request.absorbedUpstreamCommit) {
 		detailItems.push({
-			label: 'Upstream commit to absorb on merge',
+			label:
+				request.status === 'open'
+					? 'Upstream commit to absorb on merge'
+					: 'Requested upstream commit',
 			value: (
 				<IdValue
 					value={request.absorbedUpstreamCommit}
@@ -607,6 +610,10 @@ function MergeResultNotice(props: {
 			css={panelCss}
 		>
 			<p css={{ margin: 0 }}>{message}</p>
+			{props.result.status === 'merged' &&
+			props.result.upstream_absorb_warning ? (
+				<p role="alert">{props.result.upstream_absorb_warning}</p>
+			) : null}
 			{props.result.status === 'checks_failed' ? (
 				<ul>
 					{props.result.checks.failed_checks.map((check, index) => (

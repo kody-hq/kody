@@ -2609,7 +2609,16 @@ export async function absorbCommunityForkUpstream(input: {
 		pinnedCommit: listing.pinnedCommit,
 		originCommit: input.originCommit,
 	})
-	if (fork.originCommit === originCommit) {
+	if (
+		fork.originCommit === originCommit ||
+		(listing.id &&
+			(await listingOriginAlreadyIncludesCommit({
+				env: input.env,
+				listingId: listing.id,
+				currentOrigin: fork.originCommit,
+				requestedOrigin: originCommit,
+			})))
+	) {
 		return {
 			packageId: savedPackage.id,
 			kodyId: savedPackage.kodyId,
@@ -2624,6 +2633,7 @@ export async function absorbCommunityForkUpstream(input: {
 		forkerUserId: input.userId,
 		forkedPackageId: savedPackage.id,
 		originCommit,
+		expectedOriginCommit: fork.originCommit,
 		...(input.publishedRevision && {
 			publishedRevision: input.publishedRevision,
 		}),
@@ -2641,6 +2651,36 @@ export async function absorbCommunityForkUpstream(input: {
 		listingPinnedCommit: listing.pinnedCommit,
 		alreadyAbsorbed: false,
 	}
+}
+
+async function listingOriginAlreadyIncludesCommit(input: {
+	env: Env
+	listingId: string
+	currentOrigin: string
+	requestedOrigin: string
+}) {
+	const { env, listingId, currentOrigin, requestedOrigin } = input
+	const canAdvance = await resolveListingPinAncestry({
+		env,
+		listingId,
+		listingPinnedCommit: currentOrigin,
+		originCommit: requestedOrigin,
+	})
+	if (canAdvance === true) return false
+	if (
+		canAdvance === false &&
+		(await resolveListingPinAncestry({
+			env,
+			listingId,
+			listingPinnedCommit: requestedOrigin,
+			originCommit: currentOrigin,
+		})) === true
+	) {
+		return true
+	}
+	throw new CommunityActionError(
+		`Could not confirm commit ${requestedOrigin} descends from the current origin_commit ${currentOrigin}. The current origin_commit was not changed.`,
+	)
 }
 
 export async function validateCommunityForkPublishAbsorb(input: {
