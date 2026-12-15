@@ -18,6 +18,7 @@ import {
 	filterProfileGrantsForAppGraph,
 } from '#worker/package-capabilities/compute-package-capability-set.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -616,6 +617,65 @@ test('dynamic imports, conditional relative imports, re-exports, and type-only i
 			"import type { adminRun } from 'kody:@acme/admin-tools'\nexport const ok: typeof adminRun | null = null\n",
 	}
 	expect(await collectStaticKodySpecifiersFromFiles(typeOnlyFiles)).toEqual([])
+})
+
+test('reconciles storage grants for an app with a large bundled JavaScript chunk', async () => {
+	const t = setupOrgDb()
+	const manifest = makeManifest(
+		'@example/app',
+		{ app: { entry: './dist/app.js', assets: './public' } },
+		{ '.': './dist/app.js', './job': './dist/job.js' },
+	)
+	const padding = Array.from(
+		{ length: 8_000 },
+		(_, index) =>
+			`function f${index}(x){return x?.value ?? 'payload-${index}'}`,
+	).join(';\n')
+	const files = {
+		'package.json': JSON.stringify(manifest),
+		'dist/app.js': 'export { default } from "./chunk.js"',
+		'dist/chunk.js': [
+			'const prose = `Call packageStorage() or runtime["storageQuery"]`',
+			padding,
+			'export default () => runtime["readOnlyPackageStorage"]().get(prose)',
+		].join('\n'),
+		'dist/job.js': 'export default () => runtime.packageStorage()',
+		'public/asset.txt': 'storageExport',
+	}
+	const source = {
+		id: 'source-example',
+		user_id: t.orgId,
+		entity_id: 'package-example',
+		manifest_path: 'package.json',
+		source_root: '',
+	}
+	t.registerPackage({
+		id: source.entity_id,
+		kodyId: 'example',
+		name: manifest.name,
+		sourceId: source.id,
+		commit: 'commit-example',
+		hasApp: true,
+		manifest,
+		files,
+	})
+	const result = await reconcilePackageAppProfile({
+		env: { ...t.env, AUDIT_DB: createAuditTestDb() },
+		source,
+		publishedCommit: 'commit-example',
+		publisherId: t.ownerId,
+		files,
+		baseUrl: 'https://example.com',
+		scan: { status: 'clean', capabilities: [] },
+	})
+	expect(result).toMatchObject({ status: 'granted', added: 1 })
+	expect(
+		t.sqlite
+			.prepare(
+				"SELECT permission FROM grant_permissions JOIN grants ON grant_id = id WHERE resource_type = 'package' AND resource_id = ? AND deleted_at IS NULL",
+			)
+			.all(source.entity_id),
+	).toEqual([{ permission: 'package:read' }])
 })
 
 test('non-app packages keep their whole-package static import dependencies', async () => {

@@ -38,6 +38,39 @@ isolate memory measurement and can miss allocations between samples.
   on each republish, both before and after. These are remaining costs, not
   evidence that further batching is necessary for this fixture.
 
+## Bundled JavaScript workload
+
+A local harness ran the grants step's reachability, root credential needs, and
+capability-set calls in order with the same fresh import cache and local D1 and
+KV. The tracked checkout was filtered with the publish `.kodyignore` matcher. It
+retained 172 files (3.80 MiB), with six reachable modules (1.31 MiB) and no
+static Kody package imports. All runs produced three root credential needs, one
+capability entry, and the same read/write storage access.
+
+These are medians of three fresh Node 26 processes per revision. Heap increase
+is sampled at parser returns, cache accesses, and step boundaries; GC timing can
+move the baseline for each step. These are not isolate peaks.
+
+| Step                                                        | Node CPU ms (main / initial branch / optimized) | Sampled heap increase MiB (main / initial branch / optimized) |
+| ----------------------------------------------------------- | ----------------------------------------------: | ------------------------------------------------------------: |
+| App-entry reachability                                      |                             1,153 / 1,274 / 891 |                                            26.8 / 43.1 / 17.5 |
+| Root credential needs                                       |                                    58 / 43 / 30 |                                               5.4 / 5.4 / 5.4 |
+| Capability set                                              |                             1,150 / 1,048 / 919 |                                            88.3 / 87.6 / 78.5 |
+| Storage analysis alone, re-run after capability calculation |                                 798 / 554 / 726 |                                            72.8 / 59.3 / 60.0 |
+
+Median combined CPU for the three grants-step calls was 2,410 / 2,322 / 1,878
+ms. Reachability parsed six modules, credential needs reused those results
+without parsing, and the capability set parsed three modules for storage
+detection. CPU profiles of the initial branch showed parser work, AST
+normalization and garbage collection during reachability, and AST traversal and
+garbage collection during storage analysis. The optimization skips JS AST
+normalization when scanning only for imports and exports, and limits the storage
+AST walk to branches that can contain a candidate match. It does not eliminate
+the three storage parses. The standalone storage timing was noisy and did not
+show a reliable speedup.
+
+## Production evidence
+
 Production caller logs identified three compute-limit failures in the grants
 step over five days. Nearby platform logs did not correlate those failures to a
 CPU or memory outcome or expose the affected packages' sizes. The local

@@ -83,11 +83,13 @@ export const plainJavaScriptTypeSyntaxAdvice =
 
 export async function parseModuleSourceForImports(
 	source: string,
-	options?: { filePath?: string | null },
+	options?: { filePath?: string | null; normalizeJavaScript?: boolean },
 ) {
 	const parser = await loadModuleSourceParser()
 	return isPlainJavaScriptModule(options?.filePath)
-		? parser.parseCompactJavaScriptModule(source)
+		? parser.parseCompactJavaScriptModule(source, {
+				normalize: options?.normalizeJavaScript,
+			})
 		: parser.parseModuleSource(source, options)
 }
 
