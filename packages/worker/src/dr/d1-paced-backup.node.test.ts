@@ -259,6 +259,9 @@ test('byte-capped part flush keeps buffer bounded and resumes after crash', asyn
 	})
 	expect(first.timeBudgetExhausted).toBe(true)
 	expect(first.manifestsWritten).toBe(0)
+	expect(first.walkProgress).toMatchObject([
+		{ binding: 'APP_DB', currentTable: 'items', yieldReason: 'byte-budget' },
+	])
 	const progressRaw = await client.getText(
 		pacedD1StagingProgressKey(day, 'kody'),
 	)

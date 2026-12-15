@@ -95,6 +95,14 @@ test('resumes a composite key after D1 overload and restores full plus delta', a
 	}
 	await expect(runD1PacedBackupTick(tick)).resolves.toMatchObject({
 		nightsSealed: 0,
+		walkProgress: [
+			{
+				binding: 'APP_DB',
+				currentTable: 'entries',
+				rowsRead: 2,
+				yieldReason: 'd1-backoff',
+			},
+		],
 	})
 	const progress = await client.getText(
 		pacedD1StagingProgressKey(sunday, 'kody'),
@@ -439,6 +447,102 @@ test('Sunday full base and Monday deltas seal all sources at five-minute cadence
 	expect(sealedAt.size).toBe(3)
 	for (const time of sealedAt.values()) expect(time < '06:30').toBe(true)
 })
+
+test('a large single-table weekday delta seals before the health check', async () => {
+	const monday = '2026-10-26'
+	const sources = [
+		{ binding: 'APP_DB', name: 'kody', id: appId },
+		{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
+		{ binding: 'JOBS_DB', name: 'kody-jobs', id: jobsId },
+	]
+	async function replay(timeBudgetMs?: number) {
+		const { client } = createMemoryS3()
+		using app = seedNarrowItems(1)
+		using audit = seedNarrowItems(1)
+		using jobs = seedNarrowItems(1)
+		const env = createEnv({
+			DR_D1_PACED_SOURCES: sourcesJson(sources),
+			APP_DB: createAppD1(app),
+			AUDIT_DB: createD1FromSqlite(audit),
+			JOBS_DB: createD1FromSqlite(jobs),
+		})
+		await runD1PacedBackupTick({
+			env,
+			now: new Date(`${sunday}T00:30:00Z`),
+			s3: client,
+			walkerOpts: fastWalker,
+		})
+		// Model a roughly 300 MiB delta at 1/50 of the payload size.
+		app.exec(`
+			WITH ids(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 3000)
+			INSERT INTO items SELECT 'new-' || id, printf('%02048d', id) FROM ids
+		`)
+		const sealedAt = new Map<string, number>()
+		let rowsRead = 0
+		let bytesStaged = 0
+		let walkWallYields = 0
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			for (
+				let mark = Date.parse(`${monday}T00:30:00Z`);
+				mark < Date.parse(`${monday}T07:00:00Z`);
+				mark += 5 * 60_000
+			) {
+				vi.setSystemTime(mark)
+				const tick = await runD1PacedBackupTick({
+					env,
+					now: new Date(mark),
+					s3: client,
+					timeBudgetMs,
+					walkerOpts: {
+						...fastWalker,
+						minPage: 10,
+						maxPage: 10,
+						onPage: ({ rows, phase }) => {
+							if (phase === 'page' && rows === 10)
+								vi.setSystemTime(Date.now() + 18_000)
+						},
+					},
+				})
+				const walk = tick.walkProgress.find((item) => item.binding === 'APP_DB')
+				if (walk) {
+					rowsRead += walk.rowsRead
+					bytesStaged += walk.bytesStaged
+					if (walk.yieldReason === 'walk-wall-budget') {
+						expect(walk.currentTable).toBe('items')
+						walkWallYields++
+					}
+				}
+				for (const source of sources) {
+					if (sealedAt.has(source.binding)) continue
+					const raw = await client.getText(
+						pacedD1SealedManifestKey('daily', source.id, monday),
+					)
+					if (!raw) continue
+					expect(
+						parsePacedD1NightManifest(JSON.parse(raw.text)).tables.items?.mode,
+					).toBe('delta')
+					sealedAt.set(source.binding, Date.now())
+				}
+				if (sealedAt.size === sources.length) break
+			}
+		} finally {
+			vi.useRealTimers()
+		}
+		return { sealedAt, rowsRead, bytesStaged, walkWallYields }
+	}
+
+	const previous = await replay(d1PacedBackupRunTimeBudgetMs)
+	expect(previous.sealedAt.has('APP_DB')).toBe(false)
+	const nightly = await replay()
+	expect(nightly.sealedAt.size).toBe(3)
+	expect(nightly.sealedAt.get('APP_DB')).toBeLessThan(
+		Date.parse(`${monday}T06:00:00Z`),
+	)
+	expect(nightly.rowsRead).toBe(3002)
+	expect(nightly.bytesStaged).toBeGreaterThan(3000 * 2048)
+	expect(nightly.walkWallYields).toBeGreaterThan(0)
+}, 60_000)
 
 test('a walk seals completed tables before publishing and resumes an interrupted table seal', async () => {
 	const { client, objects } = createMemoryS3()

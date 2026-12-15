@@ -88,6 +88,7 @@ export {
 
 /** Default wall budget for a paced D1 tick. Full-base nights use a larger budget. */
 export const d1PacedBackupRunTimeBudgetMs = 45_000
+const d1PacedBackupNightlyDeltaTimeBudgetMs = 90_000
 const d1PacedBackupSealTimeBudgetMs = 120_000
 
 /**
@@ -174,6 +175,20 @@ type PrevNight = {
 
 type D1PacedBackupTickMode = 'nightly' | 'catch-up' | 'operator'
 
+type PacedD1WalkTickProgress = {
+	binding: PacedD1SourceConfig['binding']
+	rowsRead: number
+	bytesStaged: number
+	currentTable: string | null
+	yieldReason:
+		| 'walk-wall-budget'
+		| 'seal-wall-budget'
+		| 'byte-budget'
+		| 'd1-backoff'
+		| 'stop-requested'
+		| null
+}
+
 export type D1PacedBackupTickResult = {
 	day: string
 	mode: D1PacedBackupTickMode
@@ -186,6 +201,7 @@ export type D1PacedBackupTickResult = {
 	nightsSealed: number
 	bindingsMissing: number
 	sealProgress: Array<PacedD1SealTickProgress>
+	walkProgress: Array<PacedD1WalkTickProgress>
 }
 
 export type D1PacedBackupWatchdogResult = {
@@ -973,10 +989,18 @@ async function workSourceTick(input: {
 	manifestWritten: boolean
 	nightSealed: boolean
 	sealProgress?: PacedD1SealTickProgress
+	walkProgress: PacedD1WalkTickProgress
 }> {
 	let tablesCompleted = 0
 	let manifestWritten = false
 	let nightSealed = false
+	const walkProgress: PacedD1WalkTickProgress = {
+		binding: input.source.binding,
+		rowsRead: 0,
+		bytesStaged: 0,
+		currentTable: null,
+		yieldReason: null,
+	}
 	const savedProgress = await loadProgress(
 		input.s3,
 		input.day,
@@ -1025,6 +1049,7 @@ async function workSourceTick(input: {
 				tablesCompleted,
 				manifestWritten,
 				nightSealed: true,
+				walkProgress,
 				sealProgress: {
 					binding: input.source.binding,
 					phase: 'complete',
@@ -1046,12 +1071,15 @@ async function workSourceTick(input: {
 			startedAtMs: input.startedAtMs,
 			timeBudgetMs: input.sealTimeBudgetMs,
 		})
+		walkProgress.currentTable = sealProgress.table
+		if (!complete) walkProgress.yieldReason = 'seal-wall-budget'
 		return {
 			timeBudgetExhausted: !complete,
 			tablesCompleted,
 			manifestWritten,
 			nightSealed: complete,
 			sealProgress,
+			walkProgress,
 		}
 	}
 
@@ -1151,17 +1179,21 @@ async function workSourceTick(input: {
 			throw new Error(`paced D1 missing staging table manifest: ${table}`)
 		return raw.text
 	}
-	const yieldTick = () => ({
+	const yieldTick = (
+		yieldReason: NonNullable<PacedD1WalkTickProgress['yieldReason']>,
+		currentTable: string | null,
+	) => ({
 		timeBudgetExhausted: true,
 		tablesCompleted,
 		manifestWritten,
 		nightSealed,
 		sealProgress,
+		walkProgress: { ...walkProgress, yieldReason, currentTable },
 	})
 	for (const table of progress.completedTables) {
 		if (sealedTables.has(table)) continue
 		if (!(await sealTable(table, await readTableManifest(table))))
-			return yieldTick()
+			return yieldTick('seal-wall-budget', table)
 		progress = { ...progress, sealedTables: [...sealedTables] }
 		await persistProgress(input.s3, progress)
 		if (
@@ -1169,7 +1201,7 @@ async function workSourceTick(input: {
 			(remainingTables.length > 0 ||
 				sealedTables.size < progress.completedTables.length)
 		)
-			return yieldTick()
+			return yieldTick('seal-wall-budget', remainingTables[0]?.name ?? null)
 	}
 
 	const budgetElapsed = () => Date.now() - input.startedAtMs
@@ -1215,15 +1247,17 @@ async function workSourceTick(input: {
 	while (true) {
 		const table = pickNext()
 		const elapsed = budgetElapsed()
-		const budgetLeft = Math.min(
+		const walkBudgetLeft =
 			input.timeBudgetMs -
-				(elapsed - input.priorSealElapsedMs - (sealProgress?.elapsedMs ?? 0)),
-			input.sealTimeBudgetMs - elapsed,
-		)
+			(elapsed - input.priorSealElapsedMs - (sealProgress?.elapsedMs ?? 0))
+		const sealBudgetLeft = input.sealTimeBudgetMs - elapsed
+		const budgetLeft = Math.min(walkBudgetLeft, sealBudgetLeft)
+		const wallYieldReason =
+			walkBudgetLeft < sealBudgetLeft ? 'walk-wall-budget' : 'seal-wall-budget'
 		if (table && budgetLeft <= 0) {
 			await persistProgress(input.s3, progress)
 			await persistNightMeta(input.s3, meta)
-			return yieldTick()
+			return yieldTick(wallYieldReason, table.name)
 		}
 
 		if (!table) {
@@ -1248,6 +1282,7 @@ async function workSourceTick(input: {
 				tablesCompleted,
 				manifestWritten,
 				nightSealed,
+				walkProgress,
 				sealProgress: {
 					binding: input.source.binding,
 					table: null,
@@ -1270,7 +1305,7 @@ async function workSourceTick(input: {
 		)
 		if (existingTableManifest) {
 			if (!(await completeTable(table.name, existingTableManifest.text)))
-				return yieldTick()
+				return yieldTick('seal-wall-budget', table.name)
 			continue
 		}
 
@@ -1329,6 +1364,7 @@ async function workSourceTick(input: {
 			})
 			partCount += 1
 			tickBytesFlushed += partBytes
+			walkProgress.bytesStaged += partBytes
 			writer.clear()
 			// Persist after every part. Mid-walk keeps the resume cursor.
 			// before-finalize clears the cursor so a crash cannot re-emit the
@@ -1393,7 +1429,7 @@ async function workSourceTick(input: {
 				{ contentType: 'application/json' },
 			)
 			if (!(await completeTable(table.name, stagedTableManifest)))
-				return yieldTick()
+				return yieldTick('seal-wall-budget', table.name)
 			continue
 		}
 
@@ -1484,6 +1520,7 @@ async function workSourceTick(input: {
 
 		meta.queries += result.queries
 		meta.rowsRead += result.rowsRead
+		walkProgress.rowsRead += result.rowsRead
 		meta.d1RowsRead += result.d1RowsRead
 		meta.bytesOut += result.bytesOut
 		meta.queryMs.push(...result.queryMs)
@@ -1535,7 +1572,13 @@ async function workSourceTick(input: {
 			}
 			await persistProgress(input.s3, progress)
 			await persistNightMeta(input.s3, meta)
-			return yieldTick()
+			const reason =
+				result.yieldReason === 'wall-budget'
+					? wallYieldReason
+					: result.yieldReason === 'stop-requested' && stopForByteBudget
+						? 'byte-budget'
+						: result.yieldReason
+			return yieldTick(reason, table.name)
 		}
 
 		const hashes = await finalizeTableParts({
@@ -1557,7 +1600,7 @@ async function workSourceTick(input: {
 			{ contentType: 'application/json' },
 		)
 		if (!(await completeTable(table.name, stagedTableManifest)))
-			return yieldTick()
+			return yieldTick('seal-wall-budget', table.name)
 	}
 }
 
@@ -1594,6 +1637,7 @@ export async function runD1PacedBackupTick(input: {
 		nightsSealed: 0,
 		bindingsMissing: 0,
 		sealProgress: [],
+		walkProgress: [],
 	})
 
 	if (mode === 'catch-up' && !shouldRunD1PacedBackupCatchUpCron(now)) {
@@ -1641,7 +1685,9 @@ export async function runD1PacedBackupTick(input: {
 			input.timeBudgetMs ??
 			(fullBaseNight
 				? d1PacedBackupFullBaseRunTimeBudgetMs
-				: d1PacedBackupRunTimeBudgetMs)
+				: mode === 'nightly'
+					? d1PacedBackupNightlyDeltaTimeBudgetMs
+					: d1PacedBackupRunTimeBudgetMs)
 		const sealTimeBudgetMs =
 			input.timeBudgetMs ??
 			Math.max(timeBudgetMs, d1PacedBackupSealTimeBudgetMs)
@@ -1659,6 +1705,7 @@ export async function runD1PacedBackupTick(input: {
 
 		const lane = await loadLaneProgress(s3, day)
 		const sealProgress: Array<PacedD1SealTickProgress> = []
+		const walkProgress: Array<PacedD1WalkTickProgress> = []
 		let sourcesWorked = 0
 		let tablesCompleted = 0
 		let manifestsWritten = 0
@@ -1702,6 +1749,7 @@ export async function runD1PacedBackupTick(input: {
 				throw error
 			})
 			sourcesWorked += 1
+			walkProgress.push(result.walkProgress)
 			tablesCompleted += result.tablesCompleted
 			if (result.manifestWritten) manifestsWritten += 1
 			if (result.nightSealed) nightsSealed += 1
@@ -1740,6 +1788,7 @@ export async function runD1PacedBackupTick(input: {
 			nightsSealed,
 			bindingsMissing,
 			sealProgress,
+			walkProgress,
 		}
 		console.info(
 			'dr_d1_paced_backup_tick',
