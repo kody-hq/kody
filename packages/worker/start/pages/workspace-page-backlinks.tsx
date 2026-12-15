@@ -43,6 +43,7 @@ export function PageBacklinks({
 			</summary>
 			{result && result.pages.length > 0 && (
 				<ul
+					aria-label="Linked from"
 					css={{
 						margin: `calc(${spacing.xs} * 6 / 4) 0`,
 						paddingInlineStart: `calc(${spacing.xs} * 18 / 4)`,

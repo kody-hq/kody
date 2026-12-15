@@ -9908,7 +9908,9 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	await waitForClientHydration(page)
 	await page.getByText('Linked from', { exact: true }).click()
 	await expect(
-		page.getByRole('link', { name: 'Release notes', exact: true }),
+		page
+			.getByRole('list', { name: 'Linked from' })
+			.getByRole('link', { name: 'Release notes', exact: true }),
 	).toHaveAttribute(
 		'href',
 		new URL(destinationUrl).pathname + new URL(destinationUrl).search,
@@ -10009,6 +10011,9 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	).toBeVisible()
 	await expect(
 		editor.getByText('Unlinked planning detail', { exact: true }),
+	).toBeVisible()
+	await expect(
+		copy.getByRole('figure').getByText('Launch on Friday', { exact: true }),
 	).toBeVisible()
 
 	await edit.click()
@@ -10323,7 +10328,9 @@ test('imports Markdown as an editable Page', async ({
 	await waitForClientHydration(page)
 	await page.getByText('Linked from', { exact: true }).click()
 	await expect(
-		page.getByRole('link', { name: 'launch copy', exact: true }),
+		page
+			.getByRole('list', { name: 'Linked from' })
+			.getByRole('link', { name: 'launch copy', exact: true }),
 	).toHaveAttribute('href', new URL(copyUrl).pathname + new URL(copyUrl).search)
 	await page.goto('/@' + username + '/-/files')
 	await waitForClientHydration(page)
