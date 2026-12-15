@@ -30,3 +30,27 @@ export function saveCommandHistory(key: string, history: CommandHistory) {
 		/* The menu still works when browser storage is unavailable. */
 	}
 }
+
+export function readIncludeCommunityPackages(username: string) {
+	try {
+		return (
+			localStorage.getItem(`kody:commands:community:v1:${username}`) !== 'off'
+		)
+	} catch {
+		return true
+	}
+}
+
+export function saveIncludeCommunityPackages(
+	username: string,
+	enabled: boolean,
+) {
+	try {
+		localStorage.setItem(
+			`kody:commands:community:v1:${username}`,
+			enabled ? 'on' : 'off',
+		)
+	} catch {
+		/* The menu still works when browser storage is unavailable. */
+	}
+}

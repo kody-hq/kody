@@ -1066,6 +1066,7 @@ export async function searchCommunityListings(input: {
 	env: Env
 	query: string
 	limit: number
+	excludeHiddenPackages?: boolean
 	sort?: CommunityListingSort
 	category?: CommunityListingCategory | null
 	resultFilter?: (listing: CommunityListingWithAggregates) => boolean
@@ -1075,6 +1076,7 @@ export async function searchCommunityListings(input: {
 	const readCandidates = (page: number) =>
 		listCommunityListingCandidates(input.env.APP_DB, {
 			includeDelisted: false,
+			...(input.excludeHiddenPackages ? { excludeHiddenPackages: true } : {}),
 			limit: COMMUNITY_SEARCH_CANDIDATE_LIMIT,
 			offset: page * COMMUNITY_SEARCH_CANDIDATE_LIMIT,
 			query: trimmedQuery || null,

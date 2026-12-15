@@ -1,5 +1,9 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
+import {
+	getCommunityListingHref,
+	parseListingOwnerUsername,
+} from '#universal/community-links.ts'
 import { type Command, rankCommands } from '../commands/model.ts'
 
 /** Reuse the page loaders' authorization, project only searchable metadata. */
@@ -156,4 +160,38 @@ export const searchCommands = createServerFn({ method: 'GET' })
 			return ranked.filter((command) => selected.has(command))
 		}
 		return ranked.slice(0, 40)
+	})
+
+export const searchCommunityCommands = createServerFn({ method: 'GET' })
+	.validator(z.object({ query: z.string().trim().max(200) }))
+	.handler(async ({ data }): Promise<Array<Omit<Command, 'run'>>> => {
+		if (!data.query) return []
+		const [{ withWebsiteRead }, { searchCommunityListings }] =
+			await Promise.all([
+				import('./mutation-context.ts'),
+				import('../../src/community/service.ts'),
+			])
+		return withWebsiteRead({}, async ({ env }) => {
+			const listings = await searchCommunityListings({
+				env,
+				query: data.query,
+				limit: 10,
+				excludeHiddenPackages: true,
+			})
+			return listings.map((listing) => {
+				const owner = parseListingOwnerUsername(listing.name)
+				return {
+					id: `community:${listing.id}`,
+					title: listing.name,
+					subtitle: owner ? `@${owner}` : undefined,
+					href: getCommunityListingHref({
+						listingId: listing.id,
+						listingName: listing.name,
+						kodyId: listing.kodyId,
+					}),
+					kind: 'repository',
+					icon: 'box',
+				}
+			})
+		})
 	})

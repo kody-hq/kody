@@ -713,6 +713,7 @@ export async function listCommunityListingCandidates(
 	db: D1Database,
 	input: {
 		includeDelisted: boolean
+		excludeHiddenPackages?: boolean
 		limit: number
 		offset?: number
 		query?: string | null
@@ -728,6 +729,14 @@ export async function listCommunityListingCandidates(
 		conditions.push(
 			`community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`,
 		)
+	}
+	if (input.excludeHiddenPackages) {
+		conditions.push(`NOT EXISTS (
+			SELECT 1 FROM saved_packages
+			WHERE saved_packages.id = community_listings.package_id
+				AND saved_packages.user_id = community_listings.owner_user_id
+				AND (saved_packages.hidden = 1 OR saved_packages.deleted_at IS NOT NULL)
+		)`)
 	}
 	if (input.category != null) {
 		conditions.push(`community_listings.category = ?`)
