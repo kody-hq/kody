@@ -176,3 +176,16 @@ export function applyServerTimingHeader(
 		existing ? `${existing}, ${formatted}` : formatted,
 	)
 }
+
+export function stripServerTimingMetric(headers: Headers, name: string) {
+	const value = headers.get('Server-Timing')
+	if (!value?.includes(name)) return false
+	const entries = splitServerTimingParts(value, ',')
+	const remaining = entries.filter(
+		(entry) => entry.split(';', 1)[0]?.trim() !== name,
+	)
+	if (remaining.length === entries.length) return false
+	if (remaining.length) headers.set('Server-Timing', remaining.join(','))
+	else headers.delete('Server-Timing')
+	return true
+}
