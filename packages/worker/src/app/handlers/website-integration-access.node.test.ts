@@ -589,6 +589,42 @@ test('a Member manages only their own credential through the team OAuth app', as
 		existing,
 	)
 
+	await db
+		.prepare(`INSERT INTO users (username, email, password_hash, stable_user_id)
+			VALUES ('test-member', 'team-member@example.com', 'fixture', ?)`)
+		.bind(teamMember.mcpUser.userId)
+		.run()
+	const loadDetails = (user: WebsiteUser) =>
+		loadAccountCredentialsData({ env, user, selectedId: credentialId })
+	expect(await loadDetails(ownUser())).toMatchObject({
+		selected: { id: credentialId, pinned: { canWrite: true } },
+		selectedDirectGrants: null,
+	})
+	expect(await loadDetails(teamAdmin)).toMatchObject({
+		selected: null,
+		selectedDirectGrants: null,
+	})
+	const setConnectionOwnerRole = (role: OrgRole) =>
+		db.batch([
+			db
+				.prepare(
+					'UPDATE org_memberships SET role = ? WHERE org_id = ? AND user_id = ?',
+				)
+				.bind(role, teamId, teamMember.mcpUser.userId),
+			db
+				.prepare('UPDATE orgs SET access_epoch = access_epoch + 1 WHERE id = ?')
+				.bind(teamId),
+		])
+	await setConnectionOwnerRole('admin')
+	expect(
+		await loadDetails(userFor('member', { id: teamId, role: 'admin' })),
+	).toMatchObject({
+		selectedDirectGrants: [
+			{ subjectType: 'user', preset: null, permissions: ['integration:write'] },
+		],
+	})
+	await setConnectionOwnerRole('member')
+
 	using _provider = vi
 		.spyOn(globalThis, 'fetch')
 		.mockResolvedValue(new Response(null, { status: 204 }))
