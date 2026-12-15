@@ -1,5 +1,6 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
+import { assertPackageAppProdPreviewAccess } from '#mcp/capabilities/package-app-access.ts'
 import { readIntegrationRuntimeConfig } from '#mcp/capabilities/integrations/integration-runtime-config.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 import {
@@ -49,25 +50,11 @@ export async function invokeAuthorizedPackageAppCapability(
 		env,
 		callerContext: input.callerContext,
 	})
-	const capability = capabilityMap[input.name]
+	const capability = Object.hasOwn(capabilityMap, input.name)
+		? capabilityMap[input.name]
+		: undefined
 	if (!capability) return { found: false }
-	if (
-		input.prodPreview &&
-		(capability.domain === 'storage' ||
-			(!capability.readOnly &&
-				(capability.contextRuns === 'deny' ||
-					[
-						'admin',
-						'apps',
-						'coding',
-						'community',
-						'jobs',
-						'packages',
-						'repo',
-						'webhooks',
-					].includes(capability.domain))))
-	)
-		throw new Error('This production operation is unavailable in previews.')
+	if (input.prodPreview) assertPackageAppProdPreviewAccess(capability)
 	const grantedPackageIds = new Set(input.packageStorageGrantIds)
 	const value = await runAsSandboxCall(
 		input.boundPackageId?.trim()

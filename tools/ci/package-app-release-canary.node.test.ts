@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { readD1Migrations } from '@cloudflare/vitest-plugin'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { expect, test } from 'vitest'
 import type { AppCompute } from '../../packages/worker/src/app-compute-worker.ts'
@@ -6,13 +8,98 @@ import type { RuntimeWorkerService } from '../../packages/worker/src/runtime-wor
 import { bundleModules } from './worker-skew.ts'
 
 const root = process.env.KODY_TEST_APP_RELEASE_BUNDLE
+const fixtureOwnerId = 'app-fixture-owner'
+const fixturePackageId = 'app-fixture-package'
+const fixtureProfileId = 'app-fixture-profile'
+const fixtureCapability = 'metaListCapabilities'
+
+async function seedCapabilityApp(db: D1Database) {
+	const migrations = await readD1Migrations(
+		fileURLToPath(new URL('../../packages/worker/migrations', import.meta.url)),
+	)
+	for (const migration of migrations) {
+		await db.batch(migration.queries.map((query) => db.prepare(query)))
+	}
+	await db.batch([
+		db
+			.prepare(`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash)
+			VALUES (?, ?, 'app-fixture', 'app-fixture@example.test', 'not-a-password')`)
+			.bind(fixtureOwnerId, fixtureOwnerId),
+		db
+			.prepare(`INSERT INTO orgs (id, slug, created_at, updated_at)
+			VALUES (?, 'app-fixture', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+			.bind(fixtureOwnerId),
+		db
+			.prepare(`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			VALUES (?, ?, 'owner', CURRENT_TIMESTAMP)`)
+			.bind(fixtureOwnerId, fixtureOwnerId),
+		db
+			.prepare(`INSERT INTO profiles
+			(id, org_id, acting_user_id, package_app_id, name, depth, created_by_user_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, 'App fixture', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+			.bind(
+				fixtureProfileId,
+				fixtureOwnerId,
+				fixtureOwnerId,
+				fixturePackageId,
+				fixtureOwnerId,
+			),
+		db
+			.prepare(`INSERT INTO package_app_authority
+			(package_id, owner_id, published_by_person_id, profile_id, updated_at)
+			VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`)
+			.bind(fixturePackageId, fixtureOwnerId, fixtureOwnerId, fixtureProfileId),
+	])
+}
+
+function capabilityAppFixtureModule(frontDir: string) {
+	return {
+		type: 'ESModule' as const,
+		path: frontDir + '/capability-app-fixture.js',
+		contents: `
+import front from './package-app-front.js'
+export * from './package-app-front.js'
+
+export default {
+	fetch(request, env, ctx) {
+		if (new URL(request.url).pathname !== '/fixture-app/')
+			return front.fetch(request, env, ctx)
+		const child = env.APP_LOADER.get('fixture-app', () => ({
+			compatibilityDate: '2026-10-01',
+			mainModule: 'app.js',
+			globalOutbound: null,
+			env: { KODY_RUNTIME: ctx.exports.PackageAppRuntimeBridge({ props: {
+				baseUrl: 'https://fixture.test',
+				userId: ${JSON.stringify(fixtureOwnerId)},
+				orgSlug: 'app-fixture',
+				packageId: ${JSON.stringify(fixturePackageId)},
+				packageStorageGrantIds: [${JSON.stringify(fixturePackageId)}],
+				declaredCapabilities: [${JSON.stringify(fixtureCapability)}],
+			} }) },
+			modules: { 'app.js': ${JSON.stringify(`
+export default {
+	async fetch(_request, env) {
+		const result = await env.KODY_RUNTIME.settle('callCapability', [
+			{ name: ${JSON.stringify(fixtureCapability)}, args: { domain: 'meta' } },
+		])
+		if (!result.ok) return new Response(String(result.error), { status: 500 })
+		return Response.json(result.value)
+	},
+}
+`)} },
+		}))
+		return child.getEntrypoint().fetch(request)
+	},
+}
+`,
+	}
+}
+
 test.skipIf(!root).each([true, false])(
 	'the built front dispatches to the expected handlers (canary: %s)',
 	async (canary) => {
-		const frontModules = await bundleModules(
-			root + '/front',
-			'package-app-front.js',
-		)
+		const frontDir = root + '/front'
+		const frontModules = await bundleModules(frontDir, 'package-app-front.js')
 		expect(
 			frontModules.some(({ path }) =>
 				path.endsWith('/mcp/capabilities/capability-manifest.generated.mjs'),
@@ -28,8 +115,14 @@ test.skipIf(!root).each([true, false])(
 					{
 						...common,
 						name: 'front',
-						modules: frontModules,
-						modulesRoot: root + '/front',
+						modules: canary
+							? frontModules
+							: [capabilityAppFixtureModule(frontDir), ...frontModules],
+						modulesRoot: frontDir,
+						...(!canary && {
+							d1Databases: { APP_DB: 'capability-app-db' },
+							workerLoaders: { APP_LOADER: {} },
+						}),
 						bindings: {
 							PACKAGE_APP_COMPUTE_CANARY: String(canary),
 							SENTRY_ENVIRONMENT: 'production',
@@ -69,6 +162,7 @@ test.skipIf(!root).each([true, false])(
 										'runtime-worker.js',
 									),
 									modulesRoot: root + '/runtime',
+									d1Databases: { APP_DB: 'capability-app-db' },
 								},
 							]
 						: []),
@@ -109,6 +203,15 @@ test.skipIf(!root).each([true, false])(
 						prodPreview: false,
 					}),
 				).toEqual({ ok: true, value: { found: false } })
+				await seedCapabilityApp(await mf.getD1Database('APP_DB', 'front'))
+				const app = await mf.dispatchFetch('https://fixture.test/fixture-app/')
+				const body = await app.text()
+				expect(app.status, body).toBe(200)
+				expect(JSON.parse(body)).toMatchObject({
+					capabilities: expect.arrayContaining([
+						expect.objectContaining({ name: fixtureCapability }),
+					]),
+				})
 			}
 			if (canary) {
 				expect(

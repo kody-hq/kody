@@ -5,6 +5,7 @@ import { listVisibleEnabledMcpServerRefsCached } from '#worker/mcp-client/settin
 import { INTEGRATION_RUNTIME_CONFIG_TOOL_NAME } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { takeSecretAuthorityFromCapabilityArgs } from '#worker/secrets/secret-authority.ts'
 import { requirePackageAppCapabilityRuntime } from '#worker/runtime-worker-service.ts'
+import { assertPackageAppProdPreviewAccess } from '#mcp/capabilities/package-app-access.ts'
 import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { loadPackageAppSpendCached } from '#worker/package-runtime/package-app-spend.ts'
 import {
@@ -22,6 +23,7 @@ import {
 import { findLivePackageAppOauthGrant } from '#app/package-app-oauth-grants.ts'
 import { scopesIncludeEmail } from '#app/package-app-oauth-scopes.ts'
 import { PackageAppBridgeCore } from './package-app-bridge-core.ts'
+import { getPackageAppCapabilityAccess } from './package-app-capability-access.ts'
 import {
 	loadPackageAppVisitorPerson,
 	packageAppLimiterTiming,
@@ -30,6 +32,16 @@ import {
 import { toUnheldSourceView } from '#worker/repo/serving-commit.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadPublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+
+function unavailableCapability(input: {
+	name: string
+	unavailable?: (name: string) => Error
+}) {
+	return (
+		input.unavailable?.(input.name) ??
+		new Error(`Package app capability "${input.name}" is not available.`)
+	)
+}
 
 export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 	async listMcpServerNames(): Promise<Array<string>> {
@@ -139,6 +151,13 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 			visitTicket,
 			run: async (callerContext) => {
 				if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+					const capability = await getPackageAppCapabilityAccess(
+						this.env,
+						callerContext,
+						'integrationGet',
+					)
+					if (!capability)
+						throw new Error('Integration config is not available to this app.')
 					const runtime = requirePackageAppCapabilityRuntime(this.env)
 					return unwrapPackageAppCapabilityResult(
 						await runtime.readPackageAppIntegrationConfig(callerContext, args),
@@ -175,6 +194,13 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 		}
 		let result
 		if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+			const capability = await getPackageAppCapabilityAccess(
+				this.env,
+				callerContext,
+				input.name,
+			)
+			if (!capability) throw unavailableCapability(input)
+			if (invocation.prodPreview) assertPackageAppProdPreviewAccess(capability)
 			const runtime = requirePackageAppCapabilityRuntime(this.env)
 			result = unwrapPackageAppCapabilityResult(
 				await runtime.invokePackageAppCapability(invocation),
@@ -184,12 +210,7 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 				await import('./package-app-capability-runtime.ts')
 			result = await invokeAuthorizedPackageAppCapability(this.env, invocation)
 		}
-		if (!result.found) {
-			throw (
-				input.unavailable?.(input.name) ??
-				new Error(`Package app capability "${input.name}" is not available.`)
-			)
-		}
+		if (!result.found) throw unavailableCapability(input)
 		return result.value
 	}
 
