@@ -172,6 +172,7 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 				? {}
 				: { literalUserSecretNames: input.literalUserSecretNames }),
 		})
+		if (warnings === undefined) return undefined
 		return formatCredentialAllowedPackagesPublishWarnings(warnings)
 	} catch (error) {
 		reportHandledError(
@@ -224,7 +225,7 @@ export async function buildCredentialAllowedPackagesPublishWarnings(
 	input: CredentialAllowedPackagesPublishWarningsInput,
 ): Promise<Array<CredentialAllowedPackagesPublishWarning>> {
 	try {
-		return await evaluateCredentialAllowedPackagesPublishWarnings(input)
+		return (await evaluateCredentialAllowedPackagesPublishWarnings(input)) ?? []
 	} catch (error) {
 		reportHandledError(
 			'build-credential-allowed-packages-publish-warnings',
@@ -236,7 +237,7 @@ export async function buildCredentialAllowedPackagesPublishWarnings(
 
 async function evaluateCredentialAllowedPackagesPublishWarnings(
 	input: CredentialAllowedPackagesPublishWarningsInput,
-): Promise<Array<CredentialAllowedPackagesPublishWarning>> {
+): Promise<Array<CredentialAllowedPackagesPublishWarning> | undefined> {
 	let secretNames = input.literalUserSecretNames
 	if (secretNames === undefined) {
 		const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
@@ -293,7 +294,7 @@ async function evaluateCredentialAllowedPackagesPublishWarnings(
 		userId: input.userId,
 		orgSlug: input.orgSlug,
 	})
-	if (!orgSlug) return []
+	if (!orgSlug) return undefined
 
 	return mismatched.map((entry) => ({
 		credentialName: entry.name,

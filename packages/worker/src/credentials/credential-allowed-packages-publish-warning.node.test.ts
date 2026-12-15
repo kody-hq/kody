@@ -9,6 +9,7 @@ import {
 	buildCredentialAllowedPackagesPublishWarningNotice,
 	buildCredentialAllowedPackagesPublishWarnings,
 	filesForPackageSourceRoot,
+	loadCredentialAllowedPackagesPublishWarningNotice,
 } from './credential-allowed-packages-publish-warning.ts'
 import {
 	collectLiteralUserSecretNames,
@@ -256,6 +257,32 @@ test.each([
 		}
 	},
 )
+
+test('a mismatch without an org slug leaves the warning unevaluated', async () => {
+	const { env, sqlite } = seedEnv({
+		allowedPackages: ['pkg-other'],
+		packages: [{ id: 'pkg-demo', name: '@owner/demo', kodyId: 'demo' }],
+		secretName: 'DEMO_KEY',
+	})
+	sqlite.prepare('UPDATE orgs SET slug = ? WHERE id = ?').run('', userId)
+	const input = {
+		env,
+		baseUrl,
+		userId,
+		packageId: 'pkg-demo',
+		files: {},
+		literalUserSecretNames: ['DEMO_KEY'],
+	}
+	await expect(
+		loadCredentialAllowedPackagesPublishWarningNotice(input),
+	).resolves.toBeUndefined()
+	await expect(
+		loadCredentialAllowedPackagesPublishWarningNotice({
+			...input,
+			orgSlug: 'owner',
+		}),
+	).resolves.toContain('DEMO_KEY')
+})
 
 test('filesForPackageSourceRoot strips strictly with no fallback', () => {
 	const nested = filesForPackageSourceRoot(
