@@ -787,8 +787,8 @@ export async function loadPackageAppProfileSiteRole(input: {
 	return row?.site_role ?? null
 }
 
-const activeAppProfileGrantFilter =
-	"org_id = ? AND subject_type = 'profile' AND subject_id = ? AND deleted_at IS NULL"
+const appProfileGrantScope =
+	"org_id = ? AND subject_type = 'profile' AND subject_id = ?"
 
 async function loadAppProfileGrantRows(input: {
 	db: D1Database
@@ -800,7 +800,7 @@ async function loadAppProfileGrantRows(input: {
 			`SELECT g.id, g.resource_type, g.resource_id, g.expires_at, g.preset,
 				g.created_by_user_id, g.origin, g.allow_unmappable_credential_changes, gp.permission
 			 FROM grants g LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
-			 WHERE ${activeAppProfileGrantFilter}`,
+			 WHERE ${appProfileGrantScope} AND g.deleted_at IS NULL`,
 		)
 		.bind(input.orgId, input.profileId)
 		.all<{
@@ -903,7 +903,7 @@ export async function replacePackageAppProfileGrants(input: {
 		db
 			.prepare(
 				`UPDATE grants SET deleted_at = ?, updated_at = ?
-				 WHERE ${activeAppProfileGrantFilter}`,
+				 WHERE ${appProfileGrantScope} AND deleted_at IS NULL`,
 			)
 			.bind(input.now, input.now, input.orgId, input.profileId),
 	]
