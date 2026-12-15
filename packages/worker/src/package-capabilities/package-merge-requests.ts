@@ -870,6 +870,7 @@ export async function openPackageMergeRequest(input: {
 	description?: string
 	codemodId?: string | null
 	baseCommit?: string | null
+	absorbedUpstreamCommit?: string
 }) {
 	const access = await loadPackageAccess({
 		...input,
@@ -903,6 +904,9 @@ export async function openPackageMergeRequest(input: {
 		branch,
 		baseCommit: input.baseCommit ?? git.head.commit,
 		headCommit: branchHead,
+		...(input.absorbedUpstreamCommit && {
+			absorbedUpstreamCommit: input.absorbedUpstreamCommit,
+		}),
 		title: input.title.trim(),
 		description: input.description?.trim() ?? '',
 		requestedByUserId: input.actorUserId,
@@ -1407,32 +1411,49 @@ export async function mergePackageMergeRequest(input: {
 	if (result.status === 'merged') {
 		if (
 			input.via === 'website' &&
-			isSavedPackageLocked(access.savedPackage.lockedAt)
+			(request.absorbedUpstreamCommit ||
+				isSavedPackageLocked(access.savedPackage.lockedAt))
 		) {
 			try {
-				const fork = await getCommunityForkByForkedPackageId(input.env.APP_DB, {
-					forkerUserId: input.ownerUserId,
-					forkedPackageId: request.packageId,
-				})
-				if (fork?.listingId) {
-					const listing = await getCommunityListingById(input.env.APP_DB, {
-						listingId: fork.listingId,
-						includeDelisted: false,
+				if (request.absorbedUpstreamCommit) {
+					await absorbCommunityForkUpstream({
+						env: input.env,
+						userId: input.ownerUserId as OwnerId,
+						packageId: request.packageId,
+						originCommit: request.absorbedUpstreamCommit,
+						publishedRevision: {
+							sourceId: git.source.id,
+							commit: result.merged_commit,
+						},
 					})
-					if (listing) {
-						const ancestry = await checkSourceRepoCommitAncestry({
-							env: input.env,
-							repoId: git.source.repo_id,
-							ancestor: listing.pinnedCommit,
-							descendant: result.merged_commit,
+				} else {
+					const fork = await getCommunityForkByForkedPackageId(
+						input.env.APP_DB,
+						{
+							forkerUserId: input.ownerUserId,
+							forkedPackageId: request.packageId,
+						},
+					)
+					if (fork?.listingId) {
+						const listing = await getCommunityListingById(input.env.APP_DB, {
+							listingId: fork.listingId,
+							includeDelisted: false,
 						})
-						if (ancestry.isAncestor) {
-							await absorbCommunityForkUpstream({
+						if (listing) {
+							const ancestry = await checkSourceRepoCommitAncestry({
 								env: input.env,
-								userId: input.ownerUserId as OwnerId,
-								packageId: request.packageId,
-								originCommit: listing.pinnedCommit,
+								repoId: git.source.repo_id,
+								ancestor: listing.pinnedCommit,
+								descendant: result.merged_commit,
 							})
+							if (ancestry.isAncestor) {
+								await absorbCommunityForkUpstream({
+									env: input.env,
+									userId: input.ownerUserId as OwnerId,
+									packageId: request.packageId,
+									originCommit: listing.pinnedCommit,
+								})
+							}
 						}
 					}
 				}

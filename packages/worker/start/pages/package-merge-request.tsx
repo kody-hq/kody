@@ -304,6 +304,17 @@ export function PackageMergeRequestDetailRoute(props: {
 		},
 		{ label: 'Status', value: requestStatusLabel(request) },
 	]
+	if (request.absorbedUpstreamCommit) {
+		detailItems.push({
+			label: 'Upstream commit to absorb on merge',
+			value: (
+				<IdValue
+					value={request.absorbedUpstreamCommit}
+					label="upstream commit"
+				/>
+			),
+		})
+	}
 
 	async function submitDescription(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()

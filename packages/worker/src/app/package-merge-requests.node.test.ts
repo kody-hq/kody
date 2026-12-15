@@ -1,4 +1,7 @@
+import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	allowReplicaReads,
 	beginD1ReplicaReads,
@@ -15,6 +18,14 @@ import type * as Authorize from '#worker/authorization/authorize.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import type * as MergeRequestsRepo from '#worker/package-capabilities/merge-requests-repo.ts'
+import type * as CommunityRepo from '#worker/community/repo.ts'
+import type * as CommunityService from '#worker/community/service.ts'
+import type * as PackageRepo from '#worker/package-registry/repo.ts'
+import type * as RequestContext from '#worker/request-context/request-context.ts'
+import { applySavedPackageForkListingAncestry } from '#worker/community/fork-listing-relation.ts'
 
 const mockModule = vi.hoisted(() => {
 	const noticePromises: Array<Promise<unknown>> = []
@@ -25,6 +36,7 @@ const mockModule = vi.hoisted(() => {
 		branch: 'agent/change',
 		baseCommit: 'base-1',
 		headCommit: 'head-1',
+		absorbedUpstreamCommit: null,
 		title: 'Change',
 		description: '',
 		requestedByUserId: 'opener-1',
@@ -80,13 +92,19 @@ const mockModule = vi.hoisted(() => {
 			repo_id: 'repo-1',
 		})),
 		getCommunityForkByForkedPackageId: vi.fn(
-			async (): Promise<{ listingId: string } | null> => null,
+			async (): Promise<{ listingId: string | null } | null> => null,
 		),
 		getCommunityListingById: vi.fn(
 			async (): Promise<{ pinnedCommit: string } | null> => null,
 		),
 		checkSourceRepoCommitAncestry: vi.fn(async () => ({ isAncestor: false })),
-		absorbCommunityForkUpstream: vi.fn(async () => undefined),
+		absorbCommunityForkUpstream: vi.fn(
+			async (
+				_input: Parameters<
+					typeof CommunityService.absorbCommunityForkUpstream
+				>[0],
+			) => {},
+		),
 		resolveArtifactSourceRepo: vi.fn(async () => ({
 			info: async () => ({
 				remote: 'https://artifacts.test/repo',
@@ -106,10 +124,16 @@ const mockModule = vi.hoisted(() => {
 			mergePackageRequest,
 			deleteMergeRequestBranch: mockModule.deleteMergeRequestBranch,
 		})),
-		getPackageMergeRequest: vi.fn(async () => request),
-		getPackageMergeRequestForOwner: vi.fn(async () => request),
+		getPackageMergeRequest: vi.fn<
+			typeof MergeRequestsRepo.getPackageMergeRequest
+		>(async () => request),
+		getPackageMergeRequestForOwner: vi.fn<
+			typeof MergeRequestsRepo.getPackageMergeRequestForOwner
+		>(async () => request),
 		getOpenPackageMergeRequestForBranch: vi.fn(async () => null),
-		insertPackageMergeRequest: vi.fn(async () => request),
+		insertPackageMergeRequest: vi.fn<
+			typeof MergeRequestsRepo.insertPackageMergeRequest
+		>(async () => request),
 		listPackageMergeRequests: vi.fn(async () => [request]),
 		refreshPackageMergeRequestHead: vi.fn<
 			typeof import('#worker/package-capabilities/merge-requests-repo.ts').refreshPackageMergeRequestHead
@@ -168,13 +192,34 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 	loadOrgBindingForOrg: (...args: Array<unknown>) =>
 		callMock(mockModule.loadOrgBindingForOrg, args),
 }))
-vi.mock('#worker/request-context/request-context.ts', () => ({
-	deriveRequestContext: (...args: Array<unknown>) =>
-		callMock(mockModule.deriveRequestContext, args),
-}))
+vi.mock(
+	'#worker/request-context/request-context.ts',
+	async (importOriginal) => {
+		const actual = await importOriginal<typeof RequestContext>()
+		return {
+			...actual,
+			deriveRequestContext: (
+				input: Parameters<typeof actual.deriveRequestContext>[0],
+			) =>
+				input.source.kind === 'session'
+					? mockModule.deriveRequestContext()
+					: actual.deriveRequestContext(input),
+		}
+	},
+)
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
 		callMock(mockModule.getSavedPackageById, args),
+}))
+vi.mock('#worker/package-registry/package-owner.ts', () => ({
+	resolvePackageOwnerContext: async () => ({
+		ownerUserId: 'owner-1',
+		actorUserId: 'owner-1',
+		ownerScope: 'owner',
+	}),
+}))
+vi.mock('#mcp/capabilities/repo/authorize-repo-session-package.ts', () => ({
+	authorizeRepoSessionPackageWrite: async () => ({ entity_id: 'package-1' }),
 }))
 vi.mock('#worker/package-codemods/ledger.ts', () => ({
 	updatePackageCodemodRunItem: (...args: Array<unknown>) =>
@@ -184,15 +229,22 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
 		callMock(mockModule.getEntitySourceById, args),
 }))
-vi.mock('#worker/community/repo.ts', () => ({
+vi.mock('#worker/community/repo.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof CommunityRepo>()),
 	getCommunityForkByForkedPackageId: (...args: Array<unknown>) =>
 		callMock(mockModule.getCommunityForkByForkedPackageId, args),
 	getCommunityListingById: (...args: Array<unknown>) =>
 		callMock(mockModule.getCommunityListingById, args),
 }))
-vi.mock('#worker/community/service.ts', () => ({
+vi.mock('#worker/community/service.ts', async (importOriginal) => ({
+	validateCommunityForkPublishAbsorb: (
+		await importOriginal<typeof CommunityService>()
+	).validateCommunityForkPublishAbsorb,
 	absorbCommunityForkUpstream: (...args: Array<unknown>) =>
 		callMock(mockModule.absorbCommunityForkUpstream, args),
+}))
+vi.mock('#worker/community/fork-listing-ancestry.ts', () => ({
+	listingPinIsAncestorOfForkTip: async () => false,
 }))
 vi.mock('#worker/repo/commit-ancestry.ts', () => ({
 	checkSourceRepoCommitAncestry: (...args: Array<unknown>) =>
@@ -886,6 +938,165 @@ test('website merge acknowledges an upstream commit contained in the merged tree
 		userId: 'owner-1',
 		packageId: 'package-1',
 		originCommit: 'upstream-1',
+	})
+})
+
+test('publishing and merging a locked fork records the upstream pin without requiring it in the merged tree', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
+	sqlite.exec(`
+		INSERT INTO users (stable_user_id, username, email, password_hash)
+			VALUES ('owner-1', 'owner', 'owner@example.com', 'test-password-hash');
+		INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+			VALUES ('package-1', 'owner-1', '@owner/package', 'package', '', 'source-1');
+		INSERT INTO entity_sources
+			(id, user_id, entity_kind, entity_id, repo_id, published_commit, serving_commit, created_at, updated_at)
+			VALUES ('source-1', 'owner-1', 'package', 'package-1', 'repo-1', 'base-1', 'base-1', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+		INSERT INTO community_listings
+			(id, owner_user_id, package_id, source_id, kody_id, name, description, license, pinned_commit)
+			VALUES ('listing-1', 'upstream', 'upstream-package', 'upstream-source', 'package', '@upstream/package', '', 'MIT', 'upstream-pin');
+		INSERT INTO community_forks
+			(id, listing_id, forker_user_id, origin_commit, forked_package_id, forked_source_id, target_kody_id)
+			VALUES ('fork-1', 'listing-1', 'owner-1', 'upstream-old', 'package-1', 'source-1', 'package');
+	`)
+	const APP_DB = createD1FromSqlite(sqlite)
+	const env = { APP_DB } as Env
+	const [requests, community, service, packages] = await Promise.all([
+		vi.importActual<typeof MergeRequestsRepo>(
+			'#worker/package-capabilities/merge-requests-repo.ts',
+		),
+		vi.importActual<typeof CommunityRepo>('#worker/community/repo.ts'),
+		vi.importActual<typeof CommunityService>('#worker/community/service.ts'),
+		vi.importActual<typeof PackageRepo>('#worker/package-registry/repo.ts'),
+	])
+	mockModule.savedPackage.lockedAt = '2026-01-01T00:00:00.000Z'
+	mockModule.listArtifactServerRefs.mockResolvedValue([
+		{ ref: 'refs/heads/agent/change', oid: 'base-1' },
+	])
+	const publishSession = vi.fn(async () => ({
+		status: 'merge_request_ready',
+		sessionId: 'session-1',
+		pendingCommit: 'base-1',
+		currentPublishedCommit: 'base-1',
+		packageId: 'package-1',
+		branch: 'agent/change',
+		title: 'Track upstream',
+	}))
+	mockModule.repoSessionRpc.mockImplementationOnce(() => ({
+		mergePackageRequest: mockModule.mergePackageRequest,
+		deleteMergeRequestBranch: mockModule.deleteMergeRequestBranch,
+		getSessionInfo: async () => ({ entity_type: 'package' }),
+		publishSession,
+	}))
+	mockModule.insertPackageMergeRequest.mockImplementationOnce(
+		requests.insertPackageMergeRequest,
+	)
+	mockModule.getPackageMergeRequestForOwner.mockImplementationOnce(
+		requests.getPackageMergeRequestForOwner,
+	)
+	mockModule.getPackageMergeRequest
+		.mockImplementationOnce(requests.getPackageMergeRequest)
+		.mockImplementationOnce(requests.getPackageMergeRequest)
+	const packageRef = { userId: 'owner-1', packageId: 'package-1' }
+	const loadFork = async () =>
+		await community.getCommunityForkByForkedPackageId(APP_DB, {
+			forkerUserId: packageRef.userId,
+			forkedPackageId: packageRef.packageId,
+		})
+	mockModule.getCommunityForkByForkedPackageId
+		.mockImplementationOnce(loadFork)
+		.mockImplementationOnce(loadFork)
+	const loadListing = async () =>
+		await community.getCommunityListingById(APP_DB, {
+			listingId: 'listing-1',
+			includeDelisted: false,
+		})
+	mockModule.getCommunityListingById
+		.mockImplementationOnce(loadListing)
+		.mockImplementationOnce(loadListing)
+	mockModule.absorbCommunityForkUpstream.mockImplementationOnce(
+		async (input) => {
+			await service.absorbCommunityForkUpstream(input)
+		},
+	)
+	mockModule.mergePackageRequest.mockImplementationOnce(async () => {
+		sqlite.exec(
+			`UPDATE entity_sources SET published_commit = 'merge-1', serving_commit = 'merge-1'`,
+		)
+		return {
+			status: 'merged',
+			merged_commit: 'merge-1',
+			published_commit: 'merge-1',
+		}
+	})
+
+	const { repoPublishSessionCapability } =
+		await import('#mcp/capabilities/repo/repo-publish-session.ts')
+	const result = await repoPublishSessionCapability.handler(
+		{ session_id: 'session-1', absorbed_upstream_commit: 'upstream-pin' },
+		{
+			env,
+			callerContext: createMcpCallerContext({
+				source: { kind: 'mcp-oauth' },
+				user: {
+					userId: personIdFromStored('owner-1'),
+					email: 'owner@example.com',
+					displayName: 'Owner',
+					username: 'owner',
+				},
+				baseUrl: 'https://kody.test',
+			}),
+		},
+	)
+	expect(result).toMatchObject({
+		status: 'merge_request_opened',
+		pending_commit: 'base-1',
+		absorbed_upstream_commit: 'upstream-pin',
+	})
+	if (result.status !== 'merge_request_opened') throw new Error(result.status)
+	expect(result.message).toContain(
+		'Merging will record upstream commit upstream-pin as absorbed.',
+	)
+	const provenance = async () => {
+		const record = await packages.getSavedPackageWithCommunityProvenanceById(
+			APP_DB,
+			packageRef,
+		)
+		return (
+			await applySavedPackageForkListingAncestry({
+				env,
+				records: record ? [record] : [],
+			})
+		)[0]
+	}
+	await expect(provenance()).resolves.toMatchObject({
+		originCommit: 'upstream-old',
+		listingAhead: true,
+	})
+	await expect(
+		mergePackageMergeRequest({
+			env,
+			packageId: 'package-1',
+			requestId: result.request_id,
+			ownerUserId: 'owner-1',
+			mergerUserId: 'owner-1',
+			via: 'website',
+			expectedHeadCommit: 'base-1',
+			expectedBaseCommit: 'base-1',
+		}),
+	).resolves.toMatchObject({ status: 'merged' })
+
+	expect(mockModule.checkSourceRepoCommitAncestry).not.toHaveBeenCalled()
+	expect(mockModule.absorbCommunityForkUpstream).toHaveBeenCalledWith({
+		env,
+		userId: 'owner-1',
+		packageId: 'package-1',
+		originCommit: 'upstream-pin',
+		publishedRevision: { sourceId: 'source-1', commit: 'merge-1' },
+	})
+	await expect(provenance()).resolves.toMatchObject({
+		originCommit: 'upstream-pin',
+		listingAhead: false,
 	})
 })
 

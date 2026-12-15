@@ -205,6 +205,7 @@ const {
 	adoptCommunityFork,
 	inspectCommunityForkAdoption,
 	absorbCommunityForkUpstream,
+	validateCommunityForkPublishAbsorb,
 } = await import('./service.ts')
 
 const testBundleArtifactsKvGet = vi.fn<(key: string) => Promise<unknown>>(
@@ -1194,6 +1195,35 @@ test('absorbCommunityForkUpstream records an explicit origin commit only when th
 		listingPinnedCommit: 'commit-pin',
 		alreadyAbsorbed: false,
 	})
+})
+
+test('publish validation accepts the listing pin or its ancestor and rejects unrelated commits with the absorb error', async () => {
+	mockModule.getSavedPackageById.mockResolvedValue(forkedSavedPackage())
+	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(forkRecord())
+	mockModule.getCommunityListingById.mockResolvedValue(
+		sampleListing({ pinnedCommit: 'commit-pin' }),
+	)
+	mockModule.updateCommunityForkOriginCommit.mockClear()
+	mockModule.resolveListingPinAncestry.mockClear()
+	const input = {
+		env: createEnv(),
+		userId: ownerIdFromStored('user-2'),
+		packageId: 'package-fork-1',
+	}
+	const validate = (originCommit: string) =>
+		validateCommunityForkPublishAbsorb({ ...input, originCommit })
+
+	await expect(validate('commit-pin')).resolves.toBe('commit-pin')
+	expect(mockModule.resolveListingPinAncestry).not.toHaveBeenCalled()
+	mockModule.resolveListingPinAncestry.mockResolvedValue(true)
+	await expect(validate('commit-old')).resolves.toBe('commit-old')
+	mockModule.resolveListingPinAncestry.mockResolvedValue(false)
+	const unrelated = { ...input, originCommit: 'commit-unrelated' }
+	const message =
+		/commit-unrelated is not in the listing's history \(pin commit-pin\)/
+	await expect(validate(unrelated.originCommit)).rejects.toThrow(message)
+	await expect(absorbCommunityForkUpstream(unrelated)).rejects.toThrow(message)
+	expect(mockModule.updateCommunityForkOriginCommit).not.toHaveBeenCalled()
 })
 
 test('forkCommunityListing copies the published revision of a recommended starter, not the branch head', async () => {

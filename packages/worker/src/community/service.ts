@@ -2603,15 +2603,12 @@ export async function absorbCommunityForkUpstream(input: {
 		originCommit: input.originCommit,
 	})
 	const listing = { id: fork.listingId, pinnedCommit: upstream.pinnedCommit }
-	const originCommit = input.originCommit?.trim() || listing.pinnedCommit
-	if (listing.id && originCommit !== listing.pinnedCommit) {
-		await assertListingHistoryHasCommit({
-			env: input.env,
-			listingId: listing.id,
-			listingPinnedCommit: listing.pinnedCommit,
-			commit: originCommit,
-		})
-	}
+	const originCommit = await resolveAbsorbedCommit({
+		env: input.env,
+		listingId: listing.id,
+		pinnedCommit: listing.pinnedCommit,
+		originCommit: input.originCommit,
+	})
 	if (fork.originCommit === originCommit) {
 		return {
 			packageId: savedPackage.id,
@@ -2644,6 +2641,49 @@ export async function absorbCommunityForkUpstream(input: {
 		listingPinnedCommit: listing.pinnedCommit,
 		alreadyAbsorbed: false,
 	}
+}
+
+export async function validateCommunityForkPublishAbsorb(input: {
+	env: Env
+	userId: OwnerId
+	packageId: string
+	originCommit: string
+}): Promise<string | null> {
+	const fork = await getCommunityForkByForkedPackageId(input.env.APP_DB, {
+		forkerUserId: input.userId,
+		forkedPackageId: input.packageId,
+	})
+	if (!fork?.listingId) return null
+	const upstream = await resolveForkUpstreamPin({
+		env: input.env,
+		fork,
+		kodyId: fork.targetKodyId,
+		reader: null,
+	})
+	return await resolveAbsorbedCommit({
+		env: input.env,
+		listingId: fork.listingId,
+		pinnedCommit: upstream.pinnedCommit,
+		originCommit: input.originCommit,
+	})
+}
+
+async function resolveAbsorbedCommit(input: {
+	env: Env
+	listingId: string | null
+	pinnedCommit: string
+	originCommit?: string
+}) {
+	const commit = input.originCommit?.trim() || input.pinnedCommit
+	if (input.listingId && commit !== input.pinnedCommit) {
+		await assertListingHistoryHasCommit({
+			env: input.env,
+			listingId: input.listingId,
+			listingPinnedCommit: input.pinnedCommit,
+			commit,
+		})
+	}
+	return commit
 }
 
 /**
