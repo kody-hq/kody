@@ -211,6 +211,7 @@ export async function loadPublishedPackageAppWorkerTemplate(
 		'verify' | 'verifyClient'
 	> & {
 		userId: string
+		requireDigest?: boolean
 		prefetchedIndex?: ReturnType<
 			typeof prefetchPublishedPackageAppTemplateIndex
 		>
@@ -249,7 +250,13 @@ export async function loadPublishedPackageAppWorkerTemplate(
 		...input,
 		verify: async (artifact) => {
 			const row = await indexed(app)
-			return row !== undefined && (await matchesIndexedBundle(row, artifact))
+			return (
+				row !== undefined &&
+				(!input.requireDigest ||
+					(row.publishedCommit === artifact.publishedCommit &&
+						row.bundleSha256 != null)) &&
+				(await matchesIndexedBundle(row, artifact))
+			)
 		},
 		verifyClient: async (pointer) => {
 			if (!client) return false

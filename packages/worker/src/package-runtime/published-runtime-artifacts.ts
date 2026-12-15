@@ -1106,6 +1106,24 @@ export async function readRawPackageAppWorkerTemplate(input: {
 	)
 }
 
+export function isRawPackageAppTemplateFor(
+	value: unknown,
+	input: { sourceId: string; publishedCommit: string },
+) {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+	const artifact = value as Partial<StoredPublishedBundleArtifact>
+	return (
+		artifact.kind === 'app' &&
+		artifact.artifactName === null &&
+		artifact.sourceId === input.sourceId &&
+		artifact.publishedCommit === input.publishedCommit &&
+		typeof artifact.entryPoint === 'string' &&
+		typeof artifact.mainModule === 'string' &&
+		Array.isArray(artifact.dependencies) &&
+		isUsableStoredPublishedBundleArtifact(artifact)
+	)
+}
+
 export async function readPackageAppWorkerTemplate(input: {
 	env: Env
 	sourceId: string

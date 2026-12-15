@@ -5,6 +5,7 @@ import {
 } from '#worker/repo/serving-commit.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { deferWork } from '#worker/deferred-work.ts'
+import type { PackageAppColoArtifacts } from '#worker/package-runtime/package-app-colo-artifacts.ts'
 import {
 	getEntitySourceById,
 	listEntitySourcesByIds,
@@ -472,6 +473,7 @@ export async function loadPackageManifestForSource(input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
+	coloArtifacts?: PackageAppColoArtifacts
 }): Promise<LoadedPackageManifest> {
 	const source = input.source
 	const cacheKey = createPackageSourceCacheKey({
@@ -479,13 +481,24 @@ export async function loadPackageManifestForSource(input: {
 		source,
 	})
 	const loadManifest = async () => {
+		const cached = await input.coloArtifacts?.read('manifest', (payload) =>
+			typeof payload === 'string'
+				? parsePackageManifest({ source, content: payload })
+				: null,
+		)
+		if (cached?.value) return cached.value
 		const published = await loadPublishedEntityManifest({
 			env: input.env,
 			userId: input.userId,
 			sourceId: source.id,
 			source,
 		})
-		return parsePackageManifest({ source, content: published.content })
+		const manifest = parsePackageManifest({
+			source,
+			content: published.content,
+		})
+		cached?.remember(published.content)
+		return manifest
 	}
 	const manifest = cacheKey
 		? await packageManifestCache.getOrCreate({ cacheKey, create: loadManifest })
