@@ -143,6 +143,8 @@ type RealtimePayload = {
 } & Record<string, unknown>
 
 class PackageAppWorker extends WorkerEntrypoint<PackageAppWorkerEnv> {
+	#constructedAt = timingNow()
+
 	prewarm() {}
 
 	override async fetch(request: Request) {
@@ -206,7 +208,9 @@ class PackageAppWorker extends WorkerEntrypoint<PackageAppWorkerEnv> {
 						timing.runtimeImport,
 						timing.visitStartRpc,
 						timing.visitStartResponseWait,
-					].join(','),
+					].join(',') +
+					';' +
+					(cold ? this.#constructedAt : ''),
 			)
 			return tagged
 		} catch {

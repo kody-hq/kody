@@ -5,10 +5,9 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { maxChars } from '#mcp/tools/search-constants.ts'
 import { resolveMarkdownDocument } from '#worker/guides/document-sections.ts'
-import { resolveVisibleCatalogGuide } from '#worker/guides/resolve-catalog-guide.ts'
 import {
 	guideMetadataList,
-	importGuideCatalog,
+	loadVisibleGuide,
 } from '#worker/guide-catalog-modules.ts'
 
 /**
@@ -21,7 +20,7 @@ import {
  * Only `guideMetadataList` (frontmatter, no bodies) is statically imported
  * here — registering `codingGuideGet` must not add every guide body's
  * parse/link cost to every platform/runtime Worker isolate's main-module
- * cold start. The full catalog is loaded lazily by `importGuideCatalog()`
+ * cold start. Guide bodies are loaded lazily by `loadVisibleGuide()`
  * inside the handler; see `#worker/guide-catalog-modules.ts`.
  */
 
@@ -118,12 +117,9 @@ export const kodyOfficialGuideCapability = defineDomainCapability(
 		inputSchema,
 		outputSchema,
 		async handler(args, ctx: CapabilityContext) {
-			const { guides } = await importGuideCatalog()
-			const { guide, aliasSection } = resolveVisibleCatalogGuide(
-				guides,
-				args.guide,
-				{ includeAdmin: callerHasRole(ctx.callerContext, 'admin') },
-			)
+			const { guide, aliasSection } = await loadVisibleGuide(args.guide, {
+				includeAdmin: callerHasRole(ctx.callerContext, 'admin'),
+			})
 			const section = args.section ?? aliasSection
 			const resolved = resolveMarkdownDocument({
 				markdown: guide.body,

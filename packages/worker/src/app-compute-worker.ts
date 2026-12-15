@@ -88,6 +88,24 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 	async renderIcon(source: string) {
 		return renderCommunitySvgIcon(source)
 	}
+	async readGuideBody(id: string, includeAdmin: boolean) {
+		const { importGuideCatalog } = await import('./guide-catalog-modules.ts')
+		const { guides } = await importGuideCatalog()
+		const guide = guides.find(
+			(guide) => guide.id === id && (includeAdmin || !guide.adminOnly),
+		)
+		if (!guide) throw new Error('Guide missing from compute catalog.')
+		return guide.body
+	}
+	async rankGuideSections(
+		query: string,
+		guideIds: ReadonlyArray<string>,
+		includeAdmin: boolean,
+	) {
+		const { rankGuideSections } =
+			await import('./mcp/tools/search-entity-plugins/guide.ts')
+		return rankGuideSections(query, guideIds, includeAdmin)
+	}
 	async patch(...args: Parameters<typeof applyWorkbookPatch>) {
 		try {
 			return { ok: true as const, value: await applyWorkbookPatch(...args) }

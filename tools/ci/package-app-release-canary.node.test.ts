@@ -105,6 +105,9 @@ test.skipIf(!root).each([true, false])(
 				path.endsWith('/mcp/capabilities/capability-manifest.generated.mjs'),
 			),
 		).toBe(false)
+		expect(
+			frontModules.some(({ path }) => path.endsWith('/guide-catalog.mjs')),
+		).toBe(false)
 		const common = {
 			compatibilityDate: '2026-10-01',
 			compatibilityFlags: ['nodejs_compat'],
@@ -228,6 +231,22 @@ test.skipIf(!root).each([true, false])(
 				const { APP_COMPUTE } = await mf.getBindings<{
 					APP_COMPUTE: Service<AppCompute>
 				}>('front')
+				expect(
+					await APP_COMPUTE.readGuideBody('package_authoring', false),
+				).toMatch(/^#/)
+				await expect(
+					(async () =>
+						await APP_COMPUTE.readGuideBody('admin_events', false))(),
+				).rejects.toThrow('Guide missing from compute catalog.')
+				const guides = await APP_COMPUTE.rankGuideSections(
+					'package authoring',
+					['package_authoring', 'nonexistent-guide', 'admin_events'],
+					false,
+				)
+				expect(guides).toHaveLength(3)
+				expect(guides[0]?.sectionScore).toBeGreaterThan(0)
+				expect(guides[1]).toMatchObject({ matched: false, sectionScore: 0 })
+				expect(guides[2]).toEqual(guides[1])
 				const fileId = '918ee113-0673-4bae-9661-2a53c5587943'
 				const pptx = new Uint8Array(
 					await readFile(
