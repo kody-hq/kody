@@ -677,15 +677,19 @@ export async function publishFromExternalRef(input: {
 					}),
 			publishedFilesSourceRoot: source.source_root,
 		})
-	const { secretMountCompat, allowedPackagesPublishNotice } =
-		await work.loadNotices({
-			source,
-			nextCommit: input.newCommit,
-			baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
-			...(checks.manifest?.kody?.credentials
-				? { slots: checks.manifest.kody.credentials }
-				: {}),
-		})
+	const {
+		secretMountCompat,
+		allowedPackagesPublishNotice,
+		allowedPackagesPublishNoticeEvaluated,
+	} = await work.loadNotices({
+		source,
+		nextCommit: input.newCommit,
+		baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
+		literalUserSecretNames: checks.literalUserSecretNames,
+		...(checks.manifest?.kody?.credentials
+			? { slots: checks.manifest.kody.credentials }
+			: {}),
+	})
 	const oidcNotice = buildOidcWebhookPublishNotice(checkedManifest)
 	const supplierAliasNotice =
 		credentialSupplierAliasPublishNotice(checkedManifest)
@@ -695,7 +699,7 @@ export async function publishFromExternalRef(input: {
 			? { credential_supplier_alias_notice: supplierAliasNotice }
 			: {}),
 		...(secretMountCompat ? { secret_mount_compat: secretMountCompat } : {}),
-		...(allowedPackagesPublishNotice
+		...(allowedPackagesPublishNoticeEvaluated || allowedPackagesPublishNotice
 			? { allowed_packages_publish_notice: allowedPackagesPublishNotice }
 			: {}),
 	}
