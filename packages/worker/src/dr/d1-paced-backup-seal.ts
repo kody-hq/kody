@@ -190,6 +190,14 @@ export type PacedD1SealTickProgress = {
 	elapsedMs: number
 }
 
+export type PacedD1TableSealMetrics = {
+	partsValidated: number
+	partsSealed: number
+	validateIndexMs: number
+	copyPartsMs: number
+	sealMs: number
+}
+
 export async function sealPacedD1SourceNight(input: {
 	s3: DrBackupS3Client
 	source: PacedD1SourceConfig
@@ -197,6 +205,7 @@ export async function sealPacedD1SourceNight(input: {
 	manifest?: PacedD1NightManifest
 	startedAtMs?: number
 	timeBudgetMs?: number
+	tableMetrics?: (table: string) => PacedD1TableSealMetrics
 }): Promise<PacedD1SealTickProgress & { complete: boolean }> {
 	const { s3, source, day } = input
 	const startedAtMs = input.startedAtMs ?? Date.now()
@@ -237,6 +246,7 @@ export function sealPacedD1WalkTable(input: {
 	stagedTableManifest: string
 	startedAtMs: number
 	timeBudgetMs: number
+	tableMetrics?: (table: string) => PacedD1TableSealMetrics
 }) {
 	return sealPacedD1Tables({
 		...input,
@@ -278,6 +288,7 @@ async function sealPacedD1Tables(input: {
 	cursorKey: string
 	checkpointText: string
 	publishNight?: boolean
+	tableMetrics?: (table: string) => PacedD1TableSealMetrics
 }): Promise<PacedD1SealTickProgress & { complete: boolean }> {
 	const { s3, source, day, cursorKey, tables } = input
 	const tier = pacedD1RetentionTierForDay(day)
@@ -340,108 +351,131 @@ async function sealPacedD1Tables(input: {
 		tableEntry = tables[cursor.tableIndex]
 	) {
 		const [table, expected] = tableEntry
-		const label = `${source.name}.${table} on ${day}`
-		const stagingDataKey = pacedD1StagingDataKey(day, source.name, table)
-		const stagingIndexKey = pacedD1StagingIndexKey(day, source.name, table)
-		const dataKey = pacedD1SealedDataKey(tier, source.id, day, table)
-		const indexKey = pacedD1SealedIndexKey(tier, source.id, day, table)
+		const metrics = input.tableMetrics?.(table)
+		const tableStarted = Date.now()
+		let phaseStarted = tableStarted
+		let metricPhase: 'validateIndexMs' | 'copyPartsMs' | undefined
+		const setMetricPhase = (next?: typeof metricPhase) => {
+			const now = Date.now()
+			if (metrics && metricPhase) metrics[metricPhase] += now - phaseStarted
+			phaseStarted = now
+			metricPhase = next
+		}
+		try {
+			const label = `${source.name}.${table} on ${day}`
+			const stagingDataKey = pacedD1StagingDataKey(day, source.name, table)
+			const stagingIndexKey = pacedD1StagingIndexKey(day, source.name, table)
+			const dataKey = pacedD1SealedDataKey(tier, source.id, day, table)
+			const indexKey = pacedD1SealedIndexKey(tier, source.id, day, table)
 
-		if (cursor.phase === 'table') {
-			const [data, index] = await Promise.all([
-				s3.head(dataKey),
-				s3.head(indexKey),
-			])
-			if (data.exists && index.exists) {
+			if (cursor.phase === 'table') {
+				const [data, index] = await Promise.all([
+					s3.head(dataKey),
+					s3.head(indexKey),
+				])
+				if (data.exists && index.exists) {
+					if (await advanceTable()) return result(false)
+					continue
+				}
+			}
+
+			const data = await readPointer(s3, stagingDataKey)
+			const index = await readPointer(s3, stagingIndexKey)
+			if (!data && !index && cursor.phase === 'table') {
+				setMetricPhase('validateIndexMs')
+				await verifyLegacyIndex(s3, stagingIndexKey, label)
+				setMetricPhase('copyPartsMs')
+				await sealBytes(s3, stagingDataKey, dataKey, expected.dataSha256)
+				await sealBytes(s3, stagingIndexKey, indexKey, expected.indexSha256)
+				setMetricPhase()
 				if (await advanceTable()) return result(false)
 				continue
 			}
-		}
-
-		const data = await readPointer(s3, stagingDataKey)
-		const index = await readPointer(s3, stagingIndexKey)
-		if (!data && !index && cursor.phase === 'table') {
-			await verifyLegacyIndex(s3, stagingIndexKey, label)
-			await sealBytes(s3, stagingDataKey, dataKey, expected.dataSha256)
-			await sealBytes(s3, stagingIndexKey, indexKey, expected.indexSha256)
-			if (await advanceTable()) return result(false)
-			continue
-		}
-		if (
-			!data ||
-			!index ||
-			data.pointer.partCount !== index.pointer.partCount ||
-			data.pointer.dataSha256 !== expected.dataSha256 ||
-			index.pointer.dataSha256 !== expected.dataSha256 ||
-			data.pointer.indexSha256 !== expected.indexSha256 ||
-			index.pointer.indexSha256 !== expected.indexSha256 ||
-			!data.pointer.dataPartDigests.every(
-				(digest, i) => digest === index.pointer.dataPartDigests[i],
-			) ||
-			!data.pointer.indexPartDigests.every(
-				(digest, i) => digest === index.pointer.indexPartDigests[i],
-			)
-		) {
-			throw new Error(`paced D1 parts pointer mismatch for ${label}`)
-		}
-		const { partCount, dataPartDigests, indexPartDigests } = data.pointer
-		if (
-			cursor.partIndex > partCount ||
-			(await sha256HexOfText(`${dataPartDigests.join('\n')}\n`)) !==
-				expected.dataSha256 ||
-			(await sha256HexOfText(`${indexPartDigests.join('\n')}\n`)) !==
-				expected.indexSha256
-		) {
-			throw new Error(`paced D1 parts chain digest mismatch for ${label}`)
-		}
-		if (cursor.phase === 'table') cursor.phase = 'validate-index'
-		if (cursor.phase === 'validate-index') {
-			// Validate ordering across the whole index before copying any part.
+			if (
+				!data ||
+				!index ||
+				data.pointer.partCount !== index.pointer.partCount ||
+				data.pointer.dataSha256 !== expected.dataSha256 ||
+				index.pointer.dataSha256 !== expected.dataSha256 ||
+				data.pointer.indexSha256 !== expected.indexSha256 ||
+				index.pointer.indexSha256 !== expected.indexSha256 ||
+				!data.pointer.dataPartDigests.every(
+					(digest, i) => digest === index.pointer.dataPartDigests[i],
+				) ||
+				!data.pointer.indexPartDigests.every(
+					(digest, i) => digest === index.pointer.indexPartDigests[i],
+				)
+			) {
+				throw new Error(`paced D1 parts pointer mismatch for ${label}`)
+			}
+			const { partCount, dataPartDigests, indexPartDigests } = data.pointer
+			if (
+				cursor.partIndex > partCount ||
+				(await sha256HexOfText(`${dataPartDigests.join('\n')}\n`)) !==
+					expected.dataSha256 ||
+				(await sha256HexOfText(`${indexPartDigests.join('\n')}\n`)) !==
+					expected.indexSha256
+			) {
+				throw new Error(`paced D1 parts chain digest mismatch for ${label}`)
+			}
+			if (cursor.phase === 'table') cursor.phase = 'validate-index'
+			if (cursor.phase === 'validate-index') {
+				setMetricPhase('validateIndexMs')
+				// Validate ordering across the whole index before copying any part.
+				while (cursor.partIndex < partCount) {
+					const part = cursor.partIndex
+					const key = pacedD1StagingIndexPartKey(day, source.name, table, part)
+					const bytes = await verifyBytes(
+						await s3.getBytes(key),
+						indexPartDigests[part]!,
+						key,
+					)
+					cursor.previousIndexLine = checkIndex(
+						new TextDecoder().decode(bytes),
+						label,
+						cursor.previousIndexLine,
+					)
+					cursor.partIndex += 1
+					partsValidated += 1
+					if (metrics) metrics.partsValidated += 1
+					const validatedTable = cursor.partIndex === partCount
+					if (validatedTable) {
+						cursor.phase = 'copy-parts'
+						cursor.partIndex = 0
+						cursor.previousIndexLine = null
+					}
+					if (await checkpoint()) return result(false)
+					if (validatedTable) break
+				}
+			}
+			setMetricPhase('copyPartsMs')
 			while (cursor.partIndex < partCount) {
 				const part = cursor.partIndex
-				const key = pacedD1StagingIndexPartKey(day, source.name, table, part)
-				const bytes = await verifyBytes(
-					await s3.getBytes(key),
-					indexPartDigests[part]!,
-					key,
+				await sealBytes(
+					s3,
+					pacedD1StagingDataPartKey(day, source.name, table, part),
+					pacedD1SealedDataPartKey(tier, source.id, day, table, part),
+					dataPartDigests[part]!,
 				)
-				cursor.previousIndexLine = checkIndex(
-					new TextDecoder().decode(bytes),
-					label,
-					cursor.previousIndexLine,
+				await sealBytes(
+					s3,
+					pacedD1StagingIndexPartKey(day, source.name, table, part),
+					pacedD1SealedIndexPartKey(tier, source.id, day, table, part),
+					indexPartDigests[part]!,
 				)
 				cursor.partIndex += 1
-				partsValidated += 1
-				const validatedTable = cursor.partIndex === partCount
-				if (validatedTable) {
-					cursor.phase = 'copy-parts'
-					cursor.partIndex = 0
-					cursor.previousIndexLine = null
-				}
+				partsSealed += 1
+				if (metrics) metrics.partsSealed += 1
 				if (await checkpoint()) return result(false)
-				if (validatedTable) break
 			}
+			await sealJson(s3, dataKey, data.text)
+			await sealJson(s3, indexKey, index.text)
+			setMetricPhase()
+			if (await advanceTable()) return result(false)
+		} finally {
+			setMetricPhase()
+			if (metrics) metrics.sealMs += Date.now() - tableStarted
 		}
-		while (cursor.partIndex < partCount) {
-			const part = cursor.partIndex
-			await sealBytes(
-				s3,
-				pacedD1StagingDataPartKey(day, source.name, table, part),
-				pacedD1SealedDataPartKey(tier, source.id, day, table, part),
-				dataPartDigests[part]!,
-			)
-			await sealBytes(
-				s3,
-				pacedD1StagingIndexPartKey(day, source.name, table, part),
-				pacedD1SealedIndexPartKey(tier, source.id, day, table, part),
-				indexPartDigests[part]!,
-			)
-			cursor.partIndex += 1
-			partsSealed += 1
-			if (await checkpoint()) return result(false)
-		}
-		await sealJson(s3, dataKey, data.text)
-		await sealJson(s3, indexKey, index.text)
-		if (await advanceTable()) return result(false)
 	}
 
 	if (input.publishNight) {

@@ -6,6 +6,9 @@ import {
 	pacedD1SealedIndexKey,
 	pacedD1SealedDataPartKey,
 	pacedD1SealedIndexPartKey,
+	pacedD1StagingDataKey,
+	pacedD1StagingDataPartKey,
+	pacedD1StagingIndexPartKey,
 	pacedD1StagingProgressKey,
 	pacedD1StagingManifestKey,
 	parsePacedD1NightManifest,
@@ -35,7 +38,7 @@ import {
 } from '#worker/dr/d1-paced-backup.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import { readSealedPacedNight } from '../../../backup-control-plane/seal-full-backup.ts'
 import {
 	appId,
@@ -53,6 +56,236 @@ import {
 } from './d1-paced-backup.test-support.ts'
 
 const sunday = '2026-10-25'
+
+test('legacy mid-table checkpoint backfills only its existing part digests', async () => {
+	const { client, objects } = createMemoryS3()
+	using sqlite = seedNarrowItems(12)
+	const env = createEnv({ APP_DB: createAppD1(sqlite) })
+	const tick = {
+		env,
+		s3: client,
+		partMaxBytes: 80,
+		walkerOpts: { ...fastWalker, minPage: 1, maxPage: 1 },
+	}
+	await expect(
+		runD1PacedBackupTick({
+			...tick,
+			now: at('01:00'),
+			tickByteBudget: 300,
+		}),
+	).resolves.toMatchObject({ nightsSealed: 0 })
+	const key = pacedD1StagingProgressKey(day, 'kody')
+	const checkpoint = JSON.parse((await client.getText(key))!.text)
+	expect(checkpoint.partCount).toBeGreaterThan(0)
+	expect(checkpoint.partDigests).toHaveLength(checkpoint.partCount)
+	delete checkpoint.partDigests
+	await client.put(key, JSON.stringify(checkpoint))
+
+	const beforePointer: Array<string> = []
+	const pointer = pacedD1StagingDataKey(day, 'kody', 'items')
+	const getBytes = client.getBytes.bind(client)
+	client.getBytes = async (key) => {
+		if (!objects.has(pointer) && key.includes('.parts/'))
+			beforePointer.push(key)
+		return getBytes(key)
+	}
+	await expect(
+		runD1PacedBackupTick({
+			...tick,
+			now: at('01:05'),
+		}),
+	).resolves.toMatchObject({ nightsSealed: 1 })
+	expect(beforePointer).toEqual(
+		Array.from({ length: checkpoint.partCount }, (_, i) => [
+			pacedD1StagingDataPartKey(day, 'kody', 'items', i),
+			pacedD1StagingIndexPartKey(day, 'kody', 'items', i),
+		]).flat(),
+	)
+	const manifest = parsePacedD1NightManifest(
+		JSON.parse(
+			(await client.getText(
+				pacedD1SealedManifestKey(pacedD1RetentionTierForDay(day), appId, day),
+			))!.text,
+		),
+	)
+	expect(manifest.tables.items?.count).toBe(12)
+})
+
+test('a staged data part changed after checkpointing cannot publish sealed tips', async () => {
+	const { client, objects } = createMemoryS3()
+	using sqlite = seedNarrowItems(12)
+	const tick = {
+		env: createEnv({ APP_DB: createAppD1(sqlite) }),
+		s3: client,
+		partMaxBytes: 80,
+		walkerOpts: { ...fastWalker, minPage: 1, maxPage: 1 },
+	}
+	await expect(
+		runD1PacedBackupTick({
+			...tick,
+			now: at('01:00'),
+			tickByteBudget: 300,
+		}),
+	).resolves.toMatchObject({ nightsSealed: 0 })
+	await client.put(
+		pacedD1StagingDataPartKey(day, 'kody', 'items', 0),
+		'changed',
+	)
+	await expect(
+		runD1PacedBackupTick({
+			...tick,
+			now: at('01:05'),
+		}),
+	).rejects.toThrow(/seal verify failed.*sha256/)
+	const tier = pacedD1RetentionTierForDay(day)
+	expect(objects.has(pacedD1SealedIndexKey(tier, appId, day, 'items'))).toBe(
+		false,
+	)
+	expect(objects.has(pacedD1SealedManifestKey(tier, appId, day))).toBe(false)
+})
+
+test('a 300 MiB delta and busy audit source seal in the remaining window at five-minute cadence', async () => {
+	const { client, objects } = createMemoryS3()
+	using app = seedNarrowItems(1)
+	using audit = seedNarrowItems(1)
+	audit.exec('ALTER TABLE items RENAME TO audit_events')
+	const appDb = createAppD1(app)
+	const auditDb = createD1FromSqlite(audit)
+	const env = createEnv({
+		APP_DB: appDb,
+		AUDIT_DB: auditDb,
+		DR_D1_PACED_SOURCES: sourcesJson([
+			{ binding: 'APP_DB', name: 'kody', id: appId },
+			{ binding: 'AUDIT_DB', name: 'kody-audit', id: auditId },
+		]),
+	})
+	const baseDay = '2026-12-13'
+	const replayDay = '2026-12-15'
+	const options = {
+		env,
+		s3: client,
+		walkerOpts: { ...fastWalker, minPage: 50, maxPage: 50 },
+	}
+	await expect(
+		runD1PacedBackupTick({
+			...options,
+			now: new Date(`${baseDay}T01:00:00Z`),
+		}),
+	).resolves.toMatchObject({ nightsSealed: 2 })
+	await expect(
+		runD1PacedBackupTick({
+			...options,
+			now: new Date('2026-12-14T01:00:00Z'),
+		}),
+	).resolves.toMatchObject({ nightsSealed: 2 })
+	app.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 16384)
+		INSERT INTO items SELECT 'new-' || i, 'b' FROM n`)
+	audit.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 549)
+		INSERT INTO audit_events SELECT 'new-' || i, 'b' FROM n`)
+	const prepare = appDb.prepare.bind(appDb)
+	vi.spyOn(appDb, 'prepare').mockImplementation((sql) =>
+		prepare(
+			sql.includes('FROM "items"') && sql.includes('ORDER BY rowid')
+				? sql.replace(
+						'"body"',
+						`CASE WHEN rowid > 1 THEN printf('%.*c', 19200, 'x') ELSE "body" END AS "body"`,
+					)
+				: sql,
+		),
+	)
+	const tier = pacedD1RetentionTierForDay(replayDay)
+	const appManifest = pacedD1SealedManifestKey(tier, appId, replayDay)
+	const auditManifest = pacedD1SealedManifestKey(tier, auditId, replayDay)
+	const getBytes = client.getBytes.bind(client)
+	const pointer = pacedD1StagingDataKey(replayDay, 'kody', 'items')
+	client.getBytes = async (key) => {
+		if (
+			key.includes(`staging/${replayDay}/d1-paced/kody/`) &&
+			key.includes('.parts/')
+		) {
+			expect(objects.has(pointer)).toBe(true)
+			vi.setSystemTime(
+				Date.now() + (key.startsWith(pointer + '.parts/') ? 3_500 : 100),
+			)
+		}
+		return getBytes(key)
+	}
+	vi.useFakeTimers({ toFake: ['Date'] })
+	try {
+		const auditTurns: Array<number> = []
+		let bytes = 0
+		let bonusByteTurns = 0
+		let bonusSealTurns = 0
+		let finishes = 0
+		const start = Date.parse(`${replayDay}T04:40:00Z`)
+		const deadline = Date.parse(`${replayDay}T06:10:00Z`)
+		for (
+			let scheduled = start;
+			scheduled <= deadline;
+			scheduled += 5 * 60_000
+		) {
+			vi.setSystemTime(scheduled)
+			consoleInfo.mockClear()
+			const result = await runD1PacedBackupTick({
+				...options,
+				now: new Date(scheduled),
+				walkerOpts: {
+					...options.walkerOpts,
+					budgetMs: d1PacedBackupRunTimeBudgetMs,
+					onPage({ table, phase, rows }) {
+						if (table === 'audit_events' && phase === 'page' && rows === 50)
+							vi.setSystemTime(Date.now() + 23_000)
+					},
+				},
+			})
+			if (result.walkProgress.some(({ binding }) => binding === 'AUDIT_DB'))
+				auditTurns.push(scheduled)
+			for (const [event, payload] of consoleInfo.mock.calls) {
+				if (event !== 'dr_d1_paced_backup_table_tick') continue
+				const summary = JSON.parse(String(payload))
+				if (summary.binding !== 'APP_DB' || summary.table !== 'items') continue
+				bytes += summary.bytesStaged
+				if (summary.bonusTurn && summary.yieldReason === 'byte-budget') {
+					bonusByteTurns++
+					expect(summary).toMatchObject({
+						initialPageSize: 50,
+						finalPageSize: 50,
+						nextPageSize: 50,
+					})
+					expect(summary.rowsRead).toBe(summary.pages * 50)
+					expect(summary.partsStaged).toBeGreaterThan(0)
+				}
+				if (summary.bonusTurn && summary.copyPartsMs > 0) bonusSealTurns++
+			}
+			if (objects.has(appManifest) && objects.has(auditManifest)) {
+				finishes = Date.now()
+				break
+			}
+		}
+		expect(finishes).toBeGreaterThan(start)
+		expect(finishes).toBeLessThanOrEqual(deadline)
+		expect(bytes).toBeGreaterThanOrEqual(300 * 1024 ** 2)
+		expect(bytes).toBeLessThan(302 * 1024 ** 2)
+		expect(bonusByteTurns).toBeGreaterThan(0)
+		expect(bonusSealTurns).toBeGreaterThan(0)
+		expect(auditTurns.length).toBeGreaterThan(4)
+		expect(
+			Math.max(
+				...auditTurns.map((turn, i) => turn - (auditTurns[i - 1] ?? start)),
+			),
+		).toBeLessThanOrEqual(15 * 60_000)
+		const manifest = parsePacedD1NightManifest(
+			JSON.parse((await client.getText(appManifest))!.text),
+		)
+		expect(manifest.tables.items).toMatchObject({
+			mode: 'delta',
+			count: 16385,
+			upserts: 16384,
+		})
+	} finally {
+		vi.useRealTimers()
+	}
+}, 60_000)
 
 test('resumes a composite key after D1 overload and restores full plus delta', async () => {
 	consoleWarn.mockImplementation(() => {})
