@@ -1440,6 +1440,7 @@ export async function runOrgTransferApply(input: {
 		artifactPlans: Array<ArtifactPlanIndex>
 	}
 	let stagedStorage: StagedStorage | null = null
+	let artifactWritersFinished: true | undefined
 	const storageInputs = { env, transferId: input.instanceId }
 	const finishStorage = async (applied = false) => {
 		if (input.transfer) return
@@ -1459,6 +1460,7 @@ export async function runOrgTransferApply(input: {
 					await cleanupOrgTransferStaging({
 						...storageInputs,
 						abort: true,
+						artifactWritersFinished,
 						now: Date.now(),
 						storageIds:
 							groupCount > 1
@@ -1471,7 +1473,10 @@ export async function runOrgTransferApply(input: {
 			if (applied) await cleanup
 			else
 				await cleanup.catch((error: unknown) =>
-					reportHandledError('org-transfer-finish-staged-storage', error),
+					reportHandledError(
+						`org-transfer-finish-staged-storage:${input.instanceId}`,
+						error,
+					),
 				)
 		}
 	}
@@ -1547,16 +1552,24 @@ export async function runOrgTransferApply(input: {
 					return step.do(name, scanStepConfig, work)
 				},
 			})
+			let allFirstAttempts = true
 			await stageOrgTransferArtifacts({
 				...storageInputs,
 				plans: stagedStorage.artifactPlans,
-				checkpoint: (name, work) => {
+				checkpoint: async (name, work) => {
 					if (remainingScanSteps <= reservedSteps)
 						throw new ApplyScanStepLimitReached()
 					remainingScanSteps--
-					return step.do(name, scanStepConfig, work)
+					const result = await step.do(name, scanStepConfig, async (ctx) => {
+						await work()
+						return { firstAttempt: ctx.attempt === 1 }
+					})
+					// A retried step may have timed out with a write still in flight.
+					allFirstAttempts &&= result?.firstAttempt === true
+					return true
 				},
 			})
+			if (allFirstAttempts) artifactWritersFinished = true
 		} catch (error) {
 			reportHandledError('org-transfer-stage-resources', error)
 			await finishStorage()

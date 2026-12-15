@@ -213,9 +213,11 @@ miss the transfer namespace even though its SQL still works. If an apply
 committed, use a forward fix to recover it. A Worker rollback does not revert
 ownership, storage, or the publication pointer.
 
-The janitor removes staging resources in batches; aborted artifact writes get a
-three-minute grace after hold expiry. Do not delete the remaining receipts or
-fences by age alone:
+The janitor removes staging resources in batches. The Workflow can clean aborted
+artifacts immediately once all artifact staging checkpoints succeed on their
+first attempt. Otherwise the janitor allows a three-minute writer grace after
+hold expiry and cleans on a subsequent tick. Do not delete the remaining
+receipts or fences by age alone:
 
 - Keep a terminal `org_transfer_staging` row until cleanup has completed, no
   publication pointer references it, and a delayed or restored Workflow or

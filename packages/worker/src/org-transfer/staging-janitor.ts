@@ -11,6 +11,7 @@ export async function sweepOrgTransferStaging(env: Env, now: number) {
 		.all<{ transfer_id: string }>()
 	for (const { transfer_id: transferId } of results) {
 		try {
+			console.info('org-transfer-janitor-attempt', { transferId, now })
 			await env.APP_DB.prepare(
 				'UPDATE org_transfer_staging SET cleanup_attempted_at_ms = ? WHERE transfer_id = ?',
 			)
@@ -18,7 +19,7 @@ export async function sweepOrgTransferStaging(env: Env, now: number) {
 				.run()
 			await cleanupOrgTransferStaging({ env, transferId, now })
 		} catch (error) {
-			reportHandledError('org-transfer-janitor-cleanup', error)
+			reportHandledError(`org-transfer-janitor-cleanup:${transferId}`, error)
 		}
 	}
 }

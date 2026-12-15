@@ -44,6 +44,11 @@ test('janitor clears an expired orphan and leaves active and committed payloads 
 	sqlite.exec(
 		"UPDATE org_transfer_staging SET state = 'committed' WHERE transfer_id = 'committed'",
 	)
+	sqlite.exec(`
+		INSERT INTO org_transfer_artifact_plans VALUES ('committed', 'source', '{}');
+		INSERT INTO org_transfer_artifact_batches VALUES ('committed', 'source', 0, '[]');
+		INSERT INTO org_transfer_artifact_publications VALUES ('source', 'serving', 'committed');
+	`)
 	const tick = () =>
 		runScheduledLane({
 			env,
@@ -68,6 +73,24 @@ test('janitor clears an expired orphan and leaves active and committed payloads 
 		{ transfer_id: 'committed', state: 'committed', cleaned_at_ms: now },
 		{ transfer_id: 'orphan', state: 'aborted', cleaned_at_ms: now },
 	])
+	for (const table of [
+		'org_transfer_staged_resources',
+		'org_transfer_artifact_plans',
+		'org_transfer_artifact_batches',
+	]) {
+		expect(
+			sqlite
+				.prepare(`SELECT 1 FROM ${table} WHERE transfer_id = 'committed'`)
+				.get(),
+		).toBeUndefined()
+	}
+	expect(
+		sqlite
+			.prepare(
+				'SELECT transfer_id FROM committed_org_transfer_artifact_publications',
+			)
+			.get(),
+	).toEqual({ transfer_id: 'committed' })
 })
 
 test('the next janitor tick selects an unattempted transfer despite eight failing cleanups', async () => {
@@ -107,7 +130,21 @@ test('the next janitor tick selects an unattempted transfer despite eight failin
 		.prepare('UPDATE org_transfer_staging SET expires_at_ms = ?')
 		.run(now - 180_001)
 	const healthy = transferArtifactKey('fixture', 'healthy')
+	const logged = vi.spyOn(console, 'info')
 	await sweepOrgTransferStaging(env, now)
+	expect(logged).toHaveBeenCalledWith('org-transfer-janitor-attempt', {
+		transferId: 'failing-0',
+		now,
+	})
+	expect(logged).toHaveBeenCalledWith(
+		expect.stringContaining('org-transfer-janitor-cleanup:failing-0'),
+	)
+	expect(logged).toHaveBeenCalledWith(
+		expect.stringContaining(
+			`org-transfer-cleanup-resource:failing-0:artifact:${transferArtifactKey('fixture', 'failing-0')}`,
+		),
+	)
+	logged.mockRestore()
 	expect(store.has(healthy)).toBe(true)
 	await sweepOrgTransferStaging(env, now + 1)
 	expect(store.has(healthy)).toBe(false)

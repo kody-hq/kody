@@ -3,6 +3,7 @@ import { deletePublishedPayload } from '#worker/package-runtime/published-payloa
 import { transferIdFromArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { syncJobManagerAlarm } from '#worker/jobs/manager-client.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { finishStagedOrgTransferStorage } from './stage-storage.ts'
 import {
 	abortOrgTransferStaging,
@@ -22,6 +23,7 @@ export async function cleanupOrgTransferStaging(input: {
 	transferId: string
 	now: number
 	abort?: true
+	artifactWritersFinished?: true
 	storageIds?: ReadonlyArray<string>
 }) {
 	const { env, transferId, now } = input
@@ -63,6 +65,7 @@ export async function cleanupOrgTransferStaging(input: {
 		.bind(
 			transferId,
 			journal.state === 'committed' ||
+				input.artifactWritersFinished ||
 				now >= journal.expires_at_ms + artifactWriterGraceMs
 				? 1
 				: 0,
@@ -98,6 +101,10 @@ export async function cleanupOrgTransferStaging(input: {
 				.bind(transferId, resource.kind, resource.resource_key)
 				.run()
 		} catch (error) {
+			reportHandledError(
+				`org-transfer-cleanup-resource:${transferId}:${resource.kind}:${resource.resource_key}`,
+				error,
+			)
 			failures.push(error)
 		}
 	}

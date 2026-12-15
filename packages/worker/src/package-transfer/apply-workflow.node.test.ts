@@ -17,7 +17,14 @@ import {
 	workflowCredentialUsePageSize,
 } from './credential-use.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { dst, pkgA, seed, src } from '#worker/test-support/org-transfer.ts'
 import { reviewFilesInventory } from '#worker/org-transfer/files-inventory.ts'
+import { runScheduledLane } from '#worker/scheduled/scheduled-lanes.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
+import { stageOrgTransferArtifacts } from './release-cutover.ts'
+import type { TransferReleaseReview } from './release-plan.ts'
+import { saveOrgTransferArtifactBatch } from './staged-artifact-journal.ts'
+import { transferPayloadWriter } from './staged-artifact-payload.ts'
 import { TransferCheckpointRefused } from './stage-release.ts'
 import {
 	backgroundTransferStagingTtlSeconds,
@@ -44,6 +51,13 @@ vi.mock(import('./run.ts'), async (importOriginal) => ({
 		warnings: [],
 	})),
 }))
+vi.mock(import('./release-cutover.ts'), async (importOriginal) => {
+	const original = await importOriginal()
+	return {
+		...original,
+		stageOrgTransferArtifacts: vi.fn(original.stageOrgTransferArtifacts),
+	}
+})
 vi.mock('./credentials.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./credentials.ts')>()),
 	scanCredentialSourceUsage: vi.fn(),
@@ -387,6 +401,164 @@ function cachingStep() {
 	} as WorkflowStep
 	return { step, steps }
 }
+
+test.each([1, 2])(
+	'cleans artifacts after a refused apply (successful artifact checkpoint attempt %i)',
+	async (attempt) => {
+		const { db, sqlite } = await seed()
+		sqlite
+			.prepare(
+				"INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, 'person-brad', 'owner', CURRENT_TIMESTAMP)",
+			)
+			.run(src)
+		const { kv, store } = createMemoryKvNamespace({ canonical: 'keep' })
+		const env = { APP_DB: db, BUNDLE_ARTIFACTS_KV: kv } as Env
+		const transferId = 'refused-artifact-cutover'
+		const sourceId = 'src-alpha'
+		const review = {
+			reviewed: [
+				{
+					cutover: { kodyId: 'alpha' },
+					release: { stage: { sourceId, bundles: [{}] } },
+				},
+			],
+		} as unknown as TransferReleaseReview
+		const refusal = {
+			code: 'target_entry_exists',
+			message: 'Target credential already exists.',
+		} as const
+		const keys = ['snapshot', 'manifest', 'module', 'importable'].map((key) =>
+			transferArtifactKey(key, transferId),
+		)
+		vi.mocked(stageOrgTransferArtifacts).mockImplementationOnce(
+			async ({ checkpoint, plans }) => {
+				expect(plans).toEqual([{ sourceId, bundleCount: 1 }])
+				const write = transferPayloadWriter(env, transferId)
+				for (const part of [
+					'snapshot',
+					'linked batch 1',
+					'template batch 1',
+					'bundle batch 1',
+				]) {
+					await checkpoint(`Stage package artifacts 1 ${part}`, async () => {
+						if (part === 'snapshot') {
+							for (const key of keys.slice(0, 2)) await write(key, 'staged')
+						} else if (part === 'bundle batch 1') {
+							for (const key of keys.slice(2)) await write(key, 'staged')
+							await saveOrgTransferArtifactBatch({
+								db,
+								transferId,
+								sourceId,
+								batchIndex: 0,
+								rows: [],
+							})
+						}
+						return true
+					})
+				}
+			},
+		)
+		const base = {
+			summary: { from: { id: src, slug: 'bradhave' } },
+			fingerprint: 'reviewed',
+			applied: false,
+			outcome: 'planned',
+			refusals: [],
+			failure: null,
+			backupKey: null,
+		} as unknown as Awaited<ReturnType<typeof runPackageTransfer>>
+		vi.mocked(runPackageTransfer)
+			.mockResolvedValueOnce(base)
+			.mockImplementationOnce(async ({ storageApply }) => {
+				if (storageApply?.phase !== 'stage') throw new Error('Expected staging')
+				await storageApply.start(
+					{ from: src, to: dst, fingerprint: 'reviewed', storageIds: [] },
+					review,
+				)
+				return base
+			})
+			.mockImplementationOnce(async ({ storageApply }) => {
+				expect(storageApply?.phase).toBe('commit')
+				expect([...store.keys()]).toEqual(['canonical', ...keys])
+				return { ...base, outcome: 'refused', refusals: [refusal] }
+			})
+		const step = {
+			do: async (
+				name: string,
+				_config: unknown,
+				work: (context: { attempt: number }) => Promise<unknown>,
+			) => work({ attempt: name.endsWith('bundle batch 1') ? attempt : 1 }),
+		} as WorkflowStep
+		expect(
+			await runOrgTransferApply({
+				env,
+				instanceId: transferId,
+				step,
+				payload: {
+					fromOrgId: src,
+					toOrgId: dst,
+					actor: { userId: 'person-brad', username: null },
+					baseUrl: 'https://example.test',
+					expectedFingerprint: 'reviewed',
+					packageIds: [pkgA],
+					credentialIds: [],
+				},
+			}),
+		).toMatchObject({ outcome: 'refused', refusals: [refusal] })
+		const journal = () =>
+			sqlite
+				.prepare(
+					'SELECT state, expires_at_ms, cleaned_at_ms, cleanup_attempted_at_ms FROM org_transfer_staging WHERE transfer_id = ?',
+				)
+				.get(transferId)!
+		const counts = () =>
+			[
+				'org_transfer_staged_resources',
+				'org_transfer_artifact_plans',
+				'org_transfer_artifact_batches',
+				'org_transfer_artifact_publications',
+			].map(
+				(table) =>
+					sqlite
+						.prepare(
+							`SELECT COUNT(*) AS count FROM ${table} WHERE transfer_id = ?`,
+						)
+						.get(transferId)?.count,
+			)
+		const expiresAt = Number(journal().expires_at_ms)
+		expect(journal().state).toBe('aborted')
+		if (attempt === 1) {
+			expect(journal().cleaned_at_ms).toBeLessThan(expiresAt)
+		} else {
+			const graceEnds = expiresAt + 180_000
+			const tick = (ms: number) =>
+				runScheduledLane({
+					env,
+					lane: 'repo_session_cleanup',
+					scheduledAt: new Date(ms),
+				})
+			expect(journal().cleaned_at_ms).toBeNull()
+			await tick(graceEnds - 859)
+			expect(journal()).toMatchObject({
+				cleaned_at_ms: null,
+				cleanup_attempted_at_ms: graceEnds - 859,
+			})
+			expect(counts()).toEqual([4, 1, 1, 0])
+			expect(
+				sqlite
+					.prepare(
+						'SELECT SUM(cleanup_attempts) AS attempts FROM org_transfer_staged_resources',
+					)
+					.get(),
+			).toEqual({ attempts: 0 })
+			expect([...store.keys()]).toEqual(['canonical', ...keys])
+			await tick(graceEnds - 859 + 300_000)
+			expect(journal().cleaned_at_ms).toBe(graceEnds - 859 + 300_000)
+		}
+		expect(counts()).toEqual([0, 0, 0, 0])
+		expect([...store.keys()]).toEqual(['canonical'])
+	},
+)
 
 function plannedWith(
 	first: CredentialSourceUsageScan,
