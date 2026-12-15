@@ -1186,6 +1186,7 @@ export async function updateCommunityForkOriginCommit(
 		forkerUserId: string
 		forkedPackageId: string
 		originCommit: string
+		expectedOriginCommit: string
 		publishedRevision?: { sourceId: string; commit: string }
 	},
 ): Promise<CommunityForkRecord | null> {
@@ -1194,6 +1195,7 @@ export async function updateCommunityForkOriginCommit(
 			`UPDATE community_forks
 			SET origin_commit = ?
 			WHERE forked_package_id = ? AND forker_user_id = ?
+				AND origin_commit = ?
 				AND (? IS NULL OR EXISTS (
 					SELECT 1 FROM entity_sources
 					WHERE id = ? AND user_id = community_forks.forker_user_id
@@ -1206,6 +1208,7 @@ export async function updateCommunityForkOriginCommit(
 			input.originCommit,
 			input.forkedPackageId,
 			input.forkerUserId,
+			input.expectedOriginCommit,
 			input.publishedRevision?.sourceId ?? null,
 			input.publishedRevision?.sourceId ?? null,
 			input.publishedRevision?.commit ?? null,

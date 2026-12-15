@@ -18,6 +18,7 @@ const data: PackageMergeRequestDetailLoaderData = {
 		branch: 'feature/a',
 		baseCommit: 'base-1',
 		headCommit: 'head-1',
+		absorbedUpstreamCommit: null,
 		title: 'Change',
 		description: 'Details',
 		requestedByUserId: 'owner-1',
@@ -64,4 +65,22 @@ test('authors can edit the description but need publish permission to merge', as
 	expect(await render(true)).toContain(
 		'data-testid="package-merge-request-merge"',
 	)
+})
+
+test('merge request review shows the upstream commit the owner will absorb', async () => {
+	const html = await renderStartPage(
+		jsx(PackageMergeRequestDetailRoute, {
+			username: 'owner',
+			kodyId: 'package',
+			data: {
+				...data,
+				request: { ...data.request, absorbedUpstreamCommit: 'upstream-pin' },
+			},
+			diff: null,
+			onChanged: async () => {},
+		}),
+		'/@owner/package/merge-requests/mr-1',
+	)
+	expect(html).toContain('Upstream commit to absorb on merge')
+	expect(html).toContain('upstream-pin')
 })

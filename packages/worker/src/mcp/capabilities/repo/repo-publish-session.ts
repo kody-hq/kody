@@ -26,6 +26,7 @@ import {
 	loadHeldForApprovalPublishStatus,
 } from '#mcp/capabilities/packages/held-for-approval-publish-status.ts'
 import { openPackageMergeRequest } from '#worker/package-capabilities/package-merge-requests.ts'
+import { validateCommunityForkPublishAbsorb } from '#worker/community/service.ts'
 import { routes } from '#universal/routes.ts'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import { createCredentialNeedsApprovalMessage } from '#worker/credentials/credential-needs-approval.ts'
@@ -92,7 +93,7 @@ export const repoPublishSessionCapability = defineDomainCapability(
 				user: requireMcpUser(ctx.callerContext),
 				request: requireMcpRequest(ctx.callerContext),
 			})
-			await authorizeRepoSessionPackageWrite({
+			const packageSource = await authorizeRepoSessionPackageWrite({
 				env: ctx.env,
 				request: ctx.callerContext.request,
 				userId: owner.ownerUserId,
@@ -117,6 +118,19 @@ export const repoPublishSessionCapability = defineDomainCapability(
 					last.error_message ?? 'Package publish finalization failed.',
 				)
 			}
+			const listingAbsorbedCommit =
+				args.absorbed_upstream_commit &&
+				packageSource &&
+				last?.state !== 'finalizing'
+					? await validateCommunityForkPublishAbsorb({
+							env: ctx.env,
+							userId: owner.ownerUserId,
+							packageId: packageSource.entity_id,
+							originCommit: args.absorbed_upstream_commit,
+						})
+					: null
+			const absorbedUpstreamCommit =
+				listingAbsorbedCommit ?? args.absorbed_upstream_commit
 			const progressTotal = isPackageSession ? 3 : 2
 			await reportCapabilityProgress(ctx.reportProgress, {
 				progress: 1,
@@ -146,8 +160,8 @@ export const repoPublishSessionCapability = defineDomainCapability(
 									...(isPackageSession && {
 										rebuildPackageArtifacts: false,
 										trackPackageFinalization: true,
-										...(args.absorbed_upstream_commit && {
-											absorbedUpstreamCommit: args.absorbed_upstream_commit,
+										...(absorbedUpstreamCommit && {
+											absorbedUpstreamCommit,
 										}),
 									}),
 									expectedPackageScope: isPackageSession
@@ -274,6 +288,9 @@ export const repoPublishSessionCapability = defineDomainCapability(
 					actorUserId: owner.actorUserId,
 					branch: result.branch,
 					title: result.title,
+					...(listingAbsorbedCommit && {
+						absorbedUpstreamCommit: listingAbsorbedCommit,
+					}),
 				})
 				const mergeRequestUrl = new URL(
 					routes.communityPackageMergeRequest.href({
@@ -288,6 +305,13 @@ export const repoPublishSessionCapability = defineDomainCapability(
 					total: progressTotal,
 					message: 'Changes are ready for review in a merge request.',
 				})
+				const notices = [
+					`Changes are ready in a merge request. Merge them to publish: ${mergeRequestUrl}`,
+					request.absorbedUpstreamCommit
+						? `Merging will record upstream commit ${request.absorbedUpstreamCommit} as absorbed.`
+						: null,
+					result.credentialNotice,
+				]
 				return {
 					status: 'merge_request_opened' as const,
 					session_id: result.sessionId,
@@ -296,9 +320,10 @@ export const repoPublishSessionCapability = defineDomainCapability(
 					current_published_commit: result.currentPublishedCommit,
 					request_id: request.id,
 					merge_request_url: mergeRequestUrl,
-					message: result.credentialNotice
-						? `Changes are ready in a merge request. Merge them to publish: ${mergeRequestUrl}\n\n${result.credentialNotice}`
-						: `Changes are ready in a merge request. Merge them to publish: ${mergeRequestUrl}`,
+					...(request.absorbedUpstreamCommit && {
+						absorbed_upstream_commit: request.absorbedUpstreamCommit,
+					}),
+					message: notices.filter(Boolean).join('\n\n'),
 				}
 			}
 			if (result.status === 'approval_required') {

@@ -94,7 +94,7 @@ export const packageSummaryWithCommunityProvenanceSchema =
 			.string()
 			.nullable()
 			.describe(
-				'Listing pinned commit this fork last absorbed. Starts as the fork-time snapshot and moves when a later publish passes absorbed_upstream_commit.',
+				'Upstream commit this fork last absorbed. Starts as the fork-time snapshot and moves on publish with absorbed_upstream_commit, or when the owner merges the resulting merge request for a locked package.',
 			),
 		listing_pinned_commit: z
 			.string()

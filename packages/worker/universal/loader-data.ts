@@ -2603,6 +2603,7 @@ export type PackageMergeRequestReviewData = {
 	branch: string
 	baseCommit: string
 	headCommit: string
+	absorbedUpstreamCommit: string | null
 	title: string
 	description: string
 	requestedByUserId: string
