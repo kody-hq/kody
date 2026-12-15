@@ -1,4 +1,4 @@
-import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { getAppBaseUrl, getCanonicalAppBaseUrl } from '#worker/app-base-url.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import {
 	patchWorkspacePresentation,
@@ -190,7 +190,17 @@ export async function listPageBacklinks(
 	const { sourceIds, nextCursor } = await s.store.pageBacklinks(
 		s.request.org.id,
 		fileId,
-		[new URL(path, getAppBaseUrl(ctx)).href],
+		[
+			...new Set(
+				[
+					getAppBaseUrl({
+						env: ctx.env,
+						requestUrl: ctx.callerContext.baseUrl,
+					}),
+					getCanonicalAppBaseUrl({ env: ctx.env }),
+				].map((origin) => new URL(path, origin).href),
+			),
+		],
 		readablePages.map(({ id }) => id),
 		cursor,
 	)

@@ -3,6 +3,7 @@ import { importMarkdownPage } from './page-markdown-import.ts'
 import {
 	patchWorkspacePage,
 	readWorkspacePage,
+	workspacePageFileReferences,
 	workspacePageMarkdown,
 	workspacePagePrintDocument,
 	writeWorkspacePage,
@@ -273,4 +274,35 @@ test('Markdown exports stable heading links, numbered runs, link cards and Merma
 		'[Project plan](<https://example.com/plan>)\n\n1. Review',
 	)
 	expect(markdown).toContain('```mermaid\nflowchart LR\nA --> B\n```')
+})
+
+test('heading and paragraph workspace Page links are indexed by origin and file id', () => {
+	const target = '00000000-0000-4000-8000-000000000010'
+	const href = 'http://127.0.0.1:3847/@launch/-/files?file=' + target
+	const heading = {
+		id: a,
+		kind: 'heading' as const,
+		text: 'Review steps for the copy',
+		marks: [{ style: 'link' as const, href, from: 0, to: 25 }],
+	}
+	expect(workspacePageFileReferences([heading])).toEqual([
+		{ fileId: target, path: 'http://127.0.0.1:3847/@launch/-/files' },
+	])
+	expect(
+		workspacePageFileReferences([
+			{
+				id: b,
+				kind: 'paragraph',
+				text: 'Target',
+				marks: [
+					{
+						style: 'link',
+						href: 'https://kody.codes/@launch/-/files?file=' + target,
+						from: 0,
+						to: 6,
+					},
+				],
+			},
+		]),
+	).toEqual([{ fileId: target, path: 'https://kody.codes/@launch/-/files' }])
 })

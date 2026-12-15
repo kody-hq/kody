@@ -38,6 +38,7 @@ import {
 	getFileAsset,
 	listFileDirectory,
 	listFiles,
+	listPageBacklinks,
 	writeFile,
 	manageFile,
 	patchPage,
@@ -86,7 +87,7 @@ async function fixture() {
 			usedBytes: 0,
 			external: false,
 		})),
-		list: vi.fn(async () => [file, hidden]),
+		list: vi.fn(async (): Promise<Array<FileMetadata>> => [file, hidden]),
 		metadata: vi.fn(
 			async (_owner: string, _id: string): Promise<FileMetadata> => file,
 		),
@@ -105,6 +106,10 @@ async function fixture() {
 			file: { ...file, id: input.fileId, content: input.content },
 		})),
 		remove: vi.fn(async () => true),
+		pageBacklinks: vi.fn(async () => ({
+			sourceIds: [] as Array<string>,
+			nextCursor: null as string | null,
+		})),
 	}
 	const env = {
 		APP_DB: db,
@@ -872,6 +877,73 @@ test('a page patch that cannot apply returns the current version and page withou
 			message: expect.stringContaining('base_revision_id is not a version'),
 		})
 		expect(f.store.write).not.toHaveBeenCalled()
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+async function pageBacklinkFixture() {
+	const f = await fixture()
+	const targetId = crypto.randomUUID()
+	const sourceId = crypto.randomUUID()
+	const target: FileMetadata = {
+		...f.file,
+		id: targetId,
+		name: 'launch',
+		mediaType: workspacePageMediaType,
+	}
+	const source: FileMetadata = {
+		...f.file,
+		id: sourceId,
+		name: 'launch copy',
+		mediaType: workspacePageMediaType,
+	}
+	f.store.list.mockResolvedValue([source, target])
+	f.store.metadata.mockImplementation(async (_owner, id) =>
+		id === targetId ? target : source,
+	)
+	f.store.pageBacklinks.mockResolvedValue({
+		sourceIds: [sourceId],
+		nextCursor: null,
+	})
+	return { f, targetId, sourceId }
+}
+
+test('Page backlinks look up text links on the caller origin and APP_BASE_URL', async () => {
+	const { f, targetId, sourceId } = await pageBacklinkFixture()
+	try {
+		const ctx = f.context(f.owner, 'owner')
+		ctx.env.APP_BASE_URL = 'https://kody.example'
+		const result = await listPageBacklinks(ctx, targetId)
+		expect(f.store.pageBacklinks).toHaveBeenCalledWith(
+			ownerIdFromStored(f.owner),
+			targetId,
+			[
+				'http://localhost/@file-owner/-/files',
+				'https://kody.example/@file-owner/-/files',
+			],
+			expect.arrayContaining([sourceId, targetId]),
+			undefined,
+		)
+		expect(result.pages).toEqual([{ id: sourceId, name: 'launch copy' }])
+	} finally {
+		f.sqlite.close()
+	}
+})
+
+test('Page backlinks do not duplicate the caller origin when it is APP_BASE_URL', async () => {
+	const { f, targetId, sourceId } = await pageBacklinkFixture()
+	try {
+		const ctx = f.context(f.owner, 'owner')
+		ctx.env.APP_BASE_URL = 'http://localhost'
+		await listPageBacklinks(ctx, targetId)
+		expect(f.store.pageBacklinks).toHaveBeenCalledWith(
+			ownerIdFromStored(f.owner),
+			targetId,
+			['http://localhost/@file-owner/-/files'],
+			expect.arrayContaining([sourceId, targetId]),
+			undefined,
+		)
 	} finally {
 		f.sqlite.close()
 	}
