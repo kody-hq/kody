@@ -38,6 +38,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	package_app_served_commits: keep(
 		'Serving history is scoped to the package owner. The package ownership update clears it, so the destination starts with a fresh history.',
 	),
+	package_app_credential_needs: keep(
+		'The package or source ownership update invalidates the old closure. The destination uses the legacy artifact until its own writer records a revision.',
+	),
 	package_app_authority: move(
 		'Owner re-pointed with the app and its publisher profile; recorded org-wide grants re-keyed to the target.',
 	),

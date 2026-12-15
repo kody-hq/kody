@@ -56,6 +56,7 @@ const appTablesWithSeparateLifecycles = [
 	// Admission purges or prunes snapshot keys, and the revision is a global counter.
 	'package_app_admission_cache_keys',
 	'package_app_admission_cache_revision',
+	'package_app_credential_needs_rollout',
 	'package_app_custom_hostname_reconcile_cursor',
 	'permissions',
 	'role_permissions',
