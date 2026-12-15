@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -23,13 +24,21 @@ function setupBackfill() {
 	db.exec(`
 		CREATE TABLE saved_packages (id TEXT PRIMARY KEY, user_id TEXT, source_id TEXT, deleted_at TEXT);
 		CREATE TABLE entity_sources (
-			id TEXT PRIMARY KEY, user_id TEXT, entity_kind TEXT,
+			id TEXT PRIMARY KEY, user_id TEXT, entity_kind TEXT, entity_id TEXT,
 			published_commit TEXT, serving_commit TEXT, deleted_at TEXT
 		);
 		INSERT INTO saved_packages VALUES ('package', 'owner', 'source', NULL);
-		INSERT INTO entity_sources VALUES ('source', 'owner', 'package', 'latest', 'serving', NULL);
-		PRAGMA query_only = ON;
+		INSERT INTO entity_sources VALUES ('source', 'owner', 'package', 'package', 'latest', 'serving', NULL);
 	`)
+	db.exec(
+		readFileSync(
+			new URL(
+				'../../../../migrations/0449-package-app-credential-needs.sql',
+				import.meta.url,
+			),
+			'utf8',
+		),
+	)
 	const { kv, store } = createMemoryKvNamespace()
 	const put = vi.spyOn(kv, 'put')
 	const remove = vi.spyOn(kv, 'delete')
@@ -48,11 +57,17 @@ function setupBackfill() {
 	} as Parameters<
 		typeof adminPackageCredentialSupplierClosureBackfillCapability.handler
 	>[1]
-	const repair = (dryRun?: boolean) =>
-		adminPackageCredentialSupplierClosureBackfillCapability.handler(
-			{ dryRun },
-			context,
-		)
+	const repair = async (dryRun?: boolean) => {
+		if (dryRun !== false) db.exec('PRAGMA query_only = ON')
+		try {
+			return await adminPackageCredentialSupplierClosureBackfillCapability.handler(
+				{ dryRun },
+				context,
+			)
+		} finally {
+			db.exec('PRAGMA query_only = OFF')
+		}
+	}
 	function seedVersion(
 		publishedCommit: string,
 		credentials: Record<string, unknown>,
@@ -82,11 +97,11 @@ function setupBackfill() {
 		store.set(key, JSON.stringify(needs))
 		return key
 	}
-	return { repair, put, remove, store, seedVersion }
+	return { db, repair, put, remove, store, seedVersion }
 }
 
 test('dry-run changes nothing, apply repairs only incomplete closures, and rerunning is a no-op', async () => {
-	const { repair, put, remove, store, seedVersion } = setupBackfill()
+	const { db, repair, put, remove, store, seedVersion } = setupBackfill()
 	const need = {
 		key: 'calendar',
 		provider: 'calendar',
@@ -137,6 +152,19 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	expect(put).toHaveBeenCalledTimes(1)
 	expect(put.mock.calls[0]?.[0]).toBe(latestKey)
 	expect(JSON.parse(String(store.get(latestKey)))).toEqual([updated, legacy])
+	expect(
+		db
+			.prepare(
+				'SELECT published_commit, payload_json, complete FROM package_app_credential_needs',
+			)
+			.all(),
+	).toEqual([
+		{
+			published_commit: 'latest',
+			payload_json: JSON.stringify([updated, legacy]),
+			complete: 1,
+		},
+	])
 	expect(store.get(servingKey)).toBe(before.get(servingKey))
 	await expect(repair(false)).resolves.toMatchObject({
 		counts: {
