@@ -33,6 +33,7 @@ import {
 	oauthPaths,
 } from './oauth-handlers.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
+import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
 import {
 	isLimitedBrowserUserAgent,
 	plainDocumentQueryParam,
@@ -49,6 +50,7 @@ import {
 	hasMcpBearerCredential,
 	isBrowserMcpNavigation,
 	mcpCorsHeadersForRequest,
+	mcpProtectedResourceMetadataUrl,
 	mcpResourcePath,
 	protectedResourceMetadataPath,
 	withMcpCors,
@@ -1199,11 +1201,6 @@ async function handleOriginAppFetch(
 		return handleOidcLogoutRequest(request, env)
 	}
 
-	// RFC 9728 PRM for `/mcp` is served by OAuthProvider once
-	// `resourceMetadata.resource` is set (path-aware URL:
-	// `/.well-known/oauth-protected-resource/mcp`). Do not serve a second
-	// `/mcp` document here: it would diverge from the library's audience.
-
 	// OAuthProvider v1 rejects a non-loopback `http:` resource URI, and the
 	// resource is derived from the request origin. Upgrade plain-HTTP requests
 	// (crawlers hitting `http://kody.codes/...`) to HTTPS instead of throwing.
@@ -1211,11 +1208,22 @@ async function handleOriginAppFetch(
 	const insecureRedirect = getInsecureOriginRedirect(appOrigin, url)
 	if (insecureRedirect) return insecureRedirect
 
-	// The provider only knows the `/mcp` resource, so the origin's own PRM (a
-	// different resource identifier, not an alias) is answered here.
-	if (url.pathname === protectedResourceMetadataPath) {
+	const resourceSearch = readOrgSlugFromUrl(url) ? url.search : undefined
+	// The provider serves canonical MCP metadata; Kody serves the origin
+	// document and the org-specific discovery URLs from MCP challenges.
+	if (
+		url.pathname === protectedResourceMetadataPath ||
+		(url.pathname === `${protectedResourceMetadataPath}${mcpResourcePath}` &&
+			resourceSearch)
+	) {
 		return addOAuthDiscoveryCorsHeaders(
-			handleOriginProtectedResourceMetadataRequest(request, appOrigin),
+			handleOriginProtectedResourceMetadataRequest(
+				request,
+				appOrigin,
+				url.pathname === protectedResourceMetadataPath
+					? undefined
+					: resourceSearch,
+			),
 			request,
 		)
 	}
@@ -1251,9 +1259,7 @@ async function handleOriginAppFetch(
 		if (!hasMcpBearerCredential(request)) {
 			return withMcpCors(
 				request,
-				createMcpMissingCredentialResponse(
-					getAppBaseUrl({ env, requestUrl: request.url }),
-				),
+				createMcpMissingCredentialResponse(appOrigin, resourceSearch),
 			)
 		}
 	}
@@ -1344,7 +1350,21 @@ async function handleOriginAppFetch(
 			mcpPeek = peeked.peek
 			mcpPeekCloned = peeked.cloned
 		}
-		return await oauthProvider.fetch(request, env, ctx)
+		const response = await oauthProvider.fetch(request, env, ctx)
+		if (resourceSearch && isMcpResourceOwnedPath(url.pathname)) {
+			const challenge = response.headers.get('WWW-Authenticate')
+			const scopedChallenge = challenge?.replace(
+				`resource_metadata="${mcpProtectedResourceMetadataUrl(appOrigin)}"`,
+				() =>
+					`resource_metadata="${mcpProtectedResourceMetadataUrl(appOrigin, resourceSearch)}"`,
+			)
+			if (scopedChallenge && scopedChallenge !== challenge) {
+				const decorated = new Response(response.body, response)
+				decorated.headers.set('WWW-Authenticate', scopedChallenge)
+				return decorated
+			}
+		}
+		return response
 	} catch (error) {
 		if (!isOAuthProviderOwnedPath(url.pathname)) throw error
 		Sentry.captureException(error)

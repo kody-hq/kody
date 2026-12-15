@@ -1,4 +1,5 @@
 import { timingSafeEqualBytes } from '@kody-internal/shared/timing-safe.ts'
+import { mediaType } from '@kody-internal/shared/media-type.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -11,6 +12,12 @@ import { rememberCimdLastKnownGood } from './oauth-cimd-last-known-good.ts'
 import { runWithTokenRequestClientId } from './oauth-provider-error-log.ts'
 import { runInKeyedLockChain } from './keyed-lock-chain.ts'
 import { runSingleUseAuthorizationCodeExchange } from './oauth-authorization-code-claim.ts'
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import { oauthErrorResponse } from '#worker/oauth-device/oauth-errors.ts'
+import { parseScopedMcpResource } from '#worker/orgs/oauth-authorize.ts'
+import { readOrgIdFromGrantMetadata } from '#worker/orgs/oauth-grant.ts'
+import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
+import { discardUnreadRequestBody } from '#worker/request-body.ts'
 
 /**
  * MCP hosts on one machine often share a stored OAuth client but keep their
@@ -380,6 +387,81 @@ async function routeMcpOAuthTokenRequest(
 	formData: FormData | null,
 ) {
 	const grantType = readFormString(formData?.get('grant_type'))
+	if (
+		formData &&
+		mediaType(input.request.headers.get('Content-Type')) ===
+			'application/x-www-form-urlencoded' &&
+		(grantType === 'authorization_code' || grantType === 'refresh_token')
+	) {
+		const [resource, ...otherResources] = formData.getAll('resource')
+		const scoped =
+			typeof resource === 'string' && otherResources.length === 0
+				? parseScopedMcpResource(
+						resource,
+						getAppBaseUrl({ env: input.env, requestUrl: input.request.url }),
+					)
+				: null
+		if (scoped) {
+			const credential = readFormString(
+				formData.get(
+					grantType === 'authorization_code' ? 'code' : 'refresh_token',
+				),
+			)
+			const parts = credential ? parseOAuthRefreshToken(credential) : null
+			const grant =
+				parts &&
+				(await input.env.OAUTH_KV.get<{ metadata?: unknown }>(
+					`grant:${parts.userId}:${parts.grantId}`,
+					{ type: 'json' },
+				))
+			const boundOrgId = readOrgIdFromGrantMetadata(grant?.metadata)
+			await discardUnreadRequestBody(input.request)
+			if (!parts || !boundOrgId) {
+				return {
+					response: addOAuthTokenCorsHeaders(
+						oauthErrorResponse(
+							'invalid_grant',
+							'The OAuth grant is no longer valid.',
+						),
+						input.request,
+					),
+					grantType,
+				}
+			}
+			const requested = await loadOrgBindingForSlug(
+				input.env.APP_DB,
+				parts.userId,
+				scoped.orgSlug,
+			)
+			if (!requested || requested.org.id !== boundOrgId) {
+				return {
+					response: addOAuthTokenCorsHeaders(
+						oauthErrorResponse(
+							'invalid_target',
+							'The OAuth resource does not match the authorized organization.',
+						),
+						input.request,
+					),
+					grantType,
+				}
+			}
+			formData.set('resource', scoped.canonicalResource)
+			const body = new URLSearchParams()
+			for (const [key, value] of formData) {
+				if (typeof value === 'string') body.append(key, value)
+			}
+			const headers = new Headers(input.request.headers)
+			headers.delete('Content-Length')
+			input = {
+				...input,
+				request: new Request(input.request.url, {
+					method: 'POST',
+					headers,
+					body,
+				}),
+			}
+		}
+	}
 	if (grantType === 'refresh_token' && formData) {
 		const presented = readFormString(formData.get('refresh_token'))
 		const parsed = presented ? parseOAuthRefreshToken(presented) : null

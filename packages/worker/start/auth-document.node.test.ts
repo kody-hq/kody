@@ -138,7 +138,7 @@ test('native OAuth document omits unconfigured social providers and keeps passke
 	}
 })
 
-test('required org locks the consent chooser and explains why', async () => {
+test('required org displays static text and submits the locked slug', async () => {
 	const html = await renderStartPage(
 		createElement(OAuthAuthorizeRoute, {
 			data: {
@@ -156,7 +156,11 @@ test('required org locks the consent chooser and explains why', async () => {
 		`${authorizePath}&org=ada`,
 	)
 	expect(html).toContain('data-testid="oauth-authorize-org-locked"')
-	expect(html).toContain('data-testid="oauth-authorize-org-disabled"')
+	expect(html).toContain('Ada (@ada)')
+	expect(html).toMatch(
+		/<input\b(?=[^>]*type="hidden")(?=[^>]*name="org")[^>]*value="ada"/,
+	)
+	expect(html).not.toContain('<select')
 	expect(html).toContain('data-testid="oauth-authorize-org-locked-reason"')
 	expect(html).toContain('started for @ada')
 	expect(html).not.toContain('data-testid="oauth-authorize-org-picker"')
@@ -191,4 +195,22 @@ test('signed-out OAuth document offers log in, sign up, and Try it out', async (
 	expect(text).toContain('Sign up')
 	expect(text).toContain('Try it out')
 	expect(html).not.toContain('data-testid="oauth-authorize-form"')
+})
+
+test('signed-out org-scoped OAuth requires an account instead of offering a guest org', async () => {
+	const html = await renderStartPage(
+		createElement(OAuthAuthorizeRoute, {
+			data: {
+				...authorization(null),
+				orgs: [],
+				selectedOrgSlug: 'ada',
+				requiredOrgSlug: 'ada',
+			},
+			session: null,
+			authProviders: authConfig,
+		}),
+		`${authorizePath}&org=ada`,
+	)
+	expect(html).toContain('data-testid="oauth-authorize-login"')
+	expect(html).not.toContain('data-testid="oauth-authorize-try-it-out"')
 })

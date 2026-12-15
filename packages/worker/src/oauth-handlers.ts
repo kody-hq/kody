@@ -102,17 +102,15 @@ import {
 	isOidcAuthorizeParamsParseError,
 	parseOidcAuthorizeParams,
 } from '#worker/oidc/authorize-oidc.ts'
-import {
-	readOrgSlugFromUrl,
-	stripOrgFromResourceUri,
-} from '#universal/org-binding/url.ts'
 import { isOrgAuthorizeError } from '#worker/orgs/authorize-error.ts'
 import {
 	grantBindingFields,
 	grantMatchesConsentOrg,
 } from '#worker/orgs/oauth-grant.ts'
 import {
+	parseScopedMcpResource,
 	readOrgSlugFromForm,
+	readRequestedAuthorizeOrg,
 	resolveAuthorizeOrg,
 	selectConsentOrg,
 	selectConsentOrgsForLoader,
@@ -509,7 +507,11 @@ async function resolveAuthRequest(
 	authorizeUrl: URL | undefined,
 	surface: AuthorizeSurface,
 ): Promise<
-	| { authRequest: AuthRequest; client: ClientInfo }
+	| {
+			authRequest: AuthRequest
+			client: ClientInfo
+			requestedOrgSlug: string | null
+	  }
 	| {
 			error: string
 			clientFailure?: OAuthAuthorizeClientFailure
@@ -530,13 +532,26 @@ async function resolveAuthRequest(
 	}
 	let clientId: string | undefined
 	try {
+		const url = authorizeUrl ?? new URL(request.url)
+		const origin = getAppBaseUrl({ env, requestUrl: request.url })
+		const [resource, ...otherResources] = url.searchParams.getAll('resource')
+		const scoped =
+			resource && otherResources.length === 0
+				? parseScopedMcpResource(resource, origin)
+				: null
+		const providerUrl = scoped ? new URL(url) : url
+		if (scoped)
+			providerUrl.searchParams.set('resource', scoped.canonicalResource)
 		// The provider parser consumes an HTTP authorize request. Keep this adapter
 		// local: sessions, cookies, OIDC and organization checks retain the real request.
 		const authRequest = await helpers.parseAuthRequest(
-			authorizeUrl && authorizeUrl.href !== request.url
-				? new Request(authorizeUrl, { headers: request.headers })
+			providerUrl.href !== request.url
+				? new Request(providerUrl, { headers: request.headers })
 				: request,
 		)
+		// Preserve the selector until consent resolves the bound org.
+		if (scoped) authRequest.resource = resource
+		const requestedOrgSlug = readRequestedAuthorizeOrg(url, authRequest)
 		if (!authRequest.clientId || !authRequest.redirectUri) {
 			return {
 				error:
@@ -566,11 +581,8 @@ async function resolveAuthRequest(
 		// RFC 9207: completeAuthorization only adds `iss` when this field is
 		// set. Always use the discovery issuer (`getAppBaseUrl`) so it cannot
 		// drift from `/.well-known/openid-configuration`.
-		authRequest.issuer = getAppBaseUrl({
-			env,
-			requestUrl: request.url,
-		})
-		return { authRequest, client }
+		authRequest.issuer = origin
+		return { authRequest, client, requestedOrgSlug }
 	} catch (error) {
 		if (isMissingClientRegistrationError(error)) {
 			const missingClientId =
@@ -1209,7 +1221,7 @@ export async function loadOAuthAuthorizeData(
 		}
 	}
 
-	const { authRequest, client } = resolution
+	const { authRequest, client, requestedOrgSlug } = resolution
 	const clearResetVerificationCookie =
 		requestHasOAuthClientResetVerificationCookie(request)
 			? await destroyOAuthClientResetVerificationCookie(request, env)
@@ -1247,8 +1259,8 @@ export async function loadOAuthAuthorizeData(
 	}
 
 	let orgs: Array<OAuthAuthorizeConsentOrg> = []
-	let selectedOrgSlug: string | null = readOrgSlugFromUrl(authorizeUrl.href)
-	let requiredOrgSlug: string | null = null
+	let selectedOrgSlug = requestedOrgSlug
+	const requiredOrgSlug = requestedOrgSlug
 	if (!requireCredentials && authorizeSession.stableUserId) {
 		// Match approve: resolve `?org=` from the authorize URL and resource
 		// before auto-selecting. Fail closed when the client named an
@@ -1276,7 +1288,6 @@ export async function loadOAuthAuthorizeData(
 			}
 			throw error
 		}
-		requiredOrgSlug = resolvedRequested?.slug ?? null
 		const accessible = await listOrgsForPerson(
 			env.APP_DB,
 			authorizeSession.stableUserId,
@@ -1995,7 +2006,7 @@ export async function decideOAuthAuthorization({
 		return result
 	}
 
-	const { authRequest } = resolution
+	const { authRequest, requestedOrgSlug } = resolution
 	// Reading the fields off the typed `AuthRequest` (rather than passing the
 	// whole object) makes provider field renames a compile-time error here.
 	const pkceError = getPkceValidationError({
@@ -2024,6 +2035,11 @@ export async function decideOAuthAuthorization({
 	}
 
 	if (decision === 'guest') {
+		if (requestedOrgSlug) {
+			return decisionError(
+				`Sign in with an account that can access @${requestedOrgSlug}.`,
+			)
+		}
 		return completeGuestAuthorization({
 			request,
 			env,
@@ -2189,16 +2205,8 @@ export async function decideOAuthAuthorization({
 		// email verification, establish a browser session and reload authorize
 		// when the account has several orgs and neither the form, authorize
 		// URL, nor OAuth resource named an org, so the picker can render.
-		// Peek only — do not call resolveAuthorizeOrg here; it strips `?org=`
-		// from authRequest.resource and would hide a resource-only org from
-		// the later approval resolve.
 		const formOrgSlug = readOrgSlugFromForm(formData)
-		const urlOrgSlug = readOrgSlugFromUrl(authorizeUrl.href)
-		const resourceOrgSlug =
-			typeof authRequest.resource === 'string'
-				? stripOrgFromResourceUri(authRequest.resource).orgSlug
-				: null
-		if (!formOrgSlug && !urlOrgSlug && !resourceOrgSlug) {
+		if (!formOrgSlug && !requestedOrgSlug) {
 			const accessible = await listOrgsForPerson(env.APP_DB, approvedUserId)
 			requiresOrgChoiceReload = accessible.length > 1
 		}
@@ -2333,6 +2341,14 @@ export async function decideOAuthAuthorization({
 			authorizeOrg = resolved.org
 		} catch (error) {
 			if (isAuthorizeBindingError(error)) {
+				if (requestedOrgSlug) {
+					return decisionError(
+						error.message,
+						400,
+						'invalid_request',
+						createSetCookieHeaders([setCookie]),
+					)
+				}
 				const redirectTo = createOidcClientErrorRedirectUrl(
 					authRequest,
 					'invalid_request',

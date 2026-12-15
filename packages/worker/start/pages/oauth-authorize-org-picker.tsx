@@ -1,6 +1,5 @@
 /** @jsxImportSource @emotion/react */
 import { Alert } from '../components/alert.tsx'
-import { Field } from '../components/field.tsx'
 import {
 	oauthAuthorizeOrgField,
 	type OAuthAuthorizeConsentOrg,
@@ -47,16 +46,10 @@ export function AuthorizeOrgField(props: {
 					value={field.slug}
 					data-testid="oauth-authorize-org"
 				/>
-				<Field label="Organization">
-					<Select
-						value={field.slug}
-						disabled
-						aria-disabled="true"
-						data-testid="oauth-authorize-org-disabled"
-					>
-						<option value={field.slug}>{label}</option>
-					</Select>
-				</Field>
+				<div css={fieldCss}>
+					<span css={fieldLabelCss}>Organization</span>
+					<span>{label}</span>
+				</div>
 				<p
 					css={{
 						...descriptionCss,

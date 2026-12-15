@@ -1175,6 +1175,172 @@ test('worker entrypoint advertises OAuth, OIDC, and RFC 9728 resource metadata p
 	expect(jwksBody.keys[0]?.kid).toBeTruthy()
 })
 
+test('MCP discovery locks OAuth consent and token exchange to the requested org', async () => {
+	const email = `scoped-oauth-${crypto.randomUUID()}@example.com`
+	const otherEmail = `scoped-org-${crypto.randomUUID()}@example.com`
+	await seedWorkerUser(email)
+	await seedWorkerUser(otherEmail)
+	await env.APP_DB.prepare(
+		'ALTER TABLE users ADD COLUMN password_changed_at TEXT',
+	).run()
+	const personId = testStableUserIdFromEmail(email)
+	const orgId = testStableUserIdFromEmail(otherEmail)
+	const orgSlug = (await env.APP_DB.prepare(
+		'SELECT slug FROM orgs WHERE id = ?',
+	)
+		.bind(orgId)
+		.first<string>('slug'))!
+	const personalSlug = (await env.APP_DB.prepare(
+		'SELECT slug FROM orgs WHERE id = ?',
+	)
+		.bind(personId)
+		.first<string>('slug'))!
+
+	const requestedSlug = orgSlug.toUpperCase()
+	const resource = `${mcpResource}?org=${requestedSlug}&profile=retired&foo=1`
+	for (const headers of [undefined, { Authorization: 'Bearer invalid' }]) {
+		const challenge = await workerFetch(new Request(resource, { headers }))
+		expect(challenge.status).toBe(401)
+		const metadataUrl = challenge.headers
+			.get('WWW-Authenticate')
+			?.match(/resource_metadata="([^"]+)"/)?.[1]
+		expect(metadataUrl).toBe(
+			`https://heykody.dev/.well-known/oauth-protected-resource/mcp?org=${requestedSlug}&profile=retired&foo=1`,
+		)
+		const metadata = await workerFetch(new Request(metadataUrl!))
+		expect(metadata.status).toBe(200)
+		await expect(metadata.json()).resolves.toMatchObject({ resource })
+	}
+
+	const clientId = await registerClient({
+		redirect_uris: [callbackUri],
+		client_name: 'Org scoped client',
+		token_endpoint_auth_method: 'none',
+		grant_types: ['authorization_code', 'refresh_token'],
+		response_types: ['code'],
+	})
+	const verifier = 'org-scoped-verifier-0123456789'
+	const authorizeUrl = await heykodyAuthorizeUrl(
+		{
+			client_id: clientId,
+			redirect_uri: callbackUri,
+			scope: 'openid profile email',
+		},
+		verifier,
+	)
+	authorizeUrl.searchParams.set('resource', resource)
+	setAuthSessionSecret(env.COOKIE_SECRET)
+	const cookie = await createAuthCookie(
+		{ stableUserId: personId, email, rememberMe: false },
+		true,
+	)
+	const infoUrl = new URL(authorizeUrl)
+	infoUrl.pathname = '/oauth/authorize-info'
+	const loadInfo = () =>
+		workerFetch(new Request(infoUrl, { headers: { Cookie: cookie } }))
+	const unauthorized = await loadInfo()
+	expect(unauthorized.status).toBe(400)
+	await expect(unauthorized.json()).resolves.toMatchObject({
+		ok: false,
+		error: expect.stringContaining(`don't have access to @${orgSlug}`),
+	})
+
+	await env.APP_DB.prepare(
+		`INSERT INTO org_memberships (user_id, org_id, role, created_at) VALUES (?, ?, 'member', ?)`,
+	)
+		.bind(personId, orgId, new Date().toISOString())
+		.run()
+	const info = await loadInfo()
+	expect(info.status).toBe(200)
+	await expect(info.json()).resolves.toMatchObject({
+		ok: true,
+		requiredOrgSlug: orgSlug,
+		selectedOrgSlug: orgSlug,
+		orgs: expect.arrayContaining([
+			{ slug: personalSlug, displayName: null, role: 'owner' },
+		]),
+	})
+	const approval = await workerFetch(
+		formRequest(
+			{ decision: 'approve', org: personalSlug },
+			{ ...jsonAccept, Cookie: cookie },
+			authorizeUrl,
+		),
+	)
+	expect(approval.status).toBe(400)
+	await expect(approval.json()).resolves.toMatchObject({
+		ok: false,
+		error: expect.stringMatching(/do not match/i),
+	})
+	const guest = await workerFetch(
+		formRequest({ decision: 'guest' }, jsonAccept, authorizeUrl),
+	)
+	expect(guest.status).toBe(400)
+
+	const { code } = await workerApprove(authorizeUrl, email, '203.0.113.79')
+	const exchange = (resource: string) =>
+		workerFetch(
+			formRequest(
+				{
+					grant_type: 'authorization_code',
+					client_id: clientId,
+					code,
+					redirect_uri: callbackUri,
+					code_verifier: verifier,
+					resource,
+				},
+				{},
+				'https://heykody.dev/oauth/token',
+			),
+		)
+	const wrongExchange = await exchange(`${mcpResource}?org=${personalSlug}`)
+	expect(wrongExchange.status).toBe(400)
+	await expect(wrongExchange.json()).resolves.toMatchObject({
+		error: 'invalid_target',
+	})
+	const issued = await exchange(resource)
+	expect(issued.status).toBe(200)
+	const tokens = (await issued.json()) as {
+		access_token: string
+		refresh_token: string
+	}
+	const wrongMcp = await workerFetch(
+		new Request(`${mcpResource}?org=${personalSlug}`, {
+			headers: { Authorization: `Bearer ${tokens.access_token}` },
+		}),
+	)
+	expect(wrongMcp.status).toBe(401)
+	expect(wrongMcp.headers.get('WWW-Authenticate')).toContain(
+		`/mcp?org=${personalSlug}"`,
+	)
+	const refresh = (resource: string) =>
+		workerFetch(
+			formRequest(
+				{
+					grant_type: 'refresh_token',
+					client_id: clientId,
+					refresh_token: tokens.refresh_token,
+					resource,
+				},
+				{},
+				'https://heykody.dev/oauth/token',
+			),
+		)
+	expect((await refresh(resource)).status).toBe(200)
+	const wrongRefresh = await refresh(`${mcpResource}?org=${personalSlug}`)
+	expect(wrongRefresh.status).toBe(400)
+	await expect(wrongRefresh.json()).resolves.toMatchObject({
+		error: 'invalid_target',
+	})
+	const [, grantId] = tokens.refresh_token.split(':')
+	await env.OAUTH_KV.delete(`grant:${personId}:${grantId}`)
+	const revokedRefresh = await refresh(resource)
+	expect(revokedRefresh.status).toBe(400)
+	await expect(revokedRefresh.json()).resolves.toMatchObject({
+		error: 'invalid_grant',
+	})
+})
+
 test('worker entrypoint completes ChatGPT-shaped CIMD authorize and token exchange', async () => {
 	const email = `chatgpt-oauth-${crypto.randomUUID()}@example.com`
 	await seedWorkerUser(email)

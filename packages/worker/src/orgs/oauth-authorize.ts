@@ -24,6 +24,33 @@ export type AuthorizeConsentOrg = {
 	role: string | null
 }
 
+export function parseScopedMcpResource(resource: string, origin: string) {
+	const orgSlug = readOrgSlugFromUrl(resource)
+	if (!orgSlug) return null
+	const resourceUrl = new URL(resource)
+	resourceUrl.search = ''
+	const canonicalResource = mcpOAuthResourceUri(origin)
+	if (resourceUrl.href !== canonicalResource) return null
+	return { canonicalResource, orgSlug }
+}
+
+export function readRequestedAuthorizeOrg(
+	authorizeUrl: URL,
+	authRequest: AuthRequest,
+) {
+	const fromAuthorizeUrl = readOrgSlugFromUrl(authorizeUrl)
+	const fromResource =
+		typeof authRequest.resource === 'string'
+			? stripOrgFromResourceUri(authRequest.resource).orgSlug
+			: null
+	if (fromAuthorizeUrl && fromResource && fromAuthorizeUrl !== fromResource) {
+		throw new OrgAuthorizeError(
+			'Organization on the authorize URL and OAuth resource do not match.',
+		)
+	}
+	return fromAuthorizeUrl ?? fromResource
+}
+
 /**
  * Resolve `?org=` on the authorize URL and OAuth resource, then normalize the
  * resource to the canonical `/mcp` audience.
@@ -36,13 +63,12 @@ export async function resolveAuthorizeOrg(input: {
 	authRequest: AuthRequest
 	userId: string
 }): Promise<AuthorizeOrg | null> {
-	const fromAuthorizeUrl = readOrgSlugFromUrl(
-		input.authorizeUrl?.href ?? input.request.url,
+	const candidate = readRequestedAuthorizeOrg(
+		input.authorizeUrl ?? new URL(input.request.url),
+		input.authRequest,
 	)
-	let fromResource: string | null = null
 	if (typeof input.authRequest.resource === 'string') {
 		const stripped = stripOrgFromResourceUri(input.authRequest.resource)
-		fromResource = stripped.orgSlug
 		input.authRequest.resource = stripped.canonicalResource
 		const origin = getAppBaseUrl({
 			env: input.env,
@@ -52,9 +78,12 @@ export async function resolveAuthorizeOrg(input: {
 		try {
 			const resourceUrl = new URL(stripped.canonicalResource)
 			const canonicalUrl = new URL(canonical)
-			// Retired connection profiles used `?profile=`; old client URLs may
-			// still carry it, and it must not change the `/mcp` audience.
-			resourceUrl.searchParams.delete('profile')
+			if (stripped.orgSlug) {
+				resourceUrl.search = ''
+			} else {
+				// Old unscoped connection URLs may still carry a retired profile.
+				resourceUrl.searchParams.delete('profile')
+			}
 			if (
 				resourceUrl.searchParams.size === 0 &&
 				resourceUrl.origin === canonicalUrl.origin &&
@@ -68,20 +97,19 @@ export async function resolveAuthorizeOrg(input: {
 		}
 	}
 
-	if (fromAuthorizeUrl && fromResource && fromAuthorizeUrl !== fromResource) {
-		throw new OrgAuthorizeError(
-			'Organization on the authorize URL and OAuth resource do not match.',
-		)
-	}
-
-	const candidate = fromAuthorizeUrl ?? fromResource
 	if (!candidate) return null
 
-	return await resolveAccessibleOrgBySlug({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		slug: candidate,
-	})
+	const binding = await loadOrgBindingForSlug(
+		input.env.APP_DB,
+		input.userId,
+		candidate,
+	)
+	if (!binding) {
+		throw new OrgAuthorizeError(
+			`You don't have access to @${candidate}. Sign in with an account that can access this organization.`,
+		)
+	}
+	return { orgId: binding.org.id, slug: candidate }
 }
 
 export async function resolveAccessibleOrgBySlug(input: {
