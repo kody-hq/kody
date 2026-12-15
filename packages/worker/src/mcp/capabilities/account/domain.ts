@@ -1,5 +1,5 @@
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
-import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { domainDescriptor } from './descriptor.ts'
 import { accountExportManifestCapability } from './account-export-manifest.ts'
 import { accountExportSectionCapability } from './account-export-section.ts'
 import { billingCheckoutLinkCapability } from './billing-checkout-link.ts'
@@ -14,29 +14,7 @@ import { usageTrendGetCapability } from './usage-trend-get.ts'
 import { waitingSummaryCapability } from './waiting-summary.ts'
 
 export const accountDomain = defineDomain({
-	name: capabilityDomainNames.account,
-	description:
-		'Self-service account export, backup, migration, entitlement usage, daily usage trends, package credit attribution, and the current-state waiting queue, and Pro checkout links a person opens to pay (secrets never exported).',
-	keywords: [
-		'account',
-		'export',
-		'backup',
-		'migration',
-		'privacy',
-		'usage',
-		'trend',
-		'by package',
-		'attribution',
-		'quota',
-		'billing',
-		'checkout',
-		'coupon',
-		'waiting',
-		'approvals',
-		'blockers',
-		'guest',
-		'claim',
-	],
+	...domainDescriptor,
 	capabilities: [
 		accountExportManifestCapability,
 		accountExportSectionCapability,

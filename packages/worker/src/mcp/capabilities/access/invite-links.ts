@@ -5,21 +5,10 @@ import { unmappableCredentialGrantWarnings } from '#mcp/capabilities/access/unma
 import { resolveGrantPermissions } from '@kody-internal/shared/grant-presets.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import {
-	requireMcpRequest,
-	requireMcpUser,
-} from '#mcp/capabilities/meta/require-user.ts'
-import {
-	inviteLinkUrl,
-	readInviteLinkOptions,
-} from '#worker/orgs/invite-link-options.ts'
-import {
-	authorize,
-	computeEffectivePermissions,
-} from '#worker/authorization/authorize.ts'
-import { inviteRoleDenial } from '#worker/orgs/admin-role-rules.ts'
+import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
+import { inviteLinkUrl } from '#worker/orgs/invite-link-options.ts'
+import { authorize } from '#worker/authorization/authorize.ts'
 import { isAccountEmailVerified } from '#worker/identity/email-verification-state.ts'
-import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { redeemOrgInviteLink } from '#worker/orgs/invite-link-redeem.ts'
 import {
 	createOrgInviteLink,
@@ -27,15 +16,12 @@ import {
 	getInviteLinkById,
 	getInviteLinkByTokenHash,
 	hashInviteLinkToken,
-	isInviteLinkRole,
 	listActiveOrgInviteLinks,
 	revokeOrgInviteLink,
 	type InviteLinkTarget,
 } from '#worker/orgs/invite-links.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
 import {
-	authorizeGrantTarget,
 	grantPresetSchema,
 	inviteLinkAcceptPrompt,
 	requireLiveOrg,
@@ -43,9 +29,12 @@ import {
 	rethrowAccessError,
 } from './shared.ts'
 
-const inviteLinkKindSchema = z.enum(['membership', 'team', 'resource'])
-
-const inviteLinkRoleSchema = z.enum(['member', 'billing'])
+import {
+	authorizeInviteLinkCreate,
+	inviteLinkCreateInput,
+	inviteLinkKindSchema,
+	inviteLinkRoleSchema,
+} from './invite-link-authorization.ts'
 
 const inviteLinkSchema = z.object({
 	id: z.string(),
@@ -159,19 +148,7 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: false,
 		destructive: false,
-		inputSchema: z.object({
-			kind: inviteLinkKindSchema.optional(),
-			role: inviteLinkRoleSchema.optional(),
-			team_ids: z.array(z.string().min(1)).optional(),
-			team_id: z.string().min(1).optional(),
-			resource_type: z.literal('package').optional(),
-			resource_id: z.string().min(1).optional(),
-			preset: grantPresetSchema.optional(),
-			label: z.string().optional(),
-			allowed_email_domains: z.array(z.string().min(1)).optional(),
-			max_uses: z.number().int().positive().optional(),
-			expires_in_days: z.number().int().min(1).max(365).optional(),
-		}),
+		inputSchema: inviteLinkCreateInput,
 		outputSchema: z.object({
 			invite_link: inviteLinkSchema,
 			token: z.string(),
@@ -185,134 +162,17 @@ export const inviteLinkCreateCapability = defineDomainCapability(
 		}),
 		async handler(args, ctx) {
 			try {
-				const user = requireMcpUser(ctx.callerContext)
-				const request = requireMcpRequest(ctx.callerContext)
-				const db = ctx.env.APP_DB
-				const org = await requireLiveOrg(db, request.org.id)
-				const kind = args.kind ?? 'membership'
-				const parsedOptions = readInviteLinkOptions({
-					allowedEmailDomains: args.allowed_email_domains,
-					maxUses: args.max_uses,
-					expiresInDays: args.expires_in_days,
-				})
-				if (!parsedOptions.ok) {
-					throw new McpCallerError(parsedOptions.error)
-				}
-				const { allowedEmailDomains, maxUses, expiresAt } =
-					parsedOptions.options
-				let target: InviteLinkTarget
-				let teamIds: Array<string> | null = null
-				switch (kind) {
-					case 'membership': {
-						await authorize({ env: ctx.env, request }, 'member:write')
-						if (await isPersonalOrg(db, request.org.id)) {
-							throw new McpCallerError(
-								'Membership for your personal organization is managed with your account. Create a team organization to invite people.',
-							)
-						}
-						if (
-							args.team_id ||
-							args.resource_type ||
-							args.resource_id ||
-							args.preset
-						) {
-							throw new McpCallerError(
-								'Membership invite links do not take team_id, resource_type, resource_id, or preset. Use kind team or kind resource for that.',
-							)
-						}
-						const role = args.role ?? 'member'
-						if (!isInviteLinkRole(role)) {
-							throw new McpCallerError(
-								'Invite links cannot grant the Owner or Admin role.',
-							)
-						}
-						const inviteDenial = inviteRoleDenial({
-							actor: await computeEffectivePermissions({
-								env: ctx.env,
-								request,
-							}),
-							role,
-						})
-						if (inviteDenial) throw new McpCallerError(inviteDenial)
-						teamIds = args.team_ids ?? []
-						target = { kind: 'membership', role }
-						break
-					}
-					case 'team': {
-						await authorize({ env: ctx.env, request }, 'team:write')
-						await authorize({ env: ctx.env, request }, 'member:write')
-						if (await isPersonalOrg(db, request.org.id)) {
-							throw new McpCallerError(
-								'Teams are not available in a personal organization.',
-							)
-						}
-						if (
-							args.role ||
-							(args.team_ids && args.team_ids.length > 0) ||
-							args.resource_type ||
-							args.resource_id ||
-							args.preset
-						) {
-							throw new McpCallerError(
-								'Team invite links take team_id only. Use kind membership for a role and teams, or kind resource for a package.',
-							)
-						}
-						const teamId = args.team_id?.trim() ?? ''
-						if (!teamId) {
-							throw new McpCallerError('Team invite links need team_id.')
-						}
-						target = { kind: 'team', teamId }
-						break
-					}
-					case 'resource': {
-						if (
-							args.role ||
-							args.team_id ||
-							(args.team_ids && args.team_ids.length > 0)
-						) {
-							throw new McpCallerError(
-								'Resource invite links do not take a role or teams. Use kind membership or kind team for that.',
-							)
-						}
-						if (args.resource_type && args.resource_type !== 'package') {
-							throw new McpCallerError(
-								'Resource invite links only support resource_type package.',
-							)
-						}
-						if (!args.resource_id) {
-							throw new McpCallerError(
-								'Resource invite links need resource_id.',
-							)
-						}
-						if (!args.preset) {
-							throw new McpCallerError(
-								'Resource invite links need a preset (read, use, contribute, or manage).',
-							)
-						}
-						const savedPackage = await resolveSavedPackage({
-							db,
-							userId: request.org.id,
-							packageIdOrKodyId: args.resource_id.trim(),
-						})
-						if (!savedPackage) {
-							throw new McpCallerError(
-								'Package was not found in this organization.',
-							)
-						}
-						await authorizeGrantTarget(ctx, 'package', savedPackage.id)
-						target = {
-							kind: 'resource',
-							resourceType: 'package',
-							resourceId: savedPackage.id,
-							preset: args.preset,
-						}
-						break
-					}
-					default: {
-						const exhaustive: never = kind
-						throw new Error(`Unknown invite link kind: ${String(exhaustive)}`)
-					}
-				}
+				const {
+					user,
+					request,
+					db,
+					org,
+					target,
+					teamIds,
+					allowedEmailDomains,
+					maxUses,
+					expiresAt,
+				} = await authorizeInviteLinkCreate(args, ctx)
 				const token = generateInviteLinkToken()
 				const tokenHash = await hashInviteLinkToken(token)
 				let created: Awaited<ReturnType<typeof createOrgInviteLink>>

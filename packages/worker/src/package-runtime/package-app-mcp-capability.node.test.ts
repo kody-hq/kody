@@ -8,6 +8,7 @@ import { PackageAppRuntimeBridge } from './package-app.ts'
 import type * as PackageAppAuthority from './package-app-authority.ts'
 import { PackageAppCapabilityNotDeclaredError } from './package-app-authority-rejections.ts'
 import type * as PackageAppAuthorityRejections from './package-app-authority-rejections.ts'
+import { frontCapabilityChecks } from '#mcp/capabilities/front-authorizers.ts'
 
 const mcpTool = vi.hoisted(() => ({ calls: [] as Array<unknown> }))
 
@@ -161,6 +162,7 @@ test.each([
 		prodPreview: false,
 	},
 	{ name: 'adminUserGet', reason: 'not available', prodPreview: false },
+	{ name: 'inviteLinkCreate', reason: 'person', prodPreview: false },
 	{ name: 'fileBatchWrite', reason: 'not available', prodPreview: false },
 	{
 		name: 'storageExport',
@@ -194,6 +196,25 @@ test('a declared MCP tool runs through kody.mcp[server][tool]', async () => {
 		}),
 	).resolves.toEqual({ status: 'open' })
 	expect(mcpTool.calls).toEqual([{ court: 1 }])
+})
+
+test('a moved capability with a missing front authorizer never reaches the runtime', async () => {
+	vi.stubGlobal('__KODY_APP_FRONT__', true)
+	const lookup = vi
+		.spyOn(frontCapabilityChecks, 'get')
+		.mockReturnValueOnce(undefined)
+	const invokePackageAppCapability = vi.fn()
+	const bridge = bridgeDeclaring(['orgMemberList'], {
+		RUNTIME_WORKER: { invokePackageAppCapability },
+	} as unknown as Env)
+	try {
+		await expect(
+			bridge.callCapability({ name: 'orgMemberList' }),
+		).rejects.toThrow('has no front authorizer')
+		expect(invokePackageAppCapability).not.toHaveBeenCalled()
+	} finally {
+		lookup.mockRestore()
+	}
 })
 
 test('an undeclared MCP tool is refused with the exact entry to add', async () => {

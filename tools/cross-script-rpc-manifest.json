@@ -2927,7 +2927,7 @@
 			"export type StagedCredentialPin = Pick<BundleArtifactDependency, 'sourceId' | 'publishedCommit' | 'packageName'>; /* resolves: packages/worker/src/package-runtime/published-runtime-artifacts.ts:BundleArtifactDependency */"
 		],
 		"packages/worker/src/package-runtime/package-app-capability-runtime.ts:AuthorizedPackageAppCapability": [
-			"export type AuthorizedPackageAppCapability = {\n    callerContext: McpCallerContext;\n    name: string;\n    args: Record<string, unknown>;\n    boundPackageId: string | null;\n    packageStorageGrantIds: Array<string>;\n    prodPreview: boolean;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext */"
+			"export type AuthorizedPackageAppCapability = {\n    callerContext: McpCallerContext;\n    name: string;\n    args: Record<string, unknown>;\n    boundPackageId: string | null;\n    packageStorageGrantIds: Array<string>;\n    prodPreview: boolean;\n    registryScope?: {\n        hasSecretAuthority: boolean;\n        unbound: UnboundSandboxCall | null;\n        boundIntrinsics: BoundSandboxCallIntrinsics | null;\n    };\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/worker/src/secrets/secret-authority.ts:UnboundSandboxCall, packages/worker/src/secrets/secret-authority.ts:BoundSandboxCallIntrinsics */"
 		],
 		"packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileReconcileResult": [
 			"export type PackageAppProfileReconcileResult = {\n    status: 'skipped';\n} | {\n    status: 'granted';\n    profileId: string;\n    added: number;\n} | {\n    status: 'needs-approval';\n    profileId: string;\n    reasons: Array<string>;\n} | {\n    status: 'missing';\n    missing: Array<PackageAppProfileMissing>;\n}; /* resolves: packages/worker/src/package-runtime/package-app-profile.ts:PackageAppProfileMissing */"
@@ -3378,6 +3378,12 @@
 		],
 		"packages/worker/src/run-records/workflow-projection.ts:WorkflowSourceRevisionPolicy": [
 			"export type WorkflowSourceRevisionPolicy = (typeof workflowSourceRevisionPolicies)[number]; /* resolves: typeof packages/worker/src/run-records/workflow-projection.ts:workflowSourceRevisionPolicies */"
+		],
+		"packages/worker/src/secrets/secret-authority.ts:BoundSandboxCallIntrinsics": [
+			"export type BoundSandboxCallIntrinsics = {\n    surface: 'hosted' | 'app';\n    packageId: string;\n    changedIntrinsics: ReadonlyArray<string>;\n};"
+		],
+		"packages/worker/src/secrets/secret-authority.ts:UnboundSandboxCall": [
+			"export type UnboundSandboxCall = {\n    surface: 'hosted' | 'app';\n    pattern: 'shared_fetch' | 'shared_capability';\n    loadedPackageIds?: ReadonlyArray<string> | null;\n};"
 		],
 		"packages/worker/src/server-timing.ts:ServerTimingEntry": [
 			"export type ServerTimingEntry = {\n    name: string;\n    durationMs: number;\n    precision?: 3;\n    desc?: string;\n    omitDuration?: true;\n};"

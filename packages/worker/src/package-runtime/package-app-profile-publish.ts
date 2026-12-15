@@ -17,7 +17,8 @@ import {
 	listScannableModulePaths,
 	parseModule,
 } from '#worker/credentials/module-placeholder-scan.ts'
-import { getStaticRegistry } from '#worker/mcp/capabilities/registry.ts'
+import { builtinCapabilityAccess } from '#mcp/capabilities/builtin-capability-access.generated.ts'
+import { builtinCapabilitySurfacePermissions } from '#mcp/capabilities/builtin-capability-surface-permissions.generated.ts'
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import {
 	collectModuleKodyCalls,
@@ -299,7 +300,6 @@ export async function reconcilePackageAppProfile(input: {
 		importNodesCache,
 		actorPersonId: personIdFromStored(input.publisherId),
 	})
-	const registry = await getStaticRegistry()
 	const needs = packageAppProfileNeeds({
 		orgId,
 		packageId,
@@ -308,7 +308,7 @@ export async function reconcilePackageAppProfile(input: {
 				? scan.capabilities
 				: declaredCapabilitiesOf(manifest),
 		surfacePermissionOf: (name) =>
-			registry.capabilityMap[name]?.orgPermission ?? null,
+			builtinCapabilitySurfacePermissions.get(name) ?? null,
 		capabilityEntries: computed.capabilitySet.entries,
 		importedPackages: computed.dependencySnapshot.dependencies.flatMap(
 			(dependency) =>
@@ -338,7 +338,7 @@ export async function reconcilePackageAppProfile(input: {
 	// one coarse grant the declared names already cap.
 	const siteRoleCapabilities = declaredCapabilitiesOf(manifest).filter(
 		// raw-role-comparison: opt-out (site role, not an org role)
-		(name) => registry.capabilityMap[name]?.requiredRole === 'admin',
+		(name) => builtinCapabilityAccess.get(name)?.requiredRole === 'admin',
 	)
 	const siteRole = siteRoleCapabilities.length > 0 ? ('admin' as const) : null
 	if (siteRole && !(await holdsSiteRoleLive(db, input.publisherId, siteRole))) {

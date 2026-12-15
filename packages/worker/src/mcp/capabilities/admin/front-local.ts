@@ -1,0 +1,315 @@
+import {
+	adminMarketingRecipientListCapability,
+	adminMarketingOptInSetCapability,
+	adminMarketingEmailSendCapability,
+	adminMarketingDeliveryEventListCapability,
+} from './admin-marketing.ts'
+import { adminAuditLogQueryCapability } from './admin-audit-log-query.ts'
+import { adminDrSealStatusCapability } from './admin-dr-seal-status.ts'
+import { adminPreviewWorkerLogsQueryCapability } from './admin-preview-worker-logs-query.ts'
+import { adminCreditEligibilitySetCapability } from './admin-credit-eligibility-set.ts'
+import { adminCreditGrantCapability } from './admin-credit-grant.ts'
+import { adminCreditWalletGetCapability } from './admin-credit-wallet-get.ts'
+import { adminOrgLimitOverridesSetCapability } from './admin-org-limit-overrides-set.ts'
+import { adminOrgPlanSetCapability } from './admin-org-plan-set.ts'
+import { adminOrgCreditGrantCapability } from './admin-org-credit-grant.ts'
+import { adminOrgCompedSeatsSetCapability } from './admin-org-comped-seats-set.ts'
+import { adminOrgCreditEligibilitySetCapability } from './admin-org-credit-eligibility-set.ts'
+import { adminOrgLimitsGetCapability } from './admin-org-limits-get.ts'
+import { adminOrgSeatQuantityReportCapability } from './admin-org-seat-quantity-report.ts'
+import { adminRecapRollupReportCapability } from './admin-recap-rollup-report.ts'
+import { adminOrgResourceTransferCapability } from './admin-org-resource-transfer.ts'
+import {
+	adminPackageTransferCapability,
+	adminPackageTransferDryRunJobCapability,
+} from './admin-package-transfer.ts'
+import { adminPackageCopyCapability } from './admin-package-copy.ts'
+import { adminCredentialCopyCapability } from './admin-credential-copy.ts'
+import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
+import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
+import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
+import { adminStaleCredentialMappingsCleanupCapability } from './admin-stale-credential-mappings-cleanup.ts'
+import { adminOrgTransferApplyStatusCapability } from './admin-org-transfer-apply-status.ts'
+import { adminOrgRestoreCapability } from './admin-org-restore.ts'
+import { adminPackageAppCustomHostnameRemoveCapability } from './admin-package-app-custom-hostname-remove.ts'
+import { adminCommunityListingLicenseBackfillCapability } from './admin-community-listing-license-backfill.ts'
+import { adminCommunityOrphanForksCleanupCapability } from './admin-community-orphan-forks-cleanup.ts'
+import { adminOrphanEntitySourcesCleanupCapability } from './admin-orphan-entity-sources-cleanup.ts'
+import { adminOrphanPackageStorageCleanupCapability } from './admin-orphan-package-storage-cleanup.ts'
+import { adminFeatureFlagDeleteStaleCapability } from './admin-feature-flag-delete-stale.ts'
+import { adminFeatureFlagOrgOverrideCapability } from './admin-feature-flag-org-override.ts'
+import { adminFeatureFlagOverrideCapability } from './admin-feature-flag-override.ts'
+import {
+	adminFeatureFlagRepoCheckCapability,
+	adminFeatureFlagRepoOverrideCapability,
+} from './admin-feature-flag-repo-override.ts'
+import { adminFeatureFlagSetCapability } from './admin-feature-flag-set.ts'
+import { adminStatusPushEnrollmentCapability } from './admin-status-push-enrollment.ts'
+import { adminStatusIncidentCapability } from './admin-status-incident.ts'
+import { adminIncidentAudienceResolveCapability } from './admin-incident-audience-resolve.ts'
+import { adminIncidentEmailSendCapability } from './admin-incident-email-send.ts'
+import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
+import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
+import {
+	adminCodemodStaleRunListCapability,
+	adminCodemodStaleRunRecoverCapability,
+} from './admin-codemod-stale-run.ts'
+import { adminPackageCodemodApplyCapability } from './admin-package-codemod-apply.ts'
+import { adminPackageCodemodDryRunCapability } from './admin-package-codemod-dry-run.ts'
+import { adminPackageCodemodKodyCommitReportCapability } from './admin-package-codemod-kody-commit-report.ts'
+import { adminPackageHistoryRepairCapability } from './admin-package-history-repair.ts'
+import { adminPackageCodemodOwnerNoticeCapability } from './admin-package-codemod-owner-notice.ts'
+import { adminPackageCodemodRevertCapability } from './admin-package-codemod-revert.ts'
+import { adminPackageCodemodScanCapability } from './admin-package-codemod-scan.ts'
+import { adminPackageArtifactEvidenceCapability } from './admin-package-artifact-evidence.ts'
+import { adminPackageJobAttributionRepairCapability } from './admin-package-job-attribution-repair.ts'
+import { adminPackageProvenanceCapability } from './admin-package-provenance.ts'
+import { adminPlatformOauthAppDeleteCapability } from './admin-platform-oauth-app-delete.ts'
+import { adminPlatformOauthAppListCapability } from './admin-platform-oauth-app-list.ts'
+import { adminPlatformOauthAppSaveCapability } from './admin-platform-oauth-app-save.ts'
+import { adminPlatformProviderMarkDeleteCapability } from './admin-platform-provider-mark-delete.ts'
+import { adminPlatformProviderMarkListCapability } from './admin-platform-provider-mark-list.ts'
+import { adminPlatformProviderMarkSaveCapability } from './admin-platform-provider-mark-save.ts'
+import { adminPlatformFeedbackGetCapability } from './admin-platform-feedback-get.ts'
+import { adminPlatformFeedbackListCapability } from './admin-platform-feedback-list.ts'
+import { adminPlatformFeedbackUpdateCapability } from './admin-platform-feedback-update.ts'
+import { adminDeadLetterQueueAckCapability } from './admin-dead-letter-queue-ack.ts'
+import { adminDeadLetterQueueListCapability } from './admin-dead-letter-queue-list.ts'
+import { adminDeadLetterQueuePeekCapability } from './admin-dead-letter-queue-peek.ts'
+import { adminDeadLetterQueuePurgeCapability } from './admin-dead-letter-queue-purge.ts'
+import { adminDeadLetterQueueReplayCapability } from './admin-dead-letter-queue-replay.ts'
+import { adminWebhookDeliveryLedgerResetCapability } from './admin-webhook-delivery-ledger-reset.ts'
+import { adminUserUsageCapability } from './admin-user-usage.ts'
+import { adminFleetErrorRateCapability } from './admin-fleet-error-rate.ts'
+import { adminUserOauthGrantsCapability } from './admin-user-oauth-grants.ts'
+import { adminSystemEmailClassifyCapability } from './admin-system-email-classify.ts'
+import { adminSystemEmailDeleteCapability } from './admin-system-email-delete.ts'
+import { adminEmailSuppressionClearCapability } from './admin-email-suppression-clear.ts'
+import { adminEmailSuppressionListCapability } from './admin-email-suppression-list.ts'
+import { adminSystemEmailSendListCapability } from './admin-system-email-send-list.ts'
+import { adminSystemEmailGetCapability } from './admin-system-email-get.ts'
+import { adminSystemEmailListCapability } from './admin-system-email-list.ts'
+import { adminSystemEmailSendCapability } from './admin-system-email-send.ts'
+import { adminSystemEmailSenderRuleDeleteCapability } from './admin-system-email-sender-rule-delete.ts'
+import { adminSystemEmailSenderRuleListCapability } from './admin-system-email-sender-rule-list.ts'
+import { adminSystemEmailSenderRuleSetCapability } from './admin-system-email-sender-rule-set.ts'
+import { adminUserCreateCapability } from './admin-user-create.ts'
+import { adminOauthConnectionHostsListCapability } from './admin-oauth-connection-hosts-list.ts'
+import { adminWebhookRejectionReportCapability } from './admin-webhook-rejection-report.ts'
+import { adminWebhookVerificationScanCapability } from './admin-webhook-verification-scan.ts'
+import { adminUserGetCapability } from './admin-user-get.ts'
+import { adminUserListCapability } from './admin-user-list.ts'
+import { adminUserUpdateCapability } from './admin-user-update.ts'
+import { adminUserAccountDeleteCapability } from './admin-user-account-delete.ts'
+import { adminUserVerifyCapability } from './admin-user-verify.ts'
+import { adminEmailDestinationVerifyCapability } from './admin-email-destination-verify.ts'
+import { adminAccountDeletionAbortCapability } from './admin-account-deletion-abort.ts'
+import { adminAccountWriteLeaseListCapability } from './admin-account-write-lease-list.ts'
+import { adminAccountWriteLeaseRepairCapability } from './admin-account-write-lease-repair.ts'
+import { adminPersonalOrgRepairCapability } from './admin-personal-org-repair.ts'
+import { adminUserMeterParityCapability } from './admin-user-meter-parity.ts'
+import { adminRunLogSqlBillingCapability } from './admin-run-log-sql-billing.ts'
+import { adminWorkflowStoppedAttemptsCloseCapability } from './admin-workflow-stopped-attempts-close.ts'
+import { adminUserMeterStorageReconcileCapability } from './admin-user-meter-storage-reconcile.ts'
+import { adminMailboxMaintenanceCapability } from './admin-mailbox-maintenance.ts'
+import { adminAppStarterAddCapability } from './admin-app-starter-add.ts'
+import { adminAppStarterRemoveCapability } from './admin-app-starter-remove.ts'
+import { adminAppStarterUpdateCapability } from './admin-app-starter-update.ts'
+import {
+	adminPackageWasmAllowCapability,
+	adminPackageWasmDenyCapability,
+	adminPackageWasmDenylistCapability,
+} from './admin-package-wasm-denylist.ts'
+import { adminReservedUsernameAddCapability } from './admin-reserved-username-add.ts'
+import { adminReservedUsernameRemoveCapability } from './admin-reserved-username-remove.ts'
+import { adminMemberlessTeamOrgsCleanupCapability } from './admin-memberless-team-orgs-cleanup.ts'
+import { adminUnverifiedAccountPurgeRunCapability } from './admin-unverified-account-purge-run.ts'
+import { adminSoftDeletePurgeRunCapability } from './admin-soft-delete-purge-run.ts'
+import { adminPublishedImportableArtifactBackfillCapability } from './admin-published-importable-artifact-backfill.ts'
+import { adminPublishedSourceSnapshotBackfillCapability } from './admin-published-source-snapshot-backfill.ts'
+import { adminPublishedCommitRefRepairCapability } from './admin-published-commit-ref-repair.ts'
+import { adminProtectedMainMigrateCapability } from './admin-protected-main-migrate.ts'
+import {
+	adminAdoptPackageFinalizationCapability,
+	adminPublishFinalizeResumeCapability,
+} from './admin-publish-finalize-resume.ts'
+import { adminCredentialInventoryScanCapability } from './admin-credential-inventory-scan.ts'
+import { adminLegacyCredentialUsageCapability } from './admin-legacy-credential-usage.ts'
+import { adminCredentialPathSegmentImpactCapability } from './admin-credential-path-segment-impact.ts'
+import { adminCredentialAllowedPackagesWouldBlockReportCapability } from './admin-credential-allowed-packages-would-block-report.ts'
+import { adminCreatorAccessBackfillCapability } from './admin-creator-access-backfill.ts'
+import { adminPreBindingArtifactRebuildCapability } from './admin-pre-binding-artifact-rebuild.ts'
+import { adminCredentialAttributionLogReportCapability } from './admin-credential-attribution-log-report.ts'
+import { adminAppDbStorageReportCapability } from './admin-app-db-storage-report.ts'
+import { adminListedPackageCredentialUseDetailCapability } from './admin-listed-package-credential-use-detail.ts'
+import { adminPackageAppCapabilityMigrationReportCapability } from './admin-package-app-capability-migration-report.ts'
+import { adminPackageCredentialSupplierReportCapability } from './admin-package-credential-supplier-report.ts'
+import { adminPackageCredentialSupplierInventoryCapability } from './admin-package-credential-supplier-inventory.ts'
+import { adminPackageCredentialSupplierClosureBackfillCapability } from './admin-package-credential-supplier-closure-backfill.ts'
+import { adminPackageScopedSecretReportCapability } from './admin-package-scoped-secret-report.ts'
+import { adminPackageAppUnknownPublisherReportCapability } from './admin-package-app-unknown-publisher-report.ts'
+import { adminUnmappableCredentialLockReportCapability } from './admin-unmappable-credential-lock-report.ts'
+import { adminCredentialBackfillCapability } from './admin-credential-backfill.ts'
+import { adminCredentialStampBackfillCapability } from './admin-credential-stamp-backfill.ts'
+import { adminCredentialStampMigrateCapability } from './admin-credential-stamp-migrate.ts'
+import { adminJobOwnerEnablementBackfillCapability } from './admin-job-owner-enablement-backfill.ts'
+import { adminJobCallerContextPackageIdBackfillCapability } from './admin-job-caller-context-package-id-backfill.ts'
+import { adminMemoryPersonalizeCopyCapability } from './admin-memory-personalize-copy.ts'
+import { adminMemoryPersonalizePurgeCapability } from './admin-memory-personalize-purge.ts'
+
+import { defineDomain } from '../define-domain.ts'
+import { domainDescriptor } from './descriptor.ts'
+
+export const frontLocalCapabilities = [
+	adminMarketingRecipientListCapability,
+	adminMarketingOptInSetCapability,
+	adminMarketingEmailSendCapability,
+	adminMarketingDeliveryEventListCapability,
+	adminAuditLogQueryCapability,
+	adminPreviewWorkerLogsQueryCapability,
+	adminCreditEligibilitySetCapability,
+	adminCreditGrantCapability,
+	adminCreditWalletGetCapability,
+	adminDrSealStatusCapability,
+	adminOrgLimitOverridesSetCapability,
+	adminOrgPlanSetCapability,
+	adminOrgCreditGrantCapability,
+	adminOrgCompedSeatsSetCapability,
+	adminOrgCreditEligibilitySetCapability,
+	adminOrgLimitsGetCapability,
+	adminOrgSeatQuantityReportCapability,
+	adminRecapRollupReportCapability,
+	adminOrgResourceTransferCapability,
+	adminPackageTransferCapability,
+	adminPackageTransferDryRunJobCapability,
+	adminPackageCopyCapability,
+	adminCredentialCopyCapability,
+	adminCredentialTransferCapability,
+	adminCredentialNeedsBackfillIdentifyCapability,
+	adminCredentialNeedsBackfillCapability,
+	adminStaleCredentialMappingsCleanupCapability,
+	adminOrgTransferApplyStatusCapability,
+	adminOrgRestoreCapability,
+	adminPackageAppCustomHostnameRemoveCapability,
+	adminCommunityListingLicenseBackfillCapability,
+	adminCommunityOrphanForksCleanupCapability,
+	adminOrphanEntitySourcesCleanupCapability,
+	adminOrphanPackageStorageCleanupCapability,
+	adminFeatureFlagDeleteStaleCapability,
+	adminFeatureFlagOrgOverrideCapability,
+	adminFeatureFlagOverrideCapability,
+	adminFeatureFlagRepoCheckCapability,
+	adminFeatureFlagRepoOverrideCapability,
+	adminFeatureFlagSetCapability,
+	adminStatusPushEnrollmentCapability,
+	adminStatusIncidentCapability,
+	adminIncidentAudienceResolveCapability,
+	adminIncidentEmailSendCapability,
+	adminRepoPushQueueCostCapability,
+	adminPackageAppHostMigrationOwnerNoticeCapability,
+	adminCodemodStaleRunListCapability,
+	adminCodemodStaleRunRecoverCapability,
+	adminPackageCodemodApplyCapability,
+	adminPackageCodemodDryRunCapability,
+	adminPackageCodemodKodyCommitReportCapability,
+	adminPackageHistoryRepairCapability,
+	adminPackageCodemodOwnerNoticeCapability,
+	adminPackageCodemodRevertCapability,
+	adminPackageCodemodScanCapability,
+	adminPackageArtifactEvidenceCapability,
+	adminPackageJobAttributionRepairCapability,
+	adminPackageProvenanceCapability,
+	adminPlatformOauthAppDeleteCapability,
+	adminPlatformOauthAppListCapability,
+	adminPlatformOauthAppSaveCapability,
+	adminPlatformProviderMarkDeleteCapability,
+	adminPlatformProviderMarkListCapability,
+	adminPlatformProviderMarkSaveCapability,
+	adminPlatformFeedbackGetCapability,
+	adminPlatformFeedbackListCapability,
+	adminPlatformFeedbackUpdateCapability,
+	adminDeadLetterQueueAckCapability,
+	adminDeadLetterQueueListCapability,
+	adminDeadLetterQueuePeekCapability,
+	adminDeadLetterQueuePurgeCapability,
+	adminDeadLetterQueueReplayCapability,
+	adminWebhookDeliveryLedgerResetCapability,
+	adminUserUsageCapability,
+	adminFleetErrorRateCapability,
+	adminUserOauthGrantsCapability,
+	adminSystemEmailClassifyCapability,
+	adminSystemEmailDeleteCapability,
+	adminEmailSuppressionClearCapability,
+	adminEmailSuppressionListCapability,
+	adminSystemEmailSendListCapability,
+	adminSystemEmailGetCapability,
+	adminSystemEmailListCapability,
+	adminSystemEmailSendCapability,
+	adminSystemEmailSenderRuleDeleteCapability,
+	adminSystemEmailSenderRuleListCapability,
+	adminSystemEmailSenderRuleSetCapability,
+	adminUserCreateCapability,
+	adminOauthConnectionHostsListCapability,
+	adminWebhookRejectionReportCapability,
+	adminWebhookVerificationScanCapability,
+	adminUserGetCapability,
+	adminUserListCapability,
+	adminUserUpdateCapability,
+	adminUserAccountDeleteCapability,
+	adminUserVerifyCapability,
+	adminEmailDestinationVerifyCapability,
+	adminAccountDeletionAbortCapability,
+	adminAccountWriteLeaseListCapability,
+	adminAccountWriteLeaseRepairCapability,
+	adminPersonalOrgRepairCapability,
+	adminUserMeterParityCapability,
+	adminRunLogSqlBillingCapability,
+	adminWorkflowStoppedAttemptsCloseCapability,
+	adminUserMeterStorageReconcileCapability,
+	adminMailboxMaintenanceCapability,
+	adminAppStarterAddCapability,
+	adminAppStarterRemoveCapability,
+	adminAppStarterUpdateCapability,
+	adminPackageWasmAllowCapability,
+	adminPackageWasmDenyCapability,
+	adminPackageWasmDenylistCapability,
+	adminReservedUsernameAddCapability,
+	adminReservedUsernameRemoveCapability,
+	adminMemberlessTeamOrgsCleanupCapability,
+	adminUnverifiedAccountPurgeRunCapability,
+	adminSoftDeletePurgeRunCapability,
+	adminPublishedImportableArtifactBackfillCapability,
+	adminPublishedSourceSnapshotBackfillCapability,
+	adminPublishedCommitRefRepairCapability,
+	adminProtectedMainMigrateCapability,
+	adminAdoptPackageFinalizationCapability,
+	adminPublishFinalizeResumeCapability,
+	adminCredentialInventoryScanCapability,
+	adminLegacyCredentialUsageCapability,
+	adminCredentialPathSegmentImpactCapability,
+	adminCredentialAllowedPackagesWouldBlockReportCapability,
+	adminCreatorAccessBackfillCapability,
+	adminPreBindingArtifactRebuildCapability,
+	adminCredentialAttributionLogReportCapability,
+	adminAppDbStorageReportCapability,
+	adminListedPackageCredentialUseDetailCapability,
+	adminPackageAppCapabilityMigrationReportCapability,
+	adminPackageCredentialSupplierReportCapability,
+	adminPackageCredentialSupplierInventoryCapability,
+	adminPackageCredentialSupplierClosureBackfillCapability,
+	adminPackageScopedSecretReportCapability,
+	adminPackageAppUnknownPublisherReportCapability,
+	adminUnmappableCredentialLockReportCapability,
+	adminCredentialBackfillCapability,
+	adminCredentialStampBackfillCapability,
+	adminCredentialStampMigrateCapability,
+	adminJobOwnerEnablementBackfillCapability,
+	adminJobCallerContextPackageIdBackfillCapability,
+	adminMemoryPersonalizeCopyCapability,
+	adminMemoryPersonalizePurgeCapability,
+]
+
+export const frontLocalDomain = defineDomain({
+	...domainDescriptor,
+	capabilities: frontLocalCapabilities,
+})

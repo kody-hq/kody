@@ -12,6 +12,7 @@ const fixtureOwnerId = 'app-fixture-owner'
 const fixturePackageId = 'app-fixture-package'
 const fixtureProfileId = 'app-fixture-profile'
 const fixtureCapability = 'metaListCapabilities'
+const movedCapability = 'orgMemberList'
 
 async function seedCapabilityApp(db: D1Database) {
 	const migrations = await readD1Migrations(
@@ -49,6 +50,13 @@ async function seedCapabilityApp(db: D1Database) {
 			(package_id, owner_id, published_by_person_id, profile_id, updated_at)
 			VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`)
 			.bind(fixturePackageId, fixtureOwnerId, fixtureOwnerId, fixtureProfileId),
+		db
+			.prepare(`INSERT INTO grants
+			(id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, created_at, updated_at)
+			VALUES ('app-fixture-grant', ?, 'org', ?, 'profile', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+			.bind(fixtureOwnerId, fixtureOwnerId, fixtureProfileId, fixtureOwnerId),
+		db.prepare(`INSERT INTO grant_permissions (grant_id, permission)
+			VALUES ('app-fixture-grant', 'member:read')`),
 	])
 }
 
@@ -74,7 +82,7 @@ export default {
 				orgSlug: 'app-fixture',
 				packageId: ${JSON.stringify(fixturePackageId)},
 				packageStorageGrantIds: [${JSON.stringify(fixturePackageId)}],
-				declaredCapabilities: [${JSON.stringify(fixtureCapability)}],
+				declaredCapabilities: ${JSON.stringify([fixtureCapability, movedCapability])},
 			} }) },
 			modules: { 'app.js': ${JSON.stringify(`
 export default {
@@ -83,7 +91,11 @@ export default {
 			{ name: ${JSON.stringify(fixtureCapability)}, args: { domain: 'meta' } },
 		])
 		if (!result.ok) return new Response(String(result.error), { status: 500 })
-		return Response.json(result.value)
+		const moved = await env.KODY_RUNTIME.settle('callCapability', [
+			{ name: ${JSON.stringify(movedCapability)}, args: {} },
+		])
+		if (!moved.ok) return new Response(String(moved.error), { status: 500 })
+		return Response.json({ meta: result.value, moved: moved.value })
 	},
 }
 `)} },
@@ -211,9 +223,12 @@ test.skipIf(!root).each([true, false])(
 				const body = await app.text()
 				expect(app.status, body).toBe(200)
 				expect(JSON.parse(body)).toMatchObject({
-					capabilities: expect.arrayContaining([
-						expect.objectContaining({ name: fixtureCapability }),
-					]),
+					meta: {
+						capabilities: expect.arrayContaining([
+							expect.objectContaining({ name: fixtureCapability }),
+						]),
+					},
+					moved: { members: [{ user_id: fixtureOwnerId, role: 'owner' }] },
 				})
 			}
 			if (canary) {

@@ -1,6 +1,7 @@
 import { importCapabilityManifest } from '#worker/capability-manifest-module.ts'
 import type { Capability, DomainSpec } from './types.ts'
 import { isolateMemo, isolateMemoByKey } from '#worker/isolate-memo.ts'
+import { movedFrontCapabilityNames } from './front-authorizers.ts'
 
 /**
  * Builtin domains merged by `buildCapabilityRegistry` in `registry.ts`.
@@ -32,9 +33,18 @@ import { isolateMemo, isolateMemoByKey } from '#worker/isolate-memo.ts'
 export const builtinDomainModuleLoaders: Readonly<
 	Record<string, () => Promise<DomainSpec>>
 > = {
-	access: () => import('./access/domain.ts').then((m) => m.accessDomain),
-	account: () => import('./account/domain.ts').then((m) => m.accountDomain),
-	admin: () => import('./admin/domain.ts').then((m) => m.adminDomain),
+	access: () =>
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+			? import('./access/front-local.ts').then((m) => m.frontLocalDomain)
+			: import('./access/domain.ts').then((m) => m.accessDomain),
+	account: () =>
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+			? import('./account/front-local.ts').then((m) => m.frontLocalDomain)
+			: import('./account/domain.ts').then((m) => m.accountDomain),
+	admin: () =>
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+			? import('./admin/front-local.ts').then((m) => m.frontLocalDomain)
+			: import('./admin/domain.ts').then((m) => m.adminDomain),
 	apps: () => import('./apps/domain.ts').then((m) => m.appsDomain),
 	community: () =>
 		import('./community/domain.ts').then((m) => m.communityDomain),
@@ -52,8 +62,14 @@ export const builtinDomainModuleLoaders: Readonly<
 	mcpServers: () =>
 		import('./mcp-servers/domain.ts').then((m) => m.mcpServersDomain),
 	meta: () => import('./meta/domain.ts').then((m) => m.metaDomain),
-	profiles: () => import('./profiles/domain.ts').then((m) => m.profilesDomain),
-	orgs: () => import('./orgs/domain.ts').then((m) => m.orgsDomain),
+	profiles: () =>
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+			? import('./profiles/front-local.ts').then((m) => m.frontLocalDomain)
+			: import('./profiles/domain.ts').then((m) => m.profilesDomain),
+	orgs: () =>
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
+			? import('./orgs/front-local.ts').then((m) => m.frontLocalDomain)
+			: import('./orgs/domain.ts').then((m) => m.orgsDomain),
 	packages: () => import('./packages/domain.ts').then((m) => m.packagesDomain),
 	repo: () => import('./repo/domain.ts').then((m) => m.repoDomain),
 	runs: () => import('./runs/domain.ts').then((m) => m.runsDomain),
@@ -99,8 +115,20 @@ function createLazyHandler(
 	domainName: string,
 	capabilityName: string,
 ): Capability['handler'] {
-	return async (args, ctx) =>
-		(await loadBuiltinCapabilityHandler(domainName, capabilityName))(args, ctx)
+	return async (args, ctx) => {
+		if (
+			typeof __KODY_APP_FRONT__ !== 'undefined' &&
+			__KODY_APP_FRONT__ &&
+			movedFrontCapabilityNames.has(capabilityName)
+		) {
+			const { dispatchFrontRegistryCapability } =
+				await import('#worker/package-runtime/front-capability-dispatch.ts')
+			return await dispatchFrontRegistryCapability(capabilityName, args, ctx)
+		}
+		return await (
+			await loadBuiltinCapabilityHandler(domainName, capabilityName)
+		)(args, ctx)
+	}
 }
 
 /** Loads memoized manifest definitions; their handlers load domains on demand. */

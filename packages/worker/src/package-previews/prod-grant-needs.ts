@@ -2,7 +2,8 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
-import { getStaticRegistry } from '#worker/mcp/capabilities/registry.ts'
+import { builtinCapabilityAccess } from '#mcp/capabilities/builtin-capability-access.generated.ts'
+import { builtinCapabilitySurfacePermissions } from '#mcp/capabilities/builtin-capability-surface-permissions.generated.ts'
 import {
 	computeAppEntryCredentialNeeds,
 	readStoredPublishedCredentialNeeds,
@@ -102,7 +103,7 @@ export async function computeProdPreviewGrantNeeds(input: {
 		})
 		return { computed, credentialNeeds: root.needs }
 	}
-	const [scan, { computed, credentialNeeds }, registry] = await Promise.all([
+	const [scan, { computed, credentialNeeds }] = await Promise.all([
 		scanPackageAppForProfile({
 			manifest: {
 				...manifest,
@@ -128,7 +129,6 @@ export async function computeProdPreviewGrantNeeds(input: {
 			},
 		}),
 		computeReviewSet(),
-		getStaticRegistry(),
 	])
 	const capabilityEntries = computed.capabilitySet.entries.filter(
 		(entry) => entry.kind !== 'storage',
@@ -141,7 +141,7 @@ export async function computeProdPreviewGrantNeeds(input: {
 			packageId: input.packageId,
 			capabilities: scan.status === 'clean' ? scan.capabilities : declared,
 			surfacePermissionOf: (name) =>
-				registry.capabilityMap[name]?.orgPermission ?? null,
+				builtinCapabilitySurfacePermissions.get(name) ?? null,
 			capabilityEntries,
 			importedPackages: dependencies.flatMap((dependency) =>
 				dependency.packageId
@@ -156,7 +156,7 @@ export async function computeProdPreviewGrantNeeds(input: {
 		}),
 		siteRole: declared.some(
 			// raw-role-comparison: opt-out (site role, not an org role)
-			(name) => registry.capabilityMap[name]?.requiredRole === 'admin',
+			(name) => builtinCapabilityAccess.get(name)?.requiredRole === 'admin',
 		)
 			? ('admin' as const)
 			: null,

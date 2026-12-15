@@ -276,7 +276,7 @@ function readTeamIdsOrBlock(
 	}
 }
 
-function normalizeTeamIds(
+export function normalizeInviteLinkTeamIds(
 	teamIds: ReadonlyArray<string> | null | undefined,
 ): Array<string> {
 	if (!teamIds || teamIds.length === 0) return []
@@ -564,7 +564,9 @@ export async function createOrgInviteLink(input: {
 	const domains = normalizeDomainList(input.allowedEmailDomains)
 	const label = normalizeInviteLinkLabel(input.label)
 	const teamIds =
-		input.target.kind === 'membership' ? normalizeTeamIds(input.teamIds) : []
+		input.target.kind === 'membership'
+			? normalizeInviteLinkTeamIds(input.teamIds)
+			: []
 	if (teamIds.length > 0) {
 		await assertInviteLinkTeamsInOrg(input.db, input.orgId, teamIds)
 	}

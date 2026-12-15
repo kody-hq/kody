@@ -2,6 +2,7 @@ import {
 	listScannableModulePaths,
 	parseModule,
 } from '#worker/credentials/module-placeholder-scan.ts'
+import { builtinCapabilityNames } from '#mcp/capabilities/builtin-capability-names.generated.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import type {
 	AuthoredPackageJson,
@@ -231,13 +232,6 @@ export async function loadObservedUndeclaredCalls(
 	return { names: [...names].sort(), credentialNamedCalls }
 }
 
-async function loadPlatformCapabilityNames() {
-	// Lazy: the MCP registry imports the admin codemod capabilities.
-	const { getStaticRegistry } = await import('#mcp/capabilities/registry.ts')
-	const registry = await getStaticRegistry()
-	return Object.keys(registry.capabilityMap).sort()
-}
-
 /** Loads imported packages from `userId`'s saved, published packages. */
 export function createSavedPackageClosureLoader(input: {
 	env: Env
@@ -287,14 +281,17 @@ export async function computePackageAppCapabilityHostFacts(input: {
 		baseUrl,
 		userId: savedPackage.userId,
 	})
-	const [closure, observed, platformCapabilityNames] = await Promise.all([
+	const [closure, observed] = await Promise.all([
 		scanPackageAppImportClosure({
 			appPackageId: savedPackage.id,
 			appFiles: input.files,
 			loadPackage,
 		}),
 		loadObservedUndeclaredCalls(env.APP_DB, savedPackage.id),
-		loadPlatformCapabilityNames(),
 	])
-	return { closure, observed, platformCapabilityNames }
+	return {
+		closure,
+		observed,
+		platformCapabilityNames: [...builtinCapabilityNames],
+	}
 }

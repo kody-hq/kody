@@ -1,9 +1,3 @@
-import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
-import {
-	enforceWalletGuard,
-	walletGuardActorUserId,
-} from '#worker/wallet-guard/enforce.ts'
-import { assertGuestCapabilityAllowed } from '#worker/guest/guest-policy.ts'
 import { z } from 'zod'
 import {
 	callerContextFields,
@@ -24,26 +18,24 @@ import {
 	createSchemaTypeDefinition,
 } from './schema-type-definitions.ts'
 import {
-	assertCallerCanAccessCapability,
-	siteAccessActorTriggerOf,
-} from './access-control.ts'
+	authorizeCapability,
+	type CapabilityAuthorization,
+} from './authorize-capability.ts'
 import { assertKodyRuntimeIdentifier } from './runtime-identifier.ts'
 import {
 	findUnknownInputFields,
 	knownInputFields,
 	unknownInputFieldsMessage,
 } from './unknown-input-fields.ts'
-import {
-	assertTriggeredRunCanAccessSiteCapability,
-	auditTriggeredSiteCapabilityCall,
-	requiresSiteAccess,
-} from './triggered-site-access.ts'
-import {
-	assertLivePerson,
-	authorizeSurface,
-} from '#worker/authorization/authorize.ts'
-import { assertContextRunAllowed } from '#worker/execution-contexts/context-run-policy.ts'
+import { auditTriggeredSiteCapabilityCall } from './triggered-site-access.ts'
+import { assertLivePerson } from '#worker/authorization/authorize.ts'
 import { attachKodyIdDeprecationHint } from '#worker/package-registry/kody-id-deprecation.ts'
+
+const definedAuthorization = new WeakMap<object, CapabilityAuthorization>()
+
+export function getDefinedCapabilityAuthorization(capability: Capability) {
+	return definedAuthorization.get(capability)
+}
 
 // Normalize capability authoring input into the JSON-Schema-based shape
 // consumed by the registry and sandbox search surface.
@@ -67,6 +59,18 @@ export function defineCapability<
 		? createSchemaParser(definition.outputSchema)
 		: null
 	const keywords = mergeKeywords(definition.keywords, definition.tags)
+	const authorization = {
+		name: definition.name,
+		contextRuns: definition.contextRuns,
+		requireLivePerson: definition.requiresLivePerson === true,
+		allowTriggeredSiteAccess: definition.allowTriggeredSiteAccess,
+		requiredRole: definition.requiredRole,
+		requiredPermission: definition.requiredPermission,
+		featureFlag: definition.featureFlag,
+		readOnly: definition.readOnly === true,
+		orgPermission: definition.orgPermission,
+		walletGuard: definition.walletGuard,
+	}
 
 	// Derived schema artifacts (JSON Schema conversion + TypeScript type-text
 	// generation) are deferred to first access: `defineCapability` runs at
@@ -104,7 +108,7 @@ export function defineCapability<
 		return derivedMemo
 	}
 
-	return {
+	const capability: Capability<CapabilityOutput<TOutputSchema>> = {
 		name: definition.name,
 		domain: definition.domain,
 		description: definition.description,
@@ -147,54 +151,11 @@ export function defineCapability<
 				userId,
 				...(storageId ? { storageId } : {}),
 			}
-			assertContextRunAllowed(
-				ctx.callerContext.request,
-				definition.name,
-				definition.contextRuns,
-			)
-			if (definition.requiresLivePerson === true) {
-				assertLivePerson(ctx.callerContext.request, definition.name)
-			}
-			const siteAccessTrigger = requiresSiteAccess(definition)
-				? siteAccessActorTriggerOf(ctx.callerContext)
-				: null
-			if (siteAccessTrigger && definition.allowTriggeredSiteAccess === false) {
-				throw new McpCallerError(
-					`Capability "${definition.name}" requires direct site access.`,
-				)
-			}
-			await assertCallerCanAccessCapability(ctx.callerContext, definition, {
-				env: ctx.env,
-			})
-			await assertGuestCapabilityAllowed({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				capabilityName: definition.name,
-				readOnly: definition.readOnly === true,
+			const siteAccessTrigger = await authorizeCapability(
+				authorization,
 				args,
-			})
-			if (siteAccessTrigger) {
-				await assertTriggeredRunCanAccessSiteCapability({
-					env: ctx.env,
-					callerContext: ctx.callerContext,
-					capability: definition,
-					trigger: siteAccessTrigger,
-				})
-			}
-			await authorizeSurface(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				definition.orgPermission,
+				ctx,
 			)
-			if (definition.walletGuard && ctx.callerContext.request) {
-				const ownerId = ctx.callerContext.request.org.id
-				await enforceWalletGuard({
-					env: ctx.env,
-					ownerId,
-					email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-					actorUserId: walletGuardActorUserId(ctx.callerContext.request),
-					guard: definition.walletGuard,
-				})
-			}
 
 			const invoke = async (): Promise<CapabilityOutput<TOutputSchema>> => {
 				const unknownInputFields = findUnknownInputFields(inputFields(), args)
@@ -321,6 +282,8 @@ export function defineCapability<
 			)
 		},
 	}
+	definedAuthorization.set(capability, authorization)
+	return capability
 }
 
 function livePersonMode(

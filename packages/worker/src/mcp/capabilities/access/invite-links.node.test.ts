@@ -14,7 +14,13 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { loadBuiltinDomains } from '../builtin-domains.ts'
+import {
+	runAsSandboxCall,
+	runWithCurrentSecretAuthority,
+	runWithSecretAuthorityScope,
+} from '#worker/secrets/secret-authority.ts'
 import {
 	inviteLinkAcceptCapability,
 	inviteLinkCreateCapability,
@@ -126,6 +132,76 @@ async function createTeamOrg(db: D1Database, email: string, username: string) {
 	})
 	return { ownerId, created, ownerOnOrg }
 }
+
+test('front registry denies a nested invite call before RPC and forwards its authorized scope', async () => {
+	const { db } = await createDb()
+	const { created, ownerOnOrg } = await createTeamOrg(
+		db,
+		'nested@example.com',
+		'nested',
+	)
+	const access = (await loadBuiltinDomains()).find(
+		({ name }) => name === 'access',
+	)
+	const create = access?.capabilities.find(
+		({ name }) => name === 'inviteLinkCreate',
+	)
+	if (!create) throw new Error('Missing inviteLinkCreate in manifest')
+	const invokePackageAppCapability = vi.fn(async () => ({
+		ok: true,
+		value: { found: true, value: 'runtime result' },
+	}))
+	const member = capabilityContext({
+		db,
+		userId: ownerOnOrg.callerContext.user!.userId,
+		email: 'nested@example.com',
+		username: 'nested',
+		org: { id: created.org.id, slug: created.org.slug, role: 'member' },
+	})
+	const runtime = {
+		invokePackageAppCapability,
+	} as unknown as Env['RUNTIME_WORKER']
+	const args = { kind: 'membership' }
+	vi.stubGlobal('__KODY_APP_FRONT__', true)
+	try {
+		await expect(
+			create.handler(args, {
+				...member,
+				env: { ...member.env, RUNTIME_WORKER: runtime },
+			}),
+		).rejects.toThrow('Missing member:write')
+		expect(invokePackageAppCapability).not.toHaveBeenCalled()
+
+		const unbound = { surface: 'hosted', pattern: 'shared_capability' } as const
+		await expect(
+			runAsSandboxCall(unbound, () =>
+				runWithSecretAuthorityScope(new Set(['provider']), () =>
+					runWithCurrentSecretAuthority('provider', () =>
+						create.handler(args, {
+							...ownerOnOrg,
+							env: { ...ownerOnOrg.env, RUNTIME_WORKER: runtime },
+						}),
+					),
+				),
+			),
+		).resolves.toBe('runtime result')
+		expect(invokePackageAppCapability).toHaveBeenCalledExactlyOnceWith({
+			name: 'inviteLinkCreate',
+			args,
+			callerContext: ownerOnOrg.callerContext,
+			boundPackageId: 'provider',
+			packageStorageGrantIds: ['provider'],
+			prodPreview: false,
+			registryScope: {
+				hasSecretAuthority: true,
+				unbound,
+				boundIntrinsics: null,
+			},
+		})
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
 
 test('inviteLinkCreate returns token once, list omits it, accept joins, revoke blocks', async () => {
 	const { db } = await createDb()

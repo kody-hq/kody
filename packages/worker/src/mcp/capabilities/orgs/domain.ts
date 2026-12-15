@@ -1,5 +1,5 @@
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
-import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { domainDescriptor } from './descriptor.ts'
 import { orgDeleteCapability } from './org-delete.ts'
 import { orgRestoreCapability } from './org-restore.ts'
 import { orgUpdateCapability } from './org-update.ts'
@@ -15,20 +15,7 @@ import { packageAppCustomHostnameListCapability } from './package-app-custom-hos
 import { packageAppCustomHostnameSyncCapability } from './package-app-custom-hostname-sync.ts'
 
 export const orgsDomain = defineDomain({
-	name: capabilityDomainNames.orgs,
-	description:
-		'Organization lifecycle: profile, soft delete, restore, resource restore, package-app custom domains, and session analytics insights.',
-	keywords: [
-		'org',
-		'organization',
-		'team',
-		'soft delete',
-		'restore',
-		'purge',
-		'custom domain',
-		'hostname',
-		'session analytics',
-	],
+	...domainDescriptor,
 	capabilities: [
 		orgUpdateCapability,
 		orgDeleteCapability,

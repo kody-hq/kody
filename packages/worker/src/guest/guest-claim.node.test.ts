@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import type * as DeploymentEnv from '#app/deployment-env.ts'
+import { createMcpCallerContext } from '#mcp/context.ts'
+import { guestClaimFinishCapability } from '#mcp/capabilities/account/guest-claim.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
@@ -486,6 +488,43 @@ test('parallel correct codes finish once', async () => {
 	expect(
 		results.filter((result) => result.status === 'fulfilled'),
 	).toHaveLength(1)
+})
+
+test('the package-app credential can finish a guest claim but a wrong code consumes an attempt', async () => {
+	const { db, env, guest } = await setup()
+	const started = await startGuestClaim({
+		env,
+		guest,
+		email: 'person@example.test',
+		username: 'person',
+		requestUrl,
+	})
+	const ctx = {
+		env,
+		callerContext: createMcpCallerContext({
+			baseUrl: requestUrl,
+			source: { kind: 'package-app' },
+			user: {
+				userId: guest.personId,
+				personalOrgId: guest.personalOrgId,
+				email: 'guest@example.test',
+				displayName: 'Guest',
+				guestExpiresAt: guest.expiresAt,
+			},
+		}),
+	}
+	await expect(
+		guestClaimFinishCapability.handler({ code: 'invalid' }, ctx),
+	).rejects.toThrow('code_invalid')
+	await expect(
+		db
+			.prepare('SELECT attempts FROM guest_claim_codes WHERE person_id = ?')
+			.bind(guest.personId)
+			.first(),
+	).resolves.toEqual({ attempts: 1 })
+	await expect(
+		guestClaimFinishCapability.handler({ code: started.devCode! }, ctx),
+	).resolves.toMatchObject({ claimed: true, mode: 'new' })
 })
 
 test('a failed production send leaves no code row', async () => {

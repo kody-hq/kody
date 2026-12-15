@@ -6,6 +6,10 @@ import { INTEGRATION_RUNTIME_CONFIG_TOOL_NAME } from '#mcp/execute-modules/kody-
 import { takeSecretAuthorityFromCapabilityArgs } from '#worker/secrets/secret-authority.ts'
 import { requirePackageAppCapabilityRuntime } from '#worker/runtime-worker-service.ts'
 import { assertPackageAppProdPreviewAccess } from '#mcp/capabilities/package-app-access.ts'
+import {
+	movedFrontCapabilityNames,
+	slicedFrontCapabilityDomains,
+} from '#mcp/capabilities/front-authorizers.ts'
 import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { loadPackageAppSpendCached } from '#worker/package-runtime/package-app-spend.ts'
 import {
@@ -24,6 +28,7 @@ import { findLivePackageAppOauthGrant } from '#app/package-app-oauth-grants.ts'
 import { scopesIncludeEmail } from '#app/package-app-oauth-scopes.ts'
 import { PackageAppBridgeCore } from './package-app-bridge-core.ts'
 import { getPackageAppCapabilityAccess } from './package-app-capability-access.ts'
+import { dispatchFrontCapability } from './front-capability-dispatch.ts'
 import {
 	loadPackageAppVisitorPerson,
 	packageAppLimiterTiming,
@@ -201,10 +206,35 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 			)
 			if (!capability) throw unavailableCapability(input)
 			if (invocation.prodPreview) assertPackageAppProdPreviewAccess(capability)
-			const runtime = requirePackageAppCapabilityRuntime(this.env)
-			result = unwrapPackageAppCapabilityResult(
-				await runtime.invokePackageAppCapability(invocation),
-			)
+			if (movedFrontCapabilityNames.has(input.name)) {
+				result = await dispatchFrontCapability(
+					{ env: this.env, callerContext },
+					invocation,
+				)
+			} else if (slicedFrontCapabilityDomains.has(capability.domain)) {
+				const [
+					{ loadBuiltinDomainModule },
+					{ invokePackageAppCapabilityHandler },
+				] = await Promise.all([
+					import('#mcp/capabilities/builtin-domains.ts'),
+					import('./package-app-capability-runtime.ts'),
+				])
+				const domain = await loadBuiltinDomainModule(capability.domain)
+				const local = domain.capabilities.find(
+					({ name }) => name === input.name,
+				)
+				if (!local) throw unavailableCapability(input)
+				result = await invokePackageAppCapabilityHandler(
+					this.env,
+					invocation,
+					local.handler,
+				)
+			} else {
+				const runtime = requirePackageAppCapabilityRuntime(this.env)
+				result = unwrapPackageAppCapabilityResult(
+					await runtime.invokePackageAppCapability(invocation),
+				)
+			}
 		} else {
 			const { invokeAuthorizedPackageAppCapability } =
 				await import('./package-app-capability-runtime.ts')

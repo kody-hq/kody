@@ -1,5 +1,5 @@
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
-import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
+import { domainDescriptor } from './descriptor.ts'
 import {
 	accessGrantCapability,
 	accessListCapability,
@@ -40,19 +40,7 @@ import {
 } from './teams.ts'
 
 export const accessDomain = defineDomain({
-	name: capabilityDomainNames.access,
-	description:
-		'Organization access: grants, invites, membership, and teams for the organization this request is bound to.',
-	keywords: [
-		'access',
-		'grant',
-		'invite',
-		'org',
-		'organization',
-		'team',
-		'member',
-		'permission',
-	],
+	...domainDescriptor,
 	capabilities: [
 		accessGrantCapability,
 		accessRevokeCapability,

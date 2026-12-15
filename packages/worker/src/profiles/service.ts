@@ -167,7 +167,7 @@ function notFound(): never {
 	})
 }
 
-async function loadAuthorizedChain(
+export async function loadAuthorizedChain(
 	caller: ProfilesCaller,
 	profileId: string,
 	action: ProfileAction,
@@ -480,10 +480,10 @@ export async function getProfile(
  * The caller's profiles (or, for an acting profile, its descendants). An Owner
  * may pass `allMembers` to list every profile in the org.
  */
-export async function listProfiles(
+export function assertCanListProfiles(
 	caller: ProfilesCaller,
-	input: { allMembers?: boolean } = {},
-): Promise<Array<ProfileView>> {
+	input: { allMembers?: boolean },
+) {
 	if (input.allMembers && !(caller.actor.isOwner && !caller.actor.profileId)) {
 		throw new ProfileError({
 			status: 403,
@@ -491,6 +491,13 @@ export async function listProfiles(
 			message: 'Only an org Owner or Admin can list every member’s profiles.',
 		})
 	}
+}
+
+export async function listProfiles(
+	caller: ProfilesCaller,
+	input: { allMembers?: boolean } = {},
+): Promise<Array<ProfileView>> {
+	assertCanListProfiles(caller, input)
 	const rows = await listProfileRows(caller.env.APP_DB, {
 		orgId: caller.orgId,
 		actingUserId: input.allMembers ? null : caller.actor.userId,
