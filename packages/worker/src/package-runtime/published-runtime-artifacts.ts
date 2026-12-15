@@ -368,7 +368,7 @@ export function buildPublishedCredentialNeedsKvKey(input: {
 	return `${credentialNeedsPrefix}:v${credentialNeedsVersion}:${input.sourceId}:${input.publishedCommit}`
 }
 
-export async function hasCompletePublishedCredentialNeeds(input: {
+export async function hasCurrentPublishedCredentialNeeds(input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -382,6 +382,8 @@ export async function hasCompletePublishedCredentialNeeds(input: {
 				AND source.entity_kind = 'package'${andLiveDeletedAtSql('source')}
 			JOIN saved_packages package ON package.id = needs.package_id
 				AND package.user_id = needs.org_id AND package.source_id = source.id${andLiveDeletedAtSql('package')}
+			JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
+				AND needs.epoch = rollout.epoch
 			WHERE needs.org_id = ? AND needs.source_id = ? AND needs.published_commit = ?
 				AND needs.complete = 1`,
 		)
@@ -398,8 +400,8 @@ export async function writePublishedCredentialNeeds(
 		publishedCommit: string
 		needs: unknown
 	} & (
-		| { userId?: string; refreshIncomplete?: undefined }
-		| { userId: string; refreshIncomplete: true }
+		| { userId?: string; refreshStale?: undefined }
+		| { userId: string; refreshStale: true }
 	),
 ) {
 	const kv = getBundleArtifactsKv(input.env)
@@ -410,7 +412,7 @@ export async function writePublishedCredentialNeeds(
 	if (input.userId) {
 		const scope = [input.userId, input.sourceId, input.publishedCommit] as const
 		if (new TextEncoder().encode(payload).byteLength > 1_048_576) {
-			if (input.refreshIncomplete) return false
+			if (input.refreshStale) return false
 			await db
 				.prepare(
 					`DELETE FROM package_app_credential_needs
@@ -435,11 +437,16 @@ export async function writePublishedCredentialNeeds(
 					ON CONFLICT (org_id, package_id, source_id, published_commit) DO UPDATE
 					SET epoch = excluded.epoch, revision = excluded.revision,
 						payload_json = excluded.payload_json, complete = 0
-						${input.refreshIncomplete ? 'WHERE package_app_credential_needs.complete = 0' : ''}`,
+						${
+							input.refreshStale
+								? `WHERE package_app_credential_needs.complete = 0
+							OR package_app_credential_needs.epoch <> excluded.epoch`
+								: ''
+						}`,
 				)
 				.bind(...scope, revision, payload)
 				.run()
-			if (input.refreshIncomplete && result.meta.changes === 0) return false
+			if (input.refreshStale && result.meta.changes === 0) return false
 		}
 	}
 	await putPublishedPayload(kv, key, payload)

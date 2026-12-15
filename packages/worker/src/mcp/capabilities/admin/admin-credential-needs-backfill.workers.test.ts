@@ -183,13 +183,18 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 	await writePublishedCredentialNeeds({ ...artifact, needs: [] })
 	const readRow = () =>
 		env.APP_DB.prepare(
-			'SELECT revision, complete, payload_json FROM package_app_credential_needs WHERE org_id = ? AND source_id = ? AND published_commit = ?',
+			'SELECT revision, epoch, complete, payload_json FROM package_app_credential_needs WHERE org_id = ? AND source_id = ? AND published_commit = ?',
 		)
 			.bind(source.user_id, source.id, source.published_commit)
-			.first<{ revision: string; complete: number; payload_json: string }>()
-	const apply = () =>
+			.first<{
+				revision: string
+				epoch: number
+				complete: number
+				payload_json: string
+			}>()
+	const apply = (targets?: Array<{ ownerId: string; packageId: string }>) =>
 		adminCredentialNeedsBackfillCapability.handler(
-			{ mode: 'apply' },
+			{ mode: 'apply', targets },
 			context(['admin']),
 		)
 	expect(await readRow()).toBeNull()
@@ -225,6 +230,44 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 		failed: 0,
 	})
 	expect(await readRow()).toEqual(recovered)
+	await env.APP_DB.prepare(
+		"UPDATE package_app_credential_needs SET payload_json = '[{}]' WHERE source_id = ?",
+	)
+		.bind(source.id)
+		.run()
+	await env.APP_DB.prepare(
+		'UPDATE package_app_credential_needs_rollout SET enabled = 1, epoch = epoch + 1 WHERE id = 1',
+	).run()
+	expect(
+		await apply([{ ownerId: 'wrong-owner', packageId: source.entity_id }]),
+	).toMatchObject({ totalScanned: 0, written: 0 })
+	expect(await readRow()).toMatchObject({
+		revision: recovered?.revision,
+		epoch: 0,
+	})
+	const targets = [{ ownerId: source.user_id, packageId: source.entity_id }]
+	expect(await apply(targets)).toMatchObject({
+		totalScanned: 1,
+		written: 1,
+		failed: 0,
+	})
+	const refreshed = await readRow()
+	expect(refreshed).toMatchObject({
+		epoch: 1,
+		complete: 1,
+		payload_json: '[]',
+	})
+	expect(refreshed?.revision).not.toBe(recovered?.revision)
+	expect(await apply(targets)).toMatchObject({ alreadyStored: 1, written: 0 })
+	expect(await readRow()).toEqual(refreshed)
+	await env.APP_DB.prepare(
+		'UPDATE package_app_credential_needs_rollout SET epoch = epoch + 1 WHERE id = 1',
+	).run()
+	expect(await apply()).toMatchObject({ written: 1, failed: 0 })
+	expect(await readRow()).toMatchObject({ epoch: 2, complete: 1 })
+	await env.APP_DB.prepare(
+		'UPDATE package_app_credential_needs_rollout SET enabled = 0, epoch = 0 WHERE id = 1',
+	).run()
 	await env.BUNDLE_ARTIFACTS_KV.delete(
 		buildPublishedCredentialNeedsKvKey(artifact),
 	)

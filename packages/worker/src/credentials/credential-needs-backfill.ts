@@ -15,7 +15,7 @@ import {
 	servedPackageCapabilityApprovalOrderSql,
 } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import {
-	hasCompletePublishedCredentialNeeds,
+	hasCurrentPublishedCredentialNeeds,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -31,12 +31,14 @@ import {
 import { createCredentialNeedsEvidenceReader } from './credential-needs-identify-evidence.ts'
 
 export const credentialNeedsBackfillMaxLimit = 50
+export const credentialNeedsBackfillMaxTargets = 20
 export const credentialNeedsIdentifyMaxLimit = 10
 const cursorPurpose = 'credential-needs-backfill-cursor'
 const cursorSchema = z.tuple([z.string().min(1), z.string().min(1)])
 
 type BackfillMode = 'dryRun' | 'apply'
 type PageMode = BackfillMode | 'identify'
+type Target = { ownerId: string; packageId: string }
 type VersionRow = {
 	source_id: string
 	user_id: string
@@ -47,6 +49,7 @@ async function listVersionPage(input: {
 	db: D1Database
 	after: [string, string]
 	limit: number
+	targets?: string
 }) {
 	// Bound the inventory work by seeking into the source id index first.
 	// The cursor source may have no versions left, hence the extra source.
@@ -56,6 +59,18 @@ async function listVersionPage(input: {
 				SELECT s.id, s.user_id, s.published_commit, s.serving_commit, s.held_commit
 				FROM entity_sources s
 				WHERE s.id >= ?1 AND s.entity_kind = 'package'${andLiveDeletedAtSql('s')}
+					${
+						input.targets
+							? `AND EXISTS (
+						SELECT 1 FROM saved_packages p
+						JOIN json_each(?5) target
+							ON p.user_id = json_extract(target.value, '$[0]')
+							AND p.id = json_extract(target.value, '$[1]')
+						WHERE p.id = s.entity_id AND p.source_id = s.id
+							AND p.user_id = s.user_id${andLiveDeletedAtSql('p')}
+					)`
+							: ''
+					}
 					AND (
 						s.published_commit <> '' OR s.serving_commit <> '' OR s.held_commit <> ''
 						OR EXISTS (
@@ -77,16 +92,21 @@ async function listVersionPage(input: {
 			WHERE (source_id, published_commit) > (?1, ?2)
 			ORDER BY source_id, published_commit LIMIT ?4`,
 		)
-		.bind(...input.after, input.limit + 2, input.limit + 1)
+		.bind(
+			...input.after,
+			input.limit + 2,
+			input.limit + 1,
+			...(input.targets ? [input.targets] : []),
+		)
 		.all<VersionRow>()
 	return results
 }
 
-async function readCursor(env: Env, mode: PageMode, cursor?: string) {
+async function readCursor(env: Env, scope: string, cursor?: string) {
 	if (cursor === undefined) return ['', ''] as [string, string]
 	try {
 		return cursorSchema.parse(
-			JSON.parse(await openPlatformSecret(env, cursorPurpose, mode, cursor)),
+			JSON.parse(await openPlatformSecret(env, cursorPurpose, scope, cursor)),
 		)
 	} catch {
 		throw new Error(
@@ -100,12 +120,25 @@ async function readVersionPage(input: {
 	mode: PageMode
 	cursor?: string
 	limit: number
+	targets?: Array<Target>
 }) {
 	const { env, mode, limit } = input
+	const targets =
+		input.targets &&
+		JSON.stringify(
+			input.targets
+				.map(({ ownerId, packageId }) => [ownerId, packageId] as const)
+				.sort(
+					([ownerA, packageA], [ownerB, packageB]) =>
+						ownerA.localeCompare(ownerB) || packageA.localeCompare(packageB),
+				),
+		)
+	const scope = targets ? mode + ':' + targets : mode
 	const rows = await listVersionPage({
 		db: env.APP_DB,
-		after: await readCursor(env, mode, input.cursor),
+		after: await readCursor(env, scope, input.cursor),
 		limit,
+		targets,
 	})
 	const page = rows.slice(0, limit)
 	const last = page.at(-1)
@@ -114,7 +147,7 @@ async function readVersionPage(input: {
 			? await sealPlatformSecret(
 					env,
 					cursorPurpose,
-					mode,
+					scope,
 					JSON.stringify([last.source_id, last.published_commit]),
 				)
 			: null
@@ -158,6 +191,7 @@ export async function runCredentialNeedsBackfill(input: {
 	mode: BackfillMode
 	cursor?: string
 	limit?: number
+	targets?: Array<Target>
 }) {
 	const { env, mode } = input
 	const limit =
@@ -188,14 +222,14 @@ export async function runCredentialNeedsBackfill(input: {
 			if (stored !== null) {
 				if (
 					mode === 'dryRun' ||
-					(await hasCompletePublishedCredentialNeeds(artifact))
+					(await hasCurrentPublishedCredentialNeeds(artifact))
 				) {
 					counts.alreadyStored++
 				} else if (
 					await writePublishedCredentialNeeds({
 						...artifact,
 						needs: stored,
-						refreshIncomplete: true,
+						refreshStale: true,
 					})
 				) {
 					counts.written++
@@ -235,12 +269,12 @@ export async function runCredentialNeedsBackfill(input: {
 			}
 			const latest = await readPublishedCredentialNeeds(artifact)
 			if (latest !== null) {
-				if (await hasCompletePublishedCredentialNeeds(artifact)) continue
+				if (await hasCurrentPublishedCredentialNeeds(artifact)) continue
 				if (
 					!(await writePublishedCredentialNeeds({
 						...artifact,
 						needs: latest,
-						refreshIncomplete: true,
+						refreshStale: true,
 					}))
 				)
 					continue

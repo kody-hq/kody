@@ -3,6 +3,7 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
 	credentialNeedsBackfillMaxLimit,
+	credentialNeedsBackfillMaxTargets,
 	runCredentialNeedsBackfill,
 } from '#worker/credentials/credential-needs-backfill.ts'
 import {
@@ -20,7 +21,7 @@ export const adminCredentialNeedsBackfillCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		name: 'adminCredentialNeedsBackfill',
 		description:
-			'Admin-only credential-needs backfill across retained package versions. First run dryRun to completion and report the aggregate counts. Apply fills missing closures from published source snapshots and refreshes D1 revisions for stored closures without a complete row. No snapshots or other package data are changed. Sum page counts until nextCursor is null. Start apply without a cursor, then use only apply cursors to continue. Verify with a new dry-run.',
+			'Admin-only credential-needs backfill across retained package versions. Omit targets for all packages, or pass exact owner and package IDs. First run dryRun to completion and report aggregate counts. Apply fills missing closures from published source snapshots and refreshes D1 revisions from stored closures when the row is missing, incomplete, or from an older epoch. No snapshots or other package data are changed. Sum page counts until nextCursor is null. Start apply without a cursor and continue with apply cursors and the same targets.',
 		keywords: ['admin', 'credential needs', 'closure', 'backfill', 'packages'],
 		inputSchema: z.object({
 			mode: z
@@ -41,6 +42,19 @@ export const adminCredentialNeedsBackfillCapability = defineDomainCapability(
 				.optional()
 				.describe(
 					'Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10.',
+				),
+			targets: z
+				.array(
+					z.object({
+						ownerId: z.string().min(1).max(256),
+						packageId: z.string().min(1).max(256),
+					}),
+				)
+				.min(1)
+				.max(credentialNeedsBackfillMaxTargets)
+				.optional()
+				.describe(
+					'Exact stable owner IDs and saved package IDs. Omit to scan all packages.',
 				),
 		}),
 		outputSchema: z.object({
