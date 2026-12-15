@@ -3062,13 +3062,13 @@
 			"export type PublishWorkChecksInput = {\n    manifestPath: string;\n    sourceRoot: string;\n    baseUrl: string;\n    sourceId?: string;\n    expectedPackageScope?: string;\n    mode: 'authoring' | 'session';\n    deferBundleCheckToRebuild?: boolean;\n    typecheckRanOffWorker?: boolean;\n    requirePackageDocs?: boolean;\n    enforceCredentialStamp?: boolean;\n    enforceAppCapabilities?: boolean;\n};"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkChecksResult": [
-			"export type PublishWorkChecksResult = {\n    ok: boolean;\n    results: Array<RepoCheckResult>;\n    manifest: AuthoredPackageJson | null;\n    phaseTimings?: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckResult, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
+			"export type PublishWorkChecksResult = {\n    ok: boolean;\n    results: Array<RepoCheckResult>;\n    manifest: AuthoredPackageJson | null;\n    phaseTimings?: PublishPhaseTimings;\n    literalUserSecretNames?: Array<string>;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckResult, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkNotices": [
-			"export type PublishWorkNotices = {\n    patternNotice: string | null;\n    secretMountCompat: string | null;\n    allowedPackagesPublishNotice: string | null;\n};"
+			"export type PublishWorkNotices = {\n    patternNotice: string | null;\n    secretMountCompat: string | null;\n    allowedPackagesPublishNotice: string | null;\n    allowedPackagesPublishNoticeEvaluated?: boolean;\n};"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkNoticesInput": [
-			"export type PublishWorkNoticesInput = {\n    source: EntitySourceRow;\n    nextCommit: string;\n    baseUrl: string;\n    includePatternNotice?: boolean;\n    slots?: Record<string, PackageCredentialSlot>;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/package-registry/types.ts:PackageCredentialSlot */"
+			"export type PublishWorkNoticesInput = {\n    source: EntitySourceRow;\n    nextCommit: string;\n    baseUrl: string;\n    includePatternNotice?: boolean;\n    slots?: Record<string, PackageCredentialSlot>;\n    literalUserSecretNames?: ReadonlyArray<string> | undefined;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/package-registry/types.ts:PackageCredentialSlot */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkOp": [
 			"export type PublishWorkOp = keyof PublishWorkOps; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOps */"

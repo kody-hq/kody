@@ -244,6 +244,7 @@ test.each([
 				baseUrl,
 				literalUserSecretNames: checks.literalUserSecretNames,
 			})
+			expect(notices.allowedPackagesPublishNoticeEvaluated).toBe(true)
 			if (warns) {
 				expect(notices.allowedPackagesPublishNotice).toContain('DEMO_KEY')
 			} else {

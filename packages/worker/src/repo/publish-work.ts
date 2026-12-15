@@ -328,7 +328,8 @@ export type PublishWorkNoticesInput = {
 export type PublishWorkNotices = {
 	patternNotice: string | null
 	secretMountCompat: string | null
-	allowedPackagesPublishNotice?: string | null
+	allowedPackagesPublishNotice: string | null
+	allowedPackagesPublishNoticeEvaluated?: boolean
 }
 
 export type PublishWorkApprovalInput = {
@@ -600,9 +601,10 @@ export function createInlinePublishHeavyWork(input: {
 			return {
 				patternNotice,
 				secretMountCompat,
+				allowedPackagesPublishNotice: allowedPackagesPublishNotice ?? null,
 				...(allowedPackagesPublishNotice === undefined
 					? {}
-					: { allowedPackagesPublishNotice }),
+					: { allowedPackagesPublishNoticeEvaluated: true }),
 			}
 		},
 		async requireApproval(approvalInput) {
