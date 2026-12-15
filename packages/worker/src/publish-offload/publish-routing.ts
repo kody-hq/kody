@@ -17,7 +17,7 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-import { packagePublishDefinitionSchema } from '#worker/package-registry/types.ts'
+import { getPackagePublishDefinitionSchema } from '#worker/package-registry/types.ts'
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import {
 	dispatchContextPublishBuild,
@@ -260,7 +260,7 @@ export function parsePublishBinding(manifestText: string | null) {
 			? (kody as { publish?: unknown }).publish
 			: undefined
 	if (publish === undefined) return null
-	const result = packagePublishDefinitionSchema.safeParse(publish)
+	const result = getPackagePublishDefinitionSchema().safeParse(publish)
 	return result.success ? (result.data.execution?.context ?? null) : null
 }
 

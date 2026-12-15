@@ -5,7 +5,7 @@ import {
 } from '#worker/package-runtime/package-import-resolution.ts'
 import {
 	kodyPackageDependencyWildcard,
-	kodyPackageDependencySchema,
+	getKodyPackageDependencySchema,
 } from '#worker/package-registry/types.ts'
 import type {
 	PackageCodemod,
@@ -947,7 +947,7 @@ function addKodyDependencies(
 		}
 		let changed = false
 		for (const name of packageNames) {
-			if (!kodyPackageDependencySchema.safeParse(name).success) continue
+			if (!getKodyPackageDependencySchema().safeParse(name).success) continue
 			if (nextDependencies[name] == null) {
 				nextDependencies[name] = kodyPackageDependencyWildcard
 				changed = true

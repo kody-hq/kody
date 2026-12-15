@@ -1,6 +1,6 @@
 import './test-globals.ts'
 import { expect, test } from 'vitest'
-import { packageAppSandboxBridgeMethods } from '../package-app-bridge-methods.ts'
+import { getPackageAppSandboxBridgeMethods } from '../package-app-bridge-methods.ts'
 import {
 	modulesContainUnboundPackagesInvokeAccess,
 	parseUnboundRuntimeHelperMessage,
@@ -24,7 +24,7 @@ test('settled bridge exposes exactly the allowlisted methods and rethrows refusa
 		string,
 		((...args: Array<unknown>) => Promise<unknown>) | undefined
 	>
-	for (const method of packageAppSandboxBridgeMethods) {
+	for (const method of getPackageAppSandboxBridgeMethods()) {
 		expect(typeof bridge[method]).toBe('function')
 	}
 	expect(bridge.settle).toBeUndefined()

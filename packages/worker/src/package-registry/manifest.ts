@@ -23,9 +23,9 @@ import {
 	type ResolveLocalValue,
 } from './export-value-types.ts'
 import {
-	authoredPackageJsonSchema,
-	packageCredentialsSchema,
-	packageMachineNeedsSchema,
+	getAuthoredPackageJsonSchema,
+	getPackageCredentialsSchema,
+	getPackageMachineNeedsSchema,
 	packageAppVisitorNeedKeyPattern,
 	webhookDefaultRateLimitPerMinute,
 	type AuthoredPackageJson,
@@ -171,7 +171,7 @@ export function parseAuthoredPackageJson(input: {
 		}
 	}
 	if (input.mode === 'published') dropInvalidPublishedMachineNeeds(parsed)
-	const result = authoredPackageJsonSchema.safeParse(parsed)
+	const result = getAuthoredPackageJsonSchema().safeParse(parsed)
 	if (!result.success) {
 		const formatted = z.prettifyError(result.error)
 		throw new Error(
@@ -362,7 +362,7 @@ function splitPublishedCredentials(
 	const invalid: Array<[string, string]> = []
 	for (const [name, storedSlot] of Object.entries(credentials)) {
 		const slot = normalizeStoredCredentialSupplierAlias(storedSlot)
-		const result = packageCredentialsSchema.safeParse(
+		const result = getPackageCredentialsSchema().safeParse(
 			Object.fromEntries([[name, slot]]),
 		)
 		if (result.success) {
@@ -409,7 +409,7 @@ export function credentialSupplierAliasPublishNotice(
 function dropInvalidPublishedMachineNeeds(parsed: unknown) {
 	if (!isPlainRecord(parsed) || !isPlainRecord(parsed.kody)) return
 	if (!('machine' in parsed.kody)) return
-	if (!packageMachineNeedsSchema.safeParse(parsed.kody.machine).success) {
+	if (!getPackageMachineNeedsSchema().safeParse(parsed.kody.machine).success) {
 		delete parsed.kody.machine
 	}
 }

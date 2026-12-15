@@ -4,7 +4,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	hasOidcWebhookSenderPin,
 	oidcWebhookSenderPinMessage,
-	packageWebhookOidcJwtPublishVerificationSchema,
+	getPackageWebhookOidcJwtPublishVerificationSchema,
 	type AuthoredPackageJson,
 } from './types.ts'
 
@@ -79,7 +79,9 @@ function findNewUnpinnedOidcWebhooks(
 			return []
 		}
 		const result =
-			packageWebhookOidcJwtPublishVerificationSchema.safeParse(verification)
+			getPackageWebhookOidcJwtPublishVerificationSchema().safeParse(
+				verification,
+			)
 		return result.success
 			? []
 			: result.error.issues.map(

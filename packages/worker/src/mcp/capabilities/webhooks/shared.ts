@@ -8,8 +8,8 @@ import {
 	packageKodyIdOptionalCamelInput,
 } from '#worker/package-registry/package-name.ts'
 import {
-	packageWebhookChallengeSchema,
-	webhookVerificationPublicSchema,
+	getPackageWebhookChallengeSchema,
+	getWebhookVerificationPublicSchema,
 	type PackageWebhookChallenge,
 } from '#worker/package-registry/types.ts'
 
@@ -29,7 +29,7 @@ export const webhookReplayPublicSchema = z
 	})
 	.nullable()
 
-const webhookChallengePublicSchema = packageWebhookChallengeSchema
+const webhookChallengePublicSchema = getPackageWebhookChallengeSchema()
 	.nullable()
 	.describe(
 		'Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a credential need key, never a value). Null when not declared.',
@@ -45,7 +45,7 @@ export const listedWebhookSchema = z.object({
 	response_mode: z.enum(['ack', 'sync']),
 	input_mode: z.enum(['request', 'params']),
 	rate_limit_per_minute: z.number().int(),
-	verification: webhookVerificationPublicSchema,
+	verification: getWebhookVerificationPublicSchema(),
 	replay: webhookReplayPublicSchema,
 	challenge: webhookChallengePublicSchema,
 	minted: z
@@ -221,7 +221,7 @@ export function toListedWebhookCapability(webhook: {
 	responseMode: 'ack' | 'sync'
 	inputMode: 'request' | 'params'
 	rateLimitPerMinute: number
-	verification: z.infer<typeof webhookVerificationPublicSchema>
+	verification: z.infer<ReturnType<typeof getWebhookVerificationPublicSchema>>
 	replay?: z.infer<typeof webhookReplayPublicSchema>
 	challenge: PackageWebhookChallenge | null
 	minted: boolean

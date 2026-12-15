@@ -21,9 +21,9 @@ import {
 import {
 	assertKodyDescriptionLength,
 	KODY_DESCRIPTION_MAX_LENGTH,
-	packageWebhookDefinitionSchema,
-	packageWebhookHmacVerificationSchema,
-	webhookVerificationPublicSchema,
+	getPackageWebhookDefinitionSchema,
+	getPackageWebhookHmacVerificationSchema,
+	getWebhookVerificationPublicSchema,
 } from './types.ts'
 
 const parser = await loadModuleSourceParser()
@@ -55,8 +55,8 @@ test('subscription sourceOrg must match the scope of a package-emitted topic', (
 
 test('manifest and public webhook verification share the signed payload enum and types', () => {
 	const authored =
-		packageWebhookHmacVerificationSchema.shape.signedPayload.unwrap()
-	const publicOutput = webhookVerificationPublicSchema
+		getPackageWebhookHmacVerificationSchema().shape.signedPayload.unwrap()
+	const publicOutput = getWebhookVerificationPublicSchema()
 		.unwrap()
 		.options[0].shape.signedPayload.unwrap()
 	expect(authored.options).toEqual(webhookSignedPayloadValues)
@@ -91,10 +91,14 @@ test('Standard Webhooks requires all replay headers and the fixed symmetric sche
 			timestampFormat: 'unix-seconds',
 		},
 	}
-	expect(packageWebhookDefinitionSchema.safeParse(webhook).success).toBe(true)
+	expect(getPackageWebhookDefinitionSchema().safeParse(webhook).success).toBe(
+		true,
+	)
 	expect(
-		packageWebhookDefinitionSchema.safeParse({ ...webhook, replay: undefined })
-			.success,
+		getPackageWebhookDefinitionSchema().safeParse({
+			...webhook,
+			replay: undefined,
+		}).success,
 	).toBe(false)
 	for (const change of [
 		{ deliveryIdHeader: 'Webhook-Signature' },
@@ -102,7 +106,7 @@ test('Standard Webhooks requires all replay headers and the fixed symmetric sche
 		{ timestampFormat: 'unix-millis' },
 	]) {
 		expect(
-			packageWebhookDefinitionSchema.safeParse({
+			getPackageWebhookDefinitionSchema().safeParse({
 				...webhook,
 				replay: { ...webhook.replay, ...change },
 			}).success,

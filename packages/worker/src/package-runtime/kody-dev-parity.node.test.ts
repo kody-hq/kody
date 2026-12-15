@@ -9,7 +9,7 @@ import {
 	kodyDevWontDo,
 } from '../../../dev-runtime/src/surface.ts'
 import { slugifyDocumentHeading } from '../guides/document-sections.ts'
-import { packageAppSandboxBridgeMethods } from './package-app.ts'
+import { getPackageAppSandboxBridgeMethods } from './package-app-bridge-methods.ts'
 import { kodyRuntimeSharedExportNames } from './runtime-source-modules.ts'
 
 /**
@@ -66,7 +66,7 @@ test('bindings dropped from the local stack are named boundary mocks', () => {
 })
 
 test('every bridge method runs real code or a named boundary mock', () => {
-	const methods = new Set<string>(packageAppSandboxBridgeMethods)
+	const methods = new Set<string>(getPackageAppSandboxBridgeMethods())
 	for (const method of Object.keys(kodyDevBoundaryBridgeMethods)) {
 		expect(methods, `${method} is not a bridge method anymore`).toContain(
 			method,

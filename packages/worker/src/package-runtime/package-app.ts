@@ -181,7 +181,6 @@ import {
 	PackageAppRuntimeBridge,
 	PackageAppRuntimeBridgeRpc,
 } from './package-app-bridge.ts'
-import { packageAppSandboxBridgeMethods } from './package-app-bridge-methods.ts'
 import {
 	packageAppEntrypointName,
 	packageAppRuntimeBindingName,
@@ -202,7 +201,6 @@ export {
 	isProfileDeniedCredentialResult,
 	PackageAppRuntimeBridge,
 	PackageAppRuntimeBridgeRpc,
-	packageAppSandboxBridgeMethods,
 }
 
 /**

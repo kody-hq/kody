@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import {
-	automationExecutionSchema,
+	getAutomationExecutionSchema,
 	automationQueueDefaultMinutes,
 	automationQueueExpiresAt,
 	automationQueueMaxMinutes,
@@ -14,14 +14,15 @@ import {
 
 test('execution setting mirrors execute routing rules', () => {
 	expect(
-		automationExecutionSchema.safeParse({ context: 'studio' }).success,
+		getAutomationExecutionSchema().safeParse({ context: 'studio' }).success,
 	).toBe(true)
 	expect(
-		automationExecutionSchema.safeParse({ chain: ['a', 'b', 'c', 'cloud'] })
-			.success,
+		getAutomationExecutionSchema().safeParse({
+			chain: ['a', 'b', 'c', 'cloud'],
+		}).success,
 	).toBe(true)
 	expect(
-		automationExecutionSchema.safeParse({
+		getAutomationExecutionSchema().safeParse({
 			chain: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'cloud'],
 		}).success,
 	).toBe(true)
@@ -40,7 +41,7 @@ test('execution setting mirrors execute routing rules', () => {
 		{ context: 'a', requires: ['gpu'] },
 		{ context: 'a', extra: true },
 	]) {
-		expect(automationExecutionSchema.safeParse(bad).success).toBe(false)
+		expect(getAutomationExecutionSchema().safeParse(bad).success).toBe(false)
 	}
 	expect(parseAutomationExecution({ chain: ['cloud', 'a'] })).toBe(null)
 })
