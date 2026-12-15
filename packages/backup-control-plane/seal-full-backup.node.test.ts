@@ -625,6 +625,46 @@ test('a scan yields at ten minutes and the next quarter hour resumes from immuta
 	}
 })
 
+test('wall-budget yield does not flag yesterday when its manifest was not inspected', async () => {
+	const consoleLog = vi
+		.spyOn(console, 'log')
+		.mockImplementation(() => undefined)
+	const alert = vi.mocked(captureFullSealBlocked)
+	alert.mockClear()
+	const bucket = new MemoryBucket()
+	const yesterday = await seedCompleteDay(bucket, '2026-07-21')
+	assert.equal((await yesterday.seal()).kind, 'sealed')
+	const today = await seedCompleteDay(bucket, '2026-07-22')
+	const put = bucket.put.bind(bucket)
+	let elapsed = 0
+	const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+	const get = vi.spyOn(bucket, 'get')
+	bucket.put = async (key, value, options) => {
+		const result = await put(key, value, options)
+		if (key === sealedFullManifestKey(today.day)) elapsed = 600_000
+		return result
+	}
+
+	try {
+		await sealRecentCompleteDays(today.env, new Date('2026-07-22T08:45:00Z'), 2)
+		assert.equal(scanLogs(consoleLog)[0]?.day, yesterday.day)
+		assert.equal(
+			scanLogs(consoleLog)[0]?.errorCode,
+			'seal-scan-wall-budget-exhausted',
+		)
+		assert.ok(
+			!get.mock.calls.some(
+				([key]) => key === sealedFullManifestKey(yesterday.day),
+			),
+		)
+		assert.equal(alert.mock.calls.length, 0)
+	} finally {
+		clock.mockRestore()
+		get.mockRestore()
+		consoleLog.mockRestore()
+	}
+})
+
 test('the late full-seal alert starts at 09:00 without blocking a quarter-hour retry', async () => {
 	const consoleError = vi
 		.spyOn(console, 'error')

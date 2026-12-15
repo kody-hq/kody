@@ -582,6 +582,7 @@ export async function sealFullBackupDay(
 	env: BackupEnvironment,
 	day: string,
 	now: Date = new Date(),
+	onManifestMissing?: () => void,
 ): Promise<SealDayResult> {
 	assertBackupDay(day)
 	const manifestKey = sealedFullManifestKey(day)
@@ -607,6 +608,7 @@ export async function sealFullBackupDay(
 		})
 		return { kind: 'sealed', day, manifestKey, alreadySealed: true }
 	}
+	onManifestMissing?.()
 
 	const d1Paced: Array<BackupFullD1Source> = []
 	for (const source of pacedSourceDatabases(env)) {
@@ -831,6 +833,7 @@ export async function sealRecentCompleteDays(
 			offset === 0 &&
 			scheduledAt.getUTCHours() >= fullSealDeadlineUtcHour &&
 			scheduledAt.getUTCMinutes() === 0
+		let manifestMissing = false
 		try {
 			if (
 				checkDeadline &&
@@ -844,7 +847,9 @@ export async function sealRecentCompleteDays(
 				})
 				captureFullSealBlocked({ day, reason: 'full-seal-deadline-missed' })
 			}
-			const result = await sealFullBackupDay(scanEnv, day, scheduledAt)
+			const result = await sealFullBackupDay(scanEnv, day, scheduledAt, () => {
+				manifestMissing = true
+			})
 			switch (result.kind) {
 				case 'sealed':
 					break
@@ -881,7 +886,7 @@ export async function sealRecentCompleteDays(
 					r2Calls: budget.used(),
 					elapsedMs: Math.round(performance.now() - startedAt),
 				})
-				if (offset === 1) {
+				if (offset === 1 && manifestMissing) {
 					captureFullSealBlocked({
 						day,
 						reason: 'seal-scan-wall-budget-exhausted',
