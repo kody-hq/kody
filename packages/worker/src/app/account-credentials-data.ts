@@ -114,16 +114,21 @@ export async function loadAccountCredentialsData(input: {
 	const selectedItem = input.selectedId
 		? listed.find((item) => item.id === input.selectedId)
 		: undefined
+	const pinnedContext = { env: input.env, request: input.user.request }
+	const pinnedLookup =
+		selectedItem?.kind === 'oauth' && selectedItem.scope === 'personal'
+			? await loadPinnedCredentialEditTarget({
+					...pinnedContext,
+					credentialId: selectedItem.id,
+				}).then(
+					(target) => ({ ok: true, target }) as const,
+					(error: unknown) => ({ ok: false, error }) as const,
+				)
+			: ({ ok: true, target: null } as const)
 	const selected = selectedItem
 		? await (async () => {
-				const pinnedContext = { env: input.env, request: input.user.request }
-				const pinned =
-					selectedItem.kind === 'oauth' && selectedItem.scope === 'personal'
-						? await loadPinnedCredentialEditTarget({
-								...pinnedContext,
-								credentialId: selectedItem.id,
-							})
-						: null
+				if (!pinnedLookup.ok) throw pinnedLookup.error
+				const pinned = pinnedLookup.target
 				return loadCredentialDetail({
 					...pinnedContext,
 					orgId,
@@ -186,8 +191,9 @@ export async function loadAccountCredentialsData(input: {
 		? undefined
 		: providers.find((binding) => binding.id === input.selectedId)
 	const directGrantsId = selectedItem?.id ?? selectedProvider?.id
+	const pinned = pinnedLookup.ok ? pinnedLookup.target : null
 	const accessRequest =
-		teamOrg && selectedItem?.scope === 'personal'
+		teamOrg && selectedItem?.scope === 'personal' && !pinned
 			? personalBinding
 				? deriveRequestContext({
 						user: input.user.mcpUser,
@@ -197,11 +203,12 @@ export async function loadAccountCredentialsData(input: {
 				: null
 			: input.user.request
 	const selectedDirectGrants =
-		directGrantsId && accessRequest
+		directGrantsId && accessRequest && pinnedLookup.ok
 			? await loadCredentialDirectGrants({
 					env: input.env,
 					request: accessRequest,
 					credentialId: directGrantsId,
+					pinnedTarget: pinned,
 				}).catch((error: unknown) => {
 					Sentry.captureException(error, {
 						tags: { scope: 'credentials.detail.direct_grants' },

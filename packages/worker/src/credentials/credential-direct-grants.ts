@@ -3,6 +3,7 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { CredentialDirectGrant } from '#universal/credentials-list.ts'
 import { isAuthorized } from '#worker/authorization/authorize.ts'
 import { inactiveProfileChains } from '#worker/profiles/store.ts'
+import type { loadPinnedCredentialEditTarget } from './credential-edit-target.ts'
 import {
 	credentialPermissionFamily,
 	credentialResource,
@@ -13,12 +14,22 @@ export async function loadCredentialDirectGrants(input: {
 	env: Env
 	request: RequestContext
 	credentialId: string
+	pinnedTarget?: Awaited<ReturnType<typeof loadPinnedCredentialEditTarget>>
 	now?: Date
 }): Promise<Array<CredentialDirectGrant> | null> {
-	const { env, request, credentialId } = input
+	const { env, request, credentialId, pinnedTarget } = input
 	const db = env.APP_DB
 	const orgId = request.org.id
-	const credential = await getOrgCredential(db, orgId, credentialId)
+	if (
+		pinnedTarget &&
+		(pinnedTarget.pinnedOrgId !== orgId ||
+			pinnedTarget.credential.id !== credentialId)
+	) {
+		return null
+	}
+	const credential =
+		pinnedTarget?.credential ??
+		(await getOrgCredential(db, orgId, credentialId))
 	if (!credential?.live) return null
 	const family = credentialPermissionFamily(credential.kind)
 	if (
