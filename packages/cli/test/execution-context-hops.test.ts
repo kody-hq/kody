@@ -2,6 +2,11 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
+import {
+	ecpRunHeader,
+	ecpSignatureHeader,
+	parseEcpSignatureHeader,
+} from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { callCapabilityProxy } from '../src/capability-proxy.js'
 import {
 	generateContextKey,
@@ -66,6 +71,96 @@ const hop = (fetchFn: typeof fetch, apiUrl: string, i: number) =>
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({ path: ['kody', 'usageGet'], args: [{}] }),
 	}).then((response) => response.text())
+
+test('a delayed capability hop retries its clock-skew rejection once with a fresh signature', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: 100_000 })
+	const apiUrl = 'https://api.kody.test'
+	const { privateKeyJwk } = await generateContextKey()
+	const attempts: Array<{
+		signature: ReturnType<typeof parseEcpSignatureHeader>
+		body: string
+		runId: string | null
+	}> = []
+	const fetchFn = runScopedFetch({
+		apiUrl,
+		ecid: 'ec_test',
+		runId: 'run_hops',
+		privateKey: await importContextKey(privateKeyJwk),
+		fetchFn: async (url, init) => {
+			const request = new Request(url, init)
+			attempts.push({
+				signature: parseEcpSignatureHeader(
+					request.headers.get(ecpSignatureHeader),
+				),
+				body: await request.text(),
+				runId: request.headers.get(ecpRunHeader),
+			})
+			if (attempts.length === 1) {
+				t.mock.timers.tick(67_000)
+				return Response.json(
+					{
+						error: {
+							code: 'execution_context_lease_invalid',
+							details: { reason: 'clock_skew' },
+						},
+					},
+					{ status: 401 },
+				)
+			}
+			return Response.json({ result: 'ok' })
+		},
+	})
+
+	assert.deepEqual(JSON.parse(await hop(fetchFn, apiUrl, 0)), { result: 'ok' })
+	assert.equal(attempts.length, 2)
+	const [first, second] = attempts
+	assert.ok(first?.signature)
+	assert.ok(second?.signature)
+	assert.equal(first.signature.ts, 100_000)
+	assert.equal(second.signature.ts, 167_000)
+	assert.notEqual(first.signature.n, second.signature.n)
+	assert.equal(first.runId, 'run_hops')
+	assert.equal(second.runId, first.runId)
+	assert.equal(second.body, first.body)
+})
+
+test('a prompt clock-skew rejection keeps the clock-sync message without retrying', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: 100_000 })
+	const apiUrl = 'https://api.kody.test'
+	const { privateKeyJwk } = await generateContextKey()
+	const message = 'Sync the runner system clock and retry.'
+	const send = t.mock.fn(async () =>
+		Response.json(
+			{
+				error: {
+					code: 'execution_context_lease_invalid',
+					message,
+					details: { reason: 'clock_skew' },
+				},
+			},
+			{ status: 401 },
+		),
+	)
+	const fetchFn = runScopedFetch({
+		apiUrl,
+		ecid: 'ec_test',
+		runId: 'run_hops',
+		privateKey: await importContextKey(privateKeyJwk),
+		fetchFn: send,
+	})
+
+	await assert.rejects(
+		callCapabilityProxy({
+			apiUrl,
+			token: '',
+			fetchFn,
+			path: ['kody', 'usageGet'],
+			args: [{}],
+		}),
+		{ message, status: 401, code: 'execution_context_lease_invalid' },
+	)
+	assert.equal(send.mock.callCount(), 1)
+})
 
 test('six parallel hops from one run overlap instead of queueing on one connection', async (t) => {
 	const server = await hopServer(300)

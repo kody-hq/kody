@@ -53,7 +53,7 @@ import { cliApiHeaders } from './client-telemetry.js'
  * accepts it); 403 `feature_disabled` means the `local-execute` flag is off.
  */
 const capabilityProxySessionPath = 'v1/capability-proxy/session'
-const capabilityProxyCallPath = 'v1/capability-proxy/call'
+export const capabilityProxyCallPath = 'v1/capability-proxy/call'
 
 /** Allowlisted metadata headers for {@link capabilityProxyGatewayFetchPath}. */
 export const gatewayFetchUrlHeaderName = 'X-Kody-Gateway-Url'

@@ -37,6 +37,7 @@ import {
 	ecpContextKeyId,
 	ecpFramesPerSecond,
 	ecpHopRecordingChunkSize,
+	ecpHttpClockSkewMs,
 	ecpHttpNonceWindowMs,
 	ecpHttpSignaturePrefix,
 	ecpLivenessFreshMs,
@@ -3091,7 +3092,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { ok: false, code: 'bad_signature' }
 		}
 		const now = Date.now()
-		if (Math.abs(now - input.signature.ts) > 60_000) {
+		if (Math.abs(now - input.signature.ts) > ecpHttpClockSkewMs) {
 			return { ok: false, code: 'clock_skew' }
 		}
 		const message = [

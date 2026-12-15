@@ -1,4 +1,5 @@
 import {
+	capabilityProxyCallPath,
 	capabilityProxyFetch,
 	capabilityProxyOperationPath,
 	readHopTransportTiming,
@@ -26,6 +27,7 @@ import {
 	ecpHopOpMaxLength,
 	ecpHopRecordingChunkSize,
 	ecpHopOperationLimit,
+	ecpHttpClockSkewMs,
 	ecpSlowHopLimit,
 	ecpStorageInventoryRegionPattern,
 	boundHopAttribution,
@@ -423,9 +425,8 @@ export function runScopedFetch(input: {
 		const isCapabilityHop = url.pathname.startsWith('/v1/capability-proxy/')
 		const isGatewayFetch = url.pathname === capabilityProxyGatewayFetchPath
 		const hopStartedAt = isCapabilityHop ? performance.now() : 0
-		let response: Response | undefined
-		try {
-			response = await signedFetch({
+		const sendHop = () =>
+			signedFetch({
 				apiUrl: input.apiUrl,
 				ecid: input.ecid,
 				privateKey: input.privateKey,
@@ -437,6 +438,19 @@ export function runScopedFetch(input: {
 				fetchFn: base,
 				signal,
 			})
+		let response: Response | undefined
+		try {
+			const sendStartedAt = Date.now()
+			response = await sendHop()
+			if (
+				url.pathname === `/${capabilityProxyCallPath}` &&
+				Date.now() - sendStartedAt > ecpHttpClockSkewMs &&
+				(await isHopClockSkewRejection(response)) &&
+				!signal.aborted
+			) {
+				// Lease validation rejected the first request before dispatch.
+				response = await sendHop()
+			}
 			if (isGatewayFetch && response.headers.has(ecpGatewayHopTimingHeader)) {
 				const headers = new Headers(response.headers)
 				headers.delete(ecpGatewayHopTimingHeader)
@@ -503,6 +517,20 @@ export function runScopedFetch(input: {
 			}
 		}
 	}
+}
+
+async function isHopClockSkewRejection(response: Response) {
+	if (response.status !== 401) return false
+	const body = (await response
+		.clone()
+		.json()
+		.catch(() => null)) as {
+		error?: { code?: string; details?: { reason?: string } }
+	} | null
+	return (
+		body?.error?.code === 'execution_context_lease_invalid' &&
+		body.error.details?.reason === 'clock_skew'
+	)
 }
 
 function originOf(url: string) {

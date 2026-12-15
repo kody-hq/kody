@@ -400,6 +400,21 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		pathAndQuery: '/v1/capability-proxy',
 		bodySha256,
 	}
+	const expiredSignature = await signEcpHttpRequest({
+		ec: ecid,
+		method: call.method,
+		pathAndQuery: call.pathAndQuery,
+		body,
+		privateKey: key,
+		now: ts - 67_000,
+		nonce: n,
+	})
+	expect(
+		await stub.authorizeRunCall({ ...call, signature: expiredSignature }),
+	).toEqual({
+		ok: false,
+		code: 'clock_skew',
+	})
 	const firstBundleMissingDependencyIds = { id: 'legacy', name: '@test/legacy' }
 	await stub.recordRunPackages({
 		runId: 'run_a',
