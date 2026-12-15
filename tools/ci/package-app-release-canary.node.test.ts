@@ -275,14 +275,36 @@ test.skipIf(!root).each([true, false])(
 					fileId,
 					Response.json({
 						html: '<div data-composition-id="intro" data-label="Welcome"></div><script type="application/hyperframes-slideshow+json">{"slides":[{"sceneId":"intro","fragments":[0]}]}</script>',
+						requiredSceneIds: ['missing-scene'],
 					}).body!,
 				)
 				expect(hyperframes.ok).toBe(true)
 				if (hyperframes.ok) {
 					expect(await new Response(hyperframes.value).json()).toMatchObject({
-						presentation: { slides: [{ title: 'Welcome', sceneId: 'intro' }] },
+						presentation: {
+							slides: [{ title: 'Welcome', sceneId: 'intro' }],
+							importDiagnostics: expect.arrayContaining([
+								expect.objectContaining({ code: 'missing-scene' }),
+							]),
+						},
 					})
 				}
+				const timeline =
+					'<template><script type="application/hyperframes-slideshow+json">{"slides":[{"sceneId":"intro","notes":"Private timeline"}]}</script></template>'
+				const publicTimeline =
+					await APP_COMPUTE.redactPresentationTimeline(timeline)
+				expect(publicTimeline).toEqual({
+					ok: true,
+					value: timeline.replace(',"notes":"Private timeline"', ''),
+				})
+				expect(
+					await APP_COMPUTE.redactPresentationTimeline(
+						timeline.replace('</script>', ''),
+					),
+				).toEqual({
+					ok: false,
+					message: 'The presentation timeline manifest is incomplete.',
+				})
 			}
 		} finally {
 			await mf.dispose()

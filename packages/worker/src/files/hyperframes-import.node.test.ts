@@ -1,8 +1,6 @@
 import { expect, test } from 'vitest'
-import {
-	publicWorkspacePresentation,
-	readWorkspacePresentation,
-} from '#universal/workspace-presentation.ts'
+import { readWorkspacePresentation } from '#universal/workspace-presentation.ts'
+import { publicWorkspacePresentation } from '#universal/public-workspace-presentation.ts'
 import { importHyperFramesPresentation } from './hyperframes-import.ts'
 
 test('HyperFrames import preserves reveal and animation stops without exposing manifest notes', async () => {

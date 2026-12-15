@@ -193,7 +193,7 @@ export async function copySharedItem(
 		parent_id: entry.parentId,
 		media_type: entry.mediaType,
 		encoding: entry.encoding,
-		content: copiedContent(entry.mediaType, source.content, plan.entries),
+		content: await copiedContent(entry.mediaType, source.content, plan.entries),
 	})
 	if (!result.ok) throw new Error('The copy changed. Start a new copy.')
 	return { ok: true as const }

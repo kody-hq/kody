@@ -1,8 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import {
-	publicWorkspacePresentation,
-	workspacePresentationMediaType,
-} from '#universal/workspace-presentation.ts'
+import { workspacePresentationMediaType } from '#universal/workspace-presentation.ts'
+import { preparePublicPresentation } from './presentation-compute.ts'
 import {
 	defaultFileAssetSettings,
 	signedAssetRouteToken,
@@ -270,7 +268,7 @@ export async function readScopedPublishedFile(
 	return published.mediaType === workspacePresentationMediaType
 		? {
 				...published,
-				content: publicWorkspacePresentation(
+				content: await preparePublicPresentation(
 					published.content,
 					file.collaboration
 						? await withDeadline(

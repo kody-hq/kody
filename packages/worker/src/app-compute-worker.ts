@@ -129,9 +129,10 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 	}
 	async importHyperFrames(fileId: string, input: ReadableStream<Uint8Array>) {
 		return streamPresentationImport(async () => {
-			const { html, assets } = await readBundleJson<{
+			const { html, assets, requiredSceneIds } = await readBundleJson<{
 				html: string
 				assets?: Parameters<typeof assemblePresentationBundleType>[1]
+				requiredSceneIds?: Array<string>
 			}>(input)
 			const { importHyperFramesPresentation } =
 				await import('./files/hyperframes-import.ts')
@@ -142,8 +143,24 @@ class AppComputeEntrypoint extends WorkerEntrypoint<Env> {
 							await import('./files/presentation-bundle.ts')
 						).assemblePresentationBundle(html, assets)
 					: html,
+				requiredSceneIds,
 			)
 		}, 'Could not import the HyperFrames deck.')
+	}
+	async redactPresentationTimeline(html: string) {
+		try {
+			const { publicTimelineHtml } =
+				await import('#universal/public-workspace-presentation.ts')
+			return { ok: true as const, value: publicTimelineHtml(html) }
+		} catch (error) {
+			return {
+				ok: false as const,
+				message:
+					error instanceof Error
+						? error.message
+						: 'Could not prepare the public timeline.',
+			}
+		}
 	}
 }
 

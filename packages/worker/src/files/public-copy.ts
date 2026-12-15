@@ -1,8 +1,8 @@
 import {
-	publicWorkspacePresentation,
 	readWorkspacePresentation,
 	workspacePresentationMediaType,
 } from '#universal/workspace-presentation.ts'
+import { preparePublicPresentation } from './presentation-compute.ts'
 import {
 	sealFileShareValue,
 	openFileShareValue,
@@ -63,7 +63,7 @@ export function copyPageContent(
 		),
 	)
 }
-export function copiedContent(
+export async function copiedContent(
 	mediaType: string,
 	content: string,
 	entries: PublicCopyPlan['entries'],
@@ -71,7 +71,9 @@ export function copiedContent(
 	if (mediaType === workspacePageMediaType)
 		return copyPageContent(content, entries)
 	if (mediaType !== workspacePresentationMediaType) return content
-	const deck = readWorkspacePresentation(publicWorkspacePresentation(content))
+	const deck = readWorkspacePresentation(
+		await preparePublicPresentation(content),
+	)
 	if (deck.timelineFile) {
 		const timeline = deck.timelineFile
 		const target = entries.find(

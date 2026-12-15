@@ -11,6 +11,7 @@ import {
 	type workbookPatchSchema,
 } from '#universal/workspace-workbook.ts'
 import { fileObjectReader } from './object-storage.ts'
+import { validatePresentationTimeline } from './presentation-compute.ts'
 import {
 	fileCollaborationEnabled,
 	fileEffectivePermissions,
@@ -685,9 +686,7 @@ export async function patchPresentation(
 						? new TextDecoder().decode(base64ToBytes(timeline.content))
 						: timeline.content
 			}
-			const { importHyperFramesPresentation } =
-				await import('./hyperframes-import.ts')
-			const validated = await importHyperFramesPresentation(
+			const validated = await validatePresentationTimeline(
 				input.file_id,
 				source,
 				deck.slides.map((slide) => slide.sceneId ?? slide.title),

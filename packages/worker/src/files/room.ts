@@ -6,11 +6,11 @@ import {
 } from '#universal/presentation-session.ts'
 import {
 	readWorkspacePresentation,
-	publicWorkspacePresentation,
 	presentationSnapshotsSchema,
 	type PresentationAudienceData,
 	workspacePresentationMediaType,
 } from '#universal/workspace-presentation.ts'
+import { publicWorkspacePresentation } from '#universal/public-workspace-presentation.ts'
 import {
 	isMcpCallerError,
 	McpCallerError,
