@@ -68,6 +68,7 @@ import {
 	viewerEnablement,
 	type PackageMappingScope,
 } from './package-credential-mappings.ts'
+import { acceptsPublisherCredential } from './resolve-declared-credential-need.ts'
 import { canResolveMappedWebhookSecret } from './webhook-secret-lookup.ts'
 
 /** One org audit row per mapping create, update, or clear. Never holds values. */
@@ -448,12 +449,14 @@ export async function resolveMappingChanges(
 				target.rowTarget?.target ?? 'enablement',
 				target.trigger,
 			)
-			const usable =
-				!webhookSecret &&
-				orgLevel &&
-				(need.supplier !== 'publisher' || !scope.isPublisher)
-					? scope.usable.filter((credential) => credential.scope === 'org')
-					: scope.usable
+			const usable = scope.usable.filter(
+				(credential) =>
+					acceptsPublisherCredential(need, credential, scope.isPublisher) &&
+					(webhookSecret ||
+						!orgLevel ||
+						need.supplier === 'publisher' ||
+						credential.scope === 'org'),
+			)
 			const picked = change.credentials.map((pick) =>
 				resolvePick({
 					pick,

@@ -31,10 +31,11 @@ export function acceptsPublisherCredential(
 	need: SavedCredentialNeed,
 	credential: UsableCredential,
 	isPublisher: boolean,
+	source: 'trigger' | 'mine' | 'org' = 'org',
 ) {
-	return (
-		need.supplier !== 'publisher' || credential.scope === 'org' || isPublisher
-	)
+	if (need.supplier !== 'publisher' || credential.scope === 'org') return true
+	if (credential.kind === 'mcp') return false
+	return source !== 'org' || isPublisher
 }
 
 export function resolveDeclaredCredentialNeed(
@@ -50,8 +51,7 @@ export function resolveDeclaredCredentialNeed(
 		usable,
 		accepts: (credential, source) =>
 			mappedCredentialFitsNeed(credential, need) &&
-			(source !== 'org' ||
-				acceptsPublisherCredential(need, credential, isPublisher)),
+			acceptsPublisherCredential(need, credential, isPublisher, source),
 	})
 	if (stored) return { mapping: stored } as const
 	const candidates = usable.filter((credential) =>

@@ -611,33 +611,60 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	})
 	if (profile.status !== 'ready') return { status: 'unavailable' }
 	const missing: Array<PackageAppProfileMissing> = []
+	const publisherAccess = grants.length
+		? await loadPublisherAccess({
+				env: input.env,
+				orgId: input.orgId,
+				publisherId,
+			})
+		: null
+	// The app is the publisher's run. Approving that run doesn't give the
+	// approver Use of the publisher's personal credentials.
+	const grantsForApprover = grants.map((grant) => {
+		const personalUse =
+			grant.resourceType === 'credential'
+				? publisherAccess?.personalCredentialUse.get(grant.resourceId)
+				: undefined
+		return personalUse
+			? {
+					...grant,
+					permissions: grant.permissions.filter(
+						(permission) => permission !== personalUse,
+					),
+				}
+			: grant
+	})
 	// With nothing to grant there is no access to check, so an approver
 	// outside the org (a package collaborator) can still approve.
-	const holders =
-		grants.length === 0
-			? []
-			: ([
-					[publisherId, ''],
-					[input.approvedByUserId, 'approver: '],
-				] as const)
-	for (const [personId, labelPrefix] of holders) {
-		const access = await loadPublisherAccess({
-			env: input.env,
-			orgId: input.orgId,
-			publisherId: personId,
-		})
-		if (!access) {
-			missing.push({ label: `${labelPrefix}this org`, permission: 'org:read' })
-			continue
+	if (grants.length > 0) {
+		const approverAccess =
+			input.approvedByUserId === publisherId
+				? publisherAccess
+				: await loadPublisherAccess({
+						env: input.env,
+						orgId: input.orgId,
+						publisherId: input.approvedByUserId,
+					})
+		for (const [access, required, labelPrefix] of [
+			[publisherAccess, grants, ''],
+			[approverAccess, grantsForApprover, 'approver: '],
+		] as const) {
+			if (!access) {
+				missing.push({
+					label: `${labelPrefix}this org`,
+					permission: 'org:read',
+				})
+				continue
+			}
+			missing.push(
+				...packageAppProfileGrantsMissing({
+					orgId: input.orgId,
+					grants: required,
+					access,
+					labelPrefix,
+				}),
+			)
 		}
-		missing.push(
-			...packageAppProfileGrantsMissing({
-				orgId: input.orgId,
-				grants,
-				access,
-				labelPrefix,
-			}),
-		)
 	}
 	const siteRole = await loadPackageAppProfileSiteRoleNeed({
 		db,

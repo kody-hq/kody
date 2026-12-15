@@ -2,13 +2,16 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
+import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
 import {
 	ensurePackageAppProfile,
 	loadPublisherAccess,
 	packageAppProfileNeeds,
+	recordPackageAppProfileGrantNeeds,
 	replacePackageAppProfileGrants,
 	resolvePackageAppProfileNeeds,
 } from '#worker/package-runtime/package-app-profile.ts'
+import { applyApprovedPackageAppProfileGrants } from '#worker/package-runtime/package-app-profile-publish.ts'
 import {
 	createPackageAppCredentialAuthority,
 	loadPackageAppRunsAs,
@@ -20,9 +23,11 @@ import {
 } from '#worker/integrations/pinned-connect.ts'
 import { upsertOauthApp } from '#worker/integrations/repo.ts'
 import { isProfileDeniedCredentialResult } from '#worker/package-runtime/package-app.ts'
+import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { expandSecretPlaceholders } from '#worker/secrets/legacy-placeholder-gateway.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
+import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import {
 	mappingFixtureNow as now,
 	orgDefaultTarget,
@@ -413,7 +418,7 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 		{ source: 'auto', status: 'ready', yourOptions: [{ scope: 'personal' }] },
 	])
 
-	const { profileId } = await ensurePackageAppProfile({
+	await ensurePackageAppProfile({
 		db: t.db,
 		...authorityScope,
 		publisherId: publisher,
@@ -450,14 +455,46 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 	expect(grants).toMatchObject([
 		{ resourceId: google.credentialId, permissions: ['integration:use'] },
 	])
-	await replacePackageAppProfileGrants({
+	await recordPackageAppProfileGrantNeeds({
+		db: t.db,
+		...authorityScope,
+		commit: 'publisher-release',
+		grants,
+		siteRole: null,
+	})
+	const approver = t.people.cy.personId
+	await t.db
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+		)
+		.bind(t.acmeId, approver, now)
+		.run()
+	await upsertGrant({
 		db: t.db,
 		orgId: t.acmeId,
-		profileId,
-		publisherId: publisher,
-		grants,
-		now,
+		resourceType: 'package',
+		resourceId: t.savedPackage.id,
+		family: 'package',
+		subject: { type: 'user', id: approver },
+		preset: 'manage',
+		permissions: null,
+		createdByUserId: t.people.bea.personId,
+		audit: createTestOrgAuditWriter(),
 	})
+	await authorizePackageWrite(
+		{ env: t.env, request: t.requestAs('cy', 'member') },
+		t.savedPackage,
+		'package:publish',
+	)
+	expect(
+		await applyApprovedPackageAppProfileGrants({
+			env: t.env,
+			...authorityScope,
+			commit: 'publisher-release',
+			approvedByUserId: approver,
+		}),
+	).toEqual({ status: 'granted', added: 1 })
 	const runsAs = await loadPackageAppRunsAs({
 		env: t.env,
 		scope: authorityScope,
@@ -500,4 +537,77 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 	await expect(open(t.requestAs('bea', 'owner'))).rejects.toMatchObject({
 		body: { code: 'credential_unbound' },
 	})
+})
+
+test('a publisher need never offers, accepts, or auto-resolves a personal MCP server', async () => {
+	const t = await setupPackageCredentialMappingFixture({
+		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
+	})
+	const publisher = t.people.bea.personId
+	const authorityScope = { orgId: t.acmeId, packageId: t.savedPackage.id }
+	const personalOrg = await loadPersonalOrgIdForPerson(t.db, publisher)
+	const mcpNeed: SavedCredentialNeed = {
+		...need,
+		key: 'tools',
+		kind: 'mcp',
+		provider: 'tools',
+	}
+	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockResolvedValue([
+		mcpNeed,
+	])
+	await recordPackageAppPublisher({
+		db: t.db,
+		scope: authorityScope,
+		personId: publisher,
+	})
+	const addServer = async (id: string, ownerId: string) => {
+		await t.db
+			.prepare(
+				`INSERT INTO mcp_server_settings (id, user_id, name, url, enabled, provider)
+				 VALUES (?, ?, ?, 'https://example.com/mcp', 1, 'tools')`,
+			)
+			.bind(id, ownerId, id)
+			.run()
+	}
+	await addServer('personal-tools', personalOrg)
+	await t.db
+		.prepare(
+			`INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at)
+			 VALUES ('personal-tools', ?, ?, ?)`,
+		)
+		.bind(publisher, t.acmeId, now)
+		.run()
+	const readNeeds = () =>
+		describePackageCredentialNeeds({
+			env: t.env,
+			request: t.requestAs('bea', 'owner'),
+			ownerUserId: t.acmeId,
+			sourceId: t.savedPackage.sourceId,
+			packageId: t.savedPackage.id,
+		})
+	expect(await readNeeds()).toMatchObject([
+		{ status: 'unbound', yourOptions: [] },
+	])
+	const getScope = () => t.scopeFor('bea', 'owner')
+	const scope = await getScope()
+	expect(scope.usable).toContainEqual(
+		expect.objectContaining({ id: 'personal-tools', scope: 'personal' }),
+	)
+	const [refusal] = await resolveMappingChanges(scope, [
+		{
+			target: orgDefaultTarget,
+			needKey: 'tools',
+			credentials: [{ id: 'personal-tools' }],
+		},
+	])
+	expect(refusal?.error?.code).toBe('credential_not_found')
+
+	await addServer('org-tools', t.acmeId)
+	const view = await buildPackageCredentialsView(await getScope())
+	expect(mappingOptions(view.needs[0]!, orgDefaultTarget)).toMatchObject([
+		{ id: 'org-tools', scope: 'org' },
+	])
+	expect(await readNeeds()).toMatchObject([
+		{ status: 'ready', yourOptions: [{ name: 'org-tools', scope: 'org' }] },
+	])
 })

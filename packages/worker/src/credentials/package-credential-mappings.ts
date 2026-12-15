@@ -427,8 +427,7 @@ export function effectiveMapping(
 		accepts: (credential, source) =>
 			needAcceptsKind(need.kind, credential.kind) &&
 			needAcceptsProvider(need.provider, credential.provider) &&
-			(source !== 'org' ||
-				acceptsPublisherCredential(need, credential, scope.isPublisher)) &&
+			acceptsPublisherCredential(need, credential, scope.isPublisher, source) &&
 			(!isWebhookSecretMapping(
 				scope,
 				need.key,

@@ -63,6 +63,7 @@ import {
 	loadCredentialMappings,
 } from './credential-mappings.ts'
 import {
+	acceptsPublisherCredential,
 	isRecordedCredentialPublisher,
 	resolveDeclaredCredentialNeed,
 	type CredentialNeedMappingLayers,
@@ -823,6 +824,7 @@ async function resolveKey(
 									credential.scope === 'personal' &&
 									orgIds.includes(credential.id) &&
 									!usable.some((held) => held.id === credential.id) &&
+									acceptsPublisherCredential(need, credential, isPublisher) &&
 									mappedCredentialFitsNeed(credential, need),
 							)
 						) {

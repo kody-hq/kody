@@ -926,6 +926,28 @@ test('the apply workflow refuses as transient when caller scopes fail on every r
 	expect(names).not.toContain('apply')
 })
 
+test('caller scopes cached before the personal credential filter changed are not reused', async () => {
+	const { sqlite, db, credentialId } = await seedCredential()
+	declareUnmatchedNeed(sqlite, 'alpha')
+	declareUnmatchedNeed(sqlite, 'gamma')
+	await scanUsage({ db, credentialIds: [credentialId] })
+	const [key] = callerScopeCacheKeys()
+	expect(key).toMatch(/^credential-caller-scopes:v2:/)
+	const entry = cacheValues.get(key!)!
+	cacheValues.delete(key!)
+	cacheValues.set(key!.replace(':v2:', ':v1:'), {
+		...entry,
+		value: JSON.stringify({ ...JSON.parse(entry.value), version: 1 }),
+	})
+	const result = await scanUsage({
+		db,
+		credentialIds: [credentialId],
+		cursor: pkgC,
+		budget: { ...packageTransferCredentialUseBudget, callerScopesBudgetMs: 0 },
+	})
+	expect(result.next_cursor).toBe(pkgC)
+})
+
 test('cached caller scopes miss once a grant they depend on expires', async () => {
 	const { sqlite, db, credentialId } = await seedCredential()
 	declareUnmatchedNeed(sqlite, 'alpha')
