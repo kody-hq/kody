@@ -57,6 +57,34 @@ import {
 
 const sunday = '2026-10-25'
 
+test('a byte-capped rowid table with an empty name resumes from its digest cursor', async () => {
+	const { client } = createMemoryS3()
+	using sqlite = seedNarrowItems(12)
+	sqlite.exec('ALTER TABLE items RENAME TO ""')
+	const tick = {
+		env: createEnv({ APP_DB: createAppD1(sqlite) }),
+		s3: client,
+		partMaxBytes: 80,
+		tickByteBudget: 300,
+		walkerOpts: { ...fastWalker, minPage: 1, maxPage: 1 },
+	}
+	const key = pacedD1StagingProgressKey(day, 'kody')
+	await expect(
+		runD1PacedBackupTick({ ...tick, now: at('01:00') }),
+	).resolves.toMatchObject({ nightsSealed: 0 })
+	const first = JSON.parse((await client.getText(key))!.text)
+	expect(first).toMatchObject({ currentTable: '' })
+	expect(first.partDigests).toHaveLength(first.partCount)
+	await expect(
+		runD1PacedBackupTick({ ...tick, now: at('01:05') }),
+	).resolves.toMatchObject({ nightsSealed: 0 })
+	const second = JSON.parse((await client.getText(key))!.text)
+	expect(second.lastRowid).toBeGreaterThan(first.lastRowid)
+	expect(second.partDigests.slice(0, first.partCount)).toEqual(
+		first.partDigests,
+	)
+})
+
 test('legacy mid-table checkpoint backfills only its existing part digests', async () => {
 	const { client, objects } = createMemoryS3()
 	using sqlite = seedNarrowItems(12)

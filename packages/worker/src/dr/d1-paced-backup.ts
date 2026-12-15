@@ -679,7 +679,7 @@ async function loadProgress(
 		)
 		if (
 			progress.partDigests !== undefined &&
-			(!progress.currentTable ||
+			(progress.currentTable === null ||
 				!Array.isArray(progress.partDigests) ||
 				progress.partDigests.length > progress.partCount ||
 				!progress.partDigests.every(
@@ -1155,7 +1155,7 @@ async function workSourceTick(input: {
 		(table) => table.name === progress.currentTable,
 	)
 	if (
-		progress.currentTable &&
+		progress.currentTable !== null &&
 		(!currentTable ||
 			((currentTable.keyKind === 'primary' ||
 				progress.currentTableSchemaHash !== undefined) &&
@@ -1275,7 +1275,7 @@ async function workSourceTick(input: {
 	}
 
 	const pickNext = (): PacedD1DiscoveredTable | null => {
-		if (progress.currentTable) {
+		if (progress.currentTable !== null) {
 			return (
 				remainingTables.find((table) => table.name === progress.currentTable) ??
 				null
