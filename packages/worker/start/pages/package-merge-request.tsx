@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useLocation, useRouter } from '@tanstack/react-router'
+import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Input, Textarea } from '../components/input.tsx'
@@ -612,7 +613,9 @@ function MergeResultNotice(props: {
 			<p css={{ margin: 0 }}>{message}</p>
 			{props.result.status === 'merged' &&
 			props.result.upstream_absorb_warning ? (
-				<p role="alert">{props.result.upstream_absorb_warning}</p>
+				<Alert tone="error" role="alert">
+					{props.result.upstream_absorb_warning}
+				</Alert>
 			) : null}
 			{props.result.status === 'checks_failed' ? (
 				<ul>
