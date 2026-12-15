@@ -98,6 +98,17 @@ for (const viewport of viewports) {
 				documentStart,
 			)
 			expect(await readScroll(page)).toEqual(cold)
+
+			await toggle.click()
+			await mobileMenu.getByTestId('org-switcher-drawer').click()
+			const switcher = page.getByTestId('org-switcher-drawer-panel')
+			const currentOrg = switcher.getByTestId(`org-switcher-${user.username}`)
+			await expect(currentOrg).toHaveAttribute('href', overview)
+			await currentOrg.click()
+			await expect(mobileMenu).toHaveJSProperty('open', false)
+			await expect(switcher).toBeHidden()
+			await expect(toggle).toBeFocused()
+			await expect(page).toHaveURL(overview)
 		}
 
 		// Entering Overview from a scrolled workspace page must not keep the offset.

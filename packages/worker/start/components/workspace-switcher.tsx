@@ -5,7 +5,11 @@ import { useQuery } from '@tanstack/react-query'
 import { loadWorkspaceInviteCount } from '#start/server/shell'
 import { createPageQuery } from '../page-query.ts'
 import { Menu, MenuTrigger, type MenuActions } from './menu.tsx'
-import { useCloseOnNavigation } from './close-on-navigation.ts'
+import {
+	closeDetailsAndFocusToggle,
+	mobileNavigationLink,
+	useCloseOnNavigation,
+} from './close-on-navigation.ts'
 import { workspaceSwitchHref } from '#client/routes/account-rail.ts'
 import {
 	SwitcherPopup,
@@ -231,6 +235,16 @@ export function WorkspaceSwitcher(
 					label="Switch organization"
 					align="start"
 					width={placement === 'drawer' ? 'var(--anchor-width)' : '20rem'}
+					onClickCapture={
+						placement === 'drawer'
+							? (event) => {
+									const drawer = trigger.current?.closest('details')
+									if (drawer && mobileNavigationLink(event)) {
+										closeDetailsAndFocusToggle(drawer)
+									}
+								}
+							: undefined
+					}
 				>
 					<p css={switcherEyebrowCss}>Organizations</p>
 					<div role="group" aria-label="Organizations" css={switcherListCss}>

@@ -1,5 +1,5 @@
 /** @jsxImportSource @emotion/react */
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { MenuContent, MenuLinkItem } from './menu.tsx'
 import { SiteLink } from './site-link.tsx'
 import { type IconName, renderIcon } from './icon.tsx'
@@ -83,12 +83,14 @@ export function SwitcherPopup({
 	label,
 	align,
 	width,
+	onClickCapture,
 	children,
 }: {
 	testId: string
 	label: string
 	align: 'start' | 'end'
 	width: string
+	onClickCapture?: ComponentProps<typeof MenuContent>['onClickCapture']
 	children: ReactNode
 }) {
 	return (
@@ -97,6 +99,7 @@ export function SwitcherPopup({
 			aria-label={label}
 			align={align}
 			sideOffset={6}
+			onClickCapture={onClickCapture}
 			css={{
 				display: 'grid',
 				width,

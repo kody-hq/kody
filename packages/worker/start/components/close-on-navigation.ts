@@ -60,6 +60,10 @@ export function mobileNavigationLink(event: MouseEvent<HTMLElement>) {
 
 export function closeDetailsOnLinkClick(event: MouseEvent<HTMLDetailsElement>) {
 	if (!mobileNavigationLink(event)) return
-	closeDetails(event.currentTarget)
-	event.currentTarget.querySelector('summary')?.focus({ preventScroll: true })
+	closeDetailsAndFocusToggle(event.currentTarget)
+}
+
+export function closeDetailsAndFocusToggle(details: HTMLDetailsElement) {
+	closeDetails(details)
+	details.querySelector('summary')?.focus({ preventScroll: true })
 }
