@@ -246,14 +246,14 @@ async function readServingFrontBindings(account: {
 }
 
 export async function assertRollbackRuntimeCompatibility(input: {
-	liveRuntime: string
+	live: VersionTuple
 	targetRuntime: string
 	readWildcardOwner: () => typeof runtimeRouteOwner | typeof frontRouteOwner
 	readFrontBindings: () => Promise<Array<FrontBinding>>
 	readRecords: () => Iterable<ReleaseRecord>
 }) {
 	if (
-		input.targetRuntime === input.liveRuntime ||
+		input.targetRuntime === input.live.runtime ||
 		input.readWildcardOwner() === runtimeRouteOwner
 	)
 		return
@@ -263,6 +263,7 @@ export async function assertRollbackRuntimeCompatibility(input: {
 	const commit = bindings.find(
 		({ name, type }) => name === 'APP_COMMIT_SHA' && type === 'plain_text',
 	)?.text
+	let alternative = ''
 	// The front is released only after the successful tuple for its commit is recorded.
 	if (
 		runtime.type === 'service' &&
@@ -271,14 +272,28 @@ export async function assertRollbackRuntimeCompatibility(input: {
 		commit &&
 		gitOid.test(commit)
 	) {
+		const compatibleRuntimes = new Set([input.live.runtime])
 		for (const entry of input.readRecords()) {
 			if (entry.commit !== commit) continue
-			if (readLedgerTuple(entry.versions).runtime === input.targetRuntime)
-				return
+			const { runtime } = readLedgerTuple(entry.versions)
+			if (runtime === input.targetRuntime) return
+			compatibleRuntimes.add(runtime)
+		}
+		for (const entry of input.readRecords()) {
+			const versions = readLedgerTuple(entry.versions)
+			if (
+				compatibleRuntimes.has(versions.runtime) &&
+				selectRollbackTuple([versions], input.live)
+			) {
+				alternative = ` Newest older recorded tuple compatible with the serving front: release ${entry.commit} (platform ${versions.platform}, runtime ${versions.runtime}, origin ${versions.origin}).`
+				break
+			}
 		}
 	}
 	throw new Error(
-		'Cannot roll back kody-runtime: the serving package-app front calls RUNTIME_WORKER, and the target runtime version was not recorded for that front release. Use a coordinated production Deploy to restore a compatible release.',
+		'Cannot roll back kody-runtime: the serving package-app front calls RUNTIME_WORKER, and the target runtime version was not recorded for that front release.' +
+			alternative +
+			' Use a coordinated production Deploy to restore a compatible release.',
 	)
 }
 
@@ -321,7 +336,7 @@ async function rollback() {
 			'No previously verified tuple differs from the live versions.',
 		)
 	await assertRollbackRuntimeCompatibility({
-		liveRuntime: live.runtime,
+		live,
 		targetRuntime: target.runtime,
 		readWildcardOwner,
 		readFrontBindings: () => readServingFrontBindings({ accountId, apiToken }),

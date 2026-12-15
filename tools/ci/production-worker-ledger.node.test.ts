@@ -75,7 +75,7 @@ function rollbackRuntimeFixture() {
 		text: frontCommit,
 	}
 	return {
-		liveRuntime: v2,
+		live: { ...latest, runtime: v2 },
 		targetRuntime: v1,
 		readWildcardOwner: vi.fn(() => 'kody-package-app-front' as const),
 		readFrontBindings: vi.fn(async () => [
@@ -103,6 +103,9 @@ test('refuses a runtime version recorded only for a different release while the 
 	await expect(assertRollbackRuntimeCompatibility(input)).rejects.toThrow(
 		'the target runtime version was not recorded for that front release',
 	)
+	await expect(assertRollbackRuntimeCompatibility(input)).rejects.not.toThrow(
+		'Newest older recorded tuple',
+	)
 	await expect(
 		assertRollbackRuntimeCompatibility({
 			...input,
@@ -111,6 +114,34 @@ test('refuses a runtime version recorded only for a different release while the 
 			],
 		}),
 	).rejects.toThrow('Cannot roll back kody-runtime')
+})
+
+test('refuses the first target but identifies the newest older compatible tuple', async () => {
+	const input = rollbackRuntimeFixture()
+	const [paired, incompatible] = input.readRecords()
+	const live = {
+		...input.live,
+		runtime: '33333333-3333-3333-3333-333333333333',
+	}
+	const compatible = {
+		...paired!,
+		commit: 'c'.repeat(40),
+		versions: { ...prior, runtime: v2 },
+	}
+	await expect(
+		assertRollbackRuntimeCompatibility({
+			...input,
+			live,
+			readRecords: () => [
+				{ ...paired!, versions: live },
+				incompatible!,
+				compatible,
+				paired!,
+			],
+		}),
+	).rejects.toThrow(
+		`Newest older recorded tuple compatible with the serving front: release ${compatible.commit} (platform ${v1}, runtime ${v2}, origin ${v1}).`,
+	)
 })
 
 test('allows the recorded runtime version paired with the serving front', async () => {
