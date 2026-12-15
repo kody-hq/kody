@@ -1,7 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import type { CredentialDirectGrant } from '#universal/credentials-list.ts'
-import { fieldLabelCss } from '#universal/styles/style-primitives.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
+import { Section } from '../components/layout.tsx'
 import { CredentialSection } from './credential-presentation.tsx'
 
 const groups = [
@@ -40,34 +40,36 @@ export function CredentialDirectGrantsSection({
 						(grant) => grant.subjectType === subjectType,
 					)
 					if (rows.length === 0) return null
-					return (
-						<div key={subjectType}>
-							{label ? (
-								<h3 css={[fieldLabelCss, { margin: 0 }]}>{label}</h3>
-							) : null}
-							<dl css={{ margin: 0 }}>
-								{rows.map((grant) => (
-									<div
-										key={grant.id}
-										css={{
-											display: 'flex',
-											flexWrap: 'wrap',
-											justifyContent: 'space-between',
-											gap: spacing.xs,
-											paddingBlock: spacing.xs,
-											overflowWrap: 'anywhere',
-										}}
-									>
-										<dt>{grant.subjectLabel}</dt>
-										<dd css={{ margin: 0, color: colors.textMuted }}>
-											{grant.preset
-												? presetLabels[grant.preset]
-												: `Custom: ${grant.permissions.join(', ')}`}
-										</dd>
-									</div>
-								))}
-							</dl>
-						</div>
+					const list = (
+						<dl key={subjectType} css={{ margin: 0 }}>
+							{rows.map((grant) => (
+								<div
+									key={grant.id}
+									css={{
+										display: 'flex',
+										flexWrap: 'wrap',
+										justifyContent: 'space-between',
+										gap: spacing.xs,
+										paddingBlock: spacing.xs,
+										overflowWrap: 'anywhere',
+									}}
+								>
+									<dt>{grant.subjectLabel}</dt>
+									<dd css={{ margin: 0, color: colors.textMuted }}>
+										{grant.preset
+											? presetLabels[grant.preset]
+											: `Custom: ${grant.permissions.join(', ')}`}
+									</dd>
+								</div>
+							))}
+						</dl>
+					)
+					return label ? (
+						<Section key={subjectType} title={label}>
+							{list}
+						</Section>
+					) : (
+						list
 					)
 				})
 			)}

@@ -115,6 +115,13 @@ test('who has access groups direct grants and displays preset and custom levels'
 	expect(html).toMatch(/Teams.*Engineering.*>Contribute</)
 	expect(html).toMatch(/Agent profiles.*CI agent.*Custom: secret:use/)
 	expect(html).toMatch(/Everyone in Acme.*>Manage</)
+	const markup = html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, '')
+	expect(markup).toMatch(/<section[^>]*><div[^>]*><h3[^>]*>Individuals<\/h3>/)
+	expect(markup).toMatch(/<section[^>]*><div[^>]*><h3[^>]*>Teams<\/h3>/)
+	expect(markup).toMatch(
+		/<section[^>]*><div[^>]*><h3[^>]*>Agent profiles<\/h3>/,
+	)
+	expect(html).toMatch(/<dt>Everyone in Acme<\/dt>/)
 })
 
 test('who has access distinguishes no direct grants from a hidden section', async () => {
