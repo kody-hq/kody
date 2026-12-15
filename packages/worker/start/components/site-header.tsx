@@ -2,7 +2,6 @@
 import { Button } from './button.tsx'
 import { CommandTrigger } from '../commands/provider.tsx'
 import { DemoIndicator } from './demo-indicator.tsx'
-import { workspaceHomeHref } from '#client/routes/account-rail.ts'
 import { dismissOpenPopoverPanel } from '#client/popover-open.ts'
 import type { CSSObject } from '@emotion/react'
 import { BrandContextMenu } from './brand-context-menu.tsx'
@@ -72,12 +71,6 @@ const menuPanelId = 'site-menu'
 export function SiteHeader(props: SiteHeaderProps) {
 	const [menuOpen, setMenuOpen] = useState(false)
 	const menuToggle = useRef<HTMLButtonElement>(null)
-	const personal = props.organizationSession?.organizations.find(
-		(org) => org.personal,
-	)
-	const workspaceHref = personal
-		? workspaceHomeHref(personal)
-		: '/account/organizations'
 	const closeOnNavigation = useCloseOnNavigation<HTMLDivElement>(
 		dismissOpenPopoverPanel,
 		{ on: 'path' },
@@ -106,9 +99,6 @@ export function SiteHeader(props: SiteHeaderProps) {
 					>
 						{props.loggedIn ? (
 							<>
-								<SiteLink href={workspaceHref} css={navLoginCss}>
-									Workspace
-								</SiteLink>
 								<div
 									css={{
 										display: 'flex',
@@ -178,9 +168,6 @@ export function SiteHeader(props: SiteHeaderProps) {
 				<div css={navActionsCss}>
 					{props.loggedIn ? (
 						<>
-							<SiteLink href={workspaceHref} css={navLoginCss}>
-								Workspace
-							</SiteLink>
 							<div
 								css={{ display: 'flex', alignItems: 'center', gap: spacing.xs }}
 							>
