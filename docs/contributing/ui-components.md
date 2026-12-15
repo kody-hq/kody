@@ -438,6 +438,12 @@ them where their actions live. Press `?` to see the shortcut list. See
 [Keyboard shortcut implementation](./keyboard-shortcuts.md) for scopes,
 registration examples, and when to keep keys local to a widget.
 
+## HumanCheckHelp
+
+Plain auth forms use this status message when the human check cannot run. It is
+hidden until the fallback script reveals it. Pass `deviceSignIn` when the form
+offers sign-in from another device.
+
 ## When a raw control is right
 
 Some surfaces are editors rather than form fields (a borderless code editor, a

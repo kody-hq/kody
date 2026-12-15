@@ -13,6 +13,7 @@ export {
 }
 
 export const turnstileWidgetClassName = 'kody-turnstile'
+export type LoginTurnstileStatus = 'pending' | 'ready' | 'slow' | 'error'
 
 /**
  * Cloudflare's managed widget box. Keep `.kody-turnstile` in
@@ -223,6 +224,7 @@ function renderTurnstileWidget(
 	options?: {
 		onStatus: (status: 'pending' | 'ready' | 'error') => void
 		onInteractive: () => void
+		onRetrying: () => void
 	},
 ) {
 	if (container.dataset.turnstileFallback === 'true') {
@@ -240,14 +242,14 @@ function renderTurnstileWidget(
 			'response-field-name': turnstileResponseFieldName,
 			'error-callback': options
 				? () => {
-						options.onStatus('error')
+						options.onRetrying()
 						return true
 					}
 				: handleTurnstileWidgetError,
 			...(options && {
 				'unsupported-callback': () => options.onStatus('error'),
 				'before-interactive-callback': options.onInteractive,
-				'expired-callback': () => options.onStatus('pending'),
+				'expired-callback': options.onRetrying,
 				'timeout-callback': () => options.onStatus('error'),
 				callback: () => options.onStatus('ready'),
 			}),
@@ -268,29 +270,44 @@ export async function renderLoginTurnstile(
 	container: HTMLElement,
 	siteKey: string,
 	signal: AbortSignal,
-	onStatus: (status: 'pending' | 'ready' | 'error') => void,
+	onStatus: (status: LoginTurnstileStatus) => void,
 ) {
 	let timeout: ReturnType<typeof setTimeout> | undefined
+	let status: LoginTurnstileStatus | undefined
 	const stopWaiting = () => {
 		clearTimeout(timeout)
+		timeout = undefined
 		signal.removeEventListener('abort', stopWaiting)
 	}
-	const reportStatus = (status: 'pending' | 'ready' | 'error') => {
+	const reportStatus = (nextStatus: LoginTurnstileStatus) => {
 		stopWaiting()
-		if (!signal.aborted) onStatus(status)
+		if (signal.aborted || status === nextStatus) return
+		status = nextStatus
+		onStatus(status)
+	}
+	const waitForChallenge = () => {
+		if (
+			signal.aborted ||
+			timeout !== undefined ||
+			status === 'slow' ||
+			status === 'error'
+		)
+			return
+		reportStatus('pending')
+		timeout = setTimeout(
+			() => reportStatus('slow'),
+			turnstileChallengeTimeoutMs,
+		)
+		signal.addEventListener('abort', stopWaiting, { once: true })
 	}
 	try {
 		const api = await loadTurnstileScript()
 		if (signal.aborted) return
-		onStatus('pending')
-		timeout = setTimeout(
-			() => reportStatus('error'),
-			turnstileChallengeTimeoutMs,
-		)
-		signal.addEventListener('abort', stopWaiting, { once: true })
+		waitForChallenge()
 		renderTurnstileWidget(api, container, siteKey, {
 			onStatus: reportStatus,
-			onInteractive: stopWaiting,
+			onInteractive: () => reportStatus('pending'),
+			onRetrying: waitForChallenge,
 		})
 	} catch {
 		reportStatus('error')

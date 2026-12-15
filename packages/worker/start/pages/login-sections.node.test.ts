@@ -3,7 +3,7 @@ import { expect, test, vi } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { AuthForm } from './login-sections.tsx'
 
-test.each(['loading', 'error', 'ready'] as const)(
+test.each(['loading', 'error', 'ready', 'slow'] as const)(
 	'protected password sign-in waits for verification: %s',
 	async (turnstileStatus) => {
 		const html = await renderStartPage(
@@ -33,9 +33,14 @@ test.each(['loading', 'error', 'ready'] as const)(
 		const submit = html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]
 		expect(submit).toBeDefined()
 		expect(submit?.includes('disabled')).toBe(turnstileStatus !== 'ready')
-		expect(html.includes('Retry human check')).toBe(turnstileStatus === 'error')
+		expect(html.includes('Retry human check')).toBe(
+			turnstileStatus === 'error' || turnstileStatus === 'slow',
+		)
 		expect(html.includes('use Sign in with another device')).toBe(
-			turnstileStatus === 'error',
+			turnstileStatus === 'error' || turnstileStatus === 'slow',
+		)
+		expect(html.includes('taking longer than usual')).toBe(
+			turnstileStatus === 'slow',
 		)
 	},
 )

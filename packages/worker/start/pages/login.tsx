@@ -21,6 +21,7 @@ import {
 	emptyPublicFormProtection,
 	readPublicFormProtection,
 	renderLoginTurnstile,
+	type LoginTurnstileStatus,
 } from '#client/public-form-protection.ts'
 import { resolvePasswordAuthRedirect } from '#client/routes/resolve-password-auth-redirect.ts'
 import {
@@ -146,7 +147,7 @@ export function LoginPage({
 	const turnstileAttempt = useRef<AbortController | null>(null)
 	const turnstileContainer = useRef<HTMLDivElement | null>(null)
 	const [turnstileStatus, setTurnstileStatus] = useState<
-		'loading' | 'pending' | 'ready' | 'error'
+		'loading' | LoginTurnstileStatus
 	>('loading')
 	const startTurnstile = useCallback(
 		(node: HTMLDivElement) => {

@@ -22,6 +22,7 @@ import {
 } from '../components/dialog.tsx'
 import { Combobox, type ComboboxOption } from '../components/combobox.tsx'
 import { Field } from '../components/field.tsx'
+import { HumanCheckHelp } from '../components/device-sign-in-option.tsx'
 import { HandleSuggestion } from '../components/handle-suggestion.tsx'
 import { Inline, Section, Stack, Toolbar } from '../components/layout.tsx'
 import {
@@ -193,6 +194,20 @@ const uiGallerySections: ReadonlyArray<{
 					<NativeAuthUpdateRequired />
 				</GalleryRow>
 			</NativeAuthPreview.Provider>
+		),
+	},
+	{
+		id: 'human-check-help',
+		title: 'Human check help',
+		render: () => (
+			<Stack gap="md">
+				<GalleryRow label="With device sign-in">
+					<HumanCheckHelp deviceSignIn hidden={false} />
+				</GalleryRow>
+				<GalleryRow label="Without device sign-in">
+					<HumanCheckHelp deviceSignIn={false} hidden={false} />
+				</GalleryRow>
+			</Stack>
 		),
 	},
 	{

@@ -312,11 +312,14 @@ test('login reports an unsupported widget and can retry in the same form', async
 	expect(status).toHaveBeenLastCalledWith('ready')
 })
 
-test('login reports a challenge that never becomes interactive or returns a token', async () => {
+test('login offers a retry if a challenge takes too long but can still complete', async () => {
 	vi.useFakeTimers()
 	const container = createContainer({})
+	const render = vi.fn(
+		(_mount: HTMLElement, _options: { callback: () => void }) => 'widget-id',
+	)
 	using _globals = stubTurnstile([container], {
-		render: vi.fn(() => 'widget-id'),
+		render,
 	})
 	try {
 		const status = vi.fn()
@@ -327,7 +330,44 @@ test('login reports a challenge that never becomes interactive or returns a toke
 			status,
 		)
 		await vi.advanceTimersByTimeAsync(15_000)
-		expect(status.mock.calls).toEqual([['pending'], ['error']])
+		expect(status.mock.calls).toEqual([['pending'], ['slow']])
+		render.mock.calls[0]?.[1].callback()
+		expect(status).toHaveBeenLastCalledWith('ready')
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('login lets Turnstile recover from a transient error', async () => {
+	vi.useFakeTimers()
+	const container = createContainer({})
+	const render = vi.fn(
+		(
+			_mount: HTMLElement,
+			_options: {
+				'error-callback': (code: number) => boolean
+				'before-interactive-callback': () => void
+				callback: () => void
+			},
+		) => 'widget-id',
+	)
+	using _globals = stubTurnstile([container], { render })
+	try {
+		const status = vi.fn()
+		await renderLoginTurnstile(
+			container,
+			'site-key',
+			new AbortController().signal,
+			status,
+		)
+		const options = render.mock.calls[0]?.[1]
+		options?.['before-interactive-callback']()
+		expect(options?.['error-callback'](300000)).toBe(true)
+		expect(status.mock.calls).toEqual([['pending']])
+		await vi.advanceTimersByTimeAsync(8_000)
+		options?.callback()
+		await vi.advanceTimersByTimeAsync(15_000)
+		expect(status.mock.calls).toEqual([['pending'], ['ready']])
 	} finally {
 		vi.useRealTimers()
 	}

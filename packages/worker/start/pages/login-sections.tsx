@@ -15,7 +15,10 @@ import { HeroStage } from '../components/hero-stage.tsx'
 import { honeypotFieldName } from '#universal/public-form-protection.ts'
 import { passwordManagerIgnoreProps } from '#client/password-manager-ignore.ts'
 import { renderIcon } from '../components/icon.tsx'
-import { turnstileWidgetClassName } from '#client/public-form-protection.ts'
+import {
+	turnstileWidgetClassName,
+	type LoginTurnstileStatus,
+} from '#client/public-form-protection.ts'
 import {
 	colors,
 	transitions,
@@ -169,7 +172,7 @@ export function AuthForm({
 	onSubmit: (event: FormEvent<HTMLFormElement>) => void
 	onPasskeySignIn: () => void
 	onTurnstileMount?: (node: HTMLDivElement | null) => (() => void) | undefined
-	turnstileStatus?: 'loading' | 'pending' | 'ready' | 'error'
+	turnstileStatus?: 'loading' | LoginTurnstileStatus
 	deviceSignIn?: boolean
 	onRetryTurnstile?: () => void
 }) {
@@ -303,9 +306,15 @@ export function AuthForm({
 									? props.deviceSignIn
 										? 'The human check could not run. Retry it, or use Sign in with another device below.'
 										: 'The human check could not run. Retry it, or open this page in another browser.'
-									: null}
+									: props.isInteractive && props.turnstileStatus === 'slow'
+										? props.deviceSignIn
+											? 'The human check is taking longer than usual. You can keep waiting, retry it, or use Sign in with another device below.'
+											: 'The human check is taking longer than usual. You can keep waiting or retry it.'
+										: null}
 					</p>
-					{props.isInteractive && props.turnstileStatus === 'error' ? (
+					{props.isInteractive &&
+					(props.turnstileStatus === 'slow' ||
+						props.turnstileStatus === 'error') ? (
 						<Button
 							type="button"
 							variant="secondary"
