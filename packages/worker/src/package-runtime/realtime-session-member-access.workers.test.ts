@@ -38,6 +38,7 @@ const { orgId, orgSlug, privateApp } = accessFixture
 const privateOrigin = `https://${privateApp.slug}--${orgSlug}.packages.isolated.test`
 
 type TestInstance = {
+	env: Env
 	resolveRealtimeHookResult: () => Promise<Array<unknown>>
 	recordSessionUsage: () => void
 	alarm: () => Promise<void>
@@ -339,7 +340,7 @@ test('a member removed from the org gets no direct emit before the next recheck'
 	}
 })
 
-test('revoking the API token closes the socket an agent visit opened', async () => {
+test('the alarm shares D1 reads for visits using the same token and closes them all after revocation', async () => {
 	const binding = createBinding()
 	await prepare(binding)
 	const userId = testStableUserIdFromEmail(accessFixture.people.owner.email)
@@ -365,27 +366,60 @@ test('revoking the API token closes the socket an agent visit opened', async () 
 	)
 		.bind(tokenId, userId, userId, expiresAt, expiresAt, nowIso, nowIso)
 		.run()
-	const agent = await connect(
-		binding,
-		'agent',
-		visitSessionFor('owner', {
-			credential: { kind: 'api-token', id: tokenId, scopes: ['app:execute'] },
-		}),
-	)
+	const agents = []
+	const issuedAt = Date.now() - 1_000
+	for (let index = 0; index < 4; index++) {
+		const facet = `agent-${index}`
+		const agent = await connect(
+			binding,
+			facet,
+			visitSessionFor('owner', {
+				issuedAt: issuedAt - index,
+				credential: { kind: 'api-token', id: tokenId, scopes: ['app:execute'] },
+			}),
+		)
+		expect(agent.response.status).toBe(101)
+		agents.push(agent)
+	}
 	const person = await connect(binding, 'person', visitSessionFor('owner'))
 	await inInstance(binding, async (instance) => {
-		await instance.alarm()
+		const prepare = vi.spyOn(instance.env.APP_DB, 'prepare')
+		try {
+			await instance.alarm()
+			const queries = prepare.mock.calls.map(([sql]) => sql)
+			expect(
+				queries.filter((sql) => sql.includes('FROM api_tokens')),
+			).toHaveLength(1)
+			expect(
+				queries.filter((sql) =>
+					sql.includes('SELECT personal_org_id, stable_user_id'),
+				),
+			).toHaveLength(2)
+			expect(
+				queries.filter((sql) => sql.includes('SELECT access_epoch FROM orgs')),
+			).toHaveLength(3)
+		} finally {
+			prepare.mockRestore()
+		}
 	})
-	expect(await openFacets(binding)).toEqual(['agent', 'person'])
+	expect(await openFacets(binding)).toEqual([
+		'agent-0',
+		'agent-1',
+		'agent-2',
+		'agent-3',
+		'person',
+	])
 
 	await revokeApiToken({ db: env.APP_DB, userId, tokenId })
 	await inInstance(binding, async (instance) => {
 		await instance.alarm()
 	})
-	await expect(agent.closed).resolves.toEqual({
-		code: 1008,
-		reason: 'access-revoked',
-	})
+	for (const agent of agents) {
+		await expect(agent.closed).resolves.toEqual({
+			code: 1008,
+			reason: 'access-revoked',
+		})
+	}
 	expect(person.isOpen()).toBe(true)
 	person.socket?.close(1000, 'done')
 })
