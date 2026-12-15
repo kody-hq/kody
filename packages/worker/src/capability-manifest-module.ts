@@ -1,4 +1,6 @@
 import type { capabilityManifest } from './mcp/capabilities/capability-manifest.generated.mjs'
+import * as workers from 'cloudflare:workers'
+import { requirePackageAppCapabilityRuntime } from './runtime-worker-service.ts'
 
 /**
  * Loads the committed builtin capability manifest.
@@ -11,5 +13,11 @@ import type { capabilityManifest } from './mcp/capabilities/capability-manifest.
 export function importCapabilityManifest(): Promise<{
 	capabilityManifest: typeof capabilityManifest
 }> {
-	return import('./mcp/capabilities/capability-manifest.generated.mjs')
+	if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+		return requirePackageAppCapabilityRuntime(
+			workers.env,
+		).readBuiltinCapabilityManifest()
+	} else {
+		return import('./mcp/capabilities/capability-manifest.generated.mjs')
+	}
 }

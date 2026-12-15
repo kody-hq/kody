@@ -74,7 +74,7 @@ import {
 } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
-import { collectPackageStorageGrantIds } from '#mcp/run-kody-registry.ts'
+import { collectPackageStorageGrantIds } from './package-storage-grants.ts'
 import {
 	buildKodyAppBundle,
 	createPublishedPackageAppBundleCacheKey,

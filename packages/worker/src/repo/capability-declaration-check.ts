@@ -3,7 +3,7 @@
  * `runRepoChecks` (ADR 0089). Proven gaps in an app's entry closure fail the
  * check; library and uncertain app findings are advisory.
  */
-import { importCapabilityManifest } from '#worker/capability-manifest-module.ts'
+import { builtinCapabilityNames } from '#mcp/capabilities/builtin-capability-names.generated.ts'
 import {
 	listScannableModulePaths,
 	parseModule,
@@ -353,16 +353,9 @@ export async function buildCapabilityDeclarationCheck(input: {
 				finding.kind === 'undeclared' || finding.kind === 'closure-undeclared',
 		)
 	const list = isApp ? '`kody.app.capabilities`' : '`kody.capabilities`'
-	const builtIn = failed
-		? new Set(
-				(await importCapabilityManifest()).capabilityManifest.domains.flatMap(
-					(domain) => domain.capabilities.map((capability) => capability.name),
-				),
-			)
-		: null
 	const isUnknown = (name: string) =>
-		builtIn !== null &&
-		!builtIn.has(name) &&
+		failed &&
+		!builtinCapabilityNames.has(name) &&
 		!(name.startsWith('mcp:') && isPackageCapabilityDeclarationName(name))
 	return {
 		kind: 'capabilities' as const,

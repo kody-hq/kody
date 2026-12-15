@@ -111,6 +111,11 @@ test('keeps compute private and forwards existing state ownership from the front
 	expect(front.workers_dev).toBe(false)
 	expect(front.services).toEqual([
 		...runtime.services,
+		{
+			binding: 'RUNTIME_WORKER',
+			service: 'runtime',
+			entrypoint: 'RuntimeWorkerService',
+		},
 		{ binding: 'APP_COMPUTE', service: 'compute', entrypoint: 'AppCompute' },
 	])
 	expect(front.durable_objects.bindings).toEqual([
@@ -329,6 +334,12 @@ test.each(['ready', 'stale', 'public', 'no-cookie', 'canary'])(
 								type: 'service',
 								service: 'kody-app-compute',
 								entrypoint: 'AppCompute',
+							},
+							{
+								name: 'RUNTIME_WORKER',
+								type: 'service',
+								service: 'kody-runtime',
+								entrypoint: 'RuntimeWorkerService',
 							},
 							...(state === 'no-cookie'
 								? []

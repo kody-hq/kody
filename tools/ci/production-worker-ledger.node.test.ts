@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	assertLivePackageAppLimiter,
+	assertRollbackRuntimeCompatibility,
 	readLedgerTuple,
 	selectRollbackTuple,
 } from './production-worker-ledger.ts'
@@ -63,6 +64,109 @@ test('selects the newest verified tuple that is not already serving', () => {
 		selectRollbackTuple([latest, prior], { ...latest, platform: v2 }),
 	).toEqual(latest)
 	expect(selectRollbackTuple([latest], latest)).toBeUndefined()
+})
+
+function rollbackRuntimeFixture() {
+	const frontCommit = 'a'.repeat(40)
+	const oldCommit = 'b'.repeat(40)
+	const commitBinding = {
+		name: 'APP_COMMIT_SHA',
+		type: 'plain_text',
+		text: frontCommit,
+	}
+	return {
+		live: { ...latest, runtime: v2 },
+		targetRuntime: v1,
+		readWildcardOwner: vi.fn(() => 'kody-package-app-front' as const),
+		readFrontBindings: vi.fn(async () => [
+			commitBinding,
+			{
+				name: 'RUNTIME_WORKER',
+				type: 'service',
+				service: 'kody-runtime',
+				entrypoint: 'RuntimeWorkerService',
+			},
+		]),
+		readRecords: vi.fn(() => [
+			{
+				commit: frontCommit,
+				versions: { ...latest, runtime: v2 },
+				migrationHead: {},
+			},
+			{ commit: oldCommit, versions: prior, migrationHead: {} },
+		]),
+	}
+}
+
+test('refuses a runtime version recorded only for a different release while the front uses runtime RPC', async () => {
+	const input = rollbackRuntimeFixture()
+	await expect(assertRollbackRuntimeCompatibility(input)).rejects.toThrow(
+		'the target runtime version was not recorded for that front release',
+	)
+	await expect(assertRollbackRuntimeCompatibility(input)).rejects.not.toThrow(
+		'Newest older recorded tuple',
+	)
+	await expect(
+		assertRollbackRuntimeCompatibility({
+			...input,
+			readFrontBindings: async () => [
+				{ name: 'RUNTIME_WORKER', type: 'service' },
+			],
+		}),
+	).rejects.toThrow('Cannot roll back kody-runtime')
+})
+
+test('refuses the first target but identifies the newest older compatible tuple', async () => {
+	const input = rollbackRuntimeFixture()
+	const [paired, incompatible] = input.readRecords()
+	const live = {
+		...input.live,
+		runtime: '33333333-3333-3333-3333-333333333333',
+	}
+	const compatible = {
+		...paired!,
+		commit: 'c'.repeat(40),
+		versions: { ...prior, runtime: v2 },
+	}
+	await expect(
+		assertRollbackRuntimeCompatibility({
+			...input,
+			live,
+			readRecords: () => [
+				{ ...paired!, versions: live },
+				incompatible!,
+				compatible,
+				paired!,
+			],
+		}),
+	).rejects.toThrow(
+		`Newest older recorded tuple compatible with the serving front: release ${compatible.commit} (platform ${v1}, runtime ${v2}, origin ${v1}).`,
+	)
+})
+
+test('allows the recorded runtime version paired with the serving front', async () => {
+	const input = rollbackRuntimeFixture()
+	await expect(
+		assertRollbackRuntimeCompatibility({
+			...input,
+			readRecords: () =>
+				input.readRecords().map((record) => ({ ...record, versions: prior })),
+		}),
+	).resolves.toBeUndefined()
+})
+
+test('allows rollback without a runtime change or without a serving front runtime dependency', async () => {
+	const input = rollbackRuntimeFixture()
+	await assertRollbackRuntimeCompatibility({ ...input, targetRuntime: v2 })
+	expect(input.readWildcardOwner).not.toHaveBeenCalled()
+	await assertRollbackRuntimeCompatibility({
+		...input,
+		readWildcardOwner: () => 'kody-runtime',
+	})
+	expect(input.readFrontBindings).not.toHaveBeenCalled()
+	input.readFrontBindings.mockResolvedValueOnce([])
+	await assertRollbackRuntimeCompatibility(input)
+	expect(input.readRecords).not.toHaveBeenCalled()
 })
 
 test('production operations require typed confirmation and repository maintain or admin permission', () => {

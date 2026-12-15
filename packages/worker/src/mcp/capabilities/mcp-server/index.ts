@@ -5,7 +5,6 @@ import { defineCapability } from '#mcp/capabilities/define-capability.ts'
 import type { CapabilityDomain } from '#mcp/capabilities/domain-metadata.ts'
 import {
 	defineSynthesizedDomain,
-	readMcpToolAnnotationHints,
 	tokenizeCapabilityKeywords,
 } from '#mcp/capabilities/synthesized-domain.ts'
 import type { Capability, DomainSpec } from '#mcp/capabilities/types.ts'
@@ -28,6 +27,7 @@ import type {
 	McpServerToolDescriptor,
 } from '#worker/mcp-client/types.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { mcpServerToolAccess } from './tool-access.ts'
 
 type McpServerToolCapabilityBinding = {
 	capabilityName: string
@@ -55,9 +55,8 @@ function buildKeywords(tool: McpServerToolDescriptor, ref: McpServerRef) {
 function createCapabilityFromTool(input: {
 	tool: McpServerToolDescriptor
 	ref: McpServerRef
-	domainId: CapabilityDomain
 }): { capability: Capability; binding: McpServerToolCapabilityBinding } {
-	const { tool, ref, domainId } = input
+	const { tool, ref } = input
 	const capabilityName = mcpServerCapabilityId({
 		ref,
 		toolName: tool.name,
@@ -69,18 +68,14 @@ function createCapabilityFromTool(input: {
 		serverId: ref.serverId,
 		mcpToolName: tool.name,
 	}
-	const annotationHints = readMcpToolAnnotationHints(tool.annotations)
-
 	const capability = defineCapability({
 		name: capabilityName,
-		domain: domainId,
+		...mcpServerToolAccess(ref, tool.annotations),
 		description:
 			tool.description?.trim() ||
 			tool.title?.trim() ||
 			`MCP server tool ${tool.name}.`,
 		keywords: buildKeywords(tool, ref),
-		...annotationHints,
-		contextRuns: 'allow',
 		orgPermission: 'integration:use',
 		source: 'mcp-server',
 		mcpServer: {
@@ -206,7 +201,6 @@ export function synthesizeMcpServerToolDomain(input: {
 		const { capability, binding } = createCapabilityFromTool({
 			tool,
 			ref,
-			domainId: domainIdForCapabilities,
 		})
 		capabilities.push(capability)
 		bindings[binding.capabilityName] = binding

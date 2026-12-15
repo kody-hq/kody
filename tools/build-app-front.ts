@@ -15,7 +15,6 @@ import assert from 'node:assert/strict'
 // Preserve laziness for generated modules that already ship independently.
 // Never glob the generated directory or carry the compiler into the front.
 const lazy = new Set([
-	'./mcp/capabilities/capability-manifest.generated.mjs',
 	'./generated/guide-catalog.mjs',
 	...kodyGeneratedEsModuleNames
 		.filter((x) => !x.startsWith('worker-bundler'))
@@ -61,7 +60,7 @@ export async function buildAppWorker(
 		assert(main.bytes < 12_000_000)
 		for (const input of Object.keys(main.inputs)) {
 			assert(
-				!/packages\/worker\/src\/runtime-worker\.ts$|@univerjs\/engine-render|typescript\/lib\/typescript\.js/.test(
+				!/packages\/worker\/src\/runtime-worker\.ts$|capability-manifest\.generated\.mjs$|@univerjs\/engine-render|typescript\/lib\/typescript\.js/.test(
 					input,
 				),
 				input,

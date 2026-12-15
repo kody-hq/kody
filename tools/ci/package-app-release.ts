@@ -22,6 +22,7 @@ type CloudflareAccount = { accountId: string; apiToken: string }
 const productionFrontName = 'kody-package-app-front'
 const productionComputeName = 'kody-app-compute'
 const productionCanaryName = 'kody-package-app-front-canary'
+const productionRuntimeName = 'kody-runtime'
 const servingSecretNames = {
 	COOKIE_SECRET: 'COOKIE_SECRET',
 	CLOUDFLARE_API_TOKEN: 'CLOUDFLARE_RUNTIME_API_TOKEN',
@@ -150,6 +151,11 @@ export function packageAppReleaseConfigs(
 		vars: { ...(vars as Config), PACKAGE_APP_COMPUTE_CANARY: String(canary) },
 		services: [
 			...((services ?? []) as Array<Binding>),
+			{
+				binding: 'RUNTIME_WORKER',
+				service: runtimeName,
+				entrypoint: 'RuntimeWorkerService',
+			},
 			{
 				binding: 'APP_COMPUTE',
 				service: computeName,
@@ -381,6 +387,7 @@ export async function verifyPackageAppServingFront(
 	const named = (name: string) =>
 		bindings.find((binding) => binding.name === name)
 	const compute = named('APP_COMPUTE')
+	const runtime = named('RUNTIME_WORKER')
 	if (
 		version.result?.id !== versionId ||
 		named('APP_COMMIT_SHA')?.text !== commit ||
@@ -388,6 +395,9 @@ export async function verifyPackageAppServingFront(
 		compute?.type !== 'service' ||
 		compute.service !== productionComputeName ||
 		compute.entrypoint !== 'AppCompute' ||
+		runtime?.type !== 'service' ||
+		runtime.service !== productionRuntimeName ||
+		runtime.entrypoint !== 'RuntimeWorkerService' ||
 		expectedSecrets.some((name) => named(name)?.type !== 'secret_text')
 	)
 		throw new Error(
@@ -445,7 +455,7 @@ if (isExecutedDirectly(import.meta.url)) {
 			commit,
 			runtimePath,
 			envName: 'production',
-			runtimeName: 'kody-runtime',
+			runtimeName: productionRuntimeName,
 			frontName: productionFrontName,
 			computeName: productionComputeName,
 			production: {
