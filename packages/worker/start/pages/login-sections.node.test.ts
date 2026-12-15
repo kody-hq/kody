@@ -3,6 +3,48 @@ import { expect, test, vi } from 'vitest'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { AuthForm } from './login-sections.tsx'
 
+test.each(['loading', 'error', 'ready', 'slow'] as const)(
+	'protected password sign-in waits for verification: %s',
+	async (turnstileStatus) => {
+		const html = await renderStartPage(
+			createElement(AuthForm, {
+				handleId: 'auth',
+				turnstileSiteKey: 'site-key',
+				turnstileStatus,
+				deviceSignIn: true,
+				status: 'idle',
+				message: null,
+				isSubmitting: false,
+				isInteractive: true,
+				onFieldEdit: vi.fn(),
+				isSignup: false,
+				signupUsername: '',
+				signupEmail: '',
+				usernameConfirming: false,
+				onSignupUsernameInput: vi.fn(),
+				onSignupEmailInput: vi.fn(),
+				submitLabel: 'Sign in',
+				submitBusyLabel: 'Signing in',
+				onSubmit: vi.fn(),
+				onPasskeySignIn: vi.fn(),
+			}),
+		)
+		expect(html).toContain('data-sitekey="site-key"')
+		const submit = html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]
+		expect(submit).toBeDefined()
+		expect(submit?.includes('disabled')).toBe(turnstileStatus !== 'ready')
+		expect(html.includes('Retry human check')).toBe(
+			turnstileStatus === 'error' || turnstileStatus === 'slow',
+		)
+		expect(html.includes('use Sign in with another device')).toBe(
+			turnstileStatus === 'error' || turnstileStatus === 'slow',
+		)
+		expect(html.includes('taking longer than usual')).toBe(
+			turnstileStatus === 'slow',
+		)
+	},
+)
+
 test.each([true, false])(
 	'newsletter signup checkbox is optional, styled and unchecked: signup=%s',
 	async (isSignup) => {

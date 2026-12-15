@@ -83,12 +83,20 @@ function DeviceSignInLinkForm(props: {
  * Shown by `public/auth-fallback.js` when the Turnstile check reports an
  * error or an unsupported browser, so the visitor is not left guessing.
  */
-export function HumanCheckHelp(props: { deviceSignIn: boolean }) {
+export function HumanCheckHelp(props: {
+	deviceSignIn: boolean
+	hidden?: boolean
+}) {
 	return (
-		<p hidden data-human-check-help="" role="status" css={helpCss}>
+		<p
+			hidden={props.hidden ?? true}
+			data-human-check-help=""
+			role="status"
+			css={helpCss}
+		>
 			{props.deviceSignIn
-				? 'The human check cannot run in this browser. Use Sign in with another device instead.'
-				: 'The human check cannot run in this browser. Try a newer browser.'}
+				? 'The human check could not run. Reload the page to retry, or use Sign in with another device below.'
+				: 'The human check could not run. Reload the page to retry, or open it in another browser.'}
 		</p>
 	)
 }
