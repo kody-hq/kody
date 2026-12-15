@@ -77,6 +77,7 @@ function signedHopRequest(input?: {
 	ecid?: string
 	runId?: string
 	omitSignature?: boolean
+	signedAt?: number
 	body?: unknown
 }) {
 	const headers = new Headers({
@@ -88,7 +89,7 @@ function signedHopRequest(input?: {
 			ecpSignatureHeader,
 			formatEcpSignatureHeader({
 				ec: input?.ecid ?? 'ec_test_1',
-				ts: Date.now(),
+				ts: input?.signedAt ?? Date.now(),
 				n: 'nonce_1',
 				s: 'c2ln',
 			}),
@@ -270,12 +271,11 @@ test('an expired hop returns an actionable clock-skew 401 and logs its age witho
 	mocks.authorizeRunCall.mockResolvedValueOnce({
 		ok: false,
 		code: 'clock_skew',
-		signatureAgeMs: 67_000,
 	})
 
 	const response = await handleOpenApiRequest({
 		...authBase,
-		request: signedHopRequest(),
+		request: signedHopRequest({ signedAt: Date.now() - 67_000 }),
 	})
 
 	expect(response.status).toBe(401)
@@ -290,9 +290,12 @@ test('an expired hop returns an actionable clock-skew 401 and logs its age witho
 		'execution-context-hop-clock-skew',
 		expect.objectContaining({
 			path: '/v1/capability-proxy/call',
-			signatureAgeMs: 67_000,
+			signatureAgeAtRejectionMs: expect.any(Number),
 		}),
 	)
+	expect(
+		consoleWarn.mock.calls[0]?.[1].signatureAgeAtRejectionMs,
+	).toBeGreaterThanOrEqual(67_000)
 	expect(mocks.captureException).not.toHaveBeenCalled()
 })
 

@@ -3075,12 +3075,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		| { ok: true; lease: ExecutionContextLease; sessionMs: number }
 		| {
 				ok: false
-				code: 'revoked' | 'bad_signature' | 'replay'
-		  }
-		| {
-				ok: false
-				code: 'clock_skew'
-				signatureAgeMs: number
+				code: 'revoked' | 'bad_signature' | 'clock_skew' | 'replay'
 		  }
 		| {
 				ok: false
@@ -3097,9 +3092,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { ok: false, code: 'bad_signature' }
 		}
 		const now = Date.now()
-		const signatureAgeMs = now - input.signature.ts
-		if (Math.abs(signatureAgeMs) > ecpHttpClockSkewMs) {
-			return { ok: false, code: 'clock_skew', signatureAgeMs }
+		if (Math.abs(now - input.signature.ts) > ecpHttpClockSkewMs) {
+			return { ok: false, code: 'clock_skew' }
 		}
 		const message = [
 			input.method.toUpperCase(),

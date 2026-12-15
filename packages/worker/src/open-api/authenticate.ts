@@ -677,7 +677,7 @@ async function authenticateWithExecutionContextLease(input: {
 			console.warn('execution-context-hop-clock-skew', {
 				requestId: currentApiRequestId(),
 				path: url.pathname,
-				signatureAgeMs: verdict.signatureAgeMs,
+				signatureAgeAtRejectionMs: Date.now() - signature.ts,
 			})
 			throw leaseDenied(message, { reason: verdict.code })
 		}

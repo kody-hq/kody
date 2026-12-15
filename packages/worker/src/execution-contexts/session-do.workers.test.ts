@@ -409,18 +409,12 @@ test('two-phase dispatch: accept, commit, result, then per-hop authorization end
 		now: ts - 67_000,
 		nonce: n,
 	})
-	const expired = await stub.authorizeRunCall({
-		...call,
-		signature: expiredSignature,
-	})
-	expect(expired).toMatchObject({
+	expect(
+		await stub.authorizeRunCall({ ...call, signature: expiredSignature }),
+	).toEqual({
 		ok: false,
 		code: 'clock_skew',
-		signatureAgeMs: expect.any(Number),
 	})
-	if (!expired.ok && expired.code === 'clock_skew') {
-		expect(expired.signatureAgeMs).toBeGreaterThanOrEqual(67_000)
-	}
 	const firstBundleMissingDependencyIds = { id: 'legacy', name: '@test/legacy' }
 	await stub.recordRunPackages({
 		runId: 'run_a',
