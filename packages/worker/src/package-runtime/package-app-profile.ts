@@ -316,19 +316,22 @@ export async function loadPublisherAccess(input: {
 			actorPersonId: request.actor?.userId ?? null,
 		}),
 	])
-	if (personal.length === 0) return access
+	const personalCredentialUse = new Map<string, OrgPermission>()
+	if (personal.length === 0) return { ...access, personalCredentialUse }
 	const resourcePermissions = new Map(access.resourcePermissions)
 	for (const credential of personal) {
 		const key = resourceGrantKey('credential', credential.id)
+		const permission: OrgPermission = `${credentialPermissionFamily(credential.kind)}:use`
+		personalCredentialUse.set(credential.id, permission)
 		resourcePermissions.set(
 			key,
 			new Set<OrgPermission>([
 				...(resourcePermissions.get(key) ?? []),
-				`${credentialPermissionFamily(credential.kind)}:use`,
+				permission,
 			]),
 		)
 	}
-	return { ...access, resourcePermissions }
+	return { ...access, resourcePermissions, personalCredentialUse }
 }
 
 const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_profile_id, name,

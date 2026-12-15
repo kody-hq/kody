@@ -48,6 +48,7 @@ import {
 	PublicPackageSecurityAuditSection,
 } from '../components/package-security-audit-report.tsx'
 import { PublishDiffList } from '../components/publish-diff-list.tsx'
+import { SiteHeader } from '../components/site-header.tsx'
 import { Table } from '../components/table.tsx'
 import { Tab, TabList, TabPanel, Tabs } from '../components/tabs.tsx'
 import { TextLink } from '../components/text-link.tsx'
@@ -61,6 +62,7 @@ import {
 	WorkspaceUploads,
 	type UploadJob,
 } from '../components/workspace-uploads.tsx'
+import { WorkspaceSwitcher } from '../components/workspace-switcher.tsx'
 import { AccountSectionTabs } from './account-section-tabs.tsx'
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import {
@@ -497,6 +499,56 @@ const uiGallerySections: ReadonlyArray<{
 					<AccountsPicker expectedActor={null} onBack={() => {}} />
 				</GalleryRow>
 			</AccountPickerPreview>
+		),
+	},
+	{
+		id: 'site-header',
+		title: 'Site header',
+		render: () => (
+			<SiteHeader
+				loggedIn={false}
+				organizationSession={null}
+				displayName=""
+				username=""
+				avatarUrl={null}
+				showAdminLink={false}
+				showDemoIndicator={false}
+				loginHref="/login"
+				currentPathname="/dev/ui"
+			/>
+		),
+	},
+	{
+		id: 'workspace-switcher',
+		title: 'Workspace switcher',
+		render: () => (
+			<GalleryRow label="mobile drawer">
+				<details open>
+					<summary>Workspace navigation</summary>
+					<WorkspaceSwitcher
+						placement="drawer"
+						currentSlug="gallery-member"
+						organizations={[
+							{
+								slug: 'gallery-member',
+								displayName: null,
+								role: 'owner',
+								personal: true,
+							},
+							{
+								slug: 'gallery-team',
+								displayName: 'Gallery Team',
+								role: 'member',
+								personal: false,
+							},
+						]}
+						inviteCount={0}
+						username="gallery-member"
+						displayName="Gallery Member"
+						avatarUrl={null}
+					/>
+				</details>
+			</GalleryRow>
 		),
 	},
 	{

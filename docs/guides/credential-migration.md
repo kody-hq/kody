@@ -43,12 +43,13 @@ separate, later step
 Do not add new legacy references, and do not paste the old template into docs,
 prompts, or examples.
 
-To move a package, declare each service in `kody.credentials`. For direct runs
-and publisher needs, map the need to a credential ID
-(`credentialMappingPropose`, or the package's **Credentials** tab) and use
-`credential(key)`. For an executor need in an app, use `credential.visitor(key)`
-instead: the visitor picks the credential at consent. See the
-[app credential recipes](./credentials.md#app-credential-recipes).
+To move a package, declare each service in `kody.credentials`. Use
+`credentialMappingPropose` or the package's **Default mappings** tab to map a
+need to a credential ID. For an executor need in a direct run, set **Your
+default** and use `credential(key)`. For a publisher need, use the **Org
+default** and `credential(key)`. For an executor need in an app, use
+`credential.visitor(key)` instead: the visitor picks the credential at consent.
+See the [app credential recipes](./credentials.md#app-credential-recipes).
 
 Publish and check one request on each surface that uses the migrated need. The
 `0010` codemod lists the legacy sites publish found

@@ -85,7 +85,7 @@ type CredentialCallerScopes = {
 }
 
 /** Bump when the computed scopes change shape or meaning. */
-const callerScopesCacheVersion = 1
+const callerScopesCacheVersion = 2
 /**
  * Pages can reuse computed scopes while their recorded inputs match.
  * The TTL bounds cache reuse.
