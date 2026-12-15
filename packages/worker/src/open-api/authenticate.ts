@@ -46,6 +46,7 @@ import {
 	type ApiInvocationContext,
 } from './context.ts'
 import { ApiError } from './errors.ts'
+import { currentApiRequestId } from './request-progress.ts'
 import {
 	parseClientVersion,
 	recordClientVersion,
@@ -479,11 +480,12 @@ async function authenticateWithMcpOauth(input: {
 	})
 }
 
-function leaseDenied(message: string) {
+function leaseDenied(message: string, details?: { reason: 'clock_skew' }) {
 	return new ApiError({
 		status: 401,
 		code: 'execution_context_lease_invalid',
 		message,
+		details,
 	})
 }
 
@@ -494,7 +496,7 @@ function leaseRejectionMessage(code: string) {
 		case 'revoked':
 			return 'This execution context was revoked, so its run lease is no longer valid (revoked). Re-register or reconnect the execution context.'
 		case 'clock_skew':
-			return 'Execution context hop rejected due to clock skew (>60s) between the runner and Kody (clock_skew). Sync the runner clock and retry.'
+			return 'Execution context hop rejected because the signed request was outside the 60-second window (clock_skew). Retry the run. If this keeps happening, sync the runner system clock and retry.'
 		case 'bad_signature':
 			return 'Execution context hop rejected because its signature did not match the registered context key (bad_signature). Reconnect or re-register the execution context.'
 		case 'replay':
@@ -671,6 +673,14 @@ async function authenticateWithExecutionContextLease(input: {
 			})
 		}
 		const message = leaseRejectionMessage(verdict.code)
+		if (verdict.code === 'clock_skew') {
+			console.warn('execution-context-hop-clock-skew', {
+				requestId: currentApiRequestId(),
+				path: url.pathname,
+				signatureAgeMs: verdict.signatureAgeMs,
+			})
+			throw leaseDenied(message, { reason: verdict.code })
+		}
 		if (verdict.code !== 'lease_ended' || !verdict.normalCompletion) {
 			reportExecutionContextHopLeaseRejection({
 				reason: verdict.code,

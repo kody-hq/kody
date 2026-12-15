@@ -21,6 +21,7 @@ import {
 } from '#worker/execution-contexts/hop-diagnostic.ts'
 import {
 	consoleInfo,
+	consoleWarn,
 	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
@@ -235,7 +236,6 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 	for (const code of [
 		'lease_ended',
 		'revoked',
-		'clock_skew',
 		'bad_signature',
 		'replay',
 	] as const) {
@@ -263,6 +263,37 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 			code,
 		)
 	}
+})
+
+test('an expired hop returns an actionable clock-skew 401 and logs its age without a Sentry error', async () => {
+	consoleWarn.mockImplementation(() => {})
+	mocks.authorizeRunCall.mockResolvedValueOnce({
+		ok: false,
+		code: 'clock_skew',
+		signatureAgeMs: 67_000,
+	})
+
+	const response = await handleOpenApiRequest({
+		...authBase,
+		request: signedHopRequest(),
+	})
+
+	expect(response.status).toBe(401)
+	await expect(response.json()).resolves.toEqual({
+		error: {
+			code: 'execution_context_lease_invalid',
+			message: expect.stringContaining('sync the runner system clock'),
+			details: { reason: 'clock_skew' },
+		},
+	})
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'execution-context-hop-clock-skew',
+		expect.objectContaining({
+			path: '/v1/capability-proxy/call',
+			signatureAgeMs: 67_000,
+		}),
+	)
+	expect(mocks.captureException).not.toHaveBeenCalled()
 })
 
 test('missing hop signature or disallowed route returns 401 without consuming Sentry quota', async () => {

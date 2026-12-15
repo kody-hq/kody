@@ -37,6 +37,7 @@ import {
 	ecpContextKeyId,
 	ecpFramesPerSecond,
 	ecpHopRecordingChunkSize,
+	ecpHttpClockSkewMs,
 	ecpHttpNonceWindowMs,
 	ecpHttpSignaturePrefix,
 	ecpLivenessFreshMs,
@@ -3074,7 +3075,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		| { ok: true; lease: ExecutionContextLease; sessionMs: number }
 		| {
 				ok: false
-				code: 'revoked' | 'bad_signature' | 'clock_skew' | 'replay'
+				code: 'revoked' | 'bad_signature' | 'replay'
+		  }
+		| {
+				ok: false
+				code: 'clock_skew'
+				signatureAgeMs: number
 		  }
 		| {
 				ok: false
@@ -3091,8 +3097,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { ok: false, code: 'bad_signature' }
 		}
 		const now = Date.now()
-		if (Math.abs(now - input.signature.ts) > 60_000) {
-			return { ok: false, code: 'clock_skew' }
+		const signatureAgeMs = now - input.signature.ts
+		if (Math.abs(signatureAgeMs) > ecpHttpClockSkewMs) {
+			return { ok: false, code: 'clock_skew', signatureAgeMs }
 		}
 		const message = [
 			input.method.toUpperCase(),
