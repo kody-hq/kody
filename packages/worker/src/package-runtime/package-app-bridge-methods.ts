@@ -58,7 +58,12 @@ export type PackageAppSandboxBridgeMethod =
 	(typeof packageAppBridgeMethodTable)[PackageAppBridgeArea][number]
 
 /** Bridge methods the package-app sandbox calls through `settle`. */
-export const packageAppSandboxBridgeMethods: ReadonlyArray<PackageAppSandboxBridgeMethod> =
-	Object.values(packageAppBridgeMethodTable)
+let sandboxBridgeMethods:
+	| ReadonlyArray<PackageAppSandboxBridgeMethod>
+	| undefined
+
+export function getPackageAppSandboxBridgeMethods() {
+	return (sandboxBridgeMethods ??= Object.values(packageAppBridgeMethodTable)
 		.flat()
-		.sort((left, right) => left.localeCompare(right))
+		.sort((left, right) => left.localeCompare(right)))
+}

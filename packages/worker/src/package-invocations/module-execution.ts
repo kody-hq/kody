@@ -2,7 +2,6 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportedCallerModulesForArtifact } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { persistableExecutionArtifacts } from '#mcp/downstream-mcp-result.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import type {
@@ -641,6 +640,8 @@ export async function runSavedPackageModuleOnce(
 				error: executionResult.error,
 			}
 		}
+		const { persistableExecutionArtifacts } =
+			await import('#mcp/downstream-mcp-result.ts')
 		const persistedArtifacts = persistableExecutionArtifacts(
 			executionResult.result,
 		)

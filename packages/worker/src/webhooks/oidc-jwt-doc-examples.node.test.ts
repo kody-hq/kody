@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
-import { packageWebhookOidcJwtPublishVerificationSchema } from '#worker/package-registry/types.ts'
+import { getPackageWebhookOidcJwtPublishVerificationSchema } from '#worker/package-registry/types.ts'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
@@ -42,7 +42,9 @@ test('all oidc-jwt examples in docs and blog posts pin the sender and satisfy pu
 	expect(examples.length).toBeGreaterThanOrEqual(4)
 	for (const { file, verification } of examples) {
 		const result =
-			packageWebhookOidcJwtPublishVerificationSchema.safeParse(verification)
+			getPackageWebhookOidcJwtPublishVerificationSchema().safeParse(
+				verification,
+			)
 		expect(result.success, `${file}: ${result.error?.message ?? ''}`).toBe(true)
 	}
 	expect(examples.map(({ file }) => file)).toContain(

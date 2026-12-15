@@ -4,7 +4,7 @@ import { agentRegistrationState } from './agent-registration/agent-registration-
 import { inviteState } from './orgs/invite-state.ts'
 import { publishBuildState } from './publish-offload/publish-build-state.ts'
 import { deadLetterMessageState } from './dead-letter/dead-letter-message-state.ts'
-import { packageApprovalState } from './package-capabilities/package-approval-state.ts'
+import { getPackageApprovalState } from './package-capabilities/package-approval-state.ts'
 import { planTransferState } from './billing/plan-transfer-state.ts'
 import { packageCodemodRunState } from './package-codemods/package-codemod-run-state.ts'
 import { runState } from './run-records/run-state.ts'
@@ -57,7 +57,7 @@ export const stateMachines = [
 		file: 'packages/worker/src/dead-letter/dead-letter-message-state.ts',
 	},
 	{
-		machine: packageApprovalState,
+		machine: getPackageApprovalState(),
 		file: 'packages/worker/src/package-capabilities/package-approval-state.ts',
 	},
 	{

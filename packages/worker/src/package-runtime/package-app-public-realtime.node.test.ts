@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { packageAppDefinitionSchema } from '#worker/package-registry/types.ts'
+import { getPackageAppDefinitionSchema } from '#worker/package-registry/types.ts'
 import {
 	decidePublicRealtimeAccess,
 	hashRealtimeClientIp,
@@ -83,7 +83,8 @@ test('the client IP is hashed per app and never stored raw', async () => {
 
 test('kody.app.realtime.anonymous accepts only receive or two-way', () => {
 	const parse = (realtime: unknown) =>
-		packageAppDefinitionSchema.safeParse({ entry: 'app.ts', realtime }).success
+		getPackageAppDefinitionSchema().safeParse({ entry: 'app.ts', realtime })
+			.success
 	expect(parse(undefined)).toBe(true)
 	expect(parse({})).toBe(true)
 	expect(parse({ anonymous: 'receive' })).toBe(true)

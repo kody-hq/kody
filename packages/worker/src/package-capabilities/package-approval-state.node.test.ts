@@ -3,9 +3,10 @@ import {
 	finalStatesOf,
 } from '@kody-internal/shared/state-machine.ts'
 import { expect, test } from 'vitest'
-import { packageApprovalState } from './package-approval-state.ts'
+import { getPackageApprovalState } from './package-approval-state.ts'
 
 test('package approvals resolve once by approval or supersession', () => {
+	const packageApprovalState = getPackageApprovalState()
 	expect(canHandle(packageApprovalState, 'pending', 'APPROVE')).toBe(true)
 	expect(canHandle(packageApprovalState, 'pending', 'SUPERSEDE')).toBe(true)
 	expect(canHandle(packageApprovalState, 'approved', 'SUPERSEDE')).toBe(false)

@@ -3,7 +3,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { recordServerTiming } from '#worker/request-context.ts'
 import {
 	type AutomationExecution,
-	automationExecutionSchema,
+	getAutomationExecutionSchema,
 	parseAutomationExecution,
 } from '#worker/execution-contexts/automation-execution-schema.ts'
 import { isExecutionContextsEnabledFor } from '#worker/execution-contexts/flag.ts'
@@ -1512,7 +1512,7 @@ async function resolveWorkflowExecution(input: {
 			'workflows.create execution needs exportName: an execution context runs a package export, not inline code.',
 		)
 	}
-	const parsed = automationExecutionSchema.safeParse(input.raw)
+	const parsed = getAutomationExecutionSchema().safeParse(input.raw)
 	if (!parsed.success) {
 		throw new Error(
 			`workflows.create execution is invalid: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`,

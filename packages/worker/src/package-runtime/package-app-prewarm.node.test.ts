@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { packageAppDefinitionSchema } from '#worker/package-registry/types.ts'
+import { getPackageAppDefinitionSchema } from '#worker/package-registry/types.ts'
 import {
 	createPackageAppPrewarmHeader,
 	packageAppPrewarmHeader,
@@ -49,7 +49,10 @@ function serveManifest(prewarm?: boolean, commit = input.commit) {
 	loadManifest.mockResolvedValue({
 		manifest: {
 			kody: {
-				app: packageAppDefinitionSchema.parse({ entry: './app.ts', prewarm }),
+				app: getPackageAppDefinitionSchema().parse({
+					entry: './app.ts',
+					prewarm,
+				}),
 			},
 		},
 		source: { published_commit: commit },

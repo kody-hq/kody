@@ -4,7 +4,7 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
-import { kodyPackageDependencySchema } from '#worker/package-registry/types.ts'
+import { getKodyPackageDependencySchema } from '#worker/package-registry/types.ts'
 import { runPackageTransfer } from '#worker/package-transfer/run.ts'
 import {
 	orgTransferApplyInstanceId,
@@ -30,8 +30,8 @@ const redirectSchema = z.object({
 export const enablementTransferModeSchema = z.enum(['move', 'leave'])
 
 const dependencyRewriteSchema = z.object({
-	from: kodyPackageDependencySchema.max(256),
-	to: kodyPackageDependencySchema.max(256),
+	from: getKodyPackageDependencySchema().max(256),
+	to: getKodyPackageDependencySchema().max(256),
 })
 export const dependencyRewritesInput = z
 	.array(dependencyRewriteSchema)
@@ -346,7 +346,10 @@ export const adminPackageTransferCapability = defineDomainCapability(
 						requestUrl: ctx.callerContext.baseUrl,
 					})
 					const apply = args.mode === 'apply'
-					const actor = { userId: admin.stableUserId, username: admin.username }
+					const actor = {
+						userId: admin.stableUserId,
+						username: admin.username,
+					}
 					const packageIds = [...new Set(args.packageIds ?? [])]
 					if (!packageIds.length && !args.files)
 						throw new McpCallerError('Select packages, Files, or both.')

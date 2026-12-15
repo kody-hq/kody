@@ -8,7 +8,6 @@ import {
 	tokenizeCapabilityKeywords,
 } from '#mcp/capabilities/synthesized-domain.ts'
 import type { Capability, DomainSpec } from '#mcp/capabilities/types.ts'
-import { wrapDownstreamMcpToolResult } from '#mcp/downstream-mcp-result.ts'
 import { assertCredentialUsesDeclared } from '#worker/credentials/credential-need-enforcement.ts'
 import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
@@ -132,6 +131,8 @@ function createCapabilityFromTool(input: {
 			})
 			let wrapped: Record<string, unknown> | undefined
 			try {
+				const { wrapDownstreamMcpToolResult } =
+					await import('#mcp/downstream-mcp-result.ts')
 				await connection.callTool({
 					toolName: tool.name,
 					args: (args ?? {}) as Record<string, unknown>,

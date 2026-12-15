@@ -3,13 +3,15 @@ import {
 	parseState,
 } from '@kody-internal/shared/state-machine.ts'
 import {
-	packageApprovalState,
+	getPackageApprovalState,
 	type PackageApprovalStatus,
 } from './package-approval-state.ts'
 
 export type { PackageApprovalStatus } from './package-approval-state.ts'
 
-const resolveGuard = sqlSourcesOf(packageApprovalState, 'APPROVE', ['pending'])
+function resolveGuard() {
+	return sqlSourcesOf(getPackageApprovalState(), 'APPROVE', ['pending'])
+}
 
 /**
  * The owner approval queue for published packages (`package_approval_requests`).
@@ -71,7 +73,7 @@ function mapRow(row: Record<string, unknown>): PackageApprovalRequest {
 		pendingCommit: String(row['pending_commit']),
 		baseCommit: text('base_commit'),
 		details: readDetails(row['details_json']),
-		status: parseState(packageApprovalState, row['status']),
+		status: parseState(getPackageApprovalState(), row['status']),
 		requestedByUserId: text('requested_by_user_id'),
 		resolvedByUserId: text('resolved_by_user_id'),
 		createdAt: String(row['created_at']),
@@ -128,7 +130,7 @@ export async function enqueuePackageApprovalRequest(
 				`UPDATE package_approval_requests
 				SET status = 'superseded', resolved_at = ?
 				WHERE package_id = ? AND owner_user_id = ? AND reason = ?
-					AND status IN ${resolveGuard}`,
+					AND status IN ${resolveGuard()}`,
 			)
 			.bind(now, input.packageId, input.ownerUserId, input.reason),
 		db
@@ -318,7 +320,7 @@ export async function resolvePackageApprovalRequest(
 		.prepare(
 			`UPDATE package_approval_requests
 			SET status = ?, resolved_by_user_id = ?, resolved_at = ?
-			WHERE id = ? AND status IN ${resolveGuard}`,
+			WHERE id = ? AND status IN ${resolveGuard()}`,
 		)
 		.bind(
 			input.status,

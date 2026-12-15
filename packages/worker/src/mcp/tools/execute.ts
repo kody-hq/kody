@@ -67,12 +67,6 @@ import {
 	type ClaimWorkerDay,
 } from '#mcp/executor.ts'
 import { entitlementStructuredContent } from '#mcp/entitlement-metadata.ts'
-import {
-	defaultMcpContentLimitBytes,
-	extractMcpPassthrough,
-	limitMcpContentBlocks,
-	validateDownstreamMcpContentBlocks,
-} from '#mcp/downstream-mcp-result.ts'
 import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import { getInboundRequestSignal } from '#mcp/inbound-request-signal.ts'
 import {
@@ -1297,6 +1291,8 @@ async function runExecuteToolCallUnobserved(input: {
 						const settled = execution.then(
 							async (value) => {
 								if (input.mcpAgent && transportDetached && !value.error) {
+									const { extractMcpPassthrough } =
+										await import('#mcp/downstream-mcp-result.ts')
 									const passthrough = extractMcpPassthrough(value.result)
 									if (!passthrough?.isError) {
 										await scheduleFleetExecuteLastSuccess({
@@ -1630,6 +1626,12 @@ async function runExecuteToolCallUnobserved(input: {
 			})
 			const responseLimitBytes =
 				responseLimit ?? defaultExecutionResponseLimitBytes
+			const {
+				defaultMcpContentLimitBytes,
+				extractMcpPassthrough,
+				limitMcpContentBlocks,
+				validateDownstreamMcpContentBlocks,
+			} = await import('#mcp/downstream-mcp-result.ts')
 			const passthrough = extractMcpPassthrough(result.result)
 			const rawContent = passthrough?.content ?? null
 

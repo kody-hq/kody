@@ -11,7 +11,7 @@ import { defineDomainCapability } from '#mcp/capabilities/define-domain-capabili
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import {
-	automationExecutionSchema,
+	getAutomationExecutionSchema,
 	automationQueueDefaultMinutes,
 	automationQueueMaxMinutes,
 	parseAutomationExecution,
@@ -220,7 +220,7 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: targetSchema.extend({
-		execution: automationExecutionSchema.nullable(),
+		execution: getAutomationExecutionSchema().nullable(),
 	}),
 	async handler(args, ctx) {
 		const { execution, ...target } = args

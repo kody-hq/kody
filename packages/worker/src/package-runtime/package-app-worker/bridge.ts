@@ -1,5 +1,5 @@
 import {
-	packageAppSandboxBridgeMethods,
+	getPackageAppSandboxBridgeMethods,
 	type PackageAppSandboxBridgeMethod,
 } from '../package-app-bridge-methods.ts'
 import { packageAppRuntimeBindingName } from './contract.ts'
@@ -51,7 +51,7 @@ export type PackageContext = { packageId?: string } & Record<string, unknown>
 type BridgeCallInput = { op?: unknown; name?: unknown } | null | undefined
 
 const settledBridgeMethods = objectFreezeCaptured([
-	...packageAppSandboxBridgeMethods,
+	...getPackageAppSandboxBridgeMethods(),
 ])
 
 // Bridge calls go through settle() so a refusal comes back as a value and is
