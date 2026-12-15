@@ -22,7 +22,8 @@ import { fileStoreName, fileStoreRpc } from './client.ts'
 import { fileObjectReader, storageEndpoint } from './object-storage.ts'
 import { fileBlobKey } from './object-keys.ts'
 import * as Y from 'yjs'
-import { fileRoomRpc, type FileRoom } from './room.ts'
+import { fileRoomRpc } from './room-client.ts'
+import type { FileRoom } from './room.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,

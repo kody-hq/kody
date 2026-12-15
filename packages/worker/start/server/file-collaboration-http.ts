@@ -75,7 +75,7 @@ async function openPresentationAudience(
 	const revision = fileIdSchema
 		.optional()
 		.parse(url.searchParams.get('revision') ?? undefined)
-	const { fileRoomRpc } = await import('../../src/files/room.ts')
+	const { fileRoomRpc } = await import('../../src/files/room-client.ts')
 	if (token === presentationMemberAudienceToken) {
 		const [
 			{ withWebsiteRead },

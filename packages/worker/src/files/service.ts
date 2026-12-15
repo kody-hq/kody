@@ -20,7 +20,8 @@ import {
 	fileTreePermission,
 	loadFileAncestors,
 } from './tree-access.ts'
-import { fileRoomRpc, type FileSessionProof } from './room.ts'
+import { fileRoomRpc } from './room-client.ts'
+import type { FileSessionProof } from './room.ts'
 import type { CommentCommand } from '#universal/file-collaboration.ts'
 import { parseFileRange } from '#universal/file-assets.ts'
 import { fileBlobKey } from './object-keys.ts'

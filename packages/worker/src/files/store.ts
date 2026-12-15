@@ -31,7 +31,7 @@ import {
 	readFilesTransferAttempt,
 	type FilesTransferFence,
 } from './transfer-fence.ts'
-import { fileRoomRpc } from './room.ts'
+import { fileRoomRpc } from './room-client.ts'
 import { fileStoreRpc } from './client.ts'
 import { fileBlobPrefix, fileBlobKey as blobKey } from './object-keys.ts'
 import {

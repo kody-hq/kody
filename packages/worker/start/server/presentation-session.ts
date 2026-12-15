@@ -28,7 +28,7 @@ export const setWorkspacePresentationSession = createServerFn({
 	.handler(async ({ data }) => {
 		const [{ withWebsiteMutation }, { fileRoomRpc }] = await Promise.all([
 			import('./mutation-context.ts'),
-			import('../../src/files/room.ts'),
+			import('../../src/files/room-client.ts'),
 		])
 		return withWebsiteMutation(
 			{ scope: { orgSlug: data.orgSlug, requireMembership: false } },

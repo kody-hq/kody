@@ -1,5 +1,5 @@
 import { fileStoreRpc } from '#worker/files/client.ts'
-import { fileRoomRpc } from '#worker/files/room.ts'
+import { fileRoomRpc } from '#worker/files/room-client.ts'
 import { normalizeFileStorageQuota } from '#worker/files/quota.ts'
 import {
 	filesTransferFenceSeconds,

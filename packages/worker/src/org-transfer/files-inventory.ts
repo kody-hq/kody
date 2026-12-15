@@ -290,7 +290,7 @@ export async function reviewFilesInventory(input: {
 		if (projectedApplySteps() > filesWorkflowStepLimit) return budgetExceeded()
 		for (const { id, collaboration, trashedAt } of reviewed.items) {
 			if (!collaboration) continue
-			const { fileRoomRpc } = await import('#worker/files/room.ts')
+			const { fileRoomRpc } = await import('#worker/files/room-client.ts')
 			const room = fileRoomRpc(env, from, id)
 			let cursor: string | null = null
 			let complete = false

@@ -13,7 +13,7 @@ import { workspaceDirectoryMediaType } from '#universal/workspace-page.ts'
 import { fileStoreName, fileStoreRpc } from '#worker/files/client.ts'
 import { CommentLedger } from '#worker/files/comment-ledger.ts'
 import { fileBlobKey } from '#worker/files/object-keys.ts'
-import { fileRoomRpc } from '#worker/files/room.ts'
+import { fileRoomRpc } from '#worker/files/room-client.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { resolvePublicFileScope } from '#worker/files/public-links.ts'
 import {
