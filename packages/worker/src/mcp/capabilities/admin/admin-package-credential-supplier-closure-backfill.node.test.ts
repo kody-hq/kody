@@ -216,13 +216,35 @@ test('retry repairs the D1 revision after KV supplier repair succeeds but comple
 		counts: { updated: 1, errors: 0 },
 	})
 	const recovered = row.get()
-	expect(recovered).toMatchObject({ revision: expect.any(String), complete: 1 })
+	expect(recovered).toMatchObject({
+		revision: expect.any(String),
+		complete: 1,
+	})
 	expect(recovered?.revision).not.toBe(failed?.revision)
 	await expect(repair(false)).resolves.toMatchObject({
 		counts: { updated: 0, errors: 0 },
 	})
 	expect(row.get()).toEqual(recovered)
 	expect(put).toHaveBeenCalledTimes(2)
+	db.exec(
+		'UPDATE package_app_credential_needs_rollout SET enabled = 1, epoch = 1',
+	)
+	await expect(repair()).resolves.toMatchObject({ counts: { wouldUpdate: 1 } })
+	expect(row.get()).toEqual(recovered)
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 1, errors: 0 },
+	})
+	const refreshed = db
+		.prepare(
+			'SELECT epoch, revision, complete FROM package_app_credential_needs',
+		)
+		.get()
+	expect(refreshed).toMatchObject({ epoch: 1, complete: 1 })
+	expect(refreshed?.revision).not.toBe(recovered?.revision)
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 0, errors: 0 },
+	})
+	expect(put).toHaveBeenCalledTimes(3)
 })
 
 test('reports inherited omissions and potentially shared keys without rewriting either closure', async () => {

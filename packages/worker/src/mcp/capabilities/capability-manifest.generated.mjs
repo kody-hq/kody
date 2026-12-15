@@ -16903,7 +16903,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCredentialNeedsBackfill",
 					"domain": "admin",
-					"description": "Admin-only credential-needs backfill across retained package versions. First run dryRun to completion and report the aggregate counts. Apply fills missing closures from published source snapshots and refreshes D1 revisions for stored closures without a complete row. No snapshots or other package data are changed. Sum page counts until nextCursor is null. Start apply without a cursor, then use only apply cursors to continue. Verify with a new dry-run.",
+					"description": "Admin-only credential-needs backfill across retained package versions. Omit targets for all packages, or pass exact owner and package IDs. First run dryRun to completion and report aggregate counts. Apply fills missing closures from published source snapshots and refreshes D1 revisions from stored closures when the row is missing, incomplete, or from an older epoch. No snapshots or other package data are changed. Sum page counts until nextCursor is null. Start apply without a cursor and continue with apply cursors and the same targets.",
 					"keywords": [
 						"admin",
 						"credential needs",
@@ -16942,6 +16942,32 @@ export const capabilityManifest = {
 								"type": "integer",
 								"minimum": 1,
 								"maximum": 50
+							},
+							"targets": {
+								"description": "Exact stable owner IDs and saved package IDs. Omit to scan all packages.",
+								"minItems": 1,
+								"maxItems": 20,
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"ownerId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256
+										},
+										"packageId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 256
+										}
+									},
+									"required": [
+										"ownerId",
+										"packageId"
+									],
+									"additionalProperties": false
+								}
 							}
 						},
 						"additionalProperties": false
@@ -17004,7 +17030,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminCredentialNeedsBackfillInput = {\n\t/** Defaults to dryRun. */\n\tmode?: \"dryRun\" | \"apply\"\n\t/** Opaque nextCursor returned by this mode. */\n\tcursor?: string\n\t/** Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10. */\n\tlimit?: number\n}",
+					"inputTypeDefinition": "type AdminCredentialNeedsBackfillInput = {\n\t/** Defaults to dryRun. */\n\tmode?: \"dryRun\" | \"apply\"\n\t/** Opaque nextCursor returned by this mode. */\n\tcursor?: string\n\t/** Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10. */\n\tlimit?: number\n\t/** Exact stable owner IDs and saved package IDs. Omit to scan all packages. */\n\ttargets?: Array<{\n\townerId: string\n\tpackageId: string\n}>\n}",
 					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
 				},
 				{

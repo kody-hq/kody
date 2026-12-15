@@ -16,8 +16,13 @@ RETURNING epoch;
 
 One returned row confirms activation. A repeated activation while enabled does
 not advance the epoch. Rows written before activation, including rows marked
-complete by dual writers during a mixed deployment, are not eligible. Republish
-or repair a package to write its closure in the active epoch.
+complete by dual writers during a mixed deployment, are not eligible until
+refreshed. Run `adminCredentialNeedsBackfill` with `mode: "apply"` and
+`targets: [{ ownerId, packageId }]` (stable IDs) for a targeted refresh, or omit
+`targets` for all retained published versions. Continue with the same targets
+and each returned `nextCursor` until it is null. Confirm no page reports
+failures. Existing stored KV closures are used to write a new revision in the
+active epoch; already-complete rows in that epoch are not rewritten.
 
 Before rolling back **any** writer, execute:
 

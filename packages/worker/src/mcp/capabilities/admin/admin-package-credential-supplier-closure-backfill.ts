@@ -4,7 +4,7 @@ import { packageSourceFiles } from '#worker/credentials/credential-needs-closure
 import { readStoredCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import {
-	hasCompletePublishedCredentialNeeds,
+	hasCurrentPublishedCredentialNeeds,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -172,7 +172,7 @@ async function repairVersion({
 	}
 	if (patch.size === 0) {
 		const complete = await attempt(() =>
-			hasCompletePublishedCredentialNeeds(input),
+			hasCurrentPublishedCredentialNeeds(input),
 		)
 		if (complete.kind === 'failure') return 'closureReadError'
 		if (complete.value) return 'skipped'
@@ -181,7 +181,7 @@ async function repairVersion({
 			writePublishedCredentialNeeds({
 				...input,
 				needs: raw,
-				refreshIncomplete: true,
+				refreshStale: true,
 			}),
 		)
 		if (write.kind === 'failure') return 'writeError'
