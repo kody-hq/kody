@@ -190,7 +190,15 @@ export async function listPageBacklinks(
 	const { sourceIds, nextCursor } = await s.store.pageBacklinks(
 		s.request.org.id,
 		fileId,
-		[new URL(path, getAppBaseUrl(ctx)).href],
+		[
+			new URL(
+				path,
+				getAppBaseUrl({
+					env: ctx.env,
+					requestUrl: ctx.callerContext.baseUrl,
+				}),
+			).href,
+		],
 		readablePages.map(({ id }) => id),
 		cursor,
 	)
