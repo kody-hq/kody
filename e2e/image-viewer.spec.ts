@@ -143,6 +143,8 @@ for (const { layout, width, height } of [
 		await page.keyboard.press('Tab')
 		await expect(viewport).toBeFocused()
 		await page.keyboard.press('f')
+		// The browser can deliver Escape's close event after the dialog reopens.
+		await dialog.dispatchEvent('close', { bubbles: false })
 		await expect(
 			dialog.getByRole('region', { name: 'Image viewer' }),
 		).toBeFocused()
