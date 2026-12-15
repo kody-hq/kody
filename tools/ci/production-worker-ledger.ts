@@ -5,6 +5,11 @@ import { setTimeout } from 'node:timers/promises'
 import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import {
+	frontRouteOwner,
+	runtimeRouteOwner,
+} from './package-app-wildcard-route.ts'
+import { cloudflareApiRequest } from './resource-utils.ts'
+import {
 	promoteWorkerVersion,
 	readLiveWorkerVersion,
 } from './split-worker-deploy.ts'
@@ -185,10 +190,105 @@ async function checkLivePackageAppLimiter() {
 	}
 }
 
+type FrontBinding = {
+	name: string
+	type: string
+	text?: string
+	service?: string
+	entrypoint?: string
+}
+
+function readWildcardOwner() {
+	const result = spawnSync(
+		process.execPath,
+		['tools/ci/package-app-wildcard-route.ts', 'read'],
+		{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] },
+	)
+	const owner = result.stdout?.trim()
+	if (
+		result.status !== 0 ||
+		(owner !== runtimeRouteOwner && owner !== frontRouteOwner)
+	)
+		throw new Error('Could not verify the live package-app wildcard owner.')
+	return owner
+}
+
+async function readServingFrontBindings(account: {
+	accountId: string
+	apiToken: string
+}) {
+	const pathname = `/workers/scripts/${frontRouteOwner}`
+	const { result: history } = await cloudflareApiRequest<{
+		deployments: Array<{
+			versions: Array<{ version_id: string; percentage: number }>
+		}>
+	}>({ ...account, pathname: pathname + '/deployments' })
+	const versions = history?.deployments?.[0]?.versions
+	const live = versions?.[0]
+	if (
+		versions?.length !== 1 ||
+		live?.percentage !== 100 ||
+		!versionId.test(live.version_id)
+	)
+		throw new Error(
+			'Expected a single package-app front version serving 100% of traffic.',
+		)
+	const { result: version } = await cloudflareApiRequest<{
+		id: string
+		resources?: { bindings?: Array<FrontBinding> }
+	}>({ ...account, pathname: pathname + '/versions/' + live.version_id })
+	if (
+		version?.id !== live.version_id ||
+		!Array.isArray(version.resources?.bindings)
+	)
+		throw new Error('Could not verify the serving package-app front bindings.')
+	return version.resources.bindings
+}
+
+export async function assertRollbackRuntimeCompatibility(input: {
+	liveRuntime: string
+	targetRuntime: string
+	readWildcardOwner: () => typeof runtimeRouteOwner | typeof frontRouteOwner
+	readFrontBindings: () => Promise<Array<FrontBinding>>
+	readRecords: () => Iterable<ReleaseRecord>
+}) {
+	if (
+		input.targetRuntime === input.liveRuntime ||
+		input.readWildcardOwner() === runtimeRouteOwner
+	)
+		return
+	const bindings = await input.readFrontBindings()
+	const runtime = bindings.find(({ name }) => name === 'RUNTIME_WORKER')
+	if (!runtime) return
+	const commit = bindings.find(
+		({ name, type }) => name === 'APP_COMMIT_SHA' && type === 'plain_text',
+	)?.text
+	// The front is released only after the successful tuple for its commit is recorded.
+	if (
+		runtime.type === 'service' &&
+		runtime.service === releaseWorkerNames.runtime &&
+		runtime.entrypoint === 'RuntimeWorkerService' &&
+		commit &&
+		gitOid.test(commit)
+	) {
+		for (const entry of input.readRecords()) {
+			if (entry.commit !== commit) continue
+			if (readLedgerTuple(entry.versions).runtime === input.targetRuntime)
+				return
+		}
+	}
+	throw new Error(
+		'Cannot roll back kody-runtime: the serving package-app front calls RUNTIME_WORKER, and the target runtime version was not recorded for that front release. Use a coordinated production Deploy to restore a compatible release.',
+	)
+}
+
 async function rollback() {
+	const { CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: apiToken } =
+		process.env
 	if (
 		process.env.PRODUCTION_WORKER_OPERATION !== 'rollback' ||
-		!process.env.CLOUDFLARE_API_TOKEN
+		!accountId ||
+		!apiToken
 	)
 		throw new Error(
 			'Rollback must run in the approved production Worker operations job.',
@@ -206,12 +306,13 @@ async function rollback() {
 			),
 		),
 	)
-	const records = git(['rev-list', '--first-parent', tip]).split('\n')
+	const oids = git(['rev-list', '--first-parent', tip]).split('\n')
+	function* readRecords() {
+		for (const oid of oids)
+			yield JSON.parse(git(['show', `${oid}:release.json`])) as ReleaseRecord
+	}
 	let target: VersionTuple | undefined
-	for (const oid of records) {
-		const entry = JSON.parse(
-			git(['show', `${oid}:release.json`]),
-		) as ReleaseRecord
+	for (const entry of readRecords()) {
 		target = selectRollbackTuple([readLedgerTuple(entry.versions)], live)
 		if (target) break
 	}
@@ -219,6 +320,13 @@ async function rollback() {
 		throw new Error(
 			'No previously verified tuple differs from the live versions.',
 		)
+	await assertRollbackRuntimeCompatibility({
+		liveRuntime: live.runtime,
+		targetRuntime: target.runtime,
+		readWildcardOwner,
+		readFrontBindings: () => readServingFrontBindings({ accountId, apiToken }),
+		readRecords,
+	})
 	for (const [index, worker] of releaseWorkers.entries()) {
 		if (index > 0) await setTimeout(2_000)
 		const result = await promoteWorkerVersion({
