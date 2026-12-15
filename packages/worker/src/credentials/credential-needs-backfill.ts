@@ -178,6 +178,7 @@ export async function runCredentialNeedsBackfill(input: {
 	for (const row of page) {
 		const artifact = {
 			env,
+			userId: row.user_id,
 			sourceId: row.source_id,
 			publishedCommit: row.published_commit,
 		}

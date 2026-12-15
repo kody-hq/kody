@@ -4,6 +4,7 @@ import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
+import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	createPromiseLruCacheByBinding,
 	packageArtifactCacheBudget,
@@ -368,14 +369,59 @@ export function buildPublishedCredentialNeedsKvKey(input: {
 
 export async function writePublishedCredentialNeeds(input: {
 	env: Env
+	userId?: string
 	sourceId: string
 	publishedCommit: string
 	needs: unknown
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	const key = buildPublishedCredentialNeedsKvKey(input)
-	await putPublishedPayload(kv, key, JSON.stringify(input.needs))
+	const payload = JSON.stringify(input.needs)
+	const { APP_DB: db } = input.env
+	let revision: string | undefined
+	if (input.userId) {
+		const scope = [input.userId, input.sourceId, input.publishedCommit] as const
+		if (new TextEncoder().encode(payload).byteLength > 1_048_576) {
+			await db
+				.prepare(
+					`DELETE FROM package_app_credential_needs
+					WHERE org_id = ?1 AND source_id = ?2 AND published_commit = ?3`,
+				)
+				.bind(...scope)
+				.run()
+		} else {
+			revision = crypto.randomUUID()
+			await db
+				.prepare(
+					`INSERT INTO package_app_credential_needs
+						(org_id, package_id, source_id, published_commit, epoch, revision, payload_json, complete)
+					SELECT source.user_id, package.id, source.id, ?3,
+						rollout.epoch, ?4, ?5, 0
+					FROM entity_sources source
+					JOIN saved_packages package ON package.id = source.entity_id
+						AND package.source_id = source.id AND package.user_id = source.user_id${andLiveDeletedAtSql('package')}
+					JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
+					WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
+						${andLiveDeletedAtSql('source')}
+					ON CONFLICT (org_id, package_id, source_id, published_commit) DO UPDATE
+					SET epoch = excluded.epoch, revision = excluded.revision,
+						payload_json = excluded.payload_json, complete = 0`,
+				)
+				.bind(...scope, revision, payload)
+				.run()
+		}
+	}
+	await putPublishedPayload(kv, key, payload)
 	packageAppCredentialNeedsCache.for(kv).delete(key)
+	if (revision) {
+		await db
+			.prepare(
+				`UPDATE package_app_credential_needs SET complete = 1
+				WHERE org_id = ? AND source_id = ? AND published_commit = ? AND revision = ?`,
+			)
+			.bind(input.userId, input.sourceId, input.publishedCommit, revision)
+			.run()
+	}
 }
 
 /** The stored closure as written, or null when that publish stored none. */

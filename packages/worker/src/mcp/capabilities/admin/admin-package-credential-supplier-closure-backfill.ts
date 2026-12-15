@@ -24,7 +24,12 @@ import {
 	parseSupplierInventoryManifest,
 } from './credential-supplier-inventory-counts.ts'
 
-type Version = { env: Env; sourceId: string; publishedCommit: string }
+type Version = {
+	env: Env
+	userId: string
+	sourceId: string
+	publishedCommit: string
+}
 
 const maxBackfillSourceBytes = 16 * 1024 * 1024
 
@@ -258,7 +263,7 @@ async function backfillPage(
 	{ cursor, limit, dryRun }: { cursor: number; limit: number; dryRun: boolean },
 ) {
 	const { results } = await env.APP_DB.prepare(
-		`SELECT s.id AS source_id, s.published_commit, s.serving_commit
+		`SELECT s.id AS source_id, s.user_id, s.published_commit, s.serving_commit
 			FROM saved_packages p
 			JOIN entity_sources s ON s.id = p.source_id
 				AND s.user_id = p.user_id AND s.entity_kind = 'package'
@@ -268,6 +273,7 @@ async function backfillPage(
 		.bind(limit + 1, cursor)
 		.all<{
 			source_id: string
+			user_id: string
 			published_commit: string
 			serving_commit: string | null
 		}>()
@@ -290,7 +296,12 @@ async function backfillPage(
 			counts.scanned++
 			const inspected = await attempt(() =>
 				inspectVersion(
-					{ env, sourceId: row.source_id, publishedCommit },
+					{
+						env,
+						userId: row.user_id,
+						sourceId: row.source_id,
+						publishedCommit,
+					},
 					dryRun,
 				),
 			)

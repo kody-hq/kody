@@ -1002,6 +1002,7 @@ export async function storePublishedCredentialNeeds(input: {
 	try {
 		const artifact = {
 			env: input.env,
+			userId: input.source.user_id,
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
 		}
