@@ -2,6 +2,7 @@ import { readStoredOrgPermissions } from '@kody-internal/shared/org-permissions.
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { CredentialDirectGrant } from '#universal/credentials-list.ts'
 import { isAuthorized } from '#worker/authorization/authorize.ts'
+import { inactiveProfileChains } from '#worker/profiles/store.ts'
 import {
 	credentialPermissionFamily,
 	credentialResource,
@@ -41,7 +42,7 @@ export async function loadCredentialDirectGrants(input: {
 					WHEN 'profile' THEN p.name
 					WHEN 'org' THEN 'Everyone in ' || COALESCE(NULLIF(TRIM(o.display_name), ''), o.slug)
 				END AS subjectLabel,
-				gp.permission
+				p.id AS profileId, gp.permission
 			FROM grants g
 			JOIN grant_permissions gp ON gp.grant_id = g.id
 			JOIN orgs o ON o.id = g.org_id AND o.deleted_at IS NULL
@@ -60,11 +61,25 @@ export async function loadCredentialDirectGrants(input: {
 			id: string
 			subjectType: CredentialDirectGrant['subjectType']
 			subjectLabel: string
+			profileId: string | null
 			preset: CredentialDirectGrant['preset'] | 'read'
 			permission: string
 		}>()
+	const inactive = await inactiveProfileChains(db, {
+		orgId: null,
+		profileIds: [...new Set(results.flatMap((row) => row.profileId ?? []))],
+		now,
+	})
 	const grants = new Map<string, CredentialDirectGrant>()
-	for (const { id, subjectType, subjectLabel, preset, permission } of results) {
+	for (const {
+		id,
+		subjectType,
+		subjectLabel,
+		profileId,
+		preset,
+		permission,
+	} of results) {
+		if (profileId && inactive.has(profileId)) continue
 		let grant = grants.get(id)
 		if (!grant) {
 			grant = {

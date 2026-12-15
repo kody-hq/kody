@@ -50,6 +50,30 @@ export async function loadProfileChain(
 	return result.results
 }
 
+/** Find profiles with a revoked or expired ancestor, including themselves. */
+export async function inactiveProfileChains(
+	db: D1Database,
+	input: { orgId: string | null; profileIds: Array<string>; now: string },
+): Promise<Set<string>> {
+	if (input.profileIds.length === 0) return new Set()
+	const result = await db
+		.prepare(
+			`WITH RECURSIVE walk(start_id, org_id, parent_profile_id, revoked_at, expires_at) AS (
+			   SELECT id, org_id, parent_profile_id, revoked_at, expires_at FROM profiles
+			   WHERE id IN (SELECT value FROM json_each(?)) AND (? IS NULL OR org_id = ?)
+			   UNION ALL
+			   SELECT w.start_id, p.org_id, p.parent_profile_id, p.revoked_at, p.expires_at
+			   FROM profiles p JOIN walk w ON p.id = w.parent_profile_id AND p.org_id = w.org_id
+			 )
+			 SELECT DISTINCT start_id FROM walk
+			 WHERE revoked_at IS NOT NULL
+			    OR (expires_at IS NOT NULL AND expires_at <= ?)`,
+		)
+		.bind(JSON.stringify(input.profileIds), input.orgId, input.orgId, input.now)
+		.all<{ start_id: string }>()
+	return new Set(result.results.map((row) => row.start_id))
+}
+
 export async function listProfileRows(
 	db: D1Database,
 	input: { orgId: string; actingUserId: string | null },

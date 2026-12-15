@@ -57,11 +57,13 @@ function setup() {
 		} = {},
 	) => {
 		sqlite
-			.prepare(`
+			.prepare(
+				`
 			INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type,
 				subject_id, preset, created_by_user_id, created_at, updated_at, expires_at, deleted_at)
 			VALUES (?, ?, 'credential', ?, ?, ?, ?, 'owner', '2025-01-01', '2025-01-01', ?, ?)
-		`)
+		`,
+			)
 			.run(
 				id,
 				extra.org ?? 'acme',
@@ -95,7 +97,7 @@ function setup() {
 			}),
 			credentialId,
 		})
-	return { grant, read }
+	return { sqlite, grant, read }
 }
 
 test('reads live direct grant subjects and levels for the selected credential and org', async () => {
@@ -159,4 +161,34 @@ test('only credential access managers, Owners and Admins can see direct grants',
 	expect(await read('manager', 'member')).toEqual(ownerGrants)
 	expect(await read('admin', 'admin')).toEqual(ownerGrants)
 	expect(await read('owner', 'owner', 'other-cred')).toEqual([])
+})
+
+test('only profiles with active ancestors are listed', async () => {
+	const { sqlite, grant, read } = setup()
+	sqlite.exec(`
+		INSERT INTO profiles (id, org_id, acting_user_id, name, depth, revoked_at,
+			created_by_user_id, created_at, updated_at)
+		VALUES ('revoked-ci', 'acme', 'owner', 'Revoked agent', 1, '2025-01-01',
+			'owner', '2025-01-01', '2025-01-01');
+		INSERT INTO profiles (id, org_id, acting_user_id, parent_profile_id, name, depth,
+			created_by_user_id, created_at, updated_at)
+		VALUES ('active-child', 'acme', 'owner', 'ci', 'Active child', 2,
+			       'owner', '2025-01-01', '2025-01-01'),
+		       ('expired-child', 'acme', 'owner', 'expired-ci', 'Expired parent child', 2,
+			       'owner', '2025-01-01', '2025-01-01'),
+		       ('revoked-child', 'acme', 'owner', 'revoked-ci', 'Revoked parent child', 2,
+			       'owner', '2025-01-01', '2025-01-01'),
+		       ('revoked-grandchild', 'acme', 'owner', 'revoked-child', 'Revoked grandparent child', 3,
+			       'owner', '2025-01-01', '2025-01-01');
+	`)
+	for (const profile of [
+		'active-child',
+		'expired-child',
+		'revoked-grandchild',
+	]) {
+		grant(profile, 'profile', profile, null, ['secret:use'])
+	}
+	expect((await read('owner', 'owner'))?.map((row) => row.id)).toEqual([
+		'active-child',
+	])
 })
