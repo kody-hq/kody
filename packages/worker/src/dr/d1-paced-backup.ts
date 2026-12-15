@@ -71,6 +71,7 @@ import {
 	publishPacedD1NightManifest,
 	sealPacedD1SourceNight,
 	sealPacedD1WalkTable,
+	type PacedD1TableSealMetrics,
 	type PacedD1SealTickProgress,
 } from '#worker/dr/d1-paced-backup-seal.ts'
 
@@ -152,9 +153,11 @@ type LaneProgress = {
 	schemaVersion: typeof pacedD1BackupSchemaVersion
 	day: string
 	nextSourceIndex: number
+	bonusSource?: string
 }
 
 type WalkProgress = PacedD1ProgressCursor & {
+	partDigests?: Array<{ data: string; index: string }>
 	sealedTables?: Array<string>
 	readyManifestSha256?: string
 	readyManifestText?: string
@@ -187,6 +190,20 @@ type PacedD1WalkTickProgress = {
 		| 'd1-backoff'
 		| 'stop-requested'
 		| null
+}
+
+type PacedD1TableTickSummary = PacedD1TableSealMetrics & {
+	rowsRead: number
+	pages: number
+	initialPageSize: number | null
+	finalPageSize: number | null
+	nextPageSize: number | null
+	bytesStaged: number
+	partsStaged: number
+	queryMs: number
+	walkMs: number
+	stagingMs: number
+	finalizeMs: number
 }
 
 export type D1PacedBackupTickResult = {
@@ -244,7 +261,7 @@ function pacedD1LaneProgressKey(day: string) {
  * `d1PacedBackupPartMaxBytes` at a page boundary, then `clear()`.
  *
  * `finalize()` hashes only the residual buffer (normally empty after a flush).
- * Full table digests come from `finalizeTableParts` over part objects.
+ * Full table digests come from `finalizeTableParts` over checkpointed digests.
  */
 function createTickTableWriter(): PacedD1TableArtifactWriter & {
 	data: string
@@ -342,18 +359,48 @@ async function flushTablePart(input: {
 }
 
 /**
- * Hash part files into a staging parts-pointer. Always keeps parts only —
- * never assembles a monolithic TSV (that doubled peak memory and OOMed
- * catch-up/seal ticks on large APP/AUDIT tables).
+ * Backfill digests for checkpoints written before part digests were saved.
  */
+async function readLegacyPartDigest(input: {
+	s3: DrBackupS3Client
+	day: string
+	databaseName: string
+	table: string
+	partIndex: number
+}): Promise<NonNullable<WalkProgress['partDigests']>[number]> {
+	const readDigest = async (key: string) => {
+		const bytes = await input.s3.getBytes(key)
+		if (!bytes) throw new Error(`paced D1 missing staging part ${key}`)
+		return sha256HexOfBytes(bytes)
+	}
+	return {
+		data: await readDigest(
+			pacedD1StagingDataPartKey(
+				input.day,
+				input.databaseName,
+				input.table,
+				input.partIndex,
+			),
+		),
+		index: await readDigest(
+			pacedD1StagingIndexPartKey(
+				input.day,
+				input.databaseName,
+				input.table,
+				input.partIndex,
+			),
+		),
+	}
+}
+
 async function finalizeTableParts(input: {
 	s3: DrBackupS3Client
 	day: string
 	databaseName: string
 	table: string
-	partCount: number
+	partDigests: NonNullable<WalkProgress['partDigests']>
 }): Promise<{ dataSha256: string; indexSha256: string }> {
-	if (input.partCount <= 0) {
+	if (input.partDigests.length === 0) {
 		await Promise.all([
 			input.s3.put(
 				pacedD1StagingDataKey(input.day, input.databaseName, input.table),
@@ -370,48 +417,15 @@ async function finalizeTableParts(input: {
 		return { dataSha256: empty, indexSha256: empty }
 	}
 
-	const dataPartDigests: Array<string> = []
-	const indexPartDigests: Array<string> = []
-
-	for (let partIndex = 0; partIndex < input.partCount; partIndex += 1) {
-		// Sequential fetches: one part body in memory at a time.
-		const dataBytes = await input.s3.getBytes(
-			pacedD1StagingDataPartKey(
-				input.day,
-				input.databaseName,
-				input.table,
-				partIndex,
-			),
-		)
-		if (!dataBytes) {
-			throw new Error(
-				`paced D1 missing staging data part ${partIndex} for ${input.databaseName}.${input.table}`,
-			)
-		}
-		dataPartDigests.push(await sha256HexOfBytes(dataBytes))
-
-		const indexBytes = await input.s3.getBytes(
-			pacedD1StagingIndexPartKey(
-				input.day,
-				input.databaseName,
-				input.table,
-				partIndex,
-			),
-		)
-		if (!indexBytes) {
-			throw new Error(
-				`paced D1 missing staging index part ${partIndex} for ${input.databaseName}.${input.table}`,
-			)
-		}
-		indexPartDigests.push(await sha256HexOfBytes(indexBytes))
-	}
+	const dataPartDigests = input.partDigests.map(({ data }) => data)
+	const indexPartDigests = input.partDigests.map(({ index }) => index)
 
 	const dataSha256 = await sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
 	const indexSha256 = await sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
 	const pointer = `${JSON.stringify({
 		schemaVersion: pacedD1BackupSchemaVersion,
 		kind: 'paced-d1-parts',
-		partCount: input.partCount,
+		partCount: input.partDigests.length,
 		dataSha256,
 		indexSha256,
 		dataPartDigests,
@@ -664,6 +678,21 @@ async function loadProgress(
 			JSON.parse(raw.text),
 		)
 		if (
+			progress.partDigests !== undefined &&
+			(progress.currentTable === null ||
+				!Array.isArray(progress.partDigests) ||
+				progress.partDigests.length > progress.partCount ||
+				!progress.partDigests.every(
+					(part) =>
+						part &&
+						typeof part.data === 'string' &&
+						typeof part.index === 'string' &&
+						/^[0-9a-f]{64}$/.test(part.data) &&
+						/^[0-9a-f]{64}$/.test(part.index),
+				))
+		)
+			throw new Error('invalid paced D1 staging part digests')
+		if (
 			progress.walkComplete !== undefined &&
 			(progress.walkComplete !== true || progress.currentTable !== null)
 		)
@@ -733,7 +762,10 @@ async function loadLaneProgress(
 			if (
 				parsed.schemaVersion === pacedD1BackupSchemaVersion &&
 				parsed.day === day &&
-				Number.isSafeInteger(parsed.nextSourceIndex)
+				Number.isSafeInteger(parsed.nextSourceIndex) &&
+				parsed.nextSourceIndex >= 0 &&
+				(parsed.bonusSource === undefined ||
+					typeof parsed.bonusSource === 'string')
 			) {
 				return parsed
 			}
@@ -983,6 +1015,7 @@ async function workSourceTick(input: {
 	walkerOpts?: Partial<PacedD1WalkerOptions>
 	partMaxBytes?: number
 	tickByteBudget: number
+	tableSummary: (table: string) => PacedD1TableTickSummary
 }): Promise<{
 	timeBudgetExhausted: boolean
 	tablesCompleted: number
@@ -990,6 +1023,7 @@ async function workSourceTick(input: {
 	nightSealed: boolean
 	sealProgress?: PacedD1SealTickProgress
 	walkProgress: PacedD1WalkTickProgress
+	sealBacklog?: boolean
 }> {
 	let tablesCompleted = 0
 	let manifestWritten = false
@@ -1070,6 +1104,7 @@ async function workSourceTick(input: {
 			day: input.day,
 			startedAtMs: input.startedAtMs,
 			timeBudgetMs: input.sealTimeBudgetMs,
+			tableMetrics: input.tableSummary,
 		})
 		walkProgress.currentTable = sealProgress.table
 		if (!complete) walkProgress.yieldReason = 'seal-wall-budget'
@@ -1080,6 +1115,7 @@ async function workSourceTick(input: {
 			nightSealed: complete,
 			sealProgress,
 			walkProgress,
+			sealBacklog: !complete,
 		}
 	}
 
@@ -1119,7 +1155,7 @@ async function workSourceTick(input: {
 		(table) => table.name === progress.currentTable,
 	)
 	if (
-		progress.currentTable &&
+		progress.currentTable !== null &&
 		(!currentTable ||
 			((currentTable.keyKind === 'primary' ||
 				progress.currentTableSchemaHash !== undefined) &&
@@ -1136,6 +1172,7 @@ async function workSourceTick(input: {
 			partialCount: 0,
 			partialChecksum: '0000000000000000',
 			partCount: 0,
+			partDigests: undefined,
 			prevIndexPart: 0,
 			revision: progress.revision + 1,
 		}
@@ -1155,6 +1192,7 @@ async function workSourceTick(input: {
 			stagedTableManifest,
 			startedAtMs: input.startedAtMs,
 			timeBudgetMs: input.sealTimeBudgetMs,
+			tableMetrics: input.tableSummary,
 		})
 		if (complete) sealedTables.add(table)
 		sealProgress = {
@@ -1189,6 +1227,7 @@ async function workSourceTick(input: {
 		nightSealed,
 		sealProgress,
 		walkProgress: { ...walkProgress, yieldReason, currentTable },
+		sealBacklog: sealedTables.size < progress.completedTables.length,
 	})
 	for (const table of progress.completedTables) {
 		if (sealedTables.has(table)) continue
@@ -1218,6 +1257,7 @@ async function workSourceTick(input: {
 			partialCount: 0,
 			partialChecksum: '0000000000000000',
 			partCount: 0,
+			partDigests: undefined,
 			prevIndexPart: 0,
 			revision: progress.revision + 1,
 		}
@@ -1235,7 +1275,7 @@ async function workSourceTick(input: {
 	}
 
 	const pickNext = (): PacedD1DiscoveredTable | null => {
-		if (progress.currentTable) {
+		if (progress.currentTable !== null) {
 			return (
 				remainingTables.find((table) => table.name === progress.currentTable) ??
 				null
@@ -1244,20 +1284,28 @@ async function workSourceTick(input: {
 		return remainingTables[0] ?? null
 	}
 
-	while (true) {
-		const table = pickNext()
+	const remainingBudget = () => {
 		const elapsed = budgetElapsed()
 		const walkBudgetLeft =
 			input.timeBudgetMs -
 			(elapsed - input.priorSealElapsedMs - (sealProgress?.elapsedMs ?? 0))
 		const sealBudgetLeft = input.sealTimeBudgetMs - elapsed
-		const budgetLeft = Math.min(walkBudgetLeft, sealBudgetLeft)
-		const wallYieldReason =
-			walkBudgetLeft < sealBudgetLeft ? 'walk-wall-budget' : 'seal-wall-budget'
-		if (table && budgetLeft <= 0) {
+		return {
+			ms: Math.min(walkBudgetLeft, sealBudgetLeft),
+			reason:
+				walkBudgetLeft < sealBudgetLeft
+					? ('walk-wall-budget' as const)
+					: ('seal-wall-budget' as const),
+		}
+	}
+
+	while (true) {
+		const table = pickNext()
+		let budget = remainingBudget()
+		if (table && budget.ms <= 0) {
 			await persistProgress(input.s3, progress)
 			await persistNightMeta(input.s3, meta)
-			return yieldTick(wallYieldReason, table.name)
+			return yieldTick(budget.reason, table.name)
 		}
 
 		if (!table) {
@@ -1328,7 +1376,28 @@ async function workSourceTick(input: {
 		const walkCompletePendingFinalize =
 			sameTable && !hasCursor && progress.partCount > 0
 		const resuming = hasCursor
+		const summary = input.tableSummary(table.name)
 		let partCount = sameTable ? progress.partCount : 0
+		const partDigests = [...(sameTable ? (progress.partDigests ?? []) : [])]
+		if (partDigests.length < partCount) {
+			const started = Date.now()
+			while (partDigests.length < partCount && remainingBudget().ms > 0) {
+				partDigests.push(
+					await readLegacyPartDigest({
+						s3: input.s3,
+						day: input.day,
+						databaseName: input.source.name,
+						table: table.name,
+						partIndex: partDigests.length,
+					}),
+				)
+			}
+			progress = { ...progress, partDigests }
+			await persistProgress(input.s3, progress)
+			summary.finalizeMs += Date.now() - started
+			budget = remainingBudget()
+			if (budget.ms <= 0) return yieldTick(budget.reason, table.name)
+		}
 		const writer = createTickTableWriter()
 		const resumePrevIndexPart = resuming ? progress.prevIndexPart : 0
 		let prevIndex: PrevIndexReader | null = null
@@ -1351,8 +1420,13 @@ async function workSourceTick(input: {
 			persistMode: 'resume' | 'walk-complete',
 		) => {
 			if (writer.isEmpty()) return
+			const started = Date.now()
 			// Single oversized row: still flush alone so the buffer clears.
 			const partBytes = writer.bufferedBytes
+			const digest = {
+				data: await sha256HexOfText(writer.data),
+				index: await sha256HexOfText(writer.index),
+			}
 			await flushTablePart({
 				s3: input.s3,
 				day: input.day,
@@ -1363,6 +1437,7 @@ async function workSourceTick(input: {
 				index: writer.index,
 			})
 			partCount += 1
+			partDigests.push(digest)
 			tickBytesFlushed += partBytes
 			walkProgress.bytesStaged += partBytes
 			writer.clear()
@@ -1384,23 +1459,28 @@ async function workSourceTick(input: {
 				partialUpserts: cursor.upserts,
 				partialDeletes: cursor.deletes,
 				partCount,
+				partDigests,
 				prevIndexPart: persistMode === 'walk-complete' ? 0 : prevIndexPart(),
 				revision: progress.revision + 1,
 			}
 			await persistProgress(input.s3, progress)
+			summary.partsStaged += 1
+			summary.bytesStaged += partBytes
 			await persistNightMeta(input.s3, meta)
+			summary.stagingMs += Date.now() - started
 			if (tickBytesFlushed >= tickByteBudget) {
 				stopForByteBudget = true
 			}
 		}
 
 		if (walkCompletePendingFinalize) {
+			const started = Date.now()
 			const hashes = await finalizeTableParts({
 				s3: input.s3,
 				day: input.day,
 				databaseName: input.source.name,
 				table: table.name,
-				partCount,
+				partDigests,
 			})
 			const selCols = pacedD1WalkColumns(table)
 			const tableManifest: PacedD1TableManifest = {
@@ -1428,6 +1508,7 @@ async function workSourceTick(input: {
 				stagedTableManifest,
 				{ contentType: 'application/json' },
 			)
+			summary.finalizeMs += Date.now() - started
 			if (!(await completeTable(table.name, stagedTableManifest)))
 				return yieldTick('seal-wall-budget', table.name)
 			continue
@@ -1437,6 +1518,8 @@ async function workSourceTick(input: {
 		let pageSize = sameTable
 			? progress.pageSize
 			: (hostWalkerOpts.minPage ?? 50)
+		summary.initialPageSize = pageSize
+		const walkStarted = Date.now()
 		const result = await walkPacedD1Table({
 			db: input.db as PacedD1Database,
 			table,
@@ -1471,12 +1554,13 @@ async function workSourceTick(input: {
 				: undefined,
 			opts: {
 				...hostWalkerOpts,
-				budgetMs: hostWalkerOpts.budgetMs ?? budgetLeft,
+				budgetMs: hostWalkerOpts.budgetMs ?? budget.ms,
 				budgetBytes: hostWalkerOpts.budgetBytes ?? tickByteBudget,
 				shouldStop: () =>
 					stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
 				onQueryError: (info) => {
 					pageSize = info.pageSize
+					summary.finalPageSize = info.pageSize
 					hostWalkerOpts.onQueryError?.(info)
 					if (info.deferred) {
 						console.warn('dr_d1_paced_walk_deferred', {
@@ -1492,6 +1576,12 @@ async function workSourceTick(input: {
 				},
 				onPage: async (info) => {
 					pageSize = info.pageSize
+					if (info.phase === 'page') {
+						summary.finalPageSize = info.pageSize
+						summary.pages += 1
+						summary.rowsRead += info.rows
+						summary.queryMs += info.ms
+					}
 					await hostWalkerOpts.onPage?.(info)
 					const overCap = writer.bufferedBytes >= partMaxBytes
 					const beforeFinalize = info.phase === 'before-finalize'
@@ -1510,13 +1600,17 @@ async function workSourceTick(input: {
 					await flushBufferedPart(info, 'walk-complete')
 				},
 			},
-		}).catch((error: unknown) => {
-			if (error instanceof D1PacedBackupLeaseLostError) throw error
-			throw new Error(
-				`paced D1 walk failed: source=${input.source.binding} table=${table.name} pageSize=${pageSize}: ${error instanceof Error ? error.message : String(error)}`,
-				{ cause: error },
-			)
 		})
+			.catch((error: unknown) => {
+				if (error instanceof D1PacedBackupLeaseLostError) throw error
+				throw new Error(
+					`paced D1 walk failed: source=${input.source.binding} table=${table.name} pageSize=${pageSize}: ${error instanceof Error ? error.message : String(error)}`,
+					{ cause: error },
+				)
+			})
+			.finally(() => {
+				summary.walkMs = Date.now() - walkStarted
+			})
 
 		meta.queries += result.queries
 		meta.rowsRead += result.rowsRead
@@ -1550,6 +1644,7 @@ async function workSourceTick(input: {
 		}
 
 		if (!result.done) {
+			summary.nextPageSize = result.pageSize
 			// Part files are written first (same part index is overwritten on
 			// retry). Progress is the resume commit point and must land after.
 			progress = {
@@ -1567,26 +1662,28 @@ async function workSourceTick(input: {
 				partialUpserts: result.upserts,
 				partialDeletes: result.deletes,
 				partCount,
+				partDigests,
 				prevIndexPart: prevIndexPart(),
 				revision: progress.revision + 1,
 			}
 			await persistProgress(input.s3, progress)
 			await persistNightMeta(input.s3, meta)
 			const reason =
-				result.yieldReason === 'wall-budget'
-					? wallYieldReason
-					: result.yieldReason === 'stop-requested' && stopForByteBudget
-						? 'byte-budget'
+				stopForByteBudget && result.yieldReason !== 'd1-backoff'
+					? 'byte-budget'
+					: result.yieldReason === 'wall-budget'
+						? budget.reason
 						: result.yieldReason
 			return yieldTick(reason, table.name)
 		}
 
+		const finalizeStarted = Date.now()
 		const hashes = await finalizeTableParts({
 			s3: input.s3,
 			day: input.day,
 			databaseName: input.source.name,
 			table: table.name,
-			partCount,
+			partDigests,
 		})
 		const tableManifest: PacedD1TableManifest = {
 			...result.manifest,
@@ -1599,6 +1696,7 @@ async function workSourceTick(input: {
 			stagedTableManifest,
 			{ contentType: 'application/json' },
 		)
+		summary.finalizeMs += Date.now() - finalizeStarted
 		if (!(await completeTable(table.name, stagedTableManifest)))
 			return yieldTick('seal-wall-budget', table.name)
 	}
@@ -1712,9 +1810,22 @@ export async function runD1PacedBackupTick(input: {
 		let timeBudgetExhausted = false
 		let sealElapsedMs = 0
 
-		const nextSourceIndex = lane.nextSourceIndex
-		for (let offset = 0; offset < sources.length; offset += 1) {
-			const index = (nextSourceIndex + offset) % sources.length
+		const bonusIndex = sources.findIndex(
+			(source) => source.name === lane.bonusSource,
+		)
+		if (lane.bonusSource !== undefined) {
+			lane.bonusSource = undefined
+			await persistLaneProgress(s3, lane)
+		}
+		const turns = [
+			...(bonusIndex < 0 ? [] : [{ index: bonusIndex, bonus: true }]),
+			...sources.map((_, offset) => ({
+				index:
+					((lane.nextSourceIndex % sources.length) + offset) % sources.length,
+				bonus: false,
+			})),
+		]
+		for (const { index, bonus } of turns) {
 			const source = sources[index]!
 			const db = resolvePacedD1Binding(input.env, source.binding)
 			if (!db) {
@@ -1726,6 +1837,55 @@ export async function runD1PacedBackupTick(input: {
 				: false
 			if (alreadyManifest && alreadySealed) continue
 
+			const summaries = new Map<string, PacedD1TableTickSummary>()
+			let activeTable: string | undefined
+			const tableSummary = (table: string) => {
+				activeTable = table
+				const existing = summaries.get(table)
+				if (existing) return existing
+				const summary: PacedD1TableTickSummary = {
+					rowsRead: 0,
+					pages: 0,
+					initialPageSize: null,
+					finalPageSize: null,
+					nextPageSize: null,
+					bytesStaged: 0,
+					partsStaged: 0,
+					queryMs: 0,
+					walkMs: 0,
+					stagingMs: 0,
+					finalizeMs: 0,
+					partsValidated: 0,
+					partsSealed: 0,
+					validateIndexMs: 0,
+					copyPartsMs: 0,
+					sealMs: 0,
+				}
+				summaries.set(table, summary)
+				return summary
+			}
+			const logSummaries = (progress?: PacedD1WalkTickProgress) => {
+				for (const [table, summary] of summaries) {
+					console.info(
+						'dr_d1_paced_backup_table_tick',
+						JSON.stringify({
+							day,
+							mode,
+							binding: source.binding,
+							table,
+							bonusTurn: bonus,
+							...summary,
+							yieldReason: progress
+								? progress.currentTable === table
+									? progress.yieldReason
+									: null
+								: table === activeTable
+									? 'error'
+									: null,
+						}),
+					)
+				}
+			}
 			const result = await workSourceTick({
 				env: input.env,
 				s3,
@@ -1741,13 +1901,16 @@ export async function runD1PacedBackupTick(input: {
 				walkerOpts: input.walkerOpts,
 				partMaxBytes: input.partMaxBytes,
 				tickByteBudget,
+				tableSummary,
 			}).catch(async (error: unknown) => {
-				if (!(error instanceof D1PacedBackupLeaseLostError)) {
+				logSummaries()
+				if (!bonus && !(error instanceof D1PacedBackupLeaseLostError)) {
 					lane.nextSourceIndex = (index + 1) % sources.length
 					await persistLaneProgress(s3, lane)
 				}
 				throw error
 			})
+			logSummaries(result.walkProgress)
 			sourcesWorked += 1
 			walkProgress.push(result.walkProgress)
 			tablesCompleted += result.tablesCompleted
@@ -1757,12 +1920,21 @@ export async function runD1PacedBackupTick(input: {
 				sealProgress.push(result.sealProgress)
 				sealElapsedMs += result.sealProgress.elapsedMs
 			}
-			lane.nextSourceIndex = (index + 1) % sources.length
-			await persistLaneProgress(s3, lane)
+			if (!bonus) {
+				lane.nextSourceIndex = (index + 1) % sources.length
+				if (
+					sources.length - bindingsMissing > 1 &&
+					(result.walkProgress.yieldReason === 'byte-budget' ||
+						result.sealBacklog)
+				)
+					lane.bonusSource = source.name
+				await persistLaneProgress(s3, lane)
+			}
 			if (result.timeBudgetExhausted) {
 				timeBudgetExhausted = true
 				break
 			}
+			if (bonus) break
 			const elapsed = Date.now() - startedAtMs
 			if (
 				elapsed >= sealTimeBudgetMs ||

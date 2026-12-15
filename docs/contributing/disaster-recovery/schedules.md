@@ -80,6 +80,18 @@ walk budget. Both have a 120 second combined budget. Full-base nights retain a
 180 second combined budget. These are soft deadlines checked after bounded
 units, not limits on the number of tables per tick.
 
+The regular turns remain round-robin across unfinished sources. A source whose
+table hits the emitted-byte budget or still has staged seal work gets one bonus
+tick before regular rotation resumes. A bonus tick cannot earn another bonus.
+This gives each unfinished source a regular turn at least once per two ticks per
+configured source, assuming the scheduled ticks run and complete.
+
+Staging checkpoints record the digests of flushed parts. Finalizing a table uses
+those digests without rereading the part bodies. A checkpoint from before
+digests were recorded backfills them from its existing parts, checkpointing each
+tick's digest prefix before yielding. The sealer still independently verifies
+the parts and writes the sealed table tips last.
+
 In `dr_d1_paced_backup_tick`, use `sealProgress` to compare the frontier across
 ticks for the same day and source `binding`. Its entries report the next
 `phase`, `table` and `nextPart`, cumulative `tablesSealed` out of `totalTables`,
@@ -88,3 +100,11 @@ and this tick's `tablesSealedThisTick`, `partsValidated`, `partsSealed` and seal
 `walkProgress` for this tick's rows read, UTF-8 bytes staged (data and index),
 current table on yield, and yield reason. If the frontier stops moving, check
 the scheduled lane's failure logs and the staging seal cursor.
+
+`dr_d1_paced_backup_table_tick` reports one summary per worked table per tick:
+rows, completed D1 pages, initial/final/next page sizes, staged bytes and parts,
+validated and copied parts, yield reason, and whether it was a bonus turn. It
+also reports D1-reported query time, walk wall time, staging and finalization
+time, and seal wall time split into index validation and part copying. Walk wall
+time includes inline staging and query time; seal wall time includes setup and
+checkpoint overhead.
