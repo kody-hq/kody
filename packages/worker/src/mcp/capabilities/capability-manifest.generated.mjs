@@ -16903,7 +16903,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminCredentialNeedsBackfill",
 					"domain": "admin",
-					"description": "Admin-only credential-needs backfill across retained package versions. First run dryRun to completion and report the aggregate counts. Apply fills only missing closures with published source snapshots. No snapshots or other package data are changed. Sum page counts until nextCursor is null. Start apply without a cursor, then use only apply cursors to continue. Verify with a new dry-run.",
+					"description": "Admin-only credential-needs backfill across retained package versions. First run dryRun to completion and report the aggregate counts. Apply fills missing closures from published source snapshots and refreshes D1 revisions for stored closures without a complete row. No snapshots or other package data are changed. Sum page counts until nextCursor is null. Start apply without a cursor, then use only apply cursors to continue. Verify with a new dry-run.",
 					"keywords": [
 						"admin",
 						"credential needs",
@@ -19970,7 +19970,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPackageCredentialSupplierClosureBackfill",
 					"domain": "admin",
-					"description": "Repairs missing supplier fields in existing serving and latest credential closures using stored manifests only. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.",
+					"description": "Repairs missing supplier fields in existing serving and latest credential closures using stored manifests, and refreshes D1 revisions for matching closures without a complete row. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.",
 					"keywords": [
 						"admin",
 						"credentials",

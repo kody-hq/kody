@@ -170,6 +170,74 @@ async function publishedState() {
 	}
 }
 
+test('backfill restores a missing or incomplete D1 revision from stored KV', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
+	const source = await seedSource({
+		id: 'source-retry',
+		name: '@example/retry',
+		owner: 'org-example',
+		current: 'commit',
+	})
+	const artifact = identity(source.id, source.published_commit)
+	await writePublishedCredentialNeeds({ ...artifact, needs: [] })
+	const readRow = () =>
+		env.APP_DB.prepare(
+			'SELECT revision, complete, payload_json FROM package_app_credential_needs WHERE org_id = ? AND source_id = ? AND published_commit = ?',
+		)
+			.bind(source.user_id, source.id, source.published_commit)
+			.first<{ revision: string; complete: number; payload_json: string }>()
+	const apply = () =>
+		adminCredentialNeedsBackfillCapability.handler(
+			{ mode: 'apply' },
+			context(['admin']),
+		)
+	expect(await readRow()).toBeNull()
+	await env.APP_DB.prepare(
+		`CREATE TRIGGER fail_completion BEFORE UPDATE OF complete
+		ON package_app_credential_needs WHEN NEW.complete = 1
+		BEGIN SELECT RAISE(ABORT, 'completion failed'); END`,
+	).run()
+	expect(await apply()).toMatchObject({
+		alreadyStored: 0,
+		written: 0,
+		failed: 1,
+	})
+	const failed = await readRow()
+	expect(failed).toMatchObject({ revision: expect.any(String), complete: 0 })
+	expect(await readPublishedCredentialNeeds(artifact)).toEqual([])
+	await env.APP_DB.prepare('DROP TRIGGER fail_completion').run()
+	expect(await apply()).toMatchObject({
+		alreadyStored: 0,
+		written: 1,
+		failed: 0,
+	})
+	const recovered = await readRow()
+	expect(recovered).toMatchObject({
+		revision: expect.any(String),
+		complete: 1,
+		payload_json: '[]',
+	})
+	expect(recovered?.revision).not.toBe(failed?.revision)
+	expect(await apply()).toMatchObject({
+		alreadyStored: 1,
+		written: 0,
+		failed: 0,
+	})
+	expect(await readRow()).toEqual(recovered)
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedCredentialNeedsKvKey(artifact),
+	)
+	await env.APP_DB.batch([
+		env.APP_DB.prepare('DELETE FROM saved_packages WHERE id = ?').bind(
+			source.entity_id,
+		),
+		env.APP_DB.prepare('DELETE FROM entity_sources WHERE id = ?').bind(
+			source.id,
+		),
+	])
+})
+
 test('a site admin can dry-run, resume apply, and verify a closure-only backfill in local D1 and KV', async () => {
 	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
 	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
@@ -231,6 +299,7 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	}
 	await writePublishedCredentialNeeds({
 		...identity(root.id, 'd-current'),
+		userId: root.user_id,
 		needs: [],
 	})
 	await writePublishedSourceSnapshot({
@@ -434,6 +503,7 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 			manifestOnlyDependency.id,
 			manifestOnlyDependency.published_commit,
 		),
+		userId: manifestOnlyDependency.user_id,
 		needs: [
 			{
 				key: 'root',

@@ -129,6 +129,10 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 		[updated, inherited, legacy],
 		'import "kody:@fixture/dependency"',
 	)
+	db.prepare(
+		`INSERT INTO package_app_credential_needs
+		VALUES ('owner', 'package', 'source', 'serving', 0, 'serving-revision', ?, 1)`,
+	).run(store.get(servingKey)!)
 	const before = new Map(store)
 	await expect(repair()).resolves.toMatchObject({
 		complete: true,
@@ -155,7 +159,7 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	expect(
 		db
 			.prepare(
-				'SELECT published_commit, payload_json, complete FROM package_app_credential_needs',
+				"SELECT published_commit, payload_json, complete FROM package_app_credential_needs WHERE published_commit = 'latest'",
 			)
 			.all(),
 	).toEqual([
@@ -176,6 +180,49 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	})
 	expect(put).toHaveBeenCalledTimes(1)
 	expect(remove).not.toHaveBeenCalled()
+})
+
+test('retry repairs the D1 revision after KV supplier repair succeeds but completion fails', async () => {
+	const { db, repair, put, store, seedVersion } = setupBackfill()
+	const need = {
+		key: 'calendar',
+		provider: 'calendar',
+		description: 'Read calendar.',
+		multiple: false,
+	}
+	const key = seedVersion(
+		'latest',
+		{ calendar: { description: need.description, supplier: 'publisher' } },
+		[need],
+	)
+	const row = db.prepare(
+		'SELECT revision, complete FROM package_app_credential_needs',
+	)
+	db.exec(`CREATE TRIGGER fail_completion BEFORE UPDATE OF complete
+		ON package_app_credential_needs WHEN NEW.complete = 1
+		BEGIN SELECT RAISE(ABORT, 'completion failed'); END`)
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 0, errors: 1, errorReasons: { writeError: 1 } },
+	})
+	const failed = row.get()
+	expect(failed).toMatchObject({ revision: expect.any(String), complete: 0 })
+	expect(JSON.parse(String(store.get(key)))).toEqual([
+		{ ...need, supplier: 'publisher' },
+	])
+	db.exec('DROP TRIGGER fail_completion')
+	await expect(repair()).resolves.toMatchObject({ counts: { wouldUpdate: 1 } })
+	expect(row.get()).toEqual(failed)
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 1, errors: 0 },
+	})
+	const recovered = row.get()
+	expect(recovered).toMatchObject({ revision: expect.any(String), complete: 1 })
+	expect(recovered?.revision).not.toBe(failed?.revision)
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 0, errors: 0 },
+	})
+	expect(row.get()).toEqual(recovered)
+	expect(put).toHaveBeenCalledTimes(2)
 })
 
 test('reports inherited omissions and potentially shared keys without rewriting either closure', async () => {

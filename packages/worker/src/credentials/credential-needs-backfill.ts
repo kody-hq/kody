@@ -15,6 +15,7 @@ import {
 	servedPackageCapabilityApprovalOrderSql,
 } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import {
+	hasCompletePublishedCredentialNeeds,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -183,8 +184,24 @@ export async function runCredentialNeedsBackfill(input: {
 			publishedCommit: row.published_commit,
 		}
 		try {
-			if ((await readPublishedCredentialNeeds(artifact)) !== null) {
-				counts.alreadyStored++
+			const stored = await readPublishedCredentialNeeds(artifact)
+			if (stored !== null) {
+				if (
+					mode === 'dryRun' ||
+					(await hasCompletePublishedCredentialNeeds(artifact))
+				) {
+					counts.alreadyStored++
+				} else if (
+					await writePublishedCredentialNeeds({
+						...artifact,
+						needs: stored,
+						refreshIncomplete: true,
+					})
+				) {
+					counts.written++
+				} else {
+					counts.alreadyStored++
+				}
 				continue
 			}
 			const snapshot = await readPublishedSourceSnapshot(artifact)
@@ -216,8 +233,20 @@ export async function runCredentialNeedsBackfill(input: {
 					'Published credential needs conflict with a dependency.',
 				)
 			}
-			if ((await readPublishedCredentialNeeds(artifact)) !== null) continue
-			await writePublishedCredentialNeeds({ ...artifact, needs })
+			const latest = await readPublishedCredentialNeeds(artifact)
+			if (latest !== null) {
+				if (await hasCompletePublishedCredentialNeeds(artifact)) continue
+				if (
+					!(await writePublishedCredentialNeeds({
+						...artifact,
+						needs: latest,
+						refreshIncomplete: true,
+					}))
+				)
+					continue
+			} else {
+				await writePublishedCredentialNeeds({ ...artifact, needs })
+			}
 			counts.written++
 		} catch (error) {
 			reportHandledError('credential-needs-backfill-version', error)
