@@ -20,6 +20,9 @@ import {
 
 type PackageAppLocationEnv = Pick<Env, 'APP_DB'> &
 	Parameters<typeof getPackageAppBaseUrl>[0]['env']
+type PackageHostnameScope = NonNullable<
+	Parameters<typeof lookupVerifiedAppCustomHostnameForPackage>[0]['scope']
+>
 
 /**
  * Where a browser should open a hosted package app when it does not need a
@@ -51,6 +54,7 @@ export async function resolvePublicPackageAppLocation(input: {
 	username: string
 	kodyId: string
 	restPath?: string | null
+	scope?: PackageHostnameScope
 }): Promise<PublicPackageAppLocation | null> {
 	const packageAppBaseUrl = getPackageAppBaseUrl({ env: input.env })
 	if (!packageAppBaseUrl) return null
@@ -77,12 +81,14 @@ async function verifiedAppCustomOrigin(input: {
 	env: Pick<Env, 'APP_DB'>
 	username: string
 	kodyId: string
+	scope?: PackageHostnameScope
 }): Promise<string | null> {
 	try {
 		const mapping = await lookupVerifiedAppCustomHostnameForPackage({
 			db: input.env.APP_DB,
 			username: input.username,
 			kodyId: input.kodyId,
+			scope: input.scope,
 		})
 		if (!mapping) return null
 		return `https://${mapping.hostname}`
@@ -114,6 +120,7 @@ export async function resolveCanonicalPackageAppLocation(input: {
 	baseUrl: string
 	packageName: string
 	verifiedHostname?: string | null
+	scope?: PackageHostnameScope
 }): Promise<PublicPackageAppLocation> {
 	const username = getPackageNameScope(input.packageName)
 	if (!username) {
@@ -128,6 +135,7 @@ export async function resolveCanonicalPackageAppLocation(input: {
 			env: input.env,
 			username,
 			kodyId,
+			scope: input.scope,
 		})
 		if (canonical) return canonical
 	}
@@ -168,12 +176,14 @@ export async function resolvePackageAppRunLocation(input: {
 	env: Env
 	baseUrl: string
 	savedPackage: { name: string; hasApp: boolean }
+	scope?: PackageHostnameScope
 }): Promise<PackageAppRunLocation> {
 	if (!input.savedPackage.hasApp) return noPackageAppRunLocation
 	return await resolveCanonicalPackageAppLocation({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		packageName: input.savedPackage.name,
+		scope: input.scope,
 	})
 }
 

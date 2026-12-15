@@ -903,10 +903,35 @@ function startPackageAppBuildReads(input: {
 type PackageAppBuildRead = {
 	cacheKey: string
 	reads: ReturnType<typeof startPackageAppBuildReads>
+	rootLocation?: {
+		packageName: string
+		pending: Promise<
+			Awaited<ReturnType<typeof resolvePackageAppRunLocation>> | undefined
+		>
+	}
 	consumePublishedTemplate?: () => Promise<
 		| Awaited<ReturnType<typeof readPublishedPackageAppWorkerTemplate>>
 		| undefined
 	>
+}
+
+function loadPackageAppRootLocation(input: {
+	env: Env
+	baseUrl: string
+	savedPackage: { name: string }
+	serverTiming?: Array<ServerTimingEntry>
+	scope?: { packageId: string; ownerId: string }
+}) {
+	return pushServerTiming(input.serverTiming, 'appLoaderRootLocation', () =>
+		tracePackageAppPhase('kody.app.loader.root_location', () =>
+			resolvePackageAppRunLocation({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				savedPackage: { name: input.savedPackage.name, hasApp: true },
+				scope: input.scope,
+			}),
+		),
+	)
 }
 
 /** Start request-independent package-app build reads before manifest work. */
@@ -918,6 +943,7 @@ export function prefetchPackageAppBuild(input: {
 	publishedCommit: string
 	sourceRead?: Promise<EntitySourceRow>
 	manifest: Promise<{ manifest: AuthoredPackageJson; source: EntitySourceRow }>
+	prefetchRootLocation?: boolean
 	serverTiming?: Array<ServerTimingEntry>
 	runtime: {
 		servingUsername: string
@@ -950,17 +976,41 @@ export function prefetchPackageAppBuild(input: {
 			publishedCommit: input.publishedCommit,
 		},
 	})
-	if (!hasPublishedRuntimeArtifacts(input.env)) return { cacheKey, reads }
+	const isPinnedSource = (source: EntitySourceRow) =>
+		source.user_id === input.userId &&
+		source.id === input.savedPackage.sourceId &&
+		source.published_commit === input.publishedCommit
+	const rootLocationRead = input.prefetchRootLocation
+		? input.sourceRead?.then((source) =>
+				isPinnedSource(source)
+					? loadPackageAppRootLocation({
+							...input,
+							scope: {
+								packageId: input.savedPackage.id,
+								ownerId: input.userId,
+							},
+						})
+					: undefined,
+			)
+		: undefined
+	rootLocationRead?.catch(() => {}) // Observed by the build if consumed.
+	const buildRead: PackageAppBuildRead = {
+		cacheKey,
+		reads,
+		...(rootLocationRead && {
+			rootLocation: {
+				packageName: input.savedPackage.name,
+				pending: rootLocationRead,
+			},
+		}),
+	}
+	if (!hasPublishedRuntimeArtifacts(input.env)) return buildRead
 	const rawApp = readRawPackageAppWorkerTemplate({
 		env: input.env,
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
 	rawApp.catch(() => {}) // Observed by the indexed template reader.
-	const isPinnedSource = (source: EntitySourceRow) =>
-		source.user_id === input.userId &&
-		source.id === input.savedPackage.sourceId &&
-		source.published_commit === input.publishedCommit
 	const indexRead = input.sourceRead?.then((source) => {
 		if (!isPinnedSource(source)) return
 		return prefetchPublishedPackageAppTemplateIndex({
@@ -1000,8 +1050,7 @@ export function prefetchPackageAppBuild(input: {
 	)
 	publishedTemplate.catch(() => {}) // Observed by the build if admitted.
 	return {
-		cacheKey,
-		reads,
+		...buildRead,
 		consumePublishedTemplate: () =>
 			publishedTemplate.finally(() => {
 				consumed = true
@@ -1070,13 +1119,14 @@ async function buildPackageAppWorkerOptionsUncached(
 		},
 	)
 	const readOnlyStorageIdsPending = reads.readOnlyStorageIds
+	const prefetchedLocation = prefetch?.rootLocation
 	const rootLocation =
 		input.runtime.hostedOrigin && !input.preview
-			? resolvePackageAppRunLocation({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					savedPackage: { name: input.savedPackage.name, hasApp: true },
-				})
+			? prefetchedLocation?.packageName === input.savedPackage.name
+				? prefetchedLocation.pending.then(
+						(location) => location ?? loadPackageAppRootLocation(input),
+					)
+				: loadPackageAppRootLocation(input)
 			: Promise.resolve({
 					hostedUrl: publicContext.hostedUrl,
 					appBasePath: publicContext.appBasePath,

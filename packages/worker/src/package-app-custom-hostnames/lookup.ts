@@ -223,7 +223,11 @@ export async function lookupPackageAppCustomHostname(input: {
 	return lookupFromRow(row)
 }
 
-function verifiedPackageLookupSql(username: string, kodyId: string) {
+function verifiedPackageLookupSql(
+	username: string,
+	kodyId: string,
+	scoped = false,
+) {
 	return `SELECT
 	ch.hostname AS hostname,
 	ch.binding_kind AS binding_kind,
@@ -245,6 +249,7 @@ WHERE ch.binding_kind = 'app'
 	AND ch.hostname_status = 'active'
 	AND ch.ssl_status = 'active'
 	AND lower(substr(sp.name, instr(sp.name, '/') + 1)) = ${kodyId}
+	${scoped ? 'AND sp.id = ? AND sp.user_id = ?' : ''}
 ORDER BY ch.hostname ASC`
 }
 
@@ -288,10 +293,13 @@ type PackageHostnameLookupInput = {
 	kodyId: string
 }
 
+type PackageHostnameScope = { packageId: string; ownerId: string }
+
 function prepareVerifiedHostnameLookup(
 	input: PackageHostnameLookupInput,
 	sql: string,
 	primary: boolean,
+	scope?: PackageHostnameScope,
 ) {
 	const username = normalizeUsername(input.username)
 	const kodyId = input.kodyId.trim().toLowerCase()
@@ -300,7 +308,7 @@ function prepareVerifiedHostnameLookup(
 	}
 	return input.db
 		.prepare(primary ? `${sql} LIMIT 1` : sql)
-		.bind(username, kodyId)
+		.bind(username, kodyId, ...(scope ? [scope.packageId, scope.ownerId] : []))
 }
 
 /**
@@ -309,12 +317,13 @@ function prepareVerifiedHostnameLookup(
  * {@link pickPrimaryVerifiedAppCustomHostname}
  */
 export async function lookupVerifiedAppCustomHostnameForPackage(
-	input: PackageHostnameLookupInput,
+	input: PackageHostnameLookupInput & { scope?: PackageHostnameScope },
 ): Promise<VerifiedAppCustomHostname | null> {
 	const statement = prepareVerifiedHostnameLookup(
 		input,
-		verifiedPackageLookupSql('?', '?'),
+		verifiedPackageLookupSql('?', '?', input.scope !== undefined),
 		true,
+		input.scope,
 	)
 	const row = await statement?.first<HostnameLookupSqlRow>()
 	if (!row) return null

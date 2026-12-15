@@ -191,6 +191,18 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 		kodyId: 'demo',
 		username: 'pkg-owner',
 	})
+	const scopedLookup = (packageId: string, ownerId: string) =>
+		lookupVerifiedAppCustomHostnameForPackage({
+			db,
+			username: 'pkg-owner',
+			kodyId: 'demo',
+			scope: { packageId, ownerId },
+		})
+	await expect(scopedLookup('pkg-demo', 'org-owner')).resolves.toMatchObject({
+		hostname: 'app.customer-test.example',
+	})
+	await expect(scopedLookup('pkg-demo', 'org-team')).resolves.toBeNull()
+	await expect(scopedLookup('other-package', 'org-owner')).resolves.toBeNull()
 
 	await db
 		.prepare(
