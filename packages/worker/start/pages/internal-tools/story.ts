@@ -255,23 +255,18 @@ export const pillars: ReadonlyArray<Pillar> = [
 		id: 'activity',
 		kicker: 'Activity',
 		title: 'A record of everything that runs.',
-		body: 'Activity shows every run, failure, and change. When someone leaves, their tools stay with the org, and so does the history.',
+		body: 'Activity shows who ran each tool, when it ran, and whether it succeeded. When someone leaves, their tools stay with the org, and so does the history.',
 	},
 ]
 
 export const activityLines = [
 	['09:02', 'Maya', 'ran', 'discount-calculator'],
-	['09:05', 'Kody', 'added the Salesforce key for', 'api.salesforce.com'],
-	['09:11', 'Dev', 'published', 'refunds-admin v1.4'],
-	['09:11', 'Sam', 'approved the publish of', 'refunds-admin v1.4'],
-	['09:30', 'Schedule', 'ran', 'kpi-digest'],
-	[
-		'09:31',
-		'Kody',
-		'blocked a request from',
-		'payroll-check to an unapproved host',
-	],
-	['09:44', 'Rosa', 'was given Use on', 'campaign-dashboard'],
+	['09:05', 'Rosa', 'ran', 'campaign-dashboard'],
+	['09:11', 'Dev', 'ran', 'refunds-admin'],
+	['09:18', 'Sam', 'ran', 'access-review'],
+	['09:30', 'Maya', 'ran', 'kpi-digest'],
+	['09:31', 'Jess', 'failed to run', 'payroll-check'],
+	['09:44', 'Jess', 'ran', 'payroll-check'],
 ] as const
 
 export const compareRows: ReadonlyArray<{

@@ -6,7 +6,8 @@ import { Button } from '../../components/button.tsx'
 import { BuildWithAgentButton } from '../../components/build-with-agent-button.tsx'
 import { publicAsset } from '../../public-assets.ts'
 import { findWithAgent, withAgentIconSrc } from '#universal/with-agents.ts'
-import { prefersReducedMotion, sceneRef } from './scroll-scene.ts'
+import { useHydrated } from '../../components/use-hydrated.ts'
+import { allowMotion, sceneRef, whileMediaMatches } from './scroll-scene.ts'
 import {
 	activityLines,
 	compareRows,
@@ -738,7 +739,7 @@ function PillarActivity({ i, count }: { i: number; count: number }) {
 								<p
 									key={k}
 									className={
-										verb.startsWith('blocked')
+										verb === 'failed to run'
 											? 'it-log-line it-log-warn'
 											: 'it-log-line'
 									}
@@ -756,16 +757,19 @@ function PillarActivity({ i, count }: { i: number; count: number }) {
 }
 
 function TwoWays() {
+	const hydrated = useHydrated()
 	const [mode, setMode] = useState<'dev' | 'everyone'>('dev')
 	const [pinned, setPinned] = useState(false)
 	// Auto-cycle until someone picks a side. The ref callback owns the timer,
 	// so dropping the ref (after a pick) clears it.
 	const cycleRef = useCallback((node: HTMLDivElement | null) => {
-		if (!node || prefersReducedMotion()) return
-		const id = window.setInterval(() => {
-			setMode((m) => (m === 'dev' ? 'everyone' : 'dev'))
-		}, 7000)
-		return () => window.clearInterval(id)
+		if (!node) return
+		return whileMediaMatches(allowMotion, () => {
+			const id = window.setInterval(() => {
+				setMode((m) => (m === 'dev' ? 'everyone' : 'dev'))
+			}, 7000)
+			return () => window.clearInterval(id)
+		})
 	}, [])
 	const choose = (next: 'dev' | 'everyone') => {
 		setPinned(true)
@@ -779,31 +783,36 @@ function TwoWays() {
 					Built for the people who write code,
 					<span className="it-dim"> and everyone who never will.</span>
 				</h2>
-				<div className="it-toggle" role="group" aria-label="Choose a builder">
-					<Button
-						size="sm"
-						variant={mode === 'dev' ? 'primary' : 'ghost'}
-						aria-pressed={mode === 'dev'}
-						onClick={() => choose('dev')}
-					>
-						Developers
-					</Button>
-					<Button
-						size="sm"
-						variant={mode === 'everyone' ? 'primary' : 'ghost'}
-						aria-pressed={mode === 'everyone'}
-						onClick={() => choose('everyone')}
-					>
-						Everyone else
-					</Button>
-				</div>
+				{hydrated && (
+					<div className="it-toggle" role="group" aria-label="Choose a builder">
+						<Button
+							size="sm"
+							variant={mode === 'dev' ? 'primary' : 'ghost'}
+							aria-pressed={mode === 'dev'}
+							onClick={() => choose('dev')}
+						>
+							Developers
+						</Button>
+						<Button
+							size="sm"
+							variant={mode === 'everyone' ? 'primary' : 'ghost'}
+							aria-pressed={mode === 'everyone'}
+							onClick={() => choose('everyone')}
+						>
+							Everyone else
+						</Button>
+					</div>
+				)}
 				<div
 					ref={pinned ? null : cycleRef}
 					className="it-two-stage"
-					data-mode={mode}
+					data-mode={hydrated ? mode : undefined}
 					aria-live="polite"
 				>
-					<div className="it-two-pane it-two-dev" aria-hidden={mode !== 'dev'}>
+					<div
+						className="it-two-pane it-two-dev"
+						aria-hidden={hydrated && mode !== 'dev'}
+					>
 						<div className="it-term">
 							<div className="it-term-bar">
 								<AgentGlyph slug="claude-code" size={16} /> claude —
@@ -837,7 +846,7 @@ function TwoWays() {
 					</div>
 					<div
 						className="it-two-pane it-two-everyone"
-						aria-hidden={mode !== 'everyone'}
+						aria-hidden={hydrated && mode !== 'everyone'}
 					>
 						<div className="it-chat">
 							<p className="it-chat-me">

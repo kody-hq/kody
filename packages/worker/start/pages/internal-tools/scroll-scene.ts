@@ -63,26 +63,43 @@ function unlisten() {
 	frame = 0
 }
 
-export function prefersReducedMotion() {
-	return (
-		typeof matchMedia !== 'undefined' &&
-		matchMedia('(prefers-reduced-motion: reduce)').matches
-	)
+export function whileMediaMatches(query: string, start: () => () => void) {
+	const media = window.matchMedia(query)
+	let stop: (() => void) | undefined
+	const sync = () => {
+		stop?.()
+		stop = media.matches ? start() : undefined
+	}
+	sync()
+	media.addEventListener('change', sync)
+	return () => {
+		media.removeEventListener('change', sync)
+		stop?.()
+	}
 }
 
-/** Attach to a scene root. `pin` for sticky stages, `pass` for in-flow parallax. */
+export const allowMotion = '(prefers-reduced-motion: no-preference)'
+
+/** Stacked tablet stages need more vertical room than the desktop layout. */
+const allowPin =
+	allowMotion +
+	' and (min-height: 44rem) and ((width > 1024px) or (height >= 54rem) or (width <= 640px))'
+
 export function sceneRef(mode: SceneMode = 'pin'): RefCallback<HTMLElement> {
 	return (node) => {
-		if (!node || typeof window === 'undefined') return
-		if (prefersReducedMotion()) return
-		node.dataset.live = 'true'
-		const scene: Scene = { node, last: -1, mode }
-		scenes.add(scene)
-		listen()
-		measure(scene)
-		return () => {
-			scenes.delete(scene)
-			unlisten()
-		}
+		if (!node) return
+		return whileMediaMatches(mode === 'pin' ? allowPin : allowMotion, () => {
+			node.dataset.live = 'true'
+			const scene: Scene = { node, last: -1, mode }
+			scenes.add(scene)
+			listen()
+			measure(scene)
+			return () => {
+				scenes.delete(scene)
+				delete node.dataset.live
+				node.style.removeProperty('--p')
+				unlisten()
+			}
+		})
 	}
 }
