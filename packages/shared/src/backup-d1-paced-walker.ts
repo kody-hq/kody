@@ -176,6 +176,11 @@ export type PacedD1TableWalkResult =
 	  }
 	| {
 			done: false
+			yieldReason:
+				| 'wall-budget'
+				| 'byte-budget'
+				| 'd1-backoff'
+				| 'stop-requested'
 			lastRowid: number | null
 			lastKey?: Array<PacedD1EncodedCell>
 			pageSize: number
@@ -469,11 +474,14 @@ export async function walkPacedD1Table(
 		deletes++
 	}
 
-	const partialResult = (): Extract<
-		PacedD1TableWalkResult,
-		{ done: false }
-	> => ({
+	const partialResult = (
+		yieldReason: Extract<
+			PacedD1TableWalkResult,
+			{ done: false }
+		>['yieldReason'],
+	): Extract<PacedD1TableWalkResult, { done: false }> => ({
 		done: false,
+		yieldReason,
 		lastRowid,
 		...(lastKey ? { lastKey } : {}),
 		pageSize: page,
@@ -488,15 +496,18 @@ export async function walkPacedD1Table(
 		queryMs,
 	})
 
+	const getYieldReason = () => {
+		if (cursorKey() === null) return null
+		if (opts.budgetMs !== undefined && now() - started >= opts.budgetMs)
+			return 'wall-budget'
+		if (opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes)
+			return 'byte-budget'
+		return opts.shouldStop?.() === true ? 'stop-requested' : null
+	}
+
 	while (true) {
-		if (
-			cursorKey() !== null &&
-			((opts.budgetMs !== undefined && now() - started >= opts.budgetMs) ||
-				(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
-				opts.shouldStop?.() === true)
-		) {
-			return partialResult()
-		}
+		const beforePageYield = getYieldReason()
+		if (beforePageYield) return partialResult(beforePageYield)
 
 		const key = cursorKey()
 		const order = primaryKey?.map(quoteSqlIdentifier).join(', ') ?? 'rowid'
@@ -523,7 +534,7 @@ export async function walkPacedD1Table(
 			})
 			if (!deferred) throw error
 			page = Math.max(1, Math.floor(page / 2))
-			return partialResult()
+			return partialResult('d1-backoff')
 		}
 		queries++
 		const durationMs = res.meta?.duration ?? 0
@@ -587,14 +598,8 @@ export async function walkPacedD1Table(
 			phase: 'page',
 		})
 
-		if (
-			cursorKey() !== null &&
-			((opts.budgetMs !== undefined && now() - started >= opts.budgetMs) ||
-				(opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes) ||
-				opts.shouldStop?.() === true)
-		) {
-			return partialResult()
-		}
+		const afterPageYield = getYieldReason()
+		if (afterPageYield) return partialResult(afterPageYield)
 
 		if (rows.length < page) {
 			while (await idx.peek()) {

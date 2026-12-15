@@ -74,15 +74,17 @@ only after all tables are sealed. Older nights that already have a staging
 manifest resume through their existing source seal cursor
 (`seal-progress-v1.json`) without walking D1 again.
 
-On delta nights, the D1 walk has a 45 second budget excluding time spent in the
-table sealer, and the combined work has a 120 second budget. Full-base nights
-retain a 180 second combined budget. These are soft deadlines checked after
-bounded units, not limits on the number of tables per tick.
+During the nightly window, the delta walk has a 90 second budget excluding time
+spent in the table sealer. Catch-up and operator delta ticks have a 45 second
+walk budget. Both have a 120 second combined budget. Full-base nights retain a
+180 second combined budget. These are soft deadlines checked after bounded
+units, not limits on the number of tables per tick.
 
 In `dr_d1_paced_backup_tick`, use `sealProgress` to compare the frontier across
 ticks for the same day and source `binding`. Its entries report the next
 `phase`, `table` and `nextPart`, cumulative `tablesSealed` out of `totalTables`,
 and this tick's `tablesSealedThisTick`, `partsValidated`, `partsSealed` and seal
-`elapsedMs`. The top-level `tablesCompleted` only counts staging work. If the
-frontier stops moving, check the scheduled lane's failure logs and the staging
-seal cursor.
+`elapsedMs`. The top-level `tablesCompleted` only counts staging work. Use
+`walkProgress` for this tick's rows read, UTF-8 bytes staged (data and index),
+current table on yield, and yield reason. If the frontier stops moving, check
+the scheduled lane's failure logs and the staging seal cursor.
