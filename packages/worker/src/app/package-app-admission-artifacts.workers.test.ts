@@ -9,6 +9,7 @@ import { readPackageAppAdmission } from './package-app-admission.ts'
 import { createPackageAppColoArtifacts } from '#worker/package-runtime/package-app-colo-artifacts.ts'
 import { writePublishedCredentialNeeds } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { runWithDeferredWork } from '#worker/deferred-work.ts'
+import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
 test('fast-path artifacts follow the live revision and hostname, not the admission snapshot', async () => {
 	const db = env.APP_DB
@@ -60,7 +61,11 @@ test('fast-path artifacts follow the live revision and hostname, not the admissi
 	expect(first).toMatchObject({ hostname: null, epoch: 1 })
 	if (!first) throw new Error('Expected an admitted revision')
 	const artifacts = createPackageAppColoArtifacts(identity, first)
-	expect(await artifacts.readCredentialNeeds(db)).toEqual(oldNeeds)
+	const timing: Array<ServerTimingEntry> = []
+	expect(await artifacts.readCredentialNeeds(db, timing)).toEqual(oldNeeds)
+	expect(timing).toEqual([
+		{ name: 'credentialNeedsD1', durationMs: expect.any(Number) },
+	])
 	const writes: Array<Promise<unknown>> = []
 	runWithDeferredWork(
 		(write) => writes.push(write),
@@ -75,8 +80,10 @@ test('fast-path artifacts follow the live revision and hostname, not the admissi
 	expect(
 		await createPackageAppColoArtifacts(identity, first).readCredentialNeeds(
 			failingDb,
+			timing,
 		),
 	).toEqual(oldNeeds)
+	expect(timing).toHaveLength(2)
 	await expect(
 		readPackageAppAdmission({
 			db: failingDb,
@@ -125,8 +132,10 @@ test('fast-path artifacts follow the live revision and hostname, not the admissi
 	await expect(
 		createPackageAppColoArtifacts(identity, repaired).readCredentialNeeds(
 			failingDb,
+			timing,
 		),
 	).rejects.toThrow('D1 unavailable')
+	expect(timing).toHaveLength(2)
 	await expect(
 		createPackageAppColoArtifacts(
 			{ ...identity, ownerId: 'unrelated-owner' },

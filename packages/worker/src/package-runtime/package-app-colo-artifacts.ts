@@ -1,6 +1,10 @@
 import { readStoredCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { deferWork } from '#worker/deferred-work.ts'
+import {
+	recordServerTimingPhase,
+	type ServerTimingEntry,
+} from '#worker/server-timing.ts'
 
 export type PackageAppArtifactProjection = {
 	revision: string
@@ -81,9 +85,25 @@ export function createPackageAppColoArtifacts(
 	return {
 		hostname: projection.hostname,
 		read,
-		async readCredentialNeeds(db: D1Database) {
+		async readCredentialNeeds(
+			db: D1Database,
+			timing?: Array<ServerTimingEntry>,
+		) {
+			const startedAt = Date.now()
+			const resolved = (
+				needs: NonNullable<ReturnType<typeof readStoredCredentialNeeds>>,
+			) => {
+				if (timing) {
+					recordServerTimingPhase(timing, {
+						name: 'credentialNeedsD1',
+						startedAt,
+						endedAt: Date.now(),
+					})
+				}
+				return needs
+			}
 			const hit = await read('credential-needs', readStoredCredentialNeeds)
-			if (hit.value !== null) return hit.value
+			if (hit.value !== null) return resolved(hit.value)
 			const row = await runOnD1Primary(() =>
 				db
 					.prepare(
@@ -106,7 +126,7 @@ export function createPackageAppColoArtifacts(
 			if (needs === null)
 				throw new Error('The admitted credential-needs revision is invalid.')
 			hit.remember(payload)
-			return needs
+			return resolved(needs)
 		},
 		commit() {
 			for (const write of writes.splice(0))

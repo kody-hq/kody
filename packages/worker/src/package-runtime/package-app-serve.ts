@@ -1964,7 +1964,8 @@ async function servePackageAppRequestWithId(input: {
 							loadManifest: async () => (await manifestRead).manifest,
 							packageAppCache: true,
 							readNeeds: coloArtifacts
-								? () => coloArtifacts.readCredentialNeeds(env.APP_DB)
+								? () =>
+										coloArtifacts.readCredentialNeeds(env.APP_DB, serverTiming)
 								: undefined,
 						}),
 					),
