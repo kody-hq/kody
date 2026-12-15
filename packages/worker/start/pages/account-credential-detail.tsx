@@ -18,6 +18,7 @@ import {
 	CredentialAccessPanel,
 	type CredentialAccessPackageOption,
 } from './account-credential-access-panel.tsx'
+import { CredentialDirectGrantsSection } from './account-credential-direct-grants.tsx'
 import { CredentialEditAction } from './account-credential-edit.tsx'
 import { CredentialRenameEditor } from './account-credential-rename.tsx'
 import { CredentialFillPlacementEditor } from './account-credential-fill-placement-editor.tsx'
@@ -52,6 +53,7 @@ import type {
 } from '#universal/credential-contracts.ts'
 import type {
 	AccountCredentialDetail,
+	CredentialDirectGrant,
 	CredentialFillPlacementObservationView,
 	CredentialLocalReadsView,
 	CredentialRawSigningView,
@@ -430,6 +432,7 @@ function renderField(label: string, body: ReactNode, id?: string) {
 export function renderCredentialDetail(input: {
 	credential: CredentialListItem
 	detail: AccountCredentialDetail | null
+	directGrants?: ReadonlyArray<CredentialDirectGrant> | null
 	manageHref: string
 	/** The org that owns the credential, where Edit saves it. */
 	editOrgSlug: string
@@ -623,6 +626,8 @@ export function renderCredentialDetail(input: {
 					) : null}
 				</div>
 			</div>
+			<CredentialDirectGrantsSection grants={input.directGrants} />
+
 			<CredentialAccessPanel
 				key={`${credential.id}:access`}
 				credential={credential}

@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest'
 import type { CredentialListItem } from '#universal/credential-contracts.ts'
-import type { AccountCredentialDetail } from '#universal/credentials-list.ts'
+import type {
+	AccountCredentialDetail,
+	CredentialDirectGrant,
+} from '#universal/credentials-list.ts'
 import { renderStartPage } from '../test-support/render-start-page.ts'
 import { renderCredentialDetail } from './account-credential-detail.tsx'
 import { renderVaultCredentialDetail } from './account-credential-vault-detail.tsx'
@@ -46,6 +49,7 @@ function detail(
 function render(input: {
 	detail: AccountCredentialDetail
 	credential?: CredentialListItem
+	directGrants?: Array<CredentialDirectGrant> | null
 	localReadsUnavailableFor?: string | null
 	rawSigningUnavailableFor?: string | null
 }) {
@@ -53,6 +57,7 @@ function render(input: {
 		renderCredentialDetail({
 			credential: input.credential ?? credential,
 			detail: input.detail,
+			directGrants: input.directGrants,
 			manageHref: '/@ann/-/secrets',
 			editOrgSlug: 'ann',
 			listHref: '/@ann/-/credentials',
@@ -66,6 +71,59 @@ function render(input: {
 		}),
 	)
 }
+
+test('who has access groups direct grants and displays preset and custom levels', async () => {
+	const html = await render({
+		detail: detail(),
+		directGrants: [
+			{
+				id: '1',
+				subjectType: 'user',
+				subjectLabel: 'Avery',
+				preset: 'use',
+				permissions: ['secret:use'],
+			},
+			{
+				id: '2',
+				subjectType: 'team',
+				subjectLabel: 'Engineering',
+				preset: 'contribute',
+				permissions: ['secret:use', 'secret:write'],
+			},
+			{
+				id: '3',
+				subjectType: 'profile',
+				subjectLabel: 'CI agent',
+				preset: null,
+				permissions: ['secret:use'],
+			},
+			{
+				id: '4',
+				subjectType: 'org',
+				subjectLabel: 'Everyone in Acme',
+				preset: 'manage',
+				permissions: ['secret:manage_access'],
+			},
+		],
+	})
+	expect(html).toContain('Who has access')
+	expect(html).toContain('4 direct grants')
+	expect(html).toContain(
+		'Org Owners and Admins have access through their roles.',
+	)
+	expect(html).toMatch(/Individuals.*Avery.*>Use</)
+	expect(html).toMatch(/Teams.*Engineering.*>Contribute</)
+	expect(html).toMatch(/Agent profiles.*CI agent.*Custom: secret:use/)
+	expect(html).toMatch(/Everyone in Acme.*>Manage</)
+})
+
+test('who has access distinguishes no direct grants from a hidden section', async () => {
+	const empty = await render({ detail: detail(), directGrants: [] })
+	expect(empty).toContain('Who has access')
+	expect(empty).toContain('No direct grants.')
+	const hidden = await render({ detail: detail(), directGrants: null })
+	expect(hidden).not.toContain('Who has access')
+})
 
 test('a key without a separate site editor points to the full Edit form', async () => {
 	const html = await render({ detail: detail() })

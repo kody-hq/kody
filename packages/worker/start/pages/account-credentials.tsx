@@ -328,6 +328,7 @@ export function AccountCredentialsRoute({
 						? renderCredentialDetail({
 								credential: selectedItem,
 								detail: selectedDetail,
+								directGrants: payload?.selectedDirectGrants,
 								manageHref: selectedDetail?.pinned
 									? orgResourcePath(
 											orgSlug,
@@ -359,6 +360,7 @@ export function AccountCredentialsRoute({
 						: selectedProvider
 							? renderVaultCredentialDetail({
 									binding: selectedProvider,
+									directGrants: payload?.selectedDirectGrants,
 									localReads: payload?.selectedLocalReads ?? null,
 									localReadsUnavailableFor:
 										payload?.selectedLocalReadsUnavailableFor ?? null,
