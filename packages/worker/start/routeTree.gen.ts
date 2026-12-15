@@ -31,6 +31,7 @@ import { Route as GuidesRouteImport } from './routes/guides'
 import { Route as GuidesDotjsonRouteImport } from './routes/guides[.]json'
 import { Route as GuidesDotmdRouteImport } from './routes/guides[.]md'
 import { Route as HealthRouteImport } from './routes/health'
+import { Route as InternalToolsRouteImport } from './routes/internal-tools'
 import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NewsletterRouteImport } from './routes/newsletter'
@@ -441,6 +442,11 @@ const GuidesDotmdRoute = GuidesDotmdRouteImport.update({
 const HealthRoute = HealthRouteImport.update({
   id: '/health',
   path: '/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InternalToolsRoute = InternalToolsRouteImport.update({
+  id: '/internal-tools',
+  path: '/internal-tools',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
@@ -2146,6 +2152,7 @@ export interface FileRoutesByFullPath {
   '/guides.json': typeof GuidesDotjsonRoute
   '/guides.md': typeof GuidesDotmdRoute
   '/health': typeof HealthRoute
+  '/internal-tools': typeof InternalToolsRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/login': typeof LoginRoute
   '/newsletter': typeof NewsletterRoute
@@ -2471,6 +2478,7 @@ export interface FileRoutesByTo {
   '/guides.json': typeof GuidesDotjsonRoute
   '/guides.md': typeof GuidesDotmdRoute
   '/health': typeof HealthRoute
+  '/internal-tools': typeof InternalToolsRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/login': typeof LoginRoute
   '/newsletter': typeof NewsletterRoute
@@ -2797,6 +2805,7 @@ export interface FileRoutesById {
   '/guides.json': typeof GuidesDotjsonRoute
   '/guides.md': typeof GuidesDotmdRoute
   '/health': typeof HealthRoute
+  '/internal-tools': typeof InternalToolsRoute
   '/llms.txt': typeof LlmsDottxtRoute
   '/login': typeof LoginRoute
   '/newsletter': typeof NewsletterRoute
@@ -3124,6 +3133,7 @@ export interface FileRouteTypes {
     | '/guides.json'
     | '/guides.md'
     | '/health'
+    | '/internal-tools'
     | '/llms.txt'
     | '/login'
     | '/newsletter'
@@ -3449,6 +3459,7 @@ export interface FileRouteTypes {
     | '/guides.json'
     | '/guides.md'
     | '/health'
+    | '/internal-tools'
     | '/llms.txt'
     | '/login'
     | '/newsletter'
@@ -3774,6 +3785,7 @@ export interface FileRouteTypes {
     | '/guides.json'
     | '/guides.md'
     | '/health'
+    | '/internal-tools'
     | '/llms.txt'
     | '/login'
     | '/newsletter'
@@ -4101,6 +4113,7 @@ export interface RootRouteChildren {
   GuidesDotjsonRoute: typeof GuidesDotjsonRoute
   GuidesDotmdRoute: typeof GuidesDotmdRoute
   HealthRoute: typeof HealthRoute
+  InternalToolsRoute: typeof InternalToolsRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
   LoginRoute: typeof LoginRoute
   NewsletterRoute: typeof NewsletterRoute
@@ -4388,6 +4401,13 @@ declare module '@tanstack/react-router' {
       path: '/health'
       fullPath: '/health'
       preLoaderRoute: typeof HealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/internal-tools': {
+      id: '/internal-tools'
+      path: '/internal-tools'
+      fullPath: '/internal-tools'
+      preLoaderRoute: typeof InternalToolsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/llms.txt': {
@@ -6992,6 +7012,7 @@ const rootRouteChildren: RootRouteChildren = {
   GuidesDotjsonRoute: GuidesDotjsonRoute,
   GuidesDotmdRoute: GuidesDotmdRoute,
   HealthRoute: HealthRoute,
+  InternalToolsRoute: InternalToolsRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
   LoginRoute: LoginRoute,
   NewsletterRoute: NewsletterRoute,
