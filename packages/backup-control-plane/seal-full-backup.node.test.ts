@@ -569,6 +569,8 @@ test('a scan yields at ten minutes and the next quarter hour resumes from immuta
 	const day = '2026-07-22'
 	const seeded = await seedCompleteDay(bucket, day)
 	const keys = sealedDumpKeys(day)
+	const today = await seedCompleteDay(bucket, '2026-07-23', { blobCount: 0 })
+	assert.equal((await today.seal()).kind, 'sealed')
 	const put = bucket.put.bind(bucket)
 	let elapsed = 0
 	const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
@@ -578,9 +580,15 @@ test('a scan yields at ten minutes and the next quarter hour resumes from immuta
 		return result
 	}
 	const get = vi.spyOn(bucket, 'get')
+	const alert = vi.mocked(captureFullSealBlocked)
+	alert.mockClear()
 
 	try {
-		await sealRecentCompleteDays(seeded.env, new Date(`${day}T08:30:00Z`), 1)
+		await sealRecentCompleteDays(
+			seeded.env,
+			new Date('2026-07-23T08:30:00Z'),
+			2,
+		)
 		assert.equal(await seeded.sealedManifest(), null)
 		assert.ok(await bucket.head(keys.storage))
 		assert.equal(await bucket.head(keys.mailbox), null)
@@ -593,6 +601,9 @@ test('a scan yields at ten minutes and the next quarter hour resumes from immuta
 				r2Calls: scanLogs(consoleLog)[0]?.r2Calls,
 				elapsedMs: 600_000,
 			},
+		])
+		assert.deepEqual(alert.mock.calls, [
+			[{ day, reason: 'seal-scan-wall-budget-exhausted' }],
 		])
 		get.mockClear()
 		await sealRecentCompleteDays(seeded.env, new Date(`${day}T08:45:00Z`), 1)
@@ -607,6 +618,7 @@ test('a scan yields at ten minutes and the next quarter hour resumes from immuta
 			1,
 		)
 	} finally {
+		alert.mockClear()
 		clock.mockRestore()
 		get.mockRestore()
 		consoleLog.mockRestore()

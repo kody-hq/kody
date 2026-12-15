@@ -881,6 +881,12 @@ export async function sealRecentCompleteDays(
 					r2Calls: budget.used(),
 					elapsedMs: Math.round(performance.now() - startedAt),
 				})
+				if (offset === 1) {
+					captureFullSealBlocked({
+						day,
+						reason: 'seal-scan-wall-budget-exhausted',
+					})
+				}
 				break
 			}
 			if (errorCode(error) === 'r2-call-budget-exhausted') {
