@@ -11,7 +11,10 @@ import {
 	visitSessionRequestFor,
 } from '#worker/authorization/package-viewer-access.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { authorizeAppVisit } from '#worker/app-visit/authorize.ts'
+import {
+	authorizeAppVisit,
+	type AppVisitAuthorization,
+} from '#worker/app-visit/authorize.ts'
 import type { AppVisitSessionCredential } from '#worker/app-visit/session-credential.ts'
 import type { PackageAppServeOwner } from '#worker/package-runtime/package-app-serve.ts'
 
@@ -45,6 +48,11 @@ export type AuthorizedPackageAppServe =
 			person: RuntimePackageAppIdentity
 	  }
 
+export type PackageAppVisitAuthorizations = Map<
+	string,
+	Promise<AppVisitAuthorization>
+>
+
 /**
  * Confirm the session person is still live, then authorize the visit with
  * {@link authorizeAppVisit}, the check `appFetch` also uses. A person's own
@@ -53,16 +61,19 @@ export type AuthorizedPackageAppServe =
  * exactly like that token's `appFetch`. The visitor keeps their live org
  * role; the owner is the org, not the visitor's personal account.
  */
-export async function authorizePackageAppVisitorForOrg(input: {
-	env: Env
-	stableUserId: string
-	issuedAt: number
-	handle: string
-	/** Package slug so app:execute is checked on that app, not any grant. */
-	kodyId?: string
-	/** The agent credential the visit session carries, when it has one. */
-	credential?: AppVisitSessionCredential | null
-}): Promise<AuthorizedPackageAppServe> {
+export async function authorizePackageAppVisitorForOrg(
+	input: {
+		env: Env
+		stableUserId: string
+		issuedAt: number
+		handle: string
+		/** Package slug so app:execute is checked on that app, not any grant. */
+		kodyId?: string
+		/** The agent credential the visit session carries, when it has one. */
+		credential?: AppVisitSessionCredential | null
+	},
+	authorizations?: PackageAppVisitAuthorizations,
+): Promise<AuthorizedPackageAppServe> {
 	const person = await resolvePackageAppOwnerByStableUserId({
 		env: input.env,
 		stableUserId: input.stableUserId,
@@ -70,38 +81,59 @@ export async function authorizePackageAppVisitorForOrg(input: {
 	})
 	if (!person) return { kind: 'session-required' }
 	const credential = input.credential ?? null
-	if (
-		credential &&
-		!(await packageAppSessionCredentialIsLive({
-			env: input.env,
-			stableUserId: input.stableUserId,
-			credential,
-		}))
-	) {
-		return { kind: 'session-required' }
-	}
-
 	const viewerUserId = personIdFromStored(input.stableUserId)
-	const viewer = {
-		userId: viewerUserId,
-		username: person.username,
-		personalOrgId: await loadPersonalOrgIdForPerson(
-			input.env.APP_DB,
-			viewerUserId,
-		),
+	const authorize = async (): Promise<AppVisitAuthorization> => {
+		if (
+			credential &&
+			!(await packageAppSessionCredentialIsLive({
+				env: input.env,
+				stableUserId: input.stableUserId,
+				credential,
+			}))
+		) {
+			return { kind: 'not-found' }
+		}
+		const viewer = {
+			userId: viewerUserId,
+			username: person.username,
+			personalOrgId: await loadPersonalOrgIdForPerson(
+				input.env.APP_DB,
+				viewerUserId,
+			),
+		}
+		return authorizeAppVisit({
+			env: input.env,
+			callerRequest: visitSessionRequestFor(viewer, credential),
+			ownerHandle: input.handle,
+			appSlug: input.kodyId,
+		})
 	}
-	const visit = await authorizeAppVisit({
-		env: input.env,
-		callerRequest: visitSessionRequestFor(viewer, credential),
-		ownerHandle: input.handle,
-		appSlug: input.kodyId,
-	})
+	let visit: AppVisitAuthorization
+	if (authorizations) {
+		const key = JSON.stringify([
+			viewerUserId,
+			input.handle,
+			input.kodyId,
+			credential,
+		])
+		let pending = authorizations.get(key)
+		if (!pending) {
+			pending = authorize().catch((error: unknown) => {
+				authorizations.delete(key)
+				throw error
+			})
+			authorizations.set(key, pending)
+		}
+		visit = await pending
+	} else {
+		visit = await authorize()
+	}
 	if (visit.kind === 'not-found') return { kind: 'session-required' }
 	if (visit.kind === 'forbidden') {
 		return {
 			kind: 'forbidden',
 			visitorEmail: person.email,
-			person: { userId: viewer.userId, username: person.username },
+			person: { userId: viewerUserId, username: person.username },
 		}
 	}
 
@@ -160,17 +192,22 @@ export async function checkPackageAppVisitSession(input: {
 	/** Saved package the socket runs; the session's slug must still name it. */
 	appId: string
 	now?: number
+	/** Scoped to one alarm. Cookie expiry and issuance are checked per visit. */
+	authorizations?: PackageAppVisitAuthorizations
 }): Promise<PackageAppVisitSessionStatus> {
 	const { session } = input
 	if (session.expiresAt <= (input.now ?? Date.now())) return 'expired'
-	const authorized = await authorizePackageAppVisitorForOrg({
-		env: input.env,
-		stableUserId: session.stableUserId,
-		issuedAt: session.issuedAt,
-		handle: session.handle,
-		kodyId: session.kodyId,
-		credential: session.credential ?? null,
-	})
+	const authorized = await authorizePackageAppVisitorForOrg(
+		{
+			env: input.env,
+			stableUserId: session.stableUserId,
+			issuedAt: session.issuedAt,
+			handle: session.handle,
+			kodyId: session.kodyId,
+			credential: session.credential ?? null,
+		},
+		input.authorizations,
+	)
 	// Serve also refuses an outside visitor whose "Run as me" approval is gone.
 	return authorized.kind === 'ok' &&
 		authorized.appId === input.appId &&

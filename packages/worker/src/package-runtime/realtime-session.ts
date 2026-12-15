@@ -6,6 +6,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
 import {
 	checkPackageAppVisitSession,
+	type PackageAppVisitAuthorizations,
 	type PackageAppVisitSessionStatus,
 } from '#app/package-app-visit-authorization.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -1449,6 +1450,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			string,
 			Promise<PackageAppVisitSessionStatus | null>
 		>()
+		const authorizations: PackageAppVisitAuthorizations = new Map()
 		// Read before the checks so a live result is stamped no later than it.
 		let accessEpoch: Promise<number | null> | null = null
 		let publicCommit: Promise<
@@ -1465,6 +1467,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					session,
 					now,
 					visitChecks,
+					authorizations,
 				)
 				if (access.closure) closeSocket(ws, 1008, access.closure)
 				else if (access.verified && epoch !== null) {
@@ -1510,6 +1513,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		session: PersistedPackageRealtimeSession,
 		now: number,
 		checks: Map<string, Promise<PackageAppVisitSessionStatus | null>>,
+		authorizations?: PackageAppVisitAuthorizations,
 	): Promise<{ closure: string | null; verified: boolean }> {
 		const visit = session.visitSession
 		if (!visit || visitSessionExpired(session, now)) {
@@ -1518,10 +1522,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const key = JSON.stringify(visit)
 		let check = checks.get(key)
 		if (!check) {
-			check = this.checkVisitSession(binding, visit).catch((error: unknown) => {
-				console.warn('package-realtime-visit-recheck-failed', error)
-				return null
-			})
+			check = this.checkVisitSession(binding, visit, authorizations).catch(
+				(error: unknown) => {
+					console.warn('package-realtime-visit-recheck-failed', error)
+					return null
+				},
+			)
 			checks.set(key, check)
 		}
 		const status = await check
@@ -1637,6 +1643,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private async checkVisitSession(
 		binding: PackageRealtimeBindingState,
 		session: RuntimePackageAppVisitSession,
+		authorizations?: PackageAppVisitAuthorizations,
 	): Promise<PackageAppVisitSessionStatus> {
 		if (binding.preview) {
 			const row = await getActivePackagePreview({
@@ -1666,6 +1673,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			env: this.env,
 			session,
 			appId: binding.packageId,
+			authorizations,
 		})
 	}
 
