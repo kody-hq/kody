@@ -1,4 +1,5 @@
 import { seedPackageAppPublisherProfile } from '#worker/test-support/package-app-publisher-profile.ts'
+import { ensurePackageAppCredentialNeedsTestSchema } from '#worker/test-support/package-app-credential-needs-test-schema.ts'
 import {
 	mintPersonId,
 	ownerIdFromStored,
@@ -126,6 +127,7 @@ export async function setupServedPackageApp(input: {
 	const username = `wt-${ownerId.slice(-12)}`
 	await ensureUsersTestSchema({ db: env.APP_DB })
 	await ensureCommunityFlowSchema(env.APP_DB)
+	await ensurePackageAppCredentialNeedsTestSchema()
 	await env.APP_DB.prepare(
 		`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
 		 VALUES (?, ?, 'hash', ?, ?)`,

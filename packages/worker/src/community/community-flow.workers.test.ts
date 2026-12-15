@@ -33,6 +33,7 @@ import { getArtifactsBinding } from '#worker/repo/artifacts.ts'
 import { insertEntitySource } from '#worker/repo/entity-sources.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createArtifactsMswHandlers } from '#worker/test-support/artifacts-msw-handlers.ts'
+import { ensurePackageAppCredentialNeedsTestSchema } from '#worker/test-support/package-app-credential-needs-test-schema.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import type { CommunityActivityDispatchQueueMessage } from './activity-dispatch-queue-producer.ts'
 import type { CommunityListingPublishedDispatchQueueMessage } from './listing-published-dispatch-queue-producer.ts'
@@ -63,6 +64,7 @@ async function insertTestUser(input: {
 	username: string
 }): Promise<TestUser> {
 	await ensureCommunityFlowSchema(env.APP_DB)
+	await ensurePackageAppCredentialNeedsTestSchema()
 	const userId = testStableUserIdFromEmail(input.email)
 	await runSql(
 		`INSERT INTO users
