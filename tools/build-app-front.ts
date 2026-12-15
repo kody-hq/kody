@@ -6,6 +6,10 @@ import {
 	publishBuilderDigestDefine,
 } from './vite-publish-builder.ts'
 import { kodyGeneratedEsModuleNames } from './worker-additional-module-allowlist.ts'
+import {
+	packFrontPublicSuffixData,
+	renderPackedDisposableEmailDomains,
+} from './pack-app-front-data.ts'
 import { transform, build, type BuildOptions } from 'esbuild'
 import { builtinModules } from 'node:module'
 import path from 'node:path'
@@ -72,10 +76,9 @@ export async function buildAppWorker(
 		if (front && lazy.has(asset)) {
 			const dest = path.join(outdir, asset)
 			await mkdir(path.dirname(dest), { recursive: true })
-			const source = await readFile(
-				path.join('packages/worker/src', asset),
-				'utf8',
-			)
+			const source = asset.endsWith('/disposable-email-domains.mjs')
+				? renderPackedDisposableEmailDomains()
+				: await readFile(path.join('packages/worker/src', asset), 'utf8')
 			const { code } = await transform(source, {
 				minify: true,
 				keepNames: true,
@@ -115,6 +118,7 @@ export function appBuildOptions(front: boolean) {
 		loader: { '.md': 'text' },
 		alias: { xstate: './node_modules/xstate/dist/xstate.esm.js' },
 		plugins: [
+			...(front ? [packFrontPublicSuffixData] : []),
 			{
 				name: 'cf',
 				setup(b) {
