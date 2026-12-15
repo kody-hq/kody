@@ -32,6 +32,11 @@ import { adminCredentialCopyCapability } from './admin-credential-copy.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
+import {
+	adminCredentialNeedsRolloutActivateCapability,
+	adminCredentialNeedsRolloutDisableCapability,
+	adminCredentialNeedsRolloutStatusCapability,
+} from './admin-credential-needs-rollout.ts'
 import { adminStaleCredentialMappingsCleanupCapability } from './admin-stale-credential-mappings-cleanup.ts'
 import { adminOrgTransferApplyStatusCapability } from './admin-org-transfer-apply-status.ts'
 import { adminOrgRestoreCapability } from './admin-org-restore.ts'
@@ -294,6 +299,9 @@ export const adminDomain = defineDomain({
 		adminPublishedSourceSnapshotBackfillCapability,
 		adminCredentialNeedsBackfillCapability,
 		adminCredentialNeedsBackfillIdentifyCapability,
+		adminCredentialNeedsRolloutActivateCapability,
+		adminCredentialNeedsRolloutDisableCapability,
+		adminCredentialNeedsRolloutStatusCapability,
 		adminPublishedCommitRefRepairCapability,
 		adminProtectedMainMigrateCapability,
 		adminCredentialInventoryScanCapability,

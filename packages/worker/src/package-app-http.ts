@@ -76,9 +76,10 @@ async function dispatchRuntimeWorkerRequest(
 	resolveCustomHostname: ResolveVerifiedCustomHostname,
 ) {
 	const url = new URL(request.url)
+	const isFront =
+		typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__
 	const computeCanary =
-		typeof __KODY_APP_FRONT__ !== 'undefined' &&
-		__KODY_APP_FRONT__ &&
+		isFront &&
 		(env as { PACKAGE_APP_COMPUTE_CANARY?: string })
 			.PACKAGE_APP_COMPUTE_CANARY === 'true'
 	if (
@@ -119,6 +120,12 @@ async function dispatchRuntimeWorkerRequest(
 				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
 				cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
 			}),
+			{
+				headers: {
+					'Cache-Control': 'no-store',
+					'X-Kody-Serving-Worker': isFront ? 'front' : 'runtime',
+				},
+			},
 		)
 	}
 
