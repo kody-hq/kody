@@ -1927,6 +1927,15 @@
 			"fetchPackagePreview": [
 				"(input: Parameters<RuntimeWorkerServiceContract[\"fetchPackagePreview\"]>[0]): ReturnType<RuntimeWorkerServiceContract[\"fetchPackagePreview\"]> /* resolves: packages/shared/src/runtime-worker.ts:RuntimeWorkerServiceContract, packages/shared/src/runtime-worker.ts:RuntimeWorkerServiceContract */"
 			],
+			"invokePackageAppCapability": [
+				"(input: AuthorizedPackageAppCapability): Promise<{ ok: true; value: { found: false; } | { found: true; value: unknown; }; error?: undefined; profileDenied?: undefined; } | { ok: false; error: unknown; profileDenied: boolean; value?: undefined; }> /* resolves: packages/worker/src/package-runtime/package-app-capability-runtime.ts:AuthorizedPackageAppCapability */"
+			],
+			"readBuiltinCapabilityManifest": [
+				"(): Promise<{ capabilityManifest: { domains: ReadonlyArray<import(\"./mcp/capabilities/capability-manifest.generated.d.mts\").CapabilityManifestDomain>; }; }>"
+			],
+			"readPackageAppIntegrationConfig": [
+				"(callerContext: Parameters<typeof readPackageAppIntegrationConfig>[1], args: Record<string, unknown>): Promise<{ ok: true; value: { integration: import(\"./mcp/capabilities/integrations/integration-runtime-config.ts\").IntegrationRuntimeConfig | null; }; error?: undefined; profileDenied?: undefined; } | { ok: false; error: unknown; profileDenied: boolean; value?: undefined; }> /* resolves: typeof packages/worker/src/package-runtime/package-app-capability-runtime.ts:readPackageAppIntegrationConfig */"
+			],
 			"servePackageApp": [
 				"(input: RuntimePackageAppServeInput): Promise<Response> /* resolves: packages/shared/src/runtime-worker.ts:RuntimePackageAppServeInput */"
 			]
@@ -2110,6 +2119,18 @@
 		"packages/shared/src/storage-sql-read-policy.ts:StorageSqlReadValue": [
 			"export type StorageSqlReadValue = string | number | null;"
 		],
+		"packages/worker/src/api-tokens/scopes.ts:ApiTokenScope": [
+			"export type ApiTokenScope = OrgPermission; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission */"
+		],
+		"packages/worker/src/api-tokens/service.ts:ApiTokenOrgBinding": [
+			"export type ApiTokenOrgBinding = (typeof apiTokenOrgBindings)[number]; /* resolves: typeof packages/worker/src/api-tokens/service.ts:apiTokenOrgBindings */"
+		],
+		"packages/worker/src/api-tokens/service.ts:ApiTokenRecord": [
+			"export type ApiTokenRecord = Omit<ApiTokenRow, 'scopes_json'> & {\n    scopes: Array<ApiTokenScope>;\n    org_binding: ApiTokenOrgBinding;\n}; /* resolves: packages/worker/src/api-tokens/service.ts:ApiTokenRow, packages/worker/src/api-tokens/scopes.ts:ApiTokenScope, packages/worker/src/api-tokens/service.ts:ApiTokenOrgBinding */"
+		],
+		"packages/worker/src/api-tokens/service.ts:ApiTokenRow": [
+			"type ApiTokenRow = InferOutput<typeof apiTokenRowSchema>; /* resolves: typeof packages/worker/src/api-tokens/service.ts:apiTokenRowSchema */"
+		],
 		"packages/worker/src/authorization/authorize.ts:AuthorizationDenialCode": [
 			"export type AuthorizationDenialCode = 'unauthenticated' | 'wrong_org' | 'missing_permission' | 'credential_scope' | 'profile_inactive' | 'profile_grant' | 'unmappable_credentials';"
 		],
@@ -2124,6 +2145,9 @@
 		],
 		"packages/worker/src/authorization/authorize.ts:ProfileChainLayer": [
 			"export type ProfileChainLayer = {\n    id: string;\n    name: string;\n    self: boolean;\n    orgPermissions: ReadonlySet<OrgPermission>;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n}; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
+		],
+		"packages/worker/src/authorization/authorize.ts:SurfacePermission": [
+			"export type SurfacePermission = OrgPermission | 'none' | readonly [\n    OrgPermission,\n    OrgPermission,\n    ...Array<OrgPermission>\n]; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
 		],
 		"packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapInput": [
 			"export type CredentialCallMapInput = z.infer<typeof credentialCallMapSchema>; /* resolves: typeof packages/worker/src/credentials/credential-call-map.ts:credentialCallMapSchema */"
@@ -2205,6 +2229,9 @@
 		],
 		"packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan": [
 			"export type ScannableModulePlan = {\n    modulePaths: Array<string>;\n    visit: Array<{\n        path: string;\n        astNodes: number;\n        constants: Array<[\n            string,\n            string\n        ]>;\n    }>;\n};"
+		],
+		"packages/worker/src/credentials/package-stamp.ts:PackageStamp": [
+			"export type PackageStamp = {\n    kind: 'attested';\n    packageId: string;\n} | {\n    kind: 'claimed';\n    packageId: string;\n};"
 		],
 		"packages/worker/src/credentials/package-unmappable-credentials.ts:UnmappableCredential": [
 			"export type UnmappableCredential = {\n    needKey: string;\n    credentialName: string | null;\n    reason: 'publisher' | 'visitors' | 'unchecked';\n};"
@@ -2683,6 +2710,39 @@
 		"packages/worker/src/mcp-client/types.ts:McpServerToolDescriptor": [
 			"export type McpServerToolDescriptor = {\n    name: string;\n    title?: string;\n    description?: string;\n    inputSchema: JsonSchemaToolDescriptor['inputSchema'];\n    outputSchema?: JsonSchemaToolDescriptor['outputSchema'];\n    annotations?: Tool['annotations'];\n};"
 		],
+		"packages/worker/src/mcp/capabilities/domain-metadata.ts:CapabilityDomain": [
+			"export type CapabilityDomain = string;"
+		],
+		"packages/worker/src/mcp/capabilities/integrations/integration-runtime-config.ts:IntegrationRuntimeConfig": [
+			"export type IntegrationRuntimeConfig = {\n    name: string;\n    apiBaseUrl: string | null;\n    requiredHosts: Array<string>;\n    editHostsHref?: string | null;\n};"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:Capability": [
+			"export type Capability<TResult = CapabilityResult> = {\n    name: string;\n    domain: CapabilityDomain;\n    description: string;\n    keywords: Array<string>;\n    readOnly: boolean;\n    idempotent: boolean;\n    destructive: boolean;\n    orgPermission: SurfacePermission;\n    contextRuns: CapabilityContextRunsPolicy;\n    requiresLivePerson: 'always' | 'by-input' | 'never';\n    requiredRole?: RoleName;\n    requiredPermission?: PermissionString;\n    featureFlag?: FeatureFlagKey;\n    source: CapabilitySource;\n    mcpServer?: CapabilityMcpServerMetadata;\n    inputSchema: CapabilityJsonSchema;\n    outputSchema?: JsonSchemaToolDescriptor['outputSchema'];\n    inputTypeDefinition: string;\n    outputTypeDefinition?: string;\n    handler: (args: Record<string, unknown>, ctx: CapabilityContext) => Promise<TResult>;\n}; /* resolves: packages/worker/src/mcp/capabilities/types.ts:CapabilityResult, packages/worker/src/mcp/capabilities/domain-metadata.ts:CapabilityDomain, packages/worker/src/authorization/authorize.ts:SurfacePermission, packages/worker/src/mcp/capabilities/types.ts:CapabilityContextRunsPolicy, packages/worker/universal/permissions.ts:RoleName, packages/worker/universal/permissions.ts:PermissionString, packages/worker/universal/feature-flags/registry.ts:FeatureFlagKey, packages/worker/src/mcp/capabilities/types.ts:CapabilitySource, packages/worker/src/mcp/capabilities/types.ts:CapabilityMcpServerMetadata, packages/worker/src/mcp/capabilities/types.ts:CapabilityJsonSchema, packages/worker/src/mcp/capabilities/types.ts:CapabilityContext */"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:CapabilityContext": [
+			"export type CapabilityContext = {\n    env: Env;\n    callerContext: McpCallerContext;\n    reportProgress?: McpReportProgress;\n    waitUntil?: (promise: Promise<unknown>) => void;\n    openApiPrincipal?: CapabilityOpenApiPrincipal;\n    localExecuteHop?: true;\n    localPackageStamp?: Extract<PackageStamp, {\n        kind: 'claimed';\n    }>;\n    credentialClientBinding?: string;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/worker/src/mcp/progress.ts:McpReportProgress, packages/worker/src/mcp/capabilities/types.ts:CapabilityOpenApiPrincipal, packages/worker/src/credentials/package-stamp.ts:PackageStamp */"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:CapabilityContextRunsPolicy": [
+			"type CapabilityContextRunsPolicy = 'allow' | 'deny';"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:CapabilityJsonSchema": [
+			"export type CapabilityJsonSchema = JsonSchemaToolDescriptor['inputSchema'];"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:CapabilityMcpServerMetadata": [
+			"type CapabilityMcpServerMetadata = {\n    serverId: string;\n    serverName: string;\n    kodyName: string;\n    mcpToolName: string;\n    toolName: string;\n};"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:CapabilityOpenApiPrincipal": [
+			"export type CapabilityOpenApiPrincipal = {\n    kind: 'token';\n    token: ApiTokenRecord;\n} | {\n    kind: 'mcp';\n} | {\n    kind: 'mcp-oauth';\n} | {\n    kind: 'execution-context-run';\n    ecid: string;\n    runId: string;\n}; /* resolves: packages/worker/src/api-tokens/service.ts:ApiTokenRecord */"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:CapabilityResult": [
+			"type CapabilityResult = unknown;"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:CapabilitySource": [
+			"type CapabilitySource = 'builtin' | 'mcp-server';"
+		],
+		"packages/worker/src/mcp/capabilities/types.ts:DomainSpec": [
+			"export type DomainSpec = {\n    name: CapabilityDomain;\n    description: string;\n    keywords?: Array<string>;\n    unadvertised?: boolean;\n    capabilities: Array<Capability>;\n}; /* resolves: packages/worker/src/mcp/capabilities/domain-metadata.ts:CapabilityDomain, packages/worker/src/mcp/capabilities/types.ts:Capability */"
+		],
 		"packages/worker/src/mcp/executor.ts:ClaimWorkerDay": [
 			"export type ClaimWorkerDay = (workerId: string, attribution: ClaimWorkerDayAttribution) => Promise<{\n    created: boolean;\n}>; /* resolves: packages/worker/src/mcp/executor.ts:ClaimWorkerDayAttribution */"
 		],
@@ -2712,6 +2772,12 @@
 		],
 		"packages/worker/src/mcp/progress.ts:McpProgressToken": [
 			"type McpProgressToken = string | number;"
+		],
+		"packages/worker/src/mcp/progress.ts:McpProgressUpdate": [
+			"export type McpProgressUpdate = {\n    progress: number;\n    total?: number;\n    message?: string;\n};"
+		],
+		"packages/worker/src/mcp/progress.ts:McpReportProgress": [
+			"export type McpReportProgress = (update: McpProgressUpdate) => Promise<void>; /* resolves: packages/worker/src/mcp/progress.ts:McpProgressUpdate */"
 		],
 		"packages/worker/src/mcp/progress.ts:McpToolCallExtra": [
 			"export type McpToolCallExtra = {\n    _meta?: {\n        progressToken?: McpProgressToken;\n        [key: string]: unknown;\n    };\n    sendNotification?: (notification: McpProgressNotification) => Promise<void>;\n    mcpReq?: {\n        _meta?: {\n            progressToken?: McpProgressToken;\n            [key: string]: unknown;\n        };\n        notify?: (notification: McpProgressNotification) => Promise<void>;\n    };\n}; /* resolves: packages/worker/src/mcp/progress.ts:McpProgressToken, packages/worker/src/mcp/progress.ts:McpProgressNotification, packages/worker/src/mcp/progress.ts:McpProgressToken, packages/worker/src/mcp/progress.ts:McpProgressNotification */"
@@ -2859,6 +2925,9 @@
 		],
 		"packages/worker/src/package-runtime/module-graph-workspace.ts:StagedCredentialPin": [
 			"export type StagedCredentialPin = Pick<BundleArtifactDependency, 'sourceId' | 'publishedCommit' | 'packageName'>; /* resolves: packages/worker/src/package-runtime/published-runtime-artifacts.ts:BundleArtifactDependency */"
+		],
+		"packages/worker/src/package-runtime/package-app-capability-runtime.ts:AuthorizedPackageAppCapability": [
+			"export type AuthorizedPackageAppCapability = {\n    callerContext: McpCallerContext;\n    name: string;\n    args: Record<string, unknown>;\n    boundPackageId: string | null;\n    packageStorageGrantIds: Array<string>;\n    prodPreview: boolean;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext */"
 		],
 		"packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileReconcileResult": [
 			"export type PackageAppProfileReconcileResult = {\n    status: 'skipped';\n} | {\n    status: 'granted';\n    profileId: string;\n    added: number;\n} | {\n    status: 'needs-approval';\n    profileId: string;\n    reasons: Array<string>;\n} | {\n    status: 'missing';\n    missing: Array<PackageAppProfileMissing>;\n}; /* resolves: packages/worker/src/package-runtime/package-app-profile.ts:PackageAppProfileMissing */"
@@ -3403,6 +3472,9 @@
 		"packages/worker/universal/email-message-view.ts:EmailMessageView": [
 			"export type EmailMessageView = (typeof emailMessageViewValues)[number]; /* resolves: typeof packages/worker/universal/email-message-view.ts:emailMessageViewValues */"
 		],
+		"packages/worker/universal/feature-flags/registry.ts:FeatureFlagKey": [
+			"export type FeatureFlagKey = (typeof featureFlagDefinitions)[number]['key']; /* resolves: typeof packages/worker/universal/feature-flags/registry.ts:featureFlagDefinitions */"
+		],
 		"packages/worker/universal/file-assets.ts:FileAssetSettings": [
 			"export type FileAssetSettings = {\n    cacheControl: (typeof assetCacheControls)[number];\n    disposition: 'inline' | 'attachment';\n}; /* resolves: typeof packages/worker/universal/file-assets.ts:assetCacheControls */"
 		],
@@ -3444,6 +3516,18 @@
 		],
 		"packages/worker/universal/package-app-cpu-samples.ts:PackageAppCpuSummary": [
 			"export type PackageAppCpuSummary = {\n    since: string;\n    retentionDays: number;\n    warmSampleRate: number;\n    apps: Array<PackageAppCpuAppSummary>;\n    slowColdRequests: Array<PackageAppCpuSample>;\n}; /* resolves: packages/worker/universal/package-app-cpu-samples.ts:PackageAppCpuAppSummary, packages/worker/universal/package-app-cpu-samples.ts:PackageAppCpuSample */"
+		],
+		"packages/worker/universal/permissions.ts:PermissionAccess": [
+			"export type PermissionAccess = (typeof permissionAccesses)[number]; /* resolves: typeof packages/worker/universal/permissions.ts:permissionAccesses */"
+		],
+		"packages/worker/universal/permissions.ts:PermissionAction": [
+			"export type PermissionAction = (typeof permissionActions)[number]; /* resolves: typeof packages/worker/universal/permissions.ts:permissionActions */"
+		],
+		"packages/worker/universal/permissions.ts:PermissionEntity": [
+			"export type PermissionEntity = (typeof permissionEntities)[number]; /* resolves: typeof packages/worker/universal/permissions.ts:permissionEntities */"
+		],
+		"packages/worker/universal/permissions.ts:PermissionString": [
+			"export type PermissionString = `${PermissionAction}:${PermissionEntity}:${PermissionAccess}`; /* resolves: packages/worker/universal/permissions.ts:PermissionAction, packages/worker/universal/permissions.ts:PermissionEntity, packages/worker/universal/permissions.ts:PermissionAccess */"
 		],
 		"packages/worker/universal/permissions.ts:RoleName": [
 			"export type RoleName = (typeof roleNames)[number]; /* resolves: typeof packages/worker/universal/permissions.ts:roleNames */"
@@ -3510,6 +3594,12 @@
 		],
 		"typeof packages/shared/src/request-context.ts:orgRoles": [
 			"readonly [\"owner\", \"admin\", \"member\", \"billing\"]"
+		],
+		"typeof packages/worker/src/api-tokens/service.ts:apiTokenOrgBindings": [
+			"readonly [\"org\", \"user\"]"
+		],
+		"typeof packages/worker/src/api-tokens/service.ts:apiTokenRowSchema": [
+			"{ '~standard': Omit<import(\"@standard-schema/spec\").StandardSchemaV1.Props<unknown, { id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }>, \"validate\"> & { validate: (value: unknown, options?: import(\"@remix-run/data-schema\").ValidationOptions) => import(\"@remix-run/data-schema\").ValidationResult<{ id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }>; types?: import(\"@standard-schema/spec\").StandardSchemaV1.Types<unknown, { id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }> | undefined; }; } & { pipe: (...checks: import(\"@remix-run/data-schema\").Check<{ id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }>[]) => import(\"@remix-run/data-schema\").Schema<unknown, { id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }>; refine: (predicate: (value: { id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }) => boolean, message?: string) => import(\"@remix-run/data-schema\").Schema<unknown, { id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }>; transform: <newOutput>(transformer: (value: { id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }) => newOutput) => import(\"@remix-run/data-schema\").Schema<unknown, newOutput>; '~run': (value: unknown, context: { path: NonNullable<import(\"@remix-run/data-schema\").Issue[\"path\"]>; options?: import(\"@remix-run/data-schema\").ParseOptions; }) => import(\"@remix-run/data-schema\").ValidationResult<{ id: string; user_id: string; org_id: string; name: string; token_hash: string; scopes_json: string; idle_ttl_seconds: number; expires_at: string; max_expires_at: string; created_via: string; created_at: string; updated_at: string; last_used_at: string | null; rotated_at: string | null; revoked_at: string | null; profile_id: string | null; }>; }"
 		],
 		"typeof packages/worker/src/authorization/authorize.ts:AuthorizationError": [
 			"typeof AuthorizationError",
@@ -3587,6 +3677,9 @@
 		"typeof packages/worker/src/package-registry/types.ts:packageCredentialSlotSchema": [
 			"z.ZodObject<{ kind: z.ZodOptional<z.ZodEnum<{ secret: \"secret\"; mcp: \"mcp\"; url: \"url\"; oauth: \"oauth\"; login: \"login\"; signing: \"signing\"; \"secret-provider\": \"secret-provider\"; }>>; provider: z.ZodOptional<z.ZodString>; package: z.ZodOptional<z.ZodString>; multiple: z.ZodOptional<z.ZodBoolean>; prefix: z.ZodOptional<z.ZodLiteral<true>>; description: z.ZodString; supplier: z.ZodOptional<z.ZodEnum<{ publisher: \"publisher\"; executor: \"executor\"; }>>; required: z.ZodOptional<z.ZodBoolean>; placement: z.ZodOptional<z.ZodObject<{ headers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<true>, z.ZodArray<z.ZodString>]>>; query: z.ZodOptional<z.ZodLiteral<true>>; path: z.ZodOptional<z.ZodLiteral<true>>; body: z.ZodOptional<z.ZodLiteral<true>>; }, z.core.$strict>>; }, z.core.$strict>"
 		],
+		"typeof packages/worker/src/package-runtime/package-app-capability-runtime.ts:readPackageAppIntegrationConfig": [
+			"(env: Env, callerContext: import(\"@kody-internal/shared/chat.js\").McpCallerContext, args: Record<string, unknown>) => Promise<{ integration: import(\"./mcp/capabilities/integrations/integration-runtime-config.ts\").IntegrationRuntimeConfig | null; }>"
+		],
 		"typeof packages/worker/src/package-runtime/published-runtime-artifacts.ts:bundleArtifactVersion": [
 			"1"
 		],
@@ -3647,6 +3740,9 @@
 		"typeof packages/worker/universal/email-message-view.ts:emailMessageViewValues": [
 			"readonly [\"inbox\", \"accepted\", \"quarantined\", \"spam\", \"archived\", \"all\"]"
 		],
+		"typeof packages/worker/universal/feature-flags/registry.ts:featureFlagDefinitions": [
+			"readonly [{ readonly key: \"browser-account-switching\"; readonly removeWhen: \"Browser account switching is available to everyone.\"; readonly defaultEnabled: false; readonly description: \"Keep multiple signed-in accounts in the same web browser.\"; }, { readonly key: \"authuser-links\"; readonly defaultEnabled: false; readonly removeWhen: \"Account-targeted browser links are available to everyone.\"; readonly description: \"Allow account-targeted web links to switch an existing browser session.\"; }, { readonly key: \"run-worker-logs\"; readonly removeWhen: \"Scoped Worker hop diagnostics are available to all org members.\"; readonly defaultEnabled: false; readonly description: \"Read-only Worker hop diagnostics for execution-context runs the caller started. Off by default for a controlled rollout to ship agents.\"; }, { readonly key: \"files-workspace\"; readonly removeWhen: \"Workspace Files is on for everyone; delete the flag and gate sites.\"; readonly reviewBy: \"2027-02-15\"; readonly defaultEnabled: false; readonly defaultAudience: \"experiments_opt_in\"; readonly description: \"Workspace Files, including comments, presence, and agent tools. Off by default for controlled rollout.\"; readonly successMetric: { readonly eventType: \"execute\"; readonly measure: \"event_count\"; readonly goal: \"increase\"; readonly hypothesis: \"A shared file workspace lets teams complete more useful agent work.\"; }; }, { readonly key: \"d1-replica-reads\"; readonly removeWhen: \"Factory plan plan_b06be7edb75a49ef ships replica reads to everyone or drops them; delete the flag and its rollout read.\"; readonly reviewBy: \"2027-02-01\"; readonly defaultEnabled: false; readonly description: \"Read-only requests read the app database from the nearest D1 read replica: plain page GET and HEAD loads, GET server functions, POST server functions marked read-only, and read-only /mcp calls (search, tools/list) on the stateless lane. Writes, and every other request, read the primary. Only the global switch and rollout percent apply (audience and per-user or per-org overrides are ignored), and a change takes up to 30 seconds to reach every Worker instance.\"; }, { readonly key: \"demo-indicator\"; readonly reviewBy: \"2027-05-19\"; readonly defaultEnabled: false; readonly description: \"Reserved for exercising the feature flag system end-to-end. When enabled it shows a small demo indicator in the app UI. Safe to toggle.\"; }, { readonly key: \"mcp-events-extension\"; readonly removeWhen: \"The MCP Events experiment ends; delete the flag and gate sites.\"; readonly reviewBy: \"2027-01-15\"; readonly defaultEnabled: false; readonly defaultAudience: \"experiments_opt_in\"; readonly description: \"MCP Events extension (draft, webhook delivery only) on the stateless /mcp lane: advertise the events capability and serve events/list, events/subscribe, and events/unsubscribe for package kody.emits topics that opt in with mcp: true. OAuth callers only; clients declare nothing. Off by default; enable with audience experiments_opt_in. Signed-in users can also turn it on from /docs/mcp-events. Delete the flag and gate sites when the experiment ends.\"; readonly exposureRecording: \"mcp-events-clients\"; readonly successMetric: { readonly eventType: \"execute\"; readonly measure: \"event_count\"; readonly goal: \"increase\"; readonly hypothesis: \"Experimenters whose MCP clients subscribe to package events run more event-driven execute calls than comparable flag-off users.\"; }; }, { readonly key: \"mcp-tasks\"; readonly removeWhen: \"The MCP Tasks compatibility pilot ends or the extension is generally available.\"; readonly reviewBy: \"2027-03-01\"; readonly defaultEnabled: false; readonly description: \"Pilot for SEP-2663 MCP Tasks on modern OAuth hosted execute. Requires an explicit user override; global disable overrides all user opt-ins.\"; }, { readonly key: \"execution-contexts\"; readonly removeWhen: \"Execution contexts ship to everyone; delete the flag and gate sites.\"; readonly reviewBy: \"2027-02-01\"; readonly defaultEnabled: false; readonly defaultAudience: \"experiments_opt_in\"; readonly description: \"Execution contexts: run execute on a machine the user registered (their laptop or a build server) instead of Kody cloud, with package-style sharing and a per-user chain. Off by default; enable with audience experiments_opt_in. Delete the flag and gate sites when the feature ships.\"; readonly successMetric: { readonly eventType: \"dynamic_worker_day\"; readonly measure: \"event_count\"; readonly goal: \"decrease\"; readonly hypothesis: \"Runs that go to a registered execution context do not start a cloud Dynamic Worker, so experiment users burn fewer unique worker-days.\"; }; }, { readonly key: \"publish-offload\"; readonly removeWhen: \"Publish offload ships to everyone; delete the flag and gate sites.\"; readonly reviewBy: \"2027-02-01\"; readonly defaultEnabled: false; readonly defaultAudience: \"experiments_opt_in\"; readonly description: \"Publish offload: build a package on the CLI machine or an execution context the publisher runs, upload the bundles, and let the server verify them before it serves the commit. Off by default. Publishing on an execution context (by chain, a named context, or a package's kody.publish.execution.context binding) also needs execution-contexts; `--build local` needs only this flag. Product choices live in #worker/publish-offload/policy.ts.\"; }, { readonly key: \"ci-oidc-exchange\"; readonly removeWhen: \"CI OIDC token exchange ships to everyone; delete the flag and gate sites.\"; readonly reviewBy: \"2027-03-01\"; readonly defaultEnabled: false; readonly defaultAudience: \"experiments_opt_in\"; readonly description: \"CI OIDC token exchange (trusted publishing): a CI job trades a short-lived OIDC JWT from its issuer for a short-lived profile token when a trust rule on that profile matches. Gates the exchange endpoint and the issuer and trust rule capabilities. Off by default; enable with audience experiments_opt_in.\"; }, { readonly key: \"credential-need-enforcement\"; readonly removeWhen: \"Enforcement is on for everyone with no new credential_need_undeclared regressions; delete the flag and gate sites.\"; readonly reviewBy: \"2027-01-15\"; readonly defaultEnabled: false; readonly description: \"Global switch (audience and rollout are ignored) for packages that have no credential stamp. When on, a package run by anyone but its author (a team-org package, a Use collaborator, an unadopted community fork, or any internet-visible package) may fill {{secret:…}}, {{integration-token:…}}, and vault placeholders and call credential(key) only for credentials its kody.credentials closure declares; anything else fails with credential_need_undeclared. Packages that stored a credential stamp are limited to those slots whether or not this flag is on (issue #3836). Do not flip this flag to enforce stamped packages: it would also change unstamped packages. Self-publish auto-approval also waits for this flag.\"; }, { readonly key: \"desktop-install-package-apps\"; readonly removeWhen: \"Installing package apps as desktop apps is on for everyone, or we drop it; delete the flag and every gate site.\"; readonly reviewBy: \"2027-02-25\"; readonly defaultEnabled: false; readonly description: \"Install package apps as desktop apps: the Install control on package pages and hosted apps, per-app windows and OS launchers in the Kody desktop shell, kody://app links, and the permissioned app desktop bridge. Off by default; dogfood with org overrides. Anonymous visitors always see it off. When off, Install is hidden, kody://app install links are ignored, and installed app windows get no desktop bridge.\"; }, { readonly key: \"search-confident-match-detail\"; readonly removeWhen: \"search_followup_entity_lookups per session drops with the flag on and marked items stay correct; make exact-match detail always on and delete the flag.\"; readonly reviewBy: \"2027-01-31\"; readonly defaultEnabled: false; readonly description: \"In the Jev call ranked search already makes, every item Jev judges very likely exactly what was searched for (its own score and confidence, any entity kind) is marked, and the response includes the full search({ entity }) detail for each marked item. When Jev skips, nothing is marked. Results and ranking do not change. Off by default (no inlined detail); dogfood with org overrides.\"; readonly successMetric: { readonly eventType: \"search_followup_entity_lookup\"; readonly measure: \"event_count\"; readonly goal: \"decrease\"; readonly hypothesis: \"Including full detail for Jev-marked exact matches means fewer follow-up search({ entity }) calls per session without worse results.\"; }; }]"
+		],
 		"typeof packages/worker/universal/file-assets.ts:assetCacheControls": [
 			"readonly [\"no-store\", \"public, max-age=60\", \"public, max-age=300\", \"public, max-age=3600\"]"
 		],
@@ -3667,6 +3763,15 @@
 		],
 		"typeof packages/worker/universal/files.ts:fileRevisionSchema": [
 			"z.ZodObject<{ storageId: z.ZodOptional<z.ZodString>; collaborationBytes: z.ZodOptional<z.ZodNumber>; collaborationSha256: z.ZodOptional<z.ZodString>; id: z.ZodString; bytes: z.ZodNumber; sha256: z.ZodString; createdAt: z.ZodString; author: z.ZodString; }, z.core.$strip>"
+		],
+		"typeof packages/worker/universal/permissions.ts:permissionAccesses": [
+			"readonly [\"own\", \"any\"]"
+		],
+		"typeof packages/worker/universal/permissions.ts:permissionActions": [
+			"readonly [\"create\", \"read\", \"update\", \"delete\"]"
+		],
+		"typeof packages/worker/universal/permissions.ts:permissionEntities": [
+			"readonly [\"user\", \"role\"]"
 		],
 		"typeof packages/worker/universal/permissions.ts:roleNames": [
 			"readonly [\"user\", \"admin\"]"

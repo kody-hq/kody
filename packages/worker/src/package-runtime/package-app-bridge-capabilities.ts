@@ -1,17 +1,10 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
-import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
-import { readIntegrationRuntimeConfig } from '#mcp/capabilities/integrations/integration-runtime-config.ts'
 import { listVisibleEnabledMcpServerRefsCached } from '#worker/mcp-client/settings-service.ts'
 import { INTEGRATION_RUNTIME_CONFIG_TOOL_NAME } from '#mcp/execute-modules/kody-runtime-utils.ts'
-import { attestedPackageStampFromCaller } from '#worker/credentials/package-stamp.ts'
-import {
-	runAsSandboxCall,
-	runWithCurrentSecretAuthority,
-	runWithSecretAuthorityScope,
-	takeSecretAuthorityFromCapabilityArgs,
-} from '#worker/secrets/secret-authority.ts'
+import { takeSecretAuthorityFromCapabilityArgs } from '#worker/secrets/secret-authority.ts'
+import { requirePackageAppCapabilityRuntime } from '#worker/runtime-worker-service.ts'
 import { checkPackageAppRateLimit } from '#worker/package-runtime/package-app-rate-limit.ts'
 import { loadPackageAppSpendCached } from '#worker/package-runtime/package-app-spend.ts'
 import {
@@ -32,6 +25,7 @@ import { PackageAppBridgeCore } from './package-app-bridge-core.ts'
 import {
 	loadPackageAppVisitorPerson,
 	packageAppLimiterTiming,
+	unwrapPackageAppCapabilityResult,
 } from './package-app-bridge-shared.ts'
 import { toUnheldSourceView } from '#worker/repo/serving-commit.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -144,23 +138,20 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 			storageId: null,
 			visitTicket,
 			run: async (callerContext) => {
-				const { capabilityMap } = await getCapabilityRegistryForContext({
-					env: this.env,
-					callerContext,
-				})
-				const integrationGet = capabilityMap.integrationGet
-				if (!integrationGet) {
-					throw new Error('Integration config is not available to this app.')
+				if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+					const runtime = requirePackageAppCapabilityRuntime(this.env)
+					return unwrapPackageAppCapabilityResult(
+						await runtime.readPackageAppIntegrationConfig(callerContext, args),
+					)
+				} else {
+					const { readPackageAppIntegrationConfig } =
+						await import('./package-app-capability-runtime.ts')
+					return await readPackageAppIntegrationConfig(
+						this.env,
+						callerContext,
+						args,
+					)
 				}
-				return await readIntegrationRuntimeConfig({
-					env: this.env,
-					callerContext,
-					integrationGet,
-					packageStamp: attestedPackageStampFromCaller({
-						storageContext: callerContext.storageContext,
-					}).packageStamp,
-					args,
-				})
 			},
 		})
 	}
@@ -174,50 +165,32 @@ export class PackageAppCapabilitiesBridge extends PackageAppBridgeCore {
 			unavailable?: (name: string) => Error
 		},
 	) {
-		const { capabilityMap } = await getCapabilityRegistryForContext({
-			env: this.env,
+		const invocation = {
 			callerContext,
-		})
-		const capability = capabilityMap[input.name]
-		if (!capability) {
+			name: input.name,
+			args: input.args,
+			boundPackageId,
+			packageStorageGrantIds: this.ctx.props.packageStorageGrantIds,
+			prodPreview: this.ctx.props.preview?.target === 'prod',
+		}
+		let result
+		if (typeof __KODY_APP_FRONT__ !== 'undefined' && __KODY_APP_FRONT__) {
+			const runtime = requirePackageAppCapabilityRuntime(this.env)
+			result = unwrapPackageAppCapabilityResult(
+				await runtime.invokePackageAppCapability(invocation),
+			)
+		} else {
+			const { invokeAuthorizedPackageAppCapability } =
+				await import('./package-app-capability-runtime.ts')
+			result = await invokeAuthorizedPackageAppCapability(this.env, invocation)
+		}
+		if (!result.found) {
 			throw (
 				input.unavailable?.(input.name) ??
 				new Error(`Package app capability "${input.name}" is not available.`)
 			)
 		}
-		if (
-			this.ctx.props.preview?.target === 'prod' &&
-			(capability.domain === 'storage' ||
-				(!capability.readOnly &&
-					(capability.contextRuns === 'deny' ||
-						[
-							'admin',
-							'apps',
-							'coding',
-							'community',
-							'jobs',
-							'packages',
-							'repo',
-							'webhooks',
-						].includes(capability.domain))))
-		)
-			throw new Error('This production operation is unavailable in previews.')
-		const invoke = () =>
-			capability.handler(input.args, { env: this.env, callerContext })
-		const grantedPackageIds = new Set(this.ctx.props.packageStorageGrantIds)
-		return await runAsSandboxCall(
-			boundPackageId?.trim()
-				? null
-				: {
-						surface: 'app',
-						pattern: 'shared_capability',
-						loadedPackageIds: [...grantedPackageIds],
-					},
-			() =>
-				runWithSecretAuthorityScope(grantedPackageIds, () =>
-					runWithCurrentSecretAuthority(boundPackageId, invoke),
-				),
-		)
+		return result.value
 	}
 
 	/**

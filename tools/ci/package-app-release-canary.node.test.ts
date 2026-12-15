@@ -2,12 +2,22 @@ import { readFile } from 'node:fs/promises'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { expect, test } from 'vitest'
 import type { AppCompute } from '../../packages/worker/src/app-compute-worker.ts'
+import type { RuntimeWorkerService } from '../../packages/worker/src/runtime-worker.ts'
 import { bundleModules } from './worker-skew.ts'
 
 const root = process.env.KODY_TEST_APP_RELEASE_BUNDLE
 test.skipIf(!root).each([true, false])(
 	'the built front dispatches to the expected handlers (canary: %s)',
 	async (canary) => {
+		const frontModules = await bundleModules(
+			root + '/front',
+			'package-app-front.js',
+		)
+		expect(
+			frontModules.some(({ path }) =>
+				path.endsWith('/mcp/capabilities/capability-manifest.generated.mjs'),
+			),
+		).toBe(false)
 		const common = {
 			compatibilityDate: '2026-10-01',
 			compatibilityFlags: ['nodejs_compat'],
@@ -18,10 +28,7 @@ test.skipIf(!root).each([true, false])(
 					{
 						...common,
 						name: 'front',
-						modules: await bundleModules(
-							root + '/front',
-							'package-app-front.js',
-						),
+						modules: frontModules,
 						modulesRoot: root + '/front',
 						bindings: {
 							PACKAGE_APP_COMPUTE_CANARY: String(canary),
@@ -33,6 +40,12 @@ test.skipIf(!root).each([true, false])(
 						},
 						serviceBindings: {
 							APP_COMPUTE: { name: 'compute', entrypoint: 'AppCompute' },
+							...(!canary && {
+								RUNTIME_WORKER: {
+									name: 'runtime',
+									entrypoint: 'RuntimeWorkerService',
+								},
+							}),
 						},
 					},
 					{
@@ -46,6 +59,19 @@ test.skipIf(!root).each([true, false])(
 						kvNamespaces: ['BUNDLE_ARTIFACTS_KV'],
 						r2Buckets: ['PACKAGE_WASM'],
 					},
+					...(!canary
+						? [
+								{
+									...common,
+									name: 'runtime',
+									modules: await bundleModules(
+										root + '/runtime',
+										'runtime-worker.js',
+									),
+									modulesRoot: root + '/runtime',
+								},
+							]
+						: []),
 				],
 			}),
 		)
@@ -59,6 +85,31 @@ test.skipIf(!root).each([true, false])(
 				commitSha: 'tested',
 				cookieSecretConfigured: !canary,
 			})
+			if (!canary) {
+				const { RUNTIME_WORKER } = await mf.getBindings<{
+					RUNTIME_WORKER: Service<RuntimeWorkerService>
+				}>('front')
+				expect(
+					(await RUNTIME_WORKER.readBuiltinCapabilityManifest())
+						.capabilityManifest.domains.length,
+				).toBeGreaterThan(0)
+				expect(
+					await RUNTIME_WORKER.invokePackageAppCapability({
+						name: 'not-a-capability',
+						args: {},
+						callerContext: {
+							baseUrl: 'https://fixture.test',
+							executionOrigin: undefined,
+							storageContext: null,
+							repoContext: null,
+							request: null,
+						},
+						boundPackageId: null,
+						packageStorageGrantIds: [],
+						prodPreview: false,
+					}),
+				).toEqual({ ok: true, value: { found: false } })
+			}
 			if (canary) {
 				expect(
 					(await mf.dispatchFetch('https://fixture.test/packages/test')).status,

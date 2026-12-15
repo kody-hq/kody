@@ -1,5 +1,6 @@
 import { exports as workerExports } from 'cloudflare:workers'
 import type { RuntimeWorkerServiceContract } from '@kody-internal/shared/runtime-worker.ts'
+import type { RuntimeWorkerService } from './runtime-worker.ts'
 
 const packageAppRuntimeBridgeMissingMessage =
 	'PackageAppRuntimeBridge is not exported on this Worker script. Slim origin must forward package-app construction via RUNTIME_WORKER (servePackageAppRequest); do not construct package apps in-process without the bridge or that forward.'
@@ -42,4 +43,17 @@ export function getRuntimeWorkerService(
 ): RuntimeWorkerServiceContract | null {
 	if (!env.RUNTIME_WORKER) return null
 	return env.RUNTIME_WORKER as unknown as RuntimeWorkerServiceContract
+}
+
+export function requirePackageAppCapabilityRuntime(
+	env: Pick<Env, 'RUNTIME_WORKER'>,
+): Pick<
+	RuntimeWorkerService,
+	| 'invokePackageAppCapability'
+	| 'readPackageAppIntegrationConfig'
+	| 'readBuiltinCapabilityManifest'
+> {
+	if (!env.RUNTIME_WORKER)
+		throw new Error('Missing private RUNTIME_WORKER service binding')
+	return env.RUNTIME_WORKER as unknown as RuntimeWorkerService
 }

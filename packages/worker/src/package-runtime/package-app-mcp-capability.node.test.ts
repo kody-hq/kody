@@ -1,5 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { PackageAppRuntimeBridge } from './package-app.ts'
 import type * as PackageAppAuthority from './package-app-authority.ts'
 import { PackageAppCapabilityNotDeclaredError } from './package-app-authority-rejections.ts'
@@ -9,7 +9,10 @@ const mcpTool = vi.hoisted(() => ({ calls: [] as Array<unknown> }))
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppAuthority>()),
-	loadPackageAppRunsAs: async () => ({ status: 'ready' }),
+	loadPackageAppRunsAs: async () => ({
+		status: 'ready',
+		request: { credential: { profileId: null } },
+	}),
 }))
 
 vi.mock('./package-app-authority-rejections.ts', async (importOriginal) => ({
@@ -30,7 +33,7 @@ vi.mock('#mcp/capabilities/registry.ts', () => ({
 	}),
 }))
 
-function bridgeDeclaring(declaredCapabilities: Array<string>) {
+function bridgeDeclaring(declaredCapabilities: Array<string>, env = {} as Env) {
 	mcpTool.calls.length = 0
 	const bridge = new PackageAppRuntimeBridge(
 		{
@@ -54,7 +57,7 @@ function bridgeDeclaring(declaredCapabilities: Array<string>) {
 			},
 			waitUntil() {},
 		} as never,
-		{} as Env,
+		env,
 	)
 	const internals = bridge as unknown as {
 		createRunsAsCallerContext: () => unknown
@@ -62,6 +65,54 @@ function bridgeDeclaring(declaredCapabilities: Array<string>) {
 	vi.spyOn(internals, 'createRunsAsCallerContext').mockReturnValue({})
 	return bridge
 }
+
+afterEach(() => vi.unstubAllGlobals())
+
+test('the slim front forwards only the authorized binding id and grant set', async () => {
+	vi.stubGlobal('__KODY_APP_FRONT__', true)
+	const invokePackageAppCapability = vi.fn(async () => ({
+		ok: true,
+		value: { found: true, value: { status: 'open' } },
+	}))
+	const bridge = bridgeDeclaring(['mcp:home:court_get_status'], {
+		RUNTIME_WORKER: { invokePackageAppCapability },
+	} as unknown as Env)
+	const request = {
+		token: 'binding-token-for-test',
+		packageId: 'app-package-id',
+		op: 'capability' as const,
+		name: 'mcp:home:court_get_status',
+		args: { court: 1, __kodySecretAuthorityPackageId: 'other-package' },
+	}
+	await expect(bridge.packageBoundCall(request)).resolves.toEqual({
+		status: 'open',
+	})
+	expect(invokePackageAppCapability).toHaveBeenCalledWith({
+		name: 'mcp:home:court_get_status',
+		args: { court: 1 },
+		callerContext: {},
+		boundPackageId: 'app-package-id',
+		packageStorageGrantIds: ['app-package-id'],
+		prodPreview: false,
+	})
+	await expect(
+		bridge.packageBoundCall({ ...request, packageId: 'other-package' }),
+	).rejects.toThrow()
+	await expect(
+		bridge.callCapability({ name: 'mcp:home:court_set_lights' }),
+	).rejects.toBeInstanceOf(PackageAppCapabilityNotDeclaredError)
+	expect(invokePackageAppCapability).toHaveBeenCalledTimes(1)
+	expect(mcpTool.calls).toEqual([])
+})
+
+test('the slim front fails closed when the private runtime binding is missing', async () => {
+	vi.stubGlobal('__KODY_APP_FRONT__', true)
+	const bridge = bridgeDeclaring(['mcp:home:court_get_status'])
+	await expect(
+		bridge.callCapability({ name: 'mcp:home:court_get_status' }),
+	).rejects.toThrow('Missing private RUNTIME_WORKER service binding')
+	expect(mcpTool.calls).toEqual([])
+})
 
 test('a declared MCP tool runs through kody.mcp[server][tool]', async () => {
 	const bridge = bridgeDeclaring(['mcp:home:court_get_status'])

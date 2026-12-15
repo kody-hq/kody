@@ -147,12 +147,26 @@ export const packageAppLimiterTiming = new AsyncLocalStorage<{
  * Through a profile, a missing permission means the publisher lost it.
  */
 export function isProfileDenial(error: unknown, profileBacked: boolean) {
+	if (error instanceof Error && remoteProfileDenials.has(error)) return true
 	if (error instanceof PackageAppSiteAccessDeniedError) return true
 	if (!(error instanceof AuthorizationError)) return false
 	if (error.code === 'profile_grant' || error.code === 'profile_inactive') {
 		return true
 	}
 	return profileBacked && error.code === 'missing_permission'
+}
+
+const remoteProfileDenials = new WeakSet<Error>()
+
+export function unwrapPackageAppCapabilityResult<T>(
+	result:
+		| { ok: true; value: T }
+		| { ok: false; error: unknown; profileDenied: boolean },
+): T {
+	if (result.ok) return result.value
+	if (result.profileDenied && result.error instanceof Error)
+		remoteProfileDenials.add(result.error)
+	throw result.error
 }
 
 /** A credential client result refused because the app's profile lacks it. */

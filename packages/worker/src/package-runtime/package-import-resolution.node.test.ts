@@ -6,7 +6,7 @@ import {
 	mintApiToken,
 } from '#worker/api-tokens/service.ts'
 import { runWithRequestPermissions } from '#worker/authorization/authorize.ts'
-import { collectPackageStorageGrantIds } from '#mcp/run-kody-registry.ts'
+import { collectPackageStorageGrantIds } from './package-storage-grants.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'

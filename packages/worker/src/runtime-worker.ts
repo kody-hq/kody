@@ -18,6 +18,13 @@ import {
 } from './sentry-options.ts'
 import { runWithDynamicWorkerEvaluationBudget } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { toApiError } from '#worker/open-api/errors.ts'
+import { importCapabilityManifest } from './capability-manifest-module.ts'
+import {
+	invokeAuthorizedPackageAppCapability,
+	readPackageAppIntegrationConfig,
+	type AuthorizedPackageAppCapability,
+} from './package-runtime/package-app-capability-runtime.ts'
+import { isProfileDenial } from './package-runtime/package-app-bridge-shared.ts'
 
 async function fetchRuntimeWorkerRequest(
 	request: Request,
@@ -74,6 +81,50 @@ class RuntimeWorkerServiceEntrypoint
 {
 	async fetch(request: Request): Promise<Response> {
 		return fetchRuntimeWorkerRequest(request, this.env, this.ctx)
+	}
+
+	async readBuiltinCapabilityManifest() {
+		const { capabilityManifest } = await importCapabilityManifest()
+		return { capabilityManifest }
+	}
+
+	async invokePackageAppCapability(input: AuthorizedPackageAppCapability) {
+		return await this.#settlePackageAppCapability(input.callerContext, () =>
+			invokeAuthorizedPackageAppCapability(this.env, input),
+		)
+	}
+
+	async readPackageAppIntegrationConfig(
+		callerContext: Parameters<typeof readPackageAppIntegrationConfig>[1],
+		args: Record<string, unknown>,
+	) {
+		return await this.#settlePackageAppCapability(callerContext, () =>
+			readPackageAppIntegrationConfig(this.env, callerContext, args),
+		)
+	}
+
+	async #settlePackageAppCapability<T>(
+		callerContext: AuthorizedPackageAppCapability['callerContext'],
+		run: () => Promise<T>,
+	) {
+		try {
+			return {
+				ok: true as const,
+				value: await runWithDeferredWork(
+					(promise) => this.ctx.waitUntil(promise),
+					run,
+				),
+			}
+		} catch (error) {
+			return {
+				ok: false as const,
+				error,
+				profileDenied: isProfileDenial(
+					error,
+					callerContext.request?.credential.profileId != null,
+				),
+			}
+		}
 	}
 
 	async fetchPackagePreview(
