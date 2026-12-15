@@ -197,6 +197,14 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 			{ mode: 'apply', targets },
 			context(['admin']),
 		)
+	const dryRun = () =>
+		adminCredentialNeedsBackfillCapability.handler({}, context(['admin']))
+	expect(await readRow()).toBeNull()
+	expect(await dryRun()).toMatchObject({
+		alreadyStored: 0,
+		pendingRevision: 1,
+		written: 0,
+	})
 	expect(await readRow()).toBeNull()
 	await env.APP_DB.prepare(
 		`CREATE TRIGGER fail_completion BEFORE UPDATE OF complete
@@ -211,6 +219,12 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 	const failed = await readRow()
 	expect(failed).toMatchObject({ revision: expect.any(String), complete: 0 })
 	expect(await readPublishedCredentialNeeds(artifact)).toEqual([])
+	expect(await dryRun()).toMatchObject({
+		alreadyStored: 0,
+		pendingRevision: 1,
+		written: 0,
+	})
+	expect(await readRow()).toEqual(failed)
 	await env.APP_DB.prepare('DROP TRIGGER fail_completion').run()
 	expect(await apply()).toMatchObject({
 		alreadyStored: 0,
@@ -246,6 +260,12 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 		epoch: 0,
 	})
 	const targets = [{ ownerId: source.user_id, packageId: source.entity_id }]
+	expect(await dryRun()).toMatchObject({
+		alreadyStored: 0,
+		pendingRevision: 1,
+		written: 0,
+	})
+	expect((await readRow())?.revision).toBe(recovered?.revision)
 	expect(await apply(targets)).toMatchObject({
 		totalScanned: 1,
 		written: 1,
@@ -394,6 +414,7 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	expect(dryRun).toEqual({
 		totalScanned: 6,
 		alreadyStored: 1,
+		pendingRevision: 0,
 		totalLegacy: 5,
 		backfillable: 3,
 		noSnapshot: 2,
@@ -532,6 +553,7 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
 		totalScanned: 8,
 		alreadyStored: 4,
+		pendingRevision: 0,
 		totalLegacy: 4,
 		backfillable: 1,
 		noSnapshot: 3,
@@ -571,6 +593,7 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
 		totalScanned: 8,
 		alreadyStored: 5,
+		pendingRevision: 0,
 		totalLegacy: 3,
 		backfillable: 1,
 		noSnapshot: 2,
