@@ -108,7 +108,7 @@ export function appBuildOptions(front: boolean) {
 		platform: 'browser',
 		target: 'es2022',
 		minify: true,
-		keepNames: true,
+		keepNames: !front,
 		metafile: true,
 		conditions: ['workerd', 'worker'],
 		external: ['cloudflare:*', 'node:*'],
