@@ -226,9 +226,8 @@ export async function collectModuleImportNodes(
 				literalImports.push({ ...literalNode, kind: 'static' })
 			}
 		}
-		for (const value of Object.values(
-			typedNode as unknown as Record<string, unknown>,
-		)) {
+		for (const key in typedNode) {
+			const value = typedNode[key]
 			if (value == null) continue
 			if (typeof value === 'object') {
 				visit(value)
@@ -242,6 +241,7 @@ export async function collectModuleImportNodes(
 		visit(
 			await parseModuleSourceForImports(source, {
 				filePath: options?.filePath,
+				normalizeJavaScript: options?.includeRequire === true,
 			}),
 		)
 	} catch (error) {

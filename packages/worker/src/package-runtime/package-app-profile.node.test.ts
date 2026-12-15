@@ -514,6 +514,83 @@ test('republishing replaces the grant set and reports only what it added', async
 	).toEqual(['org:read', 'search:read'])
 })
 
+test('republishing identical grants in a different order keeps the stored rows', async () => {
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const input = {
+		db: t.db,
+		orgId: t.orgId,
+		profileId,
+		publisherId: t.owner,
+		now,
+	}
+	const orgGrant = {
+		resourceType: 'org',
+		resourceId: t.orgId,
+		permissions: ['org:read', 'search:read'],
+	} as const
+	const packageGrant = {
+		resourceType: 'package',
+		resourceId: t.scope.packageId,
+		permissions: ['package:read'],
+	} as const
+	const storedRows = () =>
+		t.sqlite
+			.prepare(
+				`SELECT id, resource_type, deleted_at FROM grants
+				 WHERE subject_type = 'profile' AND subject_id = ? ORDER BY rowid`,
+			)
+			.all(profileId)
+	expect(
+		await replacePackageAppProfileGrants({
+			...input,
+			grants: [orgGrant, packageGrant],
+		}),
+	).toHaveLength(2)
+	const before = storedRows()
+	expect(before.map((row) => row.resource_type)).toEqual(['org', 'package'])
+	expect(
+		await replacePackageAppProfileGrants({
+			...input,
+			grants: [
+				packageGrant,
+				{ ...orgGrant, permissions: ['search:read', 'org:read'] },
+			],
+		}),
+	).toEqual([])
+	expect(storedRows()).toEqual(before)
+})
+
+test('republishing counts grants that expired by the supplied apply time as added', async () => {
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const input = {
+		db: t.db,
+		orgId: t.orgId,
+		profileId,
+		publisherId: t.owner,
+		grants: [
+			{
+				resourceType: 'org',
+				resourceId: t.orgId,
+				permissions: ['org:read'],
+			},
+		] as const,
+		now,
+	}
+	await replacePackageAppProfileGrants(input)
+	const expiresAt = '2098-01-01T00:00:00.000Z'
+	t.sqlite
+		.prepare(
+			`UPDATE grants SET expires_at = ?
+			 WHERE subject_type = 'profile' AND subject_id = ? AND deleted_at IS NULL`,
+		)
+		.run(expiresAt, profileId)
+	expect(
+		await replacePackageAppProfileGrants({ ...input, now: expiresAt }),
+	).toEqual(input.grants)
+})
+
 test('grant needs are kept per commit for the approved fingerprint', async () => {
 	const t = await setup()
 	await t.publishAs(t.owner)
