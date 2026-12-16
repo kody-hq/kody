@@ -67,7 +67,7 @@ export type PackageAppInstallTarget = {
 	desktop?: DesktopPackageAppSettings | null
 }
 
-export type DesktopPackageAppSettings = {
+type DesktopPackageAppSettings = {
 	window?: {
 		width?: number
 		height?: number
