@@ -730,9 +730,8 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	const scope = input?.global === false ? '--local' : '--global'
 	const runGet = input?.runGitGet ?? defaultGitConfigGetRunner
 	const helperKey = `credential.https://${host}.helper`
-	const kodyHelpers = readGitConfigValues(runGet, scope, helperKey).filter(
-		isKodyGitCredentialHelperValue,
-	)
+	const allHelpers = readGitConfigValues(runGet, scope, helperKey)
+	const kodyHelpers = allHelpers.filter(isKodyGitCredentialHelperValue)
 	if (kodyHelpers.length === 0) return false
 
 	const packageVersion = input?.packageVersion ?? readCliPackageVersion()
@@ -746,9 +745,13 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	)
 	if (!needsRepair) return false
 
+	const lastResetIndex = allHelpers.lastIndexOf('')
+	const activeKodyHelpers = (
+		lastResetIndex >= 0 ? allHelpers.slice(lastResetIndex + 1) : allHelpers
+	).filter(isKodyGitCredentialHelperValue)
 	let existingMcpUrl: string | undefined
 	let existingApiUrl: string | undefined
-	for (const helper of kodyHelpers) {
+	for (const helper of activeKodyHelpers) {
 		const parsed = parseHelperDestinationFlags(helper)
 		if (parsed.mcpUrl || parsed.apiUrl) {
 			existingMcpUrl = parsed.mcpUrl

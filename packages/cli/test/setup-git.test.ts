@@ -944,6 +944,33 @@ test('helper detection, repair, pin refresh, and remove-git recognize helpers wi
 		`!npx -y @kodycodes/cli@1.16.5 git-credential ${customFlags}`,
 	)
 
+	// Disabled helper before an empty reset entry does not override the active helper's destination flags
+	const resetWrites: Array<Array<string>> = []
+	const resetRefreshed = refreshGitCredentialHelperPinIfNeeded({
+		mcpUrl: previewMcp,
+		packageVersion: '1.16.5',
+		which: () => undefined,
+		entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+		runGitGet: () => ({
+			status: 0,
+			stdout: [
+				`!npx -y @kodycodes/cli@1.16.3 git-credential --mcp-url ${previewMcp} --api-url https://disabled-api.example.com`,
+				'',
+				`!npx -y @kodycodes/cli@1.16.4 git-credential ${customFlags}`,
+			].join('\n'),
+			stderr: '',
+		}),
+		runGit: (args) => {
+			resetWrites.push([...args])
+			return { status: 0, stderr: '' }
+		},
+	})
+	assert.equal(resetRefreshed, true)
+	assert.equal(
+		resetWrites.find((w) => w[4]?.includes('1.16.5'))?.[4],
+		`!npx -y @kodycodes/cli@1.16.5 git-credential ${customFlags}`,
+	)
+
 	// authRemoveGit removes preview helpers that carry trailing flags
 	const home = mkdtempSync(join(tmpdir(), 'kody-remove-git-preview-'))
 	const config: Record<string, string> = {
