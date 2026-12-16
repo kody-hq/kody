@@ -14,7 +14,10 @@ import {
 	type PlanName,
 	type UserEntitlement,
 } from '#universal/plans.ts'
-import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
+import {
+	adminFleetEntitlementSweepUserLimit,
+	observeOnlyUsageEventTypes,
+} from '#universal/usage-event-types.ts'
 import {
 	adminFleetCostVsPayDisplayLimit,
 	adminFleetCostVsPayScanLimit,
@@ -50,12 +53,6 @@ const adminFleetTopConsumersLimit = 10
 const observeOnlyMetricPlaceholders = observeOnlyUsageEventTypes
 	.map(() => '?')
 	.join(', ')
-
-/**
- * Entitlement-pressure sweep and the usage-entitlement alert lane share this
- * bound so fleet reads stay O(1) regardless of user-table size.
- */
-const adminFleetEntitlementSweepUserLimit = 15
 
 const adminFleetRuntimeDurationMetrics = [
 	'execute',

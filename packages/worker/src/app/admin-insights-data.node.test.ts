@@ -1,3 +1,4 @@
+import { insightSignals } from '#client/routes/admin-insights-signals.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { AdminInsightsLaunchSignals } from '#universal/loader-data.ts'
@@ -448,6 +449,11 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 	expect(consoleWarn).not.toHaveBeenCalledWith(emailQuotaUnavailable, {
 		reason: 'missing-email-events-binding',
 	})
+	expect(data.cloudflareBill.periods.lastFull.invoice.usd).toBe(404.44)
+	expect(Object.keys(data.cloudflareBill).sort()).toEqual([
+		'generatedAt',
+		'periods',
+	])
 	expect(data.totals).toEqual({
 		users: 8,
 		verifiedUsers: 5,
@@ -470,6 +476,53 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 	})
 	expect(data.usageByMonth).toHaveLength(12)
 	expect(data.usageByMonth.at(-1)?.events.execute).toBe(12)
+	const usageByMonth = buildUsageMonths(
+		[
+			{ month: '2026-06', metric: 'execute', events: 4, errors: 0 },
+			{
+				month: '2026-06',
+				metric: 'durable_object_rows_read',
+				events: 10000,
+				errors: 0,
+			},
+			{
+				month: '2026-06',
+				metric: 'durable_object_platform_rows_read',
+				events: 20000,
+				errors: 0,
+			},
+			{
+				month: '2026-06',
+				metric: 'dynamic_worker_cpu',
+				events: 5000,
+				errors: 0,
+			},
+			{
+				month: '2026-06',
+				metric: 'durable_object_gb_seconds',
+				events: 9000,
+				errors: 0,
+			},
+		],
+		now,
+		12,
+	)
+	const signals = insightSignals({ ...data, usageByMonth })
+	expect(signals.trends.activity).toMatchObject({ current: 4, unusual: false })
+	const realtimeMonths = buildUsageMonths(
+		[{ month: '2026-06', metric: 'realtime_session', events: 10, errors: 0 }],
+		now,
+		12,
+	)
+	const realtime = insightSignals({ ...data, usageByMonth: realtimeMonths })
+	expect(realtime.trends.activity).toMatchObject({
+		previous: 0,
+		current: 10,
+		unusual: true,
+	})
+	expect(realtime.items).toContainEqual(
+		expect.objectContaining({ target: 'activity', tab: 'usage' }),
+	)
 	expect(data.emailByDay).toHaveLength(28)
 	expect(data.emailByDay.at(-1)).toEqual({
 		day: '2026-07-08',

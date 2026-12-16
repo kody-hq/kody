@@ -11,9 +11,11 @@ const pageQuery = createPageQuery('loadAdminInsights', loadAdminInsights, {
 export const Route = createFileRoute('/_app/admin/insights')({
 	staticData: {
 		sessionVerification: 'page-data',
+		presentationSearchKeys: ['tab', 'period'],
 		navigation: { rail: 'admin', item: 'insights' },
 	},
 	context: () => ({ pageQueryInput: undefined }),
+	shouldReload: ({ context }) => !context.inPlaceNavigation,
 	loader: ({ context, preload }) =>
 		loadPageQuery(
 			context.queryClient,
