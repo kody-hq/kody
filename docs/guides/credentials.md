@@ -248,7 +248,10 @@ than branching on scope.
 
 ### Declare needs in `kody.credentials`
 
-List each service in `package.json`:
+List every credential the package uses in `package.json#kody.credentials`, with
+a description for each. The publishing agent is responsible for certifying the
+list is complete. Kody stamps the declared needs at publish and rejects
+undeclared use at runtime. For example:
 
 ```json
 {
@@ -588,7 +591,7 @@ Every credential error is structured: it has a `code`, a message, and
 | `credential_ambiguous`       | More than one matches; `options` lists them by name/scope                               |
 | `credential_not_found`       | The named credential is missing or not usable by you                                    |
 | `credential_need_unknown`    | The map names a key no package in the invoked run declares                              |
-| `credential_need_undeclared` | A package someone else runs uses a credential it does not declare in `kody.credentials` |
+| `credential_need_undeclared` | A stamped package uses a credential it does not declare in `kody.credentials`           |
 | `credential_denied`          | Authorization failed                                                                    |
 | `credential_rate_limited`    | An app's visitors used an owner's credential too often; try again shortly               |
 | `login_failed`               | A login's exchange failed; `retryAfterSeconds` says when Kody runs it again             |

@@ -217,7 +217,6 @@ vi.mock('./artifacts.ts', async () => {
 })
 
 vi.mock('./checks.ts', () => ({
-	scanPublishedCredentialStampInIsolation: async () => null,
 	runRepoSourceWalkChecks: async () => ({
 		ok: true,
 		message: '',

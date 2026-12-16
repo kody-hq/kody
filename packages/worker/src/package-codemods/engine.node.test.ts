@@ -639,7 +639,7 @@ test('an unprotected drifted migration publishes from its Kody branch without ch
 			newCommit: 'commit-proposed',
 			branch: expect.stringMatching(/^kody\/codemod-/),
 			requirePackageDocs: false,
-			enforceCredentialStamp: false,
+
 			enforceAppCapabilities: false,
 		}),
 	)

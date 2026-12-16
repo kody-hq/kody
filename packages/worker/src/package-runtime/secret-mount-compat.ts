@@ -38,7 +38,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Alias list when `kody.secretMounts` is present, or null when the key is
  * absent. An empty object is an empty list, not "no key".
  */
-export function readSecretMountAliases(
+function readSecretMountAliases(
 	manifestSource: string | null | undefined,
 ): Array<string> | null {
 	if (manifestSource == null) return null

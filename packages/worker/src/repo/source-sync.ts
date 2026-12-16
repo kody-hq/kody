@@ -86,21 +86,8 @@ type SyncArtifactSourceInput = {
 	 * Used by fleet codemods on locked packages.
 	 */
 	promotePublished?: boolean
-	/**
-	 * Forwarded to `runRepoChecks`. Platform codemods pass `false` so legacy
-	 * trees without README/AGENTS stay migratable. Omit (default true) for
-	 * packageSave and other authoring lanes — same default as
-	 * `publishFromExternalRef`.
-	 * Remove when: a codemod rescan finds no published package that still uses these patterns.
-	 */
+	/** Permanent: platform codemods may migrate legacy trees without README.md or AGENTS.md. */
 	requirePackageDocs?: boolean
-	/**
-	 * Forwarded to `runRepoChecks`. Platform codemods pass `false` so legacy
-	 * credential patterns stay migratable until phase 2/3 of #3836. Omit
-	 * (default true) for authoring publish.
-	 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
-	 */
-	enforceCredentialStamp?: boolean
 	/**
 	 * When false, skip the throwing publish-check gate in bootstrap / loopback
 	 * / package update sync. Community install persists an inert fork first and
@@ -286,9 +273,6 @@ export async function syncArtifactSourceSnapshot(
 					...(input.requirePackageDocs === false
 						? { requirePackageDocs: false }
 						: {}),
-					...(input.enforceCredentialStamp === false
-						? { enforceCredentialStamp: false }
-						: {}),
 				})
 				if (!checks.ok) {
 					throw createRepoChecksError(checks.results)
@@ -308,6 +292,12 @@ export async function syncArtifactSourceSnapshot(
 				files: input.files,
 			})
 			await storePublishedCredentialNeeds({
+				env: input.env,
+				source,
+				publishedCommit: snapshot.published_commit,
+				files: input.files,
+			})
+			await storePublishedCredentialStamp({
 				env: input.env,
 				source,
 				publishedCommit: snapshot.published_commit,
@@ -335,12 +325,6 @@ export async function syncArtifactSourceSnapshot(
 				)
 				throw error
 			}
-			await storePublishedCredentialStamp({
-				env: input.env,
-				source,
-				publishedCommit: snapshot.published_commit,
-				files: input.files,
-			})
 			await pruneCredentialMappingsAfterPublish({
 				env: input.env,
 				source,
@@ -399,9 +383,6 @@ export async function syncArtifactSourceSnapshot(
 								...(input.requirePackageDocs === false
 									? { requirePackageDocs: false }
 									: {}),
-								...(input.enforceCredentialStamp === false
-									? { enforceCredentialStamp: false }
-									: {}),
 								...(input.runPublishChecks === false
 									? { runPublishChecks: false }
 									: {}),
@@ -413,7 +394,6 @@ export async function syncArtifactSourceSnapshot(
 					return result
 				},
 			)
-			const snapshotFiles = bootstrapResult.files ?? input.files
 			if (
 				input.existingHeadCommit &&
 				(bootstrapResult.files == null ||
@@ -423,12 +403,6 @@ export async function syncArtifactSourceSnapshot(
 					`Source "${source.id}" first-publish from dest HEAD produced no workspace snapshot.`,
 				)
 			}
-			await storePublishedCredentialStamp({
-				env: input.env,
-				source,
-				publishedCommit: bootstrapResult.publishedCommit,
-				files: snapshotFiles,
-			})
 			return bootstrapResult.publishedCommit
 		}
 		if (
@@ -487,9 +461,6 @@ export async function syncArtifactSourceSnapshot(
 							: {}),
 						...(input.requirePackageDocs === false
 							? { requirePackageDocs: false }
-							: {}),
-						...(input.enforceCredentialStamp === false
-							? { enforceCredentialStamp: false }
 							: {}),
 					}),
 			)

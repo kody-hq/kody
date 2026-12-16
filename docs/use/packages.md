@@ -199,34 +199,25 @@ kind, including the opt-in types (`url`, `login`, `signing`), is in
 
 #### Declare what a stamped package may use
 
-A package whose publish stored a credential stamp may use only the credentials
-its `kody.credentials` closure declares. That includes a run by the package's
-author. It covers `credential(key)` / `credentials(key)`, `secretJwtSign`, and
-legacy placeholder and vault references (declare a vault provider with a
-`kind: "secret-provider"` slot). An undeclared use fails with
-`credential_need_undeclared`, naming the package and the key to add. A slot with
-no `kind` covers any of them. A slot declared `kind: "signing"` also fills
-`secretJwtSign` and legacy secret references. Literal `kody.mcp.SERVER` calls
-and `integrationTokenRefresh` may use only a declared server or integration
-name. Slots its imports declare count too. `credential.named()` is refused. This
-does not depend on the `credential-need-enforcement` flag.
-
-Publish (and `kody dev check`) can stamp `credential` / `credentials` only where
-code calls them with a literal key. Passing the function itself around at run
-time (`const open = credential`, `fn(credential)`, `{ credential }`,
-`return credential`, a re-export) fails with "passes credential/credentials
-around instead of calling it with a literal key". Type-only uses are fine:
-`typeof credential` inside a type alias, interface, annotation, generic, or an
-`as` / `satisfies` type, `declare` statements, and `.d.ts` files are erased
-before the code runs. A runtime `typeof credential === 'function'` check is
-allowed too. For a client type, import the one Kody already declares:
-
-```ts
-import { credential, type KodyCredentialClient } from 'kody:runtime'
-
-export type LoginClient = KodyCredentialClient
-// same type: Awaited<ReturnType<typeof credential>>
-```
+Declare every credential your package uses in `package.json#kody.credentials`.
+Each declaration must have a description. The publishing agent certifies that
+the list is complete, including names computed at runtime. Publish does not scan
+source to infer credentials and always stores a stamp, even for an empty list. A
+stamped package may use only the credentials its `kody.credentials` closure
+declares. That includes a run by the package's author. It covers
+`credential(key)` / `credentials(key)`, `secretJwtSign`, and legacy placeholder
+and vault references (declare a vault provider with a `kind: "secret-provider"`
+slot). An undeclared use fails with `credential_need_undeclared`, naming the
+package and the key to add. For credential selection, a slot with no `kind`
+accepts only fetch-capable kinds (Key, OAuth, or login). Declare
+`kind: "signing"` to sign JWTs or use other signing-only operations. HMAC
+signing works with either a Key or a signing credential. A signing slot can
+satisfy the declaration check for `secretJwtSign` and legacy secret references,
+but both look up a stored Key (`kind: "secret"`), not a signing credential.
+Literal `kody.mcp.SERVER` calls and `integrationTokenRefresh` may use only a
+declared server or integration name. Slots its imports declare count too.
+`credential.named()` is refused. This does not depend on the
+`credential-need-enforcement` flag.
 
 A package with no stamp uses the unstamped path. Your own unstamped package
 needs no declarations: a package in your personal org that is not an unadopted
@@ -257,14 +248,15 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
   `host_not_allowed`, `insecure_transport`) and `retryWith`, a list of picks to
   retry with.
 - The client has `name`, `scope`, `kind`, and `hosts`, plus `fetch` (secret,
-  oauth, url, and login credentials), `sign` (signing), or `callTool` (an org
-  MCP server). A relative URL resolves against the first host. A header the
-  credential places replaces one the code set. `fetch` follows redirects itself
-  and keeps the credential off any other host; an OAuth client refreshes once on
-  a 401. A `url` credential's client returns a redirect response as it is
-  instead of following it, and its request path and query can't carry legacy
-  placeholders. A 401 or 403 carries `x-kody-credential-hint` naming only the
-  credential's shape (for example `header Authorization Bearer`).
+  oauth, url, and login credentials), `sign` (signing credentials and Keys for
+  HMAC), or `callTool` (an org MCP server). A relative URL resolves against the
+  first host. A header the credential places replaces one the code set. `fetch`
+  follows redirects itself and keeps the credential off any other host; an OAuth
+  client refreshes once on a 401. A `url` credential's client returns a redirect
+  response as it is instead of following it, and its request path and query
+  can't carry legacy placeholders. A 401 or 403 carries `x-kody-credential-hint`
+  naming only the credential's shape (for example
+  `header Authorization Bearer`).
 - `credential.named(name, { scope })` picks by exact name. It works only in ad
   hoc execute and in unstamped packages of your personal org that are not listed
   in Community. A stamped package refuses it.
@@ -327,9 +319,10 @@ with an inject for header or query placeholders; an OAuth connection's
 `credential(key)` for an integration token sent as `Authorization: Bearer`; a
 `url` credential for path or whole-URL placeholders; a `login` credential for a
 password, refresh token, or client secret field on a login or token exchange;
-and a `signing` credential for `secretJwtSign` or signature keys. They are
-suggestions only, without credential names; nothing is suggested for a placement
-no type fits, including basic auth that names two secrets.
+and a `signing` credential for migrating legacy signing code to the credential
+client. They are suggestions only, without credential names; nothing is
+suggested for a placement no type fits, including basic auth that names two
+secrets.
 
 ### Machine access (`kody.machine`)
 
@@ -416,8 +409,7 @@ invocation fails naming the entry file.
   the latest published commit at publish). Mismatches fail checks; type-only
   imports and `.d.ts` files do not count.
 - **Dynamic.** `import(packageSpecifier)` only from `execute` for caller-owned
-  or forked modules; the credential stamp gate refuses non-literal `import()` in
-  saved server code (exports, jobs, handlers, app server and their imports).
+  or forked modules. Use declared static imports for saved package dependencies.
 - **`kody:runtime`** is host-owned and request-scoped; artifacts never persist
   it.
 - **Typecheck** is opt-in via a root `tsconfig.json`: publish (and
@@ -1035,10 +1027,10 @@ git diff <origin_commit> <listing_pinned_commit>
 
 `kody dev check` predicts a `git push` publish: it sends every file git would
 commit (binary included), applies `.kodyignore` then the tree cap, and runs the
-same checks (lint, credential stamp scan, docs, dependencies, typecheck) in the
-same kind of isolate. It then builds every runtime artifact as the publish
-rebuild does (4 targets per isolate, 2 isolates at a time, stopping after a
-failed wave, skipping unchanged targets) and saves nothing.
+same checks (lint, manifest, docs, dependencies, typecheck) in the same kind of
+isolate. It then builds every runtime artifact as the publish rebuild does (4
+targets per isolate, 2 isolates at a time, stopping after a failed wave,
+skipping unchanged targets) and saves nothing.
 
 **Run shape.** The CLI uploads the tree (`POST /v1/packages/check-uploads`),
 calls `packageCheck({ upload_id })` (returns
@@ -1063,7 +1055,6 @@ checked-out repo toward 32 MiB.
 | Tracked files a `git push` publish clones | 20 MiB download             |
 | Checked-out tree for `git push` publishes | 32 MiB                      |
 | JS/TS source scanned in the main isolate  | 256 KiB (more gets its own) |
-| Code the credential stamp scan reads      | 450,000 syntax nodes        |
 
 - **Clone limit.** The clone downloads every tracked file before `.kodyignore`
   and stops over 20 MiB, naming the largest. `git rm --cached <path>`, add it to

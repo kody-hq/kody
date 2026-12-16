@@ -308,7 +308,9 @@ test('a credential-step compute-limit error names large ignorable files, not the
 		})
 		.catch((caught: unknown) => caught as Error)
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
-	expect((error as Error).message).toContain('the credential stamp scan')
+	expect((error as Error).message).toContain(
+		'storing the declared credential stamp',
+	)
 	expect((error as Error).message).toContain('`scripts/generate.ts`')
 	expect((error as Error).message).toContain('`.kodyignore`')
 	// The credential scan reads source text and never bundles, so the
@@ -338,7 +340,9 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 		.catch((caught: unknown) => caught as Error)
 	expect(error).toBeInstanceOf(Error)
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
-	expect((error as Error).message).toContain('the credential stamp scan')
+	expect((error as Error).message).toContain(
+		'storing the declared credential stamp',
+	)
 	expect((error as Error).cause).toBe(cpuReset)
 
 	// Checks report the limit as a failed check, like packageCheck.
@@ -461,13 +465,6 @@ test.each<{
 		docs: {},
 	},
 	{
-		kind: 'credentials',
-		kody: { secretMounts: { token: { name: 'TOKEN' } } },
-		source:
-			"import { createAuthenticatedFetch } from 'kody:runtime'\nexport const run = (name: string) => createAuthenticatedFetch(name)",
-		docs: { 'README.md': '# Package', 'AGENTS.md': '# Instructions' },
-	},
-	{
 		kind: 'capabilities',
 		kody: { app: { entry: 'src/index.ts' } },
 		source:
@@ -526,7 +523,6 @@ test.each<{
 		await expect(
 			run({
 				requirePackageDocs: false,
-				enforceCredentialStamp: false,
 				enforceAppCapabilities: false,
 			}),
 		).resolves.toMatchObject({
@@ -612,6 +608,6 @@ test('a checks reset reads the recorded step through a new stub, not the broken 
 	}
 	expect(result.ok).toBe(false)
 	expect(result.results[0]?.kind).toBe('credentials')
-	expect(result.results[0]?.message).toContain('credential stamp scan')
+	expect(result.results[0]?.message).toContain('declared credential stamp')
 	expect(result.results[0]?.message).not.toContain('staging the package files')
 })

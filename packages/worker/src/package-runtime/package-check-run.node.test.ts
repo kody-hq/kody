@@ -179,9 +179,14 @@ async function run(upload: unknown | null) {
 }
 
 test('a check run stores the full result in R2 under the run id and keeps only a summary', async () => {
-	const outcome = await run({ files: packageFiles() })
+	const files = packageFiles()
+	files['package.json'] = files['package.json']!.replace(
+		',"description":"API token for the poll."',
+		'',
+	)
+	const outcome = await run({ files })
 
-	// The stamped `|scope=package` placeholder is what publish refuses.
+	// Publish refuses a declaration without a description.
 	expect(outcome.summary).toEqual({
 		ok: false,
 		package_name: '@acme/poll',
@@ -194,10 +199,10 @@ test('a check run stores the full result in R2 under the run id and keeps only a
 		package_name: '@acme/poll',
 	})
 	const credentials = outcome.result?.checks.find(
-		(entry) => entry.kind === 'credentials',
+		(entry) => entry.kind === 'manifest',
 	)
 	expect(credentials?.ok).toBe(false)
-	expect(credentials?.message).toMatch(/Credential stamp publish gate/)
+	expect(credentials?.message).toContain('kody.credentials.TOKEN.description')
 	// The gate stops the run, as publish does.
 	expect(outcome.result?.checks.some((entry) => entry.kind === 'bundle')).toBe(
 		false,

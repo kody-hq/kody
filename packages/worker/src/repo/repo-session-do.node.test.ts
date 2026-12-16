@@ -225,7 +225,6 @@ vi.mock('./artifacts.ts', async () => {
 })
 
 vi.mock('./checks.ts', () => ({
-	scanPublishedCredentialStampInIsolation: async () => null,
 	runRepoChecks: (...args: Parameters<typeof Checks.runRepoChecks>) =>
 		mockModule.runRepoChecks(...args),
 	validatePackageBundles: (
@@ -280,6 +279,7 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', async () => {
 		...actual,
 		readPublishedSourceSnapshot: skillSnapshot,
 		writePublishedCredentialNeeds: async () => {},
+		writePublishedCredentialStamp: vi.fn(async () => {}),
 		writePublishedSourceSnapshot: (
 			...args: Parameters<
 				typeof PublishedRuntimeArtifacts.writePublishedSourceSnapshot

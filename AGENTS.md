@@ -14,7 +14,7 @@ Kody is your agents' cloud. Open only the pointers for your task.
   [control-kody](./docs/contributing/control-kody.md)
 - Security: [security](./docs/contributing/security.md)
 - Docs: [documentation](./docs/contributing/documentation.md),
-  [blog](./docs/contributing/blog.md)
+  [blog](./docs/contributing/blog.md), [credentials](docs/guides/credentials.md)
 - Ship: [skills](./.agents/skills/),
   [dependency PRs](./docs/contributing/dependency-overrides.md#dependency-bump-prs),
   [CI-only production deploys](./docs/contributing/rollback.md#ci-only-production-deploys)

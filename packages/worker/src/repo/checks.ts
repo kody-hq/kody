@@ -86,7 +86,6 @@ import {
 } from './published-entrypoint-checks.ts'
 import {
 	createIsolatedCheckPhaseRunner,
-	IsolatedCredentialScanFailure,
 	isolatedBundleChunkConcurrency,
 	isolatedBundleChunkSize,
 	isolatedTypecheckChunkSize,
@@ -104,37 +103,8 @@ import {
 } from './publish-phase-timing.ts'
 import { validateRequiredPackageDocs } from './required-package-docs.ts'
 import { validatePackageSkills } from '#worker/package-registry/package-skills.ts'
-import { listScannableModulePaths } from '#worker/credentials/module-placeholder-scan.ts'
-import { credentialScanWorkingFiles } from '#worker/credentials/credential-stamp.ts'
-import {
-	findFetchBodiesMissingSecretResolution,
-	formatFetchBodySecretResolutionWarning,
-} from '#worker/credentials/fetch-body-secret-resolution.ts'
-import {
-	findSecretPlaceholderRequestPlacements,
-	formatSecretPlaceholderRequestPlacementNotice,
-	type SecretPlaceholderRequestPlacementHit,
-	type SecretPlaceholderRequestPlacementMode,
-	secretPlaceholderRequestPlacementPublishMode,
-} from '#worker/credentials/secret-placeholder-request-placement.ts'
-import { partitionSecretPlaceholderRequestPlacementHits } from '#worker/credentials/secret-placeholder-request-placement-allowance.ts'
-import {
-	buildCredentialPatternCheck,
-	scanPlannedCredentialStamp,
-	type CredentialPatternCheckResult,
-} from './credential-pattern-check.ts'
-import {
-	cachedCredentialTreeScanner,
-	type CredentialTreeModuleScanner,
-	kvCredentialScanCacheStore,
-} from './credential-scan-cache.ts'
-import {
-	resolveSecretProviderSlots,
-	type ResolvedSecretProviderSlots,
-} from '#worker/credentials/secret-provider-slots.ts'
 import {
 	cloudBuildRuntimeSourceTooLargeMessage,
-	isRepoCheckResourceLimitMessage,
 	publishSourceSizeLimitBuildAdvice,
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
@@ -175,7 +145,7 @@ export type RepoCheckKind = (typeof repoCheckKinds)[number]
  * failed (expired check staging, a saved dependency manifest that would not
  * load), not the authored package; absent means `author`.
  */
-export type RepoCheckFailureOrigin = 'platform' | 'author'
+type RepoCheckFailureOrigin = 'platform' | 'author'
 
 export type RepoCheckResult = {
 	kind: RepoCheckKind
@@ -190,7 +160,6 @@ export type RepoCheckRunResult =
 			results: Array<RepoCheckResult>
 			manifest: AuthoredPackageJson
 			sourceFiles: Record<string, string>
-			literalUserSecretNames?: Array<string>
 	  }
 	| {
 			ok: false
@@ -248,7 +217,6 @@ function toRepoCheckRunResult(input: {
 	results: Array<RepoCheckResult>
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
-	literalUserSecretNames?: Array<string> | undefined
 }): RepoCheckRunResult {
 	const ok = input.results.every((result) => result.ok)
 	if (ok) {
@@ -257,9 +225,6 @@ function toRepoCheckRunResult(input: {
 			results: input.results,
 			manifest: input.manifest,
 			sourceFiles: input.sourceFiles,
-			...(input.literalUserSecretNames === undefined
-				? {}
-				: { literalUserSecretNames: input.literalUserSecretNames }),
 		}
 	}
 	return {
@@ -1790,211 +1755,6 @@ async function buildCredentialNeedsCheck(input: {
 }
 
 /**
- * Above this much JS/TS source, the credential stamp scan runs in throwaway
- * isolates (like bundle chunks and typecheck) so its parse heap and CPU time
- * never stack on the caller's. Publish and `kody dev check` both take the
- * same branch for the same tree, so a dev check pass predicts publish.
- */
-export const isolatedCredentialScanMinSourceBytes = 256 * 1024
-
-/**
- * Most syntax nodes one isolate walks for the credential scan. The walk's
- * CPU time grows with the node count: one isolate walking a 370,000 node
- * tree used 17 to 30 seconds of its 32 second CPU limit and ran out on some
- * attempts. A chunk this size stays several times under the limit.
- */
-export const isolatedCredentialScanChunkAstNodes = 60_000
-
-/** Chunks are short walks, so a few at a time keep the scan's wall time low. */
-const isolatedCredentialScanChunkConcurrency = 4
-
-const credentialScanSourcePattern = /\.(?:[cm]?[jt]sx?)$/i
-const credentialScanTextEncoder = new TextEncoder()
-
-function credentialScanSourceBytes(sourceFiles: Record<string, string>) {
-	let bytes = 0
-	for (const [path, content] of Object.entries(sourceFiles)) {
-		if (credentialScanSourcePattern.test(path)) {
-			bytes += credentialScanTextEncoder.encode(content).byteLength
-		}
-	}
-	return bytes
-}
-
-function credentialScanPackageName(sourceFiles: Record<string, string>) {
-	try {
-		const parsed: unknown = JSON.parse(sourceFiles['package.json'] ?? '')
-		const name = (parsed as { name?: unknown } | null)?.name
-		return typeof name === 'string' ? name : ''
-	} catch {
-		return ''
-	}
-}
-
-function isolatedCredentialTreeScanner(input: {
-	runner: IsolatedCheckPhaseRunner
-	stagingKey: string
-	userId: string
-	stampOnly?: boolean
-}): CredentialTreeModuleScanner {
-	const { runner, stagingKey, userId } = input
-	return {
-		async plan() {
-			const outcome = await runner.run({
-				phase: 'credentials-plan',
-				stagingKey,
-				userId,
-				maxChunkAstNodes: isolatedCredentialScanChunkAstNodes,
-				...(input.stampOnly ? { stampOnly: true } : {}),
-			})
-			if (!outcome.credentialPlan) {
-				throw new IsolatedCredentialScanFailure(outcome)
-			}
-			return outcome.credentialPlan
-		},
-		modules: (requests) =>
-			mapPool(
-				requests,
-				isolatedCredentialScanChunkConcurrency,
-				async (chunk) => {
-					const outcome = await runner.run({
-						phase: 'credentials-chunk',
-						stagingKey,
-						userId,
-						chunk,
-					})
-					if (!outcome.credentialChunkModules) {
-						throw new IsolatedCredentialScanFailure(outcome)
-					}
-					return outcome.credentialChunkModules
-				},
-			),
-	}
-}
-
-/** Scan a large published source tree's credential stamp in a throwaway isolate. */
-export async function scanPublishedCredentialStampInIsolation(input: {
-	sourceFiles: Record<string, string>
-	env: Env
-	userId: string
-	secretProviders: ResolvedSecretProviderSlots
-}) {
-	const { sourceFiles, env, userId, secretProviders } = input
-	if (
-		credentialScanSourceBytes(sourceFiles) <
-		isolatedCredentialScanMinSourceBytes
-	) {
-		return null
-	}
-	const runner = createIsolatedCheckPhaseRunner(env)
-	if (!runner) return null
-	const stagingKey = await runner.stage({
-		userId,
-		sourceFiles: await credentialScanWorkingFiles(sourceFiles),
-	})
-	try {
-		const scanner = isolatedCredentialTreeScanner({
-			runner,
-			stagingKey,
-			userId,
-			stampOnly: true,
-		})
-		const plan = await scanner.plan()
-		if ('sizeLimitMessage' in plan || !plan.dependencyChunks) {
-			throw new Error(
-				'Isolated credential stamp scan did not return a stamp plan.',
-			)
-		}
-		const scan = await scanPlannedCredentialStamp({
-			manifest: sourceFiles['package.json'],
-			plan: plan.stamp,
-			scanner: {
-				chunks: async (requests) => (await scanner.modules(requests)).flat(),
-			},
-			secretProviders,
-		})
-		const dependencies = await mapPool(
-			plan.dependencyChunks.filter((paths) => paths.length > 0),
-			isolatedCredentialScanChunkConcurrency,
-			async (paths) => {
-				const outcome = await runner.run({
-					phase: 'credentials-stamp-imports',
-					stagingKey,
-					userId,
-					paths,
-				})
-				if (!outcome.credentialDependencyNames) {
-					throw new IsolatedCredentialScanFailure(outcome)
-				}
-				return outcome.credentialDependencyNames
-			},
-		)
-		return { scan, dependencyNames: dependencies.flat() }
-	} finally {
-		await runner.discard(stagingKey)
-	}
-}
-
-async function runCredentialPatternCheck(input: {
-	sourceFiles: Record<string, string>
-	env?: Env
-	userId?: string
-	secretProviders?: ResolvedSecretProviderSlots
-}): Promise<CredentialPatternCheckResult> {
-	const options = input.secretProviders
-		? { secretProviders: input.secretProviders }
-		: {}
-	const runner =
-		input.env &&
-		input.userId &&
-		credentialScanSourceBytes(input.sourceFiles) >=
-			isolatedCredentialScanMinSourceBytes
-			? createIsolatedCheckPhaseRunner(input.env)
-			: null
-	const cacheKv = input.env?.BUNDLE_ARTIFACTS_KV
-	if (!runner || !input.userId || !cacheKv) {
-		return await buildCredentialPatternCheck(input.sourceFiles, options)
-	}
-	const stagingKey = await runner.stage({
-		userId: input.userId,
-		sourceFiles: await credentialScanWorkingFiles(input.sourceFiles),
-	})
-	// Only this cloud check fills and reads the cache, with results its own
-	// isolates produced. A module whose result is not held is walked again.
-	const scanner = cachedCredentialTreeScanner({
-		sourceFiles: input.sourceFiles,
-		scanner: isolatedCredentialTreeScanner({
-			runner,
-			stagingKey,
-			userId: input.userId,
-		}),
-		store: await kvCredentialScanCacheStore({
-			kv: cacheKv,
-			userId: input.userId,
-			packageName: credentialScanPackageName(input.sourceFiles),
-		}),
-	})
-	try {
-		return await buildCredentialPatternCheck(input.sourceFiles, {
-			...options,
-			scanner,
-		})
-	} catch (error) {
-		if (!(error instanceof IsolatedCredentialScanFailure)) throw error
-		return {
-			kind: 'credentials',
-			ok: false,
-			message: error.outcome.message,
-			...platformFailureOrigin([error.outcome]),
-			sourceFiles: input.sourceFiles,
-			stampKeys: [],
-		}
-	} finally {
-		await Promise.all([scanner.save(), runner.discard(stagingKey)])
-	}
-}
-
-/**
  * Warns when the published version of this app runs on a capability
  * allowance the source being checked does not declare (ADR 0089).
  */
@@ -2068,14 +1828,6 @@ export async function runRepoChecks(input: {
 	 * existing listings stay forkable and migratable.
 	 */
 	requirePackageDocs?: boolean
-	/**
-	 * When false, credential-stamp gate findings stay informational and do
-	 * not fail `runRepoChecks` early. Community install and platform
-	 * codemods pass false so legacy packages remain forkable and migratable
-	 * until phase 2/3 of #3836. Omit (default true) for authoring publish.
-	 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
-	 */
-	enforceCredentialStamp?: boolean
 	/**
 	 * Called before each coarse step so the caller can record it durably and
 	 * name the step if the isolate hits its memory or CPU limit.
@@ -2246,90 +1998,7 @@ export async function runRepoChecks(input: {
 			sourceFiles: {},
 		})
 	}
-	let sourceFiles = sourceWalk.collected
-	// Before any gate that returns early, so owners see it while fixing others.
-	// May auto-write missing kody.credentials keys into sourceFiles (never
-	// overwrites descriptions). Hard-fails on unstampable patterns / server eval
-	// / missing descriptions (issue #3836 phase 1) unless the caller opts out
-	// (community install / platform codemods).
-	await input.onStep?.('credentials')
-	const secretProviders =
-		input.env && input.userId
-			? await resolveSecretProviderSlots({
-					env: input.env,
-					userId: input.userId,
-					files: sourceFiles,
-				})
-			: undefined
-	const credentialPatternCheck = await runCredentialPatternCheck({
-		sourceFiles,
-		env: input.env,
-		userId: input.userId,
-		secretProviders,
-	})
-	sourceFiles = credentialPatternCheck.sourceFiles
-	const enforceCredentialStamp = input.enforceCredentialStamp !== false
-	// A scan that hit the runner limit stays failed either way: it is
-	// incomplete, and codemod gates must see that.
-	const credentialCheckOk =
-		credentialPatternCheck.ok ||
-		(!enforceCredentialStamp &&
-			credentialPatternCheck.failureOrigin !== 'platform' &&
-			!isRepoCheckResourceLimitMessage(credentialPatternCheck.message))
-	const credentialCheckMessage =
-		!enforceCredentialStamp && !credentialPatternCheck.ok
-			? credentialPatternCheck.message
-					.replace(
-						/^Credential stamp publish gate \(issue #3836 phase 1\):/,
-						'Credential stamp notes (informational; enforceCredentialStamp=false):',
-					)
-					.replace(
-						/^Publish failed\. ?/m,
-						'Stamp findings below do not fail this check (community install / platform codemod lane). Authoring publish still enforces the gate.\n',
-					)
-			: credentialPatternCheck.message
-	// The isolated credentials phase already parsed every module, so it
-	// returns these hits too; this isolate never re-parses the whole tree.
-	const placementNotice = credentialCheckOk
-		? await secretPlaceholderRequestPlacementNotice({
-				sourceFiles,
-				mode: enforceCredentialStamp
-					? secretPlaceholderRequestPlacementPublishMode
-					: 'warn',
-				...(credentialPatternCheck.requestPlacementHits
-					? { hits: credentialPatternCheck.requestPlacementHits }
-					: {}),
-				...(input.env?.APP_DB ? { env: input.env } : {}),
-				...(input.userId ? { ownerId: input.userId } : {}),
-				...(input.sourceId ? { sourceId: input.sourceId } : {}),
-				...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
-			})
-		: null
-	const fetchBodyWarning = credentialCheckOk
-		? await fetchBodySecretResolutionNotice(
-				sourceFiles,
-				credentialPatternCheck.fetchBodyHits,
-			)
-		: null
-	const placementBlocks = placementNotice?.blocks === true
-	results.push({
-		kind: credentialPatternCheck.kind,
-		ok: credentialCheckOk && !placementBlocks,
-		message: [
-			credentialCheckMessage,
-			placementNotice?.message,
-			fetchBodyWarning,
-		]
-			.filter((part): part is string => Boolean(part))
-			.join('\n\n'),
-		...platformFailureOrigin([credentialPatternCheck]),
-	})
-	if (
-		(enforceCredentialStamp && !credentialPatternCheck.ok) ||
-		placementBlocks
-	) {
-		return toRepoCheckRunResult({ results, manifest, sourceFiles })
-	}
+	const sourceFiles = sourceWalk.collected
 	await input.onStep?.('package-checks')
 	const packageImportNodesCache: ModuleImportNodesCache = new Map()
 	const credentialNeedsCheck = await buildCredentialNeedsCheck({
@@ -2900,7 +2569,6 @@ export async function runRepoChecks(input: {
 		results,
 		manifest,
 		sourceFiles,
-		literalUserSecretNames: credentialPatternCheck.literalUserSecretNames,
 	})
 }
 
@@ -2969,73 +2637,4 @@ export async function runRepoSourceWalkChecks(input: {
 		message: `Validated ${fileCount} source file(s) within size limits.`,
 		sourceFiles: collected,
 	}
-}
-
-/**
- * Credential placeholders a fetch puts in a request body, URL, or query.
- * `mode` comes from {@link secretPlaceholderRequestPlacementPublishMode}. In
- * `fail` mode a placeholder blocks only when the publishing org's credential
- * does not already allow that part; one it allows only warns.
- */
-async function secretPlaceholderRequestPlacementNotice(input: {
-	sourceFiles: Record<string, string>
-	mode: SecretPlaceholderRequestPlacementMode
-	/** Already found by the isolated credentials phase. */
-	hits?: ReadonlyArray<SecretPlaceholderRequestPlacementHit>
-	env?: Env
-	ownerId?: string
-	/** The saved package's source row; absent before its first publish. */
-	sourceId?: string
-	baseUrl?: string
-}): Promise<{ blocks: boolean; message: string } | null> {
-	const hits =
-		input.hits ??
-		(await findSecretPlaceholderRequestPlacements(input.sourceFiles))
-	const { env, ownerId, baseUrl } = input
-	const split =
-		input.mode === 'fail' && env && ownerId && baseUrl && hits.length > 0
-			? await partitionSecretPlaceholderRequestPlacementHits({
-					env,
-					ownerId,
-					sourceId: input.sourceId ?? null,
-					baseUrl,
-					hits,
-				})
-			: { blocked: [...hits], allowed: [] }
-	const message = formatSecretPlaceholderRequestPlacementNotice({
-		hits: split.blocked,
-		allowed: split.allowed,
-		mode: input.mode,
-	})
-	return message
-		? { blocks: input.mode === 'fail' && split.blocked.length > 0, message }
-		: null
-}
-
-/**
- * Advisory publish note. Omitted when the credential stamp gate already
- * failed, so that failure stays the message authors fix first.
- */
-async function fetchBodySecretResolutionNotice(
-	sourceFiles: Record<string, string>,
-	hits?: ReadonlyArray<{ path: string; line: number }>,
-): Promise<string | null> {
-	return formatFetchBodySecretResolutionWarning(
-		hits ?? (await findFetchBodySecretResolutionHits(sourceFiles)),
-	)
-}
-
-/** Every fetch whose body the gateway would still scan, by module and line. */
-export async function findFetchBodySecretResolutionHits(
-	sourceFiles: Record<string, string>,
-): Promise<Array<{ path: string; line: number }>> {
-	const hits: Array<{ path: string; line: number }> = []
-	for (const path of await listScannableModulePaths(sourceFiles)) {
-		const source = sourceFiles[path]
-		if (typeof source !== 'string') continue
-		for (const hit of findFetchBodiesMissingSecretResolution(source)) {
-			hits.push({ path, line: hit.line })
-		}
-	}
-	return hits
 }

@@ -258,7 +258,6 @@ vi.mock('./artifacts.ts', async () => {
 })
 
 vi.mock('./checks.ts', () => ({
-	scanPublishedCredentialStampInIsolation: async () => null,
 	runRepoChecks: (...args: Parameters<typeof Checks.runRepoChecks>) =>
 		mockModule.runRepoChecks(...args),
 	validatePackageBundles: (
@@ -711,10 +710,10 @@ test('a publish step over the CPU limit names the compute limit, and the retry s
 		.catch((caught: unknown) => caught as Error)
 	expect(error).toBeInstanceOf(Error)
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
-	expect((error as Error).message).toContain('the credential stamp scan')
 	expect((error as Error).message).toContain(
-		'Keep the declared app assets in the published tree',
+		'storing the declared credential stamp',
 	)
+	expect((error as Error).message).toContain('Retry the publish')
 	expectStagingCleared(kv)
 
 	// The coordinating Durable Object survived; each step gets a fresh isolate

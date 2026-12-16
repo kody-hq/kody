@@ -8,6 +8,7 @@ import {
 } from '#worker/community/fork-scan.ts'
 import type { LeftoverOriginReference } from '#worker/community/types.ts'
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
+import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
 import { writePublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	readArtifactFileAtCommit,
@@ -125,6 +126,12 @@ export async function persistForkedArtifactRepoContents(input: {
 					publishedCommit: snapshot.published_commit,
 					files: input.files,
 				})
+				await storePublishedCredentialStamp({
+					env: input.env,
+					source: input.source,
+					publishedCommit: snapshot.published_commit,
+					files: input.files,
+				})
 				await writePublishedSourceSnapshot({
 					env: input.env,
 					source: {
@@ -201,6 +208,12 @@ export async function persistForkedArtifactRepoContents(input: {
 			)
 		}
 		await storePublishedCredentialNeeds({
+			env: input.env,
+			source: input.source,
+			publishedCommit: destHead.commit,
+			files,
+		})
+		await storePublishedCredentialStamp({
 			env: input.env,
 			source: input.source,
 			publishedCommit: destHead.commit,

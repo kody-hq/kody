@@ -1,5 +1,8 @@
 # Credential scan size benchmark (2026-11-30)
 
+Historical results. The benchmark and publish-time credential scan described
+below have been removed. Publish now stamps the manifest's declared needs.
+
 Issue #5374 asked for three things after step 1 shipped in #5510: a size
 benchmark of the publish credential scan, a check of what a stamped package does
 with credential use inside a module the stamp scan skipped, and a per-module

@@ -1,13 +1,10 @@
 /**
- * Build-time credential stamp (issue #3836): sealed allowlist of literal
- * credential keys a package may resolve, plus dependency stamp pins. Publish
- * fails closed on non-literal or unstampable use. Fleet seal (`0014`) and
- * convert (`0015`) fill missing slots and descriptions. A stored stamp limits
- * every run of that package to its declared slots (ADR 0068, 2026-10-16).
+ * Published credential stamps record declared keys and dependency stamp pins.
+ * The fleet seal (`0014`) and convert (`0015`) tools can scan older packages
+ * to help authors migrate their declarations.
  */
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
-import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import {
 	isPlainJavaScriptModule,
 	plainJavaScriptTypeSyntaxAdvice,
@@ -19,7 +16,6 @@ import {
 	shareModulePasses,
 	getNodeName,
 	isPackageAppAssetPath,
-	listScannableModulePaths,
 	parseModule,
 	readPackageAppAssetsDirectory,
 	readModuleParseError,
@@ -90,7 +86,7 @@ const credentialStampVersion = 1 as const
  * module may be left out: only its path does
  * ({@link isClientAssetCredentialStampPath}). UTF-8 byte length.
  */
-export const credentialStampMaxModuleScanBytes = 256 * 1024
+const credentialStampMaxModuleScanBytes = 256 * 1024
 
 const credentialStampUtf8Encoder = new TextEncoder()
 
@@ -808,7 +804,7 @@ async function unparsedServerModuleFailure(
  * call map from each run to those slots — never a runtime-chosen name in
  * package source.
  */
-export const credentialStampConversionFixGuidance =
+const credentialStampConversionFixGuidance =
 	'Fix: declare every need with a real description in kody.credentials. Call credential("SLOT") or credentials("SLOT") with its literal key, or use a name-filled placeholder or createAuthenticatedFetch whose name matches a declared slot (a "prefix": true slot also covers "SLOT-<account>"). Callers can select a stable ID in the execute credentials call map ({ "SLOT": { "id": "credential-id" } }), with CLI --credential SLOT=id:credential-id, or with a stored mapping.'
 
 /**
@@ -901,44 +897,6 @@ async function collectServerRuntimeSourcePaths(
 		}
 	}
 	return serverReachable
-}
-
-/**
- * Keep the scanner's executable source, including assets reached by either
- * runtime graph, but not files used only by the static asset server.
- */
-export async function credentialScanWorkingFiles(
-	files: Record<string, string>,
-): Promise<Record<string, string>> {
-	const assetsDirectory = readPackageAppAssetsDirectory(
-		files[packageManifestPath],
-	)
-	const paths = Object.keys(files)
-	const hasAssets = paths.some((path) =>
-		isPackageAppAssetPath(path, assetsDirectory),
-	)
-	const runtime = hasAssets
-		? await collectServerRuntimeSourcePaths(files)
-		: new Set<string>()
-	if (hasAssets) {
-		for (const path of await listScannableModulePaths(files)) runtime.add(path)
-	}
-	const kept = paths.filter((path) => {
-		if (path === packageManifestPath) return true
-		if (runtime.has(path)) return true
-		if (isPackageAppAssetPath(path, assetsDirectory)) return false
-		// Dependency pinning also recognizes static imports in files whose
-		// extension is not JS or TS. Keep them and potential graph edges.
-		return (
-			scannableModuleFilePattern.test(path) ||
-			(!files[path]!.includes('\0') &&
-				!shouldStoreArtifactBlobAsLatin1(path) &&
-				/\b(?:import|export|require)\b/.test(files[path]!))
-		)
-	})
-	return kept.length === paths.length
-		? files
-		: Object.fromEntries(kept.map((path) => [path, files[path]!]))
 }
 
 const globalObjectNames = new Set(['globalThis', 'window', 'global', 'self'])
@@ -2027,7 +1985,7 @@ function compareFailurePaths(
  * Join the 0010 findings of walks over disjoint module sets, given in sorted
  * module order. Every part reports the manifest findings; one of each stays.
  */
-export function mergeLegacyCredentialFindings(
+function mergeLegacyCredentialFindings(
 	parts: ReadonlyArray<ReadonlyArray<PackageCodemodFinding>>,
 ): Array<PackageCodemodFinding> {
 	const seen = new Set<string>()
@@ -2047,7 +2005,7 @@ export function mergeLegacyCredentialFindings(
  * Join the passes of walks over disjoint module sets, given in sorted module
  * order, into what one walk over all of them returns.
  */
-export function mergeCredentialStampPasses(
+function mergeCredentialStampPasses(
 	parts: ReadonlyArray<CredentialStampPasses>,
 ): CredentialStampPasses {
 	return {
@@ -2083,7 +2041,7 @@ export async function scanCredentialStamp(
 ): Promise<CredentialStampScan> {
 	const serverPaths = await collectServerRuntimeModulePaths(files)
 	files = omitOversizedClientCredentialStampModules(files, serverPaths)
-	return sealCredentialStamp(
+	return sealScannedCredentialStamp(
 		files[packageManifestPath],
 		await collectCredentialStampPasses(files, serverPaths),
 		options,
@@ -2094,7 +2052,7 @@ export async function scanCredentialStamp(
  * Turn the module passes of a whole tree into its stamp: the sorted keys and
  * the gate failures, checked against the manifest's `kody.credentials`.
  */
-export function sealCredentialStamp(
+function sealScannedCredentialStamp(
 	manifestSource: string | undefined,
 	passes: CredentialStampPasses,
 	options: {
@@ -2559,7 +2517,7 @@ async function computeCredentialStampHash(input: {
 	return sha256Hex(canonicalJsonStringify(payload))
 }
 
-export async function buildCredentialStamp(input: {
+export async function sealCredentialStamp(input: {
 	keys: ReadonlyArray<string>
 	depStamps?: ReadonlyArray<CredentialDepStamp>
 }): Promise<CredentialStamp> {

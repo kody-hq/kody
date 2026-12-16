@@ -615,11 +615,8 @@ that exceeds the byte budget gets its own batch. The isolate reads, verifies,
 links, and persists the uploaded builds without bundling them again. See
 [Publish packages too big for Kody cloud](../guides/publish-large-packages.md#what-runs-where).
 
-For large published trees, the
-[credential stamp scanner](../../packages/worker/src/repo/checks.ts) stages
-source and splits planning, module scanning, and static dependency collection
-into [isolated phases](../../packages/worker/src/repo/isolated-check-phases.ts).
-If the isolated path is unavailable, the caller uses the in-process scanner. The
+Publish seals the declared `kody.credentials` keys for the commit, including an
+empty list. It does not scan code to infer credential needs. The
 [app profile scan](../../packages/worker/src/package-runtime/package-app-profile-publish.ts)
 is separate: it reports capabilities and scan uncertainty from the app and its
 imports without reconciling grants.
