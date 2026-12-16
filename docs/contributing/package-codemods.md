@@ -340,8 +340,10 @@ handles. Filtered results report handles missing from the scan.
 For `final-reminder`, supply both `usernames` and `appsByUsername`: an exact
 list of app name leaves with recent old-address traffic for each selected owner.
 The apps must be in the scan under their current owners and have valid new
-hosts. This selection does not depend on finding categories. The dry run shows a
-preview for each selected owner with pending recipients.
+hosts. This selection does not depend on finding categories. The notice is
+refused if a selected owner's profile app serves the old host instead of the
+redirects. The dry run shows a preview for each selected owner with pending
+recipients.
 
 The original `announce` and `reminder` use finding categories:
 

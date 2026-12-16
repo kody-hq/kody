@@ -6,6 +6,7 @@ import {
 import { resolveTransactionalEmailConfig } from '#worker/email/sender-config.ts'
 import { renderTransactionalEmail } from '#app/email/template.ts'
 import { getPackageAppBaseUrl } from '#worker/app-base-url.ts'
+import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import {
 	detectPackageAppHostMigrationCodemodId,
 	packageAppHostMigrationPatternFromMessage,
@@ -589,6 +590,15 @@ export async function runPackageAppHostMigrationNotice(input: {
 		usernames,
 		explicitApps,
 	})
+	if (explicitApps) {
+		for (const username of explicitApps.keys()) {
+			if (await hasProfilePackageApp({ env: input.env, username })) {
+				throw new PackageOwnerNoticeError(
+					`Cannot send the final reminder for "${username}": its profile app owns the old host, so the old addresses will not redirect as described.`,
+				)
+			}
+		}
+	}
 	const totals = countTotals({ ...loaded, explicitSelection: !!explicitApps })
 	const limit = Math.min(
 		Math.max(input.limit ?? packageOwnerNoticeDefaultLimit, 1),

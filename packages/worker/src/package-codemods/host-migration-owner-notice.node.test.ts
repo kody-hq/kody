@@ -10,6 +10,7 @@ import type { PackageCodemodRunItemRecord } from './ledger.ts'
 const mocks = vi.hoisted(() => ({
 	items: [] as Array<PackageCodemodRunItemRecord>,
 	currentOwners: new Map<string, string>(),
+	profileAppOwners: new Set<string>(),
 	sendCloudflareEmail: vi.fn(),
 }))
 
@@ -39,6 +40,11 @@ vi.mock('./ledger.ts', () => ({
 vi.mock('#app/email/cloudflare-email.ts', () => ({
 	sendCloudflareEmail: (...args: Array<unknown>) =>
 		mocks.sendCloudflareEmail(...args),
+}))
+
+vi.mock('#worker/package-app-profile-host.ts', () => ({
+	hasProfilePackageApp: async (input: { username: string }) =>
+		mocks.profileAppOwners.has(input.username),
 }))
 
 const { runPackageAppHostMigrationNotice } =
@@ -131,6 +137,7 @@ const base = {
 
 beforeEach(() => {
 	mocks.currentOwners.clear()
+	mocks.profileAppOwners.clear()
 	mocks.sendCloudflareEmail.mockReset()
 	mocks.sendCloudflareEmail.mockResolvedValue({ ok: true })
 	mocks.items = [
@@ -410,6 +417,25 @@ test('the final reminder refuses incomplete or invalid app selections before any
 	).rejects.toThrow('Requested app "@bob/bob" has no valid per-app host.')
 	expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
 })
+
+test.each([true, false])(
+	'the final reminder rejects a profile-owned old host before sending (dryRun: %s)',
+	async (dryRun) => {
+		mocks.profileAppOwners.add('bob')
+		const { env } = await createEnv()
+		await expect(
+			runPackageAppHostMigrationNotice({
+				env,
+				...base,
+				kind: 'final-reminder',
+				usernames: ['alice', 'bob'],
+				appsByUsername: { alice: ['notes'], bob: ['shop'] },
+				dryRun,
+			}),
+		).rejects.toThrow('its profile app owns the old host')
+		expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
+	},
+)
 
 test('sending emails each recipient once per notice id', async () => {
 	const { env } = await createEnv()
