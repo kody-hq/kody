@@ -505,7 +505,13 @@ export function effectiveMapping(
 		}
 	}
 	return resolution.status === 'ambiguous'
-		? notReady('ambiguous', 'auto', resolution.candidates.map(toCredentialRef))
+		? notReady(
+				'ambiguous',
+				'auto',
+				resolution.candidates
+					.filter((credential) => !credential.expired)
+					.map(toCredentialRef),
+			)
 		: notReady(
 				'unbound',
 				'auto',
