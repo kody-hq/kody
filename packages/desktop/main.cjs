@@ -686,11 +686,14 @@ async function machineRunner(command) {
 	}
 }
 function updateMenu() {
-	const packageAppMenu = packageApps?.menuFor(BrowserWindow.getFocusedWindow())
+	const focused = BrowserWindow.getFocusedWindow()
+	const packageAppMenu = packageApps?.menuFor(focused)
+	const publisherMenu = packageApps?.publisherMenuFor(focused)
 	Menu.setApplicationMenu(
 		Menu.buildFromTemplate([
 			...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
 			...(packageAppMenu ? [packageAppMenu] : []),
+			...(publisherMenu ? [publisherMenu] : []),
 			{
 				label: 'File',
 				submenu: [
@@ -1140,6 +1143,7 @@ else {
 			)
 			configurePermissions(appSession)
 			loadState()
+			void installedApps().migrateLaunchers()
 			presence.start()
 			updateMenu()
 			if (process.platform !== 'darwin') app.setAsDefaultProtocolClient('kody')

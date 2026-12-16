@@ -1,5 +1,11 @@
 const { join } = require('node:path')
 const { packageAppKey } = require('./package-app-links.cjs')
+const {
+	displayText,
+	fallbackName,
+	packageIdentifierName,
+	parseDesktopSettings,
+} = require('./package-app-settings.cjs')
 
 const handlePattern = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 const packagePattern = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
@@ -62,10 +68,16 @@ function parseInstallRequest(value, { kodyOrigin, allowLoopback = false }) {
 		const icon = new URL(String(value.iconUrl), kodyOrigin)
 		if (icon.origin === kodyOrigin) iconUrl = icon.href
 	}
+	const suppliedName = displayText(value.name)
+	const nameFromWebManifest =
+		value.nameFromWebManifest === true ||
+		(value.nameFromWebManifest !== false &&
+			packageIdentifierName(suppliedName, packageName))
 	const name =
-		String(value.name ?? '')
-			.trim()
-			.slice(0, 100) || packageName
+		(nameFromWebManifest && packageIdentifierName(suppliedName, packageName)) ||
+		!suppliedName
+			? fallbackName(packageName)
+			: suppliedName
 	const app = {
 		owner,
 		packageName,
@@ -73,7 +85,10 @@ function parseInstallRequest(value, { kodyOrigin, allowLoopback = false }) {
 		appOrigin,
 		openUrl: openUrl.href,
 		iconUrl,
+		...(nameFromWebManifest && { nameFromWebManifest: true }),
 	}
+	if (value.desktop !== undefined)
+		app.desktop = parseDesktopSettings(value.desktop)
 	// `kody.app.desktop` settings: a launcher icon the app serves and a
 	// menu-bar page offered after install.
 	if (value.installIconUrl) {
@@ -196,7 +211,12 @@ class PackageAppStore {
 			return
 		}
 		for (const app of saved?.apps ?? []) {
-			if (app?.owner && app?.packageName)
+			if (
+				typeof app?.owner === 'string' &&
+				handlePattern.test(app.owner) &&
+				typeof app.packageName === 'string' &&
+				packagePattern.test(app.packageName)
+			)
 				this.apps.set(packageAppKey(app.owner, app.packageName), app)
 		}
 	}
