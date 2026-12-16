@@ -190,23 +190,25 @@ function hasOptOutComment(
 			}
 		}
 		const end = current.getEnd()
-		const trailingPos = text[end] === ',' ? end + 1 : end
-		const trailing = ts.getTrailingCommentRanges(text, trailingPos)
-		if (
-			trailing?.some((range) => {
-				const trailingLine = source.getLineAndCharacterOfPosition(
-					range.pos,
-				).line
-				return (
-					trailingLine >= nodeStartLine &&
-					trailingLine <= nodeEndLine &&
-					text
-						.slice(range.pos, range.end)
-						.includes(rawRoleComparisonOptOutMarker)
-				)
-			})
-		) {
-			return true
+		if (/^[)\]},;\s]*$/.test(text.slice(node.getEnd(), end))) {
+			const trailingPos = text[end] === ',' ? end + 1 : end
+			const trailing = ts.getTrailingCommentRanges(text, trailingPos)
+			if (
+				trailing?.some((range) => {
+					const trailingLine = source.getLineAndCharacterOfPosition(
+						range.pos,
+					).line
+					return (
+						trailingLine >= nodeStartLine &&
+						trailingLine <= nodeEndLine &&
+						text
+							.slice(range.pos, range.end)
+							.includes(rawRoleComparisonOptOutMarker)
+					)
+				})
+			) {
+				return true
+			}
 		}
 		if (isEnclosingStatement) break
 		current = current.parent

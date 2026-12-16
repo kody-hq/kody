@@ -118,6 +118,11 @@ test('opt-out markers only apply to the node leading comments or same-line trail
 		'packages/worker/src/app/same-line-prev-stmt-block.ts': `
 			const unrelated = 1; /* raw-role-comparison: opt-out */ export const leaked = (role: string) => role === 'owner'
 		`,
+		'packages/worker/src/app/trailing-after-second-expr.ts': `
+			export const leaked = (orgRole: string, siteRole: string) =>
+				orgRole ===
+					'owner' && siteRole === 'admin' // raw-role-comparison: opt-out
+		`,
 		'packages/worker/src/app/callback-leading.ts': `
 			export const ok = (items: Array<any>) =>
 				items.filter(
@@ -131,6 +136,7 @@ test('opt-out markers only apply to the node leading comments or same-line trail
 		'packages/worker/src/app/same-line-prev-stmt-block.ts',
 		'packages/worker/src/app/sibling-expr.ts',
 		'packages/worker/src/app/string-marker.ts',
+		'packages/worker/src/app/trailing-after-second-expr.ts',
 		'packages/worker/src/app/trailing-prev-stmt.ts',
 	])
 })
