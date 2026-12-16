@@ -174,7 +174,13 @@ function createPackageAppWindows(deps) {
 					: app
 				try {
 					const launcher = await reconcileLauncher(migrated, app)
-					store.put({ ...migrated, ...launcher })
+					store.put({
+						owner: app.owner,
+						packageName: app.packageName,
+						name: migrated.name,
+						nameFromWebManifest: migrated.nameFromWebManifest,
+						...launcher,
+					})
 				} catch (error) {
 					console.warn(
 						`Kody could not migrate a package app launcher: ${error.message}`,
@@ -401,7 +407,13 @@ function createPackageAppWindows(deps) {
 				const renamed = { ...current, name, nameFromWebManifest: false }
 				const launcher =
 					name === current.name ? {} : await reconcileLauncher(renamed, current)
-				store.put({ ...renamed, ...launcher })
+				store.put({
+					owner: current.owner,
+					packageName: current.packageName,
+					name,
+					nameFromWebManifest: false,
+					...launcher,
+				})
 				menuChanged()
 			})
 		} catch {

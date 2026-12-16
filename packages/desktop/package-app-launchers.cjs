@@ -305,6 +305,7 @@ async function replaceLauncher(plan, previous, io) {
 	const staged = (path) =>
 		posix.join(stagedPath, posix.relative(plan.path, path))
 	const backup = posix.join(staging, '.previous')
+	let preserveBackup = false
 	try {
 		const iconPath = staged(plan.iconPath)
 		if (previous && !io.icon) {
@@ -326,11 +327,21 @@ async function replaceLauncher(plan, previous, io) {
 		try {
 			await fs.rename(stagedPath, plan.path)
 		} catch (error) {
-			if (status === 'owned') await fs.rename(backup, plan.path)
+			if (status === 'owned') {
+				try {
+					await fs.rename(backup, plan.path)
+				} catch (restoreError) {
+					preserveBackup = true
+					throw new AggregateError(
+						[error, restoreError],
+						`Could not replace or restore the launcher. The original is at ${backup}.`,
+					)
+				}
+			}
 			throw error
 		}
 	} finally {
-		await fs.rm(staging, { recursive: true, force: true })
+		if (!preserveBackup) await fs.rm(staging, { recursive: true, force: true })
 	}
 }
 

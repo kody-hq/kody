@@ -15,6 +15,7 @@ const {
 	launcherPlan,
 	pngToIco,
 	removeLauncher,
+	replaceLauncher,
 	writeLauncher,
 } = require('../package-app-launchers.cjs')
 const { createPackageAppWindows } = require('../package-app-windows.cjs')
@@ -596,6 +597,34 @@ test('authored title bar styles leave native window controls intact off macOS', 
 	}
 })
 
+test('macOS replacement preserves the original bundle if rollback fails', async (t) => {
+	const home = mkdtempSync(join(tmpdir(), 'kody-launcher-rollback-'))
+	t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+	const plan = launcherPlan({
+		platform: 'darwin',
+		home,
+		app: { ...app, owner: 'example' },
+	})
+	await writeLauncher(plan, { fs: fs.promises })
+	let backup
+	await assert.rejects(
+		replaceLauncher(plan, plan, {
+			fs: {
+				...fs.promises,
+				async rename(from, to) {
+					if (from !== plan.path) throw new Error('rename failed')
+					backup = to
+					await fs.promises.rename(from, to)
+				},
+			},
+		}),
+		(error) =>
+			error instanceof AggregateError && error.message.includes(backup),
+	)
+	const path = plan.files[0].path.slice(plan.path.length + 1)
+	assert.equal(readFileSync(join(backup, path), 'utf8'), plan.files[0].content)
+})
+
 test('macOS migration preserves owned icon and grants and leaves colliding apps untouched', async (t) => {
 	const home = mkdtempSync(join(tmpdir(), 'kody-launcher-migration-'))
 	t.after(() => fs.rmSync(home, { recursive: true, force: true }))
@@ -631,12 +660,25 @@ test('macOS migration preserves owned icon and grants and leaves colliding apps 
 		'notifications',
 		'granted',
 	)
+	const migratingFs = {
+		...fs.promises,
+		async rename(from, to) {
+			store.setPermission(
+				'example',
+				'trash-game',
+				legacy.appOrigin,
+				'shortcuts',
+				'denied',
+			)
+			return fs.promises.rename(from, to)
+		},
+	}
 	const apps = createPackageAppWindows({
 		store,
 		kodyOrigin,
 		platform: 'darwin',
 		launcherContext,
-		fs: fs.promises,
+		fs: migratingFs,
 	})
 	await apps.migrateLaunchers()
 	const reloaded = new PackageAppStore({ path: storePath, fs })
@@ -644,6 +686,7 @@ test('macOS migration preserves owned icon and grants and leaves colliding apps 
 	assert.equal(saved.name, 'Trash Game')
 	assert.equal(saved.nameFromWebManifest, true)
 	assert.equal(saved.permissions[legacy.appOrigin].notifications, 'granted')
+	assert.equal(saved.permissions[legacy.appOrigin].shortcuts, 'denied')
 	const replacement = plan(saved, saved.launcherFileName)
 	assert.match(replacement.path, /Trash Game \(example trash-game\)\.app$/)
 	assert.equal(readFileSync(replacement.iconPath, 'utf8'), 'existing icon')
