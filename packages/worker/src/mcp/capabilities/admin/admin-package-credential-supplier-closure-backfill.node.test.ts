@@ -35,9 +35,9 @@ function setupBackfill() {
 	for (const migration of [
 		'0449-package-app-credential-needs.sql',
 		'0450-package-app-credential-needs-write-locks.sql',
-		'0451-org-transfer-staging.sql',
-		'0452-org-transfer-artifacts.sql',
-		'0454-org-transfer-reconciliation.sql',
+		'0457-org-transfer-staging.sql',
+		'0458-org-transfer-artifacts.sql',
+		'0460-org-transfer-reconciliation.sql',
 	]) {
 		db.exec(
 			readFileSync(

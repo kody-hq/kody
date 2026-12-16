@@ -32,8 +32,8 @@ function createRetentionDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec('PRAGMA foreign_keys = ON')
 	for (const file of [
-		'0451-org-transfer-staging.sql',
-		'0452-org-transfer-artifacts.sql',
+		'0457-org-transfer-staging.sql',
+		'0458-org-transfer-artifacts.sql',
 	]) {
 		sqlite.exec(
 			readFileSync(
