@@ -388,6 +388,7 @@ export async function buildPackageRepoActionsForPage(
 		packageAppInstall:
 			links.packageAppHref &&
 			page.loggedIn &&
+			getPackageAppBaseUrl({ env }) &&
 			(await packageAppInstallEnabled(request, env, page.username))
 				? await resolvePackageAppInstallTarget(page, env)
 				: null,

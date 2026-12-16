@@ -333,6 +333,22 @@ test.each([
 	}
 })
 
+test('inline apps keep Open app without looking up the desktop install flag', async () => {
+	const { env, page, request } = await setupInstallPage({
+		orgOverride: true,
+		loggedIn: true,
+	})
+	const batch = vi.spyOn(env.APP_DB, 'batch')
+	const actions = await buildPackageRepoActionsForPage(
+		page,
+		{ ...env, PACKAGE_APP_BASE_URL: '' },
+		request,
+	)
+	expect(actions.packageAppHref).toBe('/@pkg-owner/packages/demo-app')
+	expect(actions.packageAppInstall).toBeNull()
+	expect(batch).not.toHaveBeenCalled()
+})
+
 test('install target follows Open app onto the hosted app origin', async () => {
 	publicLocation.hostedUrl = 'https://demo-app--pkg-owner.kody.run/'
 	const { env, page, request } = await setupInstallPage({
