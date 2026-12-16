@@ -85,10 +85,15 @@ const allowPin =
 	allowMotion +
 	' and (min-height: 44rem) and ((width > 1024px) or (height >= 54rem) or (width <= 640px))'
 
-export function sceneRef(mode: SceneMode = 'pin'): RefCallback<HTMLElement> {
+export function sceneRef(
+	mode: SceneMode = 'pin',
+	extraMedia?: string,
+): RefCallback<HTMLElement> {
+	const media = mode === 'pin' ? allowPin : allowMotion
+	const query = extraMedia ? `${media} and ${extraMedia}` : media
 	return (node) => {
 		if (!node) return
-		return whileMediaMatches(mode === 'pin' ? allowPin : allowMotion, () => {
+		return whileMediaMatches(query, () => {
 			node.dataset.live = 'true'
 			const scene: Scene = { node, last: -1, mode }
 			scenes.add(scene)
