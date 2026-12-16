@@ -671,6 +671,7 @@ function useDaemonControls(props: {
 		(canPause || canResume || canControl || Boolean(context.paused))
 	const paused = context.paused ?? null
 	const online = context.status === 'online'
+	const canUpdate = canControl && online && context.client?.outdated === true
 	const serviceManaged = Boolean(context.capabilities?.service)
 	const showPauseForm = confirmingPause && visible && canPause && !paused
 	const { actorKey } = useMatchedPageScope()
@@ -764,36 +765,35 @@ function useDaemonControls(props: {
 				</Button>
 			) : null}
 			{canControl ? (
-				<>
-					<Button
-						type="button"
-						variant="secondary"
-						size="sm"
-						disabled={busy !== null || !online || !serviceManaged}
-						title={
-							!online
-								? 'The daemon is offline'
-								: !serviceManaged
-									? 'Runs in a terminal: restart it there, or install it as a service'
-									: undefined
-						}
-						onClick={() => void run('restart')}
-						data-testid="context-daemon-restart"
-					>
-						{busy === 'restart' ? daemonActionBusyLabel.restart : 'Restart'}
-					</Button>
-					<Button
-						type="button"
-						variant="secondary"
-						size="sm"
-						disabled={busy !== null || !online}
-						title={!online ? 'The daemon is offline' : undefined}
-						onClick={() => void run('update')}
-						data-testid="context-daemon-update"
-					>
-						{busy === 'update' ? daemonActionBusyLabel.update : 'Update now'}
-					</Button>
-				</>
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={busy !== null || !online || !serviceManaged}
+					title={
+						!online
+							? 'The daemon is offline'
+							: !serviceManaged
+								? 'Runs in a terminal: restart it there, or install it as a service'
+								: undefined
+					}
+					onClick={() => void run('restart')}
+					data-testid="context-daemon-restart"
+				>
+					{busy === 'restart' ? daemonActionBusyLabel.restart : 'Restart'}
+				</Button>
+			) : null}
+			{canUpdate ? (
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={busy !== null}
+					onClick={() => void run('update')}
+					data-testid="context-daemon-update"
+				>
+					{busy === 'update' ? daemonActionBusyLabel.update : 'Update now'}
+				</Button>
 			) : null}
 		</Inline>
 	)
@@ -920,7 +920,10 @@ function useDaemonControls(props: {
 						{logLines.length ? logLines.join('\n') : 'No log lines yet.'}
 					</pre>
 				) : null}
-				<DaemonHints context={context} />
+				<DaemonHints
+					context={context}
+					showUpdateButton={canUpdate && !showPauseForm}
+				/>
 			</Stack>
 		</AccountManagementPanel>
 	)
@@ -1020,7 +1023,10 @@ function daemonStatusLine(context: ExecutionContextListItem) {
 	return `${state}${autoUpdate}${version}`
 }
 
-function DaemonHints(props: { context: ExecutionContextListItem }) {
+function DaemonHints(props: {
+	context: ExecutionContextListItem
+	showUpdateButton: boolean
+}) {
 	const { context } = props
 	if (!context.isOperator || context.status === 'revoked') return null
 	const autoUpdate = context.capabilities?.autoUpdate
@@ -1069,7 +1075,8 @@ function DaemonHints(props: { context: ExecutionContextListItem }) {
 						<>
 							{' '}
 							To get {context.client.latestVersion} now, run{' '}
-							<code>kody update</code> on the machine, or use Update now above.
+							<code>kody update</code> on the machine
+							{props.showUpdateButton ? ', or use Update now above.' : '.'}
 						</>
 					) : null}
 				</p>
