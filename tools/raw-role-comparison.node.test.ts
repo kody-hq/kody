@@ -91,6 +91,43 @@ test('org role comparisons are flagged only outside the role homes', async () =>
 	])
 })
 
+test('opt-out markers only apply to the node leading comments or same-line trailing comments', async () => {
+	await using fixture = await roleFixture({
+		'packages/worker/src/app/trailing-prev-stmt.ts': `
+			const unrelated = 1 // raw-role-comparison: opt-out
+			export const leaked = (role: string) => role === 'owner'
+		`,
+		'packages/worker/src/app/string-marker.ts': `
+			export const leaked = (role: string) => {
+				const marker = 'raw-role-comparison: opt-out'
+				return marker && role === 'owner'
+			}
+		`,
+		'packages/worker/src/app/sibling-expr.ts': `
+			export const mixed = (siteRole: string, orgRole: string) =>
+				// raw-role-comparison: opt-out (site role)
+				(siteRole === 'admin') &&
+				orgRole === 'owner'
+		`,
+		'packages/worker/src/app/trailing-same-line.ts': `
+			export const ok = (siteRole: string) => siteRole === 'admin' // raw-role-comparison: opt-out
+		`,
+		'packages/worker/src/app/callback-leading.ts': `
+			export const ok = (items: Array<any>) =>
+				items.filter(
+					// raw-role-comparison: opt-out (site role)
+					(item) => item.requiredRole === 'admin',
+				)
+		`,
+	})
+	const violations = await scanRawRoleComparisons(fixture.root)
+	expect(violations.map((violation) => violation.file).sort()).toEqual([
+		'packages/worker/src/app/sibling-expr.ts',
+		'packages/worker/src/app/string-marker.ts',
+		'packages/worker/src/app/trailing-prev-stmt.ts',
+	])
+})
+
 test('the grandfather allowlist stays empty', () => {
 	expect(rawRoleComparisonAllowlist.size).toBe(0)
 })
