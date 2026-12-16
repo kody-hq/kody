@@ -638,7 +638,7 @@ type ChartCardProps = {
 	/** Grid column span on wide screens out of 12. */
 	span?: 4 | 6 | 8 | 12
 	legend?: ReactNode
-	children?: ReactNode
+	children: ReactNode
 }
 
 export function ChartCard(props: ChartCardProps) {

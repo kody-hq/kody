@@ -1,3 +1,4 @@
+import { cloudflareSnapshot } from './admin-insights-cloudflare-snapshot.ts'
 import { cachified } from '@epic-web/cachified'
 import {
 	utcDayKey,
@@ -89,7 +90,7 @@ export async function loadAdminInsightsData(
 		: null
 	if (!cache) return await queryAdminInsights(env, now)
 	return await cachified({
-		key: 'admin-insights:v15',
+		key: `admin-insights:v16:${cloudflareSnapshot.generatedAt}`,
 		cache,
 		ttl: insightsCacheTtlMs,
 		getFreshValue: () => queryAdminInsights(env, now),
@@ -222,6 +223,10 @@ async function queryAdminInsights(
 
 	return {
 		ok: true,
+		cloudflareBill: {
+			generatedAt: cloudflareSnapshot.generatedAt,
+			periods: cloudflareSnapshot.periods,
+		},
 		generatedAt: now.toISOString(),
 		totals: {
 			...totals,

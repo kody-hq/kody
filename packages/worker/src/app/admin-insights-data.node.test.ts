@@ -448,6 +448,11 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 	expect(consoleWarn).not.toHaveBeenCalledWith(emailQuotaUnavailable, {
 		reason: 'missing-email-events-binding',
 	})
+	expect(data.cloudflareBill.periods.lastFull.invoice.usd).toBe(404.44)
+	expect(Object.keys(data.cloudflareBill).sort()).toEqual([
+		'generatedAt',
+		'periods',
+	])
 	expect(data.totals).toEqual({
 		users: 8,
 		verifiedUsers: 5,

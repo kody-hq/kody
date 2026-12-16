@@ -31,6 +31,7 @@ import {
 	planColors,
 	workflowStatusColors,
 } from '#client/routes/admin-insights-shared.ts'
+import { CloudflareBill } from './admin-insights-bill.tsx'
 import { renderCostVsPay } from './admin-insights-cost.tsx'
 import {
 	renderGrowthStats,
@@ -588,11 +589,7 @@ export function renderDashboard(
 		case 'cost':
 			return (
 				<ChartGrid>
-					{/* Replace this card with the attribution section when billing data is available. */}
-					<ChartCard
-						title="Cloudflare bill attribution"
-						sub="Coming soon · Spend by architecture area and any unattributed charges."
-					/>
+					<CloudflareBill bill={data.cloudflareBill} />
 					{renderCostVsPay(data.dynamicWorkerCost)}
 					<ChartCard
 						title="Dynamic Worker cost"
