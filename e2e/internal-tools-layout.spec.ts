@@ -26,20 +26,31 @@ test('internal tools chapters fit and read in order on mobile', async ({
 	await expect(backlog.locator('.it-ticket')).toBeInViewport()
 
 	const xray = page.locator('.it-xray')
-	const copy = (await xray.locator('.it-xray-copy').boundingBox())!
-	const card = (await xray.locator('.it-xray-window').boundingBox())!
-	const stats = (await xray.locator('.it-stats').boundingBox())!
-	expect(card.y).toBeGreaterThan(copy.y + copy.height)
-	expect(stats.y).toBeGreaterThan(card.y + card.height)
-
-	const personas = page.locator('.it-personas')
-	const track = (await personas.locator('.it-persona-track').boundingBox())!
-	const cards = await personas.locator('.it-persona').evaluateAll((elements) =>
-		elements.map((element) => {
-			const { left, right, top, bottom } = element.getBoundingClientRect()
-			return { left, right, top, bottom }
+	// The anchor scroll can still be moving. Read each group in a single frame.
+	const [copy, card, stats] = await xray.evaluate((section) =>
+		['.it-xray-copy', '.it-xray-window', '.it-stats'].map((selector) => {
+			const { top, bottom } = section
+				.querySelector(selector)!
+				.getBoundingClientRect()
+			return { top, bottom }
 		}),
 	)
+	expect(card!.top).toBeGreaterThan(copy!.bottom)
+	expect(stats!.top).toBeGreaterThan(card!.bottom)
+
+	const personas = page.locator('.it-personas')
+	const { track, cards } = await personas
+		.locator('.it-persona-track')
+		.evaluate((element) => {
+			const { x, width } = element.getBoundingClientRect()
+			return {
+				track: { x, width },
+				cards: Array.from(element.querySelectorAll('.it-persona'), (card) => {
+					const { left, right, top, bottom } = card.getBoundingClientRect()
+					return { left, right, top, bottom }
+				}),
+			}
+		})
 	expect(cards.length).toBeGreaterThan(1)
 	for (const [index, card] of cards.entries()) {
 		const leftGutter = card.left - track.x
@@ -82,18 +93,25 @@ test('internal tools desktop keeps the pinned chapters and padded chat', async (
 	await expect(page.locator('.it-chat-me')).toHaveCSS('padding-left', '16px')
 })
 
-for (const colorScheme of ['light', 'dark'] as const) {
-	test(`the closing agent button keeps its light text in the ${colorScheme} theme`, async ({
+for (const [colorScheme, background, ink] of [
+	['light', 'oklch(0.98 0.002 250)', 'oklch(0.22 0.012 260)'],
+	['dark', 'oklch(0.14 0.008 255)', 'oklch(0.97 0.004 250)'],
+] as const) {
+	test(`the internal tools page and closing agent button use the ${colorScheme} theme`, async ({
 		page,
 	}) => {
 		await page.emulateMedia({ colorScheme })
 		await page.goto('/for/internal-tools')
+		await expect(page.locator('.it-page')).toHaveCSS(
+			'background-color',
+			background,
+		)
 		const button = page.getByRole('button', {
 			name: 'Build with your agent, copy setup prompt',
 		})
-		await expect(button).toHaveCSS('color', 'oklch(0.97 0.004 250)')
+		await expect(button).toHaveCSS('color', ink)
 		await button.hover()
-		await expect(button).toHaveCSS('color', 'oklch(0.97 0.004 250)')
+		await expect(button).toHaveCSS('color', ink)
 	})
 
 	test(`the audience toggle meets WCAG AA contrast across states in the ${colorScheme} theme`, async ({
