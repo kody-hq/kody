@@ -210,11 +210,12 @@ and vault references (declare a vault provider with a `kind: "secret-provider"`
 slot). An undeclared use fails with `credential_need_undeclared`, naming the
 package and the key to add. For credential selection, a slot with no `kind`
 accepts only fetch-capable kinds (Key, OAuth, or login). Declare
-`kind: "signing"` to use `credential(key).sign()`. A signing slot also fills
-`secretJwtSign` and legacy secret references. Literal `kody.mcp.SERVER` calls
-and `integrationTokenRefresh` may use only a declared server or integration
-name. Slots its imports declare count too. `credential.named()` is refused. This
-does not depend on the `credential-need-enforcement` flag.
+`kind: "signing"` to sign JWTs or use other signing-only operations. HMAC
+signing works with either a Key or a signing credential. A signing slot also
+fills `secretJwtSign` and legacy secret references. Literal `kody.mcp.SERVER`
+calls and `integrationTokenRefresh` may use only a declared server or
+integration name. Slots its imports declare count too. `credential.named()` is
+refused. This does not depend on the `credential-need-enforcement` flag.
 
 A package with no stamp uses the unstamped path. Your own unstamped package
 needs no declarations: a package in your personal org that is not an unadopted
@@ -245,14 +246,15 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
   `host_not_allowed`, `insecure_transport`) and `retryWith`, a list of picks to
   retry with.
 - The client has `name`, `scope`, `kind`, and `hosts`, plus `fetch` (secret,
-  oauth, url, and login credentials), `sign` (signing), or `callTool` (an org
-  MCP server). A relative URL resolves against the first host. A header the
-  credential places replaces one the code set. `fetch` follows redirects itself
-  and keeps the credential off any other host; an OAuth client refreshes once on
-  a 401. A `url` credential's client returns a redirect response as it is
-  instead of following it, and its request path and query can't carry legacy
-  placeholders. A 401 or 403 carries `x-kody-credential-hint` naming only the
-  credential's shape (for example `header Authorization Bearer`).
+  oauth, url, and login credentials), `sign` (signing credentials and Keys for
+  HMAC), or `callTool` (an org MCP server). A relative URL resolves against the
+  first host. A header the credential places replaces one the code set. `fetch`
+  follows redirects itself and keeps the credential off any other host; an OAuth
+  client refreshes once on a 401. A `url` credential's client returns a redirect
+  response as it is instead of following it, and its request path and query
+  can't carry legacy placeholders. A 401 or 403 carries `x-kody-credential-hint`
+  naming only the credential's shape (for example
+  `header Authorization Bearer`).
 - `credential.named(name, { scope })` picks by exact name. It works only in ad
   hoc execute and in unstamped packages of your personal org that are not listed
   in Community. A stamped package refuses it.
