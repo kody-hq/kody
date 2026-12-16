@@ -95,6 +95,33 @@ test('quiet dashboards have no actions and an auth spike points to the right car
 		},
 	}
 	expect(insightSignals(data).items).toEqual([])
+	const sampled = insightSignals({
+		...data,
+		entitlementPressure: [
+			{
+				username: 'example',
+				stableUserId: 'user',
+				plan: 'free',
+				pressuredResources: [
+					{
+						resource: 'saved_packages',
+						label: 'Saved packages',
+						current: 10,
+						limit: 10,
+						percentOfLimit: 100,
+					},
+				],
+			},
+		],
+	})
+	expect(sampled.items).toMatchObject([
+		{
+			target: 'limits',
+			reason: expect.stringContaining(
+				'top 15 accounts by event count this month',
+			),
+		},
+	])
 	data.authByDay[10]!.failure = 28
 	expect(insightSignals(data).items).toMatchObject([
 		{

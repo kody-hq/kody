@@ -90,7 +90,7 @@ export async function loadAdminInsightsData(
 		: null
 	if (!cache) return await queryAdminInsights(env, now)
 	return await cachified({
-		key: `admin-insights:v16:${cloudflareSnapshot.generatedAt}`,
+		key: `admin-insights:v17:${cloudflareSnapshot.generatedAt}`,
 		cache,
 		ttl: insightsCacheTtlMs,
 		getFreshValue: () => queryAdminInsights(env, now),

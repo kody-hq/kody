@@ -26,6 +26,11 @@ export const usageMetricSeries: Array<UsageMetricSeries> = [
 	},
 	{ metric: 'job_run', label: 'Job runs', color: chartColor.amber },
 	{ metric: 'workflow_run', label: 'Workflow runs', color: chartColor.violet },
+	{
+		metric: 'realtime_session',
+		label: 'Realtime sessions',
+		color: chartColor.orange,
+	},
 	{ metric: 'outbound_fetch', label: 'Fetches', color: chartColor.cyan },
 	{ metric: 'email_send', label: 'Email sends', color: chartColor.lime },
 	{

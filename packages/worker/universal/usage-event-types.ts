@@ -66,3 +66,9 @@ export function isCoalescedCountUsageEventType(
 		eventType,
 	)
 }
+
+/**
+ * Entitlement-pressure sweep and the usage-entitlement alert lane share this
+ * bound so fleet reads stay O(1) regardless of user-table size.
+ */
+export const adminFleetEntitlementSweepUserLimit = 15

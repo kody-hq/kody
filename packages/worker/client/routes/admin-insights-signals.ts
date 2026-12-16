@@ -1,4 +1,7 @@
-import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
+import {
+	adminFleetEntitlementSweepUserLimit,
+	observeOnlyUsageEventTypes,
+} from '#universal/usage-event-types.ts'
 import { usageMetricSeries } from '#client/charts/usage-metric-series.ts'
 import type { AdminInsightsLoaderData } from '#universal/loader-data.ts'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
@@ -142,7 +145,7 @@ export function insightSignals(
 	)
 	if (limited.length)
 		items.push({
-			reason: `${limited.length} active ${limited.length === 1 ? 'account has' : 'accounts have'} reached a plan limit.`,
+			reason: `${limited.length} ${limited.length === 1 ? 'account has' : 'accounts have'} reached a plan limit among the top ${adminFleetEntitlementSweepUserLimit} accounts by event count this month.`,
 			action: 'Inspect limits',
 			tab: 'usage',
 			target: 'limits',

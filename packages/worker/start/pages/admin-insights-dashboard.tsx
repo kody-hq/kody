@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { adminFleetEntitlementSweepUserLimit } from '#universal/usage-event-types.ts'
 
 import { Table } from '../components/table.tsx'
 import {
@@ -337,7 +338,7 @@ export function renderDashboard(
 						<ChartCard
 							id="insight-limits"
 							title="Entitlement pressure"
-							sub="Accounts above 80% of a plan limit. Covers roughly the 15 most active users this month."
+							sub={`Accounts above 80% of a plan limit among the top ${adminFleetEntitlementSweepUserLimit} by event count this month.`}
 							span={6}
 						>
 							{renderEntitlementPressure(data.entitlementPressure)}
