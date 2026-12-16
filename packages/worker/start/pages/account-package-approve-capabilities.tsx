@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { CopyTextButton } from '../components/copy-text-button.tsx'
 import { Inline, Stack, stackCss } from '../components/layout.tsx'
 import {
 	approvePackageCapabilities,
@@ -9,7 +10,9 @@ import {
 	approvePackageWentPublic,
 } from '#start/server/package-mutations'
 import {
+	anonymousRealtimeSummary,
 	approveCapabilitiesPageCopy,
+	approvedCapabilitiesPrompt,
 	capabilityListLede,
 	capabilityReviewReason,
 	capabilityReviewSummary,
@@ -281,7 +284,6 @@ export function AccountPackageApproveCapabilitiesRoute({
 				(approval) => approval.id !== goPublicRequestId,
 			)
 		: allPendingApprovals
-	const pageCopy = approveCapabilitiesPageCopy(payload)
 	const hasWentPublicPending = pendingApprovals.some(
 		(approval) => approval.reason === 'went_public',
 	)
@@ -401,6 +403,14 @@ export function AccountPackageApproveCapabilitiesRoute({
 		}
 	}
 	const appAccessPending = payload.appAccessReview?.status === 'pending'
+	const { changes, previousCommit, isHeld } = payload.review
+	const alreadyApproved =
+		payload.fingerprintMatchesApproval &&
+		!isHeld &&
+		payload.appAccessReview == null &&
+		goPublicRequestId === null &&
+		pendingApprovals.length === 0
+	const pageCopy = approveCapabilitiesPageCopy(payload, alreadyApproved)
 	const restingApproveLabel = goPublicRequestId
 		? 'Approve and make internet-visible'
 		: appAccessPending
@@ -409,8 +419,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 				? 'Re-approve capability set'
 				: 'Approve capability set'
 
-	const showCapabilityApprove = pageCopy.mentionInternet
-	const { changes, previousCommit, isHeld } = payload.review
+	const showCapabilityApprove = pageCopy.mentionInternet && !alreadyApproved
 	const capabilityWaiting =
 		showCapabilityApprove &&
 		(goPublicRequestId !== null ||
@@ -627,7 +636,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 			>
 				<Inline gap="sm" align="center" justify="between">
 					<h2 id="package-approve-decision-heading" css={decisionHeadingCss}>
-						{decisionHeading(waitingCount)}
+						{alreadyApproved
+							? 'Already approved'
+							: decisionHeading(waitingCount)}
 					</h2>
 					<Badge tone={status.tone} data-testid="package-approve-status">
 						{status.label}
@@ -673,15 +684,10 @@ export function AccountPackageApproveCapabilitiesRoute({
 						wider app capabilities require a separate review and approval.
 					</p>
 				) : null}
-				{payload.fingerprintMatchesApproval &&
-				!hasCredentialNeedsPending &&
-				!isHeld ? (
+				{alreadyApproved ? (
 					<p css={smallMutedCss}>
-						This capability set is already approved
-						{payload.latestApprovedAt ? ` (${payload.latestApprovedAt})` : ''}
-						{payload.package.isInternetVisible
-							? '. Approving again keeps internet-visible on for the same set.'
-							: '.'}
+						These capabilities are already approved for {payload.package.name}
+						{payload.latestApprovedAt ? ` (${payload.latestApprovedAt})` : ''}.
 					</p>
 				) : null}
 				{decisionCount > 1 ? (
@@ -759,6 +765,12 @@ export function AccountPackageApproveCapabilitiesRoute({
 					</Stack>
 				) : null}
 				<Inline gap="sm">
+					{alreadyApproved ? (
+						<CopyTextButton
+							idleLabel="Copy prompt for your agent"
+							value={approvedCapabilitiesPrompt(payload)}
+						/>
+					) : null}
 					{decisionCount === 1
 						? onlyPending
 							? pendingButton(onlyPending)
@@ -809,13 +821,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 											kind="Credential"
 											isNew={addedRows.has(capabilityReviewRowKey(entry))}
 										>
-											<p css={smallMutedCss}>
-												{`${credentialSummary(entry)}. ${
-													entry.hosts.length > 0
-														? `Can only be sent to ${entry.hosts.join(', ')}.`
-														: 'No hosts approved yet.'
-												}`}
-											</p>
+											<p css={smallMutedCss}>{credentialSummary(entry)}</p>
 											{visitorsNote ? (
 												<p
 													data-testid="package-approve-capabilities-credential-visitors"
@@ -868,11 +874,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 										kind="Realtime"
 										isNew={addedRows.has(capabilityReviewRowKey(entry))}
 									>
-										<p css={smallMutedCss}>
-											{entry.anonymousRealtime === 'two-way'
-												? 'Visitors who are not signed in can open live connections and send messages to the app realtime code (kody.app.realtime.anonymous: "two-way").'
-												: 'Visitors who are not signed in can open live connections that receive broadcasts. App code never runs for their messages (kody.app.realtime.anonymous: "receive").'}
-										</p>
+										<p css={smallMutedCss}>{anonymousRealtimeSummary(entry)}</p>
 									</CapabilityCard>
 								))}
 								{profileGrantEntries.map((entry) => (

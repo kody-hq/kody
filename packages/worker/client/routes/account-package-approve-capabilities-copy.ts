@@ -1,5 +1,6 @@
 import { isCredentialKind } from '#universal/credential-contracts.ts'
 import { credentialKindLabel } from '#universal/credentials-list.ts'
+import { describeCapabilityReviewAppAccess } from '#universal/capability-review-app-access.ts'
 import type { AccountPackageApproveCapabilitiesLoaderData } from '#universal/loader-data.ts'
 
 export type CapabilityEntry =
@@ -43,7 +44,11 @@ function credentialReachText(entry: CapabilityEntry) {
 }
 
 export function credentialSummary(entry: CapabilityEntry) {
-	return `${credentialKindText(entry.credentialKind)} · ${credentialReachText(entry)}`
+	return `${credentialKindText(entry.credentialKind)} · ${credentialReachText(entry)}. ${
+		entry.hosts.length > 0
+			? `Can only be sent to ${entry.hosts.join(', ')}.`
+			: 'No hosts approved yet.'
+	}`
 }
 
 /**
@@ -233,6 +238,45 @@ export function storageTitle(entry: CapabilityEntry) {
 		: 'Package storage'
 }
 
+export function anonymousRealtimeSummary(entry: CapabilityEntry) {
+	return entry.anonymousRealtime === 'two-way'
+		? 'Visitors who are not signed in can open live connections and send messages to the app realtime code (kody.app.realtime.anonymous: "two-way").'
+		: 'Visitors who are not signed in can open live connections that receive broadcasts. App code never runs for their messages (kody.app.realtime.anonymous: "receive").'
+}
+
+export function approvedCapabilitiesPrompt(
+	payload: Pick<
+		AccountPackageApproveCapabilitiesLoaderData,
+		'package' | 'entries' | 'unboundNeeds' | 'declaredFields'
+	>,
+) {
+	const capabilities = [
+		...payload.entries.map((entry) => {
+			switch (entry.kind) {
+				case 'credential':
+					return `Credential ${entry.name ?? 'Unnamed credential'}: ${credentialSummary(entry)}`
+				case 'storage':
+					return `${storageTitle(entry)}: ${storageSummary(entry)}`
+				case 'realtime':
+					return `Anonymous realtime: ${anonymousRealtimeSummary(entry)}`
+				case 'profile-grant':
+					return `App access: ${describeCapabilityReviewAppAccess(entry.profileGrant)}.`
+			}
+		}),
+		...payload.unboundNeeds.map(
+			(need) =>
+				`Credential need ${need.needKey}: ${unboundNeedSummary(need)}. ${unboundNeedState(need)}.`,
+		),
+		...payload.declaredFields.map(
+			(item) =>
+				`${manifestFieldLabel(item.field)}: ${declaredFieldSummary(item)}`,
+		),
+	]
+	return capabilities.length > 0
+		? `I approved the capability set for the Kody package ${payload.package.name}:\n${capabilities.map((capability) => `- ${capability}`).join('\n')}`
+		: `I approved the capability set for the Kody package ${payload.package.name}. ${noCapabilitiesMessage}`
+}
+
 const credentialValuesNote = 'Credential values are never shown.'
 
 /**
@@ -242,7 +286,15 @@ const credentialValuesNote = 'Credential values are never shown.'
  */
 export function approveCapabilitiesPageCopy(
 	payload: AccountPackageApproveCapabilitiesLoaderData,
+	alreadyApproved: boolean,
 ) {
+	if (alreadyApproved) {
+		return {
+			title: 'Package capabilities',
+			description: `Review what this package can use. ${credentialValuesNote}`,
+			mentionInternet: true,
+		}
+	}
 	const pending = payload.pendingApprovals
 	const unfolded = pending.filter(
 		(approval) => approval.id !== payload.goPublicRequestId,
