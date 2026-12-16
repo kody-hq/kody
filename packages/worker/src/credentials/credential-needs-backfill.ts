@@ -54,6 +54,7 @@ async function listVersionPage(input: {
 	after: [string, string]
 	limit: number
 	targets?: string
+	requireLivePackage: boolean
 }) {
 	// Bound the inventory work by seeking into the source id index first.
 	// The cursor source may have no versions left, hence the extra source.
@@ -64,12 +65,16 @@ async function listVersionPage(input: {
 				FROM entity_sources s
 				WHERE s.id >= ?1 AND s.entity_kind = 'package'${andLiveDeletedAtSql('s')}
 					${
-						input.targets
+						input.requireLivePackage
 							? `AND EXISTS (
 						SELECT 1 FROM saved_packages p
-						JOIN json_each(?5) target
+						${
+							input.targets
+								? `JOIN json_each(?5) target
 							ON p.user_id = json_extract(target.value, '$[0]')
-							AND p.id = json_extract(target.value, '$[1]')
+							AND p.id = json_extract(target.value, '$[1]')`
+								: ''
+						}
 						WHERE p.id = s.entity_id AND p.source_id = s.id
 							AND p.user_id = s.user_id${andLiveDeletedAtSql('p')}
 					)`
@@ -143,6 +148,7 @@ async function readVersionPage(input: {
 		after: await readCursor(env, scope, input.cursor),
 		limit,
 		targets,
+		requireLivePackage: mode !== 'identify',
 	})
 	const page = rows.slice(0, limit)
 	const last = page.at(-1)
@@ -188,6 +194,19 @@ function readBackfillSource(
 		},
 		files: snapshot.files,
 	})
+}
+
+function requireMatchingClosure(
+	revision: { payload_json: string } | null,
+	stored: unknown,
+) {
+	if (
+		revision &&
+		(stored === null || revision.payload_json !== JSON.stringify(stored))
+	)
+		throw new Error(
+			'Published credential needs disagree between D1 and KV. Retry the refresh after reconciling the closure.',
+		)
 }
 
 export async function runCredentialNeedsBackfill(input: {
@@ -236,20 +255,21 @@ export async function runCredentialNeedsBackfill(input: {
 				counts.written++
 				continue
 			}
+			if (observedRevision?.current) {
+				counts.alreadyStored++
+				continue
+			}
 			const stored = await readPublishedCredentialNeeds(artifact)
-			if (stored !== null) {
-				if (observedRevision?.current) {
-					counts.alreadyStored++
-				} else {
-					counts.pendingRevision++
-					if (mode === 'dryRun') continue
-					await writePublishedCredentialNeeds({
-						...artifact,
-						needs: stored,
-						observedRevision,
-					})
-					counts.written++
-				}
+			if (stored !== null || observedRevision) {
+				counts.pendingRevision++
+				if (mode === 'dryRun') continue
+				requireMatchingClosure(observedRevision, stored)
+				await writePublishedCredentialNeeds({
+					...artifact,
+					needs: stored,
+					observedRevision,
+				})
+				counts.written++
 				continue
 			}
 			const snapshot = await readPublishedSourceSnapshot(artifact)
@@ -283,11 +303,13 @@ export async function runCredentialNeedsBackfill(input: {
 			}
 			const latestRevision =
 				await readPublishedCredentialNeedsRevision(artifact)
+			if (latestRevision?.current) continue
 			const latest =
 				latestRevision?.complete === 0
 					? JSON.parse(latestRevision.payload_json)
 					: await readPublishedCredentialNeeds(artifact)
-			if (latest !== null && latestRevision?.current) continue
+			if (latestRevision?.complete === 1)
+				requireMatchingClosure(latestRevision, latest)
 			await writePublishedCredentialNeeds({
 				...artifact,
 				needs: latest ?? needs,
