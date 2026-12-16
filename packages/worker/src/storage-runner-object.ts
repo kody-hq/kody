@@ -26,8 +26,6 @@ import {
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	stageStorageSqlRows,
-	writeStorageSqlSchema,
-	writeStorageSqlRows,
 	type StorageSqlExec,
 	type StorageSqlRowsPage,
 	type StorageSqlSchemaObject,
@@ -473,6 +471,18 @@ export type OrgTransferStorageCursor = {
 
 type StoredOrgTransferHold = OrgTransferStorageHold & {
 	cursor: OrgTransferStorageCursor
+	sql?: { prefix: string; tableCount: number }
+}
+
+function orgTransferSqlStagingPrefix(objects: Array<StorageSqlSchemaObject>) {
+	const occupied = new Set(
+		objects.map(
+			({ name }) => /^kody_sql_transfer_\d+_/u.exec(name.toLowerCase())?.[0],
+		),
+	)
+	let suffix = 0
+	while (occupied.has(`kody_sql_transfer_${suffix}_`)) suffix++
+	return `kody_sql_transfer_${suffix}_`
 }
 
 class StorageRunnerBase extends DurableObject<Env> {
@@ -756,27 +766,113 @@ class StorageRunnerBase extends DurableObject<Env> {
 				if (input.page !== hold.cursor.page)
 					throw new Error('Storage transfer page arrived out of order.')
 				const payload = input.payload
+				let sql = hold.sql
 				switch (payload.kind) {
 					case 'kv':
 						for (const { key, value } of payload.entries)
 							this.ctx.storage.kv.put(normalizeStorageKey(key), value)
 						break
 					case 'schema':
-						writeStorageSqlSchema(this.#sqlExec, payload)
+						if (payload.phase === 'tables') {
+							sql = {
+								prefix: orgTransferSqlStagingPrefix(payload.objects),
+								tableCount: 0,
+							}
+						} else {
+							if (!sql) throw new Error('Storage SQL staging has not started.')
+							this.#finishOrgTransferSql(sql, payload.objects)
+							sql = undefined
+						}
 						break
 					case 'sql':
-						writeStorageSqlRows(this.#sqlExec, payload)
+						if (!sql) throw new Error('Storage SQL staging has not started.')
+						sql = this.#stageOrgTransferSql(sql, payload)
 						break
 				}
 				const cursor = { page: input.page + 1, next: input.next }
-				this.ctx.storage.kv.put(orgTransferHoldKey, { ...hold, cursor })
+				this.ctx.storage.kv.put(orgTransferHoldKey, { ...hold, cursor, sql })
 				return cursor
 			})
 		})
 	}
 
+	#stageOrgTransferSql(
+		sql: NonNullable<StoredOrgTransferHold['sql']>,
+		payload: Extract<OrgTransferStoragePage, { kind: 'sql' }>,
+	) {
+		if (payload.rows.length === 0) return sql
+		const { table, columns, rows, rowids } = payload
+		const catalog = `${sql.prefix}catalog`
+		if (sql.tableCount === 0) {
+			this.#sqlExec(
+				`CREATE TABLE ${catalog} (name TEXT PRIMARY KEY, descriptor TEXT NOT NULL)`,
+			)
+		}
+		const [saved] = this.#sqlExec(
+			`SELECT descriptor FROM ${catalog} WHERE name = ?`,
+			table,
+		).toArray()
+		const hasRowids = rowids !== null
+		let staged: StorageSqlStagedTable
+		if (saved) {
+			staged = JSON.parse(String(saved.descriptor)) as StorageSqlStagedTable
+			if (
+				staged.hasRowids !== hasRowids ||
+				staged.columns.length !== columns.length ||
+				staged.columns.some((column, index) => column !== columns[index])
+			) {
+				throw new Error(`Storage SQL columns changed during copy of ${table}.`)
+			}
+		} else {
+			staged = {
+				table,
+				stagingTable: `${sql.prefix}${sql.tableCount}`,
+				columns,
+				hasRowids,
+			}
+			this.#sqlExec(
+				`INSERT INTO ${catalog} (name, descriptor) VALUES (?, ?)`,
+				table,
+				JSON.stringify(staged),
+			)
+			sql = { ...sql, tableCount: sql.tableCount + 1 }
+		}
+		stageStorageSqlRows(this.#sqlExec, { ...staged, rows, rowids })
+		return sql
+	}
+
+	#finishOrgTransferSql(
+		sql: NonNullable<StoredOrgTransferHold['sql']>,
+		objects: Array<StorageSqlSchemaObject>,
+	) {
+		const catalog = `${sql.prefix}catalog`
+		const tables = sql.tableCount
+			? this.#sqlExec(`SELECT descriptor FROM ${catalog} ORDER BY rowid`)
+					.toArray()
+					.map(
+						({ descriptor }) =>
+							JSON.parse(String(descriptor)) as StorageSqlStagedTable,
+					)
+			: []
+		if (sql.tableCount) this.#sqlExec(`DROP TABLE ${catalog}`)
+		finishStorageSqlImport(this.#sqlExec, { objects, tables })
+	}
+
 	async finishOrgTransferHold(input: { transferId: string }) {
 		return this.#withAdmission(() => this.#finishOrgTransferHold(input))
+	}
+
+	#releaseOrgTransferHold(hold: StoredOrgTransferHold) {
+		this.ctx.storage.transactionSync(() => {
+			const sql = hold.sql
+			if (sql?.tableCount) {
+				for (let index = 0; index < sql.tableCount; index++) {
+					this.#sqlExec(`DROP TABLE IF EXISTS ${sql.prefix}${index}`)
+				}
+				this.#sqlExec(`DROP TABLE IF EXISTS ${sql.prefix}catalog`)
+			}
+			this.ctx.storage.kv.delete(orgTransferHoldKey)
+		})
 	}
 
 	async #finishOrgTransferHold(input: { transferId: string }) {
@@ -785,13 +881,13 @@ class StorageRunnerBase extends DurableObject<Env> {
 			if (hold?.transferId !== input.transferId) return true
 			const state = await resolveOrgTransferStorageHold(this.env.APP_DB, hold)
 			if (state === 'cleaned') {
-				this.ctx.storage.kv.delete(orgTransferHoldKey)
+				this.#releaseOrgTransferHold(hold)
 				return true
 			}
 			if (state === 'aborted' || state === 'committed') {
 				if ((state === 'aborted') === (hold.role === 'target'))
 					await this.ctx.storage.deleteAll()
-				else this.ctx.storage.kv.delete(orgTransferHoldKey)
+				else this.#releaseOrgTransferHold(hold)
 				return true
 			}
 			return false

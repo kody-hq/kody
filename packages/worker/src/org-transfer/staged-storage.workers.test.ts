@@ -87,28 +87,25 @@ test('a lost SQL page response and a lost commit response do not duplicate rows 
 	await runInDurableObject(target, async (runner) => {
 		await expect(runner.listValues({})).rejects.toThrow(/storage_moving/)
 	})
+	const objects = [
+		{
+			type: 'table' as const,
+			name: 'notes',
+			tableName: 'notes',
+			sql: 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)',
+			withoutRowid: false,
+		},
+	]
 	await target.writeOrgTransferPage({
 		transferId,
 		page: 0,
 		next: 'rows',
-		payload: {
-			kind: 'schema',
-			phase: 'tables',
-			objects: [
-				{
-					type: 'table',
-					name: 'notes',
-					tableName: 'notes',
-					sql: 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)',
-					withoutRowid: false,
-				},
-			],
-		},
+		payload: { kind: 'schema', phase: 'tables', objects },
 	})
 	const page = {
 		transferId,
 		page: 1,
-		next: null,
+		next: 'finish',
 		payload: {
 			kind: 'sql' as const,
 			table: 'notes',
@@ -129,6 +126,14 @@ test('a lost SQL page response and a lost commit response do not duplicate rows 
 	})
 	expect(await target.writeOrgTransferPage(page)).toEqual(cursor)
 	expect(await target.holdForOrgTransfer(hold('target'))).toEqual(cursor)
+	const finish = {
+		transferId,
+		page: 2,
+		next: null,
+		payload: { kind: 'schema', phase: 'finish', objects } as const,
+	}
+	const finished = await target.writeOrgTransferPage(finish)
+	expect(await target.writeOrgTransferPage(finish)).toEqual(finished)
 	await expect(commit()).rejects.toThrow(/malformed JSON/)
 	await markOrgTransferStagingVerified(env.APP_DB, input)
 	await commit()
@@ -141,6 +146,161 @@ test('a lost SQL page response and a lost commit response do not duplicate rows 
 		},
 	)
 	expect(await source.finishOrgTransferHold({ transferId })).toBe(true)
+})
+
+test('promotes child-before-parent and cyclic SQL rows across pages, including empty tables', async () => {
+	const { input, journal, source, target } = await fixture()
+	await runInDurableObject(source, (_runner, state) => {
+		const sql = state.storage.sql
+		sql.exec(
+			'CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id REFERENCES parent(id))',
+		)
+		sql.exec('CREATE TABLE parent (id INTEGER PRIMARY KEY)')
+		sql.exec(
+			'CREATE TABLE cycle (id INTEGER PRIMARY KEY, peer_id REFERENCES cycle(id))',
+		)
+		sql.exec(
+			'CREATE TABLE KODY_SQL_TRANSFER_0_CATALOG (id INTEGER PRIMARY KEY)',
+		)
+		sql.exec('INSERT INTO parent VALUES (1)')
+		sql.exec('INSERT INTO child VALUES (1, 1), (2, 1), (3, 1), (4, 1), (5, 1)')
+		sql.exec(
+			'INSERT INTO cycle VALUES (1, 5), (2, NULL), (3, NULL), (4, NULL), (5, 1)',
+		)
+	})
+	const bucket = {
+		...input,
+		env,
+		from: ownerIdFromStored(input.from),
+		to: ownerIdFromStored(input.to),
+		expiresAt: journal.expiresAt,
+	}
+	await stageOrgTransferStorage({
+		...bucket,
+		checkpoint: async (_name, work) => {
+			const cursor = await work()
+			await evictDurableObject(target)
+			return cursor
+		},
+	})
+	expect(await verifyStagedOrgTransferStorage(bucket)).toEqual([
+		{
+			storageId: input.storageIds[0],
+			kvEntries: 0,
+			sqlRows: {
+				child: 5,
+				cycle: 5,
+				KODY_SQL_TRANSFER_0_CATALOG: 0,
+				parent: 1,
+			},
+		},
+	])
+})
+
+test('a foreign key violation rolls back finish and abort clears only the target staging SQL', async () => {
+	const { input, source, target, hold } = await fixture()
+	const { transferId } = input
+	await runInDurableObject(source, (_runner, state) => {
+		const sql = state.storage.sql
+		sql.exec('CREATE TABLE parent (id INTEGER PRIMARY KEY)')
+		sql.exec(
+			'CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id REFERENCES parent(id))',
+		)
+		sql.exec('INSERT INTO parent VALUES (1)')
+		sql.exec('INSERT INTO child VALUES (1, 1)')
+	})
+	await source.holdForOrgTransfer(hold('source'))
+	await target.holdForOrgTransfer(hold('target'))
+	const schema = await source.readOrgTransferPage({
+		transferId,
+		request: { kind: 'schema' },
+	})
+	if (schema.kind !== 'schema') throw new Error('Expected SQL schema.')
+	await target.writeOrgTransferPage({
+		transferId,
+		page: 0,
+		next: 'child',
+		payload: { ...schema, phase: 'tables' },
+	})
+	await target.writeOrgTransferPage({
+		transferId,
+		page: 1,
+		next: 'parent',
+		payload: {
+			kind: 'sql',
+			table: 'child',
+			columns: ['id', 'parent_id'],
+			rows: [[1, 999]],
+			rowids: [1],
+		},
+	})
+	const cursor = await target.writeOrgTransferPage({
+		transferId,
+		page: 2,
+		next: 'finish',
+		payload: {
+			kind: 'sql',
+			table: 'parent',
+			columns: ['id'],
+			rows: [[1]],
+			rowids: [1],
+		},
+	})
+	const sqlTables = () =>
+		runInDurableObject(target, (_runner, state) =>
+			state.storage.sql
+				.exec(
+					"SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB '_cf_*' ORDER BY name",
+				)
+				.toArray(),
+		)
+	const stagedTables = await sqlTables()
+	expect(stagedTables).toHaveLength(3)
+	const finish = {
+		transferId,
+		page: 3,
+		next: null,
+		payload: { ...schema, phase: 'finish' } as const,
+	}
+	const expectFinishFailure = () =>
+		runInDurableObject(target, async (runner) => {
+			await expect(runner.writeOrgTransferPage(finish)).rejects.toThrow(
+				'Storage SQL foreign key check failed: child references parent.',
+			)
+		})
+	await expectFinishFailure()
+	await evictDurableObject(target)
+	expect(
+		await target.verifyOrgTransferHold({ transferId, role: 'target' }),
+	).toEqual(cursor)
+	expect(await sqlTables()).toEqual(stagedTables)
+	await expectFinishFailure()
+	const holdKey = '\norg-transfer-hold\n'
+	const bookmarkHold = await runInDurableObject(target, (_runner, state) =>
+		state.storage.get(holdKey),
+	)
+	expect(bookmarkHold).toBeDefined()
+	await cleanupOrgTransferStaging({
+		env,
+		transferId,
+		now: Date.now(),
+		abort: true,
+	})
+	expect(await sqlTables()).toEqual([])
+	expect(await target.isEmptyForTransfer()).toBe(true)
+	expect(await source.countSqlRows()).toEqual({ child: 1, parent: 1 })
+	expect(
+		await source.sqlQuery({ query: 'SELECT parent_id FROM child' }),
+	).toMatchObject({ rows: [{ parent_id: 1 }] })
+	await runInDurableObject(target, async (_runner, state) => {
+		await state.storage.put(holdKey, bookmarkHold)
+		for (const { sql } of stagedTables) state.storage.sql.exec(String(sql))
+		state.storage.sql.exec('CREATE TABLE restored (id INTEGER PRIMARY KEY)')
+		state.storage.sql.exec('INSERT INTO restored VALUES (42)')
+	})
+	await evictDurableObject(target)
+	expect(await target.finishOrgTransferHold({ transferId })).toBe(true)
+	expect(await target.countSqlRows()).toEqual({ restored: 1 })
 })
 
 test('stages and verifies 26 representative storage buckets inside the freeze window', async () => {

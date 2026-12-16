@@ -387,52 +387,6 @@ function applySqlSequence(exec: StorageSqlExec, table: string, seq: number) {
 	}
 }
 
-export function writeStorageSqlSchema(
-	exec: StorageSqlExec,
-	input: { objects: Array<StorageSqlSchemaObject>; phase: 'tables' | 'finish' },
-) {
-	if (input.phase === 'tables' && readStorageSqlSchema(exec).length > 0)
-		throw new Error('Target storage already has SQL tables.')
-	for (const object of input.objects) {
-		if (!isUserSchemaObjectName(object.name))
-			throw new Error(`Refusing reserved SQL object name ${object.name}.`)
-		if (input.phase === 'tables' && object.type === 'table') exec(object.sql)
-		if (input.phase === 'finish') {
-			if (object.type !== 'table') exec(object.sql)
-			else if (object.sequence !== undefined)
-				applySqlSequence(exec, object.name, object.sequence)
-		}
-	}
-}
-
-export function writeStorageSqlRows(
-	exec: StorageSqlExec,
-	input: Pick<StorageSqlRowsPage, 'columns' | 'rows' | 'rowids'> & {
-		table: string
-	},
-) {
-	const plan = requireTablePlan(exec, input.table)
-	const { columns, rows, rowids } = input
-	if (
-		columns.length !== plan.columns.length ||
-		columns.some((column, index) => column !== plan.columns[index])
-	)
-		throw new Error(`Storage SQL columns do not match ${plan.name}.`)
-	const rowid = plan.rowidName
-	if (
-		(rowid !== null) !== (rowids !== null) ||
-		(rowids && rowids.length !== rows.length)
-	)
-		throw new Error(`Rowids do not match rows for ${plan.name}.`)
-	const targets = [...(rowid ? [rowid] : []), ...columns]
-	const statement = `INSERT INTO ${quoteIdentifier(plan.name)} (${targets.map(quoteIdentifier).join(', ')}) VALUES (${targets.map(() => '?').join(', ')})`
-	for (const [index, row] of rows.entries()) {
-		if (row.length !== columns.length)
-			throw new Error(`Row width does not match columns for ${plan.name}.`)
-		exec(statement, ...(rowids ? [rowids[index]!, ...row] : row))
-	}
-}
-
 /** Promote staged rows and validate them inside one target SQL transaction. */
 export function finishStorageSqlImport(
 	exec: StorageSqlExec,
