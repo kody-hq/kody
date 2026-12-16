@@ -21,7 +21,7 @@ import {
 	readModuleParseError,
 	resolveStringExpression,
 	scannableModuleFilePattern,
-	scannableModulePathSet,
+	scannableModuleWalk,
 	unwrapExpression,
 	walkAst,
 } from '#worker/credentials/module-placeholder-scan.ts'
@@ -164,7 +164,7 @@ function isClientAssetCredentialStampPath(
  * `files` itself when nothing is dropped so the credential scans of one
  * check share one module index.
  */
-function omitOversizedClientCredentialStampModules(
+export function omitOversizedClientCredentialStampModules(
 	files: Record<string, string>,
 	serverPaths: ReadonlySet<string>,
 ): Record<string, string> {
@@ -1041,9 +1041,9 @@ async function scanServerEvalFailures(
 		{ sorted: true },
 	)
 	// Server-reachable modules the runtime walk does not list.
-	const listed = await scannableModulePathSet(files)
+	const walk = await scannableModuleWalk(files)
 	for (const path of [...serverPaths].sort()) {
-		if (listed.has(path) || files[path] == null) {
+		if (walk.listed.has(path) || !walk.visits(path) || files[path] == null) {
 			continue
 		}
 		await visit(path, await parseModule(files[path], path))
@@ -1838,7 +1838,7 @@ export function applyCredentialStampSealPlan(
  * Plain data with nothing derived across modules, so the results of walks
  * over disjoint sets of modules merge into the result for all of them.
  */
-type CredentialStampPasses = {
+export type CredentialStampPasses = {
 	scan: PackageCredentialScan
 	/** Valid literal keys from credential helpers and named references. */
 	keys: Array<string>
@@ -1861,7 +1861,7 @@ type CredentialStampPasses = {
  * When the file map adopted a module plan, only that plan's modules are
  * walked; {@link mergeCredentialStampPasses} joins the parts.
  */
-async function collectCredentialStampPasses(
+export async function collectCredentialStampPasses(
 	files: Record<string, string>,
 	serverPaths: ReadonlySet<string>,
 ): Promise<CredentialStampPasses> {

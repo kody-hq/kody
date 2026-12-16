@@ -2161,6 +2161,30 @@
 		"packages/worker/src/credentials/credential-call-map.ts:NamedCredentialPick": [
 			"export type NamedCredentialPick = {\n    name: string;\n    scope: 'org' | 'personal' | null;\n};"
 		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:CredentialEndpoint": [
+			"export type CredentialEndpoint = 'login' | 'other' | 'unknown';"
+		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:CredentialOtherContext": [
+			"export type CredentialOtherContext = 'sdk-option' | 'object' | 'argument' | 'return' | 'assignment' | 'array' | 'default-param' | 'comparison' | 'unused-binding' | 'reassigned-binding' | 'template-computed' | 'url-host' | 'unparsed' | 'display' | 'other';"
+		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:CredentialPlacement": [
+			"export type CredentialPlacement = {\n    type: 'header';\n    name: string;\n    format: string;\n} | {\n    type: 'query';\n    param: string;\n} | {\n    type: 'header-custom';\n} | {\n    type: 'basic';\n} | {\n    type: 'path';\n} | {\n    type: 'url';\n} | {\n    type: 'body';\n    field: string | null;\n    endpoint: CredentialEndpoint;\n} | {\n    type: 'signing';\n} | {\n    type: 'binding';\n} | {\n    type: 'other';\n    context: CredentialOtherContext;\n    key: string | null;\n    callee: string | null;\n}; /* resolves: packages/worker/src/credentials/credential-inventory-scan.ts:CredentialEndpoint, packages/worker/src/credentials/credential-inventory-scan.ts:CredentialOtherContext */"
+		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:CredentialReference": [
+			"export type CredentialReference = {\n    nameKind: 'secret' | 'integration';\n    name: string;\n    scope: string | null;\n    placement: CredentialPlacement;\n    site?: CredentialReferenceSite;\n}; /* resolves: packages/worker/src/credentials/credential-inventory-scan.ts:CredentialPlacement, packages/worker/src/credentials/credential-inventory-scan.ts:CredentialReferenceSite */"
+		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:CredentialReferenceSite": [
+			"type CredentialReferenceSite = {\n    path: string;\n    line: number | null;\n};"
+		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:CredentialSlotDeclaration": [
+			"type CredentialSlotDeclaration = {\n    name: string;\n    kind?: PackageCredentialSlotKind;\n    provider: string;\n}; /* resolves: packages/worker/src/package-registry/types.ts:PackageCredentialSlotKind */"
+		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:PackageCredentialScan": [
+			"export type PackageCredentialScan = {\n    placeholders: Record<PlaceholderMatchKind, number>;\n    references: Array<CredentialReference>;\n    vaultPlacements: Array<CredentialPlacement>;\n    vaultUses: Array<VaultPlaceholderUse>;\n    jwtSignCalls: number;\n    jwtSignSecretNames: Array<string>;\n    slots: Array<CredentialSlotDeclaration>;\n    unparsedModules: number;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:PlaceholderMatchKind, packages/worker/src/credentials/credential-inventory-scan.ts:CredentialReference, packages/worker/src/credentials/credential-inventory-scan.ts:CredentialPlacement, packages/worker/src/credentials/credential-inventory-scan.ts:VaultPlaceholderUse, packages/worker/src/credentials/credential-inventory-scan.ts:CredentialSlotDeclaration */"
+		],
+		"packages/worker/src/credentials/credential-inventory-scan.ts:VaultPlaceholderUse": [
+			"type VaultPlaceholderUse = {\n    provider: string;\n    placement: CredentialPlacement;\n}; /* resolves: packages/worker/src/credentials/credential-inventory-scan.ts:CredentialPlacement */"
+		],
 		"packages/worker/src/credentials/credential-needs-approval.ts:CredentialNeedChange": [
 			"export type CredentialNeedChange = {\n    key: string;\n    change: 'added';\n    after: NeedShape;\n    from?: string;\n} | {\n    key: string;\n    change: 'changed';\n    before: NeedShape;\n    after: NeedShape;\n    from?: string;\n}; /* resolves: packages/worker/src/credentials/credential-needs-approval.ts:NeedShape, packages/worker/src/credentials/credential-needs-approval.ts:NeedShape, packages/worker/src/credentials/credential-needs-approval.ts:NeedShape */"
 		],
@@ -2193,6 +2217,18 @@
 		],
 		"packages/worker/src/credentials/credential-stamp.ts:CredentialStampGateFailure": [
 			"export type CredentialStampGateFailure = {\n    code: 'non_literal' | 'unstampable_pattern' | 'server_eval' | 'missing_description' | 'invalid_key' | 'credential_named';\n    path?: string;\n    message: string;\n};"
+		],
+		"packages/worker/src/credentials/credential-stamp.ts:CredentialStampPasses": [
+			"export type CredentialStampPasses = {\n    scan: PackageCredentialScan;\n    keys: Array<string>;\n    oauthKeys: Array<string>;\n    moduleFailures: Array<CredentialStampGateFailure>;\n    mcp: {\n        keys: Array<string>;\n        failures: Array<CredentialStampGateFailure>;\n    };\n    legacyFindings: Array<PackageCodemodFinding>;\n    serverEvalFailures: Array<CredentialStampGateFailure>;\n    nameSummaries: Array<{\n        path: string;\n        summary: StoredModuleNameSummary;\n    }>;\n}; /* resolves: packages/worker/src/credentials/credential-inventory-scan.ts:PackageCredentialScan, packages/worker/src/credentials/credential-stamp.ts:CredentialStampGateFailure, packages/worker/src/credentials/credential-stamp.ts:CredentialStampGateFailure, packages/worker/src/package-codemods/types.ts:PackageCodemodFinding, packages/worker/src/credentials/credential-stamp.ts:CredentialStampGateFailure, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:StoredModuleNameSummary */"
+		],
+		"packages/worker/src/credentials/module-placeholder-scan.ts:NameKind": [
+			"export type NameKind = 'secret' | 'integration';"
+		],
+		"packages/worker/src/credentials/module-placeholder-scan.ts:PlaceholderMatchKind": [
+			"export type PlaceholderMatchKind = 'secret' | 'secret-basic' | 'integration-token' | 'vault' | 'computed';"
+		],
+		"packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan": [
+			"export type ScannableModulePlan = {\n    modulePaths: Array<string>;\n    visit: Array<{\n        path: string;\n        astNodes: number;\n        constants: Array<[\n            string,\n            string\n        ]>;\n    }>;\n};"
 		],
 		"packages/worker/src/credentials/package-stamp.ts:PackageStamp": [
 			"export type PackageStamp = {\n    kind: 'attested';\n    packageId: string;\n} | {\n    kind: 'claimed';\n    packageId: string;\n};"
@@ -2782,6 +2818,24 @@
 		"packages/worker/src/package-capabilities/serving-commit-advance.ts:ServingAdvanceActor": [
 			"export type ServingAdvanceActor = {\n    userId?: PersonId;\n    credential?: EnablerCredential | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:PersonId, packages/worker/src/enablements/owner-cron-enablement.ts:EnablerCredential */"
 		],
+		"packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:CredentialNameSite": [
+			"type CredentialNameSite = {\n    kind: NameKind;\n    value: Value;\n    refresh?: true;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:NameKind, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value */"
+		],
+		"packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:FunctionSummary": [
+			"type FunctionSummary = {\n    exported: boolean;\n    returns: Array<Value>;\n    scope?: string;\n}; /* resolves: packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value */"
+		],
+		"packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:ParameterSummary": [
+			"type ParameterSummary = {\n    fn: string | null;\n    index: number;\n};"
+		],
+		"packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:StoredModuleNameSummary": [
+			"export type StoredModuleNameSummary = {\n    bindings: Array<[\n        string,\n        Array<Value>\n    ]>;\n    defaults: Array<[\n        string,\n        Array<Value>\n    ]>;\n    fields: Array<[\n        string,\n        Array<Value>\n    ]>;\n    functions: Array<[\n        string,\n        Array<FunctionSummary>\n    ]>;\n    parameters: Array<[\n        string,\n        Array<ParameterSummary>\n    ]>;\n    calls: Array<[\n        string,\n        Array<Array<Value>>\n    ]>;\n    guards: Array<[\n        string,\n        Array<Value>\n    ]>;\n    callsTruncated: boolean;\n    sites: Array<CredentialNameSite>;\n}; /* resolves: packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:FunctionSummary, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:ParameterSummary, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:CredentialNameSite */"
+		],
+		"packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value": [
+			"type Value = {\n    t: 'lit';\n    value: string;\n} | {\n    t: 'any';\n    of: Array<Value>;\n} | {\n    t: 'prefix';\n    head: Value;\n} | {\n    t: 'lower';\n    of: Value;\n} | {\n    t: 'ref';\n    name: string;\n    scope?: string;\n} | {\n    t: 'field';\n    name: string;\n} | {\n    t: 'call';\n    name: string;\n    args?: Array<Value>;\n    open?: true;\n} | {\n    t: 'unknown';\n}; /* resolves: packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value, packages/worker/src/package-codemods/codemods/0013-infer-credential-names.ts:Value */"
+		],
+		"packages/worker/src/package-codemods/types.ts:PackageCodemodFinding": [
+			"export type PackageCodemodFinding = {\n    path: string | null;\n    message: string;\n};"
+		],
 		"packages/worker/src/package-invocations/common.ts:PackageModuleSelector": [
 			"export type PackageModuleSelector = {\n    kind: 'export';\n    exportName: string;\n} | {\n    kind: 'subscription';\n    topic: string;\n};"
 		],
@@ -2823,6 +2877,9 @@
 		],
 		"packages/worker/src/package-registry/types.ts:PackageCredentialSlot": [
 			"export type PackageCredentialSlot = z.infer<ReturnType<typeof getPackageCredentialSlotSchema>>; /* resolves: typeof packages/worker/src/package-registry/types.ts:getPackageCredentialSlotSchema */"
+		],
+		"packages/worker/src/package-registry/types.ts:PackageCredentialSlotKind": [
+			"export type PackageCredentialSlotKind = (typeof packageCredentialSlotKindValues)[number]; /* resolves: typeof packages/worker/src/package-registry/types.ts:packageCredentialSlotKindValues */"
 		],
 		"packages/worker/src/package-registry/types.ts:SavedPackageRecord": [
 			"export type SavedPackageRecord = {\n    id: string;\n    userId: OwnerId;\n    name: string;\n    kodyId: string;\n    description: string;\n    tags: Array<string>;\n    searchText: string | null;\n    sourceId: string;\n    hasApp: boolean;\n    hasSkills: boolean;\n    hidden: boolean;\n    isPrivate: boolean;\n    isInternetVisible: boolean;\n    redirectPageToApp?: boolean;\n    lockedAt: string | null;\n    codemodsOptedOutAt?: string | null;\n    createdAt: string;\n    updatedAt: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -2947,14 +3004,35 @@
 		"packages/worker/src/repo/isolated-artifact-rebuild.ts:IsolatedUploadedBuildPersistRequest": [
 			"export type IsolatedUploadedBuildPersistRequest = {\n    stagingKey: string;\n    buildId: string;\n    sourceId: string;\n    userId: OwnerId;\n    publishedCommit: string;\n    baseUrl: string;\n    targets: Array<PublishedPackageArtifactBuildTarget>;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/package-runtime/package-artifact-targets.ts:PublishedPackageArtifactBuildTarget */"
 		],
+		"packages/worker/src/repo/isolated-check-phases.ts:CurrentCheckPhaseRequest": [
+			"type CurrentCheckPhaseRequest = {\n    phase: 'bundle-chunk';\n    stagingKey: string;\n    baseUrl: string;\n    userId: string;\n    bundleTargets: Array<PackageBundleTarget>;\n} | {\n    phase: 'typecheck';\n    stagingKey: string;\n    userId: string;\n    typecheckTargets: Array<PackageTypecheckTarget>;\n}; /* resolves: packages/worker/src/repo/checks.ts:PackageBundleTarget, packages/worker/src/repo/checks.ts:PackageTypecheckTarget */"
+		],
 		"packages/worker/src/repo/isolated-check-phases.ts:IsolatedCheckPhaseOutcome": [
-			"export type IsolatedCheckPhaseOutcome = {\n    ok: boolean;\n    message: string;\n    failureOrigin?: 'platform';\n};"
+			"export type IsolatedCheckPhaseOutcome = {\n    ok: boolean;\n    message: string;\n    failureOrigin?: 'platform';\n} & LegacyCredentialPhaseFields; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseFields */"
 		],
 		"packages/worker/src/repo/isolated-check-phases.ts:IsolatedCheckPhaseRequest": [
-			"export type IsolatedCheckPhaseRequest = {\n    phase: 'bundle-chunk';\n    stagingKey: string;\n    baseUrl: string;\n    userId: string;\n    bundleTargets: Array<PackageBundleTarget>;\n} | {\n    phase: 'typecheck';\n    stagingKey: string;\n    userId: string;\n    typecheckTargets: Array<PackageTypecheckTarget>;\n}; /* resolves: packages/worker/src/repo/checks.ts:PackageBundleTarget, packages/worker/src/repo/checks.ts:PackageTypecheckTarget */"
+			"export type IsolatedCheckPhaseRequest = CurrentCheckPhaseRequest | LegacyCredentialPhaseRequest; /* resolves: packages/worker/src/repo/isolated-check-phases.ts:CurrentCheckPhaseRequest, packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseRequest */"
 		],
 		"packages/worker/src/repo/isolated-runner-limit-message.ts:RepoCheckStep": [
 			"export type RepoCheckStep = 'clone' | 'staging' | 'source-walk' | 'credentials' | 'package-checks' | 'lint' | 'bundle' | 'typecheck' | 'app-profile-scan' | 'app-profile-grants' | 'source-snapshot' | 'finalize' | 'rebuild';"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunk": [
+			"type CredentialTreeChunk = {\n    stamp: CredentialStampPasses | null;\n    full: {\n        inventory: PackageCredentialScan;\n        legacyFindings: Array<PackageCodemodFinding>;\n    } | null;\n    fetchBodyHits: Array<{\n        path: string;\n        line: number;\n    }>;\n}; /* resolves: packages/worker/src/credentials/credential-stamp.ts:CredentialStampPasses, packages/worker/src/credentials/credential-inventory-scan.ts:PackageCredentialScan, packages/worker/src/package-codemods/types.ts:PackageCodemodFinding */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunkRequest": [
+			"type CredentialTreeChunkRequest = {\n    view: 'stamp' | 'full';\n    modulePaths: Array<string>;\n    serverPaths: Array<string>;\n    visit: ScannableModulePlan['visit'];\n    fetchBodies: boolean;\n    manifest?: string;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeScanPlan": [
+			"type CredentialTreeScanPlan = {\n    sizeLimitMessage: string;\n} | {\n    stamp: CredentialTreeViewPlan;\n    full: CredentialTreeViewPlan | null;\n    dependencyChunks?: Array<Array<string>>;\n}; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeViewPlan, packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeViewPlan */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeViewPlan": [
+			"type CredentialTreeViewPlan = {\n    modulePaths: Array<string>;\n    serverPaths: Array<string>;\n    chunks: Array<ScannableModulePlan['visit']>;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseFields": [
+			"export type LegacyCredentialPhaseFields = {\n    credentialPlan?: CredentialTreeScanPlan;\n    credentialChunkModules?: Array<CredentialTreeChunk>;\n    credentialDependencyNames?: Array<string>;\n}; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeScanPlan, packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunk */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseRequest": [
+			"export type LegacyCredentialPhaseRequest = {\n    phase: 'credentials-plan';\n    stagingKey: string;\n    userId: string;\n    maxChunkAstNodes: number;\n    stampOnly?: boolean;\n} | {\n    phase: 'credentials-chunk';\n    stagingKey: string;\n    userId: string;\n    chunk: CredentialTreeChunkRequest;\n} | {\n    phase: 'credentials-stamp-imports';\n    stagingKey: string;\n    userId: string;\n    paths: Array<string>;\n}; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunkRequest */"
 		],
 		"packages/worker/src/repo/package-check-upload.ts:PackageCheckPrepareRequest": [
 			"export type PackageCheckPrepareRequest = {\n    userId: OwnerId;\n    uploadId: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -3604,6 +3682,9 @@
 		],
 		"typeof packages/worker/src/package-registry/types.ts:kodyPackageDependencyWildcard": [
 			"\"*\""
+		],
+		"typeof packages/worker/src/package-registry/types.ts:packageCredentialSlotKindValues": [
+			"readonly [\"secret\", \"oauth\", \"mcp\", \"url\", \"login\", \"signing\", \"secret-provider\"]"
 		],
 		"typeof packages/worker/src/package-runtime/package-app-capability-runtime.ts:readPackageAppIntegrationConfig": [
 			"(env: Env, callerContext: import(\"@kody-internal/shared/chat.js\").McpCallerContext, args: Record<string, unknown>) => Promise<{ integration: import(\"./mcp/capabilities/integrations/integration-runtime-config.ts\").IntegrationRuntimeConfig | null; }>"

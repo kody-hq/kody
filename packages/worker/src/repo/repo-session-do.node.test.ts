@@ -1355,6 +1355,63 @@ test('readFile retries D1 reads and falls back to cached sessions when replicas 
 	}
 })
 
+test('isolated credential checks from a previous origin still run against staged files', async () => {
+	restoreRepoSessionMockBaseline()
+	const stagingKey = 'repo-checks-staging:v1:user-1:legacy-credentials'
+	const kv = await stagedKv({
+		[stagingKey]: {
+			sourceFiles: {
+				'package.json': demoPackageJson,
+				'index.ts': "export { default } from 'kody:@owner/dependency'",
+			},
+		},
+	})
+	const repo = repoSession(kvEnv(kv))
+	const common = { stagingKey, userId: ownerIdFromStored('user-1') }
+	const planned = await repo.runIsolatedCheckPhase({
+		...common,
+		phase: 'credentials-plan',
+		maxChunkAstNodes: 1000,
+		stampOnly: true,
+	})
+	expect(planned.ok).toBe(true)
+	const plan = planned.credentialPlan
+	if (!plan || !('stamp' in plan))
+		throw new Error('Expected a credential plan.')
+	expect(plan.dependencyChunks).toEqual([['index.ts']])
+	expect(plan.stamp.chunks.flat().map((item) => item.path)).toContain(
+		'index.ts',
+	)
+	await expect(
+		repo.runIsolatedCheckPhase({
+			...common,
+			phase: 'credentials-chunk',
+			chunk: {
+				view: 'stamp',
+				modulePaths: plan.stamp.modulePaths,
+				serverPaths: plan.stamp.serverPaths,
+				visit: plan.stamp.chunks.flat(),
+				fetchBodies: true,
+			},
+		}),
+	).resolves.toMatchObject({
+		ok: true,
+		credentialChunkModules: [
+			expect.objectContaining({ stamp: expect.any(Object) }),
+		],
+	})
+	await expect(
+		repo.runIsolatedCheckPhase({
+			...common,
+			phase: 'credentials-stamp-imports',
+			paths: ['index.ts'],
+		}),
+	).resolves.toMatchObject({
+		ok: true,
+		credentialDependencyNames: ['@owner/dependency'],
+	})
+})
+
 test('isolated check phases and artifact rebuilds load staged files from KV, skip built targets, and reject expired or cross-user staging keys', async () => {
 	restoreRepoSessionMockBaseline()
 	const staged = { sourceFiles: { 'package.json': '{"name":"@kody/demo"}' } }

@@ -3461,7 +3461,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				targets: input.typecheckTargets,
 			})
 		}
-		throw new Error(`Unexpected isolated check phase: ${JSON.stringify(input)}`)
+		const { runLegacyCredentialPhase } =
+			await import('./legacy-credential-check-phases.ts')
+		return await runLegacyCredentialPhase(input, sourceFiles)
 	}
 
 	/**
