@@ -10,6 +10,7 @@ import type { PackageCodemodRunItemRecord } from './ledger.ts'
 const mocks = vi.hoisted(() => ({
 	items: [] as Array<PackageCodemodRunItemRecord>,
 	currentOwners: new Map<string, string>(),
+	profileAppOwners: new Set<string>(),
 	sendCloudflareEmail: vi.fn(),
 }))
 
@@ -39,6 +40,11 @@ vi.mock('./ledger.ts', () => ({
 vi.mock('#app/email/cloudflare-email.ts', () => ({
 	sendCloudflareEmail: (...args: Array<unknown>) =>
 		mocks.sendCloudflareEmail(...args),
+}))
+
+vi.mock('#worker/package-app-profile-host.ts', () => ({
+	hasProfilePackageApp: async (input: { username: string }) =>
+		mocks.profileAppOwners.has(input.username),
 }))
 
 const { runPackageAppHostMigrationNotice } =
@@ -131,6 +137,7 @@ const base = {
 
 beforeEach(() => {
 	mocks.currentOwners.clear()
+	mocks.profileAppOwners.clear()
 	mocks.sendCloudflareEmail.mockReset()
 	mocks.sendCloudflareEmail.mockResolvedValue({ ok: true })
 	mocks.items = [
@@ -273,6 +280,162 @@ test('the reminder repeats the visit line and the cutover date', async () => {
 		'has to open your app at the old address at least once after the update ships, before January 15, 2027',
 	)
 })
+
+test('the username filter limits both previews and sends and reports owners absent from the scan', async () => {
+	const { env } = await createEnv()
+	const input = { env, ...base, usernames: ['bob', 'carol', 'missing'] }
+	const dryRun = await runPackageAppHostMigrationNotice({
+		...input,
+		dryRun: true,
+	})
+	expect(dryRun.missingOwners).toEqual(['missing'])
+	expect(dryRun.totals.recipients).toEqual({ owners: 1, apps: 2 })
+	expect(dryRun.owners.map((owner) => owner.ownerId)).toEqual(['bob'])
+	expect(dryRun.summary).toEqual({ would_send: 1 })
+	expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
+
+	const sent = await runPackageAppHostMigrationNotice({
+		...input,
+		dryRun: false,
+	})
+	expect(sent.missingOwners).toEqual(['missing'])
+	expect(sent.owners.map((owner) => owner.ownerId)).toEqual(['bob'])
+	expect(sent.summary).toEqual({ sent: 1 })
+	expect(mocks.sendCloudflareEmail).toHaveBeenCalledExactlyOnceWith(
+		expect.anything(),
+		expect.objectContaining({ to: 'bob@example.com' }),
+	)
+})
+
+test('only the final reminder includes explicitly selected apps with old URL findings alone and previews each owner', async () => {
+	mocks.items.push(
+		item('08', 'bob', '@bob/arcade', [messages['old app url']]),
+		item('09', 'bob', '@bob/board', [messages['cookie path']]),
+	)
+	const { env } = await createEnv()
+	const reminder = await runPackageAppHostMigrationNotice({
+		env,
+		...base,
+		kind: 'reminder',
+		dryRun: true,
+	})
+	expect(reminder).not.toHaveProperty('missingOwners')
+	expect(
+		reminder.owners
+			.find((owner) => owner.ownerId === 'bob')
+			?.apps.map((app) => app.name),
+	).toEqual(['@bob/board', '@bob/mailer', '@bob/shop'])
+
+	const result = await runPackageAppHostMigrationNotice({
+		env,
+		...base,
+		kind: 'final-reminder',
+		usernames: ['bob', 'carol'],
+		appsByUsername: { bob: ['shop', 'arcade'], carol: ['relay'] },
+		dryRun: true,
+	})
+	expect(result.missingOwners).toEqual([])
+	expect(result.totals.recipients).toEqual({ owners: 2, apps: 3 })
+	expect(
+		result.owners.map(({ ownerId, apps, recipientCount }) => ({
+			ownerId,
+			apps: apps.map((app) => app.name),
+			recipientCount,
+		})),
+	).toEqual([
+		{ ownerId: 'bob', apps: ['@bob/arcade', '@bob/shop'], recipientCount: 1 },
+		{ ownerId: 'carol', apps: ['@carol/relay'], recipientCount: 1 },
+	])
+	expect(result.owners[0]?.apps[0]?.categories).toEqual([])
+	expect(result.owners[0]?.preview).toEqual(result.preview)
+	expect(result.owners[1]?.preview?.text).toContain(
+		'- @carol/relay: old https://carol.kody.run/relay/ now goes to https://relay--carol.kody.run/',
+	)
+	expect(result.preview).toEqual({
+		subject:
+			'Tomorrow at 20:45 UTC: your old Kody app addresses start redirecting',
+		text: `Hi bob,
+
+A last reminder: tomorrow, December 17, 2026 at 20:45 UTC, the old addresses of your Kody apps stop serving and only redirect to each app's new address.
+
+These apps of yours still got visits at the old address in the past week:
+- @bob/arcade: old https://bob.kody.run/arcade/ now goes to https://arcade--bob.kody.run/
+- @bob/shop: old https://bob.kody.run/shop/ now goes to https://shop--bob.kody.run/
+
+Old links opened in a browser will keep working through the redirect. A few things will not carry over:
+- Callers that do not follow redirects, such as webhooks, scripts, API clients and one-click unsubscribe requests, will stop reaching your app at the old address.
+- Anything your app saved in the browser under the old address (localStorage, IndexedDB, cookies, caches, service workers) cannot be read on the new address. Data stored on Kody's servers is not affected.
+- Hardcoded absolute URLs or paths built for the old address can break links, assets or sign-in on the new address.
+
+What to do before tomorrow at 20:45 UTC:
+- Update webhook URLs, OAuth redirect URIs, scripts and any links you send out to the new address.
+- Open each new address and check that the app works there.
+- If your app keeps browser data people would miss and you have not added the one-time move from our earlier emails, there may not be time left for it.
+
+If you have already moved everything, there is nothing to do. Questions: reply to this email.
+
+The Kody team`,
+	})
+	expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
+})
+
+test('the final reminder refuses incomplete or invalid app selections before any send', async () => {
+	const { env } = await createEnv()
+	const input = { env, ...base, kind: 'final-reminder' as const, dryRun: false }
+	await expect(runPackageAppHostMigrationNotice(input)).rejects.toThrow(
+		'final-reminder requires a usernames filter',
+	)
+	await expect(
+		runPackageAppHostMigrationNotice({
+			...input,
+			usernames: ['bob'],
+			appsByUsername: { bob: ['shop'], alice: ['notes'] },
+		}),
+	).rejects.toThrow('exactly those usernames')
+	await expect(
+		runPackageAppHostMigrationNotice({
+			...input,
+			usernames: ['bob', 'missing'],
+			appsByUsername: { bob: ['shop'], missing: ['arcade'] },
+		}),
+	).rejects.toThrow('Requested owners not found in the scan: missing.')
+	await expect(
+		runPackageAppHostMigrationNotice({
+			...input,
+			usernames: ['bob'],
+			appsByUsername: { bob: ['shop', 'notes'] },
+		}),
+	).rejects.toThrow(
+		'Requested apps not found in the scan under their current owners: @bob/notes.',
+	)
+	await expect(
+		runPackageAppHostMigrationNotice({
+			...input,
+			usernames: ['bob'],
+			appsByUsername: { bob: ['shop', 'bob'] },
+		}),
+	).rejects.toThrow('Requested app "@bob/bob" has no valid per-app host.')
+	expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
+})
+
+test.each([true, false])(
+	'the final reminder rejects a profile-owned old host before sending (dryRun: %s)',
+	async (dryRun) => {
+		mocks.profileAppOwners.add('bob')
+		const { env } = await createEnv()
+		await expect(
+			runPackageAppHostMigrationNotice({
+				env,
+				...base,
+				kind: 'final-reminder',
+				usernames: ['alice', 'bob'],
+				appsByUsername: { alice: ['notes'], bob: ['shop'] },
+				dryRun,
+			}),
+		).rejects.toThrow('its profile app owns the old host')
+		expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
+	},
+)
 
 test('sending emails each recipient once per notice id', async () => {
 	const { env } = await createEnv()

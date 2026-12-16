@@ -333,9 +333,19 @@ scan can be previewed, not sent). Pass `runId`, a stable `noticeId` (for example
 `{user}.kody.run/{app}` to `{app}--{user}.kody.run` from a
 `0019-detect-package-app-host-migration` scan, with the same recipients, claims
 and paging. Approved wording lives in `host-migration-owner-notice.ts` and
-`host-migration-agent-prompt.ts`; callers pass only `noticeId`, `kind`
-(`announce` or `reminder`, each its own `noticeId`), `cutoverDate` and
-`reminderDate`.
+`host-migration-agent-prompt.ts`. Use a separate `noticeId` for each kind. An
+optional `usernames` filter limits previews and sends to those current owner
+handles. Filtered results report handles missing from the scan.
+
+For `final-reminder`, supply both `usernames` and `appsByUsername`: an exact
+list of app name leaves with recent old-address traffic for each selected owner.
+The apps must be in the scan under their current owners and have valid new
+hosts. This selection does not depend on finding categories. The notice is
+refused if a selected owner's profile app serves the old host instead of the
+redirects. The dry run shows a preview for each selected owner with pending
+recipients.
+
+The original `announce` and `reminder` use finding categories:
 
 - **Emailed:** owners with an app storing browser data (localStorage, IndexedDB,
   Cache Storage, service worker) or tied to the old address (mount path, build
