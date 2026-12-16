@@ -1,6 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Tooltip } from './tooltip.tsx'
-import { colors } from '#universal/styles/tokens.ts'
+import { colors, spacing } from '#universal/styles/tokens.ts'
 import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
 
 /**
@@ -8,10 +8,16 @@ import { visuallyHiddenCss } from '#universal/styles/style-primitives.ts'
  * focusing the link it sits in, shows an "Experiment" tooltip; screen readers
  * hear "Experiment" as part of the link name.
  */
-export function ExperimentBadge({ id }: { id: string }) {
+export function ExperimentBadge({
+	id,
+	superscript = false,
+}: {
+	id: string
+	superscript?: boolean
+}) {
 	return (
-		<span data-experiment-badge css={badgeCss}>
-			<span aria-hidden="true" css={circleCss}>
+		<span data-experiment-badge css={[badgeCss, superscript && superscriptCss]}>
+			<span aria-hidden="true" css={[circleCss, superscript && smallCircleCss]}>
 				E
 			</span>
 			<span css={visuallyHiddenCss}>Experiment</span>
@@ -28,6 +34,11 @@ const badgeCss = {
 	color: colors.primaryText,
 }
 
+const superscriptCss = {
+	marginInlineStart: spacing.xs,
+	verticalAlign: '0.35em',
+}
+
 // Fits inside the label's line box, so the row keeps its height.
 const circleCss = {
 	display: 'inline-grid',
@@ -40,6 +51,13 @@ const circleCss = {
 	fontSize: 8,
 	fontWeight: 750,
 	lineHeight: 1,
+}
+
+const smallCircleCss = {
+	width: 11,
+	height: 11,
+	borderWidth: 1,
+	fontSize: 7,
 }
 
 const focusedLinkCss = {
