@@ -39,6 +39,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 export const packageAppHostMigrationNoticeKinds = [
 	'announce',
 	'reminder',
+	'final-reminder',
 ] as const
 export type PackageAppHostMigrationNoticeKind =
 	(typeof packageAppHostMigrationNoticeKinds)[number]
@@ -108,6 +109,7 @@ type PackageAppHostMigrationNoticeOwner = {
 	status: PackageOwnerNoticeStatus
 	recipientCount: number
 	apps: Array<PackageAppHostMigrationNoticeApp>
+	preview?: { subject: string; text: string }
 }
 
 export type PackageAppHostMigrationNoticeResult = {
@@ -117,6 +119,7 @@ export type PackageAppHostMigrationNoticeResult = {
 	dryRun: boolean
 	totals: PackageAppHostMigrationNoticeTotals
 	owners: Array<PackageAppHostMigrationNoticeOwner>
+	missingOwners?: Array<string>
 	summary: Partial<Record<PackageOwnerNoticeStatus, number>>
 	/** Rendered email for the first owner on this page (dry run only). */
 	preview: { subject: string; text: string } | null
@@ -176,6 +179,8 @@ async function loadAppsByOwner(input: {
 	db: D1Database
 	runId: string
 	packageAppOrigin: string
+	usernames?: Set<string>
+	explicitApps?: Map<string, Set<string>>
 }) {
 	const items: Array<PackageCodemodRunItemRecord> = []
 	let afterId: string | null = null
@@ -197,13 +202,15 @@ async function loadAppsByOwner(input: {
 	}
 	const classified = items
 		.map((item) => ({ item, ...classifyItem(item) }))
-		.filter((entry) => entry.categories.length > 0)
+		.filter((entry) => input.usernames || entry.categories.length > 0)
 	const packages = await loadLivePackages(
 		input.db,
 		classified.map((entry) => entry.item.packageId),
 	)
 	const scopes = new Map<string, string | null>()
 	const byOwner = new Map<string, Array<PackageAppHostMigrationNoticeApp>>()
+	const matchedOwners = new Map<string, string>()
+	const matchedApps = new Set<string>()
 	let appsWithoutNewHost = 0
 	for (const { item, categories, outside } of classified) {
 		const live = packages.get(item.packageId)
@@ -220,8 +227,25 @@ async function loadAppsByOwner(input: {
 		}
 		const username = scopes.get(ownerId)
 		const kodyId = live.name.slice(live.name.indexOf('/') + 1)
-		if (!username || !kodyId) continue
+		if (!username || (input.usernames && !input.usernames.has(username)))
+			continue
+		if (input.explicitApps) {
+			const matchedOwner = matchedOwners.get(username)
+			if (matchedOwner && matchedOwner !== ownerId) {
+				throw new PackageOwnerNoticeError(
+					`Multiple current owners in the scan have the handle "${username}".`,
+				)
+			}
+		}
+		matchedOwners.set(username, ownerId)
+		if (!kodyId) continue
+		if (input.explicitApps) {
+			if (!input.explicitApps.get(username)?.has(kodyId)) continue
+		} else if (categories.length === 0) {
+			continue
+		}
 		const name = `@${username}/${kodyId}`
+		if (input.explicitApps && matchedApps.has(name)) continue
 		const newOrigin = isProfilePackage({ username, kodyId: kodyId! })
 			? null
 			: buildPackageAppHostOrigin({
@@ -230,6 +254,11 @@ async function loadAppsByOwner(input: {
 					kodyId,
 				})
 		if (!newOrigin) {
+			if (input.explicitApps) {
+				throw new PackageOwnerNoticeError(
+					`Requested app "${name}" has no valid per-app host.`,
+				)
+			}
 			appsWithoutNewHost += 1
 			continue
 		}
@@ -247,11 +276,32 @@ async function loadAppsByOwner(input: {
 			outside,
 		})
 		byOwner.set(ownerId, apps)
+		if (input.explicitApps) matchedApps.add(name)
 	}
 	for (const apps of byOwner.values()) {
 		apps.sort((left, right) => left.name.localeCompare(right.name))
 	}
-	return { byOwner, appsWithoutNewHost }
+	const missingOwners = [...(input.usernames ?? [])].filter(
+		(username) => !matchedOwners.has(username),
+	)
+	if (input.explicitApps) {
+		if (missingOwners.length > 0) {
+			throw new PackageOwnerNoticeError(
+				`Requested owners not found in the scan: ${missingOwners.join(', ')}.`,
+			)
+		}
+		const missingApps = [...input.explicitApps].flatMap(([username, leaves]) =>
+			[...leaves]
+				.map((leaf) => `@${username}/${leaf}`)
+				.filter((name) => !matchedApps.has(name)),
+		)
+		if (missingApps.length > 0) {
+			throw new PackageOwnerNoticeError(
+				`Requested apps not found in the scan under their current owners: ${missingApps.join(', ')}.`,
+			)
+		}
+	}
+	return { byOwner, appsWithoutNewHost, missingOwners }
 }
 
 function isListedApp(app: PackageAppHostMigrationNoticeApp) {
@@ -264,6 +314,7 @@ function isListedApp(app: PackageAppHostMigrationNoticeApp) {
 function countTotals(input: {
 	byOwner: Map<string, Array<PackageAppHostMigrationNoticeApp>>
 	appsWithoutNewHost: number
+	explicitSelection: boolean
 }): PackageAppHostMigrationNoticeTotals {
 	const empty = (): CategoryCount => ({ owners: 0, apps: 0 })
 	const totals: PackageAppHostMigrationNoticeTotals = {
@@ -277,8 +328,7 @@ function countTotals(input: {
 		appsWithoutNewHost: input.appsWithoutNewHost,
 	}
 	for (const apps of input.byOwner.values()) {
-		const listed = apps.filter(isListedApp)
-		if (listed.length === 0) {
+		if (!input.explicitSelection && !apps.some(isListedApp)) {
 			totals.outsideOnly.owners += 1
 			totals.outsideOnly.apps += apps.length
 			continue
@@ -325,10 +375,54 @@ function buildPackageAppHostMigrationNoticeEmail(input: {
 	cutoverDate: string
 	reminderDate: string
 }) {
+	const greeting = input.recipientName ? `Hi ${input.recipientName},` : 'Hi,'
+	if (input.kind === 'final-reminder') {
+		const subject =
+			'Tomorrow at 20:45 UTC: your old Kody app addresses start redirecting'
+		const sections = [
+			[greeting],
+			[
+				"A last reminder: tomorrow, December 17, 2026 at 20:45 UTC, the old addresses of your Kody apps stop serving and only redirect to each app's new address.",
+			],
+			[
+				'These apps of yours still got visits at the old address in the past week:',
+				...input.apps.map(
+					(app) => `- ${app.name}: old ${app.oldUrl} now goes to ${app.newUrl}`,
+				),
+			],
+			[
+				'Old links opened in a browser will keep working through the redirect. A few things will not carry over:',
+				'- Callers that do not follow redirects, such as webhooks, scripts, API clients and one-click unsubscribe requests, will stop reaching your app at the old address.',
+				"- Anything your app saved in the browser under the old address (localStorage, IndexedDB, cookies, caches, service workers) cannot be read on the new address. Data stored on Kody's servers is not affected.",
+				'- Hardcoded absolute URLs or paths built for the old address can break links, assets or sign-in on the new address.',
+			],
+			[
+				'What to do before tomorrow at 20:45 UTC:',
+				'- Update webhook URLs, OAuth redirect URIs, scripts and any links you send out to the new address.',
+				'- Open each new address and check that the app works there.',
+				'- If your app keeps browser data people would miss and you have not added the one-time move from our earlier emails, there may not be time left for it.',
+			],
+			[
+				'If you have already moved everything, there is nothing to do. Questions: reply to this email.',
+			],
+			['The Kody team'],
+		]
+		const email = renderTransactionalEmail({
+			appBaseUrl: input.appBaseUrl,
+			subject,
+			preheader: subject,
+			heading: subject,
+			textOmitsHeading: true,
+			body: sections.flat(),
+		})
+		return {
+			...email,
+			text: sections.map((section) => section.join('\n')).join('\n\n'),
+		}
+	}
 	const listed = input.apps.filter(isListedApp)
 	const outside = input.apps.filter((app) => app.outside.length > 0)
 	const username = /^@([^/]+)\//.exec(listed[0]!.name)![1]!
-	const greeting = input.recipientName ? `Hi ${input.recipientName},` : 'Hi,'
 	const visitLine = `Each person's browser has to open your app at the old address at least once after the update ships, before ${input.cutoverDate}, for their data to move. If other people use your app, tell them.`
 	const outsideList = outside
 		.map((app) => `${app.name} (${app.outside.join(', ')})`)
@@ -415,12 +509,39 @@ export async function runPackageAppHostMigrationNotice(input: {
 	cutoverDate: string
 	reminderDate: string
 	dryRun: boolean
+	usernames?: Array<string>
+	appsByUsername?: Record<string, Array<string>>
 	cursor?: string | null
 	limit?: number | null
 }): Promise<PackageAppHostMigrationNoticeResult> {
 	if (!packageOwnerNoticeIdPattern.test(input.noticeId)) {
 		throw new PackageOwnerNoticeError(
 			'noticeId must be 3-80 lowercase letters, digits, or dashes (for example "2026-12-app-hosts").',
+		)
+	}
+	const usernames = input.usernames ? new Set(input.usernames) : undefined
+	const explicitApps = input.appsByUsername
+		? new Map(
+				Object.entries(input.appsByUsername).map(([username, apps]) => [
+					username,
+					new Set(apps),
+				]),
+			)
+		: undefined
+	if (input.kind === 'final-reminder') {
+		if (
+			!usernames?.size ||
+			!explicitApps ||
+			explicitApps.size !== usernames.size ||
+			[...usernames].some((username) => !explicitApps.get(username)?.size)
+		) {
+			throw new PackageOwnerNoticeError(
+				'final-reminder requires a usernames filter and appsByUsername with a non-empty app list for exactly those usernames.',
+			)
+		}
+	} else if (explicitApps) {
+		throw new PackageOwnerNoticeError(
+			'appsByUsername is only accepted for final-reminder.',
 		)
 	}
 	const run = await getPackageCodemodRunById(input.env.APP_DB, input.runId)
@@ -465,14 +586,16 @@ export async function runPackageAppHostMigrationNotice(input: {
 		db: input.env.APP_DB,
 		runId: run.id,
 		packageAppOrigin,
+		usernames,
+		explicitApps,
 	})
-	const totals = countTotals(loaded)
+	const totals = countTotals({ ...loaded, explicitSelection: !!explicitApps })
 	const limit = Math.min(
 		Math.max(input.limit ?? packageOwnerNoticeDefaultLimit, 1),
 		packageOwnerNoticeMaxLimit,
 	)
 	const remaining = [...loaded.byOwner.entries()]
-		.filter(([, apps]) => apps.some(isListedApp))
+		.filter(([, apps]) => explicitApps || apps.some(isListedApp))
 		.map(([ownerId]) => ownerId)
 		.sort()
 		.filter((ownerId) => !input.cursor || ownerId > input.cursor)
@@ -483,6 +606,7 @@ export async function runPackageAppHostMigrationNotice(input: {
 	let preview: PackageAppHostMigrationNoticeResult['preview'] = null
 	for (const ownerId of page) {
 		const apps = loaded.byOwner.get(ownerId)!
+		let ownerPreview: { subject: string; text: string } | undefined
 		const status = await noticeOneOwner({
 			env: input.env,
 			kv,
@@ -500,10 +624,16 @@ export async function runPackageAppHostMigrationNotice(input: {
 				}),
 			dryRun: input.dryRun,
 			onPreview: (email) => {
-				preview ??= { subject: email.subject, text: email.text }
+				ownerPreview = { subject: email.subject, text: email.text }
+				preview ??= ownerPreview
 			},
 		})
-		owners.push({ ownerId, apps, ...status })
+		owners.push({
+			ownerId,
+			apps,
+			...status,
+			...(explicitApps && ownerPreview ? { preview: ownerPreview } : {}),
+		})
 		summary[status.status] = (summary[status.status] ?? 0) + 1
 	}
 
@@ -514,6 +644,7 @@ export async function runPackageAppHostMigrationNotice(input: {
 		dryRun: input.dryRun,
 		totals,
 		owners,
+		...(usernames ? { missingOwners: loaded.missingOwners } : {}),
 		summary,
 		preview,
 		nextCursor: remaining.length > page.length ? (page.at(-1) ?? null) : null,
