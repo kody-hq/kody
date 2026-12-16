@@ -42,7 +42,8 @@ test('fast-path artifacts follow the live revision and hostname, not the admissi
 	const newNeeds = [{ ...need, supplier: 'executor', required: true }]
 	const write = (needs: unknown) =>
 		writePublishedCredentialNeeds({
-			...identity,
+			sourceId: identity.sourceId,
+			publishedCommit: identity.publishedCommit,
 			env,
 			userId: orgId,
 			needs,
@@ -153,7 +154,7 @@ test('fast-path artifacts follow the live revision and hostname, not the admissi
 	await db
 		.prepare('UPDATE package_app_credential_needs_rollout SET enabled = 0')
 		.run()
-	await writePublishedCredentialNeeds({ ...identity, env, needs: oldNeeds })
+	await write(oldNeeds)
 	expect((await read())?.artifacts).toBeUndefined()
 	await db
 		.prepare('UPDATE package_app_credential_needs_rollout SET enabled = 1')
