@@ -1,7 +1,19 @@
+import { observeOnlyUsageEventTypes } from '#universal/usage-event-types.ts'
 import { usageMetricSeries } from '#client/charts/usage-metric-series.ts'
 import type { AdminInsightsLoaderData } from '#universal/loader-data.ts'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { formatRunLogCompletenessWarning } from './admin-insights-shared.ts'
+
+// Match the fleet ranking exclusions. In particular, row reads store units
+// in event_count, so stacking them with events would distort both the chart
+// and its anomaly baseline.
+const observeOnly = new Set<string>(observeOnlyUsageEventTypes)
+export const activitySeries = usageMetricSeries.filter(
+	({ metric }) => !observeOnly.has(metric),
+)
+export const diagnosticSeries = usageMetricSeries.filter(({ metric }) =>
+	observeOnly.has(metric),
+)
 
 export const insightTabs = {
 	growth: 'Growth & activation',
@@ -73,7 +85,7 @@ export function insightSignals(
 		signups: countTrend(data.signupsByWeek.map((w) => w.signups)),
 		activity: countTrend(
 			data.usageByMonth.map((m) =>
-				usageMetricSeries.reduce(
+				activitySeries.reduce(
 					(sum, { metric }) => sum + (m.events[metric] ?? 0),
 					0,
 				),

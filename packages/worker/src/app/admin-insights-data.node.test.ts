@@ -481,6 +481,24 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 			{ month: '2026-06', metric: 'execute', events: 4, errors: 0 },
 			{
 				month: '2026-06',
+				metric: 'durable_object_rows_read',
+				events: 10000,
+				errors: 0,
+			},
+			{
+				month: '2026-06',
+				metric: 'durable_object_platform_rows_read',
+				events: 20000,
+				errors: 0,
+			},
+			{
+				month: '2026-06',
+				metric: 'dynamic_worker_cpu',
+				events: 5000,
+				errors: 0,
+			},
+			{
+				month: '2026-06',
 				metric: 'durable_object_gb_seconds',
 				events: 9000,
 				errors: 0,

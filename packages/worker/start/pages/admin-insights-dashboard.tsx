@@ -1,5 +1,12 @@
 /** @jsxImportSource @emotion/react */
 
+import { Table } from '../components/table.tsx'
+import {
+	activitySeries,
+	diagnosticSeries,
+	type insightSignals,
+	type InsightTab,
+} from '#client/routes/admin-insights-signals.ts'
 import { AreaChart } from '../charts/area-chart.tsx'
 import { ChartLegend } from '../components/chart-legend.tsx'
 import { DonutChart } from '../charts/donut-chart.tsx'
@@ -12,16 +19,9 @@ import {
 	formatIntegerNumber,
 	formatPercentShare,
 } from '#client/charts/chart-theme.ts'
-import {
-	formatMonthKeyLabel,
-	usageMetricSeries,
-} from '#client/charts/usage-metric-series.ts'
+import { formatMonthKeyLabel } from '#client/charts/usage-metric-series.ts'
 import { dynamicWorkerCostFootnote } from '#universal/dynamic-worker-cost.ts'
 
-import type {
-	insightSignals,
-	InsightTab,
-} from '#client/routes/admin-insights-signals.ts'
 import { Trend } from './admin-insights-trend.tsx'
 import type { AdminInsightsLoaderData } from '#universal/loader-data.ts'
 import {
@@ -41,6 +41,8 @@ import {
 import {
 	ChartCard,
 	ChartGrid,
+	TableScroller,
+	tableNumericCellCss,
 	StatGrid,
 	activationSubtitle,
 	renderActivationFunnel,
@@ -256,7 +258,7 @@ export function renderDashboard(
 						</ChartCard>
 						<ChartCard
 							title="Top event consumers"
-							sub="Total metered events across all metrics for the current UTC month."
+							sub="Metered events this UTC month, excluding observation-only metrics."
 							span={6}
 						>
 							{renderEventCountConsumers(data.topEventCountConsumers)}
@@ -264,11 +266,11 @@ export function renderDashboard(
 						<ChartCard
 							id="insight-activity"
 							title="Platform activity"
-							sub="Metered events across all accounts by month, from the usage rollups."
+							sub="Monthly event counts across all accounts. Row reads and CPU samples are listed separately below."
 							span={12}
 							legend={
 								<ChartLegend
-									items={usageMetricSeries.map((entry) => ({
+									items={activitySeries.map((entry) => ({
 										label: entry.label,
 										color: entry.color,
 									}))}
@@ -279,7 +281,7 @@ export function renderDashboard(
 							<StackedBarChart
 								id="activity"
 								ariaLabel="Metered platform events by month"
-								series={usageMetricSeries.map((entry) => ({
+								series={activitySeries.map((entry) => ({
 									label: entry.label,
 									color: entry.color,
 									values: data.usageByMonth.map(
@@ -289,6 +291,41 @@ export function renderDashboard(
 								xLabels={monthLabels}
 								xTickEvery={1}
 							/>
+							<details css={{ minWidth: 0 }}>
+								<summary>Monthly row reads and CPU samples</summary>
+								<TableScroller>
+									<Table aria-label="Monthly row reads and CPU samples">
+										<thead>
+											<tr>
+												<th scope="col">Month</th>
+												{diagnosticSeries.map(({ metric, label }) => (
+													<th
+														scope="col"
+														key={metric}
+														css={tableNumericCellCss}
+													>
+														{metric === 'dynamic_worker_cpu'
+															? 'Dynamic Worker CPU samples'
+															: label}
+													</th>
+												))}
+											</tr>
+										</thead>
+										<tbody>
+											{data.usageByMonth.map((month, index) => (
+												<tr key={month.month}>
+													<th scope="row">{monthLabels[index]}</th>
+													{diagnosticSeries.map(({ metric }) => (
+														<td key={metric} css={tableNumericCellCss}>
+															{formatIntegerNumber(month.events[metric] ?? 0)}
+														</td>
+													))}
+												</tr>
+											))}
+										</tbody>
+									</Table>
+								</TableScroller>
+							</details>
 						</ChartCard>
 						<ChartCard
 							title="Runtime leaders by metric"
