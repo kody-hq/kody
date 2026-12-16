@@ -57,8 +57,6 @@ const appTablesWithSeparateLifecycles = [
 	'package_app_admission_cache_keys',
 	'package_app_admission_cache_revision',
 	'package_app_credential_needs_rollout',
-	// Leases coordinate live KV writes and are not transferred or deleted with account data.
-	'package_app_credential_needs_write_leases',
 	'package_app_custom_hostname_reconcile_cursor',
 	'permissions',
 	'role_permissions',
