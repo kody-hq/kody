@@ -15,6 +15,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	type PackageCredentialSlotKind,
 	type PackageCredentialSlot,
+	credentialSlotPrefixCoversName,
 	packageCredentialSlotKindValues,
 } from '#worker/package-registry/types.ts'
 import {
@@ -23,7 +24,7 @@ import {
 } from '#worker/package-registry/repo.ts'
 import { buildSecretPackageApprovalUrl } from '#worker/secrets/package-approval-url.ts'
 import { resolveSecretPageOrgSlug } from '#worker/secrets/package-access.ts'
-import { findSecret } from '#worker/secrets/service.ts'
+import { findSecret, listSecrets } from '#worker/secrets/service.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 
 type AllowedPackagesListEntry =
@@ -231,16 +232,36 @@ async function evaluateCredentialAllowedPackagesPublishWarnings(
 	const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
 	const slots =
 		input.slots ?? readDeclaredCredentialSlots(scopedFiles['package.json'])
-	const secretNames = Object.entries(slots ?? {})
-		.filter(([, slot]) => slot.kind == null || slot.kind === 'secret')
-		.map(([name]) => name)
-	if (secretNames.length === 0) return []
+	const secretSlots = Object.entries(slots ?? {}).filter(
+		([, slot]) => slot.kind == null || slot.kind === 'secret',
+	)
+	if (secretSlots.length === 0) return []
 
 	const storageContext = {
 		sessionId: null,
 		appId: null,
 		packageId: input.packageId,
 		storageId: null,
+	}
+	const secretNames = new Set(secretSlots.map(([name]) => name))
+	const prefixes = secretSlots
+		.filter(([, slot]) => slot.prefix === true)
+		.map(([name]) => name)
+	if (prefixes.length > 0) {
+		const keys = await listSecrets({
+			env: input.env,
+			userId: input.userId,
+			scope: 'user',
+			storageContext,
+		})
+		for (const { name, kind } of keys) {
+			if (
+				(kind == null || kind === 'secret') &&
+				prefixes.some((prefix) => credentialSlotPrefixCoversName(prefix, name))
+			) {
+				secretNames.add(name)
+			}
+		}
 	}
 	const mismatched: Array<{
 		name: string
@@ -350,5 +371,6 @@ function credentialSlotFromManifest(
 		declared.provider = slot.provider
 	}
 	if (typeof slot.multiple === 'boolean') declared.multiple = slot.multiple
+	if (slot.prefix === true) declared.prefix = true
 	return declared
 }

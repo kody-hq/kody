@@ -13,7 +13,10 @@ import {
 	listKodyPackageDependencyNames,
 	type AuthoredPackageJson,
 } from '#worker/package-registry/types.ts'
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import {
+	parseAuthoredPackageJson,
+	type PackageManifestParseMode,
+} from '#worker/package-registry/manifest.ts'
 import {
 	sealCredentialStamp,
 	isStoredCredentialStamp,
@@ -92,6 +95,7 @@ export async function storePublishedCredentialStamp(input: {
 	source: EntitySourceRow
 	publishedCommit: string
 	files: Record<string, string>
+	manifestMode?: PackageManifestParseMode
 }): Promise<CredentialStamp | null> {
 	if (input.source.entity_kind !== 'package') return null
 	const { manifestContent } = packageSourceFiles(input)
@@ -100,7 +104,10 @@ export async function storePublishedCredentialStamp(input: {
 			`Published package is missing its manifest "${input.source.manifest_path}".`,
 		)
 	}
-	const manifest = parseAuthoredPackageJson({ content: manifestContent })
+	const manifest = parseAuthoredPackageJson({
+		content: manifestContent,
+		mode: input.manifestMode,
+	})
 	const depStamps = await resolvePublishedCredentialDepStamps({
 		env: input.env,
 		userId: input.source.user_id,

@@ -451,6 +451,7 @@ export async function runIsolatedCredentialStampFleetPackage(
 			source: sourceAgain,
 			publishedCommit,
 			files: loaded.files,
+			manifestMode: 'published',
 		})
 		if (stored == null) {
 			throw new Error(

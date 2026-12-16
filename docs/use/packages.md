@@ -208,12 +208,13 @@ declares. That includes a run by the package's author. It covers
 `credential(key)` / `credentials(key)`, `secretJwtSign`, and legacy placeholder
 and vault references (declare a vault provider with a `kind: "secret-provider"`
 slot). An undeclared use fails with `credential_need_undeclared`, naming the
-package and the key to add. A slot with no `kind` covers any of them. A slot
-declared `kind: "signing"` also fills `secretJwtSign` and legacy secret
-references. Literal `kody.mcp.SERVER` calls and `integrationTokenRefresh` may
-use only a declared server or integration name. Slots its imports declare count
-too. `credential.named()` is refused. This does not depend on the
-`credential-need-enforcement` flag.
+package and the key to add. For credential selection, a slot with no `kind`
+accepts only fetch-capable kinds (Key, OAuth, or login). Declare
+`kind: "signing"` to use `credential(key).sign()`. A signing slot also fills
+`secretJwtSign` and legacy secret references. Literal `kody.mcp.SERVER` calls
+and `integrationTokenRefresh` may use only a declared server or integration
+name. Slots its imports declare count too. `credential.named()` is refused. This
+does not depend on the `credential-need-enforcement` flag.
 
 A package with no stamp uses the unstamped path. Your own unstamped package
 needs no declarations: a package in your personal org that is not an unadopted

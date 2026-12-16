@@ -381,6 +381,9 @@ test('credential stamp fleet apply restamps seal-ready packages missing a stamp'
 	expect(result.restampedPackages).toBe(1)
 	expect(result.outcomes[0]?.outcome).toBe('restamped')
 	expect(storeStamp).toHaveBeenCalledOnce()
+	expect(storeStamp).toHaveBeenCalledWith(
+		expect.objectContaining({ manifestMode: 'published' }),
+	)
 })
 
 test('isCredentialStampScanBudgetFailure recognizes Durable Object CPU resets', () => {

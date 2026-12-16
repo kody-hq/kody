@@ -157,6 +157,43 @@ test('builder warns when the package is not on a non-empty allowed list', async 
 	)
 })
 
+test.each([
+	{ allowedPackages: ['pkg-other'], expected: ['service-work'] },
+	{ allowedPackages: [], expected: [] },
+	{ allowedPackages: ['pkg-demo'], expected: [] },
+])(
+	'checks user Keys covered by a manifest prefix with allowlist $allowedPackages',
+	async ({ allowedPackages, expected }) => {
+		const { env } = seedEnv({
+			allowedPackages,
+			packages: [],
+			secretName: 'service-work',
+		})
+		const warnings = await buildCredentialAllowedPackagesPublishWarnings({
+			env,
+			baseUrl,
+			userId,
+			packageId: 'pkg-demo',
+			packageDisplayName: 'Demo',
+			kodyId: 'demo',
+			files: {
+				'package.json': JSON.stringify({
+					kody: {
+						credentials: {
+							service: {
+								kind: 'secret',
+								prefix: true,
+								description: 'Service Key.',
+							},
+						},
+					},
+				}),
+			},
+		})
+		expect(warnings.map((warning) => warning.credentialName)).toEqual(expected)
+	},
+)
+
 test('builder stays quiet when the list is empty or already includes the package', async () => {
 	const empty = seedEnv({
 		allowedPackages: [],

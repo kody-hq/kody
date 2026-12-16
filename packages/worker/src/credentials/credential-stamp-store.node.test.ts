@@ -135,6 +135,37 @@ test('storePublishedCredentialStamp seals a package with no credential declarati
 	)
 })
 
+test('storePublishedCredentialStamp accepts retired app fields only for published restamps', async () => {
+	mockModule.writePublishedCredentialStamp.mockClear()
+	const input = {
+		env: { APP_DB: {} } as Env,
+		source: packageSource(),
+		publishedCommit: 'commit-legacy-app',
+		files: {
+			'package.json': JSON.stringify({
+				name: '@owner/example',
+				kody: {
+					id: 'example',
+					description: 'A legacy app.',
+					app: { entry: './app.ts', runtime: 'remix' },
+					credentials: { api: { kind: 'secret', description: 'API key.' } },
+				},
+			}),
+		},
+	}
+	await expect(storePublishedCredentialStamp(input)).rejects.toThrow(
+		'kody.app.runtime',
+	)
+	expect(mockModule.writePublishedCredentialStamp).not.toHaveBeenCalled()
+	await storePublishedCredentialStamp({ ...input, manifestMode: 'published' })
+	expect(mockModule.writePublishedCredentialStamp).toHaveBeenCalledWith(
+		expect.objectContaining({
+			publishedCommit: 'commit-legacy-app',
+			stamp: expect.objectContaining({ keys: ['api'] }),
+		}),
+	)
+})
+
 test('storePublishedCredentialStamp refuses a declaration with no description', async () => {
 	mockModule.writePublishedCredentialStamp.mockClear()
 	await expect(
