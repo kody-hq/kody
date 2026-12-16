@@ -919,6 +919,31 @@ test('helper detection, repair, pin refresh, and remove-git recognize helpers wi
 		`!npx -y @kodycodes/cli@1.16.5 git-credential ${flags}`,
 	)
 
+	// Stale npx pin preserves custom pinned --api-url when refresh only receives mcpUrl
+	const customApi = 'https://custom-api.example.com'
+	const customFlags = `--mcp-url ${previewMcp} --api-url ${customApi}`
+	const customWrites: Array<Array<string>> = []
+	const customRefreshed = refreshGitCredentialHelperPinIfNeeded({
+		mcpUrl: previewMcp,
+		packageVersion: '1.16.5',
+		which: () => undefined,
+		entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+		runGitGet: () => ({
+			status: 0,
+			stdout: `!npx -y @kodycodes/cli@1.16.4 git-credential ${customFlags}`,
+			stderr: '',
+		}),
+		runGit: (args) => {
+			customWrites.push([...args])
+			return { status: 0, stderr: '' }
+		},
+	})
+	assert.equal(customRefreshed, true)
+	assert.equal(
+		customWrites[0]?.[4],
+		`!npx -y @kodycodes/cli@1.16.5 git-credential ${customFlags}`,
+	)
+
 	// authRemoveGit removes preview helpers that carry trailing flags
 	const home = mkdtempSync(join(tmpdir(), 'kody-remove-git-preview-'))
 	const config: Record<string, string> = {

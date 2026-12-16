@@ -584,6 +584,31 @@ function shellQuote(value: string): string {
 	return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
+function parseHelperDestinationFlags(helper: string): {
+	mcpUrl?: string
+	apiUrl?: string
+} {
+	const raw = helper.trim().replace(/^!/, '')
+	const parts = splitShellArgs(raw)
+	const subcommandIndex = parts.indexOf('git-credential')
+	if (subcommandIndex < 0) return {}
+	let mcpUrl: string | undefined
+	let apiUrl: string | undefined
+	for (let i = subcommandIndex + 1; i < parts.length; i += 1) {
+		const token = parts[i]!
+		if (token === '--mcp-url' && i + 1 < parts.length) {
+			mcpUrl = parts[++i]
+		} else if (token.startsWith('--mcp-url=')) {
+			mcpUrl = token.slice('--mcp-url='.length)
+		} else if (token === '--api-url' && i + 1 < parts.length) {
+			apiUrl = parts[++i]
+		} else if (token.startsWith('--api-url=')) {
+			apiUrl = token.slice('--api-url='.length)
+		}
+	}
+	return { mcpUrl, apiUrl }
+}
+
 /** Detect major-only npx pins (`@1`, `@2`) that can resolve to a stale cache. */
 export function isMajorOnlyNpxHelper(helper: string): boolean {
 	return /@kodycodes\/cli@\d+(?![.\d])/.test(helper)
@@ -701,7 +726,6 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	probeBinaryVersion?: boolean
 }): boolean {
 	const mcpUrl = input?.mcpUrl || defaultMcpUrl
-	const apiUrl = resolveSetupGitApiUrl(mcpUrl, input?.apiUrl)
 	const host = gitCredentialHostFromMcpUrl(mcpUrl)
 	const scope = input?.global === false ? '--local' : '--global'
 	const runGet = input?.runGitGet ?? defaultGitConfigGetRunner
@@ -722,6 +746,22 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	)
 	if (!needsRepair) return false
 
+	let existingMcpUrl: string | undefined
+	let existingApiUrl: string | undefined
+	for (const helper of kodyHelpers) {
+		const parsed = parseHelperDestinationFlags(helper)
+		if (parsed.mcpUrl || parsed.apiUrl) {
+			existingMcpUrl = parsed.mcpUrl
+			existingApiUrl = parsed.apiUrl
+			break
+		}
+	}
+	const effectiveMcpUrl = input?.mcpUrl || existingMcpUrl || defaultMcpUrl
+	const effectiveApiUrl = resolveSetupGitApiUrl(
+		effectiveMcpUrl,
+		input?.apiUrl || existingApiUrl,
+	)
+
 	const helperCommand =
 		input?.helperCommand ??
 		gitCredentialHelperCommand({
@@ -731,8 +771,8 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 			entryPath: input?.entryPath,
 			env: input?.env,
 			readKodyVersion: input?.readKodyVersion,
-			mcpUrl,
-			apiUrl,
+			mcpUrl: effectiveMcpUrl,
+			apiUrl: effectiveApiUrl,
 		})
 	if (kodyHelpers.every((helper) => helper === helperCommand)) return false
 
