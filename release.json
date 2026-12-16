@@ -1,9 +1,9 @@
 {
-	"commit": "79a618551b008478496ac29f00669459920d6d49",
+	"commit": "ac9b5a7b1ec304bec073bd160d17743195e1d0b1",
 	"versions": {
-		"platform": "c88de09b-826f-4962-b5f4-3e33eb1f43af",
-		"runtime": "9bdd776f-36d8-4d02-8f49-23a850cea737",
-		"origin": "0ca371af-4c44-41c3-a44f-2168576c1c73"
+		"platform": "5ac315b0-97ca-4661-b63e-d98483dab596",
+		"runtime": "9b36f38d-ddec-4d92-9e54-645acd04a710",
+		"origin": "05aead4f-4e73-42c0-9f9c-c59b6c6f8a20"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "4c40baa4afa05b6533b5785af2c9acd9d2d3814b:0450-package-app-credential-needs-write-locks.sql",
