@@ -51,7 +51,7 @@ const docQuotes: MarkdownExtension = {
 
 export function parseKodyMarkdown(markdown: string, firstParty = false) {
 	return parseMarkdown(markdown, {
-		// HTML nodes are rendered as escaped JSX text, never inserted as markup.
+		// HTML nodes pass through the strict allowlist JSX sanitizer in markdown-view.tsx.
 		allowHtml: true,
 		// The renderer applies Kody's stricter link and package-asset policies.
 		urlTransform: (url) => url,
