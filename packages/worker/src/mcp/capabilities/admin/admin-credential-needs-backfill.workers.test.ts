@@ -219,6 +219,10 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 	const failed = await readRow()
 	expect(failed).toMatchObject({ revision: expect.any(String), complete: 0 })
 	expect(await readPublishedCredentialNeeds(artifact)).toEqual([])
+	await writePublishedCredentialNeeds({
+		...artifact,
+		needs: [{ key: 'older' }],
+	})
 	expect(await dryRun()).toMatchObject({
 		alreadyStored: 0,
 		pendingRevision: 1,
@@ -238,6 +242,7 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 		payload_json: '[]',
 	})
 	expect(recovered?.revision).not.toBe(failed?.revision)
+	expect(await readPublishedCredentialNeeds(artifact)).toEqual([])
 	expect(await apply()).toMatchObject({
 		alreadyStored: 1,
 		written: 0,
@@ -1058,4 +1063,32 @@ test('backfill separates missing and transient dependency failures and rejects r
 			),
 		),
 	).toBeNull()
+})
+
+test('targeted backfill cursors are independent of the order of distinct target IDs', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	const source = await seedSource({
+		id: 'source-targeted-cursor',
+		name: '@example/targeted-cursor',
+		owner: 'org-example',
+		current: 'commit-a',
+		serving: 'commit-b',
+	})
+	const targets = [
+		{ ownerId: source.user_id, packageId: source.entity_id },
+		{ ownerId: 'é', packageId: 'other' },
+		{ ownerId: 'e\u0301', packageId: 'other' },
+		{ ownerId: 'same-owner', packageId: 'é' },
+		{ ownerId: 'same-owner', packageId: 'e\u0301' },
+	]
+	const handle = adminCredentialNeedsBackfillCapability.handler
+	const admin = context(['admin'])
+	const first = await handle({ targets, limit: 1 }, admin)
+	expect(first.nextCursor).toEqual(expect.any(String))
+	await expect(
+		handle(
+			{ targets: targets.toReversed(), limit: 1, cursor: first.nextCursor! },
+			admin,
+		),
+	).resolves.toMatchObject({ totalScanned: 1, nextCursor: null })
 })

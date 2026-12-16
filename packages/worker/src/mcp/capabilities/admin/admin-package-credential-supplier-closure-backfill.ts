@@ -48,6 +48,7 @@ const errorReason = z.enum([
 	'repairBlockedByProvenance',
 	'sourceReadError',
 	'importScanError',
+	'pendingRevision',
 	'writeError',
 	'unexpectedError',
 ])
@@ -175,6 +176,11 @@ async function repairVersion({
 	}
 	if (patch.size === 0) {
 		if (observedRevision?.current) return 'skipped'
+		if (
+			observedRevision?.complete === 0 &&
+			observedRevision.payload_json !== JSON.stringify(raw)
+		)
+			return 'pendingRevision'
 		if (dryRun) return 'wouldUpdate'
 		const write = await attempt(() =>
 			writePublishedCredentialNeeds({
@@ -199,12 +205,17 @@ async function repairVersion({
 	if (imports.kind === 'failure') return 'importScanError'
 	if (imports.value.some((imported) => imported.packageName !== name))
 		return 'repairBlockedByProvenance'
-	if (dryRun) return 'wouldUpdate'
 	const needs = raw.map((entry: unknown) => {
 		if (!isRecord(entry) || typeof entry.key !== 'string') return entry
 		const fields = patch.get(entry.key)
 		return fields ? { ...entry, ...fields } : entry
 	})
+	if (
+		observedRevision?.complete === 0 &&
+		observedRevision.payload_json !== JSON.stringify(needs)
+	)
+		return 'pendingRevision'
+	if (dryRun) return 'wouldUpdate'
 	const write = await attempt(() =>
 		writePublishedCredentialNeeds({ ...input, needs, observedRevision }),
 	)
@@ -360,7 +371,7 @@ export const adminPackageCredentialSupplierClosureBackfillCapability =
 		idempotent: true,
 		name: 'adminPackageCredentialSupplierClosureBackfill',
 		description:
-			'Repairs missing supplier fields in existing serving and latest credential closures using stored manifests, and refreshes D1 revisions for matching closures without a complete row. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.',
+			'Repairs missing supplier fields in existing serving and latest credential closures using stored manifests, and refreshes D1 revisions for matching closures without a complete row. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. A pendingRevision error means the pending payload must be finished before retrying this repair; for a pending legacy payload, finish adminCredentialNeedsBackfill first. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.',
 		keywords: ['admin', 'credentials', 'closure', 'supplier', 'backfill'],
 		inputSchema: z.object({
 			cursor: count.default(0),

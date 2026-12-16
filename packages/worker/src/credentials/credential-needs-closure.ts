@@ -1029,7 +1029,9 @@ export async function storePublishedCredentialNeeds(input: {
 			input.verifiedStagedNeeds ?? (await computePublishCredentialNeeds(input))
 		await writePublishedCredentialNeeds({
 			...artifact,
-			...(input.stagedTransfer ? { userId: undefined } : {}),
+			...(input.stagedTransfer
+				? { userId: undefined, stagedTransfer: true }
+				: {}),
 			needs,
 		})
 	} catch (error) {

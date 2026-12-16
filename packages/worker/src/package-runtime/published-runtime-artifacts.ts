@@ -402,14 +402,51 @@ export type PublishedCredentialNeedsRevision = Awaited<
 	ReturnType<typeof readPublishedCredentialNeedsRevision>
 >
 
-export async function writePublishedCredentialNeeds(input: {
+type CredentialNeedsWrite = {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	needs: unknown
 	userId?: string
+	stagedTransfer?: true
 	observedRevision?: PublishedCredentialNeedsRevision
-}) {
+}
+
+export async function writePublishedCredentialNeeds(
+	input: CredentialNeedsWrite,
+) {
+	if (!input.userId && !input.stagedTransfer)
+		return await writeCredentialNeedsRevision(input)
+	const db = input.env.APP_DB
+	const lock = [
+		input.sourceId,
+		input.publishedCommit,
+		crypto.randomUUID(),
+	] as const
+	const acquired = await db
+		.prepare(
+			`INSERT INTO package_app_credential_needs_write_locks
+			(source_id, published_commit, token) VALUES (?, ?, ?)
+			ON CONFLICT (source_id, published_commit) DO NOTHING`,
+		)
+		.bind(...lock)
+		.run()
+	if (acquired.meta.changes !== 1)
+		throw new Error('A credential-needs write is in progress. Retry the write.')
+	try {
+		await writeCredentialNeedsRevision(input)
+	} finally {
+		await db
+			.prepare(
+				`DELETE FROM package_app_credential_needs_write_locks
+				WHERE source_id = ? AND published_commit = ? AND token = ?`,
+			)
+			.bind(...lock)
+			.run()
+	}
+}
+
+async function writeCredentialNeedsRevision(input: CredentialNeedsWrite) {
 	const kv = getBundleArtifactsKv(input.env)
 	const key = buildPublishedCredentialNeedsKvKey(input)
 	const payload = JSON.stringify(input.needs)

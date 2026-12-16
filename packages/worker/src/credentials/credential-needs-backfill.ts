@@ -45,6 +45,10 @@ type VersionRow = {
 	published_commit: string
 }
 
+function compareIds(a: string, b: string) {
+	return a < b ? -1 : a > b ? 1 : 0
+}
+
 async function listVersionPage(input: {
 	db: D1Database
 	after: [string, string]
@@ -130,7 +134,7 @@ async function readVersionPage(input: {
 				.map(({ ownerId, packageId }) => [ownerId, packageId] as const)
 				.sort(
 					([ownerA, packageA], [ownerB, packageB]) =>
-						ownerA.localeCompare(ownerB) || packageA.localeCompare(packageB),
+						compareIds(ownerA, ownerB) || compareIds(packageA, packageB),
 				),
 		)
 	const scope = targets ? mode + ':' + targets : mode
@@ -221,6 +225,17 @@ export async function runCredentialNeedsBackfill(input: {
 		try {
 			const observedRevision =
 				await readPublishedCredentialNeedsRevision(artifact)
+			if (observedRevision?.complete === 0) {
+				counts.pendingRevision++
+				if (mode === 'dryRun') continue
+				await writePublishedCredentialNeeds({
+					...artifact,
+					needs: JSON.parse(observedRevision.payload_json),
+					observedRevision,
+				})
+				counts.written++
+				continue
+			}
 			const stored = await readPublishedCredentialNeeds(artifact)
 			if (stored !== null) {
 				if (observedRevision?.current) {
@@ -268,7 +283,10 @@ export async function runCredentialNeedsBackfill(input: {
 			}
 			const latestRevision =
 				await readPublishedCredentialNeedsRevision(artifact)
-			const latest = await readPublishedCredentialNeeds(artifact)
+			const latest =
+				latestRevision?.complete === 0
+					? JSON.parse(latestRevision.payload_json)
+					: await readPublishedCredentialNeeds(artifact)
 			if (latest !== null && latestRevision?.current) continue
 			await writePublishedCredentialNeeds({
 				...artifact,

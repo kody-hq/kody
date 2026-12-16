@@ -20002,7 +20002,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminPackageCredentialSupplierClosureBackfill",
 					"domain": "admin",
-					"description": "Repairs missing supplier fields in existing serving and latest credential closures using stored manifests, and refreshes D1 revisions for matching closures without a complete row. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.",
+					"description": "Repairs missing supplier fields in existing serving and latest credential closures using stored manifests, and refreshes D1 revisions for matching closures without a complete row. Dry run by default. Start apply with no cursor, page to complete, then verify with a fresh dry run. A pendingRevision error means the pending payload must be finished before retrying this repair; for a pending legacy payload, finish adminCredentialNeedsBackfill first. Returns aggregate counts, including inventory-style supplier mismatches and error reasons.",
 					"keywords": [
 						"admin",
 						"credentials",
@@ -20115,6 +20115,7 @@ export const capabilityManifest = {
 												"repairBlockedByProvenance",
 												"sourceReadError",
 												"importScanError",
+												"pendingRevision",
 												"writeError",
 												"unexpectedError"
 											]
@@ -20137,6 +20138,7 @@ export const capabilityManifest = {
 											"repairBlockedByProvenance",
 											"sourceReadError",
 											"importScanError",
+											"pendingRevision",
 											"writeError",
 											"unexpectedError"
 										]
@@ -20158,6 +20160,7 @@ export const capabilityManifest = {
 												"repairBlockedByProvenance",
 												"sourceReadError",
 												"importScanError",
+												"pendingRevision",
 												"writeError",
 												"unexpectedError"
 											]
@@ -20180,6 +20183,7 @@ export const capabilityManifest = {
 											"repairBlockedByProvenance",
 											"sourceReadError",
 											"importScanError",
+											"pendingRevision",
 											"writeError",
 											"unexpectedError"
 										]

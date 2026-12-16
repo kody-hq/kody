@@ -32,15 +32,17 @@ function setupBackfill() {
 		INSERT INTO saved_packages VALUES ('package', 'owner', 'source', NULL);
 		INSERT INTO entity_sources VALUES ('source', 'owner', 'package', 'package', 'latest', 'serving', NULL);
 	`)
-	db.exec(
-		readFileSync(
-			new URL(
-				'../../../../migrations/0449-package-app-credential-needs.sql',
-				import.meta.url,
+	for (const migration of [
+		'0449-package-app-credential-needs.sql',
+		'0450-package-app-credential-needs-write-locks.sql',
+	]) {
+		db.exec(
+			readFileSync(
+				new URL(`../../../../migrations/${migration}`, import.meta.url),
+				'utf8',
 			),
-			'utf8',
-		),
-	)
+		)
+	}
 	const { kv, store } = createMemoryKvNamespace()
 	const put = vi.spyOn(kv, 'put')
 	const remove = vi.spyOn(kv, 'delete')
@@ -135,7 +137,7 @@ test('a stale refresh cannot take over a newer pending repair', async () => {
 				needs: old,
 				observedRevision,
 			}),
-		).rejects.toThrow('Credential-needs revision changed.')
+		).rejects.toThrow('A credential-needs write is in progress.')
 		const latest = await readPublishedCredentialNeedsRevision(artifact)
 		expect(latest).toMatchObject({
 			complete: 0,
@@ -144,10 +146,18 @@ test('a stale refresh cannot take over a newer pending repair', async () => {
 		await expect(
 			writePublishedCredentialNeeds({
 				...artifact,
+				needs: repaired,
+				observedRevision: latest,
+			}),
+		).rejects.toThrow('A credential-needs write is in progress.')
+		expect(await readPublishedCredentialNeedsRevision(artifact)).toEqual(latest)
+		await expect(
+			writePublishedCredentialNeeds({
+				...artifact,
 				needs: old,
 				observedRevision: latest,
 			}),
-		).rejects.toThrow('A different credential-needs revision is pending.')
+		).rejects.toThrow('A credential-needs write is in progress.')
 		expect(store.get(key)).toBe(JSON.stringify(old))
 	} finally {
 		resume.resolve()
@@ -157,6 +167,15 @@ test('a stale refresh cannot take over a newer pending repair', async () => {
 		db.prepare('SELECT complete FROM package_app_credential_needs').get(),
 	).toMatchObject({ complete: 1 })
 	expect(store.get(key)).toBe(JSON.stringify(repaired))
+	await expect(
+		writePublishedCredentialNeeds({
+			...artifact,
+			needs: old,
+			observedRevision,
+		}),
+	).rejects.toThrow('Credential-needs revision changed.')
+	await writePublishedCredentialNeeds({ ...artifact, needs: old })
+	expect(store.get(key)).toBe(JSON.stringify(old))
 })
 
 test('a revision lost during the legacy write is not reported as complete', async () => {
@@ -260,6 +279,49 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	})
 	expect(put).toHaveBeenCalledTimes(1)
 	expect(remove).not.toHaveBeenCalled()
+})
+
+test('reports a different pending payload without replacing the backfill revision', async () => {
+	const { db, env, repair, put, seedVersion } = setupBackfill()
+	const need = {
+		key: 'calendar',
+		provider: 'calendar',
+		description: 'Read calendar.',
+		multiple: false,
+	}
+	seedVersion(
+		'latest',
+		{ calendar: { description: need.description, supplier: 'publisher' } },
+		[need],
+	)
+	const artifact = {
+		env,
+		userId: 'owner',
+		sourceId: 'source',
+		publishedCommit: 'latest',
+	}
+	put.mockRejectedValueOnce(new Error('KV unavailable'))
+	await expect(
+		writePublishedCredentialNeeds({ ...artifact, needs: [need] }),
+	).rejects.toThrow('KV unavailable')
+	const pending = await readPublishedCredentialNeedsRevision(artifact)
+	expect(pending).toMatchObject({ complete: 0 })
+	for (const dryRun of [true, false]) {
+		await expect(repair(dryRun)).resolves.toMatchObject({
+			counts: { updated: 0, errors: 1, errorReasons: { pendingRevision: 1 } },
+		})
+	}
+	expect(await readPublishedCredentialNeedsRevision(artifact)).toEqual(pending)
+	expect(put).toHaveBeenCalledTimes(1)
+	await writePublishedCredentialNeeds({
+		...artifact,
+		needs: [need],
+		observedRevision: pending,
+	})
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 1, errors: 0 },
+	})
+	db.close()
 })
 
 test('retry repairs the D1 revision after KV supplier repair succeeds but completion fails', async () => {
