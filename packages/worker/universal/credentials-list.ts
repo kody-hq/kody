@@ -95,6 +95,7 @@ export type CredentialFillPlacementObservationView = {
 /** What the detail pane adds to a list row. Never a value. */
 export type AccountCredentialDetail = {
 	pinned?: { appSlug: string; canWrite: boolean }
+	memberOAuthAppSlug?: string
 	/**
 	 * True when the pane degraded before it learned whether this connection is
 	 * pinned to a team OAuth app, so Rename stays hidden.

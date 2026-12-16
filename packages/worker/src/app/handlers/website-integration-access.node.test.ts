@@ -465,6 +465,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 		)
 		expect(page.selected).toMatchObject({
 			id: credentialId,
+			memberOAuthAppSlug: 'github',
 		})
 	} finally {
 		pinnedLookup.mockRestore()
