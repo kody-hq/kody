@@ -169,7 +169,11 @@ async function seedGrant(input: {
  * one memory, one job, and one integration, and Use/Write/Delete on one secret.
  */
 async function setup() {
-	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec(`CREATE TABLE user_integrations (
+		id TEXT PRIMARY KEY, user_id TEXT NOT NULL, member_connection INTEGER NOT NULL DEFAULT 0, deleted_at TEXT
+	)`)
+	const db = createD1FromSqlite(sqlite)
 	await ensureOrgsTestSchema(db)
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const ownerSlug = `u${ownerId.slice(0, 8)}`

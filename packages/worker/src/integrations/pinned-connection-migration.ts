@@ -2,19 +2,14 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
 import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
+import { resealOAuthCredential } from '#worker/org-transfer/reencrypt.ts'
 import {
 	commitOrgAuditOutbox,
 	orgAuditOutboxInsertStatement,
 	planOrgAuditOutbox,
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
-import {
-	decryptUserOauthAccessToken,
-	decryptUserOauthRefreshToken,
-	encryptUserOauthAccessToken,
-	encryptUserOauthRefreshToken,
-	userIntegrationCredentialContext,
-} from '#worker/secrets/crypto.ts'
+import { userIntegrationCredentialContext } from '#worker/secrets/crypto.ts'
 import { pinnedConnectionManagePermissions } from './pinned-connection-grants.ts'
 import { isIntegrationNameTaken } from './repo.ts'
 
@@ -167,19 +162,19 @@ async function moveConnection(input: {
 		ownerIdFromStored(row.app_owner_id),
 		newName,
 	)
+	const reseal = (kind: 'access' | 'refresh', ciphertext: string | null) =>
+		ciphertext
+			? resealOAuthCredential({
+					env: input.env,
+					kind,
+					ciphertext,
+					fromContext: from,
+					toContext: to,
+				})
+			: null
 	const [access, refresh] = await Promise.all([
-		row.access_token_encrypted &&
-			decryptUserOauthAccessToken(
-				input.env,
-				row.access_token_encrypted,
-				from,
-			).then((token) => encryptUserOauthAccessToken(input.env, token, to)),
-		row.refresh_token_encrypted &&
-			decryptUserOauthRefreshToken(
-				input.env,
-				row.refresh_token_encrypted,
-				from,
-			).then((token) => encryptUserOauthRefreshToken(input.env, token, to)),
+		reseal('access', row.access_token_encrypted),
+		reseal('refresh', row.refresh_token_encrypted),
 	])
 	const now = new Date().toISOString()
 	const grantId = crypto.randomUUID()
