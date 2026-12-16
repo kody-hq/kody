@@ -577,6 +577,9 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 			'Turn off to stop routing work here without stopping the runner.',
 		)
 		await expect(servicePanel).toContainText('Runner is up to date.')
+		await expect(
+			servicePanel.getByTestId('desktop-machine-update-now'),
+		).toHaveCount(0)
 		const serviceMore = servicePanel.getByRole('button', {
 			name: 'More actions for this machine',
 		})
@@ -605,6 +608,9 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 			})
 			await serviceMore.click()
 			await expect(page.getByRole('menu')).toBeVisible()
+			await expect(
+				page.getByRole('menuitem', { name: 'Update runner now' }),
+			).toHaveCount(0)
 			await settled(page.getByRole('menu'))
 			await page.screenshot({
 				path: resolve(
@@ -616,6 +622,21 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 			await expect(page.getByRole('menu')).toHaveCount(0)
 		}
 		await page.emulateMedia({ colorScheme: 'light' })
+		await page.evaluate(async () => {
+			const [context] = window.fixture.setup.contexts
+			window.fixture.setup.contexts = [
+				{
+					...context,
+					client: {
+						...context.client,
+						latestVersion: '3.18.0',
+						outdated: true,
+					},
+				},
+			]
+			await window.refreshFixture()
+		})
+		await expect(servicePanel).toContainText('Outdated: 3.18.0 is out.')
 		await serviceMore.click()
 		await expect(page.getByRole('menuitem').last()).toBeVisible()
 		assert.deepEqual(await page.getByRole('menuitem').allTextContents(), [
@@ -640,12 +661,18 @@ createRoot(document.getElementById('root')).render(<QueryClientProvider client={
 		await page.evaluate(async () => {
 			const [context] = window.fixture.setup.contexts
 			window.fixture.setup.contexts = [
-				{ ...context, client: { ...context.client, latestVersion: null } },
+				{
+					...context,
+					client: { ...context.client, latestVersion: null, outdated: false },
+				},
 			]
 			await window.refreshFixture()
 		})
 		await expect(servicePanel).toContainText("Couldn't check for updates.")
 		await expect(servicePanel).not.toContainText('Runner is up to date.')
+		await expect(
+			servicePanel.getByTestId('desktop-machine-update-now'),
+		).toHaveCount(0)
 		await page.evaluate(async () => {
 			window.fixture.setup.contexts = []
 			await window.refreshFixture()

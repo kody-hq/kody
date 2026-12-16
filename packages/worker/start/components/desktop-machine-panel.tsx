@@ -118,7 +118,11 @@ export function DesktopMachinePanel({
 	const ready = Boolean(state?.supported && !state.blocked)
 	const status = machineStatus(state, pausedInKody)
 	const online = serverContext?.status === 'online'
-	const canUpdate = ready && Boolean(serverContext?.canControlDaemon) && online
+	const canUpdate =
+		ready &&
+		online &&
+		serverContext.canControlDaemon === true &&
+		serverContext.client?.outdated === true
 	const canReadLogs = ready && Boolean(serverContext?.canReadDaemonLogs)
 	const canManage = ready && panelAction.kind === 'manage'
 	const canForget = Boolean(state?.hasSetup)
