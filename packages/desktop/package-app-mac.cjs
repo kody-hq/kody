@@ -7,6 +7,11 @@ const registrationTool =
 	'/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
 const markerName = 'kody-package-app.json'
 
+function macHelperMarkerPath(executable) {
+	const bundle = bundlePath(executable)
+	return bundle && join(resources(bundle), markerName)
+}
+
 function bundlePath(executable) {
 	const macOS = dirname(executable)
 	const contents = dirname(macOS)
@@ -203,6 +208,7 @@ module.exports = {
 	bundlePath,
 	cloneMacHelper,
 	helperMarker,
+	macHelperMarkerPath,
 	macHelperCurrent,
 	ownsMacHelper,
 	preflightMacHelper,

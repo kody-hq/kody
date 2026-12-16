@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
 	env: {} as Env,
 	audit: vi.fn(),
 	authenticate: vi.fn(),
+	browserUser: vi.fn(),
 }))
 vi.mock('./request-env.ts', () => ({ getStartRequestEnv: () => state.env }))
 vi.mock('#worker/audit-log.ts', () => ({
@@ -18,8 +19,12 @@ vi.mock('#worker/api-tokens/service.ts', () => ({
 	getApiTokenIssuedAtMs: (record: { created_at: string }) =>
 		Date.parse(record.created_at),
 }))
+vi.mock('#app/authenticated-user.ts', () => ({
+	readAuthenticatedAppUser: state.browserUser,
+}))
 import { handleDesktopCliGrant } from '#app/desktop-cli-grant.ts'
 import {
+	createAuthCookie,
 	readParsedAuthSession,
 	setAuthSessionSecret,
 } from '#app/auth-session.ts'
@@ -30,6 +35,7 @@ const verifier = 'v'.repeat(43)
 beforeEach(async () => {
 	state.audit.mockReset().mockResolvedValue(undefined)
 	state.authenticate.mockReset()
+	state.browserUser.mockReset()
 	db = new DatabaseSync(':memory:')
 	db.exec(
 		readFileSync(
@@ -55,6 +61,16 @@ beforeEach(async () => {
 	db.exec(
 		'CREATE TABLE api_tokens (id TEXT, user_id TEXT, created_via TEXT, expires_at TEXT, revoked_at TEXT, rotated_at TEXT, deleted_at TEXT)',
 	)
+	for (const name of [
+		'0396-revoked-auth-sessions.sql',
+		'0457-desktop-package-app-grants.sql',
+	])
+		db.exec(
+			readFileSync(
+				new URL(`../../migrations/${name}`, import.meta.url),
+				'utf8',
+			),
+		)
 	db.prepare('INSERT INTO users (stable_user_id,email) VALUES (?,?)').run(
 		'a'.repeat(64),
 		'test@example.com',
@@ -74,6 +90,8 @@ beforeEach(async () => {
 	state.env = {
 		COOKIE_SECRET: 'test-only-secret-0123456789abcdef0123456789',
 		APP_DB: {
+			batch: async (statements: Array<{ run: () => Promise<unknown> }>) =>
+				Promise.all(statements.map((statement) => statement.run())),
 			prepare: (sql: string) => ({
 				bind: (...values: Array<string | number>) => ({
 					first: async () => db.prepare(sql).get(...values) ?? null,
@@ -232,6 +250,81 @@ test('cross-origin and non-JSON redemption fail before consuming a grant', async
 		(await redeem(undefined, { 'Content-Type': 'text/plain' })).status,
 	).toBe(400)
 	expect((await redeem()).status).toBe(204)
+	db.close()
+})
+
+async function issuePackageGrant() {
+	const personId = 'a'.repeat(64)
+	const sid = 'a'.repeat(32)
+	const issuedAt = Date.now() - 15 * 86_400_000
+	setAuthSessionSecret(state.env.COOKIE_SECRET)
+	const source = await createAuthCookie(
+		{
+			stableUserId: personId,
+			email: 'test@example.com',
+			rememberMe: true,
+		},
+		true,
+		issuedAt,
+		sid,
+	)
+	const body = {
+		kind: 'package-app-grant',
+		challenge: await desktopAuthHash(verifier),
+	}
+	state.browserUser.mockResolvedValue({ sessionUserId: personId })
+	const response = await redeem(body, { Cookie: source.split(';')[0]! })
+	expect(response.status).toBe(200)
+	const { code } = (await response.json()) as { code: string }
+	return { code, personId, sid, issuedAt, source, body }
+}
+
+test('package-app handoff issues a nonrenewable cookie in the same revocation family and never copies the source cookie', async () => {
+	const grant = await issuePackageGrant()
+	expect((await redeem({ code: grant.code, verifier })).status).toBe(400)
+	expect(
+		(
+			await redeem({
+				kind: 'package-app-session',
+				code: grant.code,
+				verifier: 'w'.repeat(43),
+			})
+		).status,
+	).toBe(400)
+	const redemption = { kind: 'package-app-session', code: grant.code, verifier }
+	const session = await redeem(redemption)
+	expect(session.status).toBe(204)
+	const cookie = session.headers.get('Set-Cookie')!
+	expect(cookie.split(';')[0]).not.toBe(grant.source.split(';')[0])
+	const parsed = await readParsedAuthSession(
+		new Request('https://kody.test', {
+			headers: { Cookie: cookie.split(';')[0]! },
+		}),
+	)
+	expect(parsed).toMatchObject({
+		issuedAt: grant.issuedAt,
+		sessionId: grant.sid,
+		desktopPackageApp: true,
+		setCookie: null,
+	})
+	expect(
+		(await redeem(grant.body, { Cookie: cookie.split(';')[0]! })).status,
+	).toBe(400)
+	expect((await redeem(redemption)).status).toBe(400)
+	db.close()
+})
+
+test('sign-out of the source session invalidates an unredeemed helper grant', async () => {
+	const grant = await issuePackageGrant()
+	db.prepare('INSERT INTO revoked_auth_sessions VALUES (?, ?, ?)').run(
+		grant.personId,
+		grant.sid,
+		Date.now() + 60_000,
+	)
+	expect(
+		(await redeem({ kind: 'package-app-session', code: grant.code, verifier }))
+			.status,
+	).toBe(400)
 	db.close()
 })
 

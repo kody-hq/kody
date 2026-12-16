@@ -27,6 +27,7 @@ const appTablesWithSeparateLifecycles = [
 	// Auth, guest, and opt-in email flows own these independently of account data targets.
 	'auth_ceremony_nonces',
 	'desktop_login_grants',
+	'desktop_package_app_grants',
 	'guest_accounts',
 	'guest_claim_codes',
 	'marketing_consent_outbox',

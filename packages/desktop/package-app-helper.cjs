@@ -1,0 +1,294 @@
+const { dirname, join } = require('node:path')
+const { openInBrowser } = require('./app-links.cjs')
+const { appOrigin } = require('./navigation.cjs')
+const { preflightMacHelper } = require('./package-app-mac.cjs')
+const {
+	packageAppKey,
+	parsePackageAppLink,
+} = require('./package-app-links.cjs')
+const { connectNativeHelper, profilePath } = require('./package-app-native.cjs')
+const { PackageAppStore, packageAppStorePath } = require('./package-apps.cjs')
+const { createPackageAppWindows } = require('./package-app-windows.cjs')
+const { permissionLabels } = require('./package-app-permissions.cjs')
+const { signInPackageApp } = require('./package-app-session.cjs')
+const { createTrayIcon } = require('./tray-icon.cjs')
+
+async function startPackageAppHelper({
+	electron,
+	executable,
+	markerPath,
+	fs,
+	run,
+}) {
+	const {
+		app,
+		BrowserWindow,
+		Menu,
+		dialog,
+		globalShortcut,
+		ipcMain,
+		nativeImage,
+		nativeTheme,
+		screen,
+		session,
+		shell,
+		Tray,
+	} = electron
+	const userData = app.getPath('userData')
+	const link = parsePackageAppLink(
+		JSON.parse(fs.readFileSync(markerPath, 'utf8'))?.link,
+	)
+	if (link?.path !== '/')
+		throw new Error('The package app bundle identity is invalid.')
+	const installed = new PackageAppStore({
+		path: packageAppStorePath(userData),
+		fs,
+	}).get(link.owner, link.packageName)
+	if (!installed) throw new Error('This package app is not installed.')
+	const profile = profilePath(userData, installed)
+	fs.mkdirSync(profile, { recursive: true, mode: 0o700 })
+	app.setPath('userData', profile)
+	app.setPath('sessionData', profile)
+	app.setName(installed.name)
+	if (!app.requestSingleInstanceLock()) {
+		app.quit()
+		return
+	}
+	const preflight = await preflightMacHelper(executable, {
+		fs: fs.promises,
+		run: async (...args) => (await run(...args)).stdout,
+	})
+	if (preflight.mode !== 'package-app') {
+		app.exit(0)
+		return
+	}
+	const { marker } = preflight
+
+	let record = installed
+	let apps
+	let peer
+	let stopping = false
+	let open = Promise.resolve()
+	let ready = false
+	let finishStarting
+	const started = new Promise((resolve) => {
+		finishStarting = resolve
+	})
+	function updateMenu() {
+		const window = BrowserWindow.getFocusedWindow()
+		const permissions = apps?.menuFor(window)
+		const publisher = apps?.publisherMenuFor(window)
+		Menu.setApplicationMenu(
+			Menu.buildFromTemplate([
+				{ role: 'appMenu' },
+				...(permissions ? [permissions] : []),
+				...(publisher ? [publisher] : []),
+				{ role: 'editMenu' },
+				{ role: 'viewMenu' },
+				{ role: 'windowMenu' },
+			]),
+		)
+	}
+	function focus() {
+		if (ready && !stopping) void apps.openNativeApp(record, { path: '/' })
+	}
+	app.on('second-instance', focus)
+	app.on('activate', focus)
+	app.on('browser-window-focus', updateMenu)
+	app.on('window-all-closed', () => {})
+
+	await app.whenReady()
+	const appSession = session.fromPartition('persist:kody')
+	const clearAuth = () => appSession.clearStorageData({ storages: ['cookies'] })
+	let signingIn
+	const request = (method, input) => peer.request(method, input)
+	const send = (method, input) =>
+		void request(method, input).catch((error) =>
+			console.warn(`Package app settings could not be saved: ${error.message}`),
+		)
+	const store = {
+		get(owner, name) {
+			return owner === record.owner && name === record.packageName
+				? record
+				: null
+		},
+		list: () => [record],
+		put(next) {
+			const { menuBar, startAtLogin } = next
+			const settings = {
+				...(menuBar !== record.menuBar ? { menuBar } : {}),
+				...(startAtLogin !== record.startAtLogin ? { startAtLogin } : {}),
+			}
+			record = { ...record, ...settings }
+			send('settings', settings)
+			return record
+		},
+		setBounds(_owner, _name, bounds) {
+			record = { ...record, bounds }
+			send('bounds', bounds)
+		},
+		setPermission(_owner, _name, origin, kind, state) {
+			record = {
+				...record,
+				permissions: {
+					...record.permissions,
+					[origin]: { ...record.permissions?.[origin], [kind]: state },
+				},
+			}
+			send('permission', { origin, kind, state })
+		},
+	}
+	apps = createPackageAppWindows({
+		BrowserWindow,
+		dialog,
+		store,
+		Tray,
+		nativeImage,
+		globalShortcut,
+		screen,
+		fs: fs.promises,
+		kodyOrigin: appOrigin,
+		launcherContext: {},
+		preload: join(__dirname, 'package-app-preload.cjs'),
+		async askPermission(installed, origin, kind) {
+			const { response } = await dialog.showMessageBox({
+				type: 'question',
+				buttons: ['Allow', 'Don’t Allow'],
+				defaultId: 0,
+				cancelId: 1,
+				message: `${installed.name} wants to: ${permissionLabels[kind]}`,
+				detail: `${origin}\n\nChange this any time from the App menu.`,
+			})
+			return response === 0
+		},
+		setBadge: (count) => app.setBadgeCount(count),
+		menuChanged: updateMenu,
+		trayIcon() {
+			const icon = nativeImage.createFromPath(
+				join(dirname(app.getAppPath()), 'AppIcon.icns'),
+			)
+			return icon.isEmpty()
+				? createTrayIcon(nativeImage, nativeTheme)
+				: icon.resize({ width: 18, height: 18 })
+		},
+		setStartAtLogin: () => send('login'),
+		openBrowser: (url) =>
+			openInBrowser(url, { app, shell }).catch((error) =>
+				dialog.showErrorBox('Could not open link', error.message),
+			),
+		installAllowed: async (owner) => {
+			const response = await appSession.fetch(
+				`${appOrigin}/session?org=${encodeURIComponent(owner)}`,
+				{
+					credentials: 'include',
+					redirect: 'error',
+					cache: 'no-store',
+					signal: AbortSignal.timeout(10_000),
+				},
+			)
+			if (!response.ok) return false
+			const result = await response.json()
+			return (
+				result.session?.featureFlags?.['desktop-install-package-apps'] === true
+			)
+		},
+		remoteUninstall: () => request('uninstall'),
+		async remoteRename(name) {
+			const renamed = await request('rename', name)
+			if (renamed) {
+				record = renamed
+				app.setName(renamed.name)
+			}
+			updateMenu()
+		},
+	})
+	ipcMain.on('kody:package-app-bridge', (event, origin) => {
+		event.returnValue =
+			apps.bridgeAllowed(event.sender, event.senderFrame, origin) === true
+	})
+	ipcMain.handle('kody:package-app', (event, action, ...args) =>
+		apps.call(event.sender, event.senderFrame, action, args),
+	)
+	appSession.setPermissionRequestHandler(
+		(contents, permission, callback, details) => {
+			void Promise.resolve(
+				apps.permissionRequest(contents, permission, details),
+			).then(
+				(allowed) => callback(allowed === true),
+				() => callback(false),
+			)
+		},
+	)
+	appSession.setPermissionCheckHandler(
+		(contents, permission, origin) =>
+			apps.permissionCheck(contents, permission, origin) === true,
+	)
+	const connected = await connectNativeHelper({
+		userData,
+		app: installed,
+		host: marker.host,
+		async handle(method, input) {
+			if (method === 'stop') {
+				stopping = true
+				await signingIn
+				await clearAuth()
+				setImmediate(() => app.quit())
+				return
+			}
+			if (
+				method !== 'open' ||
+				packageAppKey(input.app.owner, input.app.packageName) !==
+					packageAppKey(link.owner, link.packageName)
+			)
+				throw new Error('Invalid package app request.')
+			open = open
+				.catch(() => {})
+				.then(async () => {
+					await started
+					if (stopping) return
+					record = input.app
+					await apps.openNativeApp(record, input.launch)
+				})
+			return open
+		},
+	})
+	peer = connected.peer
+	record = connected.value
+	app.setName(record.name)
+	peer.onClose(() => {
+		stopping = true
+		void Promise.resolve(signingIn)
+			.then(clearAuth)
+			.finally(() => app.quit())
+			.catch(() => {})
+	})
+	app.on('will-quit', () => peer.close())
+	await clearAuth()
+	signingIn = signInPackageApp({
+		origin: appOrigin,
+		requestGrant: (challenge) => request('grant', challenge),
+		session: appSession,
+		fetch: globalThis.fetch,
+	}).catch(() => {
+		// Public apps still work signed out. Private apps show the normal retry UI.
+	})
+	await signingIn
+	if (stopping) return
+	const launches = await request('launches')
+	try {
+		if (stopping) return
+		await apps.openNativeApp(record, {
+			path: '/',
+			hidden: true,
+			background: true,
+		})
+		for (const launch of launches.length ? launches : [{ path: '/' }])
+			await apps.openNativeApp(record, launch)
+		ready = true
+		updateMenu()
+	} finally {
+		finishStarting()
+	}
+}
+
+module.exports = { startPackageAppHelper }

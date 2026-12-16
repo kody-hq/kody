@@ -3,6 +3,8 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { readFileSync } = require('node:fs')
 const { runInNewContext } = require('node:vm')
+const { createRequire } = require('node:module')
+const requireFromMain = createRequire(require.resolve('../main.cjs'))
 
 function fixture(platform = 'darwin', background = false) {
 	const windows = []
@@ -233,13 +235,17 @@ function fixture(platform = 'darwin', background = false) {
 		},
 	}
 	const context = {
-		require: (name) => (name in mocks ? mocks[name] : require(name)),
+		require: (name) => (name in mocks ? mocks[name] : requireFromMain(name)),
 		process: { platform, argv: [], env: {}, execPath: '/kody' },
 		__dirname: require('node:path').join(__dirname, '..'),
 		URL,
 		AbortSignal,
 	}
-	runInNewContext(readFileSync(require.resolve('../main.cjs'), 'utf8'), context)
+	const source = readFileSync(require.resolve('../main.cjs'), 'utf8')
+	runInNewContext(
+		`(function () { ${source}\nObject.assign(this, { showApp, newWindow }) }).call(this)`,
+		context,
+	)
 	return {
 		app,
 		windows,

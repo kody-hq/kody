@@ -22,12 +22,17 @@ Installing a package app:
   links open in the default browser; unsupported destinations are blocked. Page
   calls to `window.open` open eligible links in the system browser instead of
   creating an Electron window ([window-open handler](package-app-windows.cjs)).
-- Creates a launcher that opens `kody://app/<owner>/<package>`: an `.app` in
-  `~/Applications/Kody Apps/` on macOS, a Start Menu shortcut in `Kody Apps`
-  with its own AppUserModelID on Windows, and a `.desktop` entry on Linux. Linux
-  uses `$XDG_DATA_HOME/applications` when `XDG_DATA_HOME` is an absolute path
-  and `~/.local/share/applications` otherwise. The launcher opens the app window
-  rather than the dashboard.
+- On macOS, installs a native `.app` in `~/Applications/Kody Apps/` with its own
+  process, Dock icon and badge, and Cmd-Tab and App Exposé entries. Kody hands
+  off sign-in with a one-time code rather than copying its cookies. Kody remains
+  the `kody://` handler and forwards links to the installed app. It regenerates
+  helpers after an update and removes the helper and its local profile when you
+  uninstall.
+- On Windows and Linux, creates a launcher that opens
+  `kody://app/<owner>/<package>` without the dashboard: a Windows Start Menu
+  shortcut in `Kody Apps` with its own AppUserModelID, or a Linux `.desktop`
+  entry. Linux uses `$XDG_DATA_HOME/applications` when `XDG_DATA_HOME` is an
+  absolute path, and `~/.local/share/applications` otherwise.
 - Uses the publisher's desktop display name or listing name when available. If
   neither is available, the app can supply a name in a same-origin web manifest;
   Kody uses a readable slug until the app loads. Launchers that would otherwise
