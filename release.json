@@ -1,12 +1,12 @@
 {
-	"commit": "f351a398798fe26a7bc4341fd5c0c767ea1cfea0",
+	"commit": "ccf907d15d1d0b6e12d5bbb024c16f15eaaa2405",
 	"versions": {
-		"platform": "80fc04af-1d00-42d4-9881-a70011f82256",
-		"runtime": "616de5d2-1246-4cc5-952a-9f8c8b4b27be",
-		"origin": "146bd731-2c1c-4fbd-a694-3237d4b5bba7"
+		"platform": "2eab0c2f-8c18-43b4-85e1-e8b0aca7dc28",
+		"runtime": "94e7e8ce-b823-4fdd-9d88-630cfe2c10c9",
+		"origin": "044f414c-762e-46f2-b11a-67b9ec6edafb"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "7d211f39936a529021181bdec1de310f266ba7f8:0448-package-merge-request-upstream-absorb.sql",
+		"packages/worker/migrations": "4c40baa4afa05b6533b5785af2c9acd9d2d3814b:0450-package-app-credential-needs-write-locks.sql",
 		"packages/jobs-worker/migrations": "2913d019b7449cdf63e2faa0df50d506382fa59e:0008-retire-once-job-schedules.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
