@@ -8,10 +8,15 @@ import { publicAsset } from '../public-assets.ts'
  * - Markdown is parsed with TanStack Markdown's parser; its HTML renderer is never
  *   used. Output is built exclusively from JSX text and an allowlist of token
  *   types, so every string goes through the framework's escaping.
- * - Raw HTML tokens (block and inline) are rendered as escaped literal text,
- *   never as markup. First-party guides (`linkPolicy: 'first-party'`) may
- *   additionally emit standalone section anchors, allowlisted `<details>` /
- *   `<summary>`, GitHub-style
+ * - Raw HTML tokens (block and inline) pass through a strict allowlist HTML
+ *   sanitizer (`markdown-html.tsx`) that parses into an AST and emits React
+ *   JSX directly (never `innerHTML` or raw HTML strings). Only GitHub-style
+ *   safe formatting, headings (demoted via `headingOffset`), links, images,
+ *   tables, details/summary, lists, and safe `align`/`width`/`height`
+ *   attributes are emitted. Scripts, styles, event handlers, iframes, forms,
+ *   objects, embeds, svg/math, and unsafe URLs are stripped. First-party
+ *   guides (`linkPolicy: 'first-party'`) may additionally emit standalone
+ *   section anchors, allowlisted `<details>` / `<summary>`, GitHub-style
  *   `> [!TIP]` callouts, `> [!WATCH]` YouTube figures (validated video
  *   id, privacy-enhanced embed, click to play), and `> [!DIAGRAM] <id>`
  *   figures drawn from a fixed first-party registry. Untrusted markdown
@@ -85,6 +90,10 @@ import {
 } from '#universal/styles/style-primitives.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Checkbox } from './choice-controls.tsx'
+import {
+	pickMarkdownHtmlSlotTag,
+	renderSanitizedMarkdownHtml,
+} from './markdown-html.tsx'
 
 const allowedLinkProtocols = new Set(['http:', 'https:', 'mailto:'])
 
@@ -292,29 +301,36 @@ function resolveMarkdownImageSrc(
 }
 
 function renderLink(
-	key: number,
+	key: number | string,
 	href: string,
 	children: ReactNode,
 	options: ResolvedRenderOptions,
+	title?: string,
 ): ReactNode {
 	const resolved = resolveMarkdownLink(href, options)
 	if (!resolved) return <span key={key}>{children}</span>
 	if (resolved.fragment) {
 		return (
-			<a key={key} href={resolved.href}>
+			<a key={key} href={resolved.href} title={title}>
 				{children}
 			</a>
 		)
 	}
 	if (!resolved.external) {
 		return (
-			<SiteLink key={key} href={resolved.href}>
+			<SiteLink key={key} href={resolved.href} title={title}>
 				{children}
 			</SiteLink>
 		)
 	}
 	return (
-		<a key={key} href={resolved.href} target="_blank" rel={options.linkRel}>
+		<a
+			key={key}
+			href={resolved.href}
+			target="_blank"
+			rel={options.linkRel}
+			title={title}
+		>
 			{children}
 		</a>
 	)
@@ -330,7 +346,7 @@ function renderTableCell(
 	const Tag = tag
 	return (
 		<Tag key={key} css={align ? { textAlign: align } : undefined}>
-			{renderTokens(cell.children, options)}
+			{renderTokens(cell.children, options, true)}
 		</Tag>
 	)
 }
@@ -374,7 +390,7 @@ function renderToken(
 				6,
 			)
 			const Tag = `h${level}` as 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
-			const children = renderTokens(token.children, options)
+			const children = renderTokens(token.children, options, true)
 			if (!options.headingIds) {
 				return <Tag key={key}>{children}</Tag>
 			}
@@ -394,7 +410,7 @@ function renderToken(
 			)
 		}
 		case 'paragraph':
-			return <p key={key}>{renderTokens(token.children, options)}</p>
+			return <p key={key}>{renderTokens(token.children, options, true)}</p>
 		case 'blockquote': {
 			if (options.linkPolicy === 'first-party') {
 				const watch = parseDocWatchBlock(markdownBlockText(token.children))
@@ -478,7 +494,7 @@ function renderToken(
 					{item.children.map((child, childIndex) =>
 						child.type === 'paragraph' && !listToken.loose ? (
 							<span key={childIndex}>
-								{renderTokens(child.children, options)}
+								{renderTokens(child.children, options, true)}
 							</span>
 						) : (
 							renderToken(child, childIndex, options)
@@ -559,11 +575,13 @@ function renderToken(
 				</section>
 			)
 		case 'strong':
-			return <strong key={key}>{renderTokens(token.children, options)}</strong>
+			return (
+				<strong key={key}>{renderTokens(token.children, options, true)}</strong>
+			)
 		case 'emphasis':
-			return <em key={key}>{renderTokens(token.children, options)}</em>
+			return <em key={key}>{renderTokens(token.children, options, true)}</em>
 		case 'strike':
-			return <del key={key}>{renderTokens(token.children, options)}</del>
+			return <del key={key}>{renderTokens(token.children, options, true)}</del>
 		case 'inlineCode':
 			return <code key={key}>{token.value}</code>
 		case 'break':
@@ -572,7 +590,7 @@ function renderToken(
 			return renderLink(
 				key,
 				token.href,
-				renderTokens(token.children, options),
+				renderTokens(token.children, options, true),
 				options,
 			)
 		case 'image': {
@@ -602,14 +620,17 @@ function renderToken(
 				options.linkPolicy === 'first-party' &&
 				markdownSectionAnchor(token.value)
 			if (anchor) return <span key={key} id={anchor} aria-hidden="true" />
-			// Comment-only tokens carry author/agent notes (guides embed agent
-			// steering in HTML comments); showing them as literal text would
-			// leak scaffolding into the page, so they render as nothing under
-			// every policy. Other raw HTML stays escaped literal text so
-			// authors see their markup but it never becomes part of the
-			// document.
 			if (isHtmlCommentOnly(token.value)) return null
-			return token.value
+			return renderSanitizedMarkdownHtml(token.value, 'kody-md-slot', {
+				headingOffset: options.headingOffset,
+				blogImages: options.blogImages,
+				resolveImageSrc: (src) => resolveMarkdownImageSrc(src, options),
+				renderLink: (linkKey, href, children, title) =>
+					renderLink(linkKey, href, children, options, title),
+				isAllowedLink: (href) => Boolean(resolveMarkdownLink(href, options)),
+				renderSlot: () => null,
+				inlineOnly: token.type === 'inlineHtml',
+			})
 		}
 		case 'text':
 			return decodeMarkdownText(token.value)
@@ -618,12 +639,66 @@ function renderToken(
 	}
 }
 
+function isRawHtmlToken(
+	token: MarkdownNode,
+	options: ResolvedRenderOptions,
+): token is Extract<MarkdownNode, { type: 'html' | 'inlineHtml' }> {
+	if (token.type !== 'html' && token.type !== 'inlineHtml') return false
+	if (
+		token.type === 'html' &&
+		options.linkPolicy === 'first-party' &&
+		markdownSectionAnchor(token.value)
+	) {
+		return false
+	}
+	return true
+}
+
 function renderTokens(
 	tokens: Array<MarkdownNode> | undefined,
 	options: ResolvedRenderOptions,
+	inlineOnly = false,
 ): Array<ReactNode> {
 	if (!tokens) return []
-	return tokens.map((token, index) => renderToken(token, index, options))
+	const htmlParts: Array<string> = []
+	for (const token of tokens) {
+		if (isRawHtmlToken(token, options)) {
+			htmlParts.push(token.value)
+		}
+	}
+	if (htmlParts.length === 0) {
+		return tokens.map((token, index) => renderToken(token, index, options))
+	}
+
+	const slotTag = pickMarkdownHtmlSlotTag(htmlParts)
+	let combined = ''
+	for (let index = 0; index < tokens.length; index++) {
+		const token = tokens[index]!
+		if (isRawHtmlToken(token, options)) {
+			combined += token.value
+		} else {
+			combined += `<${slotTag} data-i="${index}"></${slotTag}>`
+		}
+	}
+
+	return renderSanitizedMarkdownHtml(combined, slotTag, {
+		headingOffset: options.headingOffset,
+		blogImages: options.blogImages,
+		resolveImageSrc: (src) => resolveMarkdownImageSrc(src, options),
+		renderLink: (linkKey, href, children, title) =>
+			renderLink(linkKey, href, children, options, title),
+		isAllowedLink: (href) => Boolean(resolveMarkdownLink(href, options)),
+		renderSlot: (slotIndex, key) => {
+			const token = tokens[slotIndex]
+			if (!token) return null
+			return renderToken(
+				token,
+				typeof key === 'number' ? key : slotIndex,
+				options,
+			)
+		},
+		inlineOnly,
+	})
 }
 
 function takeFence(

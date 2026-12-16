@@ -29,7 +29,7 @@ test('first-party standalone section anchors render without allowing arbitrary H
 	expect(await renderMarkdown(markdown)).not.toContain('<span id="old-heading"')
 })
 
-test('markdown safety escapes raw HTML, never emits images, and drops unsafe links', async () => {
+test('markdown safety sanitizes raw HTML, blocks unsafe images, and drops unsafe links', async () => {
 	const html = await renderMarkdown(
 		[
 			'<script>alert(1)</script>',
@@ -53,10 +53,11 @@ test('markdown safety escapes raw HTML, never emits images, and drops unsafe lin
 	)
 
 	expect(html).not.toContain('<script')
+	expect(html).not.toContain('alert(1)')
 	expect(html).not.toContain('<img')
 	expect(html).not.toContain('<iframe')
-	expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
-	// Comment-only HTML (guide agent notes) renders as nothing — it must not
+	expect(html).not.toContain('onerror')
+	// Comment-only HTML (guide agent notes) renders as nothing so it does not
 	// leak into the page as literal text.
 	const withComments = await renderMarkdown(
 		'before\n\n<!--\nagent notes: hidden\n-->\n\nafter <!-- inline note --> end',
@@ -66,7 +67,9 @@ test('markdown safety escapes raw HTML, never emits images, and drops unsafe lin
 	expect(withComments).not.toContain('agent notes')
 	expect(withComments).not.toContain('inline note')
 	expect(withComments).not.toContain('&lt;!--')
-	expect(html).toContain('&lt;img src=')
+	expect(html).toContain(
+		'<a href="https://evil.example/x.png" target="_blank" rel="noopener noreferrer nofollow ugc">https://evil.example/x.png</a>',
+	)
 	expect(html).toContain(
 		'<a href="https://img.example/badge.svg" target="_blank" rel="noopener noreferrer nofollow ugc">badge</a>',
 	)
@@ -258,7 +261,7 @@ test('same-page fragment links render as plain anchors under any link policy', a
 	}
 })
 
-test('first-party guides render tip callouts and details; untrusted markdown stays escaped', async () => {
+test('first-party guides render tip callouts and details; untrusted details sanitize unsafe attributes', async () => {
 	const markdown = [
 		'> [!TIP]',
 		'> Prefer a [fork](/docs/package-lifecycle) for most use cases.',
@@ -297,16 +300,17 @@ test('first-party guides render tip callouts and details; untrusted markdown sta
 	)
 	expect(firstParty).toContain('<strong>Fork</strong>')
 	expect(firstParty).toContain('<strong>Share</strong>')
-	expect(firstParty).toContain('&lt;details onclick=&quot;alert(1)&quot;&gt;')
-	expect(firstParty).not.toContain('<details onclick')
+	expect(firstParty).not.toContain('onclick')
+	expect(firstParty).not.toContain('alert(1)')
 
 	const untrusted = await renderMarkdown(markdown)
 	expect(untrusted).toContain('<blockquote>')
 	expect(untrusted).toContain('[!TIP]')
 	expect(untrusted).not.toContain('data-doc-callout')
-	expect(untrusted).not.toContain('<details')
-	expect(untrusted).toContain('&lt;details')
-	expect(untrusted).toContain('&lt;summary')
+	expect(untrusted).toContain('<details')
+	expect(untrusted).toContain('<summary>Bad</summary>')
+	expect(untrusted).not.toContain('onclick')
+	expect(untrusted).not.toContain('alert(1)')
 })
 
 test('first-party watch blocks render a lite youtube player; untrusted markdown stays a quote', async () => {
@@ -452,4 +456,197 @@ test('markdown renders footnote text and links', async () => {
 	expect(html).toContain('Supporting evidence.')
 	expect(html).toContain('aria-label="Footnotes"')
 	expect(html).toMatch(/href="#markdown-footnote-[^"]+"/)
+})
+
+test('centered HTML block README markup renders safely with CSP-compatible centering', async () => {
+	const readme = [
+		'<div align="center">',
+		'  <h1 align="center"><a href="https://example.app">SampleApp</a></h1>',
+		'  <strong align="center">',
+		'    Express gratitude and send nice notes',
+		'  </strong>',
+		'  <p>',
+		'    Gratitude is an important part of a healthy relationship.',
+		'  </p>',
+		'</div>',
+	].join('\n')
+
+	const html = await renderToString(
+		jsx('div', {
+			children: renderMarkdownNodes(readme, { headingOffset: 1 }),
+		}),
+	)
+
+	expect(html).not.toContain('&lt;div')
+	expect(html).not.toContain('&lt;h1')
+	expect(html).not.toContain('style=')
+	expect(html).toContain('data-markdown-align="center"')
+	expect(html).toContain('text-align:center')
+	expect(html).toContain('margin-inline:auto')
+	expect(html).toContain('<h2 data-markdown-align="center"')
+	expect(html).not.toContain('<h1')
+	expect(html).toContain(
+		'<a href="https://example.app/" target="_blank" rel="noopener noreferrer nofollow ugc">SampleApp</a>',
+	)
+	expect(html).toContain('<strong data-markdown-align="center"')
+	expect(html).toContain('Express gratitude and send nice notes')
+	expect(html).toContain(
+		'Gratitude is an important part of a healthy relationship.',
+	)
+})
+
+test('sanitized HTML supports GitHub-style formatting, tables, lists, details, images, and markdown inside HTML', async () => {
+	const tinyPng =
+		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+	const markdown = [
+		'Inline <b>bold</b>, <i>italic</i>, <s>strike</s>, <del>del</del>, <kbd>Ctrl</kbd>+<kbd>K</kbd>, H<sub>2</sub>O, x<sup>2</sup>, <code>x</code>, <br/>next.',
+		'',
+		'<div align="right">',
+		'',
+		'## Markdown heading inside div',
+		'',
+		'</div>',
+		'',
+		'<details open>',
+		'<summary>More details</summary>',
+		'',
+		'- **Item** one',
+		'',
+		'</details>',
+		'',
+		'<table width="100%"><tr><th align="center" colspan="2">Header</th></tr><tr><td width="120" height="40">Cell</td><td><img src="./poster.png" alt="Poster" width="320" height="180" /></td></tr></table>',
+		'',
+		`<img src="${tinyPng}" alt="Pixel" width="16" height="16" />`,
+		'',
+		'<ol start="3"><li>Third</li></ol><dl><dt>Term</dt><dd>Def</dd></dl>',
+		'',
+		'<pre><code>const n = 1</code></pre>',
+		'',
+		'<blockquote><p>Quoted</p></blockquote>',
+	].join('\n')
+
+	const html = await renderToString(
+		jsx('div', {
+			children: renderMarkdownNodes(markdown, {
+				headingOffset: 1,
+				imageBaseHref: '/@owner/pkg/assets',
+			}),
+		}),
+	)
+
+	expect(html).toContain('<b>bold</b>')
+	expect(html).toContain('<i>italic</i>')
+	expect(html).toContain('<s>strike</s>')
+	expect(html).toContain('<del>del</del>')
+	expect(html).toContain('<kbd>Ctrl</kbd>+<kbd>K</kbd>')
+	expect(html).toContain('H<sub>2</sub>O')
+	expect(html).toContain('x<sup>2</sup>')
+	expect(html).toContain('<br/>')
+	expect(html).toContain('data-markdown-align="right"')
+	expect(html).toContain('text-align:right')
+	expect(html).toContain('<h3>Markdown heading inside div</h3>')
+	expect(html).toContain('<details open=""')
+	expect(html).toContain('<summary>More details</summary>')
+	expect(html).toContain('<strong>Item</strong>')
+	expect(html).toContain('data-markdown-table=""')
+	expect(html).toContain('<table width="100%">')
+	expect(html).toMatch(/colspan="2"/i)
+	expect(html).toContain('<td width="120" height="40">Cell</td>')
+	expect(html).toContain(
+		'<img src="/@owner/pkg/assets/poster.png" alt="Poster" width="320" height="180"/>',
+	)
+	expect(html).toContain(
+		`<img src="${tinyPng}" alt="Pixel" width="16" height="16"/>`,
+	)
+	expect(html).toContain('<ol start="3"><li>Third</li></ol>')
+	expect(html).toContain('<dl><dt>Term</dt><dd>Def</dd></dl>')
+	expect(html).toContain('<pre><code>const n = 1</code></pre>')
+	expect(html).toContain('<blockquote><p>Quoted</p></blockquote>')
+})
+
+test('HTML sanitizer strips XSS payloads: scripts, handlers, unsafe URLs, svg/math, styles, forms, and malformed tags', async () => {
+	const payloads = [
+		'<script>alert(1)</script>',
+		'<SCRIPT SRC="https://evil.example/x.js"></SCRIPT>',
+		'<script>if (a < b) alert(2)</script>',
+		'<img src="./a.png" onerror="alert(3)" onload=alert(4)>',
+		'<div onclick="alert(5)" onmouseover=\'alert(6)\' onfocus=alert(7)>Safe text</div>',
+		'<a href="javascript:alert(8)">js-link</a>',
+		'<a href="JaVaScRiPt:alert(9)">mixed-js</a>',
+		'<a href="java&#x09;script:alert(10)">tab-js</a>',
+		'<a href="&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&#58;alert(11)">entity-js</a>',
+		'<a href="vbscript:msgbox(12)">vbs-link</a>',
+		'<a href="data:text/html,<script>alert(13)</script>">data-html-link</a>',
+		'<img src="data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMTQpLz4=" alt="svg-data">',
+		'<img src="data:text/html;base64,PHNjcmlwdD5hbGVydCgxNSk8L3NjcmlwdD4=" alt="html-data">',
+		'<svg onload="alert(16)"><script>alert(17)</script></svg>',
+		'<svg><svg></svg><script>alert(18)</script></svg>',
+		'<svg><desc><![CDATA[</desc><script>alert(19)</script>]]></svg>',
+		'<math><mtext><img src=x onerror=alert(20)></mtext></math>',
+		'<math><mi><svg><script>alert(21)</script></svg></mi></math>',
+		'<style>body{display:none}</style>',
+		'<div style="background:url(javascript:alert(22))">styled</div>',
+		'<p align="center;background:red">bad-align</p>',
+		'<img src="./a.png" width="100;background:red" height="calc(100px)">',
+		'<iframe src="https://evil.example">frame-body</iframe>',
+		'<form action="https://evil.example"><input name="pw"><button>Go</button></form>',
+		'<object data="https://evil.example/a.swf">obj</object>',
+		'<embed src="https://evil.example/a.swf">',
+		'<base href="https://evil.example/">',
+		'<meta http-equiv="refresh" content="0;url=https://evil.example/">',
+		'<link rel="stylesheet" href="https://evil.example/x.css">',
+		'<template><script>alert(23)</script></template>',
+		'<<script>alert(24)</script>',
+		'<scr<script>ipt>alert(25)</scr</script>ipt>',
+		'<a href="https://example.com/@mallory/packages/app">user-scope</a>',
+		'<a href="https://example.com/outer"><a href="https://example.com/inner">nested</a></a>',
+		'<kody-md-slot data-i="0"></kody-md-slot>',
+	]
+
+	const html = await renderToString(
+		jsx('div', {
+			children: renderMarkdownNodes(payloads.join('\n\n'), {
+				imageBaseHref: '/@owner/pkg/assets',
+			}),
+		}),
+	)
+
+	expect(html).not.toContain('<script')
+	expect(html).not.toContain('alert(')
+	expect(html).not.toContain('msgbox(')
+	expect(html).not.toContain('onerror')
+	expect(html).not.toContain('onload')
+	expect(html).not.toContain('onclick')
+	expect(html).not.toContain('onmouseover')
+	expect(html).not.toContain('onfocus')
+	expect(html).not.toContain('javascript:')
+	expect(html).not.toContain('vbscript:')
+	expect(html).not.toContain('data:text/html')
+	expect(html).not.toContain('data:image/svg+xml')
+	expect(html).not.toContain('<svg')
+	expect(html).not.toContain('<math')
+	expect(html).not.toContain('body{display:none}')
+	expect(html).not.toContain('style=')
+	expect(html).not.toContain('background:red')
+	expect(html).not.toContain('calc(100px)')
+	expect(html).not.toContain('<iframe')
+	expect(html).not.toContain('frame-body')
+	expect(html).not.toContain('<form')
+	expect(html).not.toContain('<input')
+	expect(html).not.toContain('<button')
+	expect(html).not.toContain('<object')
+	expect(html).not.toContain('<embed')
+	expect(html).not.toContain('<base')
+	expect(html).not.toContain('<meta')
+	expect(html).not.toContain('rel="stylesheet"')
+	expect(html).not.toContain('evil.example/x.css')
+	expect(html).not.toContain('<template')
+	expect(html).not.toContain('@mallory')
+	expect(html).not.toContain('<kody-md-slot')
+	// Benign text inside sanitized elements stays visible.
+	expect(html).toContain('Safe text')
+	expect(html).toContain('styled')
+	expect(html).toContain('bad-align')
+	expect(html).toContain('js-link')
+	expect(html).toContain('nested')
 })
