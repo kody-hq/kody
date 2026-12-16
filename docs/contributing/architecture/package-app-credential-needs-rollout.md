@@ -24,6 +24,18 @@ and each returned `nextCursor` until it is null. Confirm no page reports
 failures. Existing stored KV closures are used to write a new revision in the
 active epoch; already-complete rows in that epoch are not rewritten.
 
+Backfill resumes an incomplete row from its reserved D1 payload, not from the
+potentially older KV closure. If supplier repair reports `pendingRevision`,
+finish that version with credential-needs backfill before retrying supplier
+repair.
+
+The D1 write lock serializes writes to the shared legacy KV key. It has no
+timeout: a timed-out lock holder could still finish writing KV. Retry a
+concurrent write after it finishes. If a Worker was terminated or D1 could not
+release the lock, do not remove it until the holder and its KV writes have
+drained. Then remove only the matching source, commit, and token from
+`package_app_credential_needs_write_locks` and retry backfill.
+
 Before rolling back **any** writer, execute:
 
 ```sql
