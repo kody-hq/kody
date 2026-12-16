@@ -1,6 +1,7 @@
 /** @jsxImportSource @emotion/react */
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useLocation, useRouter } from '@tanstack/react-router'
+import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Input, Textarea } from '../components/input.tsx'
@@ -304,6 +305,20 @@ export function PackageMergeRequestDetailRoute(props: {
 		},
 		{ label: 'Status', value: requestStatusLabel(request) },
 	]
+	if (request.absorbedUpstreamCommit) {
+		detailItems.push({
+			label:
+				request.status === 'open'
+					? 'Upstream commit to absorb on merge'
+					: 'Requested upstream commit',
+			value: (
+				<IdValue
+					value={request.absorbedUpstreamCommit}
+					label="upstream commit"
+				/>
+			),
+		})
+	}
 
 	async function submitDescription(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
@@ -596,6 +611,12 @@ function MergeResultNotice(props: {
 			css={panelCss}
 		>
 			<p css={{ margin: 0 }}>{message}</p>
+			{props.result.status === 'merged' &&
+			props.result.upstream_absorb_warning ? (
+				<Alert tone="error" role="alert">
+					{props.result.upstream_absorb_warning}
+				</Alert>
+			) : null}
 			{props.result.status === 'checks_failed' ? (
 				<ul>
 					{props.result.checks.failed_checks.map((check, index) => (

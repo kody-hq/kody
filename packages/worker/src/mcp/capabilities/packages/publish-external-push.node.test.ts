@@ -56,6 +56,9 @@ const mockModule = vi.hoisted(() => ({
 		async (..._args: Array<unknown>): Promise<string | null> => 'commit-old',
 	),
 	refreshSavedPackageProjection: vi.fn(async (..._args: Array<unknown>) => {}),
+	loadPublishedEntitySource: vi.fn(async () => {
+		throw new Error('published source unavailable in unit test')
+	}),
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => ({
@@ -150,9 +153,7 @@ vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
 })
 
 vi.mock('#worker/repo/published-source.ts', () => ({
-	loadPublishedEntitySource: async () => {
-		throw new Error('published source unavailable in unit test')
-	},
+	loadPublishedEntitySource: mockModule.loadPublishedEntitySource,
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
@@ -549,6 +550,32 @@ test('publishing a commit that is already held again still reports held_for_appr
 	})
 	expect(result).not.toHaveProperty('published_commit')
 })
+
+test.each(['published', 'already_published'] as const)(
+	'does not rescan the published source when %s returned an evaluated empty notice',
+	async (status) => {
+		const sameCommit = status === 'already_published'
+		setupDefaultMocks({
+			head: sameCommit ? 'commit-old' : 'commit-new',
+			publish: sameCommit
+				? {
+						status,
+						published_commit: 'commit-old',
+						checks_rerun: true,
+						allowed_packages_publish_notice: null,
+					}
+				: publishedResult({ allowed_packages_publish_notice: null }),
+		})
+		expect(await publish()).toMatchObject({
+			status,
+			allowed_packages_publish_notice: null,
+		})
+		// Pending approvals load the source in both paths; same-commit test hints also load it.
+		expect(mockModule.loadPublishedEntitySource).toHaveBeenCalledTimes(
+			sameCommit ? 2 : 1,
+		)
+	},
+)
 
 test('publishExternalPush handles already_published branches, stale dependents, and rebuild failures', async () => {
 	const jobTarget = {

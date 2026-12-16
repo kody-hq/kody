@@ -1399,16 +1399,18 @@ async function runExternalPublishAttempt(input: {
 									kodyId: published.kodyId,
 								}),
 								allowed_packages_publish_notice:
-									await getAllowedPackagesPublishNoticeForPublishedPackage({
-										env: input.env,
-										baseUrl: input.baseUrl,
-										userId: input.ownerUserId,
-										orgSlug: input.orgSlug,
-										packageId: input.packageId,
-										packageDisplayName: published.name,
-										kodyId: published.kodyId,
-										sourceId: input.source.id,
-									}),
+									result.allowed_packages_publish_notice !== undefined
+										? result.allowed_packages_publish_notice
+										: await getAllowedPackagesPublishNoticeForPublishedPackage({
+												env: input.env,
+												baseUrl: input.baseUrl,
+												userId: input.ownerUserId,
+												orgSlug: input.orgSlug,
+												packageId: input.packageId,
+												packageDisplayName: published.name,
+												kodyId: published.kodyId,
+												sourceId: input.source.id,
+											}),
 								oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 								credential_supplier_alias_notice:
 									result.credential_supplier_alias_notice,
@@ -1697,17 +1699,18 @@ async function runExternalPublishAttempt(input: {
 								kodyId: published.kodyId,
 							}),
 							allowed_packages_publish_notice:
-								result.allowed_packages_publish_notice ??
-								(await getAllowedPackagesPublishNoticeForPublishedPackage({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									userId: input.ownerUserId,
-									orgSlug: input.orgSlug,
-									packageId: input.packageId,
-									packageDisplayName: published.name,
-									kodyId: published.kodyId,
-									sourceId: input.source.id,
-								})),
+								result.allowed_packages_publish_notice !== undefined
+									? result.allowed_packages_publish_notice
+									: await getAllowedPackagesPublishNoticeForPublishedPackage({
+											env: input.env,
+											baseUrl: input.baseUrl,
+											userId: input.ownerUserId,
+											orgSlug: input.orgSlug,
+											packageId: input.packageId,
+											packageDisplayName: published.name,
+											kodyId: published.kodyId,
+											sourceId: input.source.id,
+										}),
 							oidc_webhook_publish_notice: result.oidc_webhook_publish_notice,
 							credential_supplier_alias_notice:
 								result.credential_supplier_alias_notice,

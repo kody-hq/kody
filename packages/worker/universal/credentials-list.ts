@@ -206,9 +206,19 @@ export type CredentialRawSigningView = {
 /** The list badge for a secret with local reads on. */
 export type CredentialLocalReadBadge = { lastReadAt: string | null }
 
+export type CredentialDirectGrant = {
+	id: string
+	subjectType: 'user' | 'team' | 'profile' | 'org'
+	subjectLabel: string
+	preset: 'use' | 'contribute' | 'manage' | null
+	permissions: Array<string>
+}
+
 export type AccountCredentialsResponse = CredentialListResponse & {
 	/** Set when the request named a credential (`?selected=<id>`). */
 	selected: AccountCredentialDetail | null
+	/** Null or absent when the viewer cannot see these grants or they did not load. */
+	selectedDirectGrants?: Array<CredentialDirectGrant> | null
 	/** Local reads for the selected secret or vault, when it supports them. */
 	selectedLocalReads: CredentialLocalReadsView | null
 	/**

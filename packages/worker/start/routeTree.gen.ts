@@ -98,6 +98,7 @@ import { Route as FeaturesSecretsRouteImport } from './routes/features_.secrets'
 import { Route as FeaturesSkillsRouteImport } from './routes/features_.skills'
 import { Route as FeaturesTriggersRouteImport } from './routes/features_.triggers'
 import { Route as ForBusinessRouteImport } from './routes/for.business'
+import { Route as ForInternalToolsRouteImport } from './routes/for.internal-tools'
 import { Route as GuidesSplatRouteImport } from './routes/guides_.$'
 import { Route as HealthComponentsRouteImport } from './routes/health_.components'
 import { Route as HtmlPreviewOrgSlugRouteImport } from './routes/html-preview_.$orgSlug'
@@ -784,6 +785,11 @@ const FeaturesTriggersRoute = FeaturesTriggersRouteImport.update({
 const ForBusinessRoute = ForBusinessRouteImport.update({
   id: '/for/business',
   path: '/for/business',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ForInternalToolsRoute = ForInternalToolsRouteImport.update({
+  id: '/for/internal-tools',
+  path: '/for/internal-tools',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GuidesSplatRoute = GuidesSplatRouteImport.update({
@@ -2211,6 +2217,7 @@ export interface FileRoutesByFullPath {
   '/features/skills': typeof FeaturesSkillsRoute
   '/features/triggers': typeof FeaturesTriggersRoute
   '/for/business': typeof ForBusinessRoute
+  '/for/internal-tools': typeof ForInternalToolsRoute
   '/guides/$': typeof GuidesSplatRoute
   '/health/components': typeof HealthComponentsRoute
   '/html-preview/$orgSlug': typeof HtmlPreviewOrgSlugRoute
@@ -2535,6 +2542,7 @@ export interface FileRoutesByTo {
   '/features/skills': typeof FeaturesSkillsRoute
   '/features/triggers': typeof FeaturesTriggersRoute
   '/for/business': typeof ForBusinessRoute
+  '/for/internal-tools': typeof ForInternalToolsRoute
   '/guides/$': typeof GuidesSplatRoute
   '/health/components': typeof HealthComponentsRoute
   '/html-preview/$orgSlug': typeof HtmlPreviewOrgSlugRoute
@@ -2862,6 +2870,7 @@ export interface FileRoutesById {
   '/features_/skills': typeof FeaturesSkillsRoute
   '/features_/triggers': typeof FeaturesTriggersRoute
   '/for/business': typeof ForBusinessRoute
+  '/for/internal-tools': typeof ForInternalToolsRoute
   '/guides_/$': typeof GuidesSplatRoute
   '/health_/components': typeof HealthComponentsRoute
   '/html-preview_/$orgSlug': typeof HtmlPreviewOrgSlugRoute
@@ -3189,6 +3198,7 @@ export interface FileRouteTypes {
     | '/features/skills'
     | '/features/triggers'
     | '/for/business'
+    | '/for/internal-tools'
     | '/guides/$'
     | '/health/components'
     | '/html-preview/$orgSlug'
@@ -3513,6 +3523,7 @@ export interface FileRouteTypes {
     | '/features/skills'
     | '/features/triggers'
     | '/for/business'
+    | '/for/internal-tools'
     | '/guides/$'
     | '/health/components'
     | '/html-preview/$orgSlug'
@@ -3839,6 +3850,7 @@ export interface FileRouteTypes {
     | '/features_/skills'
     | '/features_/triggers'
     | '/for/business'
+    | '/for/internal-tools'
     | '/guides_/$'
     | '/health_/components'
     | '/html-preview_/$orgSlug'
@@ -4164,6 +4176,7 @@ export interface RootRouteChildren {
   FeaturesSkillsRoute: typeof FeaturesSkillsRoute
   FeaturesTriggersRoute: typeof FeaturesTriggersRoute
   ForBusinessRoute: typeof ForBusinessRoute
+  ForInternalToolsRoute: typeof ForInternalToolsRoute
   GuidesSplatRoute: typeof GuidesSplatRoute
   HealthComponentsRoute: typeof HealthComponentsRoute
   HtmlPreviewOrgSlugRoute: typeof HtmlPreviewOrgSlugRoute
@@ -4857,6 +4870,13 @@ declare module '@tanstack/react-router' {
       path: '/for/business'
       fullPath: '/for/business'
       preLoaderRoute: typeof ForBusinessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/for/internal-tools': {
+      id: '/for/internal-tools'
+      path: '/for/internal-tools'
+      fullPath: '/for/internal-tools'
+      preLoaderRoute: typeof ForInternalToolsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/guides_/$': {
@@ -7056,6 +7076,7 @@ const rootRouteChildren: RootRouteChildren = {
   FeaturesSkillsRoute: FeaturesSkillsRoute,
   FeaturesTriggersRoute: FeaturesTriggersRoute,
   ForBusinessRoute: ForBusinessRoute,
+  ForInternalToolsRoute: ForInternalToolsRoute,
   GuidesSplatRoute: GuidesSplatRoute,
   HealthComponentsRoute: HealthComponentsRoute,
   HtmlPreviewOrgSlugRoute: HtmlPreviewOrgSlugRoute,

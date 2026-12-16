@@ -713,6 +713,7 @@ export async function listCommunityListingCandidates(
 	db: D1Database,
 	input: {
 		includeDelisted: boolean
+		excludeHiddenPackages?: boolean
 		limit: number
 		offset?: number
 		query?: string | null
@@ -728,6 +729,14 @@ export async function listCommunityListingCandidates(
 		conditions.push(
 			`community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`,
 		)
+	}
+	if (input.excludeHiddenPackages) {
+		conditions.push(`NOT EXISTS (
+			SELECT 1 FROM saved_packages
+			WHERE saved_packages.id = community_listings.package_id
+				AND saved_packages.user_id = community_listings.owner_user_id
+				AND (saved_packages.hidden = 1 OR saved_packages.deleted_at IS NOT NULL)
+		)`)
 	}
 	if (input.category != null) {
 		conditions.push(`community_listings.category = ?`)
@@ -1186,6 +1195,7 @@ export async function updateCommunityForkOriginCommit(
 		forkerUserId: string
 		forkedPackageId: string
 		originCommit: string
+		expectedOriginCommit: string
 		publishedRevision?: { sourceId: string; commit: string }
 	},
 ): Promise<CommunityForkRecord | null> {
@@ -1194,6 +1204,7 @@ export async function updateCommunityForkOriginCommit(
 			`UPDATE community_forks
 			SET origin_commit = ?
 			WHERE forked_package_id = ? AND forker_user_id = ?
+				AND origin_commit = ?
 				AND (? IS NULL OR EXISTS (
 					SELECT 1 FROM entity_sources
 					WHERE id = ? AND user_id = community_forks.forker_user_id
@@ -1206,6 +1217,7 @@ export async function updateCommunityForkOriginCommit(
 			input.originCommit,
 			input.forkedPackageId,
 			input.forkerUserId,
+			input.expectedOriginCommit,
 			input.publishedRevision?.sourceId ?? null,
 			input.publishedRevision?.sourceId ?? null,
 			input.publishedRevision?.commit ?? null,

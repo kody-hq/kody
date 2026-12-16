@@ -17,6 +17,7 @@ export type PackageMergeRequest = {
 	branch: string
 	baseCommit: string
 	headCommit: string
+	absorbedUpstreamCommit: string | null
 	title: string
 	description: string
 	requestedByUserId: string
@@ -30,7 +31,7 @@ export type PackageMergeRequest = {
 }
 
 const columns = `id, package_id, owner_user_id, branch, base_commit, head_commit,
-	title, description, requested_by_user_id, codemod_id, status, reject_reason,
+	absorbed_upstream_commit, title, description, requested_by_user_id, codemod_id, status, reject_reason,
 	resolved_by_user_id, merged_commit, created_at, resolved_at`
 
 function nullableText(value: unknown) {
@@ -54,6 +55,7 @@ function mapRow(row: Record<string, unknown>): PackageMergeRequest {
 		branch: text('branch'),
 		baseCommit: text('base_commit'),
 		headCommit: text('head_commit'),
+		absorbedUpstreamCommit: nullableText(row['absorbed_upstream_commit']),
 		title: text('title'),
 		description: text('description'),
 		requestedByUserId: text('requested_by_user_id'),
@@ -76,6 +78,7 @@ export async function insertPackageMergeRequest(
 		branch: string
 		baseCommit: string
 		headCommit: string
+		absorbedUpstreamCommit?: string
 		title: string
 		description: string
 		requestedByUserId: string
@@ -89,8 +92,8 @@ export async function insertPackageMergeRequest(
 		.prepare(
 			`INSERT OR IGNORE INTO package_merge_requests (
 				id, package_id, owner_user_id, branch, base_commit, head_commit,
-				title, description, requested_by_user_id, codemod_id, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				absorbed_upstream_commit, title, description, requested_by_user_id, codemod_id, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.bind(
 			id,
@@ -99,6 +102,7 @@ export async function insertPackageMergeRequest(
 			input.branch,
 			input.baseCommit,
 			input.headCommit,
+			input.absorbedUpstreamCommit ?? null,
 			input.title,
 			input.description,
 			input.requestedByUserId,
@@ -114,6 +118,7 @@ export async function insertPackageMergeRequest(
 		branch: input.branch,
 		baseCommit: input.baseCommit,
 		headCommit: input.headCommit,
+		absorbedUpstreamCommit: input.absorbedUpstreamCommit ?? null,
 		title: input.title,
 		description: input.description,
 		requestedByUserId: input.requestedByUserId,
@@ -176,6 +181,7 @@ export async function insertMergedPackageMergeRequestHistory(
 		branch: input.branch,
 		baseCommit: input.baseCommit,
 		headCommit: input.headCommit,
+		absorbedUpstreamCommit: null,
 		title: input.title,
 		description: input.description,
 		requestedByUserId: input.requestedByUserId,

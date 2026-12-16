@@ -313,6 +313,7 @@ export type PublishWorkChecksResult = {
 	results: Array<RepoCheckResult>
 	manifest: AuthoredPackageJson | null
 	phaseTimings?: PublishPhaseTimings
+	literalUserSecretNames?: Array<string>
 }
 
 export type PublishWorkNoticesInput = {
@@ -321,12 +322,14 @@ export type PublishWorkNoticesInput = {
 	baseUrl: string
 	includePatternNotice?: boolean
 	slots?: Record<string, PackageCredentialSlot>
+	literalUserSecretNames?: ReadonlyArray<string> | undefined
 }
 
 export type PublishWorkNotices = {
 	patternNotice: string | null
 	secretMountCompat: string | null
 	allowedPackagesPublishNotice: string | null
+	allowedPackagesPublishNoticeEvaluated?: boolean
 }
 
 export type PublishWorkApprovalInput = {
@@ -551,6 +554,9 @@ export function createInlinePublishHeavyWork(input: {
 				results: checks.results,
 				manifest: checks.manifest,
 				phaseTimings,
+				...(checks.ok && checks.literalUserSecretNames !== undefined
+					? { literalUserSecretNames: checks.literalUserSecretNames }
+					: {}),
 			}
 		},
 		async loadNotices(noticesInput) {
@@ -588,8 +594,18 @@ export function createInlinePublishHeavyWork(input: {
 					files: publishedFiles,
 					sourceRoot: input.publishedFilesSourceRoot,
 					...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
+					...(noticesInput.literalUserSecretNames === undefined
+						? {}
+						: { literalUserSecretNames: noticesInput.literalUserSecretNames }),
 				})
-			return { patternNotice, secretMountCompat, allowedPackagesPublishNotice }
+			return {
+				patternNotice,
+				secretMountCompat,
+				allowedPackagesPublishNotice: allowedPackagesPublishNotice ?? null,
+				...(allowedPackagesPublishNotice === undefined
+					? {}
+					: { allowedPackagesPublishNoticeEvaluated: true }),
+			}
 		},
 		async requireApproval(approvalInput) {
 			return await requireCredentialNeedsApproval({

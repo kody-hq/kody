@@ -51,13 +51,14 @@ export async function authorizeRepoSessionPackageWrite(
 		 */
 		allowMissingSession?: boolean
 	},
-): Promise<void> {
+): Promise<EntitySourceRow | null> {
 	const source = await loadRepoSessionSource(input)
-	if (source?.entity_kind !== 'package') return
+	if (source?.entity_kind !== 'package') return null
 	await authorizePackageWrite(
 		{ env: input.env, request: input.request },
 		{ id: source.entity_id, userId: source.user_id },
 	)
+	return source
 }
 
 /**

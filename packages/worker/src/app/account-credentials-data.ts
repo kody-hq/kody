@@ -18,6 +18,7 @@ import {
 import { listLocalReadSettings } from '#worker/credentials/local-read-store.ts'
 import { loadCredentialLocalReadsView } from '#app/credential-local-reads.ts'
 import { loadCredentialRawSigningView } from '#app/credential-raw-signing.ts'
+import { loadCredentialDirectGrants } from '#worker/credentials/credential-direct-grants.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
 import { listCredentialProviderBindings } from '#worker/credentials/credential-provider-bindings.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
@@ -25,6 +26,7 @@ import {
 	listSavedPackagesByIds,
 	listSavedPackagesByUserId,
 } from '#worker/package-registry/repo.ts'
+import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type { CredentialListFilters } from '#universal/credential-contracts.ts'
 import {
 	type AccountCredentialsResponse,
@@ -76,12 +78,10 @@ export async function loadAccountCredentialsData(input: {
 	const teamOrg = orgId !== personalId
 	const orgSlug = input.user.request.org.slug ?? input.user.username
 	const creation = input.creationPackageLabelIds !== undefined
-	const [personalOrgSlug, listed, providers, allPackages] = await Promise.all([
+	const [personalBinding, listed, providers, allPackages] = await Promise.all([
 		teamOrg && !creation
-			? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId).then(
-					(binding) => binding?.org.slug ?? null,
-				)
-			: orgSlug,
+			? loadOrgBindingForOrg(input.env.APP_DB, viewer, personalId)
+			: null,
 		listCredentialsForViewer({
 			env: input.env,
 			request: input.user.request,
@@ -97,6 +97,8 @@ export async function loadAccountCredentialsData(input: {
 				? null
 				: listSavedPackagesByUserId(input.env.APP_DB, { userId: orgId }),
 	])
+	const personalOrgSlug =
+		teamOrg && !creation ? (personalBinding?.org.slug ?? null) : orgSlug
 	const packages = await visiblePackages(
 		input,
 		allPackages ??
@@ -112,16 +114,21 @@ export async function loadAccountCredentialsData(input: {
 	const selectedItem = input.selectedId
 		? listed.find((item) => item.id === input.selectedId)
 		: undefined
+	const pinnedContext = { env: input.env, request: input.user.request }
+	const pinnedLookup =
+		selectedItem?.kind === 'oauth' && selectedItem.scope === 'personal'
+			? await loadPinnedCredentialEditTarget({
+					...pinnedContext,
+					credentialId: selectedItem.id,
+				}).then(
+					(target) => ({ ok: true, target }) as const,
+					(error: unknown) => ({ ok: false, error }) as const,
+				)
+			: ({ ok: true, target: null } as const)
 	const selected = selectedItem
 		? await (async () => {
-				const pinnedContext = { env: input.env, request: input.user.request }
-				const pinned =
-					selectedItem.kind === 'oauth' && selectedItem.scope === 'personal'
-						? await loadPinnedCredentialEditTarget({
-								...pinnedContext,
-								credentialId: selectedItem.id,
-							})
-						: null
+				if (!pinnedLookup.ok) throw pinnedLookup.error
+				const pinned = pinnedLookup.target
 				return loadCredentialDetail({
 					...pinnedContext,
 					orgId,
@@ -183,6 +190,33 @@ export async function loadAccountCredentialsData(input: {
 	const selectedProvider = selectedItem
 		? undefined
 		: providers.find((binding) => binding.id === input.selectedId)
+	const directGrantsId = selectedItem?.id ?? selectedProvider?.id
+	const pinned = pinnedLookup.ok ? pinnedLookup.target : null
+	const accessRequest =
+		teamOrg && selectedItem?.scope === 'personal' && !pinned
+			? personalBinding
+				? deriveRequestContext({
+						user: input.user.mcpUser,
+						source: { kind: 'session' },
+						orgBinding: personalBinding,
+					})
+				: null
+			: input.user.request
+	const selectedDirectGrants =
+		directGrantsId && accessRequest && pinnedLookup.ok
+			? await loadCredentialDirectGrants({
+					env: input.env,
+					request: accessRequest,
+					credentialId: directGrantsId,
+					pinnedTarget: pinned,
+				}).catch((error: unknown) => {
+					Sentry.captureException(error, {
+						tags: { scope: 'credentials.detail.direct_grants' },
+						extra: { credentialId: directGrantsId },
+					})
+					return null
+				})
+			: null
 	const viewerPersonalOrgSlug =
 		teamOrg && selectedItem?.scope === 'personal' ? { personalOrgSlug } : {}
 	const localReadsId =
@@ -256,6 +290,7 @@ export async function loadAccountCredentialsData(input: {
 	return {
 		ok: true,
 		selected,
+		selectedDirectGrants,
 		selectedLocalReads,
 		selectedLocalReadsUnavailableFor,
 		selectedRawSigning,

@@ -776,6 +776,17 @@ test('the access summary reflects a save before the credential refresh finishes'
 	const summary = page
 		.locator('summary')
 		.filter({ hasText: 'Which packages can use it?' })
+	const whoHasAccess = page
+		.locator('summary')
+		.filter({ hasText: 'Who has access' })
+	await whoHasAccess.click()
+	await expect(
+		page.getByText('No direct grants.', { exact: true }),
+	).toBeVisible()
+	await expect(
+		page.getByText(/Org Owners and Admins have access/),
+	).toBeVisible()
+	await whoHasAccess.click()
 	await summary.click()
 	const panel = page.getByTestId('credential-access-panel')
 	await panel.getByRole('button', { name: 'Edit access' }).click()

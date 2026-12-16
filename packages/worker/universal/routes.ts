@@ -575,6 +575,7 @@ export const routes = {
 	featureEmail: { href: () => '/features/email' },
 	featureFiles: { href: () => '/features/files' },
 	business: { href: () => '/for/business' },
+	internalTools: { href: () => '/for/internal-tools' },
 	pricing: { href: () => '/pricing' },
 	faq: { href: () => '/faq' },
 	caseStudies: { href: () => '/case-studies' },

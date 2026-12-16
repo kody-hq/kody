@@ -244,11 +244,16 @@ your customizations, then publish with `repoPublishSession` and
 `absorbed_upstream_commit` so the behind-upstream banner clears. That commit
 must be the listing pin or one of its ancestors, so
 `git diff <origin_commit> <listing_pinned_commit>` after fetching the listing's
-Git remote always shows what changed upstream since your last absorb. That
-absorb path still opens a full repo session (clone + checks); there is no
-metadata-only absorb. While the session is open its scratch counts toward
-`storage_bytes`; a successful publish releases that scratch so it cannot strand
-your package app over the Free storage limit. See
+Git remote always shows what changed upstream since your last absorb. For a
+locked package, `repoPublishSession` returns `merge_request_opened` with the
+requested `absorbed_upstream_commit`. The merge request page shows the commit.
+`origin_commit` does not change until the owner merges on the website. If the
+listing pin advances in the meantime, absorbing the earlier commit does not
+clear the newer update. The absorb path still opens a full repo session (clone +
+checks); there is no metadata-only absorb. While the session is open its scratch
+counts toward `storage_bytes`. Publishing directly releases the scratch. Opening
+a merge request for a locked package keeps the session and its scratch active.
+Call `repoDiscardSession` when you no longer need the session. See
 [Repo sessions](./repo-sessions.md#when-to-use-other-repo-capabilities).
 
 When the listing owner republishes with a new pinned commit, packages in your

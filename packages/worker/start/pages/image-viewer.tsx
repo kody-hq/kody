@@ -486,7 +486,9 @@ export function ImageViewer({ src, name }: { src: string; name: string }) {
 					event.preventDefault()
 					toggleFullscreen()
 				}}
-				onClose={() => setFullscreen(false)}
+				onClose={(event) => {
+					if (!event.currentTarget.open) setFullscreen(false)
+				}}
 				css={{
 					width: '100vw',
 					height: '100dvh',

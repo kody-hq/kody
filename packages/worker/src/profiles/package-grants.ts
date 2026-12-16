@@ -13,7 +13,11 @@ import {
 	profileStatus,
 	type ProfileGrantResourceType,
 } from './rules.ts'
-import { loadProfileChain, loadProfileGrants } from './store.ts'
+import {
+	inactiveProfileChains,
+	loadProfileChain,
+	loadProfileGrants,
+} from './store.ts'
 
 /**
  * Package grants to a profile (ADR 0092), made from the package's
@@ -279,34 +283,6 @@ export async function listPackageProfileGrants(input: {
 		if (inactive.has(grant.profileId)) grant.active = false
 	}
 	return grants
-}
-
-/**
- * The given profiles whose chain holds a revoked or expired row, in one
- * recursive query however many profiles are passed.
- */
-async function inactiveProfileChains(
-	db: D1Database,
-	input: { orgId: string; profileIds: Array<string>; now: string },
-): Promise<Set<string>> {
-	if (input.profileIds.length === 0) return new Set()
-	const result = await db
-		.prepare(
-			`WITH RECURSIVE walk(start_id, parent_profile_id, revoked_at, expires_at) AS (
-			   SELECT id, parent_profile_id, revoked_at, expires_at FROM profiles
-			   WHERE org_id = ? AND id IN (SELECT value FROM json_each(?))
-			   UNION ALL
-			   SELECT w.start_id, p.parent_profile_id, p.revoked_at, p.expires_at
-			   FROM profiles p JOIN walk w ON p.id = w.parent_profile_id
-			   WHERE p.org_id = ?
-			 )
-			 SELECT DISTINCT start_id FROM walk
-			 WHERE revoked_at IS NOT NULL
-			    OR (expires_at IS NOT NULL AND expires_at <= ?)`,
-		)
-		.bind(input.orgId, JSON.stringify(input.profileIds), input.orgId, input.now)
-		.all<{ start_id: string }>()
-	return new Set(result.results.map((row) => row.start_id))
 }
 
 /** The viewer's own active profiles in the org, for the "Add a profile" picker. */

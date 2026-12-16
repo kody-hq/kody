@@ -347,6 +347,26 @@ export function emptyPlaceholderCounts(): Record<PlaceholderMatchKind, number> {
 	}
 }
 
+/** Literal user-scope secrets filled by references, slots, or signing calls. */
+export function collectLiteralUserSecretNames(
+	scan: Pick<PackageCredentialScan, 'references' | 'jwtSignSecretNames'>,
+	slots: ReadonlyArray<
+		Pick<PackageCredentialScan['slots'][number], 'name' | 'kind'>
+	>,
+): Array<string> {
+	const names = new Set<string>()
+	for (const reference of scan.references) {
+		if (reference.nameKind !== 'secret') continue
+		if (reference.scope === 'package' || reference.scope === 'session') continue
+		names.add(reference.name)
+	}
+	for (const slot of slots) {
+		if (slot.kind === 'secret') names.add(slot.name)
+	}
+	for (const name of scan.jwtSignSecretNames) names.add(name)
+	return [...names].sort((left, right) => left.localeCompare(right))
+}
+
 export async function scanPackageCredentials(input: {
 	files: Record<string, string>
 	slots: Record<string, PackageCredentialSlot> | undefined

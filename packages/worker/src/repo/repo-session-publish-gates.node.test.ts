@@ -1098,6 +1098,7 @@ test('a protected package opens a merge-request branch without pausing for crede
 	})
 	expect(needsGate.requireCredentialNeedsApproval).not.toHaveBeenCalled()
 	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
+	expect(mockModule.deleteStorageBucketInventory).not.toHaveBeenCalled()
 })
 
 test('a protected session parents its request tree on the session base when main is ahead', async () => {

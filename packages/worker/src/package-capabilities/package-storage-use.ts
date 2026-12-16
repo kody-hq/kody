@@ -69,6 +69,7 @@ type AstNode = {
  */
 async function collectStringTextRanges(
 	source: string,
+	matchStarts: ReadonlyArray<number>,
 ): Promise<Array<{ start: number; end: number }> | null> {
 	let parsed: AstNode
 	try {
@@ -78,7 +79,7 @@ async function collectStringTextRanges(
 		return null
 	}
 	const ranges: Array<{ start: number; end: number }> = []
-	walkAst(parsed, (node) => {
+	walkMatchRanges(parsed, matchStarts, (node) => {
 		if (
 			node.type !== 'StringLiteral' &&
 			node.type !== 'DirectiveLiteral' &&
@@ -93,9 +94,23 @@ async function collectStringTextRanges(
 	return ranges
 }
 
-function walkAst(node: AstNode, visit: (node: AstNode) => void) {
+function walkMatchRanges(
+	node: AstNode,
+	matchStarts: ReadonlyArray<number>,
+	visit: (node: AstNode) => void,
+) {
+	if (typeof node.start === 'number' && typeof node.end === 'number') {
+		let low = 0
+		let high = matchStarts.length
+		while (low < high) {
+			const mid = (low + high) >>> 1
+			if (matchStarts[mid]! < node.start) low = mid + 1
+			else high = mid
+		}
+		if (low === matchStarts.length || matchStarts[low]! >= node.end) return
+	}
 	visit(node)
-	for (const [key, value] of Object.entries(node)) {
+	for (const key in node) {
 		if (
 			key === 'loc' ||
 			key === 'start' ||
@@ -108,16 +123,17 @@ function walkAst(node: AstNode, visit: (node: AstNode) => void) {
 		) {
 			continue
 		}
+		const value = node[key]
 		if (Array.isArray(value)) {
 			for (const child of value) {
 				if (child && typeof child === 'object' && 'type' in child) {
-					walkAst(child as AstNode, visit)
+					walkMatchRanges(child as AstNode, matchStarts, visit)
 				}
 			}
 			continue
 		}
 		if (value && typeof value === 'object' && 'type' in value) {
-			walkAst(value as AstNode, visit)
+			walkMatchRanges(value as AstNode, matchStarts, visit)
 		}
 	}
 }
@@ -210,18 +226,20 @@ export async function findPackageStorageMatchesInSource(
 	path: string,
 	source: string,
 ): Promise<Array<PackageStorageMatch>> {
-	if (
-		source.search(storageIdentifierPattern) === -1 &&
-		source.search(kodyBracketPattern) === -1 &&
-		source.search(storageBracketKeyPattern) === -1
-	) {
-		return []
-	}
-	const matches: Array<PackageStorageMatch> = []
-	const stringRanges = await collectStringTextRanges(source)
-
 	storageIdentifierPattern.lastIndex = 0
-	for (const match of source.matchAll(storageIdentifierPattern)) {
+	kodyBracketPattern.lastIndex = 0
+	storageBracketKeyPattern.lastIndex = 0
+	const identifiers = [...source.matchAll(storageIdentifierPattern)]
+	const computed = [...source.matchAll(kodyBracketPattern)]
+	const bracketKeys = [...source.matchAll(storageBracketKeyPattern)]
+	const matchStarts = [...identifiers, ...computed, ...bracketKeys]
+		.map((match) => match.index)
+		.sort((left, right) => left - right)
+	if (matchStarts.length === 0) return []
+	const matches: Array<PackageStorageMatch> = []
+	const stringRanges = await collectStringTextRanges(source, matchStarts)
+
+	for (const match of identifiers) {
 		const index = match.index ?? 0
 		const text = match[1] ?? match[0]!
 		if (isProseMatch(index, index + text.length, stringRanges)) continue
@@ -236,8 +254,7 @@ export async function findPackageStorageMatchesInSource(
 		)
 	}
 
-	kodyBracketPattern.lastIndex = 0
-	for (const match of source.matchAll(kodyBracketPattern)) {
+	for (const match of computed) {
 		const index = match.index ?? 0
 		const text = match[0]!
 		if (isProseMatch(index, index + text.length, stringRanges)) continue
@@ -247,8 +264,7 @@ export async function findPackageStorageMatchesInSource(
 	// Bracket keys: the name is inside quotes by design. Skip only when the
 	// entire `["packageStorage"]` span sits inside a larger string/template/
 	// JSX text range (slide prose). Real code access stays.
-	storageBracketKeyPattern.lastIndex = 0
-	for (const match of source.matchAll(storageBracketKeyPattern)) {
+	for (const match of bracketKeys) {
 		const index = match.index ?? 0
 		const text = match[0]!
 		if (isProseMatch(index, index + text.length, stringRanges)) continue

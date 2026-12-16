@@ -138,7 +138,7 @@ export const repoPublishSessionInputSchema = repoSessionIdSchema.extend({
 		.min(1)
 		.optional()
 		.describe(
-			'When publishing a community fork after porting (or skipping) origin updates, pass origin HEAD so the behind-upstream banner clears. Does not copy files.',
+			'After porting or skipping community fork updates, pass the listing pin or one of its ancestors. A locked package records it when the owner merges the merge request. Does not copy files.',
 		),
 })
 
@@ -672,6 +672,10 @@ export const repoPublishSessionOutputSchema = z.discriminatedUnion('status', [
 		current_published_commit: z.string().nullable(),
 		request_id: z.string(),
 		merge_request_url: z.string(),
+		absorbed_upstream_commit: z
+			.string()
+			.optional()
+			.describe('Upstream commit to record as absorbed when the owner merges.'),
 		message: z.string(),
 	}),
 	z.object({

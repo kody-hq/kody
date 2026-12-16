@@ -2,6 +2,7 @@
 import { Button } from '../components/button.tsx'
 import { css } from '@emotion/react'
 import { CredentialSection } from './credential-presentation.tsx'
+import { CredentialDirectGrantsSection } from './account-credential-direct-grants.tsx'
 
 import { CredentialFillPlacementEditor } from './account-credential-fill-placement-editor.tsx'
 import {
@@ -11,6 +12,7 @@ import {
 
 import { fillPlacementAnchor } from '#universal/credential-placement-approval.ts'
 import type {
+	CredentialDirectGrant,
 	CredentialLocalReadsView,
 	CredentialProviderBindingItem,
 } from '#universal/credentials-list.ts'
@@ -28,6 +30,7 @@ const mutedCss = css({ margin: 0, color: colors.textMuted })
 /** A custom secret provider (vault) credential: who unlocks it and where its values may be sent. */
 export function renderVaultCredentialDetail(input: {
 	binding: CredentialProviderBindingItem
+	directGrants?: ReadonlyArray<CredentialDirectGrant> | null
 	packageName: string
 	orgSlug: string
 	localReads?: CredentialLocalReadsView | null
@@ -56,6 +59,7 @@ export function renderVaultCredentialDetail(input: {
 					</Button>
 				</div>
 			</div>
+			<CredentialDirectGrantsSection grants={input.directGrants} />
 			<CredentialSection title="Advanced settings">
 				<div css={fieldCss} id={fillPlacementAnchor}>
 					<span css={fieldLabelCss}>Fill placement</span>
