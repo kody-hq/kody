@@ -199,6 +199,100 @@ test('a revision lost during the legacy write is not reported as complete', asyn
 	).toMatchObject({ revision: 'superseded', complete: 0 })
 })
 
+test('an expired lease cannot complete its own revision and a retry can recover it', async () => {
+	const { db, env, put } = setupBackfill()
+	const artifact = {
+		env,
+		userId: 'owner',
+		sourceId: 'source',
+		publishedCommit: 'latest',
+	}
+	put.mockImplementationOnce(async () => {
+		const lease = db
+			.prepare(
+				`SELECT org_id, package_id, source_id, published_commit,
+			expires_at - unixepoch() AS remaining FROM package_app_credential_needs_write_leases`,
+			)
+			.get()
+		expect(lease).toMatchObject({
+			org_id: 'owner',
+			package_id: 'package',
+			source_id: 'source',
+			published_commit: 'latest',
+		})
+		expect(Number(lease?.remaining)).toBeGreaterThan(0)
+		expect(Number(lease?.remaining)).toBeLessThanOrEqual(60)
+		db.exec(
+			'UPDATE package_app_credential_needs_write_leases SET expires_at = 0',
+		)
+	})
+	await expect(
+		writePublishedCredentialNeeds({ ...artifact, needs: [] }),
+	).rejects.toThrow('The write lease may have expired.')
+	const pending = await readPublishedCredentialNeedsRevision(artifact)
+	expect(pending).toMatchObject({ complete: 0 })
+	await writePublishedCredentialNeeds({
+		...artifact,
+		needs: [],
+		observedRevision: pending,
+	})
+	expect(await readPublishedCredentialNeedsRevision(artifact)).toMatchObject({
+		complete: 1,
+		revision: expect.not.stringMatching(pending!.revision),
+	})
+})
+
+test('a late KV writer cannot complete or release a replacement lease', async () => {
+	const { db, env, put, store, seedVersion } = setupBackfill()
+	const artifact = {
+		env,
+		userId: 'owner',
+		sourceId: 'source',
+		publishedCommit: 'latest',
+	}
+	const needs = [{ supplier: 'executor' }]
+	const key = seedVersion('latest', {}, [])
+	const writes = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+	const entered = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+	for (const [index, pending] of writes.entries()) {
+		put.mockImplementationOnce(async () => {
+			entered[index]!.resolve()
+			await pending.promise
+			store.set(key, JSON.stringify(needs))
+		})
+	}
+	const first = writePublishedCredentialNeeds({ ...artifact, needs })
+	await entered[0]!.promise
+	const pending = await readPublishedCredentialNeedsRevision(artifact)
+	db.exec('UPDATE package_app_credential_needs_write_leases SET expires_at = 0')
+	const replacement = writePublishedCredentialNeeds({
+		...artifact,
+		needs,
+		observedRevision: pending,
+	})
+	try {
+		await entered[1]!.promise
+		writes[0]!.resolve()
+		await expect(first).rejects.toThrow(
+			'Credential-needs revision changed before completion.',
+		)
+		await expect(
+			writePublishedCredentialNeeds({ ...artifact, needs }),
+		).rejects.toThrow('A credential-needs write is in progress.')
+		expect(await readPublishedCredentialNeedsRevision(artifact)).toMatchObject({
+			complete: 0,
+		})
+	} finally {
+		writes[0]!.resolve()
+		writes[1]!.resolve()
+		await Promise.allSettled([first, replacement])
+	}
+	await replacement
+	expect(await readPublishedCredentialNeedsRevision(artifact)).toMatchObject({
+		complete: 1,
+	})
+})
+
 test('dry-run changes nothing, apply repairs only incomplete closures, and rerunning is a no-op', async () => {
 	const { db, repair, put, remove, store, seedVersion } = setupBackfill()
 	const need = {

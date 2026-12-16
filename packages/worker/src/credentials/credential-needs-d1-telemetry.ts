@@ -6,8 +6,8 @@ type FailureKind =
 	| 'revision-unavailable'
 	| 'invalid-payload'
 	| 'writer-read'
-	| 'writer-lock-acquire'
-	| 'writer-lock-release'
+	| 'writer-lease-acquire'
+	| 'writer-lease-release'
 	| 'writer-prepare'
 	| 'writer-complete'
 
