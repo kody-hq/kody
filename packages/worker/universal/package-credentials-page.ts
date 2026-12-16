@@ -146,7 +146,7 @@ export function mappingSourceLabel(source: CredentialMappingSource) {
 		case 'org':
 			return 'Org default'
 		case 'auto':
-			return 'Only match'
+			return 'Selected automatically'
 		case 'none':
 			return 'Nothing mapped'
 		default: {
@@ -175,7 +175,7 @@ export function mappingStatusLabel(
 				? { label: 'Not linked yet', tone: 'warning' }
 				: { label: 'No credential', tone: 'danger' }
 		case 'ambiguous':
-			return { label: 'Pick one', tone: 'warning' }
+			return { label: 'Choice required', tone: 'warning' }
 		case 'unusable':
 			return { label: 'Can’t use it', tone: 'danger' }
 		case 'expired':
@@ -223,7 +223,7 @@ export function describeIncompleteMapping(
 			return `${where} aren’t linked to a credential for “${item.needKey}” yet. ${match}`
 		}
 		case 'ambiguous':
-			return `${where} match several credentials for “${item.needKey}”. Pick one so runs don’t fail.`
+			return `${where} match several credentials for “${item.needKey}”. ${options.canLink === false ? 'Ask a package manager to choose one.' : 'Choose one before running.'}`
 		case 'unusable':
 			return `${where} map “${item.needKey}” to a credential that can no longer be used. Map another one.`
 		default: {

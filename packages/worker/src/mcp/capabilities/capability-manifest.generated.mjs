@@ -14592,9 +14592,10 @@ export const capabilityManifest = {
 								"type": "string",
 								"enum": [
 									"announce",
-									"reminder"
+									"reminder",
+									"final-reminder"
 								],
-								"description": "announce is the first email; reminder is the one a week before cutover."
+								"description": "announce is the first email; reminder is the earlier follow-up; final-reminder is the December 16, 2026 email for apps with recent old-address visits."
 							},
 							"cutoverDate": {
 								"type": "string",
@@ -14607,6 +14608,30 @@ export const capabilityManifest = {
 								"minLength": 1,
 								"maxLength": 100,
 								"description": "When the reminder goes out, in words."
+							},
+							"usernames": {
+								"description": "Only consider these current owner handles, without @. Required for final-reminder.",
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^(?![a-z0-9-]*--)[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$"
+								}
+							},
+							"appsByUsername": {
+								"description": "For final-reminder only: the exact package name leaves with recent old-address visits, keyed by every handle in usernames. All apps must be in the scan under their current owners.",
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"pattern": "^(?![a-z0-9-]*--)[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$"
+								},
+								"additionalProperties": {
+									"minItems": 1,
+									"type": "array",
+									"items": {
+										"type": "string",
+										"minLength": 1
+									}
+								}
 							},
 							"dryRun": {
 								"default": true,
@@ -14647,7 +14672,8 @@ export const capabilityManifest = {
 								"type": "string",
 								"enum": [
 									"announce",
-									"reminder"
+									"reminder",
+									"final-reminder"
 								]
 							},
 							"dryRun": {
@@ -14826,6 +14852,22 @@ export const capabilityManifest = {
 												],
 												"additionalProperties": false
 											}
+										},
+										"preview": {
+											"type": "object",
+											"properties": {
+												"subject": {
+													"type": "string"
+												},
+												"text": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"subject",
+												"text"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -14835,6 +14877,12 @@ export const capabilityManifest = {
 										"apps"
 									],
 									"additionalProperties": false
+								}
+							},
+							"missingOwners": {
+								"type": "array",
+								"items": {
+									"type": "string"
 								}
 							},
 							"summary": {
@@ -14897,8 +14945,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageAppHostMigrationOwnerNoticeInput = {\n\t/** Scan run id of 0019-detect-package-app-host-migration (adminPackageCodemodScan). */\n\trunId: string\n\t/** Stable id for this email (lowercase, digits, dashes). Use a different id for the reminder. Each owner is emailed at most once per noticeId. */\n\tnoticeId: string\n\t/** announce is the first email; reminder is the one a week before cutover. */\n\tkind: \"announce\" | \"reminder\"\n\t/** The fixed cutover date, in words (for example \"January 15, 2027\"). */\n\tcutoverDate: string\n\t/** When the reminder goes out, in words. */\n\treminderDate: string\n\t/** Defaults to true: count recipients by category, list owners, and render a preview without sending or claiming. */\n\tdryRun?: boolean\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminPackageAppHostMigrationOwnerNoticeOutput = {\n\trunId: string\n\tnoticeId: string\n\tkind: \"announce\" | \"reminder\"\n\tdryRun: boolean\n\ttotals: {\n\trecipients: {\n\towners: number\n\tapps: number\n}\n\tbyCategory: {\n\tbrowserData: {\n\towners: number\n\tapps: number\n}\n\taddressCode: {\n\towners: number\n\tapps: number\n}\n\toutsideRequests: {\n\towners: number\n\tapps: number\n}\n}\n\toutsideOnly: {\n\towners: number\n\tapps: number\n}\n\tappsWithoutNewHost: number\n}\n\towners: Array<{\n\townerId: string\n\tstatus: \"would_send\" | \"sent\" | \"already_sent\" | \"no_recipients\" | \"send_failed\" | \"claim_failed\"\n\trecipientCount: number\n\tapps: Array<{\n\tpackageId: string\n\tname: string\n\toldUrl: string\n\tnewUrl: string\n\tcategories: Array<\"browserData\" | \"addressCode\" | \"outsideRequests\">\n\toutside: Array<string>\n}>\n}>\n\tsummary: Record<string, number>\n\tpreview: {\n\tsubject: string\n\ttext: string\n} | null\n\tnextCursor: string | null\n}"
+					"inputTypeDefinition": "type AdminPackageAppHostMigrationOwnerNoticeInput = {\n\t/** Scan run id of 0019-detect-package-app-host-migration (adminPackageCodemodScan). */\n\trunId: string\n\t/** Stable id for this email (lowercase, digits, dashes). Use a different id for the reminder. Each owner is emailed at most once per noticeId. */\n\tnoticeId: string\n\t/** announce is the first email; reminder is the earlier follow-up; final-reminder is the December 16, 2026 email for apps with recent old-address visits. */\n\tkind: \"announce\" | \"reminder\" | \"final-reminder\"\n\t/** The fixed cutover date, in words (for example \"January 15, 2027\"). */\n\tcutoverDate: string\n\t/** When the reminder goes out, in words. */\n\treminderDate: string\n\t/** Only consider these current owner handles, without @. Required for final-reminder. */\n\tusernames?: Array<string>\n\t/** For final-reminder only: the exact package name leaves with recent old-address visits, keyed by every handle in usernames. All apps must be in the scan under their current owners. */\n\tappsByUsername?: Record<string, Array<string>>\n\t/** Defaults to true: count recipients by category, list owners, and render a preview without sending or claiming. */\n\tdryRun?: boolean\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminPackageAppHostMigrationOwnerNoticeOutput = {\n\trunId: string\n\tnoticeId: string\n\tkind: \"announce\" | \"reminder\" | \"final-reminder\"\n\tdryRun: boolean\n\ttotals: {\n\trecipients: {\n\towners: number\n\tapps: number\n}\n\tbyCategory: {\n\tbrowserData: {\n\towners: number\n\tapps: number\n}\n\taddressCode: {\n\towners: number\n\tapps: number\n}\n\toutsideRequests: {\n\towners: number\n\tapps: number\n}\n}\n\toutsideOnly: {\n\towners: number\n\tapps: number\n}\n\tappsWithoutNewHost: number\n}\n\towners: Array<{\n\townerId: string\n\tstatus: \"would_send\" | \"sent\" | \"already_sent\" | \"no_recipients\" | \"send_failed\" | \"claim_failed\"\n\trecipientCount: number\n\tapps: Array<{\n\tpackageId: string\n\tname: string\n\toldUrl: string\n\tnewUrl: string\n\tcategories: Array<\"browserData\" | \"addressCode\" | \"outsideRequests\">\n\toutside: Array<string>\n}>\n\tpreview?: {\n\tsubject: string\n\ttext: string\n}\n}>\n\tmissingOwners?: Array<string>\n\tsummary: Record<string, number>\n\tpreview: {\n\tsubject: string\n\ttext: string\n} | null\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "adminPublishedImportableArtifactBackfill",

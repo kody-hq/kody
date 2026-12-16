@@ -200,6 +200,24 @@ test('an expired provider-less key is not offered as a possible match', async ()
 	).not.toHaveProperty('possibleMatches')
 })
 
+test('an ambiguous need only offers live matches as candidates', async () => {
+	const t = await setup()
+	await t.storeKey('mail-primary', 'resend')
+	await t.storeKey('mail-backup', 'resend')
+	await t.storeKey('mail-expired', 'resend', {
+		expiresAt: '2020-01-01T00:00:00.000Z',
+	})
+	const view = await buildPackageCredentialsView(
+		await t.scopeFor('bea', 'owner'),
+	)
+	const mail = view.needs.find(({ key }) => key === 'mail')!
+	expect(mail.effective.status).toBe('ambiguous')
+	expect(mail.effective.candidates.map(({ name }) => name).sort()).toEqual([
+		'mail-backup',
+		'mail-primary',
+	])
+})
+
 test('page views omit picker choices without changing the displayed mapping', async () => {
 	const t = await setup()
 	await t.storeKey('org-mail', 'resend')
