@@ -105,3 +105,46 @@ test('cookie renewal keeps helpers open, but account switch and sign-out stop th
 	assert.equal(stops, 2)
 	assert.deepEqual(failed, [])
 })
+
+test('a cookie change stops helpers when the account lookup fails or is ambiguous', async () => {
+	const cookie = { name: '__Host-kody_session', domain: 'example.test' }
+	const cookies = new EventEmitter()
+	cookies.get = async () => [cookie]
+	const sameAccount = () =>
+		Response.json({ ok: true, activeAccountId: 'account-a' })
+	let respond = sameAccount
+	let stops = 0
+	const failed = []
+	await watchPackageAppAccount(
+		{ cookies, fetch: async () => respond() },
+		'https://example.test',
+		() => stops++,
+		(error) => failed.push(error),
+	)
+
+	const replaceCookie = async () => {
+		cookies.emit('changed', null, cookie, 'overwrite', true)
+		cookies.emit('changed', null, cookie, 'explicit', false)
+		await new Promise(setImmediate)
+	}
+	const failedLookups = [
+		() => {
+			throw new Error('Connection failed')
+		},
+		() => new Response(null, { status: 503 }),
+		() => new Response('not JSON'),
+		() => Response.json({ ok: true }),
+		() => Response.json({ activeAccountId: 'account-a' }),
+	]
+	for (const [index, lookup] of failedLookups.entries()) {
+		respond = lookup
+		await replaceCookie()
+		assert.equal(stops, index + 1)
+		assert.equal(failed.length, index + 1)
+	}
+
+	respond = sameAccount
+	await replaceCookie()
+	assert.equal(stops, failedLookups.length)
+	assert.equal(failed.length, failedLookups.length)
+})

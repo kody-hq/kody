@@ -8,14 +8,21 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 	const name = '__Host-kody_session'
 	let account
 	let queue = Promise.resolve()
-	function refresh() {
+	function refresh(cookieChanged) {
 		queue = queue
 			.then(async () => {
-				const cookies = await session.cookies.get({ url: origin, name })
-				const next = cookies.length ? await readAccount() : null
-				const previous = account
+				let next
+				try {
+					const cookies = await session.cookies.get({ url: origin, name })
+					if (cookies.length > 1)
+						throw new Error('Could not verify the active Kody account.')
+					next = cookies.length ? await readAccount() : null
+				} catch (error) {
+					if (cookieChanged) await changed()
+					throw error
+				}
+				if (cookieChanged && account !== next) await changed()
 				account = next
-				if (previous !== undefined && previous !== next) await changed()
 			})
 			.catch(failed)
 		return queue
@@ -30,10 +37,15 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 		if (!response.ok)
 			throw new Error('Could not verify the active Kody account.')
 		const result = await response.json()
-		const next = result.ok === false ? null : result.activeAccountId
-		if (next !== null && (typeof next !== 'string' || !next))
-			throw new Error('Could not verify the active Kody account.')
-		return next
+		if (result?.ok === false && !Object.hasOwn(result, 'activeAccountId'))
+			return null
+		if (
+			result?.ok === true &&
+			typeof result.activeAccountId === 'string' &&
+			result.activeAccountId.trim()
+		)
+			return result.activeAccountId
+		throw new Error('Could not verify the active Kody account.')
 	}
 	session.cookies.on('changed', (_event, cookie, cause, removed) => {
 		if (
@@ -41,9 +53,9 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 			cookie.domain === host &&
 			!(removed && cause === 'overwrite')
 		)
-			void refresh()
+			void refresh(true)
 	})
-	return refresh()
+	return refresh(false)
 }
 
 function post(data, options = {}) {
