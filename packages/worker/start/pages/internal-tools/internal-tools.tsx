@@ -22,15 +22,11 @@ import {
 	xrayFlags,
 } from './story.ts'
 
-type Vars = CSSProperties & Record<`--${string}`, string | number>
+type Vars = CSSProperties & Record<`--${string}`, string>
 
 /** Segment window inside a scene: the element animates while `--p` moves a → b. */
-function seg(
-	a: number,
-	b: number,
-	extra: Record<string, string | number> = {},
-) {
-	return { '--a': a, '--b': b, ...extra } as Vars
+function seg(a: number, b: number, extra: Record<string, string> = {}) {
+	return { '--a': String(a), '--b': String(b), ...extra } as Vars
 }
 
 /** Deterministic scatter so server and client render the same layout. */
@@ -140,21 +136,21 @@ function Hero() {
 				})}
 			</div>
 			<div className="it-hero-copy">
-				<p className="it-eyebrow it-rise" style={{ '--i': 0 } as Vars}>
+				<p className="it-eyebrow it-rise" style={{ '--i': '0' } as Vars}>
 					<KodyMark size={18} title="" />
 					Kody for internal tools
 				</p>
-				<h1 className="it-rise" style={{ '--i': 1 } as Vars}>
+				<h1 className="it-rise" style={{ '--i': '1' } as Vars}>
 					Your company is about to build a thousand internal tools.
 					<span className="it-accent"> Give them a home.</span>
 				</h1>
-				<p className="it-lede it-rise" style={{ '--i': 2 } as Vars}>
+				<p className="it-lede it-rise" style={{ '--i': '2' } as Vars}>
 					AI agents turned every engineer, and soon every employee, into a
 					toolmaker. Kody is the one place those tools live: hosted apps,
 					credentials no agent ever sees, access that matches your org, and a
 					record of everything that runs.
 				</p>
-				<div className="it-actions it-rise" style={{ '--i': 3 } as Vars}>
+				<div className="it-actions it-rise" style={{ '--i': '3' } as Vars}>
 					<SiteLink className="it-button" href={internalToolsOnboardingHref}>
 						Start with one tool <span aria-hidden="true">↗</span>
 					</SiteLink>
@@ -176,7 +172,7 @@ function Backlog() {
 		<section
 			id="it-backlog"
 			className="it-scene it-backlog"
-			ref={sceneRef()}
+			ref={sceneRef('pin', '(width > 640px)')}
 			data-scene
 		>
 			<div className="it-stage">
@@ -301,7 +297,11 @@ function Flood() {
 
 function Xray() {
 	return (
-		<section className="it-scene it-xray" ref={sceneRef()} data-scene>
+		<section
+			className="it-scene it-xray"
+			ref={sceneRef('pin', '(width > 1024px)')}
+			data-scene
+		>
 			<div className="it-stage">
 				<div className="it-xray-copy">
 					<ChapterMark n="03" label="Pull one thread" />
@@ -349,7 +349,7 @@ function Xray() {
 							<li
 								key={flag.title}
 								style={seg(0.14 + i * 0.17, 0.24 + i * 0.17, {
-									'--line': flag.line,
+									'--line': String(flag.line),
 								})}
 							>
 								<strong>{flag.title}</strong>
@@ -385,9 +385,9 @@ function Personas() {
 	return (
 		<section
 			className="it-scene it-personas"
-			ref={sceneRef()}
+			ref={sceneRef('pin', '(width > 640px)')}
 			data-scene
-			style={{ '--count': count } as Vars}
+			style={{ '--count': String(count) } as Vars}
 		>
 			<div className="it-stage">
 				<div className="it-personas-head">
@@ -405,7 +405,7 @@ function Personas() {
 							style={
 								{
 									'--tone': persona.tone,
-									'--i': i,
+									'--i': String(i),
 								} as Vars
 							}
 						>
@@ -519,7 +519,7 @@ function Pillars() {
 			className="it-scene it-pillars"
 			ref={sceneRef()}
 			data-scene
-			style={{ '--count': count } as Vars}
+			style={{ '--count': String(count) } as Vars}
 			aria-label="How Kody runs internal tools"
 		>
 			<div className="it-stage">
@@ -530,7 +530,7 @@ function Pillars() {
 							<li
 								key={pillar.id}
 								className="it-pillar"
-								style={seg(i / count, (i + 1) / count, { '--i': i })}
+								style={seg(i / count, (i + 1) / count, { '--i': String(i) })}
 							>
 								<p className="it-pillar-kicker">
 									<span>0{i + 1}</span>
@@ -567,7 +567,7 @@ function PillarAgents({ i, count }: { i: number; count: number }) {
 					<span
 						key={agent.slug}
 						className="it-orbit-item"
-						style={{ '--k': k, '--n': agents.length } as Vars}
+						style={{ '--k': String(k), '--n': String(agents.length) } as Vars}
 					>
 						<AgentGlyph slug={agent.slug} size={26} />
 					</span>
@@ -712,7 +712,11 @@ function PillarTriggers({ i, count }: { i: number; count: number }) {
 				['↯', 'Webhook · Stripe dispute.created', 'dispute-triage'],
 				['✉', 'Email to ops+vendors@', 'vendor-intake'],
 			].map(([icon, signal, tool], k) => (
-				<div key={tool} className="it-trigger" style={{ '--k': k } as Vars}>
+				<div
+					key={tool}
+					className="it-trigger"
+					style={{ '--k': String(k) } as Vars}
+				>
 					<span className="it-trigger-icon">{icon}</span>
 					<span className="it-trigger-signal">{signal}</span>
 					<span className="it-trigger-arrow" />
@@ -914,7 +918,7 @@ function Compare() {
 							key={row.label}
 							className="it-compare-row"
 							role="row"
-							style={{ '--i': i } as Vars}
+							style={{ '--i': String(i) } as Vars}
 						>
 							<span role="rowheader">{row.label}</span>
 							<span role="cell">{row.diy}</span>

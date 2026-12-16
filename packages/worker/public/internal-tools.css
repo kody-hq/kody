@@ -39,7 +39,7 @@
 	box-sizing: border-box;
 }
 
-.it-page :is(h1, h2, h3, p, ol, ul, dl, dd, pre) {
+.it-page :where(h1, h2, h3, p, ol, ul, dl, dd, pre) {
 	margin: 0;
 	padding: 0;
 }
@@ -305,10 +305,12 @@
 
 .it-hero {
 	position: relative;
-	min-height: 100svh;
+	min-height: calc(100svh - var(--it-header));
 	display: grid;
+	grid-template-rows: 1fr auto;
+	gap: 2rem;
 	align-items: center;
-	padding: calc(var(--it-header) + 3rem) clamp(1rem, 5vw, 5rem) 6rem;
+	padding: 3rem clamp(1rem, 5vw, 5rem) 2rem;
 	overflow: hidden;
 	background:
 		radial-gradient(
@@ -481,11 +483,9 @@
 }
 
 .it-scroll-cue {
-	position: absolute;
+	position: relative;
 	z-index: 2;
-	left: 50%;
-	bottom: 2rem;
-	translate: -50% 0;
+	justify-self: center;
 	display: grid;
 	justify-items: center;
 	gap: 0.6rem;
@@ -859,7 +859,7 @@
 	padding: 1rem 0;
 	font: 500 clamp(0.72rem, 1vw, 0.86rem) / 1.9 var(--font-mono);
 	color: oklch(0.85 0.02 250);
-	overflow: hidden;
+	overflow-x: auto;
 	white-space: pre;
 }
 
@@ -1956,6 +1956,10 @@
 	border-radius: 999px !important;
 }
 
+.it-toggle button[aria-pressed='false'] {
+	color: var(--it-muted);
+}
+
 .it-two-stage {
 	display: grid;
 }
@@ -2263,6 +2267,10 @@
 		display: none;
 	}
 
+	.it-xray .it-stage {
+		grid-template-rows: auto;
+	}
+
 	.it-xray-window {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -2271,10 +2279,6 @@
 		border-left: 0;
 		border-top: 1px solid var(--it-line);
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-
-	.it-xray-copy .it-body {
-		display: none;
 	}
 
 	.it-stats {
@@ -2335,8 +2339,20 @@
 }
 
 @media (max-width: 640px) {
+	.it-hero-copy {
+		gap: 1.25rem;
+	}
+
 	.it-hero h1 {
 		font-size: clamp(2.3rem, 11vw, 3.2rem);
+	}
+
+	.it-hero .it-actions {
+		flex-direction: column;
+	}
+
+	.it-personas {
+		--card: min(25rem, 100%);
 	}
 
 	.it-flood-board {
@@ -2371,8 +2387,8 @@
 		padding-block: 0.5rem;
 	}
 
-	.it-flags span {
-		display: none;
+	.it-flags li::before {
+		top: 0.5rem;
 	}
 
 	.it-stats {
@@ -2443,10 +2459,26 @@
 	padding-block: 5rem;
 }
 
+.it-scene:not([data-live]):is(.it-backlog, .it-xray, .it-personas) .it-stage {
+	min-height: 0;
+}
+
+.it-backlog:not([data-live]) {
+	scroll-margin-top: var(--it-header);
+}
+
+.it-xray:not([data-live]) .it-xray-copy {
+	opacity: 1;
+}
+
+.it-xray:not([data-live]) .it-xray-window {
+	transform: none;
+}
+
 .it-scene:not([data-live]) .it-persona-track {
 	flex-wrap: wrap;
 	justify-content: center;
-	padding: 0 1rem;
+	padding: 0 clamp(1rem, 4vw, 4rem);
 	transform: none;
 }
 
