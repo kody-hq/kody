@@ -110,7 +110,8 @@ test('opt-out markers only apply to the node leading comments or same-line trail
 				orgRole === 'owner'
 		`,
 		'packages/worker/src/app/trailing-same-line.ts': `
-			export const ok = (siteRole: string) => siteRole === 'admin' // raw-role-comparison: opt-out
+			export const ok = (siteRole: string, featureEnabled: boolean) =>
+				siteRole === 'admin' && featureEnabled // raw-role-comparison: opt-out
 		`,
 		'packages/worker/src/app/inline-block.ts': `
 			export const ok = (siteRole: string) => /* raw-role-comparison: opt-out */ siteRole === 'admin'

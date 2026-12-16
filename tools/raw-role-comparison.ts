@@ -153,7 +153,6 @@ function hasOptOutComment(
 	const nodeStartLine = source.getLineAndCharacterOfPosition(
 		node.getStart(source),
 	).line
-	const nodeEndLine = source.getLineAndCharacterOfPosition(node.getEnd()).line
 	const hasMarker = (ranges: ReadonlyArray<ts.CommentRange> | undefined) =>
 		ranges?.some((range) =>
 			text.slice(range.pos, range.end).includes(rawRoleComparisonOptOutMarker),
@@ -190,25 +189,19 @@ function hasOptOutComment(
 			}
 		}
 		const end = current.getEnd()
-		if (/^[)\]},;\s]*$/.test(text.slice(node.getEnd(), end))) {
-			const trailingPos = text[end] === ',' ? end + 1 : end
-			const trailing = ts.getTrailingCommentRanges(text, trailingPos)
-			if (
-				trailing?.some((range) => {
-					const trailingLine = source.getLineAndCharacterOfPosition(
-						range.pos,
-					).line
-					return (
-						trailingLine >= nodeStartLine &&
-						trailingLine <= nodeEndLine &&
-						text
-							.slice(range.pos, range.end)
-							.includes(rawRoleComparisonOptOutMarker)
-					)
-				})
-			) {
-				return true
-			}
+		const trailingPos = text[end] === ',' ? end + 1 : end
+		const trailing = ts.getTrailingCommentRanges(text, trailingPos)
+		if (
+			trailing?.some(
+				(range) =>
+					source.getLineAndCharacterOfPosition(range.pos).line ===
+						nodeStartLine &&
+					text
+						.slice(range.pos, range.end)
+						.includes(rawRoleComparisonOptOutMarker),
+			)
+		) {
+			return true
 		}
 		if (isEnclosingStatement) break
 		current = current.parent
