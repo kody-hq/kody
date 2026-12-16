@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { consumerMedian } from '#client/routes/admin-insights-signals.ts'
 import { FunnelChart } from '../charts/funnel-chart.tsx'
 import { Table } from '../components/table.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
@@ -48,10 +49,12 @@ function renderConsumerTable(input: {
 		username: string
 		stableUserId: string
 		value: string
+		amount: number
 	}>
 	emptyText: string
 	valueHeader: string
 }) {
+	const typical = consumerMedian(input.rows.map((row) => row.amount))
 	if (input.rows.length === 0) {
 		return <p css={{ margin: 0, color: colors.textMuted }}>{input.emptyText}</p>
 	}
@@ -93,6 +96,11 @@ function renderConsumerTable(input: {
 							}}
 						>
 							{row.value}
+							{typical > 0 && row.amount >= typical * 3 ? (
+								<strong css={{ display: 'block', color: colors.warningText }}>
+									{(row.amount / typical).toFixed(1)}× list median
+								</strong>
+							) : null}
 						</td>
 					</tr>
 				))}
@@ -113,6 +121,7 @@ export function renderDurationConsumers(
 			key: consumer.stableUserId,
 			username: consumer.username,
 			stableUserId: consumer.stableUserId,
+			amount: consumer.totalDurationMs,
 			value: formatDurationHours(consumer.totalDurationMs),
 		})),
 	})
@@ -150,6 +159,7 @@ export function renderDynamicWorkerCost(cost: AdminInsightsDynamicWorkerCost) {
 					key: consumer.stableUserId,
 					username: consumer.username,
 					stableUserId: consumer.stableUserId,
+					amount: consumer.estimatedGrossUsd,
 					value: `${formatDynamicWorkerUsd(consumer.estimatedGrossUsd)} (${formatIntegerNumber(consumer.uniqueWorkerDays)})${formatAdminCostRiskSuffix(consumer)}`,
 				})),
 			})}
@@ -168,6 +178,7 @@ export function renderEventCountConsumers(
 			key: consumer.stableUserId,
 			username: consumer.username,
 			stableUserId: consumer.stableUserId,
+			amount: consumer.eventCount,
 			value: formatIntegerNumber(consumer.eventCount),
 		})),
 	})
@@ -358,9 +369,8 @@ export function renderPackageErrorRate(rate: AdminInsightsPackageErrorRate) {
 			<div
 				css={{
 					display: 'grid',
-					gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+					gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 12rem), 1fr))',
 					gap: spacing.sm,
-					[mq.tablet]: { gridTemplateColumns: 'minmax(0, 1fr)' },
 				}}
 			>
 				{renderPackageErrorRateSummary({
@@ -529,13 +539,13 @@ export function renderActivationFunnel(activation: AdminInsightsActivation) {
  * ~9.5rem tiles as fit on a phone so a 320px viewport stacks while a 390px+
  * one still pairs them up.
  */
-export function StatGrid(props: { children: ReactNode }) {
+export function StatGrid(props: { children: ReactNode; columns?: 2 | 4 }) {
 	return (
 		<div
 			css={{
 				display: 'grid',
 				gap: spacing.md,
-				gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+				gridTemplateColumns: `repeat(${props.columns ?? 4}, minmax(0, 1fr))`,
 				[mq.tablet]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
 				[mq.mobile]: {
 					gap: spacing.sm,
@@ -622,21 +632,25 @@ export const tableStickyColumnCss = {
 } satisfies CSSObject
 
 type ChartCardProps = {
+	id?: string
 	title: string
 	sub?: string
 	/** Grid column span on wide screens out of 12. */
 	span?: 4 | 6 | 8 | 12
 	legend?: ReactNode
-	children: ReactNode
+	children?: ReactNode
 }
 
 export function ChartCard(props: ChartCardProps) {
 	const span = props.span ?? 12
 	return (
 		<section
+			id={props.id}
+			tabIndex={props.id ? -1 : undefined}
 			aria-label={props.title}
 			css={{
 				...cardCss,
+				scrollMarginTop: '5.5rem',
 				gridColumn: `span ${span}`,
 				alignContent: 'start',
 				minWidth: 0,
