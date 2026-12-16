@@ -204,7 +204,6 @@ module.exports = {
 	cloneMacHelper,
 	helperMarker,
 	macHelperCurrent,
-	macHostBuild,
 	ownsMacHelper,
 	preflightMacHelper,
 	registerMacHelper,
