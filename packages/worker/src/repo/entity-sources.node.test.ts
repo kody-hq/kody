@@ -170,6 +170,7 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
 			'package.json', '/', '2026-06-24', '2026-06-24');
 		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
+		CREATE TABLE org_transfer_published_bundle_keys (source_id TEXT, kv_key TEXT);
 		CREATE TABLE committed_org_transfer_artifact_publications
 			(source_id TEXT, published_commit TEXT, transfer_id TEXT);
 		INSERT INTO committed_org_transfer_artifact_publications
@@ -226,10 +227,13 @@ test('deleting a source removes failed reuse payloads but preserves referenced b
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
 			'package.json', '/', '2026-06-24', '2026-06-24');
 		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
+		CREATE TABLE org_transfer_published_bundle_keys (source_id TEXT, kv_key TEXT);
 		CREATE TABLE committed_org_transfer_artifact_publications
 			(source_id TEXT, published_commit TEXT, transfer_id TEXT);
 	`)
 	const retained = 'bundle-artifact:v1:source-a:old:module:.:main.ts'
+	const transferBundle = 'org-transfer-artifacts:old:sha256:fixture:'
+	const transferChunk = `${await publishedPayloadChunkPrefix(transferBundle)}generation:0`
 	const orphan = 'bundle-artifact:v1:source-a:new:module:.:main.ts'
 	const neighbor = 'bundle-artifact:v1:source-ab:new:module:.:main.ts'
 	const retainedChunk =
@@ -239,11 +243,16 @@ test('deleting a source removes failed reuse payloads but preserves referenced b
 	sqlite
 		.prepare('INSERT INTO published_bundle_artifacts VALUES (?, ?)')
 		.run('source-a', retained)
+	sqlite
+		.prepare('INSERT INTO org_transfer_published_bundle_keys VALUES (?, ?)')
+		.run('source-a', transferBundle)
 	const { kv, store } = createMemoryKvNamespace({
 		[retained]: 'referenced pointer',
 		[retainedChunk]: 'referenced chunk',
 		[orphan]: 'unreferenced pointer',
 		[orphanChunk]: 'unreferenced chunk',
+		[transferBundle]: 'superseded transfer bundle',
+		[transferChunk]: 'superseded transfer chunk',
 		[neighbor]: 'other source',
 	})
 	await expect(

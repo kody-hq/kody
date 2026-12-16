@@ -148,6 +148,30 @@ test('a lost SQL page response and a lost commit response do not duplicate rows 
 	expect(await source.finishOrgTransferHold({ transferId })).toBe(true)
 })
 
+test('promotes a view even when storage has no SQL tables', async () => {
+	const { input, journal, source, target } = await fixture()
+	await runInDurableObject(source, (_runner, state) => {
+		state.storage.sql.exec('CREATE VIEW answer AS SELECT 42 AS value')
+	})
+	const bucket = {
+		...input,
+		env,
+		from: ownerIdFromStored(input.from),
+		to: ownerIdFromStored(input.to),
+		expiresAt: journal.expiresAt,
+	}
+	await stageOrgTransferStorage({
+		...bucket,
+		checkpoint: (_label, work) => work(),
+	})
+	await verifyStagedOrgTransferStorage(bucket)
+	await runInDurableObject(target, (_runner, state) => {
+		expect(state.storage.sql.exec('SELECT value FROM answer').one()).toEqual({
+			value: 42,
+		})
+	})
+})
+
 test('promotes child-before-parent and cyclic SQL rows across pages, including empty tables', async () => {
 	const { input, journal, source, target } = await fixture()
 	await runInDurableObject(source, (_runner, state) => {

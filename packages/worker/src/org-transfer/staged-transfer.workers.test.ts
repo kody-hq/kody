@@ -422,6 +422,19 @@ test('nine packages publish 460 verified artifacts and move 26 storage buckets i
 		.bind(to)
 		.all<{ source_id: string; entry_point: string; kv_key: string }>()
 	expect(results).toHaveLength(460)
+	expect(
+		(
+			await db
+				.prepare(
+					'SELECT source_id, kv_key FROM org_transfer_published_bundle_keys',
+				)
+				.all<{ source_id: string; kv_key: string }>()
+		).results,
+	).toEqual(
+		expect.arrayContaining(
+			results.map(({ source_id, kv_key }) => ({ source_id, kv_key })),
+		),
+	)
 	const seen = new Set<string>()
 	for (const { source_id, entry_point, kv_key } of results) {
 		const key = `${source_id}/${entry_point}`

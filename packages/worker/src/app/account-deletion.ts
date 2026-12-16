@@ -446,8 +446,16 @@ async function listUserBundleKvInventory(input: {
 		publishedCommit: row.published_commit,
 		transferId: row.transfer_id,
 	}))
+	const { results: transferBundles } = await input.env.APP_DB.prepare(
+		`SELECT b.kv_key FROM org_transfer_published_bundle_keys b
+		 INNER JOIN entity_sources s ON s.id = b.source_id
+		 WHERE s.user_id = ?`,
+	)
+		.bind(input.userId)
+		.all<{ kv_key: string }>()
 	const bundleKvKeys = uniqueStrings([
 		...(published.results ?? []).map((row) => row.kv_key),
+		...transferBundles.map((row) => row.kv_key),
 		...publications.flatMap((publication) =>
 			transferSnapshotAndTemplateKeys(publication, publication.transferId),
 		),

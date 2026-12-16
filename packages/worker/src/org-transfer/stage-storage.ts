@@ -304,9 +304,13 @@ async function stageOrgTransferBucketPage(
 				phase: request.phase,
 			}
 			next =
-				request.phase === 'tables' && tables.length > 0
-					? { phase: 'sql', tableIndex: 0, cursor: null }
-					: null
+				request.phase !== 'tables'
+					? null
+					: tables.length > 0
+						? { phase: 'sql', tableIndex: 0, cursor: null }
+						: schema.objects.length > 0
+							? { phase: 'finish' }
+							: null
 		}
 	}
 	return await target.writeOrgTransferPage({

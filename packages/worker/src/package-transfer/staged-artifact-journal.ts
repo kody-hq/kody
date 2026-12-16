@@ -181,6 +181,15 @@ export function publishOrgTransferArtifactsStatements(input: {
 			),
 		db
 			.prepare(
+				`INSERT INTO org_transfer_published_bundle_keys (source_id, kv_key)
+			 SELECT b.source_id, json_extract(j.value, '$.kvKey')
+			 FROM org_transfer_artifact_batches b CROSS JOIN json_each(b.rows_json) j
+			 WHERE b.transfer_id = ? AND b.source_id = ?
+			 ON CONFLICT (source_id, kv_key) DO NOTHING`,
+			)
+			.bind(transferId, stage.sourceId),
+		db
+			.prepare(
 				`INSERT INTO org_transfer_artifact_publications (source_id, published_commit, transfer_id)
 			 VALUES (?, ?, ?)
 			 ON CONFLICT (source_id, published_commit) DO UPDATE SET transfer_id = excluded.transfer_id`,

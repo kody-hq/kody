@@ -705,10 +705,16 @@ export async function deleteEntitySource(
 		)
 			.bind(input.id)
 			.all<{ kv_key: string }>()
+		const { results: transferBundles } = await env.APP_DB.prepare(
+			`SELECT kv_key FROM org_transfer_published_bundle_keys WHERE source_id = ?`,
+		)
+			.bind(input.id)
+			.all<{ kv_key: string }>()
 		await deleteUnreferencedPublishedBundlesForSource({
 			kv,
 			sourceId: input.id,
 			referencedKeys: (results ?? []).map((row) => row.kv_key),
+			transferKeys: transferBundles.map((row) => row.kv_key),
 		})
 	}
 	if (repoSessionIndexNamespace(env as RepoSessionIndexEnv)) {

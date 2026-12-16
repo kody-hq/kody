@@ -1690,8 +1690,12 @@ export async function deleteUnreferencedPublishedBundlesForSource(input: {
 	kv: KVNamespace
 	sourceId: string
 	referencedKeys: ReadonlyArray<string>
+	transferKeys?: ReadonlyArray<string>
 }) {
 	const retainedKeys = new Set(input.referencedKeys)
+	for (const key of input.transferKeys ?? []) {
+		if (!retainedKeys.has(key)) await deletePublishedPayload(input.kv, key)
+	}
 	const retainedChunkPrefixes = new Set(
 		await Promise.all(input.referencedKeys.map(publishedPayloadChunkPrefix)),
 	)

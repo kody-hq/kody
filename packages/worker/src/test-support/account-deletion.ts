@@ -77,6 +77,18 @@ export function createTestDb(
 							}
 							let results: Array<unknown> = []
 							const userId = params[0] as string
+							if (lower.includes('from org_transfer_published_bundle_keys')) {
+								results = (
+									rows.org_transfer_published_bundle_keys ?? []
+								).filter((bundle) =>
+									(rows.entity_sources ?? []).some(
+										(source) =>
+											source['id'] === bundle['source_id'] &&
+											source['user_id'] === userId,
+									),
+								)
+								return { results: results as Array<T>, meta: { changes: 0 } }
+							}
 							if (
 								lower.includes(
 									'from committed_org_transfer_artifact_publications',

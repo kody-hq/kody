@@ -57,6 +57,7 @@ const appTablesWithSeparateLifecycles = [
 	'org_transfer_artifact_batches',
 	'org_transfer_artifact_plans',
 	'org_transfer_artifact_publications',
+	'org_transfer_published_bundle_keys',
 	'org_transfer_staged_resources',
 	'org_transfer_staging',
 	// Admission purges or prunes snapshot keys, and the revision is a global counter.
