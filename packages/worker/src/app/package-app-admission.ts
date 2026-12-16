@@ -1,5 +1,6 @@
 import type { PackageAppOrgOwner } from '#app/package-app-owner.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { reportCredentialNeedsD1Failure } from '#worker/credentials/credential-needs-d1-telemetry.ts'
 import type { PackageAppArtifactProjection } from '#worker/package-runtime/package-app-colo-artifacts.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import {
@@ -188,6 +189,12 @@ export async function readPackageAppAdmission(input: {
 		const record = { key, now: readStartedAt }
 		const row = await read(true, { ...record, projectArtifacts: true })
 			.catch((error: unknown) => {
+				if (
+					!/no such (?:table: package_app_admission_cache_(?:keys|revision)|column: keys\.admission_json)\b/.test(
+						String(error),
+					)
+				)
+					reportCredentialNeedsD1Failure('admission-projection')
 				if (
 					!/no such table: package_app_credential_needs(?:_rollout)?\b/.test(
 						String(error),

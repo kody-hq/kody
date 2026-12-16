@@ -1,4 +1,8 @@
 import { readStoredCredentialNeeds } from '#worker/credentials/credential-needs.ts'
+import {
+	observeCredentialNeedsD1,
+	reportCredentialNeedsD1Failure,
+} from '#worker/credentials/credential-needs-d1-telemetry.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import {
@@ -104,27 +108,39 @@ export function createPackageAppColoArtifacts(
 			}
 			const hit = await read('credential-needs', readStoredCredentialNeeds)
 			if (hit.value !== null) return resolved(hit.value)
-			const row = await runOnD1Primary(() =>
-				db
-					.prepare(
-						`SELECT n.payload_json FROM package_app_credential_needs n
+			const row = await observeCredentialNeedsD1('revision-read', () =>
+				runOnD1Primary(() =>
+					db
+						.prepare(
+							`SELECT n.payload_json FROM package_app_credential_needs n
 				JOIN package_app_credential_needs_rollout r
 					ON r.id = 1 AND r.enabled = 1 AND r.epoch = n.epoch
 				WHERE n.org_id = ?1 AND n.package_id = ?2 AND n.source_id = ?3
 					AND n.published_commit = ?4 AND n.epoch = ?5 AND n.revision = ?6
 					AND n.complete = 1`,
-					)
-					.bind(...tuple, projection.epoch, projection.revision)
-					.first<{ payload_json: string }>(),
+						)
+						.bind(...tuple, projection.epoch, projection.revision)
+						.first<{ payload_json: string }>(),
+				),
 			)
-			if (!row)
+			if (!row) {
+				reportCredentialNeedsD1Failure('revision-unavailable')
 				throw new Error(
 					'The admitted credential-needs revision is unavailable.',
 				)
-			const payload: unknown = JSON.parse(row.payload_json)
-			const needs = readStoredCredentialNeeds(payload)
-			if (needs === null)
-				throw new Error('The admitted credential-needs revision is invalid.')
+			}
+			const { payload, needs } = await observeCredentialNeedsD1(
+				'invalid-payload',
+				async () => {
+					const payload: unknown = JSON.parse(row.payload_json)
+					const needs = readStoredCredentialNeeds(payload)
+					if (needs === null)
+						throw new Error(
+							'The admitted credential-needs revision is invalid.',
+						)
+					return { payload, needs }
+				},
+			)
 			hit.remember(payload)
 			return resolved(needs)
 		},

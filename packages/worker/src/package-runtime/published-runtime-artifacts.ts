@@ -5,6 +5,7 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import { deleteKvKeysByPrefix } from '#worker/kv-delete.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import { observeCredentialNeedsD1 } from '#worker/credentials/credential-needs-d1-telemetry.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	createPromiseLruCacheByBinding,
@@ -374,9 +375,10 @@ export async function readPublishedCredentialNeedsRevision(input: {
 	sourceId: string
 	publishedCommit: string
 }) {
-	const row = await runOnD1Primary(() =>
-		input.env.APP_DB.prepare(
-			`SELECT needs.revision, needs.payload_json, needs.complete,
+	const row = await observeCredentialNeedsD1('writer-read', () =>
+		runOnD1Primary(() =>
+			input.env.APP_DB.prepare(
+				`SELECT needs.revision, needs.payload_json, needs.complete,
 				(needs.complete = 1 AND needs.epoch = rollout.epoch) AS current
 			FROM package_app_credential_needs needs
 			JOIN entity_sources source ON source.id = needs.source_id
@@ -386,14 +388,15 @@ export async function readPublishedCredentialNeedsRevision(input: {
 				AND package.user_id = needs.org_id AND package.source_id = source.id${andLiveDeletedAtSql('package')}
 			JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
 			WHERE needs.org_id = ? AND needs.source_id = ? AND needs.published_commit = ?`,
-		)
-			.bind(input.userId, input.sourceId, input.publishedCommit)
-			.first<{
-				revision: string
-				payload_json: string
-				complete: number
-				current: number
-			}>(),
+			)
+				.bind(input.userId, input.sourceId, input.publishedCommit)
+				.first<{
+					revision: string
+					payload_json: string
+					complete: number
+					current: number
+				}>(),
+		),
 	)
 	return row
 }
@@ -447,9 +450,10 @@ async function withCredentialNeedsWriteLease<T>(
 ): Promise<T | null> {
 	const db = input.env.APP_DB
 	const token = crypto.randomUUID()
-	const acquired = await db
-		.prepare(
-			`INSERT INTO package_app_credential_needs_write_leases
+	const acquired = await observeCredentialNeedsD1('writer-lease-acquire', () =>
+		db
+			.prepare(
+				`INSERT INTO package_app_credential_needs_write_leases
 			(org_id, package_id, source_id, published_commit, token, expires_at)
 			SELECT ?1, COALESCE(?2, (
 				SELECT entity_id FROM entity_sources WHERE id = ?3 AND user_id = ?1
@@ -458,26 +462,29 @@ async function withCredentialNeedsWriteLease<T>(
 			SET org_id = excluded.org_id, package_id = excluded.package_id,
 				token = excluded.token, expires_at = excluded.expires_at
 			WHERE package_app_credential_needs_write_leases.expires_at <= unixepoch()`,
-		)
-		.bind(
-			input.userId,
-			input.packageId ?? null,
-			input.sourceId,
-			input.publishedCommit,
-			token,
-		)
-		.run()
+			)
+			.bind(
+				input.userId,
+				input.packageId ?? null,
+				input.sourceId,
+				input.publishedCommit,
+				token,
+			)
+			.run(),
+	)
 	if (acquired.meta.changes !== 1) return null
 	try {
 		return await run(token)
 	} finally {
-		await db
-			.prepare(
-				`DELETE FROM package_app_credential_needs_write_leases
+		await observeCredentialNeedsD1('writer-lease-release', () =>
+			db
+				.prepare(
+					`DELETE FROM package_app_credential_needs_write_leases
 				WHERE source_id = ? AND published_commit = ? AND token = ?`,
-			)
-			.bind(input.sourceId, input.publishedCommit, token)
-			.run()
+				)
+				.bind(input.sourceId, input.publishedCommit, token)
+				.run(),
+		)
 	}
 }
 
@@ -532,94 +539,103 @@ async function writeCredentialNeedsRevision(
 					})
 				: input.observedRevision
 		const expectedRevision = observed?.revision ?? null
-		if (observed?.complete === 0 && observed.payload_json !== payload)
-			throw new Error(
-				'A different credential-needs revision is pending. Retry the write.',
-			)
-		if (new TextEncoder().encode(payload).byteLength > 1_048_576) {
-			if (input.observedRevision !== undefined)
-				throw new Error('Credential needs exceed the D1 payload limit.')
-			const result = await db
-				.prepare(
-					`DELETE FROM package_app_credential_needs
-					WHERE org_id = ?1 AND source_id = ?2 AND published_commit = ?3 AND revision = ?4
-						AND EXISTS (${liveCredentialNeedsLease('?2', '?3', '?5')})`,
+		revision = await observeCredentialNeedsD1('writer-prepare', async () => {
+			if (observed?.complete === 0 && observed.payload_json !== payload)
+				throw new Error(
+					'A different credential-needs revision is pending. Retry the write.',
 				)
-				.bind(...scope, expectedRevision, token)
-				.run()
-			if (expectedRevision !== null && result.meta.changes !== 1)
-				throw new Error('Credential-needs revision changed. Retry the write.')
-		} else {
-			revision = crypto.randomUUID()
-			const result = await db
-				.prepare(
-					`INSERT INTO package_app_credential_needs
-						(org_id, package_id, source_id, published_commit, epoch, revision, payload_json, complete)
-					SELECT source.user_id, package.id, source.id, ?3,
-						rollout.epoch, ?4, ?5, 0
-					FROM entity_sources source
-					JOIN saved_packages package ON package.id = source.entity_id
-						AND package.source_id = source.id AND package.user_id = source.user_id${andLiveDeletedAtSql('package')}
-					JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
-					WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
-						${andLiveDeletedAtSql('source')}
-						AND EXISTS (${liveCredentialNeedsLease('?2', '?3', '?7')})
-						AND (?6 IS NULL OR EXISTS (
-							SELECT 1 FROM package_app_credential_needs previous
-							WHERE previous.org_id = source.user_id AND previous.package_id = package.id
-								AND previous.source_id = source.id AND previous.published_commit = ?3
-								AND previous.revision = ?6
-						))
-					ON CONFLICT (org_id, package_id, source_id, published_commit) DO UPDATE
-					SET epoch = excluded.epoch, revision = excluded.revision,
-						payload_json = excluded.payload_json, complete = 0
-					WHERE package_app_credential_needs.revision = ?6`,
-				)
-				.bind(...scope, revision, payload, expectedRevision, token)
-				.run()
-			if (result.meta.changes !== 1) {
-				if (input.observedRevision !== undefined || expectedRevision !== null)
+			if (new TextEncoder().encode(payload).byteLength > 1_048_576) {
+				if (input.observedRevision !== undefined)
+					throw new Error('Credential needs exceed the D1 payload limit.')
+				const result = await db
+					.prepare(
+						`DELETE FROM package_app_credential_needs
+						WHERE org_id = ?1 AND source_id = ?2 AND published_commit = ?3 AND revision = ?4
+							AND EXISTS (${liveCredentialNeedsLease('?2', '?3', '?5')})`,
+					)
+					.bind(...scope, expectedRevision, token)
+					.run()
+				if (expectedRevision !== null && result.meta.changes !== 1)
 					throw new Error('Credential-needs revision changed. Retry the write.')
-				const bootstrapSource = await runOnD1Primary(() =>
-					db
-						.prepare(
-							`SELECT 1 FROM entity_sources source
-							WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
-								${andLiveDeletedAtSql('source')}
-								AND NOT EXISTS (SELECT 1 FROM saved_packages WHERE id = source.entity_id)`,
+			} else {
+				const revision = crypto.randomUUID()
+				const result = await db
+					.prepare(
+						`INSERT INTO package_app_credential_needs
+							(org_id, package_id, source_id, published_commit, epoch, revision, payload_json, complete)
+						SELECT source.user_id, package.id, source.id, ?3,
+							rollout.epoch, ?4, ?5, 0
+						FROM entity_sources source
+						JOIN saved_packages package ON package.id = source.entity_id
+							AND package.source_id = source.id AND package.user_id = source.user_id${andLiveDeletedAtSql('package')}
+						JOIN package_app_credential_needs_rollout rollout ON rollout.id = 1
+						WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
+							${andLiveDeletedAtSql('source')}
+							AND EXISTS (${liveCredentialNeedsLease('?2', '?3', '?7')})
+							AND (?6 IS NULL OR EXISTS (
+								SELECT 1 FROM package_app_credential_needs previous
+								WHERE previous.org_id = source.user_id AND previous.package_id = package.id
+									AND previous.source_id = source.id AND previous.published_commit = ?3
+									AND previous.revision = ?6
+							))
+						ON CONFLICT (org_id, package_id, source_id, published_commit) DO UPDATE
+						SET epoch = excluded.epoch, revision = excluded.revision,
+							payload_json = excluded.payload_json, complete = 0
+						WHERE package_app_credential_needs.revision = ?6`,
+					)
+					.bind(...scope, revision, payload, expectedRevision, token)
+					.run()
+				if (result.meta.changes !== 1) {
+					if (input.observedRevision !== undefined || expectedRevision !== null)
+						throw new Error(
+							'Credential-needs revision changed. Retry the write.',
 						)
-						.bind(input.userId, input.sourceId)
-						.first(),
-				)
-				if (!bootstrapSource)
-					throw new Error('Credential-needs revision changed. Retry the write.')
-				revision = undefined
+					const bootstrapSource = await runOnD1Primary(() =>
+						db
+							.prepare(
+								`SELECT 1 FROM entity_sources source
+								WHERE source.user_id = ?1 AND source.id = ?2 AND source.entity_kind = 'package'
+									${andLiveDeletedAtSql('source')}
+									AND NOT EXISTS (SELECT 1 FROM saved_packages WHERE id = source.entity_id)`,
+							)
+							.bind(input.userId, input.sourceId)
+							.first(),
+					)
+					if (!bootstrapSource)
+						throw new Error(
+							'Credential-needs revision changed. Retry the write.',
+						)
+					return undefined
+				}
+				return revision
 			}
-		}
+		})
 	}
 	if (token && !revision && !(await hasLiveCredentialNeedsLease(input, token)))
 		throw new Error('Credential-needs write lease expired. Retry the write.')
 	await putPublishedPayload(kv, key, payload)
 	packageAppCredentialNeedsCache.for(kv).delete(key)
 	if (revision) {
-		const result = await db
-			.prepare(
-				`UPDATE package_app_credential_needs SET complete = 1
-				WHERE org_id = ?1 AND source_id = ?2 AND published_commit = ?3 AND revision = ?4
-					AND EXISTS (${liveCredentialNeedsLease('?2', '?3', '?5')})`,
-			)
-			.bind(
-				input.userId,
-				input.sourceId,
-				input.publishedCommit,
-				revision,
-				token,
-			)
-			.run()
-		if (result.meta.changes !== 1)
-			throw new Error(
-				'Credential-needs revision changed before completion. The write lease may have expired. Retry the write.',
-			)
+		await observeCredentialNeedsD1('writer-complete', async () => {
+			const result = await db
+				.prepare(
+					`UPDATE package_app_credential_needs SET complete = 1
+					WHERE org_id = ?1 AND source_id = ?2 AND published_commit = ?3 AND revision = ?4
+						AND EXISTS (${liveCredentialNeedsLease('?2', '?3', '?5')})`,
+				)
+				.bind(
+					input.userId,
+					input.sourceId,
+					input.publishedCommit,
+					revision,
+					token,
+				)
+				.run()
+			if (result.meta.changes !== 1)
+				throw new Error(
+					'Credential-needs revision changed before completion. The write lease may have expired. Retry the write.',
+				)
+		})
 	} else if (token && !(await hasLiveCredentialNeedsLease(input, token))) {
 		throw new Error('Credential-needs write lease expired. Retry the write.')
 	}
@@ -629,10 +645,12 @@ async function hasLiveCredentialNeedsLease(
 	input: { env: Env; sourceId: string; publishedCommit: string },
 	token: string,
 ) {
-	return await runOnD1Primary(() =>
-		input.env.APP_DB.prepare(liveCredentialNeedsLease('?1', '?2', '?3'))
-			.bind(input.sourceId, input.publishedCommit, token)
-			.first(),
+	return await observeCredentialNeedsD1('writer-read', () =>
+		runOnD1Primary(() =>
+			input.env.APP_DB.prepare(liveCredentialNeedsLease('?1', '?2', '?3'))
+				.bind(input.sourceId, input.publishedCommit, token)
+				.first(),
+		),
 	)
 }
 

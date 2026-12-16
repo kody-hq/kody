@@ -17481,6 +17481,196 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialNeedsBackfillIdentifyOutput = {\n\ttotalScanned: number\n\tversions: Array<{\n\tpackageId: string\n\townerOrgId: string\n\townerHandle: string | null\n\tsourceId: string\n\tsavedPackageByEntityId: {\n\tpackageId: string\n\townerOrgId: string\n\townerHandle: string | null\n\tsourceId: string\n\tname: string\n\tdeleted: boolean\n\tdeletedAt: string | null\n\thasApp: boolean\n\tinternetVisibleApp: boolean\n} | null\n\tsavedPackageBySourceId: {\n\tpackageId: string\n\townerOrgId: string\n\townerHandle: string | null\n\tsourceId: string\n\tname: string\n\tdeleted: boolean\n\tdeletedAt: string | null\n\thasApp: boolean\n\tinternetVisibleApp: boolean\n} | null\n\t/** Enabled jobs matched by package or source ID. */\n\tenabledJobs: number\n\t/** On enablements matched by package ID or a matching cron job. */\n\tenabledTriggers: number\n\t/** Live webhook endpoints for the matched package IDs. */\n\twebhooks: number\n\tusage30Days: {\n\tsince: string\n\tuntil: string\n\t/** Unavailable: ad hoc executes do not track the package versions they use. */\n\texecutes: {\n\tcount: number | null\n\tstatus: \"retained_records\" | \"unavailable\"\n}\n\t/** Counts only retained records attributable to the exact source and commit under the matched owners. Not a complete traffic total. Null means unavailable, not zero. */\n\tjobRuns: {\n\tcount: number | null\n\tstatus: \"retained_records\" | \"unavailable\"\n}\n\t/** Counts only retained records attributable to the exact source and commit under the matched owners. Not a complete traffic total. Null means unavailable, not zero. */\n\tappRequests: {\n\tcount: number | null\n\tstatus: \"retained_records\" | \"unavailable\"\n}\n}\n\tcommit: string\n\t/** Version when present in the stored manifest or the matching active listing. */\n\tversion: string | null\n\treason: \"no_snapshot\" | \"unrecoverable_dependency_closure\" | \"conflicting_declarations\" | \"backfillable\" | \"other\"\n\t/** Sanitized error class for other failures. */\n\terrorClass?: string\n\terrorName?: string\n\terrorMessage?: string | null\n\terrorCauseName?: string\n\terrorCauseMessage?: string\n\tcurrentPublished: boolean\n\t/** Serving pointer, falling back to the published pointer when unset. */\n\tserving: boolean\n\theld: boolean\n\t/** Retained artifact exists and no current, serving or held pointer references the commit. */\n\tretainedArtifactOnly: boolean\n\t/** An active community listing, an anonymous app approval, or another package’s retained bundle artifact pins this exact source and commit. */\n\texplicitPin: boolean\n\tcommunityListingPin: boolean\n\t/** The commit the active approval selects for anonymous visitors of an internet-visible package app. */\n\tinternetVisibleAppPin: boolean\n\t/** Distinct retained artifacts from other live packages with this exact dependency pin, including transitive pins. */\n\tpinningArtifactCount: number\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
+					"name": "adminCredentialNeedsRolloutActivate",
+					"domain": "admin",
+					"description": "Enable the credential-needs rollout with one new epoch, only when both deployed Workers include the reviewed reader. Repeated calls while enabled keep the epoch.",
+					"keywords": [],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"epoch": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"enabled": {
+								"anyOf": [
+									{
+										"type": "number",
+										"const": 0
+									},
+									{
+										"type": "number",
+										"const": 1
+									}
+								]
+							}
+						},
+						"required": [
+							"epoch",
+							"enabled"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCredentialNeedsRolloutActivateInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminCredentialNeedsRolloutActivateOutput = {\n\tepoch: number\n\tenabled: 0 | 1\n}"
+				},
+				{
+					"name": "adminCredentialNeedsRolloutDisable",
+					"domain": "admin",
+					"description": "Disable the credential-needs rollout without changing the epoch. Does not depend on deployment or health evidence.",
+					"keywords": [],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"epoch": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"enabled": {
+								"anyOf": [
+									{
+										"type": "number",
+										"const": 0
+									},
+									{
+										"type": "number",
+										"const": 1
+									}
+								]
+							}
+						},
+						"required": [
+							"epoch",
+							"enabled"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCredentialNeedsRolloutDisableInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminCredentialNeedsRolloutDisableOutput = {\n\tepoch: number\n\tenabled: 0 | 1\n}"
+				},
+				{
+					"name": "adminCredentialNeedsRolloutStatus",
+					"domain": "admin",
+					"description": "Read the credential-needs rollout epoch and verify the live production front and runtime include the reviewed reader deployment.",
+					"keywords": [],
+					"readOnly": true,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"epoch": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"enabled": {
+								"anyOf": [
+									{
+										"type": "number",
+										"const": 0
+									},
+									{
+										"type": "number",
+										"const": 1
+									}
+								]
+							},
+							"frontSha": {
+								"anyOf": [
+									{
+										"type": "string",
+										"pattern": "^[a-f0-9]{40}$"
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"runtimeSha": {
+								"anyOf": [
+									{
+										"type": "string",
+										"pattern": "^[a-f0-9]{40}$"
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"readerMergeSha": {
+								"anyOf": [
+									{
+										"type": "string",
+										"pattern": "^[a-f0-9]{40}$"
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"canActivate": {
+								"type": "boolean"
+							}
+						},
+						"required": [
+							"epoch",
+							"enabled",
+							"frontSha",
+							"runtimeSha",
+							"readerMergeSha",
+							"canActivate"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type AdminCredentialNeedsRolloutStatusInput = Record<string, never>",
+					"outputTypeDefinition": "type AdminCredentialNeedsRolloutStatusOutput = {\n\tepoch: number\n\tenabled: 0 | 1\n\tfrontSha: string | null\n\truntimeSha: string | null\n\treaderMergeSha: string | null\n\tcanActivate: boolean\n}"
+				},
+				{
 					"name": "adminPublishedCommitRefRepair",
 					"domain": "admin",
 					"description": "Repair published_commit unreachable from Artifacts refs. Back up rows, refs and sessions to KV; fast-forward the default branch from its tip using the published source snapshot, verify it, repoint affected sessions, advance published_commit and rebuild. No force-push or delete. Missing snapshot is unrecoverable. dryRun defaults true; apply requires packageIds. Page one call at a time until nextCursor is null.",
