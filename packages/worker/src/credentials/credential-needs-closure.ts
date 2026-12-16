@@ -1035,7 +1035,7 @@ export async function storePublishedCredentialNeeds(input: {
 		await writePublishedCredentialNeeds({
 			...artifact,
 			...(input.stagedTransfer
-				? { userId: undefined, stagedTransfer: true }
+				? { stagedTransfer: true, packageId: input.source.entity_id }
 				: {}),
 			needs,
 		})

@@ -29,12 +29,13 @@ potentially older KV closure. If supplier repair reports `pendingRevision`,
 finish that version with credential-needs backfill before retrying supplier
 repair.
 
-The D1 write lock serializes writes to the shared legacy KV key. It has no
-timeout: a timed-out lock holder could still finish writing KV. Retry a
-concurrent write after it finishes. If a Worker was terminated or D1 could not
-release the lock, do not remove it until the holder and its KV writes have
-drained. Then remove only the matching source, commit, and token from
-`package_app_credential_needs_write_locks` and retry backfill.
+The D1 write lease coordinates writes to the shared legacy KV key for 60
+seconds. A retry can acquire an expired lease without manual cleanup. Completion
+requires both the reserved revision and the live lease token. If the lease
+expires, that writer cannot mark its revision complete; retrying writes a new
+revision. An in-flight KV write can still finish after expiry and leave legacy
+KV stale until a retry rewrites it. The fast path reads the exact complete D1
+revision, never KV for that revision.
 
 Before rolling back **any** writer, execute:
 
