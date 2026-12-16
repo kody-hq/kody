@@ -581,4 +581,35 @@ test('deleteVectorizeIndex accepts 204 empty DELETE and retries delete timeouts 
 		}),
 	).rejects.toThrow(/Failed to delete Vectorize index/)
 	expect(persistentDelays).toEqual([2_000, 4_000, 8_000])
+
+	const deadlineDelays: Array<number> = []
+	let deadlineNow = 1_000
+	let deadlineDeleteCalls = 0
+	const deadlineTimeoutFetcher = vi.fn<typeof fetch>(async (_input, init) => {
+		if ((init?.method ?? 'GET') === 'DELETE') {
+			deadlineDeleteCalls += 1
+			return Response.json(
+				{
+					success: false,
+					errors: [{ code: 408, message: 'Request timed out' }],
+				},
+				{ status: 408 },
+			)
+		}
+		return Response.json({ success: true, result: { name } })
+	})
+	await expect(
+		deleteVectorizeIndex({
+			...client(deadlineTimeoutFetcher),
+			now: () => deadlineNow,
+			deadlineMs: 2_500,
+			sleep: async (ms) => {
+				deadlineDelays.push(ms)
+				deadlineNow += ms
+			},
+			name,
+		}),
+	).rejects.toThrow(/Failed to delete Vectorize index/)
+	expect(deadlineDeleteCalls).toBe(1)
+	expect(deadlineDelays).toEqual([])
 })

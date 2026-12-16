@@ -375,7 +375,7 @@ export async function deleteVectorizeIndex(
 			const retryable =
 				isVectorizeDeleteTimeoutError(deleteError) ||
 				isRetryableCloudflareApiError(deleteError)
-			if (delayMs == null || !retryable || timeLeftMs(input) <= 0) {
+			if (delayMs == null || !retryable || timeLeftMs(input) <= delayMs) {
 				throw deleteError ?? new Error('index still exists after delete')
 			}
 			console.error(
