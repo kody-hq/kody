@@ -81,3 +81,18 @@ test('internal tools desktop keeps the pinned chapters and padded chat', async (
 	await page.getByRole('button', { name: 'Everyone else' }).click()
 	await expect(page.locator('.it-chat-me')).toHaveCSS('padding-left', '16px')
 })
+
+for (const colorScheme of ['light', 'dark'] as const) {
+	test(`the closing agent button keeps its light text in the ${colorScheme} theme`, async ({
+		page,
+	}) => {
+		await page.emulateMedia({ colorScheme })
+		await page.goto('/for/internal-tools')
+		const button = page.getByRole('button', {
+			name: 'Build with your agent, copy setup prompt',
+		})
+		await expect(button).toHaveCSS('color', 'oklch(0.97 0.004 250)')
+		await button.hover()
+		await expect(button).toHaveCSS('color', 'oklch(0.97 0.004 250)')
+	})
+}

@@ -2229,6 +2229,19 @@
 	max-width: 70rem;
 }
 
+.it-close .it-actions > button {
+	color: var(--it-ink);
+	box-shadow: inset 0 0 0 1.5px var(--it-line-strong);
+}
+
+@media (hover: hover) {
+	.it-close .it-actions > button:not(:disabled):hover {
+		color: var(--it-ink);
+		background-color: oklch(1 0 0 / 0.1);
+		box-shadow: inset 0 0 0 1.5px var(--it-muted);
+	}
+}
+
 /* ---------- responsive ---------- */
 
 @media (max-width: 1024px) {
