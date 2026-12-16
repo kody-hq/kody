@@ -107,7 +107,7 @@ export function CommunityRoute({ data }: { data: CommunityIndexLoaderData }) {
 						{installOrg ? (
 							<input type="hidden" name="org" value={installOrg} />
 						) : null}
-						<Button type="submit" variant="primary">
+						<Button type="submit" variant="primary" css={searchButtonCss}>
 							Search
 						</Button>
 					</form>
@@ -283,6 +283,20 @@ const searchInputCss = {
 	'&::placeholder': { color: colors.textMuted, opacity: 1 },
 	'&:focus': { outline: 'none' },
 	'&::-webkit-search-cancel-button': { WebkitAppearance: 'none' },
+} satisfies CSSObject
+
+/*
+ * Touch pointers grow the button to the coarse height, so its squircle corners
+ * reach into the pill's curved end. A full pill radius keeps it concentric.
+ */
+const searchButtonCss = {
+	'@media (any-pointer: coarse)': {
+		borderRadius: '999px',
+		'@supports (corner-shape: squircle)': {
+			borderRadius: '999px',
+			cornerShape: 'round',
+		},
+	},
 } satisfies CSSObject
 
 const communityArtCss = {
