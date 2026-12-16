@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/cloudflare'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as integrationAuthorization from '#mcp/capabilities/integrations/authorize-integration.ts'
@@ -11,14 +12,62 @@ import {
 } from '#worker/api-tokens/service.ts'
 import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
 import { recordPreviewRun } from '#worker/package-previews/repo.ts'
+import * as packageOwner from '#worker/package-registry/package-owner.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
 } from '#worker/test-support/open-api-http.ts'
 import { auditEventSummaries } from '#worker/test-support/audit-log-spy.ts'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 
 afterEach(() => {
 	vi.restoreAllMocks()
+})
+
+test.each([
+	['/v1/packages/git-remote', { name: '@other-scope/demo' }],
+	[
+		'/v1/packages/fork',
+		{ package: '@example/demo', kody_id: '@other-scope/demo' },
+	],
+] as const)(
+	'POST %s returns mismatched package scope guidance without reporting to Sentry',
+	async (path, body) => {
+		const captureException = vi.spyOn(Sentry, 'captureException')
+		const api = await createApi()
+		const token = await api.mint(['package:read', 'package:create'])
+
+		expect(await api.call('POST', path, { token, body })).toMatchObject({
+			status: 400,
+			body: {
+				error: {
+					code: 'invalid_request',
+					message:
+						'Cannot use package name "@other-scope/demo": scope "@other-scope" does not match the acting owner "@api-user". Use the leaf after "/" or "@api-user/…".',
+				},
+			},
+		})
+		expect(captureException).not.toHaveBeenCalled()
+	},
+)
+
+test('POST /v1/packages/git-remote still reports unexpected platform errors', async () => {
+	consoleError.mockImplementation(() => {})
+	const captureException = vi.spyOn(Sentry, 'captureException')
+	const api = await createApi()
+	const token = await api.mint(['package:read'])
+	const error = new Error('Package owner lookup failed.')
+	vi.spyOn(packageOwner, 'resolvePackageOwnerContext').mockRejectedValueOnce(
+		error,
+	)
+
+	expect(
+		await api.call('POST', '/v1/packages/git-remote', {
+			token,
+			body: { name: 'demo' },
+		}),
+	).toMatchObject({ status: 500, body: { error: { code: 'internal_error' } } })
+	expect(captureException).toHaveBeenCalledExactlyOnceWith(error)
 })
 
 test('preview creation accepts base64 package trees above the generic JSON limit and bounds chunked bodies', async () => {
