@@ -57,6 +57,7 @@ const allowedSymbols = {
 		backfill,
 		supplierBackfill,
 	],
+	reconcilePublishedCredentialNeedsKv: [artifacts, backfill, supplierBackfill],
 	moveEntitySourcePublishedCommit: [
 		'repo/entity-sources.ts',
 		'repo/artifact-repo-fork.ts',
