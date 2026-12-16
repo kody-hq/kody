@@ -407,7 +407,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 	const alreadyApproved =
 		payload.fingerprintMatchesApproval &&
 		!isHeld &&
-		!appAccessPending &&
+		payload.appAccessReview == null &&
 		goPublicRequestId === null &&
 		pendingApprovals.length === 0
 	const pageCopy = approveCapabilitiesPageCopy(payload, alreadyApproved)

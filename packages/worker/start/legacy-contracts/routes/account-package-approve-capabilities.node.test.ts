@@ -214,6 +214,23 @@ test('a held publish or pending app access still needs approval with a matching 
 	expect(appAccess).not.toContain('Copy prompt for your agent')
 })
 
+test('denied app access can still be approved with a matching fingerprint', async () => {
+	const data = loaderData()
+	const main = beforeDetails(
+		await render(
+			loaderData({
+				fingerprintMatchesApproval: true,
+				review: { ...data.review, previousCommit: publishedCommit },
+				appAccessReview: { status: 'denied', reasons: [] },
+			}),
+		),
+	)
+	expect(main).toContain('data-testid="package-approve-capabilities"')
+	expect(main).toContain('Re-approve capability set')
+	expect(main).not.toContain('Already approved')
+	expect(main).not.toContain('Copy prompt for your agent')
+})
+
 test('held capability review shows added hosts, changed app access, and removals without showing resource IDs', async () => {
 	const data = loaderData()
 	const previousCommit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
