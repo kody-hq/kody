@@ -1,3 +1,4 @@
+import { insightSignals } from '#client/routes/admin-insights-signals.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { AdminInsightsLaunchSignals } from '#universal/loader-data.ts'
@@ -475,6 +476,21 @@ test('loadAdminInsightsData assembles the dashboard payload from D1 plus the Run
 	})
 	expect(data.usageByMonth).toHaveLength(12)
 	expect(data.usageByMonth.at(-1)?.events.execute).toBe(12)
+	const usageByMonth = buildUsageMonths(
+		[
+			{ month: '2026-06', metric: 'execute', events: 4, errors: 0 },
+			{
+				month: '2026-06',
+				metric: 'durable_object_gb_seconds',
+				events: 9000,
+				errors: 0,
+			},
+		],
+		now,
+		12,
+	)
+	const signals = insightSignals({ ...data, usageByMonth })
+	expect(signals.trends.activity).toMatchObject({ current: 4, unusual: false })
 	expect(data.emailByDay).toHaveLength(28)
 	expect(data.emailByDay.at(-1)).toEqual({
 		day: '2026-07-08',

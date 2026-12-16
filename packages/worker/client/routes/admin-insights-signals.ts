@@ -1,3 +1,4 @@
+import { usageMetricSeries } from '#client/charts/usage-metric-series.ts'
 import type { AdminInsightsLoaderData } from '#universal/loader-data.ts'
 import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { formatRunLogCompletenessWarning } from './admin-insights-shared.ts'
@@ -72,7 +73,10 @@ export function insightSignals(
 		signups: countTrend(data.signupsByWeek.map((w) => w.signups)),
 		activity: countTrend(
 			data.usageByMonth.map((m) =>
-				Object.values(m.events).reduce((sum, n) => sum + n, 0),
+				usageMetricSeries.reduce(
+					(sum, { metric }) => sum + (m.events[metric] ?? 0),
+					0,
+				),
 			),
 		),
 		email: countTrend(data.emailByDay.map((d) => d.sends + d.receives)),

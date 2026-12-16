@@ -183,9 +183,9 @@ export function renderGrowthStats(signals: AdminInsightsLaunchSignals) {
 			/>
 			<StatCard
 				id="stat-active"
-				label="Active users · 24h"
+				label="Active users"
 				value={formatIntegerNumber(signals.activeUsers.hours24)}
-				sub={`${formatIntegerNumber(signals.activeUsers.hours48)} in 48h · ${formatIntegerNumber(signals.activeUsers.days7)} in 7d · UTC activity windows`}
+				sub={`Today and yesterday (UTC) · ${formatIntegerNumber(signals.activeUsers.hours48)} in 3 UTC days · ${formatIntegerNumber(signals.activeUsers.days7)} in 8 UTC days`}
 				color={chartColor.blue}
 				sparkValues={[
 					signals.activeUsers.hours24,
