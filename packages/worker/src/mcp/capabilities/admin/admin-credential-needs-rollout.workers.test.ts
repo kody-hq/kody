@@ -10,7 +10,6 @@ import {
 } from './admin-credential-needs-rollout.ts'
 
 const actor = 'a'.repeat(64)
-const readerHead = 'ec07d802f57d14c8a7bbdbcff9aa0747920869a0'
 const readerMerge = 'b'.repeat(40)
 const front = 'c'.repeat(40)
 
@@ -63,11 +62,17 @@ test('rollout controls are admin-only, deployment-gated, fixed and idempotent', 
 			return Response.json({
 				merged: true,
 				merge_commit_sha: readerMerge,
-				head: { sha: readerHead },
+				head: { sha: 'e'.repeat(40) },
 				base: { ref: 'main' },
 			})
 		if (url.pathname.endsWith(`/compare/${readerMerge}...${front}`)) {
-			return Response.json({ merge_base_commit: { sha: readerMerge } })
+			return Response.json({ status: 'ahead' })
+		}
+		if (url.pathname.endsWith(`/compare/${readerMerge}...${readerMerge}`)) {
+			return Response.json({ status: 'identical' })
+		}
+		if (url.pathname.endsWith(`/compare/${readerMerge}...${runtime}`)) {
+			return Response.json({ status: 'diverged' })
 		}
 		return new Response(null, { status: 503 })
 	})

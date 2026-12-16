@@ -12,7 +12,6 @@ import {
 	resolveActingAdminPerson,
 } from './admin-shared.ts'
 
-const readerHead = 'ec07d802f57d14c8a7bbdbcff9aa0747920869a0'
 const frontHealthUrl = new URL(
 	runtimeWorkerHealthPath,
 	'https://gratitext--kentcdodds.kody.run',
@@ -31,11 +30,10 @@ const healthSchema = z.object({ status: z.literal('ok'), commitSha: sha })
 const prSchema = z.object({
 	merged: z.literal(true),
 	merge_commit_sha: sha,
-	head: z.object({ sha: z.literal(readerHead) }),
 	base: z.object({ ref: z.literal('main') }),
 })
 const comparisonSchema = z.object({
-	merge_base_commit: z.object({ sha }),
+	status: z.string(),
 })
 
 async function readRollout(db: D1Database) {
@@ -106,12 +104,11 @@ async function deploymentStatus() {
 		pr.status === 'fulfilled' ? pr.value.merge_commit_sha : null
 	async function includesReader(deployed: string | null) {
 		if (!readerMergeSha || !deployed) return false
-		if (deployed === readerMergeSha) return true
 		try {
 			const result = comparisonSchema.parse(
 				await github(`/compare/${readerMergeSha}...${deployed}?per_page=1`),
 			)
-			return result.merge_base_commit.sha === readerMergeSha
+			return result.status === 'ahead' || result.status === 'identical'
 		} catch (error) {
 			reportHandledError('credential-needs-reader-ancestry', error)
 			return false
