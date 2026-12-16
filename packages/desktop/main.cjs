@@ -82,6 +82,7 @@ const { createTrayIcon } = require('./tray-icon.cjs')
 const { bundlePath, macHelperMarkerPath } = require('./package-app-mac.cjs')
 const { createNativeHost, hostArgument } = require('./package-app-native.cjs')
 const { requestPackageAppGrant } = require('./package-app-session.cjs')
+const { startPackageAppHelper } = require('./package-app-helper.cjs')
 const fs = require('node:fs')
 const run = require('node:util').promisify(
 	require('node:child_process').execFile,
@@ -93,18 +94,16 @@ const markerPath =
 	app.isPackaged &&
 	macHelperMarkerPath(process.execPath)
 if (markerPath && fs.existsSync(markerPath)) {
-	require('./package-app-helper.cjs')
-		.startPackageAppHelper({
-			electron: require('electron'),
-			executable: process.execPath,
-			markerPath,
-			fs,
-			run,
-		})
-		.catch((error) => {
-			dialog.showErrorBox('Could not start package app', error.message)
-			app.exit(1)
-		})
+	startPackageAppHelper({
+		electron: require('electron'),
+		executable: process.execPath,
+		markerPath,
+		fs,
+		run,
+	}).catch((error) => {
+		dialog.showErrorBox('Could not start package app', error.message)
+		app.exit(1)
+	})
 	return
 }
 let appOrigin = productionOrigin
