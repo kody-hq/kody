@@ -141,16 +141,10 @@ function Hero() {
 					Kody for internal tools
 				</p>
 				<h1 className="it-rise" style={{ '--i': '1' } as Vars}>
-					Your company is about to build a thousand internal tools.
-					<span className="it-accent"> Give them a home.</span>
+					A thousand internal tools are coming.
+					<span className="it-accent">Give them a home.</span>
 				</h1>
-				<p className="it-lede it-rise" style={{ '--i': '2' } as Vars}>
-					AI agents turned every engineer, and soon every employee, into a
-					toolmaker. Kody is the one place those tools live: hosted apps,
-					credentials no agent ever sees, access that matches your org, and a
-					record of everything that runs.
-				</p>
-				<div className="it-actions it-rise" style={{ '--i': '3' } as Vars}>
+				<div className="it-actions it-rise" style={{ '--i': '2' } as Vars}>
 					<SiteLink className="it-button" href={internalToolsOnboardingHref}>
 						Start with one tool <span aria-hidden="true">↗</span>
 					</SiteLink>
