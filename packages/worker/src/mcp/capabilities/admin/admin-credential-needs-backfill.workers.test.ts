@@ -249,11 +249,8 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 		failed: 0,
 	})
 	expect(await readRow()).toEqual(recovered)
-	await env.APP_DB.prepare(
-		"UPDATE package_app_credential_needs SET payload_json = '[{}]' WHERE source_id = ?",
-	)
-		.bind(source.id)
-		.run()
+	const kvKey = buildPublishedCredentialNeedsKvKey(artifact)
+	await env.BUNDLE_ARTIFACTS_KV.put(kvKey, '[{"key":"older"}]')
 	await env.APP_DB.prepare(
 		'UPDATE package_app_credential_needs_rollout SET enabled = 1, epoch = epoch + 1 WHERE id = 1',
 	).run()
@@ -271,6 +268,14 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 		written: 0,
 	})
 	expect((await readRow())?.revision).toBe(recovered?.revision)
+	expect(await apply(targets)).toMatchObject({
+		totalScanned: 1,
+		written: 0,
+		failed: 1,
+	})
+	expect(await readRow()).toEqual(recovered)
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[{"key":"older"}]')
+	await env.BUNDLE_ARTIFACTS_KV.put(kvKey, '[]')
 	expect(await apply(targets)).toMatchObject({
 		totalScanned: 1,
 		written: 1,
@@ -291,15 +296,27 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 	expect(await apply()).toMatchObject({ written: 1, failed: 0 })
 	expect(await readRow()).toMatchObject({ epoch: 2, complete: 1 })
 	await env.APP_DB.prepare(
+		"UPDATE saved_packages SET deleted_at = '2026-01-01' WHERE id = ?",
+	)
+		.bind(source.entity_id)
+		.run()
+	expect(await dryRun()).toMatchObject({ totalScanned: 0, written: 0 })
+	await env.APP_DB.prepare('DELETE FROM saved_packages WHERE id = ?')
+		.bind(source.entity_id)
+		.run()
+	expect(await apply()).toMatchObject({
+		totalScanned: 0,
+		written: 0,
+		failed: 0,
+	})
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[]')
+	await env.APP_DB.prepare(
 		'UPDATE package_app_credential_needs_rollout SET enabled = 0, epoch = 0 WHERE id = 1',
 	).run()
 	await env.BUNDLE_ARTIFACTS_KV.delete(
 		buildPublishedCredentialNeedsKvKey(artifact),
 	)
 	await env.APP_DB.batch([
-		env.APP_DB.prepare('DELETE FROM saved_packages WHERE id = ?').bind(
-			source.entity_id,
-		),
 		env.APP_DB.prepare('DELETE FROM entity_sources WHERE id = ?').bind(
 			source.id,
 		),

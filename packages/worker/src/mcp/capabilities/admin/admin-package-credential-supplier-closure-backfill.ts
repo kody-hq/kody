@@ -210,9 +210,12 @@ async function repairVersion({
 		const fields = patch.get(entry.key)
 		return fields ? { ...entry, ...fields } : entry
 	})
+	const payload = JSON.stringify(needs)
+	if (observedRevision?.current && observedRevision.payload_json === payload)
+		return 'skipped'
 	if (
 		observedRevision?.complete === 0 &&
-		observedRevision.payload_json !== JSON.stringify(needs)
+		observedRevision.payload_json !== payload
 	)
 		return 'pendingRevision'
 	if (dryRun) return 'wouldUpdate'
