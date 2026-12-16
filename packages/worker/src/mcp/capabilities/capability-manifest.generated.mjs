@@ -16991,6 +16991,16 @@ export const capabilityManifest = {
 								"minimum": 0,
 								"maximum": 9007199254740991
 							},
+							"kvReconciled": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"kvReconcileNeeded": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
 							"totalLegacy": {
 								"type": "integer",
 								"minimum": 0,
@@ -17027,6 +17037,8 @@ export const capabilityManifest = {
 							"totalScanned",
 							"alreadyStored",
 							"pendingRevision",
+							"kvReconciled",
+							"kvReconcileNeeded",
 							"totalLegacy",
 							"backfillable",
 							"noSnapshot",
@@ -17037,7 +17049,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminCredentialNeedsBackfillInput = {\n\t/** Defaults to dryRun. */\n\tmode?: \"dryRun\" | \"apply\"\n\t/** Opaque nextCursor returned by this mode. */\n\tcursor?: string\n\t/** Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10. */\n\tlimit?: number\n\t/** Exact stable owner IDs and saved package IDs. Omit to scan all packages. */\n\ttargets?: Array<{\n\townerId: string\n\tpackageId: string\n}>\n}",
-					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\tpendingRevision: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
+					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\tpendingRevision: number\n\tkvReconciled: number\n\tkvReconcileNeeded: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "adminCredentialNeedsBackfillIdentify",
@@ -20083,6 +20095,16 @@ export const capabilityManifest = {
 										"minimum": 0,
 										"maximum": 9007199254740991
 									},
+									"kvReconciled": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
+									"kvReconcileNeeded": {
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 9007199254740991
+									},
 									"errors": {
 										"type": "integer",
 										"minimum": 0,
@@ -20194,6 +20216,8 @@ export const capabilityManifest = {
 									"wouldUpdate",
 									"updated",
 									"skipped",
+									"kvReconciled",
+									"kvReconcileNeeded",
 									"errors",
 									"supplierVersionsWithIncompleteClosure",
 									"supplierMismatchUnchecked",
@@ -20211,7 +20235,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminPackageCredentialSupplierClosureBackfillInput = {\n\tcursor?: number\n\tlimit?: number\n\tdryRun?: boolean\n}",
-					"outputTypeDefinition": "type AdminPackageCredentialSupplierClosureBackfillOutput = {\n\tcomplete: boolean\n\tnextCursor: number | null\n\tcounts: {\n\tscanned: number\n\twouldUpdate: number\n\tupdated: number\n\tskipped: number\n\terrors: number\n\tsupplierVersionsWithIncompleteClosure: number\n\tsupplierMismatchUnchecked: number\n\terrorReasons: Record<string, number>\n\tsupplierMismatchErrorReasons: Record<string, number>\n}\n}"
+					"outputTypeDefinition": "type AdminPackageCredentialSupplierClosureBackfillOutput = {\n\tcomplete: boolean\n\tnextCursor: number | null\n\tcounts: {\n\tscanned: number\n\twouldUpdate: number\n\tupdated: number\n\tskipped: number\n\tkvReconciled: number\n\tkvReconcileNeeded: number\n\terrors: number\n\tsupplierVersionsWithIncompleteClosure: number\n\tsupplierMismatchUnchecked: number\n\terrorReasons: Record<string, number>\n\tsupplierMismatchErrorReasons: Record<string, number>\n}\n}"
 				},
 				{
 					"name": "adminPackageScopedSecretReport",

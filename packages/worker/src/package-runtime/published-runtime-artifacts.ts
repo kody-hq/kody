@@ -427,6 +427,24 @@ export async function writePublishedCredentialNeeds(
 	input: CredentialNeedsWrite,
 ) {
 	if (!input.userId) return await writeCredentialNeedsRevision(input)
+	const result = await withCredentialNeedsWriteLease(
+		{ ...input, userId: input.userId },
+		(token) => writeCredentialNeedsRevision(input, token),
+	)
+	if (result === null)
+		throw new Error('A credential-needs write is in progress. Retry the write.')
+}
+
+async function withCredentialNeedsWriteLease<T>(
+	input: {
+		env: Env
+		userId: string
+		sourceId: string
+		publishedCommit: string
+		packageId?: string
+	},
+	run: (token: string) => Promise<T>,
+): Promise<T | null> {
 	const db = input.env.APP_DB
 	const token = crypto.randomUUID()
 	const acquired = await db
@@ -449,10 +467,9 @@ export async function writePublishedCredentialNeeds(
 			token,
 		)
 		.run()
-	if (acquired.meta.changes !== 1)
-		throw new Error('A credential-needs write is in progress. Retry the write.')
+	if (acquired.meta.changes !== 1) return null
 	try {
-		await writeCredentialNeedsRevision(input, token)
+		return await run(token)
 	} finally {
 		await db
 			.prepare(
@@ -462,6 +479,38 @@ export async function writePublishedCredentialNeeds(
 			.bind(input.sourceId, input.publishedCommit, token)
 			.run()
 	}
+}
+
+export async function reconcilePublishedCredentialNeedsKv(
+	input: Parameters<typeof readPublishedCredentialNeedsRevision>[0],
+	observed: NonNullable<PublishedCredentialNeedsRevision>,
+	stored: unknown,
+	dryRun: boolean,
+): Promise<'skipped' | 'kvReconciled' | 'kvReconcileNeeded'> {
+	if (JSON.stringify(stored) === observed.payload_json) return 'skipped'
+	const kvMatches = async () =>
+		JSON.stringify(await readPublishedCredentialNeeds(input)) ===
+		observed.payload_json
+	if (dryRun) return (await kvMatches()) ? 'skipped' : 'kvReconcileNeeded'
+
+	const result = await withCredentialNeedsWriteLease(input, async (token) => {
+		if (await kvMatches()) return 'skipped'
+		const current = await readPublishedCredentialNeedsRevision(input)
+		if (
+			!current?.current ||
+			current.revision !== observed.revision ||
+			!(await hasLiveCredentialNeedsLease(input, token))
+		)
+			return 'kvReconcileNeeded'
+		const kv = getBundleArtifactsKv(input.env)
+		const key = buildPublishedCredentialNeedsKvKey(input)
+		await putPublishedPayload(kv, key, current.payload_json)
+		packageAppCredentialNeedsCache.for(kv).delete(key)
+		return (await hasLiveCredentialNeedsLease(input, token))
+			? 'kvReconciled'
+			: 'kvReconcileNeeded'
+	})
+	return result ?? 'kvReconcileNeeded'
 }
 
 async function writeCredentialNeedsRevision(
@@ -577,7 +626,7 @@ async function writeCredentialNeedsRevision(
 }
 
 async function hasLiveCredentialNeedsLease(
-	input: CredentialNeedsWrite,
+	input: { env: Env; sourceId: string; publishedCommit: string },
 	token: string,
 ) {
 	return await runOnD1Primary(() =>

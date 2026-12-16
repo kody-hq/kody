@@ -9,6 +9,7 @@ import {
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
+	reconcilePublishedCredentialNeedsKv,
 	writePublishedCredentialNeeds,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { collectStaticKodyPackageImportsFromFiles } from '#worker/package-runtime/static-kody-imports.ts'
@@ -53,7 +54,13 @@ const errorReason = z.enum([
 	'unexpectedError',
 ])
 type ErrorReason = z.infer<typeof errorReason>
-type RepairOutcome = 'skipped' | 'wouldUpdate' | 'updated' | ErrorReason
+type RepairOutcome =
+	| 'skipped'
+	| 'wouldUpdate'
+	| 'updated'
+	| 'kvReconciled'
+	| 'kvReconcileNeeded'
+	| ErrorReason
 
 async function attempt<T>(run: () => T | Promise<T>) {
 	try {
@@ -211,8 +218,12 @@ async function repairVersion({
 		return fields ? { ...entry, ...fields } : entry
 	})
 	const payload = JSON.stringify(needs)
-	if (observedRevision?.current && observedRevision.payload_json === payload)
-		return 'skipped'
+	if (observedRevision?.current && observedRevision.payload_json === payload) {
+		const result = await attempt(() =>
+			reconcilePublishedCredentialNeedsKv(input, observedRevision, raw, dryRun),
+		)
+		return result.kind === 'success' ? result.value : 'writeError'
+	}
 	if (
 		observedRevision?.complete === 0 &&
 		observedRevision.payload_json !== payload
@@ -317,6 +328,8 @@ async function backfillPage(
 		wouldUpdate: 0,
 		updated: 0,
 		skipped: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		errors: 0,
 		supplierVersionsWithIncompleteClosure: 0,
 		supplierMismatchUnchecked: 0,
@@ -350,7 +363,9 @@ async function backfillPage(
 			if (
 				outcome === 'skipped' ||
 				outcome === 'updated' ||
-				outcome === 'wouldUpdate'
+				outcome === 'wouldUpdate' ||
+				outcome === 'kvReconciled' ||
+				outcome === 'kvReconcileNeeded'
 			) {
 				counts[outcome]++
 			} else {
@@ -389,6 +404,8 @@ export const adminPackageCredentialSupplierClosureBackfillCapability =
 				wouldUpdate: count,
 				updated: count,
 				skipped: count,
+				kvReconciled: count,
+				kvReconcileNeeded: count,
 				errors: count,
 				supplierVersionsWithIncompleteClosure: count,
 				supplierMismatchUnchecked: count,
@@ -409,9 +426,10 @@ export const adminPackageCredentialSupplierClosureBackfillCapability =
 				'adminPackageCredentialSupplierClosureBackfill',
 				run,
 				{
-					resultOf: ({ counts }) => (counts.errors ? 'failure' : 'success'),
+					resultOf: ({ counts }) =>
+						counts.errors || counts.kvReconcileNeeded ? 'failure' : 'success',
 					successReason: ({ counts }) =>
-						`scanned=${counts.scanned};updated=${counts.updated};skipped=${counts.skipped};errors=${counts.errors}`,
+						`scanned=${counts.scanned};updated=${counts.updated};skipped=${counts.skipped};kv_reconciled=${counts.kvReconciled};kv_reconcile_needed=${counts.kvReconcileNeeded};errors=${counts.errors}`,
 				},
 			)
 		},

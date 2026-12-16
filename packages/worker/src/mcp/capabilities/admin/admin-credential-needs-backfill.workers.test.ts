@@ -290,6 +290,33 @@ test('backfill restores a missing or incomplete D1 revision from stored KV', asy
 	expect(refreshed?.revision).not.toBe(recovered?.revision)
 	expect(await apply(targets)).toMatchObject({ alreadyStored: 1, written: 0 })
 	expect(await readRow()).toEqual(refreshed)
+	await env.BUNDLE_ARTIFACTS_KV.put(kvKey, '[{"key":"older"}]')
+	expect(await dryRun()).toMatchObject({ kvReconcileNeeded: 1, written: 0 })
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[{"key":"older"}]')
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_credential_needs_write_leases
+		VALUES (?, ?, ?, ?, 'busy', unixepoch() + 60)`,
+	)
+		.bind(source.user_id, source.entity_id, source.id, source.published_commit)
+		.run()
+	expect(await apply(targets)).toMatchObject({
+		kvReconcileNeeded: 1,
+		kvReconciled: 0,
+		failed: 1,
+	})
+	await env.APP_DB.prepare(
+		'DELETE FROM package_app_credential_needs_write_leases WHERE token = ?',
+	)
+		.bind('busy')
+		.run()
+	expect(await apply(targets)).toMatchObject({
+		kvReconcileNeeded: 0,
+		kvReconciled: 1,
+		written: 0,
+		failed: 0,
+	})
+	expect(await readRow()).toEqual(refreshed)
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[]')
 	await env.APP_DB.prepare(
 		'UPDATE package_app_credential_needs_rollout SET epoch = epoch + 1 WHERE id = 1',
 	).run()
@@ -437,6 +464,8 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		totalScanned: 6,
 		alreadyStored: 1,
 		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 5,
 		backfillable: 3,
 		noSnapshot: 2,
@@ -576,6 +605,8 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		totalScanned: 8,
 		alreadyStored: 4,
 		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 4,
 		backfillable: 1,
 		noSnapshot: 3,
@@ -616,6 +647,8 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 		totalScanned: 8,
 		alreadyStored: 5,
 		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 3,
 		backfillable: 1,
 		noSnapshot: 2,
