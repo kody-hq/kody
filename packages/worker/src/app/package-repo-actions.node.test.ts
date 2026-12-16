@@ -348,6 +348,21 @@ test('inline apps keep Open app without looking up the desktop install flag', as
 	expect(batch).not.toHaveBeenCalled()
 })
 
+test('hosted install target lookup starts before the flag lookup finishes', async () => {
+	publicLocation.hostedUrl = 'https://demo-app--pkg-owner.kody.run/'
+	const { env, page, request } = await setupInstallPage({ loggedIn: true })
+	const before = publicLocation.lookups
+	const lookupsAtBatch: Array<number> = []
+	const batch = env.APP_DB.batch.bind(env.APP_DB)
+	vi.spyOn(env.APP_DB, 'batch').mockImplementation((statements) => {
+		lookupsAtBatch.push(publicLocation.lookups)
+		return batch(statements)
+	})
+	const actions = await buildPackageRepoActionsForPage(page, env, request)
+	expect(lookupsAtBatch).toContain(before + 1)
+	expect(actions.packageAppInstall).toBeNull()
+})
+
 test('install target follows Open app onto the hosted app origin', async () => {
 	publicLocation.hostedUrl = 'https://demo-app--pkg-owner.kody.run/'
 	const { env, page, request } = await setupInstallPage({

@@ -382,16 +382,18 @@ export async function buildPackageRepoActionsForPage(
 		hasApp: owner ? owner.hasApp : undefined,
 	})
 	if (!links) return actions
+	let packageAppInstall: PackageAppInstallTarget | null = null
+	if (links.packageAppHref && page.loggedIn && getPackageAppBaseUrl({ env })) {
+		const [enabled, target] = await Promise.all([
+			packageAppInstallEnabled(request, env, page.username),
+			resolvePackageAppInstallTarget(page, env),
+		])
+		if (enabled) packageAppInstall = target
+	}
 	return {
 		...actions,
 		...links,
-		packageAppInstall:
-			links.packageAppHref &&
-			page.loggedIn &&
-			getPackageAppBaseUrl({ env }) &&
-			(await packageAppInstallEnabled(request, env, page.username))
-				? await resolvePackageAppInstallTarget(page, env)
-				: null,
+		packageAppInstall,
 	}
 }
 
