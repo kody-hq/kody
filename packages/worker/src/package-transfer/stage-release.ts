@@ -18,6 +18,7 @@ import {
 	storePublishedCredentialNeeds,
 	UnresolvedStagedCredentialDependencyError,
 } from '#worker/credentials/credential-needs-closure.ts'
+import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
 	loadStagedTransferPackages,
@@ -810,6 +811,12 @@ async function stageRelease(
 							files: rewritten.files,
 							stagedTransfer: true,
 							...(verified ? { verifiedStagedNeeds: verified.needs } : {}),
+						})
+						await storePublishedCredentialStamp({
+							env,
+							source: { ...source, user_id: input.to.id },
+							publishedCommit: git.commit,
+							files: rewritten.files,
 						})
 					} catch (error) {
 						if (error instanceof UnresolvedStagedCredentialDependencyError)

@@ -978,7 +978,7 @@ test('repoPublishSession reports a compute-limit reset as a caller error naming 
 		'Durable Object exceeded its CPU time limit and was reset.',
 	)
 	const alreadyNamed =
-		'This publish exceeded a Kody compute limit during the credential stamp scan.'
+		'This publish exceeded a Kody compute limit during storing the declared credential stamp.'
 	const runPublish = async (failure: Error) => {
 		resetMocks()
 		mockModule.repoSessionRpc.mockReturnValue({

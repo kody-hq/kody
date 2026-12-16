@@ -117,33 +117,6 @@ export function artifactBuildFailureMessage(
 	)
 }
 
-const credentialScanSizeLimitPhrase =
-	'more source than the credential stamp scan reads in one publish'
-
-/**
- * The credential stamp scan refused a tree before walking it. Its CPU time
- * grows with the syntax nodes it walks, so past the limit the runner would
- * be reset part way through, with nothing to say what it was reading.
- */
-export function credentialScanSizeLimitMessage(input: {
-	moduleCount: number
-	maxAstNodes: number
-	/** The heaviest modules read before the scan stopped. */
-	largest: Array<LargePathHint>
-}) {
-	return (
-		`The credential stamp scan stopped early: this package has ` +
-		`${credentialScanSizeLimitPhrase}. It parses every JavaScript and ` +
-		`TypeScript module the package's runtime can import ` +
-		`(${input.moduleCount} here, committed build output included), and its ` +
-		`cost grows with the amount of code in them. ` +
-		`The limit is ${input.maxAstNodes.toLocaleString('en-US')} syntax ` +
-		`nodes across those modules. The heaviest it read before stopping are ` +
-		`${formatHintList(input.largest)}. ` +
-		credentialScanShrinkAdvice
-	)
-}
-
 /**
  * True for a check result that only says the check could not run within
  * the check runner's limits, so it found nothing either way.
@@ -151,8 +124,7 @@ export function credentialScanSizeLimitMessage(input: {
 export function isRepoCheckResourceLimitMessage(message: string) {
 	return (
 		message.includes(isolatedCheckRunnerLimitPhrase) ||
-		message.includes(authoringCheckRunnerLimitPhrase) ||
-		message.includes(credentialScanSizeLimitPhrase)
+		message.includes(authoringCheckRunnerLimitPhrase)
 	)
 }
 
@@ -196,7 +168,7 @@ const repoCheckStepLabels: Record<RepoCheckStep, string> = {
 	clone: 'cloning the package repo',
 	staging: 'staging the package files for the publish steps',
 	'source-walk': 'reading the package source tree',
-	credentials: 'the credential stamp scan',
+	credentials: 'storing the declared credential stamp',
 	'package-checks':
 		'the package checks (credential needs, app surface, docs, and skills)',
 	lint: 'the lint check',
@@ -226,10 +198,6 @@ const sourceTreeAdvice =
 	'the package source root or list them in a `.kodyignore` file next to ' +
 	'package.json (keep README.md, AGENTS.md, and the declared app assets), ' +
 	'then run `kody dev check` again.'
-
-const credentialScanShrinkAdvice =
-	'Keep the declared app assets in the published tree. Unreferenced static assets do not need credential scanning; assets imported as code still do. ' +
-	'Reduce the executable code the scan reads: remove unused bundled code and dependencies, then run `kody dev check` again.'
 
 const publishSourceFilesAdvice =
 	'Remove files the published package does not need or list them in `.kodyignore` next to ' +
@@ -293,7 +261,7 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 		case 'app-profile-grants':
 			return sourceTreeAdvice
 		case 'credentials':
-			return `${offloadedPublishComputeAdvice} ${credentialScanShrinkAdvice}`
+			return 'Retry the publish. If storing the credential stamp still fails, report the error.'
 		case 'bundle':
 		case 'rebuild':
 		case 'finalize':

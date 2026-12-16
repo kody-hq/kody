@@ -242,21 +242,6 @@ const loginPathPattern =
  * unanchored `pass` also matches `compass`. `refresh_token` / `client_secret`
  * stay the same names, including camelCase.
  */
-const loginBodyFieldPattern =
-	/^(?:pass(?:word|wd)?|refresh_?token|client_?secret)$/i
-
-/** A body placeholder a login credential's exchange can send instead. */
-export function isLoginExchangeBodyPlacement(
-	placement: CredentialPlacement,
-	name: string,
-) {
-	return (
-		placement.type === 'body' &&
-		placement.endpoint === 'login' &&
-		loginBodyFieldPattern.test(placement.field ?? name)
-	)
-}
-
 const signingOutputEncodings = new Set([
 	'hex',
 	'base64',

@@ -195,7 +195,7 @@ test.each([
 	{ allowedPackages: ['pkg-other'], warns: true },
 	{ allowedPackages: ['pkg-demo'], warns: false },
 ])(
-	'publish notices use the checked inventory without a second scan (warns=$warns)',
+	'publish notices use declared slots without scanning source (warns=$warns)',
 	async ({ allowedPackages, warns }) => {
 		const { env } = seedEnv({
 			allowedPackages,
@@ -234,16 +234,12 @@ test.each([
 			})
 			expect(checks).toMatchObject({
 				ok: true,
-				literalUserSecretNames: ['DEMO_KEY'],
 			})
-			expect(scan).toHaveBeenCalled()
-			scan.mockClear()
 
 			const notices = await work.loadNotices({
 				source,
 				nextCommit: 'commit-new',
 				baseUrl,
-				literalUserSecretNames: checks.literalUserSecretNames,
 			})
 			expect(notices.allowedPackagesPublishNoticeEvaluated).toBe(true)
 			if (warns) {
@@ -270,8 +266,11 @@ test('a mismatch without an org slug leaves the warning unevaluated', async () =
 		baseUrl,
 		userId,
 		packageId: 'pkg-demo',
-		files: {},
-		literalUserSecretNames: ['DEMO_KEY'],
+		files: {
+			'package.json': JSON.stringify({
+				kody: { credentials: { DEMO_KEY: { description: 'Demo key' } } },
+			}),
+		},
 	}
 	await expect(
 		loadCredentialAllowedPackagesPublishWarningNotice(input),

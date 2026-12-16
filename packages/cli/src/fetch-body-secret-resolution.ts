@@ -1,8 +1,7 @@
 /**
  * Non-blocking warning when a package fetch sends a body the gateway
- * might still scan for `{{secret:name}}`. Keep this in sync with
- * `packages/worker/src/credentials/fetch-body-secret-resolution.ts`.
- * Publish and `kody dev check` both call this; neither fails.
+ * might still scan for `{{secret:name}}`. `kody dev check` reports this
+ * without failing.
  *
  * Clear cases only. The init and headers values are read as object literals,
  * written inline or held in a `const` the module binds once and the call can

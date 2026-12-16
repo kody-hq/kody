@@ -365,8 +365,10 @@ test('credential stamp fleet apply restamps seal-ready packages missing a stamp'
 	)
 	readStamp.mockResolvedValueOnce(null)
 	storeStamp.mockResolvedValueOnce({
-		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'empty' },
-		files: {},
+		version: 1,
+		keys: [],
+		depStamps: [],
+		stampHash: 'empty',
 	})
 
 	const result = await runCredentialStampFleet({

@@ -932,7 +932,7 @@ test('packageSave rejects a file over the per-file repo size limit with hosting 
 	expect(mockModule.syncArtifactSourceSnapshot).not.toHaveBeenCalled()
 })
 
-test('packageSave lists placeholder references from the published files, not only the submitted ones', async () => {
+test('packageSave does not scan published files for undeclared placeholder references', async () => {
 	const { save } = await setup({ plan: 'max' })
 	const submitted = buildPackageFiles('kept-file-package')
 	const refresh =
@@ -951,8 +951,7 @@ test('packageSave lists placeholder references from the published files, not onl
 
 	const result = await save({ files: submitted })
 
-	expect(result.next_steps).toContain('Credential stamp publish gate')
-	expect(result.next_steps).toMatch(/missing a description|OLD_KEY/)
+	expect(result.next_steps).not.toContain('OLD_KEY')
 })
 
 test('packageSave reports a held publish as held_for_approval, not published', async () => {

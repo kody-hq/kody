@@ -34,7 +34,7 @@ export async function runAuthoringPublishChecks(input: {
 	deferBundleCheckToRebuild?: boolean
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
-	enforceCredentialStamp?: boolean
+
 	enforceAppCapabilities?: boolean
 	onStep?: (step: RepoCheckStep) => Promise<void>
 	kodyIgnoredDeclarationFiles?: Array<string>
@@ -47,7 +47,7 @@ export async function runAuthoringPublishChecks(input: {
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		requirePackageDocs: input.requirePackageDocs,
-		enforceCredentialStamp: input.enforceCredentialStamp,
+
 		enforceAppCapabilities: input.enforceAppCapabilities,
 		...(input.sourceId ? { sourceId: input.sourceId } : {}),
 		...(input.expectedPackageScope !== undefined

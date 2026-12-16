@@ -1,3 +1,4 @@
+import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
 import {
 	StagedCredentialEvidenceReadError,
 	storePublishedCredentialNeeds,
@@ -169,7 +170,6 @@ import {
 } from './isolated-artifact-rebuild.ts'
 import {
 	isolatedCheckStagingKeyBelongsToUser,
-	runIsolatedCredentialPhase,
 	type IsolatedCheckPhaseOutcome,
 	type IsolatedCheckPhaseRequest,
 } from './isolated-check-phases.ts'
@@ -357,7 +357,7 @@ type RepoExternalRefPublishInput = {
 	protectedMainMerge?: boolean
 	credentialNeedsApproved?: boolean
 	requirePackageDocs?: boolean
-	enforceCredentialStamp?: boolean
+
 	enforceAppCapabilities?: boolean
 	requestedByUserId?: string | null
 	publisherRequest?: RequestContext | null
@@ -2256,12 +2256,6 @@ class RepoSessionBase extends DurableObject<Env> {
 		 */
 		requirePackageDocs?: boolean
 		/**
-		 * Forwarded to `runRepoChecks`. Platform codemods pass false so
-		 * legacy credential patterns stay migratable (#3836 phase 1).
-		 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
-		 */
-		enforceCredentialStamp?: boolean
-		/**
 		 * When false, skip the throwing publish-check gate. Community install
 		 * persists first and evaluates checks separately.
 		 */
@@ -2439,9 +2433,6 @@ class RepoSessionBase extends DurableObject<Env> {
 							...(input.requirePackageDocs === false
 								? { requirePackageDocs: false }
 								: {}),
-							...(input.enforceCredentialStamp === false
-								? { enforceCredentialStamp: false }
-								: {}),
 						},
 					})
 					if (!checks.ok) {
@@ -2462,6 +2453,14 @@ class RepoSessionBase extends DurableObject<Env> {
 		}
 		await pushServerTiming(serverTiming, 'bootstrap-credential-needs', () =>
 			storePublishedCredentialNeeds({
+				env: this.env,
+				source,
+				publishedCommit,
+				files: snapshotFiles,
+			}),
+		)
+		await pushServerTiming(serverTiming, 'bootstrap-credential-stamp', () =>
+			storePublishedCredentialStamp({
 				env: this.env,
 				source,
 				publishedCommit,
@@ -3293,7 +3292,6 @@ class RepoSessionBase extends DurableObject<Env> {
 		 * Forwarded to `runRepoChecks`. Codemod / community lanes may pass
 		 * `false`; authoring publish defaults to enforcing the stamp.
 		 */
-		enforceCredentialStamp?: boolean
 	}): Promise<RepoSessionCheckRun> {
 		const { sessionRow, source } = await this.getSessionState(
 			input.sessionId,
@@ -3318,9 +3316,6 @@ class RepoSessionBase extends DurableObject<Env> {
 					: {}),
 				...(input.requirePackageDocs === false
 					? { requirePackageDocs: false }
-					: {}),
-				...(input.enforceCredentialStamp === false
-					? { enforceCredentialStamp: false }
 					: {}),
 			},
 		})
@@ -3466,7 +3461,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				targets: input.typecheckTargets,
 			})
 		}
-		return await runIsolatedCredentialPhase(input, sourceFiles)
+		throw new Error(`Unexpected isolated check phase: ${JSON.stringify(input)}`)
 	}
 
 	/**
@@ -5206,16 +5201,14 @@ class RepoSessionBase extends DurableObject<Env> {
 				stagingKey: publishStagingKey,
 				userId: input.userId,
 			})
-			const { patternNotice, secretMountCompat, allowedPackagesPublishNotice } =
+			const { secretMountCompat, allowedPackagesPublishNotice } =
 				await work.loadNotices({
 					source,
 					nextCommit: publishedCommit,
 					baseUrl: getAppBaseUrl({ env: this.env }),
-					includePatternNotice: true,
 				})
 			const credentialNotice =
 				[
-					patternNotice,
 					secretMountCompat,
 					allowedPackagesPublishNotice,
 					oidc?.notice,
@@ -5743,7 +5736,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				credentialNeedsApproved: input.credentialNeedsApproved,
 				refuseCredentialNeedsApproval: input.refuseCredentialNeedsApproval,
 				requirePackageDocs: input.requirePackageDocs,
-				enforceCredentialStamp: input.enforceCredentialStamp,
+
 				enforceAppCapabilities: input.enforceAppCapabilities,
 				requestedByUserId: input.requestedByUserId,
 				publisherRequest: input.publisherRequest ?? null,

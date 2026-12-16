@@ -90,7 +90,7 @@ test.each(['aligned', 'drifted'] as const)(
 		expect(mocks.publishFromExternalRef).toHaveBeenCalledWith(
 			expect.objectContaining({
 				requirePackageDocs: false,
-				enforceCredentialStamp: false,
+
 				enforceAppCapabilities: false,
 			}),
 		)
@@ -249,7 +249,7 @@ test('an aligned published-only codemod reverts through a branch', async () => {
 	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			requirePackageDocs: false,
-			enforceCredentialStamp: false,
+
 			enforceAppCapabilities: false,
 		}),
 	)

@@ -1,6 +1,6 @@
 /**
- * Non-blocking publish/save warnings when a package fills a user-scope
- * credential by literal name and that credential's allowed-packages list is
+ * Non-blocking publish/save warnings when a package declares a need whose name matches a user-scope
+ * Key and that Key's allowed-packages list is
  * non-empty and does not include this package.
  *
  * Kody denies those uses at runtime for every package, including
@@ -12,10 +12,6 @@
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import {
-	collectLiteralUserSecretNames,
-	scanPackageCredentials,
-} from '#worker/credentials/credential-inventory-scan.ts'
 import {
 	type PackageCredentialSlotKind,
 	type PackageCredentialSlot,
@@ -105,9 +101,9 @@ function resolveAllowedPackagesListEntries(input: {
 }
 
 /**
- * Non-blocking publish/save notice when this package fills user credentials
- * whose allowed-packages list excludes it. Null when there is nothing to warn
- * about (empty list, package already allowed, or no attributable fills).
+ * Non-blocking publish/save notice for declared needs matching Keys whose
+ * allowed-packages list excludes this package. Null when there is nothing to warn
+ * about (empty list, package already allowed, or no matching declared Keys).
  */
 export async function buildCredentialAllowedPackagesPublishWarningNotice(input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
@@ -120,7 +116,6 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-	literalUserSecretNames?: ReadonlyArray<string>
 }): Promise<string | null> {
 	try {
 		const warnings = await buildCredentialAllowedPackagesPublishWarnings(input)
@@ -136,7 +131,7 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 }
 
 /**
- * Resolve the saved package then build the notice. Lookup and scan
+ * Resolve the saved package then build the notice. Lookup
  * failures leave the notice unevaluated (undefined), unlike an evaluated
  * result with no warning (null).
  */
@@ -149,7 +144,6 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-	literalUserSecretNames?: ReadonlyArray<string>
 }): Promise<string | null | undefined> {
 	try {
 		const savedPackage = await getSavedPackageById(input.env.APP_DB, {
@@ -168,9 +162,6 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 			files: input.files,
 			sourceRoot: input.sourceRoot,
 			slots: input.slots,
-			...(input.literalUserSecretNames === undefined
-				? {}
-				: { literalUserSecretNames: input.literalUserSecretNames }),
 		})
 		if (warnings === undefined) return undefined
 		return formatCredentialAllowedPackagesPublishWarnings(warnings)
@@ -190,7 +181,7 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
  * With a non-empty root this returns only paths under `root/` (stripped), or
  * `{}` when none match — never falls back to the unscoped map. Already
  * package-relative trees must omit `sourceRoot` (same as
- * `credentialPatternNoticeForFiles(files)` without a root).
+ * `package-relative files` without a root).
  */
 export function filesForPackageSourceRoot(
 	files: Record<string, string>,
@@ -218,7 +209,6 @@ type CredentialAllowedPackagesPublishWarningsInput = {
 	files: Record<string, string>
 	sourceRoot?: string | null
 	slots?: Record<string, PackageCredentialSlot> | undefined
-	literalUserSecretNames?: ReadonlyArray<string>
 }
 
 export async function buildCredentialAllowedPackagesPublishWarnings(
@@ -238,16 +228,12 @@ export async function buildCredentialAllowedPackagesPublishWarnings(
 async function evaluateCredentialAllowedPackagesPublishWarnings(
 	input: CredentialAllowedPackagesPublishWarningsInput,
 ): Promise<Array<CredentialAllowedPackagesPublishWarning> | undefined> {
-	let secretNames = input.literalUserSecretNames
-	if (secretNames === undefined) {
-		const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
-		const scan = await scanPackageCredentials({
-			files: scopedFiles,
-			slots:
-				input.slots ?? readDeclaredCredentialSlots(scopedFiles['package.json']),
-		})
-		secretNames = collectLiteralUserSecretNames(scan, scan.slots)
-	}
+	const scopedFiles = filesForPackageSourceRoot(input.files, input.sourceRoot)
+	const slots =
+		input.slots ?? readDeclaredCredentialSlots(scopedFiles['package.json'])
+	const secretNames = Object.entries(slots ?? {})
+		.filter(([, slot]) => slot.kind == null || slot.kind === 'secret')
+		.map(([name]) => name)
 	if (secretNames.length === 0) return []
 
 	const storageContext = {
