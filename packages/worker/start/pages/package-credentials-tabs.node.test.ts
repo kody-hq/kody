@@ -283,3 +283,60 @@ test('a publisher trigger possible match routes managers to Mappings', async () 
 		'1 mapping needs attention',
 	)
 })
+
+test('only a package manager can choose between publisher credential matches', async () => {
+	const calendar = need('calendar', 'publisher')
+	calendar.effective = {
+		...calendar.effective,
+		source: 'auto',
+		status: 'ambiguous',
+		candidates: ['team-calendar', 'backup-calendar'].map((name) => ({
+			id: name,
+			name,
+			kind: 'oauth',
+			scope: 'org',
+		})),
+	}
+	function MappingEditor({ canManage }: { canManage: boolean }) {
+		const editor = usePackageMappingEditor('team', {
+			actorKey: null,
+			readPage: () => ({ username: 'team', kodyId: 'repo', orgSlug: 'team' }),
+			onSaved: () => {},
+		})
+		return renderMappingsTab({
+			orgSlug: 'team',
+			username: 'team',
+			kodyId: 'repo',
+			view: {
+				ok: true,
+				package: { id: 'package-a', kodyId: 'repo', canManage },
+				needs: [calendar],
+				triggers: [],
+				locked: [],
+				incomplete: [{ ...incomplete('calendar'), status: 'ambiguous' }],
+			},
+			renderMappingCell: editor.renderCell,
+		})
+	}
+	const manager = await renderStartPage(
+		createElement(MappingEditor, { canManage: true }),
+	)
+	expect(manager).toContain(
+		'aria-label="Credential for calendar in the org default"',
+	)
+	expect(manager).toContain(
+		'<option value="team-calendar">team-calendar</option>',
+	)
+	expect(manager).toContain(
+		'<option value="backup-calendar">backup-calendar</option>',
+	)
+	expect(manager).toContain('href="#package-mapping-calendar"')
+	expect(manager).toContain('id="package-mapping-calendar"')
+	expect(manager).not.toContain('Only match')
+
+	const viewer = await renderStartPage(
+		createElement(MappingEditor, { canManage: false }),
+	)
+	expect(viewer).not.toContain('<select')
+	expect(viewer).toContain('Ask a package manager to choose.')
+})

@@ -1,3 +1,4 @@
+import { dnsSafeUsernamePattern } from '@kody-internal/shared/public-urls.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -26,6 +27,8 @@ const statusSchema = z.enum([
 ])
 const categorySchema = z.enum(['browserData', 'addressCode', 'outsideRequests'])
 const countSchema = z.object({ owners: z.number(), apps: z.number() })
+const usernameSchema = z.string().regex(dnsSafeUsernamePattern)
+const previewSchema = z.object({ subject: z.string(), text: z.string() })
 
 const inputSchema = z.object({
 	runId: z
@@ -44,7 +47,7 @@ const inputSchema = z.object({
 	kind: z
 		.enum(packageAppHostMigrationNoticeKinds)
 		.describe(
-			'announce is the first email; reminder is the one a week before cutover.',
+			'announce is the first email; reminder is the earlier follow-up; final-reminder is the December 16, 2026 email for apps with recent old-address visits.',
 		),
 	cutoverDate: z
 		.string()
@@ -58,6 +61,18 @@ const inputSchema = z.object({
 		.min(1)
 		.max(100)
 		.describe('When the reminder goes out, in words.'),
+	usernames: z
+		.array(usernameSchema)
+		.optional()
+		.describe(
+			'Only consider these current owner handles, without @. Required for final-reminder.',
+		),
+	appsByUsername: z
+		.record(usernameSchema, z.array(z.string().min(1)).min(1))
+		.optional()
+		.describe(
+			'For final-reminder only: the exact package name leaves with recent old-address visits, keyed by every handle in usernames. All apps must be in the scan under their current owners.',
+		),
 	dryRun: z
 		.boolean()
 		.default(true)
@@ -103,10 +118,12 @@ const outputSchema = z.object({
 					outside: z.array(z.string()),
 				}),
 			),
+			preview: previewSchema.optional(),
 		}),
 	),
+	missingOwners: z.array(z.string()).optional(),
 	summary: z.partialRecord(statusSchema, z.number()),
-	preview: z.object({ subject: z.string(), text: z.string() }).nullable(),
+	preview: previewSchema.nullable(),
 	nextCursor: z.string().nullable(),
 })
 
@@ -144,6 +161,8 @@ export const adminPackageAppHostMigrationOwnerNoticeCapability =
 							cutoverDate: args.cutoverDate,
 							reminderDate: args.reminderDate,
 							dryRun: args.dryRun,
+							usernames: args.usernames,
+							appsByUsername: args.appsByUsername,
 							cursor: args.cursor ?? null,
 							limit: args.limit,
 						})

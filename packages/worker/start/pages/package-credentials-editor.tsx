@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { Button } from '../components/button.tsx'
+import { Select } from '../components/input.tsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { loadPackageMappingPicker } from '#start/server/credentials'
@@ -381,8 +382,83 @@ export function usePackageMappingEditor(
 			</form>
 		)
 	}
+	function renderCandidatePicker(
+		input: MappingCellInput,
+		key: string,
+		candidates: NonNullable<MappingCellInput['candidates']>,
+	): ReactNode {
+		const state = open?.key === key ? open : null
+		const selected = state?.draft.mode === 'pick' ? state.draft.ids[0] : ''
+		const saving = open?.saving === true
+		return (
+			<form
+				css={{ display: 'grid', gap: spacing.sm, justifyItems: 'start' }}
+				onSubmit={(event) => {
+					event.preventDefault()
+					if (selected) void save(input)
+				}}
+			>
+				<Select
+					size="sm"
+					aria-label={`Credential for ${input.need.key} in ${describeMappingTarget(input.target)}`}
+					value={selected ?? ''}
+					disabled={saving}
+					onChange={(event) => {
+						const draft: MappingDraft = {
+							mode: 'pick',
+							ids: [event.currentTarget.value],
+						}
+						if (state) {
+							update({ draft, messages: [] })
+						} else {
+							openEditor({
+								key,
+								target: input.target,
+								needKey: input.need.key,
+								draft,
+								saving: false,
+								messages: [],
+							})
+						}
+					}}
+				>
+					<option value="" disabled>
+						Choose a credential
+					</option>
+					{candidates.map((candidate) => (
+						<option key={candidate.id} value={candidate.id}>
+							{credentialRefLabel(candidate)}
+						</option>
+					))}
+				</Select>
+				{state && renderMessages(input, state)}
+				<div css={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+					<Button type="submit" size="sm" disabled={saving || !selected}>
+						{state?.saving ? 'Saving…' : 'Save mapping'}
+					</Button>
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						aria-label={`More options for ${input.need.key} in ${describeMappingTarget(input.target)}`}
+						disabled={saving}
+						onClick={() => void openMapping(input)}
+					>
+						More options
+					</Button>
+				</div>
+			</form>
+		)
+	}
 	function renderCell(input: MappingCellInput): ReactNode {
 		const key = mappingEditorKey(input.target, input.need.key)
+		if (
+			input.editable &&
+			input.candidates?.length &&
+			!(open?.key === key && open.picker)
+		) {
+			return renderCandidatePicker(input, key, input.candidates)
+		}
 		if (open?.key === key && input.clearable) {
 			return (
 				<form
