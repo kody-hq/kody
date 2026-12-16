@@ -19,6 +19,10 @@ const {
 } = require('../package-app-launchers.cjs')
 const { createPackageAppWindows } = require('../package-app-windows.cjs')
 const {
+	packageWindowOptions,
+	readWebManifestName,
+} = require('../package-app-settings.cjs')
+const {
 	PackageAppStore,
 	handoffDestination,
 	installedNavigation,
@@ -487,6 +491,9 @@ test('a launcher that fails to write leaves no install record or files', async (
 		platform: 'linux',
 		launcherContext: { home: '/home/k', iconDirectory: '/i', io: {} },
 		fs: {
+			lstat: async () => {
+				throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+			},
 			mkdir: async () => {},
 			rm: async (file) => void written.delete(file),
 			writeFile: async (file, content) => {
@@ -501,6 +508,166 @@ test('a launcher that fails to write leaves no install record or files', async (
 	)
 	assert.equal(store.list().length, 0)
 	assert.equal(written.size, 0)
+})
+
+test('desktop settings layer safe remembered bounds over authored defaults', () => {
+	const parsed = parseInstallRequest(
+		{
+			...app,
+			name: '@example/trash-game',
+			packageName: 'trash-game',
+			openUrl: app.appOrigin,
+			desktop: {
+				window: {
+					width: 850,
+					minWidth: 500,
+					minHeight: 1,
+					resizable: false,
+					titleBarStyle: 'hiddenInset',
+					frame: false,
+				},
+				backgroundColor: '#cab005',
+				menu: [
+					{ label: 'Scores', path: '/scores' },
+					{ label: 'Escape', path: '/%2e%2e/dashboard' },
+					{ role: 'quit' },
+				],
+			},
+		},
+		{ kodyOrigin },
+	)
+	assert.equal(parsed.name, 'Trash Game')
+	assert.equal(parsed.nameFromWebManifest, true)
+	assert.deepEqual(parsed.desktop, {
+		window: {
+			width: 850,
+			minWidth: 500,
+			resizable: false,
+			titleBarStyle: 'hiddenInset',
+		},
+		backgroundColor: '#cab005',
+		menu: [{ label: 'Scores', path: '/scores' }],
+	})
+	const area = { workArea: { x: 0, y: 30, width: 800, height: 600 } }
+	const screen = {
+		getDisplayMatching: () => area,
+		getPrimaryDisplay: () => area,
+	}
+	assert.deepEqual(packageWindowOptions(app), {
+		width: 1100,
+		height: 760,
+		minWidth: 360,
+		minHeight: 280,
+		backgroundColor: '#ffffff',
+	})
+	assert.deepEqual(
+		packageWindowOptions(
+			{ ...parsed, bounds: { x: 3000, y: -100, width: 360, height: 900 } },
+			null,
+			screen,
+			'darwin',
+		),
+		{
+			x: 300,
+			y: 30,
+			width: 500,
+			height: 600,
+			minWidth: 500,
+			minHeight: 280,
+			resizable: false,
+			titleBarStyle: 'hiddenInset',
+			backgroundColor: '#cab005',
+		},
+	)
+})
+
+test('macOS migration preserves owned icon and grants and leaves colliding apps untouched', async (t) => {
+	const home = mkdtempSync(join(tmpdir(), 'kody-launcher-migration-'))
+	t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+	const iconDirectory = join(home, 'icons')
+	const launcherContext = { home, iconDirectory, io: {} }
+	const plan = (record, fileName) =>
+		launcherPlan({
+			platform: 'darwin',
+			...launcherContext,
+			app: record,
+			fileName,
+		})
+	const legacy = {
+		...app,
+		owner: 'example',
+		packageName: 'trash-game',
+		name: '@example/trash-game',
+	}
+	const migrated = { ...legacy, name: 'Trash Game' }
+	const previous = plan(legacy)
+	await writeLauncher(previous, { fs: fs.promises })
+	await fs.promises.mkdir(join(previous.path, 'Contents', 'Resources'))
+	await fs.promises.writeFile(previous.iconPath, 'existing icon')
+	const foreign = plan({ ...migrated, owner: 'other' })
+	await writeLauncher(foreign, { fs: fs.promises })
+	const storePath = join(home, 'package-apps.json')
+	const store = new PackageAppStore({ path: storePath, fs })
+	store.put(legacy)
+	store.setPermission(
+		'example',
+		'trash-game',
+		legacy.appOrigin,
+		'notifications',
+		'granted',
+	)
+	const apps = createPackageAppWindows({
+		store,
+		kodyOrigin,
+		platform: 'darwin',
+		launcherContext,
+		fs: fs.promises,
+	})
+	await apps.migrateLaunchers()
+	const reloaded = new PackageAppStore({ path: storePath, fs })
+	const saved = reloaded.get('example', 'trash-game')
+	assert.equal(saved.name, 'Trash Game')
+	assert.equal(saved.nameFromWebManifest, true)
+	assert.equal(saved.permissions[legacy.appOrigin].notifications, 'granted')
+	const replacement = plan(saved, saved.launcherFileName)
+	assert.match(replacement.path, /Trash Game \(example trash-game\)\.app$/)
+	assert.equal(readFileSync(replacement.iconPath, 'utf8'), 'existing icon')
+	assert.equal(fs.existsSync(previous.path), false)
+	assert.equal(fs.existsSync(foreign.path), true)
+	await apps.migrateLaunchers()
+	assert.equal(
+		store.get('example', 'trash-game').launcherFileName,
+		saved.launcherFileName,
+	)
+	await apps.uninstall(saved)
+	assert.equal(fs.existsSync(replacement.path), false)
+	assert.equal(fs.existsSync(foreign.path), true)
+})
+
+test('web manifest display names come only from a bounded same-origin request', async () => {
+	const origin = 'https://trash-game--example.kody.run'
+	const calls = []
+	let href = 'https://unrelated.example/app.webmanifest'
+	let response = () =>
+		Response.json({ name: 'Trash Game', short_name: 'Trash' })
+	const contents = {
+		executeJavaScriptInIsolatedWorld: async () => ({ origin, href }),
+		session: {
+			fetch: async (url, options) => {
+				calls.push([url, options.redirect])
+				return response()
+			},
+		},
+	}
+	assert.equal(await readWebManifestName(contents, origin), null)
+	assert.deepEqual(calls, [])
+	href = `${origin}/app.webmanifest`
+	assert.equal(await readWebManifestName(contents, origin), 'Trash Game')
+	assert.deepEqual(calls, [[href, 'error']])
+	response = () => new Response('a'.repeat(65_537))
+	assert.equal(await readWebManifestName(contents, origin), null)
+	response = () => Response.json({ name: '', short_name: 'Trash' })
+	assert.equal(await readWebManifestName(contents, origin), 'Trash')
 })
 
 test('launcher icon downloads are capped and must not be empty', async () => {

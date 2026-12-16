@@ -1,10 +1,19 @@
 const { join } = require('node:path')
 const { packageAppKey } = require('./package-app-links.cjs')
 const {
+	fallbackName,
+	packageIdentifierName,
+	packageWindowOptions,
+	parseDesktopSettings,
+	readWebManifestName,
+} = require('./package-app-settings.cjs')
+const {
 	launcherIdentity,
+	launcherName,
 	launcherPlan,
+	launcherStatus,
 	removeLauncher,
-	writeLauncher,
+	replaceLauncher,
 } = require('./package-app-launchers.cjs')
 const {
 	handoffDestination,
@@ -28,6 +37,7 @@ const {
 const unavailableStatuses = new Set([401, 403, 404, 410])
 const maxExtraWindows = 8
 const supportedPermissions = new Set(permissionKinds)
+const launcherVersion = 1
 
 /** An in-app path from page input: one leading slash, no scheme or host. */
 function appPath(value) {
@@ -85,39 +95,116 @@ function createPackageAppWindows(deps) {
 	const trays = new Map()
 	const shortcuts = new Map()
 	const gate = createPermissionGate({ store, ask: askPermission })
+	const resolvingNames = new Set()
+	const launcherIo = { ...launcherContext.io, fs }
+	let launcherQueue = Promise.resolve()
 
-	function planFor(app) {
-		return launcherPlan({ ...launcherContext, platform, app })
+	function serializeLauncher(task) {
+		const result = launcherQueue.then(task)
+		launcherQueue = result.catch(() => {})
+		return result
 	}
 
-	async function install(request) {
+	function planFor(app, fileName = app.launcherFileName) {
+		return launcherPlan({ ...launcherContext, platform, app, fileName })
+	}
+
+	async function reconcileLauncher(
+		app,
+		previous,
+		{ refreshIcon = false } = {},
+	) {
+		const iconPrevious = previous && planFor(previous)
+		const owned =
+			iconPrevious &&
+			(await launcherStatus(iconPrevious, launcherIo)) === 'owned'
+				? iconPrevious
+				: null
+		const base = launcherName(app.name)
+		const retained =
+			previous?.name === app.name ? previous.launcherFileName : undefined
+		let fileName = retained ?? base
+		let plan = planFor(app, fileName)
+		for (
+			let index = 1;
+			(await launcherStatus(plan, launcherIo)) === 'foreign';
+			index++
+		) {
+			if (plan.kind === 'linux-desktop-entry' || index > 100)
+				throw new Error('Could not find an unused launcher path.')
+			const label =
+				index === 1 ? ` (${app.owner} ${app.packageName})` : ` (${index})`
+			const suffix = label.length < 52 ? label : ` (${index})`
+			fileName = `${base.slice(0, 64 - suffix.length)}${suffix}`
+			plan = planFor(app, fileName)
+		}
+		let moved = owned && owned.path !== plan.path
+		if (moved && (await launcherStatus(plan, launcherIo)) === 'owned') {
+			const [before, after] = await Promise.all([
+				fs.lstat(owned.path),
+				fs.lstat(plan.path),
+			])
+			moved = before.dev !== after.dev || before.ino !== after.ino
+		}
+		const icon = refreshIcon || !owned ? await launcherIcon(app) : null
+		await replaceLauncher(plan, owned, {
+			...launcherIo,
+			icon,
+			tempPath: join(
+				launcherContext.iconDirectory,
+				`${app.owner}.${app.packageName}.png`,
+			),
+		})
+		if (moved && (await launcherStatus(owned, launcherIo)) === 'owned')
+			await fs.rm(owned.path, { recursive: true, force: true })
+		return { launcherVersion, launcherFileName: fileName }
+	}
+
+	function migrateLaunchers() {
+		return serializeLauncher(async () => {
+			for (const app of store.list()) {
+				if (app.launcherVersion === launcherVersion) continue
+				const needsName = packageIdentifierName(app.name, app.packageName)
+				const migrated = needsName
+					? {
+							...app,
+							name: fallbackName(app.packageName),
+							nameFromWebManifest: true,
+						}
+					: app
+				try {
+					const launcher = await reconcileLauncher(migrated, app)
+					store.put({ ...migrated, ...launcher })
+				} catch (error) {
+					console.warn(
+						`Kody could not migrate a package app launcher: ${error.message}`,
+					)
+				}
+			}
+		})
+	}
+
+	function install(request) {
+		return serializeLauncher(() => installApp(request))
+	}
+
+	async function installApp(request) {
 		const { declaredMenuBar, ...app } = parseInstallRequest(request, {
 			kodyOrigin,
 			allowLoopback,
 		})
 		if (!(await installAllowed(app.owner)))
 			throw new Error('Installing apps is not available for this account yet.')
-		const icon = await launcherIcon(app)
-		const plan = planFor(app)
-		try {
-			await writeLauncher(plan, {
-				...launcherContext.io,
-				fs,
-				icon,
-				tempPath: join(
-					launcherContext.iconDirectory,
-					`${app.owner}.${app.packageName}.png`,
-				),
-			})
-		} catch (error) {
-			await removeLauncher(plan, { fs }).catch((cleanupError) => {
-				console.warn(
-					`Kody could not remove a partial launcher: ${cleanupError.message}`,
-				)
-			})
-			throw error
-		}
-		const saved = store.put(app)
+		const launcher = await reconcileLauncher(
+			app,
+			store.get(app.owner, app.packageName),
+			{ refreshIcon: true },
+		)
+		const saved = store.put({
+			...app,
+			nameFromWebManifest: app.nameFromWebManifest === true,
+			...launcher,
+		})
 		open(saved, '/')
 		if (declaredMenuBar)
 			void offerMenuBar(saved, declaredMenuBar).catch((error) => {
@@ -172,7 +259,11 @@ function createPackageAppWindows(deps) {
 		showTray(store.get(app.owner, app.packageName))
 	}
 
-	async function uninstall({ owner, packageName }) {
+	function uninstall(app) {
+		return serializeLauncher(() => uninstallApp(app))
+	}
+
+	async function uninstallApp({ owner, packageName }) {
 		const app = store.get(String(owner), String(packageName))
 		if (!app) return
 		const key = packageAppKey(app.owner, app.packageName)
@@ -181,7 +272,9 @@ function createPackageAppWindows(deps) {
 		if (badges.delete(key)) totalBadge()
 		removeTray(app)
 		unregisterShortcuts(key)
-		await removeLauncher(planFor(app), { fs })
+		const plan = planFor(app)
+		if ((await launcherStatus(plan, launcherIo)) === 'owned')
+			await removeLauncher(plan, launcherIo)
 		store.remove(app.owner, app.packageName)
 		updateStartAtLogin()
 	}
@@ -282,15 +375,55 @@ function createPackageAppWindows(deps) {
 		void window.loadURL(packageAppUrl(app, path)).catch(() => {})
 	}
 
+	async function resolveWebManifestName(app, contents, origin) {
+		const key = packageAppKey(app.owner, app.packageName)
+		if (
+			resolvingNames.has(key) ||
+			!store.get(app.owner, app.packageName)?.nameFromWebManifest
+		)
+			return
+		resolvingNames.add(key)
+		try {
+			const name = await readWebManifestName(contents, origin)
+			if (
+				!name ||
+				contents.isDestroyed() ||
+				frameOrigin(contents.getURL()) !== origin
+			)
+				return
+			await serializeLauncher(async () => {
+				const current = store.get(app.owner, app.packageName)
+				if (
+					!current?.nameFromWebManifest ||
+					current.appOrigin !== app.appOrigin
+				)
+					return
+				const renamed = { ...current, name, nameFromWebManifest: false }
+				const launcher =
+					name === current.name ? {} : await reconcileLauncher(renamed, current)
+				store.put({ ...renamed, ...launcher })
+				menuChanged()
+			})
+		} catch {
+			// This optional fallback must not get in the way of opening the app.
+		} finally {
+			resolvingNames.delete(key)
+		}
+	}
+
 	function createWindow(app, extra) {
+		const windowOptions =
+			extra?.window?.frame === false
+				? {
+						width: 1100,
+						height: 760,
+						...extra.size,
+						backgroundColor: '#ffffff',
+					}
+				: packageWindowOptions(app, extra, screen, platform)
 		const window = new BrowserWindow({
-			width: 1100,
-			height: 760,
-			...(extra?.size ?? app.bounds),
-			minWidth: 360,
-			minHeight: 280,
+			...windowOptions,
 			title: app.name,
-			backgroundColor: '#ffffff',
 			show: true,
 			...extra?.window,
 			webPreferences: {
@@ -331,6 +464,12 @@ function createPackageAppWindows(deps) {
 		contents.on('did-navigate', () => {
 			if (window.isFocused?.()) menuChanged()
 		})
+		if (!extra?.size)
+			contents.on('did-finish-load', () => {
+				const origin = frameOrigin(contents.getURL())
+				if (origins.includes(origin))
+					void resolveWebManifestName(app, contents, origin)
+			})
 		contents.on('will-navigate', guard)
 		contents.on('will-redirect', (event, url) => {
 			const destination = handoffDestination(app, lastHop, url, {
@@ -349,7 +488,8 @@ function createPackageAppWindows(deps) {
 		})
 		contents.on('page-title-updated', (event, title) => {
 			event.preventDefault()
-			window.setTitle(title ? `${title} - ${app.name}` : app.name)
+			const name = store.get(app.owner, app.packageName)?.name ?? app.name
+			window.setTitle(title ? `${title} - ${name}` : name)
 		})
 		let prompting = false
 		async function unavailable(reason) {
@@ -784,6 +924,23 @@ function createPackageAppWindows(deps) {
 		}
 	}
 
+	function publisherMenuFor(window) {
+		const record = window && recordFor(window.webContents)
+		const origin = record && frameOrigin(window.webContents.getURL())
+		if (!origin || !record.origins.includes(origin)) return null
+		const app = store.get(record.app.owner, record.app.packageName)
+		const menu = parseDesktopSettings(app?.desktop)?.menu
+		if (!menu?.length) return null
+		return {
+			label: 'Package',
+			submenu: menu.map((item) =>
+				item.path
+					? { label: item.label, click: () => load(app, window, item.path) }
+					: item,
+			),
+		}
+	}
+
 	/** Saves a change from the App menu and stops what a revoked grant allowed. */
 	function changePermission(app, origin, kind, state) {
 		store.setPermission(app.owner, app.packageName, origin, kind, state)
@@ -815,6 +972,7 @@ function createPackageAppWindows(deps) {
 
 	return {
 		install,
+		migrateLaunchers,
 		installPagePath,
 		uninstall,
 		list,
@@ -824,6 +982,7 @@ function createPackageAppWindows(deps) {
 		permissionRequest,
 		permissionCheck,
 		menuFor,
+		publisherMenuFor,
 		startBackground,
 		/** Open app windows plus menu-bar items keeping an app running. */
 		get size() {

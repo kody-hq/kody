@@ -26,7 +26,7 @@ page; Windows and Linux quit unless background mode is supported and enabled.
 
 Choose **Install** on a package page for its window and launcher. See
 [installed package apps](./installed-package-apps.md) for deep links,
-notifications, and menu-bar items.
+notifications, menu-bar items, and publisher-defined window and menu settings.
 
 ## Background mode
 

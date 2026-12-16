@@ -1510,8 +1510,25 @@ bundle too.
 **Install** on the package page opens the app in its own window with a local
 launcher (confirm in Kody, or download it first). Optional `kody.app.desktop`:
 
+- `name`: a display name up to 100 characters, such as `"Trash Game"`. Without
+  one, Kody uses the listing's display name or the linked web app manifest's
+  `name` (then `short_name`). While the web manifest is unavailable, Kody uses a
+  readable version of the package slug.
 - `icon`: a served path such as `/icons/icon-512.png`, tried before the package
   icon.
+- `window`: optional `width`, `height`, `minWidth`, `minHeight`, `resizable`,
+  and `titleBarStyle`. Widths must be integers from 320 to 2400, and heights
+  from 240 to 1600. Defaults are 1100 × 760 with a 360 × 280 minimum, resizable,
+  with a standard title bar. Use `default`, `hidden`, or `hiddenInset` (macOS
+  only). Kody remembers window bounds and fits them to the current display.
+- `backgroundColor`: a six-digit hex color such as `"#120a24"` shown behind the
+  page. The default is white.
+- `menu`: up to 20 entries in a **Package** menu while the app is focused. Use
+  `{ "label": "Scores", "path": "/scores" }` to navigate inside the app,
+  `{ "type": "separator" }` to group items, or `{ "role": "copy" }` for a
+  built-in action. Roles are `undo`, `redo`, `cut`, `copy`, `paste`,
+  `selectAll`, `reload`, and `togglefullscreen`. The menu cannot run commands or
+  change Kody permissions.
 - `menuBar`: `{ "path": "/menubar", "tooltip": "Weather now" }`. The
   [desktop installer](https://github.com/kody-hq/kody/blob/main/packages/desktop/package-app-windows.cjs)
   asks for permission and adds the popover unless the app set its own item with

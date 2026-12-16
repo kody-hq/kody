@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { mkdtempSync } = require('node:fs')
 const { tmpdir } = require('node:os')
-const { join } = require('node:path')
+const { dirname, join } = require('node:path')
 const {
 	createPermissionGate,
 	permissionState,
@@ -128,12 +128,12 @@ async function setup({ flag = true, answers = [], store: given } = {}) {
 		kodyOrigin,
 		installAllowed: async () => flag,
 		openBrowser: async () => {},
-		launcherContext: { home: '/home/k', iconDirectory: '/i', io: {} },
-		fs: {
-			mkdir: async () => {},
-			rm: async () => {},
-			writeFile: async () => {},
+		launcherContext: {
+			home: dirname(store.path),
+			iconDirectory: join(dirname(store.path), 'icons'),
+			io: {},
 		},
+		fs: fs.promises,
 		fetchIcon: async (url) => {
 			icons.push(url)
 			return Buffer.from('png')
@@ -248,6 +248,42 @@ test('the bridge is only for the main frame on the app origin with the flag on',
 	assert.equal(
 		off.apps.bridgeAllowed(offContents, offContents.mainFrame, appOrigin),
 		false,
+	)
+})
+
+test('installed windows use the authored options and keep the publisher menu separate', async () => {
+	const { apps, window, store } = await setup()
+	await apps.install({
+		owner: 'example',
+		packageName: 'trash-game',
+		name: 'Trash Game',
+		appOrigin: 'https://trash-game--example.kody.run',
+		openUrl: 'https://kody.codes/@example/packages/trash-game/open',
+		desktop: {
+			window: { width: 900, minHeight: 320, resizable: false },
+			backgroundColor: '#120a24',
+			menu: [{ label: 'Scores', path: '/scores' }, { role: 'copy' }],
+		},
+	})
+	const installed = FakeWindow.all.at(-1)
+	assert.notEqual(installed, window)
+	assert.equal(installed.options.width, 900)
+	assert.equal(installed.options.minHeight, 320)
+	assert.equal(installed.options.resizable, false)
+	assert.equal(installed.options.backgroundColor, '#120a24')
+	assert.equal(installed.options.webPreferences.sandbox, true)
+	assert.equal(apps.publisherMenuFor(installed), null)
+	await new Promise((resolve) => setImmediate(resolve))
+	await installed.loadURL(store.get('example', 'trash-game').appOrigin)
+	const publisher = apps.publisherMenuFor(installed)
+	assert.equal(publisher.label, 'Package')
+	assert.equal(apps.menuFor(installed).label, 'App')
+	assert.deepEqual(publisher.submenu[1], { role: 'copy' })
+	publisher.submenu[0].click()
+	await new Promise((resolve) => setImmediate(resolve))
+	assert.equal(
+		installed.loads.at(-1),
+		'https://kody.codes/@example/packages/trash-game/open/scores',
 	)
 })
 

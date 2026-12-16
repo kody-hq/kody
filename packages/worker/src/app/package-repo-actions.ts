@@ -402,10 +402,26 @@ async function resolvePackageAppInstallTarget(
 	const publishedCommit = page.ownerPackage?.publishedCommit ?? null
 	const appOrigin = new URL(location.hostedUrl).origin
 	const desktop = await loadPackageAppDesktopSettings(page, env)
+	const listingName = listing?.name.trim()
+	const name =
+		desktop?.name ||
+		(listingName &&
+		listingName !== page.kodyId &&
+		!/^@[^/]+\//.test(listingName)
+			? listingName
+			: null)
 	return {
 		owner: page.username,
 		packageName: page.kodyId,
-		name: listing?.name ?? page.ownerPackage?.name ?? page.kodyId,
+		name:
+			name ??
+			page.kodyId
+				.replace(
+					/(?:^|-)([a-z0-9])/g,
+					(_, initial: string) => ` ${initial.toUpperCase()}`,
+				)
+				.trim(),
+		nameFromWebManifest: !name,
 		appOrigin,
 		installIconUrl: desktop?.icon
 			? new URL(`${location.appBasePath}${desktop.icon}`, appOrigin).href
@@ -413,6 +429,15 @@ async function resolvePackageAppInstallTarget(
 		// Left out when the manifest could not load, so the desktop app keeps
 		// the menu bar it already has.
 		menuBar: desktop === undefined ? undefined : (desktop?.menuBar ?? null),
+		...(desktop !== undefined && {
+			desktop: desktop
+				? {
+						window: desktop.window,
+						backgroundColor: desktop.backgroundColor,
+						menu: desktop.menu,
+					}
+				: null,
+		}),
 		iconUrl:
 			listing?.iconUrl ??
 			(publishedCommit

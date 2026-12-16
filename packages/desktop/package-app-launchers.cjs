@@ -53,12 +53,15 @@ function launcherPlan(input) {
 	const { platform, home, app } = input
 	const { join } = platform === 'win32' ? win32 : posix
 	const name = launcherName(app.name)
+	const fileName = launcherName(input.fileName ?? name)
 	const link = buildPackageAppLink(app.owner, app.packageName)
 	const id = launcherIdentity(app.owner, app.packageName)
 	if (platform === 'darwin') {
-		const bundle = join(home, 'Applications', launcherFolder, `${name}.app`)
+		const bundle = join(home, 'Applications', launcherFolder, `${fileName}.app`)
 		return {
 			kind: 'mac-app',
+			id,
+			link,
 			path: bundle,
 			iconPath: join(bundle, 'Contents', 'Resources', 'AppIcon.icns'),
 			files: [
@@ -91,6 +94,8 @@ function launcherPlan(input) {
 	if (platform === 'win32') {
 		return {
 			kind: 'windows-shortcut',
+			id,
+			link,
 			path: join(
 				input.appData,
 				'Microsoft',
@@ -98,7 +103,7 @@ function launcherPlan(input) {
 				'Start Menu',
 				'Programs',
 				launcherFolder,
-				`${name}.lnk`,
+				`${/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(fileName) ? `Kody ${fileName}` : fileName}.lnk`,
 			),
 			iconPath: join(
 				input.iconDirectory,
@@ -124,6 +129,8 @@ function launcherPlan(input) {
 	)
 	return {
 		kind: 'linux-desktop-entry',
+		id,
+		link,
 		path: file,
 		iconPath,
 		files: [
@@ -173,9 +180,11 @@ function pngToIco(png) {
  * buffer or null; `shell` is Electron's shell (Windows shortcuts);
  * `run` executes a program (macOS icon conversion).
  */
-async function writeLauncher(plan, { fs, icon, shell, run, tempPath }) {
-	const { dirname } = require('node:path')
-	await removeLauncher(plan, { fs })
+async function writeLauncher(
+	plan,
+	{ fs, icon, shell, run, tempPath, keepIcon },
+) {
+	const { dirname } = plan.kind === 'windows-shortcut' ? win32 : posix
 	for (const file of plan.files) {
 		await fs.mkdir(dirname(file.path), { recursive: true })
 		await fs.writeFile(file.path, file.content, { mode: file.mode ?? 0o644 })
@@ -207,7 +216,7 @@ async function writeLauncher(plan, { fs, icon, shell, run, tempPath }) {
 		await fs.mkdir(dirname(plan.path), { recursive: true })
 		const written = shell.writeShortcutLink(plan.path, 'create', {
 			...plan.shortcut,
-			...(icon ? { icon: plan.iconPath, iconIndex: 0 } : {}),
+			...(icon || keepIcon ? { icon: plan.iconPath, iconIndex: 0 } : {}),
 		})
 		if (!written)
 			throw new Error('Windows did not create the Start Menu shortcut.')
@@ -216,6 +225,112 @@ async function writeLauncher(plan, { fs, icon, shell, run, tempPath }) {
 		// Finder caches bundle icons; touching the bundle refreshes it.
 		const now = new Date()
 		await fs.utimes(plan.path, now, now).catch(() => {})
+	}
+}
+
+async function launcherStatus(plan, { fs, shell }) {
+	let stat
+	try {
+		stat = await fs.lstat(plan.path)
+	} catch (error) {
+		if (error.code === 'ENOENT') return 'missing'
+		throw error
+	}
+	try {
+		if (plan.kind === 'mac-app' && stat.isDirectory()) {
+			const plist = await fs.readFile(
+				posix.join(plan.path, 'Contents', 'Info.plist'),
+				'utf8',
+			)
+			const script = await fs.readFile(
+				posix.join(plan.path, 'Contents', 'MacOS', 'launch'),
+				'utf8',
+			)
+			const id = plist.match(
+				/<key>CFBundleIdentifier<\/key>\s*<string>([^<]*)<\/string>/,
+			)?.[1]
+			if (
+				id === plan.id &&
+				script === `#!/bin/sh\nexec /usr/bin/open ${shellQuote(plan.link)}\n`
+			)
+				return 'owned'
+		} else if (plan.kind === 'windows-shortcut' && stat.isFile()) {
+			const shortcut = shell.readShortcutLink(plan.path)
+			if (
+				shortcut.appUserModelId === plan.id &&
+				shortcut.args === plan.link &&
+				shortcut.target.toLowerCase() === plan.shortcut.target.toLowerCase()
+			)
+				return 'owned'
+		} else if (plan.kind === 'linux-desktop-entry' && stat.isFile()) {
+			const entry = await fs.readFile(plan.path, 'utf8')
+			const commands = entry.match(/^Exec=.*$/gm)
+			if (
+				commands?.length === 1 &&
+				commands[0].endsWith(` ${desktopExecArg(plan.link)}`) &&
+				entry.split('\n').includes(`StartupWMClass=${plan.id}`)
+			)
+				return 'owned'
+		}
+	} catch {
+		return 'foreign'
+	}
+	return 'foreign'
+}
+
+async function replaceLauncher(plan, previous, io) {
+	const { fs } = io
+	const status = await launcherStatus(plan, io)
+	if (status === 'foreign')
+		throw new Error('Another item already uses this launcher path.')
+	if (plan.kind !== 'mac-app') {
+		let keepIcon = false
+		if (plan.kind === 'windows-shortcut' && previous && !io.icon)
+			keepIcon = await fs.lstat(plan.iconPath).then(
+				(stat) => stat.isFile(),
+				() => false,
+			)
+		try {
+			await writeLauncher(plan, { ...io, keepIcon })
+		} catch (error) {
+			if (status === 'missing') await removeLauncher(plan, { fs })
+			throw error
+		}
+		return
+	}
+	const parent = posix.dirname(plan.path)
+	await fs.mkdir(parent, { recursive: true })
+	const staging = await fs.mkdtemp(posix.join(parent, '.kody-launcher-'))
+	const stagedPath = posix.join(staging, posix.basename(plan.path))
+	const staged = (path) =>
+		posix.join(stagedPath, posix.relative(plan.path, path))
+	const backup = posix.join(staging, '.previous')
+	try {
+		const iconPath = staged(plan.iconPath)
+		if (previous && !io.icon) {
+			await fs.mkdir(posix.dirname(iconPath), { recursive: true })
+			await fs.copyFile(previous.iconPath, iconPath).catch((error) => {
+				if (error.code !== 'ENOENT') throw error
+			})
+		}
+		await writeLauncher(
+			{
+				...plan,
+				path: stagedPath,
+				iconPath,
+				files: plan.files.map((file) => ({ ...file, path: staged(file.path) })),
+			},
+			io,
+		)
+		if (status === 'owned') await fs.rename(plan.path, backup)
+		try {
+			await fs.rename(stagedPath, plan.path)
+		} catch (error) {
+			if (status === 'owned') await fs.rename(backup, plan.path)
+			throw error
+		}
+	} finally {
+		await fs.rm(staging, { recursive: true, force: true })
 	}
 }
 
@@ -228,7 +343,9 @@ module.exports = {
 	launcherIdentity,
 	launcherName,
 	launcherPlan,
+	launcherStatus,
 	pngToIco,
 	removeLauncher,
+	replaceLauncher,
 	writeLauncher,
 }

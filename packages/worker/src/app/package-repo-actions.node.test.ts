@@ -225,20 +225,33 @@ test('install target follows Open app onto the hosted app origin', async () => {
 	expect(actions.packageAppInstall).toEqual({
 		owner: 'pkg-owner',
 		packageName: 'demo-app',
-		name: '@pkg-owner/demo-app',
+		name: 'Demo App',
+		nameFromWebManifest: true,
 		appOrigin: 'https://demo-app--pkg-owner.kody.run',
 		iconUrl: '/community/listing-1/icon/abc1234567890',
 		installIconUrl: null,
 		menuBar: null,
+		desktop: null,
 	})
 	desktopManifest.desktop = {
+		name: 'Desktop Demo',
 		icon: '/icons/icon-512.png',
 		menuBar: { path: '/menubar', tooltip: 'Demo now' },
+		window: { width: 900 },
+		backgroundColor: '#120a24',
+		menu: [{ label: 'Scores', path: '/scores' }],
 	}
 	const declared = await buildPackageRepoActionsForPage(page, env)
 	expect(declared.packageAppInstall).toMatchObject({
+		name: 'Desktop Demo',
+		nameFromWebManifest: false,
 		installIconUrl: 'https://demo-app--pkg-owner.kody.run/icons/icon-512.png',
 		menuBar: { path: '/menubar', tooltip: 'Demo now' },
+		desktop: {
+			window: { width: 900 },
+			backgroundColor: '#120a24',
+			menu: [{ label: 'Scores', path: '/scores' }],
+		},
 	})
 	desktopManifest.desktop = null
 	publicLocation.hostedUrl = null
