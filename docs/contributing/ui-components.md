@@ -439,6 +439,12 @@ them where their actions live. Press `?` to see the shortcut list. See
 [Keyboard shortcut implementation](./keyboard-shortcuts.md) for scopes,
 registration examples, and when to keep keys local to a widget.
 
+## Desktop machine card
+
+`start/components/desktop-machine-panel.tsx` shows the local runner and its
+controls in Desktop. The gallery previews the same card with current, outdated,
+and unknown runner versions.
+
 ## HumanCheckHelp
 
 Plain auth forms use this status message when the human check cannot run. It is
