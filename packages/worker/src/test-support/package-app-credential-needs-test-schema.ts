@@ -7,8 +7,10 @@ export async function ensurePackageAppCredentialNeedsTestSchema() {
 	}
 	await applyD1Migrations(
 		env.APP_DB,
-		TEST_MIGRATIONS.filter(({ name }) =>
-			name.endsWith('-package-app-credential-needs.sql'),
+		TEST_MIGRATIONS.filter(
+			({ name }) =>
+				name.endsWith('-package-app-credential-needs.sql') ||
+				name.endsWith('-package-app-credential-needs-write-locks.sql'),
 		),
 	)
 }
