@@ -373,6 +373,26 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 	})
 	expect(put).toHaveBeenCalledTimes(1)
 	expect(remove).not.toHaveBeenCalled()
+	const repaired = db
+		.prepare(
+			"SELECT revision, complete FROM package_app_credential_needs WHERE published_commit = 'latest'",
+		)
+		.get()
+	store.set(latestKey, before.get(latestKey)!)
+	await expect(repair()).resolves.toMatchObject({
+		counts: { wouldUpdate: 0, skipped: 2, errors: 0 },
+	})
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 0, skipped: 2, errors: 0 },
+	})
+	expect(put).toHaveBeenCalledTimes(1)
+	expect(
+		db
+			.prepare(
+				"SELECT revision, complete FROM package_app_credential_needs WHERE published_commit = 'latest'",
+			)
+			.get(),
+	).toEqual(repaired)
 })
 
 test('reports a different pending payload without replacing the backfill revision', async () => {
