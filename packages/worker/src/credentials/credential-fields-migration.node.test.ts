@@ -118,7 +118,7 @@ test('connecting or reconnecting an integration records its OAuth app provider',
 	sqlite.exec('ALTER TABLE user_integrations ADD COLUMN app_owner_id TEXT')
 	sqlite.exec(
 		readFileSync(
-			new URL('0451-member-oauth-connections.sql', migrationsDirectory),
+			new URL('0456-member-oauth-connections.sql', migrationsDirectory),
 			'utf8',
 		),
 	)
