@@ -170,6 +170,186 @@ async function publishedState() {
 	}
 }
 
+test('backfill restores a missing or incomplete D1 revision from stored KV', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
+	const source = await seedSource({
+		id: 'source-retry',
+		name: '@example/retry',
+		owner: 'org-example',
+		current: 'commit',
+	})
+	const artifact = identity(source.id, source.published_commit)
+	await writePublishedCredentialNeeds({ ...artifact, needs: [] })
+	const readRow = () =>
+		env.APP_DB.prepare(
+			'SELECT revision, epoch, complete, payload_json FROM package_app_credential_needs WHERE org_id = ? AND source_id = ? AND published_commit = ?',
+		)
+			.bind(source.user_id, source.id, source.published_commit)
+			.first<{
+				revision: string
+				epoch: number
+				complete: number
+				payload_json: string
+			}>()
+	const apply = (targets?: Array<{ ownerId: string; packageId: string }>) =>
+		adminCredentialNeedsBackfillCapability.handler(
+			{ mode: 'apply', targets },
+			context(['admin']),
+		)
+	const dryRun = () =>
+		adminCredentialNeedsBackfillCapability.handler({}, context(['admin']))
+	expect(await readRow()).toBeNull()
+	expect(await dryRun()).toMatchObject({
+		alreadyStored: 0,
+		pendingRevision: 1,
+		written: 0,
+	})
+	expect(await readRow()).toBeNull()
+	await env.APP_DB.prepare(
+		`CREATE TRIGGER fail_completion BEFORE UPDATE OF complete
+		ON package_app_credential_needs WHEN NEW.complete = 1
+		BEGIN SELECT RAISE(ABORT, 'completion failed'); END`,
+	).run()
+	expect(await apply()).toMatchObject({
+		alreadyStored: 0,
+		written: 0,
+		failed: 1,
+	})
+	const failed = await readRow()
+	expect(failed).toMatchObject({ revision: expect.any(String), complete: 0 })
+	expect(await readPublishedCredentialNeeds(artifact)).toEqual([])
+	await writePublishedCredentialNeeds({
+		...artifact,
+		needs: [{ key: 'older' }],
+	})
+	expect(await dryRun()).toMatchObject({
+		alreadyStored: 0,
+		pendingRevision: 1,
+		written: 0,
+	})
+	expect(await readRow()).toEqual(failed)
+	await env.APP_DB.prepare('DROP TRIGGER fail_completion').run()
+	expect(await apply()).toMatchObject({
+		alreadyStored: 0,
+		written: 1,
+		failed: 0,
+	})
+	const recovered = await readRow()
+	expect(recovered).toMatchObject({
+		revision: expect.any(String),
+		complete: 1,
+		payload_json: '[]',
+	})
+	expect(recovered?.revision).not.toBe(failed?.revision)
+	expect(await readPublishedCredentialNeeds(artifact)).toEqual([])
+	expect(await apply()).toMatchObject({
+		alreadyStored: 1,
+		written: 0,
+		failed: 0,
+	})
+	expect(await readRow()).toEqual(recovered)
+	const kvKey = buildPublishedCredentialNeedsKvKey(artifact)
+	await env.BUNDLE_ARTIFACTS_KV.put(kvKey, '[{"key":"older"}]')
+	await env.APP_DB.prepare(
+		'UPDATE package_app_credential_needs_rollout SET enabled = 1, epoch = epoch + 1 WHERE id = 1',
+	).run()
+	expect(
+		await apply([{ ownerId: 'wrong-owner', packageId: source.entity_id }]),
+	).toMatchObject({ totalScanned: 0, written: 0 })
+	expect(await readRow()).toMatchObject({
+		revision: recovered?.revision,
+		epoch: 0,
+	})
+	const targets = [{ ownerId: source.user_id, packageId: source.entity_id }]
+	expect(await dryRun()).toMatchObject({
+		alreadyStored: 0,
+		pendingRevision: 1,
+		written: 0,
+	})
+	expect((await readRow())?.revision).toBe(recovered?.revision)
+	expect(await apply(targets)).toMatchObject({
+		totalScanned: 1,
+		written: 0,
+		failed: 1,
+	})
+	expect(await readRow()).toEqual(recovered)
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[{"key":"older"}]')
+	await env.BUNDLE_ARTIFACTS_KV.put(kvKey, '[]')
+	expect(await apply(targets)).toMatchObject({
+		totalScanned: 1,
+		written: 1,
+		failed: 0,
+	})
+	const refreshed = await readRow()
+	expect(refreshed).toMatchObject({
+		epoch: 1,
+		complete: 1,
+		payload_json: '[]',
+	})
+	expect(refreshed?.revision).not.toBe(recovered?.revision)
+	expect(await apply(targets)).toMatchObject({ alreadyStored: 1, written: 0 })
+	expect(await readRow()).toEqual(refreshed)
+	await env.BUNDLE_ARTIFACTS_KV.put(kvKey, '[{"key":"older"}]')
+	expect(await dryRun()).toMatchObject({ kvReconcileNeeded: 1, written: 0 })
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[{"key":"older"}]')
+	await env.APP_DB.prepare(
+		`INSERT INTO package_app_credential_needs_write_leases
+		VALUES (?, ?, ?, ?, 'busy', unixepoch() + 60)`,
+	)
+		.bind(source.user_id, source.entity_id, source.id, source.published_commit)
+		.run()
+	expect(await apply(targets)).toMatchObject({
+		kvReconcileNeeded: 1,
+		kvReconciled: 0,
+		failed: 1,
+	})
+	await env.APP_DB.prepare(
+		'DELETE FROM package_app_credential_needs_write_leases WHERE token = ?',
+	)
+		.bind('busy')
+		.run()
+	expect(await apply(targets)).toMatchObject({
+		kvReconcileNeeded: 0,
+		kvReconciled: 1,
+		written: 0,
+		failed: 0,
+	})
+	expect(await readRow()).toEqual(refreshed)
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[]')
+	await env.APP_DB.prepare(
+		'UPDATE package_app_credential_needs_rollout SET epoch = epoch + 1 WHERE id = 1',
+	).run()
+	expect(await apply()).toMatchObject({ written: 1, failed: 0 })
+	expect(await readRow()).toMatchObject({ epoch: 2, complete: 1 })
+	await env.APP_DB.prepare(
+		"UPDATE saved_packages SET deleted_at = '2026-01-01' WHERE id = ?",
+	)
+		.bind(source.entity_id)
+		.run()
+	expect(await dryRun()).toMatchObject({ totalScanned: 0, written: 0 })
+	await env.APP_DB.prepare('DELETE FROM saved_packages WHERE id = ?')
+		.bind(source.entity_id)
+		.run()
+	expect(await apply()).toMatchObject({
+		totalScanned: 0,
+		written: 0,
+		failed: 0,
+	})
+	expect(await env.BUNDLE_ARTIFACTS_KV.get(kvKey)).toBe('[]')
+	await env.APP_DB.prepare(
+		'UPDATE package_app_credential_needs_rollout SET enabled = 0, epoch = 0 WHERE id = 1',
+	).run()
+	await env.BUNDLE_ARTIFACTS_KV.delete(
+		buildPublishedCredentialNeedsKvKey(artifact),
+	)
+	await env.APP_DB.batch([
+		env.APP_DB.prepare('DELETE FROM entity_sources WHERE id = ?').bind(
+			source.id,
+		),
+	])
+})
+
 test('a site admin can dry-run, resume apply, and verify a closure-only backfill in local D1 and KV', async () => {
 	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
 	await applyD1Migrations(env.AUDIT_DB, testEnv.TEST_AUDIT_MIGRATIONS)
@@ -231,6 +411,7 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	}
 	await writePublishedCredentialNeeds({
 		...identity(root.id, 'd-current'),
+		userId: root.user_id,
 		needs: [],
 	})
 	await writePublishedSourceSnapshot({
@@ -282,6 +463,9 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	expect(dryRun).toEqual({
 		totalScanned: 6,
 		alreadyStored: 1,
+		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 5,
 		backfillable: 3,
 		noSnapshot: 2,
@@ -420,6 +604,9 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
 		totalScanned: 8,
 		alreadyStored: 4,
+		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 4,
 		backfillable: 1,
 		noSnapshot: 3,
@@ -434,6 +621,7 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 			manifestOnlyDependency.id,
 			manifestOnlyDependency.published_commit,
 		),
+		userId: manifestOnlyDependency.user_id,
 		needs: [
 			{
 				key: 'root',
@@ -458,6 +646,9 @@ test('a site admin can dry-run, resume apply, and verify a closure-only backfill
 	expect(await handle({ mode: 'apply', limit: 10 }, admin)).toEqual({
 		totalScanned: 8,
 		alreadyStored: 5,
+		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 3,
 		backfillable: 1,
 		noSnapshot: 2,
@@ -922,4 +1113,32 @@ test('backfill separates missing and transient dependency failures and rejects r
 			),
 		),
 	).toBeNull()
+})
+
+test('targeted backfill cursors are independent of the order of distinct target IDs', async () => {
+	await applyD1Migrations(env.APP_DB, testEnv.TEST_MIGRATIONS)
+	const source = await seedSource({
+		id: 'source-targeted-cursor',
+		name: '@example/targeted-cursor',
+		owner: 'org-example',
+		current: 'commit-a',
+		serving: 'commit-b',
+	})
+	const targets = [
+		{ ownerId: source.user_id, packageId: source.entity_id },
+		{ ownerId: 'é', packageId: 'other' },
+		{ ownerId: 'e\u0301', packageId: 'other' },
+		{ ownerId: 'same-owner', packageId: 'é' },
+		{ ownerId: 'same-owner', packageId: 'e\u0301' },
+	]
+	const handle = adminCredentialNeedsBackfillCapability.handler
+	const admin = context(['admin'])
+	const first = await handle({ targets, limit: 1 }, admin)
+	expect(first.nextCursor).toEqual(expect.any(String))
+	await expect(
+		handle(
+			{ targets: targets.toReversed(), limit: 1, cursor: first.nextCursor! },
+			admin,
+		),
+	).resolves.toMatchObject({ totalScanned: 1, nextCursor: null })
 })

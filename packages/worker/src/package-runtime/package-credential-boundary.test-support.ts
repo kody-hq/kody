@@ -21,6 +21,7 @@ import { ensureSecretBucketsTestSchema } from '#worker/secrets-test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { communityForksTableSql } from '#worker/community/community-forks-test-schema.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
+import { ensurePackageAppCredentialNeedsTestSchema } from '#worker/test-support/package-app-credential-needs-test-schema.ts'
 
 export async function runSql(sql: string, ...values: Array<unknown>) {
 	await env.APP_DB.prepare(sql)
@@ -107,6 +108,7 @@ export async function insertSavedPackage(input: {
 	sourceId: string
 	publishedCommit: string
 }) {
+	await ensurePackageAppCredentialNeedsTestSchema()
 	const now = new Date().toISOString()
 	await runSql(
 		`INSERT INTO saved_packages (

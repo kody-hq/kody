@@ -1002,6 +1002,7 @@ export async function storePublishedCredentialNeeds(input: {
 	try {
 		const artifact = {
 			env: input.env,
+			userId: input.source.user_id,
 			sourceId: input.source.id,
 			publishedCommit: input.publishedCommit,
 		}
@@ -1026,7 +1027,12 @@ export async function storePublishedCredentialNeeds(input: {
 		}
 		const needs =
 			input.verifiedStagedNeeds ?? (await computePublishCredentialNeeds(input))
-		await writePublishedCredentialNeeds({ ...artifact, needs })
+		const write = { ...artifact, needs }
+		await writePublishedCredentialNeeds(
+			input.stagedTransfer
+				? { ...write, stagedTransfer: true, packageId: input.source.entity_id }
+				: write,
+		)
 	} catch (error) {
 		if (input.stagedTransfer) throw error
 		throw new Error(

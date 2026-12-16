@@ -15,9 +15,12 @@ import {
 	servedPackageCapabilityApprovalOrderSql,
 } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import {
+	readPublishedCredentialNeedsRevision,
+	type PublishedCredentialNeedsRevision,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
+	reconcilePublishedCredentialNeedsKv,
 	writePublishedCredentialNeeds,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -30,22 +33,30 @@ import {
 import { createCredentialNeedsEvidenceReader } from './credential-needs-identify-evidence.ts'
 
 export const credentialNeedsBackfillMaxLimit = 50
+export const credentialNeedsBackfillMaxTargets = 20
 export const credentialNeedsIdentifyMaxLimit = 10
 const cursorPurpose = 'credential-needs-backfill-cursor'
 const cursorSchema = z.tuple([z.string().min(1), z.string().min(1)])
 
 type BackfillMode = 'dryRun' | 'apply'
 type PageMode = BackfillMode | 'identify'
+type Target = { ownerId: string; packageId: string }
 type VersionRow = {
 	source_id: string
 	user_id: string
 	published_commit: string
 }
 
+function compareIds(a: string, b: string) {
+	return a < b ? -1 : a > b ? 1 : 0
+}
+
 async function listVersionPage(input: {
 	db: D1Database
 	after: [string, string]
 	limit: number
+	targets?: string
+	requireLivePackage: boolean
 }) {
 	// Bound the inventory work by seeking into the source id index first.
 	// The cursor source may have no versions left, hence the extra source.
@@ -55,6 +66,22 @@ async function listVersionPage(input: {
 				SELECT s.id, s.user_id, s.published_commit, s.serving_commit, s.held_commit
 				FROM entity_sources s
 				WHERE s.id >= ?1 AND s.entity_kind = 'package'${andLiveDeletedAtSql('s')}
+					${
+						input.requireLivePackage
+							? `AND EXISTS (
+						SELECT 1 FROM saved_packages p
+						${
+							input.targets
+								? `JOIN json_each(?5) target
+							ON p.user_id = json_extract(target.value, '$[0]')
+							AND p.id = json_extract(target.value, '$[1]')`
+								: ''
+						}
+						WHERE p.id = s.entity_id AND p.source_id = s.id
+							AND p.user_id = s.user_id${andLiveDeletedAtSql('p')}
+					)`
+							: ''
+					}
 					AND (
 						s.published_commit <> '' OR s.serving_commit <> '' OR s.held_commit <> ''
 						OR EXISTS (
@@ -76,16 +103,21 @@ async function listVersionPage(input: {
 			WHERE (source_id, published_commit) > (?1, ?2)
 			ORDER BY source_id, published_commit LIMIT ?4`,
 		)
-		.bind(...input.after, input.limit + 2, input.limit + 1)
+		.bind(
+			...input.after,
+			input.limit + 2,
+			input.limit + 1,
+			...(input.targets ? [input.targets] : []),
+		)
 		.all<VersionRow>()
 	return results
 }
 
-async function readCursor(env: Env, mode: PageMode, cursor?: string) {
+async function readCursor(env: Env, scope: string, cursor?: string) {
 	if (cursor === undefined) return ['', ''] as [string, string]
 	try {
 		return cursorSchema.parse(
-			JSON.parse(await openPlatformSecret(env, cursorPurpose, mode, cursor)),
+			JSON.parse(await openPlatformSecret(env, cursorPurpose, scope, cursor)),
 		)
 	} catch {
 		throw new Error(
@@ -99,12 +131,26 @@ async function readVersionPage(input: {
 	mode: PageMode
 	cursor?: string
 	limit: number
+	targets?: Array<Target>
 }) {
 	const { env, mode, limit } = input
+	const targets =
+		input.targets &&
+		JSON.stringify(
+			input.targets
+				.map(({ ownerId, packageId }) => [ownerId, packageId] as const)
+				.sort(
+					([ownerA, packageA], [ownerB, packageB]) =>
+						compareIds(ownerA, ownerB) || compareIds(packageA, packageB),
+				),
+		)
+	const scope = targets ? mode + ':' + targets : mode
 	const rows = await listVersionPage({
 		db: env.APP_DB,
-		after: await readCursor(env, mode, input.cursor),
+		after: await readCursor(env, scope, input.cursor),
 		limit,
+		targets,
+		requireLivePackage: mode !== 'identify',
 	})
 	const page = rows.slice(0, limit)
 	const last = page.at(-1)
@@ -113,7 +159,7 @@ async function readVersionPage(input: {
 			? await sealPlatformSecret(
 					env,
 					cursorPurpose,
-					mode,
+					scope,
 					JSON.stringify([last.source_id, last.published_commit]),
 				)
 			: null
@@ -152,11 +198,25 @@ function readBackfillSource(
 	})
 }
 
+function requireMatchingClosure(
+	revision: { payload_json: string } | null,
+	stored: unknown,
+) {
+	if (
+		revision &&
+		(stored === null || revision.payload_json !== JSON.stringify(stored))
+	)
+		throw new Error(
+			'Published credential needs disagree between D1 and KV. Retry the refresh after reconciling the closure.',
+		)
+}
+
 export async function runCredentialNeedsBackfill(input: {
 	env: Env
 	mode: BackfillMode
 	cursor?: string
 	limit?: number
+	targets?: Array<Target>
 }) {
 	const { env, mode } = input
 	const limit =
@@ -167,6 +227,9 @@ export async function runCredentialNeedsBackfill(input: {
 	const counts = {
 		totalScanned: page.length,
 		alreadyStored: 0,
+		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 0,
 		backfillable: 0,
 		noSnapshot: 0,
@@ -178,12 +241,53 @@ export async function runCredentialNeedsBackfill(input: {
 	for (const row of page) {
 		const artifact = {
 			env,
+			userId: row.user_id,
 			sourceId: row.source_id,
 			publishedCommit: row.published_commit,
 		}
 		try {
-			if ((await readPublishedCredentialNeeds(artifact)) !== null) {
-				counts.alreadyStored++
+			const reconcile = async (
+				revision: NonNullable<PublishedCredentialNeedsRevision>,
+				stored: unknown,
+			) => {
+				const outcome = await reconcilePublishedCredentialNeedsKv(
+					artifact,
+					revision,
+					stored,
+					mode === 'dryRun',
+				)
+				if (outcome === 'skipped') counts.alreadyStored++
+				else counts[outcome]++
+				if (outcome === 'kvReconcileNeeded' && mode === 'apply') counts.failed++
+			}
+			const observedRevision =
+				await readPublishedCredentialNeedsRevision(artifact)
+			if (observedRevision?.complete === 0) {
+				counts.pendingRevision++
+				if (mode === 'dryRun') continue
+				await writePublishedCredentialNeeds({
+					...artifact,
+					needs: JSON.parse(observedRevision.payload_json),
+					observedRevision,
+				})
+				counts.written++
+				continue
+			}
+			const stored = await readPublishedCredentialNeeds(artifact)
+			if (observedRevision?.current) {
+				await reconcile(observedRevision, stored)
+				continue
+			}
+			if (stored !== null || observedRevision) {
+				counts.pendingRevision++
+				if (mode === 'dryRun') continue
+				requireMatchingClosure(observedRevision, stored)
+				await writePublishedCredentialNeeds({
+					...artifact,
+					needs: stored,
+					observedRevision,
+				})
+				counts.written++
 				continue
 			}
 			const snapshot = await readPublishedSourceSnapshot(artifact)
@@ -215,8 +319,23 @@ export async function runCredentialNeedsBackfill(input: {
 					'Published credential needs conflict with a dependency.',
 				)
 			}
-			if ((await readPublishedCredentialNeeds(artifact)) !== null) continue
-			await writePublishedCredentialNeeds({ ...artifact, needs })
+			const latestRevision =
+				await readPublishedCredentialNeedsRevision(artifact)
+			const latest =
+				latestRevision?.complete === 0
+					? JSON.parse(latestRevision.payload_json)
+					: await readPublishedCredentialNeeds(artifact)
+			if (latestRevision?.current) {
+				await reconcile(latestRevision, latest)
+				continue
+			}
+			if (latestRevision?.complete === 1)
+				requireMatchingClosure(latestRevision, latest)
+			await writePublishedCredentialNeeds({
+				...artifact,
+				needs: latest ?? needs,
+				observedRevision: latestRevision,
+			})
 			counts.written++
 		} catch (error) {
 			reportHandledError('credential-needs-backfill-version', error)
