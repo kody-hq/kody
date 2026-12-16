@@ -1,7 +1,7 @@
 /**
  * "Connect your own account" through an org's OAuth app (ADR 0068 amendment
- * 2026-10-29). The connection and its tokens live in the member's personal
- * org; `app_owner_id` points at the org's app, which pins it to that org.
+ * 2026-10-29). The app and connection live in the same org; the person who
+ * connected owns access to their connection.
  * The org app's client id, token URL, and client secret are read host-side
  * from the app row, never from the request, so a member cannot point the
  * org's secret at another token URL, and never sees it.
@@ -24,7 +24,6 @@ import {
 	orgAuditWriterFromRequest,
 	recordOrgAuditEvent,
 } from '#worker/orgs/org-audit.ts'
-import { grantPersonalCredentialToOrg } from '#worker/credentials/personal-credentials.ts'
 import {
 	listPinnedConnectionsForOrg,
 	wipePinnedConnections,
@@ -43,9 +42,10 @@ import {
 	upsertIntegrationConnection,
 	listOauthAppsWithConnectionCounts,
 	getPinnedConnectionName,
+	isIntegrationNameTaken,
 } from './repo.ts'
 import type { UserOauthApp } from './types.ts'
-import { grantPinnedConnectionOwnerWrite } from './pinned-connection-grants.ts'
+import { grantPinnedConnectionCreatorManage } from './pinned-connection-grants.ts'
 
 /**
  * `/connect/oauth?org=&app=&mode=personal` for the caller's own connection
@@ -59,16 +59,14 @@ export async function pinnedReconnectHref(input: {
 	name: string
 }): Promise<string | null> {
 	const personalOrgId = personalOrgIdForPerson(input.mcpUser)
-	if (input.request.org.id !== personalOrgId) {
-		return null
-	}
+	const orgId = input.request.org.id
 	const row = await input.env.APP_DB.prepare(
 		`SELECT app_owner_id, app_slug FROM user_integrations
-		WHERE user_id = ? AND name = ? AND app_slug IS NOT NULL
-			AND app_owner_id IS NOT NULL AND app_owner_id <> user_id
-			AND deleted_at IS NULL`,
+		WHERE user_id = ? AND name = ? AND app_slug IS NOT NULL AND deleted_at IS NULL
+			AND ((member_connection = 1 AND app_owner_id = user_id AND connected_by_user_id = ?)
+				OR (user_id = ? AND app_owner_id <> user_id))`,
 	)
-		.bind(personalOrgId, input.name)
+		.bind(orgId, input.name, input.mcpUser.userId, personalOrgId)
 		.first<{ app_owner_id: string; app_slug: string }>()
 	if (!row) return null
 	const org = await getOrgById(input.env.APP_DB, row.app_owner_id)
@@ -87,15 +85,15 @@ export type PinnedConnectTarget = {
 	personId: PersonId
 	personalOrgId: OwnerId
 	app: UserOauthApp
-	/** Connection name in the member's personal org. */
 	connectionName: string
 }
 
 type Failure = { ok: false; error: string; status: number }
 
-/** Name of the member's connection on `appSlug` in `orgSlug`. */
-export function pinnedConnectionName(appSlug: string, orgSlug: string) {
-	return canonicalIntegrationName(`${appSlug}-${orgSlug}`) ?? appSlug
+export function pinnedConnectionName(appSlug: string, personId: string) {
+	return (
+		canonicalIntegrationName(`${appSlug.slice(0, 60)}-${personId}`) ?? appSlug
+	)
 }
 
 /**
@@ -143,8 +141,7 @@ export async function resolvePinnedConnectOrg(input: {
 			status: 403,
 		}
 	}
-	// Members, Admins, and Owners may connect their own account: the connection is
-	// theirs, usable only in their own runs here. Billing and outside
+	// Members, Admins, and Owners may connect their own account. Billing and outside
 	// collaborators may not (ADR 0068 amendment 2026-10-29). `profile:manage`
 	// is the permission for acting as yourself in an org, which those roles hold.
 	const request =
@@ -204,7 +201,7 @@ export async function resolvePinnedConnectTarget(input: {
 		personId,
 		personalOrgId,
 		app,
-		connectionName: pinnedConnectionName(app.slug, org.slug),
+		connectionName: pinnedConnectionName(app.slug, personId),
 	}
 }
 
@@ -227,8 +224,7 @@ function readTokenField(payload: Record<string, unknown>, field: string) {
 }
 
 /**
- * Saves the member's connection in their personal org, pinned to the org's
- * app, persists its tokens there, and grants it to that org only.
+ * Saves the member's connection in the app's org.
  */
 export async function savePinnedConnection(input: {
 	env: Env
@@ -248,6 +244,17 @@ export async function savePinnedConnection(input: {
 	| Failure
 > {
 	const { target } = input
+	if (
+		target.orgId !== input.request.org.id ||
+		target.app.userId !== target.orgId ||
+		target.personId !== input.request.actor?.userId
+	) {
+		return {
+			ok: false,
+			error: 'The connection must belong to the OAuth app’s organization.',
+			status: 403,
+		}
+	}
 	const accessToken = readTokenField(input.tokenRecord, 'access_token')
 	const refreshToken = readTokenField(input.tokenRecord, 'refresh_token')
 	if (!accessToken) {
@@ -258,30 +265,36 @@ export async function savePinnedConnection(input: {
 		}
 	}
 	const db = input.env.APP_DB
+	if (!(await loadOrgBindingForOrg(db, target.personId, target.orgId))) {
+		throw new Error('The member no longer belongs to this organization.')
+	}
 	// A renamed pinned connection keeps its name on reconnect.
-	const name =
-		(await getPinnedConnectionName({
-			db,
-			userId: target.personalOrgId,
-			appOwnerId: target.orgId,
-			appSlug: target.app.slug,
-		})) ?? target.connectionName
-	const existing = await getJoinedIntegrationByName({
+	const own = await getPinnedConnectionName({
 		db,
-		userId: target.personalOrgId,
-		name,
+		personalOrgId: target.personalOrgId,
+		personId: target.personId,
+		appOwnerId: target.orgId,
+		appSlug: target.app.slug,
 	})
+	if (own && own.user_id !== target.orgId) {
+		return {
+			ok: false,
+			error:
+				'This connection must be moved into the organization before reconnecting.',
+			status: 409,
+		}
+	}
+	const name = own?.name ?? target.connectionName
+	const existing = own
+		? await getJoinedIntegrationByName({ db, userId: target.orgId, name })
+		: null
 	if (
-		existing &&
-		!(
-			existing.lane === 'user' &&
-			existing.app.userId === target.orgId &&
-			existing.app.slug === target.app.slug
-		)
+		!own &&
+		(await isIntegrationNameTaken({ db, userId: target.orgId, name }))
 	) {
 		return {
 			ok: false,
-			error: `You already have a connection named "${name}" in your personal org. Rename or remove it, then connect again.`,
+			error: 'That OAuth connection name is already in use.',
 			status: 409,
 		}
 	}
@@ -294,9 +307,9 @@ export async function savePinnedConnection(input: {
 	const now = new Date().toISOString()
 	await upsertIntegrationConnection({
 		db,
-		appOwnerId: target.orgId,
+		memberCreatorId: target.personId,
 		row: {
-			user_id: target.personalOrgId,
+			user_id: target.orgId,
 			name,
 			app_slug: target.app.slug,
 			platform_app_slug: null,
@@ -313,7 +326,7 @@ export async function savePinnedConnection(input: {
 	const audit = orgAuditWriterFromRequest(input.env, input.request)
 	await persistIntegrationTokens({
 		env: input.env,
-		userId: target.personalOrgId,
+		userId: target.orgId,
 		name,
 		accessToken,
 		refreshToken,
@@ -322,14 +335,14 @@ export async function savePinnedConnection(input: {
 	})
 	const saved = await getJoinedIntegrationByName({
 		db,
-		userId: target.personalOrgId,
+		userId: target.orgId,
 		name,
 	})
 	if (!saved) throw new Error('Failed to save the OAuth connection.')
 	const credentialId = saved.connection.credentialId
 	if (!existing) {
 		await recordOrgAuditEvent(audit, {
-			orgId: target.personalOrgId,
+			orgId: target.orgId,
 			action: 'credential.created',
 			resourceType: 'credential',
 			resourceId: credentialId,
@@ -342,19 +355,14 @@ export async function savePinnedConnection(input: {
 		})
 	}
 	try {
-		await grantPersonalCredentialToOrg({
-			db,
-			ownerPersonId: target.personId,
-			credentialId,
-			orgId: target.orgId,
-			audit,
-		})
+		if (!(await loadOrgBindingForOrg(db, target.personId, target.orgId))) {
+			throw new Error('The member no longer belongs to this organization.')
+		}
 		if (!existing) {
-			await grantPinnedConnectionOwnerWrite({
+			await grantPinnedConnectionCreatorManage({
 				db,
 				orgId: target.orgId,
 				personId: target.personId,
-				ownerOrgId: target.personalOrgId,
 				credentialId,
 				audit,
 			})
@@ -364,7 +372,7 @@ export async function savePinnedConnection(input: {
 		const orphaned = await listPinnedConnectionsForOrg({
 			db,
 			pinnedOrgId: target.orgId,
-			ownerOrgId: target.personalOrgId,
+			ownerPersonId: target.personId,
 			appSlug: target.app.slug,
 		})
 		await wipePinnedConnections({
@@ -378,7 +386,7 @@ export async function savePinnedConnection(input: {
 	bumpUsableCredentialsGeneration(db)
 	await emitConnectOauthAuthSucceeded({
 		env: input.env,
-		userId: target.personalOrgId,
+		userId: target.orgId,
 		integration: {
 			name,
 			lane: 'user',
@@ -421,6 +429,7 @@ export async function listPinnedConnectableApps(input: {
 	if (!org) return null
 	return {
 		orgId: gate.orgId,
+		personId: gate.personId,
 		personalOrgId: gate.personalOrgId,
 		orgSlug: org.slug,
 		apps: apps.filter(
@@ -431,21 +440,22 @@ export async function listPinnedConnectableApps(input: {
 
 export async function loadOwnPinnedConnection(input: {
 	env: Pick<Env, 'APP_DB'>
-	org: Pick<PinnedConnectTarget, 'orgId' | 'personalOrgId'>
+	org: Pick<PinnedConnectTarget, 'orgId' | 'personalOrgId' | 'personId'>
 	appSlug: string
 }) {
 	const { env, org, appSlug } = input
-	const name = await getPinnedConnectionName({
+	const own = await getPinnedConnectionName({
 		db: env.APP_DB,
-		userId: org.personalOrgId,
+		personalOrgId: org.personalOrgId,
+		personId: org.personId,
 		appOwnerId: org.orgId,
 		appSlug,
 	})
-	if (!name) return null
+	if (!own) return null
 	const joined = await getJoinedIntegrationByName({
 		db: env.APP_DB,
-		userId: org.personalOrgId,
-		name,
+		userId: own.user_id,
+		name: own.name,
 	})
 	return joined?.lane === 'user' &&
 		joined.app.userId === org.orgId &&

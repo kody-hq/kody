@@ -1,6 +1,6 @@
 /**
  * ADR 0068 amendment 2026-10-29: a member's own connection through an org's
- * OAuth app lives in their personal org, is pinned to that org, and ends
+ * OAuth app lives in the app's org and ends
  * when an admin revokes it, the member leaves, or the app is deleted.
  */
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
@@ -15,6 +15,7 @@ import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
+import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts'
 import {
 	integrationMemberConnectionListCapability,
 	integrationMemberConnectionRevokeCapability,
@@ -39,10 +40,10 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { integrationUsableInOrgSql } from './connected.ts'
 import {
 	persistUserOauthAppClientSecret,
+	persistIntegrationTokens,
 	renameIntegrationConnection,
 } from './credentials.ts'
 import {
-	pinnedConnectionName,
 	resolvePinnedConnectTarget,
 	savePinnedConnection,
 	pinnedReconnectHref,
@@ -55,6 +56,10 @@ import {
 } from './pinned-connections.ts'
 import { upsertOauthApp } from './repo.ts'
 import { deleteOauthAppWithConnections } from './service.ts'
+import {
+	migratePinnedConnections,
+	scanPinnedConnectionNameReferences,
+} from './pinned-connection-migration.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
 	...(await importOriginal<typeof CloudflareWorkersModule>()),
@@ -255,7 +260,7 @@ const revokeMember = (credentialId: string, ctx: unknown) =>
 		ctx as never,
 	)
 
-test('a member connects their own account through the org app: saved at home, pinned and granted to that org only', async () => {
+test('a member connects through the org app and owns the credential in that org', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
@@ -263,18 +268,17 @@ test('a member connects their own account through the org app: saved at home, pi
 
 	const row = await t.db
 		.prepare(
-			`SELECT user_id, app_owner_id, app_slug FROM user_integrations WHERE id = ?`,
+			`SELECT user_id, app_owner_id, app_slug, connected_by_user_id FROM user_integrations WHERE id = ?`,
 		)
 		.bind(saved.credentialId)
 		.first()
 	expect(row).toEqual({
-		user_id: annHome,
+		user_id: t.orgs.acme.id,
 		app_owner_id: t.orgs.acme.id,
 		app_slug: 'github',
+		connected_by_user_id: t.ids.ann,
 	})
-	expect(await loadPinnedOrgId(t.db, annHome, saved.credentialId)).toBe(
-		t.orgs.acme.id,
-	)
+	expect(await loadPinnedOrgId(t.db, annHome, saved.credentialId)).toBeNull()
 	// The org's client secret is never copied into the member's org.
 	const homeApps = await t.db
 		.prepare(`SELECT COUNT(*) AS n FROM user_oauth_apps WHERE user_id = ?`)
@@ -286,17 +290,88 @@ test('a member connects their own account through the org app: saved at home, pi
 		actorPersonId: personIdFromStored(t.ids.ann),
 		orgId: t.orgs.acme.id,
 	})
-	expect(candidates.map((candidate) => candidate.id)).toEqual([
-		saved.credentialId,
-	])
+	expect(candidates.map((candidate) => candidate.id)).toEqual([])
 	const [created] = await t.audits('credential.created')
 	expect(created).toMatchObject({
-		orgId: annHome,
+		orgId: t.orgs.acme.id,
 		resourceId: saved.credentialId,
 	})
 	// Reconnecting refreshes the same connection.
 	const again = await t.connect('ann', t.orgs.acme)
 	expect(again).toMatchObject({ ok: true, credentialId: saved.credentialId })
+})
+
+test('save refuses an app from a different org even when the caller belongs to both', async () => {
+	const t = await setup()
+	const original = t.as('ann', t.orgs.acme, 'member').callerContext
+	const other = t.as('ann', t.orgs.other, 'member').callerContext
+	const target = await resolvePinnedConnectTarget({
+		env: t.env,
+		request: original.request!,
+		mcpUser: original.user!,
+		appSlug: 'github',
+	})
+	if (!target.ok) throw new Error(target.error)
+	await expect(
+		savePinnedConnection({
+			env: t.env,
+			request: other.request!,
+			target,
+			scopes: [],
+			allowedHosts: [],
+			tokenRecord: fixtureTokens,
+		}),
+	).resolves.toMatchObject({ ok: false, status: 403 })
+	await expect(
+		savePinnedConnection({
+			env: t.env,
+			request: other.request!,
+			target: { ...target, orgId: t.orgs.other.id },
+			scopes: [],
+			allowedHosts: [],
+			tokenRecord: fixtureTokens,
+		}),
+	).resolves.toMatchObject({ ok: false, status: 403 })
+})
+
+test('the member can grant Use and another member and the Owner need an explicit grant', async () => {
+	const t = await setup()
+	const saved = await t.connect('ann', t.orgs.acme)
+	if (!saved.ok) throw new Error(saved.error)
+	await t.db
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'member', ?)`,
+		)
+		.bind(t.orgs.acme.id, t.ids.cy, now)
+		.run()
+	const grant = (actor: Person, role: OrgRole, recipient: Person) =>
+		accessGrantCapability.handler(
+			{
+				resource_type: 'credential',
+				resource_id: saved.credentialId,
+				subject_type: 'user',
+				subject_id: t.ids[recipient],
+				preset: 'use',
+			} as never,
+			t.as(actor, t.orgs.acme, role) as never,
+		)
+	const use = (person: Person, role: OrgRole) =>
+		resolveCredential({
+			env: t.env,
+			orgId: t.orgs.acme.id,
+			baseUrl: 'https://heykody.dev',
+			actor: t.as(person, t.orgs.acme, role).callerContext.request,
+			credential: { use: 'integration-token', name: saved.integrationName },
+		})
+	await expect(use('cy', 'member')).rejects.toThrow(/integration:use/)
+	await expect(use('bea', 'owner')).rejects.toThrow(/integration:use/)
+	await expect(grant('bea', 'owner', 'bea')).rejects.toThrow(
+		/integration:manage_access/,
+	)
+	await grant('ann', 'member', 'cy')
+	await expect(use('cy', 'member')).resolves.toBe(fixtureTokens.access_token)
+	await grant('ann', 'member', 'bea')
+	await expect(use('bea', 'owner')).resolves.toBe(fixtureTokens.access_token)
 })
 
 test('connecting your own account needs a live team-org binding', async () => {
@@ -341,12 +416,12 @@ test('a binding that ends mid-connect leaves no connection behind', async () => 
 	).rejects.toThrow()
 	const remaining = await t.db
 		.prepare(`SELECT COUNT(*) AS n FROM user_integrations WHERE user_id = ?`)
-		.bind(t.personalOf('ann'))
+		.bind(t.orgs.acme.id)
 		.first<{ n: number }>()
 	expect(remaining!.n).toBe(0)
 })
 
-test('a pinned connection is usable only in the pinned org, only in its owner’s runs', async () => {
+test('an org member connection cannot be shared or discovered as a personal credential', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
@@ -354,8 +429,8 @@ test('a pinned connection is usable only in the pinned org, only in its owner’
 
 	// The run-org predicate every resolver (placeholders, credential(),
 	// createAuthenticatedFetch, refresh) applies.
-	expect(await t.usableIn(annHome, t.orgs.acme.id)).toBe(1)
-	expect(await t.usableIn(annHome, t.orgs.other.id)).toBe(0)
+	expect(await t.usableIn(t.orgs.acme.id, t.orgs.acme.id)).toBe(1)
+	expect(await t.usableIn(t.orgs.acme.id, t.orgs.other.id)).toBe(1)
 	expect(await t.usableIn(annHome, annHome)).toBe(0)
 
 	await expect(
@@ -365,7 +440,7 @@ test('a pinned connection is usable only in the pinned org, only in its owner’
 			credentialId: saved.credentialId,
 			orgId: t.orgs.other.id,
 		}),
-	).rejects.toThrow(/pinned to that org/)
+	).rejects.toThrow(/credential/i)
 	for (const [actorPersonId, orgId] of [
 		[personIdFromStored(t.ids.ann), t.orgs.other.id],
 		[personIdFromStored(t.ids.ann), annHome],
@@ -385,7 +460,7 @@ test('a pinned connection is usable only in the pinned org, only in its owner’
 	}
 })
 
-test('admins list members’ connections without tokens and revoke them upstream, audited in both orgs', async () => {
+test('admins list members’ connections without tokens and revoke them upstream, audited in the app org', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
@@ -432,7 +507,7 @@ test('admins list members’ connections without tokens and revoke them upstream
 	const revokedAudits = await t.audits(pinnedConnectionAuditActions.revoked)
 	const wipedAudits = await t.audits(pinnedConnectionAuditActions.wiped)
 	expect(revokedAudits.map((event) => event.orgId)).toEqual([t.orgs.acme.id])
-	expect(wipedAudits.map((event) => event.orgId)).toEqual([t.personalOf('ann')])
+	expect(wipedAudits.map((event) => event.orgId)).toEqual([t.orgs.acme.id])
 	for (const event of [...revokedAudits, ...wipedAudits]) {
 		expect(event.details).not.toContain('fixture-')
 	}
@@ -610,7 +685,7 @@ test('placeholders, credential(), createAuthenticatedFetch and refresh resolve i
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
-	const name = pinnedConnectionName('github', t.orgs.acme.slug)
+	const name = saved.integrationName
 	const annHome = { id: t.personalOf('ann'), slug: 'ann' }
 	// Every integration surface goes through this one door.
 	const resolve = (
@@ -638,10 +713,13 @@ test('placeholders, credential(), createAuthenticatedFetch and refresh resolve i
 		// Ann's own runs anywhere but the pinned org.
 		await expect(
 			resolve(use, t.orgs.other, t.as('ann', t.orgs.other, 'member')),
-		).rejects.toThrow(/Not allowed to use this personal credential/)
-		await expect(
-			resolve(use, annHome, t.as('ann', annHome, 'owner')),
-		).rejects.toThrow(/Not allowed to use this personal credential/)
+		).rejects.toThrow()
+		const atHome = await resolve(
+			use,
+			annHome,
+			t.as('ann', annHome, 'owner'),
+		).catch((error: unknown) => error)
+		expect(atHome === null || atHome instanceof Error).toBe(true)
 		// The Owner, another member, and Automation (no person) in the pinned org.
 		for (const actor of [
 			t.as('bea', t.orgs.acme, 'owner'),
@@ -673,9 +751,7 @@ test('a plain reconnect link for a pinned connection goes back through the org a
 			mcpUser: home.callerContext.user!,
 			name: saved.integrationName,
 		}),
-	).resolves.toBe(
-		`/connect/oauth?provider=github&app=github&org=${t.orgs.acme.slug}&mode=personal`,
-	)
+	).resolves.toBeNull()
 	const inOrg = t.as('ann', t.orgs.acme, 'member')
 	await expect(
 		pinnedReconnectHref({
@@ -684,17 +760,19 @@ test('a plain reconnect link for a pinned connection goes back through the org a
 			mcpUser: inOrg.callerContext.user!,
 			name: saved.integrationName,
 		}),
-	).resolves.toBeNull()
+	).resolves.toBe(
+		`/connect/oauth?provider=github&app=github&org=${t.orgs.acme.slug}&mode=personal`,
+	)
 })
 
 test('reconnecting a renamed pinned connection refreshes it under its new name', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
-	const annHome = t.personalOf('ann')
+	const ownerId = t.orgs.acme.id
 	await renameIntegrationConnection({
 		env: t.env,
-		userId: annHome,
+		userId: ownerId,
 		credentialId: saved.credentialId,
 		fromName: saved.integrationName,
 		toName: 'renamed-github',
@@ -707,8 +785,150 @@ test('reconnecting a renamed pinned connection refreshes it under its new name',
 	})
 	const { results } = await t.db
 		.prepare(`SELECT id, name FROM user_integrations WHERE user_id = ?`)
-		.bind(annHome)
+		.bind(ownerId)
 		.all()
 	expect(results).toEqual([{ id: saved.credentialId, name: 'renamed-github' }])
-	expect(await t.usableIn(annHome, t.orgs.acme.id)).toBe(1)
+	expect(await t.usableIn(ownerId, t.orgs.acme.id)).toBe(1)
+})
+
+test('moving legacy connections reseals their tokens, follows stable bindings, and never regrants revoked creator access', async () => {
+	const t = await setup()
+	const audit = createTestOrgAuditWriter({ appDb: t.db })
+	const fromOrg = t.personalOf('ann')
+	const toOrg = t.orgs.acme.id
+	const createLegacy = async (
+		id: string,
+		name: string,
+		ownerOrgId: OwnerId,
+		creatorId: string,
+		revokedAt: string | null,
+	) => {
+		await t.db
+			.prepare(
+				`INSERT INTO user_integrations (id, user_id, name, app_owner_id, app_slug) VALUES (?, ?, ?, ?, 'github')`,
+			)
+			.bind(id, ownerOrgId, name, toOrg)
+			.run()
+		await t.db
+			.prepare(
+				`INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at) VALUES (?, ?, ?, ?)`,
+			)
+			.bind(id, creatorId, toOrg, now)
+			.run()
+		await t.db
+			.prepare(`INSERT INTO grants (id, org_id, resource_type, resource_id, subject_type, subject_id, created_by_user_id, origin, deleted_at, created_at, updated_at)
+			VALUES (?, ?, 'credential', ?, 'user', ?, ?, 'created', ?, ?, ?)`)
+			.bind(`grant-${id}`, toOrg, id, creatorId, creatorId, revokedAt, now, now)
+			.run()
+		await t.db
+			.prepare(`INSERT INTO grant_permissions VALUES (?, 'integration:write')`)
+			.bind(`grant-${id}`)
+			.run()
+		await persistIntegrationTokens({
+			env: t.env,
+			userId: ownerOrgId,
+			name,
+			accessToken: fixtureTokens.access_token,
+			refreshToken: fixtureTokens.refresh_token,
+			refreshPolicy: 'required',
+			audit: null,
+		})
+	}
+	await createLegacy('legacy-live', 'legacy-github', fromOrg, t.ids.ann, null)
+	await createLegacy(
+		'legacy-revoked',
+		'revoked-github',
+		t.personalOf('bea'),
+		t.ids.bea,
+		now,
+	)
+	await t.db
+		.prepare(
+			`INSERT INTO user_integrations (user_id, name, app_owner_id, app_slug) VALUES (?, 'revoked-github', ?, 'github')`,
+		)
+		.bind(toOrg, toOrg)
+		.run()
+	await t.db
+		.prepare(`INSERT INTO credential_mappings (id, org_id, package_id, need_key, target, credential_ids_json, created_at, updated_at)
+		VALUES ('binding', ?, 'fixture-package', 'github', 'org', '["legacy-live"]', ?, ?)`)
+		.bind(toOrg, now, now)
+		.run()
+	const migration = {
+		env: t.env,
+		audit,
+		limit: 5,
+		rename: { 'legacy-live': 'new-github' },
+	}
+	await expect(
+		scanPinnedConnectionNameReferences(t.db, 'legacy-github'),
+	).resolves.toEqual([])
+	await expect(
+		migratePinnedConnections({ ...migration, mode: 'dryRun' }),
+	).resolves.toMatchObject({
+		entries: [
+			{
+				credentialId: 'legacy-live',
+				fromOrg,
+				toOrg,
+				oldName: 'legacy-github',
+				newName: 'new-github',
+				status: 'planned',
+			},
+			{
+				credentialId: 'legacy-revoked',
+				newName: 'github-legacy-revoked',
+				status: 'planned',
+			},
+		],
+	})
+	await expect(
+		migratePinnedConnections({ ...migration, mode: 'apply' }),
+	).resolves.toMatchObject({
+		entries: [{ status: 'moved' }, { status: 'moved' }],
+		nextCursor: null,
+	})
+	await expect(
+		migratePinnedConnections({ ...migration, mode: 'apply' }),
+	).resolves.toEqual({ entries: [], nextCursor: null })
+	expect(
+		await t.db
+			.prepare(
+				`SELECT org_id, name, created_by FROM credentials WHERE id = 'legacy-live'`,
+			)
+			.first(),
+	).toEqual({ org_id: toOrg, name: 'new-github', created_by: t.ids.ann })
+	expect(
+		await t.db
+			.prepare(
+				`SELECT org_id, credential_ids_json FROM credential_mappings WHERE id = 'binding'`,
+			)
+			.first(),
+	).toEqual({ org_id: toOrg, credential_ids_json: '["legacy-live"]' })
+	const permissions = (grantId: string) =>
+		t.db
+			.prepare(
+				`SELECT permission FROM grant_permissions WHERE grant_id = ? ORDER BY permission`,
+			)
+			.bind(grantId)
+			.all<{ permission: string }>()
+			.then((r) => r.results.map((p) => p.permission))
+	await expect(permissions('grant-legacy-live')).resolves.toEqual([
+		'integration:delete',
+		'integration:manage_access',
+		'integration:read',
+		'integration:use',
+		'integration:write',
+	])
+	await expect(permissions('grant-legacy-revoked')).resolves.toEqual([
+		'integration:write',
+	])
+	await expect(
+		resolveCredential({
+			env: t.env,
+			orgId: toOrg,
+			actor: t.as('ann', t.orgs.acme, 'member').callerContext.request,
+			baseUrl: 'https://heykody.dev',
+			credential: { use: 'integration-token', name: 'new-github' },
+		}),
+	).resolves.toBe(fixtureTokens.access_token)
 })

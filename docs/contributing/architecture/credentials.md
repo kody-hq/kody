@@ -174,11 +174,11 @@ manually and authorized again on every hop. A `url` credential owns its whole
 URL, so its client returns redirects unfollowed.
 
 Personal credentials follow plan v4 3.2: user-owned, granted to orgs one org at
-a time, never usable by Owners or Automation on someone else's behalf. A
-personal OAuth credential minted through an org's OAuth app is pinned to that
-org. The owner manages grants with `credentialOrgGrant`, `credentialOrgRevoke`,
-and `credentialOrgGrantList` (live person and Write on the credential to change
-one; audited in the owner's personal org).
+a time, never usable by Owners or Automation on someone else's behalf. A member
+OAuth connection minted through an org's OAuth app belongs to that org. For
+personal credentials, the owner manages grants with `credentialOrgGrant`,
+`credentialOrgRevoke`, and `credentialOrgGrantList` (live person and Write on
+the credential to change one; audited in the owner's personal org).
 
 ### Use grants (`accessGrant` / `accessRevoke`)
 
@@ -1198,29 +1198,24 @@ it", which named no credential and could not help.
 
 ### Amendment 2026-10-29: personal connections through an org's OAuth app
 
-Builds the rule in [Credential fields](#credential-fields) that "a personal
-OAuth credential minted through an org's OAuth app is pinned to that org", and
-the [Lifecycle](#lifecycle) rule that pinned credentials are wiped and revoked
-upstream when org access ends. Kent's decision: **the person owns a personal
-connection made through an org's OAuth app. Org admins can list and revoke it,
-but never use it or read its tokens.**
+Member connections belong to the OAuth app's org. The creator gets Manage on
+that connection, including the right to grant access. An org Owner does not
+inherit Use; another person needs an explicit grant on the credential.
 
 - **Storage.** `user_integrations.app_owner_id` names the org whose OAuth app
   (client id and secret) the connection uses. `NULL` means the connection's own
-  org, so every earlier row keeps its meaning. The connection, its tokens, and
-  its audit trail live in the person's personal org; the client secret stays in
-  the org's app and is read host-side for exchange, refresh, and revoke only.
+  org. The connection and its tokens live in the app's org. The member is
+  recorded in `connected_by_user_id`. The client secret stays in the org's app
+  and is read host-side for exchange, refresh, and revoke only.
 - **Connecting.** `/connect/oauth?org=<org>&app=<app>&mode=personal`. It needs a
   live binding to that team org with the Member or Owner role. It is not
   `integration:use`, which is a per-credential grant: the member uses their own
   account, not an org credential. Billing members and outside collaborators are
   refused. The member never sees, edits, or copies the client secret.
-- **Pinning.** Saving it grants it to the app's org automatically.
-  `credentialOrgGrant` refuses every other org. It resolves (placeholders,
-  `credential()` clients, `createAuthenticatedFetch`, refresh) only in runs of
-  the pinned org whose actor is its owner: never in the owner's personal org,
-  another org, another member's runs, or for Owners or Automation on the owner's
-  behalf.
+- **Pinning.** Saving rejects a different destination org. The connection
+  resolves only in the app's org for actors with an explicit per-credential Use
+  grant, which the creator can give through `accessGrant`. Automation gets no
+  implicit access.
 - **Admins.** `integrationMemberConnectionList` and
   `integrationMemberConnectionRevoke` (Open API
   `/v1/oauth-apps/member-connections`, website app page) need
@@ -1228,8 +1223,8 @@ but never use it or read its tokens.**
   integration does not reach members' connections. The list shows member, app,
   account label, and dates, never tokens or scopes. Revoke wipes the connection
   and its grant, then revokes upstream; it is audited in the org
-  (`credential.pinned_connection_revoked`) and in the owner's personal org
-  (`credential.pinned_connection_wiped`). Revoking never gives the admin the
+  (`credential.pinned_connection_revoked` and
+  `credential.pinned_connection_wiped`). Revoking never gives the admin the
   token.
 - **Cut-off.** Leaving or removal (`offboardOrgMember`), deleting the org's app,
   and deleting the org (soft delete and hard purge) wipe every connection pinned

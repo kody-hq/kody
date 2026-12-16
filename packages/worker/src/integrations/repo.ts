@@ -189,12 +189,14 @@ const joinedFromClause = `
 export async function listJoinedIntegrationsForUser(input: {
 	db: D1Database
 	userId: string
+	excludeMemberConnections?: boolean
 }): Promise<Array<JoinedIntegration>> {
 	const result = await input.db
 		.prepare(
 			`SELECT ${joinedSelectColumns}
 			${joinedFromClause}
 			WHERE i.user_id = ?${andLiveDeletedAtSql('i')}
+			${input.excludeMemberConnections ? 'AND i.member_connection = 0' : ''}
 			ORDER BY i.name ASC`,
 		)
 		.bind(input.userId)
@@ -221,7 +223,7 @@ export async function loadSharedOAuthScopeDefaults(input: {
 		.prepare(
 			`SELECT name, scopes_json FROM user_integrations
 		WHERE user_id = ? AND COALESCE(app_owner_id, user_id) = user_id
-			AND app_slug = ? AND deleted_at IS NULL
+			AND app_slug = ? AND deleted_at IS NULL AND member_connection = 0
 		ORDER BY (name = ?) DESC, (name = ?) DESC, name
 		LIMIT 2`,
 		)
@@ -421,18 +423,22 @@ export async function listOauthAppsWithConnectionCounts(input: {
 /** The name of a member's live connection pinned to an org app, if any. */
 export async function getPinnedConnectionName(input: {
 	db: D1Database
-	userId: string
+	personalOrgId: string
+	personId: string
 	appOwnerId: string
 	appSlug: string
-}): Promise<string | null> {
+}): Promise<{ name: string; user_id: string } | null> {
 	const row = await input.db
 		.prepare(
-			`SELECT name FROM user_integrations
-			WHERE user_id = ? AND app_owner_id = ? AND app_slug = ?${andLiveDeletedAtSql()}`,
+			`SELECT name, user_id FROM user_integrations
+			WHERE app_owner_id = ? AND app_slug = ?${andLiveDeletedAtSql()}
+				AND ((member_connection = 1 AND user_id = app_owner_id AND connected_by_user_id = ?)
+					OR (user_id = ? AND user_id <> app_owner_id))
+			ORDER BY member_connection DESC LIMIT 1`,
 		)
-		.bind(input.userId, input.appOwnerId, input.appSlug)
-		.first<{ name: string }>()
-	return row?.name ?? null
+		.bind(input.appOwnerId, input.appSlug, input.personId, input.personalOrgId)
+		.first<{ name: string; user_id: string }>()
+	return row ?? null
 }
 
 export async function countConnectionsForApp(input: {
@@ -619,28 +625,26 @@ export async function upsertIntegrationConnection(input: {
 		created_at?: string
 		updated_at?: string
 	}
-	/**
-	 * Org that owns `app_slug` when it is not `row.user_id`: a personal
-	 * connection made through that org's app, pinned to it (ADR 0068).
-	 */
-	appOwnerId?: string | null
+	memberCreatorId?: string
 }): Promise<void> {
 	const now = new Date().toISOString()
-	await input.db
+	const result = await input.db
 		.prepare(
 			`INSERT INTO user_integrations (
 				user_id, name, app_slug, platform_app_slug, account_label, description,
 				scopes_json, required_hosts_json, connected_at, token_refreshed_at,
-				created_at, updated_at, provider, placement_json, app_owner_id
+				created_at, updated_at, provider, placement_json, app_owner_id,
+				member_connection, connected_by_user_id
 			) VALUES (
 				?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
 				COALESCE(
 					(SELECT provider FROM platform_oauth_apps WHERE slug = ?4),
 					(SELECT provider FROM user_oauth_apps
-						WHERE user_id = COALESCE(?14, ?1) AND slug = ?3)
+						WHERE user_id = ?1 AND slug = ?3)
 				),
 				?13,
-				CASE WHEN ?3 IS NULL THEN NULL ELSE COALESCE(?14, ?1) END
+				CASE WHEN ?3 IS NULL THEN NULL ELSE ?1 END,
+				?14 IS NOT NULL, ?14
 			)
 			ON CONFLICT(user_id, name)
 			DO UPDATE SET
@@ -654,7 +658,14 @@ export async function upsertIntegrationConnection(input: {
 				required_hosts_json = excluded.required_hosts_json,
 				connected_at = excluded.connected_at,
 				token_refreshed_at = excluded.token_refreshed_at,
-				updated_at = excluded.updated_at`,
+				updated_at = excluded.updated_at
+			WHERE user_integrations.member_connection = excluded.member_connection
+				AND (
+					excluded.member_connection = 0 OR
+					(user_integrations.connected_by_user_id = excluded.connected_by_user_id
+						AND user_integrations.app_slug = excluded.app_slug
+						AND user_integrations.deleted_at IS NULL)
+				)`,
 		)
 		.bind(
 			input.row.user_id,
@@ -670,9 +681,12 @@ export async function upsertIntegrationConnection(input: {
 			input.row.created_at ?? now,
 			input.row.updated_at ?? now,
 			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
-			input.appOwnerId ?? null,
+			input.memberCreatorId ?? null,
 		)
 		.run()
+	if (!result.meta.changes) {
+		throw new Error('That OAuth connection name is already in use.')
+	}
 }
 
 export async function addPlatformIntegrationRequiredHosts(input: {

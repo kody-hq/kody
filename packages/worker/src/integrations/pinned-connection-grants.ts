@@ -2,12 +2,17 @@ import {
 	runAppDbBatchWithOrgAudit,
 	type OrgAuditWriter,
 } from '#worker/orgs/org-audit.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 
-export async function grantPinnedConnectionOwnerWrite(input: {
+export const pinnedConnectionManagePermissions = permissionsForGrantPreset(
+	'integration',
+	'manage',
+)
+
+export async function grantPinnedConnectionCreatorManage(input: {
 	db: D1Database
 	orgId: string
 	personId: string
-	ownerOrgId: string
 	credentialId: string
 	audit: OrgAuditWriter
 }) {
@@ -23,35 +28,36 @@ export async function grantPinnedConnectionOwnerWrite(input: {
 				.prepare(
 					`INSERT INTO grants (id, org_id, resource_type, resource_id,
 						subject_type, subject_id, created_by_user_id, created_at, updated_at, origin)
-					SELECT ?, i.app_owner_id, 'credential', i.id, 'user', c.user_id,
-						c.user_id, ?, ?, 'created'
+					SELECT ?, i.user_id, 'credential', i.id, 'user', i.connected_by_user_id,
+						i.connected_by_user_id, ?, ?, 'created'
 					FROM user_integrations i
-					JOIN credential_org_grants c ON c.credential_id = i.id AND c.org_id = i.app_owner_id
-					JOIN org_memberships m ON m.org_id = c.org_id AND m.user_id = c.user_id
-					JOIN user_oauth_apps a ON a.user_id = i.app_owner_id AND a.slug = i.app_slug
-					WHERE i.id = ? AND i.user_id = ? AND i.app_owner_id = ?
-						AND i.app_owner_id <> i.user_id AND i.app_slug IS NOT NULL
-						AND i.deleted_at IS NULL AND m.deleted_at IS NULL AND a.deleted_at IS NULL AND c.user_id = ?
+					JOIN org_memberships m ON m.org_id = i.user_id
+						AND m.user_id = i.connected_by_user_id
+					WHERE i.id = ? AND i.user_id = ? AND i.app_owner_id = i.user_id
+						AND i.member_connection = 1 AND i.connected_by_user_id = ?
+						AND i.deleted_at IS NULL AND m.deleted_at IS NULL
 						AND NOT EXISTS (
-							SELECT 1 FROM grants g WHERE g.org_id = c.org_id
+							SELECT 1 FROM grants g WHERE g.org_id = i.user_id
 								AND g.resource_type = 'credential' AND g.resource_id = i.id
-								AND g.subject_type = 'user' AND g.subject_id = c.user_id
+								AND g.subject_type = 'user' AND g.subject_id = i.connected_by_user_id
 						)
 					ON CONFLICT DO NOTHING`,
 				)
-				.bind(id, now, now, credentialId, input.ownerOrgId, orgId, personId),
+				.bind(id, now, now, credentialId, orgId, personId),
 			db
 				.prepare(
 					`UPDATE orgs SET access_epoch = access_epoch + 1, updated_at = ?
 					WHERE id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM grants WHERE id = ?)`,
 				)
 				.bind(now, orgId, id),
-			db
-				.prepare(
-					`INSERT INTO grant_permissions (grant_id, permission)
-					SELECT id, 'integration:write' FROM grants WHERE id = ?`,
-				)
-				.bind(id),
+			...pinnedConnectionManagePermissions.map((permission) =>
+				db
+					.prepare(
+						`INSERT INTO grant_permissions (grant_id, permission)
+					SELECT id, ? FROM grants WHERE id = ?`,
+					)
+					.bind(permission, id),
+			),
 		],
 		event: {
 			orgId,
@@ -63,7 +69,7 @@ export async function grantPinnedConnectionOwnerWrite(input: {
 				grantId: id,
 				subjectType: 'user',
 				subjectId: personId,
-				permissions: ['integration:write'],
+				permissions: pinnedConnectionManagePermissions,
 				origin: 'created',
 			},
 		},

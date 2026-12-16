@@ -1129,6 +1129,7 @@ export async function deleteOauthAppWithConnections(input: {
 	const joined = await listJoinedIntegrationsForUser({
 		db: input.env.APP_DB,
 		userId: input.userId,
+		excludeMemberConnections: true,
 	})
 	const connectionNames: Array<string> = []
 	for (const entry of joined) {

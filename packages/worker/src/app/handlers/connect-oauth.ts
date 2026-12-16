@@ -162,7 +162,7 @@ export async function loadConnectOauthLoaderData(
 		])
 		const connectionName =
 			existing?.connection.name ??
-			pinnedConnectionName(app.slug, orgApps.orgSlug)
+			pinnedConnectionName(app.slug, orgApps.personId)
 		const record = toAppOnlyIntegrationRecord(
 			oauthAppToSetupPrefill(app),
 			app.slug,
