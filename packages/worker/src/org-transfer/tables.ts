@@ -41,6 +41,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	package_app_credential_needs: keep(
 		'The package or source ownership update invalidates the old closure. The destination uses the legacy artifact until its own writer records a revision.',
 	),
+	package_app_credential_needs_write_leases: keep(
+		'An active lease belongs to its writer and expires automatically. A transfer must not move or release it.',
+	),
 	package_app_authority: move(
 		'Owner re-pointed with the app and its publisher profile; recorded org-wide grants re-keyed to the target.',
 	),
