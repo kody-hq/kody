@@ -15,6 +15,7 @@ const {
 	removeLauncher,
 	replaceLauncher,
 } = require('./package-app-launchers.cjs')
+const { macHelperCurrent } = require('./package-app-mac.cjs')
 const {
 	handoffDestination,
 	installedNavigation,
@@ -155,15 +156,22 @@ function createPackageAppWindows(deps) {
 				`${app.owner}.${app.packageName}.png`,
 			),
 		})
-		if (moved && (await launcherStatus(owned, launcherIo)) === 'owned')
-			await fs.rm(owned.path, { recursive: true, force: true })
+		if (moved && (await launcherStatus(owned, launcherIo)) === 'owned') {
+			if (launcherIo.macHost) await removeLauncher(owned, launcherIo)
+			else await fs.rm(owned.path, { recursive: true, force: true })
+		}
 		return { launcherVersion, launcherFileName: fileName }
 	}
 
 	function migrateLaunchers() {
 		return serializeLauncher(async () => {
 			for (const app of store.list()) {
-				if (app.launcherVersion === launcherVersion) continue
+				if (
+					app.launcherVersion === launcherVersion &&
+					(!launcherIo.macHost ||
+						(await macHelperCurrent(planFor(app), launcherIo)))
+				)
+					continue
 				const needsName = packageIdentifierName(app.name, app.packageName)
 				const migrated = needsName
 					? {
