@@ -1,5 +1,6 @@
 import type { PackageAppOrgOwner } from '#app/package-app-owner.ts'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
+import type { PackageAppArtifactProjection } from '#worker/package-runtime/package-app-colo-artifacts.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import {
 	getUsernameFormatValidationError,
@@ -42,6 +43,7 @@ type PackageAppAdmission = {
 	approvedCommit: string | null
 	source: EntitySourceRow | null
 	snapshotStartedAt?: number
+	artifacts?: PackageAppArtifactProjection
 }
 
 const sourceJsonFields = Object.keys(entitySourceRowSchema.shape)
@@ -66,7 +68,7 @@ export async function readPackageAppAdmission(input: {
 	const slug = input.slug.trim().toLowerCase()
 	const read = (
 		includeRevision: boolean,
-		record?: { key: string; now: number },
+		record?: { key: string; now: number; projectArtifacts?: boolean },
 	) => {
 		const live = `SELECT package.*, target.id AS owner_id, target.handle AS owner_handle,
 			target.slug AS owner_slug, target.display_name AS owner_display_name,
@@ -76,10 +78,7 @@ export async function readPackageAppAdmission(input: {
 			FROM target LEFT JOIN package ON package.id = target.package_id
 			LEFT JOIN entity_sources source ON source.id = package.source_id
 				AND source.user_id = package.user_id${andLiveDeletedAtSql('source')}`
-		return runOnD1Primary(() =>
-			input.db
-				.prepare(
-					`WITH owner AS (
+		const statement = `WITH owner AS (
 					SELECT h.handle AS handle, o.id, o.slug, o.display_name, 0 AS priority
 					FROM handles h JOIN orgs o ON o.id = h.org_id
 					WHERE h.handle = ?1${andActiveOrgSql('o')}
@@ -124,17 +123,41 @@ export async function readPackageAppAdmission(input: {
 						AND ${servedPackageCapabilityApprovalFilterSql}
 					ORDER BY ${servedPackageCapabilityApprovalOrderSql}
 					LIMIT 1
-				)
-				${
-					record
-						? `SELECT cached.admission_json AS cached_admission,
+				)`
+		const admission = record
+			? `SELECT cached.admission_json AS cached_admission,
 					cached.host_org_id AS cached_owner_id, cached.package_id AS cached_package_id,
 					cached.source_id AS cached_source_id, live.*
 					FROM (SELECT 1) LEFT JOIN cached ON 1
 					LEFT JOIN (${live}) live ON cached.admission_json IS NULL`
-						: live
-				}`,
-				)
+			: live
+		const sql = record?.projectArtifacts
+			? `${statement}, admitted AS (${admission})
+			SELECT admitted.*, (
+				SELECT json_object('revision', n.revision, 'epoch', n.epoch, 'hostname', (
+					SELECT ch.hostname FROM package_app_custom_hostnames ch
+					JOIN orgs live_owner ON live_owner.id = p.user_id${andActiveOrgSql('live_owner')}
+					WHERE ch.package_id = p.id AND ch.binding_kind = 'app'
+						AND ch.hostname_status = 'active' AND ch.ssl_status = 'active'
+						AND live_owner.slug = lower(substr(trim(p.name), 2, instr(trim(p.name), '/') - 2))
+					ORDER BY ch.hostname LIMIT 1
+				))
+				FROM package_app_credential_needs_rollout rollout
+				JOIN package_app_credential_needs n ON n.epoch = rollout.epoch AND n.complete = 1
+				JOIN saved_packages p ON p.id = n.package_id AND p.user_id = n.org_id
+					AND p.source_id = n.source_id${andLiveDeletedAtSql('p')}
+				WHERE rollout.id = 1 AND rollout.enabled = 1
+					AND n.org_id = COALESCE(admitted.cached_owner_id, admitted.user_id)
+					AND n.package_id = COALESCE(admitted.cached_package_id, admitted.id)
+					AND n.source_id = COALESCE(admitted.cached_source_id, admitted.source_id)
+					AND n.published_commit = COALESCE(admitted.approved_commit,
+						CASE WHEN json_valid(admitted.cached_admission)
+							THEN json_extract(admitted.cached_admission, '$.approved_commit') END)
+			) AS live_artifacts FROM admitted`
+			: `${statement} ${admission}`
+		return runOnD1Primary(() =>
+			input.db
+				.prepare(sql)
 				.bind(
 					handle,
 					kodyPackageIdPattern.test(slug) ? slug : null,
@@ -162,8 +185,18 @@ export async function readPackageAppAdmission(input: {
 	) {
 		const key = packageAppAdmissionRecordKey(handle, slug)
 		const readStartedAt = Date.now()
-		const row = await read(true, { key, now: readStartedAt }).catch(
-			(error: unknown) => {
+		const record = { key, now: readStartedAt }
+		const row = await read(true, { ...record, projectArtifacts: true })
+			.catch((error: unknown) => {
+				if (
+					!/no such table: package_app_credential_needs(?:_rollout)?\b/.test(
+						String(error),
+					)
+				)
+					throw error
+				return read(true, record)
+			})
+			.catch((error: unknown) => {
 				if (
 					/no such (?:table: package_app_admission_cache_(?:keys|revision)|column: keys\.admission_json)\b/.test(
 						String(error),
@@ -171,8 +204,7 @@ export async function readPackageAppAdmission(input: {
 				)
 					return load(false)
 				throw error
-			},
-		)
+			})
 		if (typeof row?.['cached_admission'] === 'string') {
 			try {
 				const raw: unknown = JSON.parse(row['cached_admission'])
@@ -192,7 +224,7 @@ export async function readPackageAppAdmission(input: {
 						source.user_id === row['cached_owner_id'] &&
 						source.entity_kind === 'package'
 					)
-						return admission
+						return withLiveArtifacts(admission, row)
 				}
 			} catch (error) {
 				console.warn('package-app-admission-record-decode-failed', error)
@@ -221,11 +253,11 @@ export async function readPackageAppAdmission(input: {
 					sourceId: String(row['source_id']),
 					readStartedAt,
 					revision: Number(row['cache_revision']),
-					admissionJson: JSON.stringify(row),
+					admissionJson: JSON.stringify({ ...row, live_artifacts: undefined }),
 				}),
 			)
 		}
-		return admission
+		return withLiveArtifacts(admission, row)
 	}
 	if (!input.snapshotKv || input.boundPackageId || slug !== input.slug)
 		return mapAdmission(await load(false), input.slug)
@@ -267,6 +299,40 @@ export async function readPackageAppAdmission(input: {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function withLiveArtifacts(
+	admission: PackageAppAdmission | null,
+	row: Record<string, unknown> | null,
+) {
+	if (
+		!admission?.source ||
+		!admission.approvedCommit ||
+		typeof row?.['live_artifacts'] !== 'string'
+	)
+		return admission
+	let value: unknown
+	try {
+		value = JSON.parse(row['live_artifacts'])
+	} catch {
+		return admission
+	}
+	if (
+		isRecord(value) &&
+		typeof value.revision === 'string' &&
+		typeof value.epoch === 'number' &&
+		(value.hostname === null || typeof value.hostname === 'string')
+	) {
+		return {
+			...admission,
+			artifacts: {
+				revision: value.revision,
+				epoch: value.epoch,
+				hostname: value.hostname,
+			},
+		}
+	}
+	return admission
 }
 
 function isCacheableAdmission(row: Record<string, unknown>) {

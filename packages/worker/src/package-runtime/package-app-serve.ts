@@ -111,6 +111,10 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { savedCredentialNeeds } from '#worker/credentials/credential-needs.ts'
 import {
+	createPackageAppColoArtifacts,
+	type PackageAppArtifactProjection,
+} from './package-app-colo-artifacts.ts'
+import {
 	CredentialClientError,
 	openCredentialClient,
 } from '#worker/credentials/credential-client.ts'
@@ -1406,6 +1410,7 @@ async function servePackageAppRequestWithId(input: {
 	prewarmCommit?: string
 	resolvedSlug?: PackageAppSlugLookup
 	resolvedManifestSource?: EntitySourceRow
+	artifactProjection?: PackageAppArtifactProjection
 	anonymousAssetRequest?: boolean
 	/** See `RuntimePackageAppServeInput.visitSession`. */
 	visitSession?: RuntimePackageAppVisitSession | null
@@ -1874,6 +1879,25 @@ async function servePackageAppRequestWithId(input: {
 	let servedRepoId: string | null = null
 	let clientReadableCookieNames: ReadonlyArray<string> = []
 	let appDescription: string | null = null
+	const pinnedSource = input.resolvedManifestSource
+	const coloArtifacts =
+		!visitor &&
+		(request.method === 'GET' || request.method === 'HEAD') &&
+		anonymousCommit &&
+		input.artifactProjection &&
+		pinnedSource?.id === savedPackage.sourceId &&
+		pinnedSource.user_id === owner.userId &&
+		input.resolvedSlug?.savedPackage.id === savedPackage.id
+			? createPackageAppColoArtifacts(
+					{
+						ownerId: owner.userId,
+						packageId: savedPackage.id,
+						sourceId: pinnedSource.id,
+						publishedCommit: anonymousCommit,
+					},
+					input.artifactProjection,
+				)
+			: undefined
 	let visitNonce: string | null = null
 	let lazyVisit: { lazy?: true; exp?: number } | undefined
 	const endVisit = () => {
@@ -1912,6 +1936,7 @@ async function servePackageAppRequestWithId(input: {
 						publishedCommit,
 						sourceRead,
 						manifest: manifestRead,
+						coloArtifacts,
 						prefetchRootLocation:
 							!visitor && request.method === 'GET' && Boolean(anonymousCommit),
 						serverTiming,
@@ -1937,6 +1962,10 @@ async function servePackageAppRequestWithId(input: {
 							source,
 							loadManifest: async () => (await manifestRead).manifest,
 							packageAppCache: true,
+							readNeeds: coloArtifacts
+								? () =>
+										coloArtifacts.readCredentialNeeds(env.APP_DB, serverTiming)
+								: undefined,
 						}),
 					),
 				)
@@ -2466,7 +2495,9 @@ async function servePackageAppRequestWithId(input: {
 		})
 		// One pass for cookie scrub/filter/HttpOnly and timing; inside the
 		// origin boundary it merges with cache headers and the run-id strip.
-		return deferPackageAppResponseRewrite(await finishVisit(served), {
+		const finished = await finishVisit(served)
+		if (finished.status < 400) coloArtifacts?.commit()
+		return deferPackageAppResponseRewrite(finished, {
 			domainScrub: {
 				responseHostname: requestUrl.hostname,
 				packageAppApexHostnames: listPackageAppOrigins({ env }).map(

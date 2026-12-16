@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
 	applyServerTimingHeader,
+	stripServerTimingMetric,
 	type ServerTimingEntry,
 } from '#worker/server-timing.ts'
 import {
@@ -228,9 +229,12 @@ export function applyPackageAppResponseRewrite(
 			headers.set('Cross-Origin-Resource-Policy', 'same-origin')
 			changed = true
 		}
-		if (rewrite.serverTiming && rewrite.serverTiming.length > 0) {
-			applyServerTimingHeader(headers, rewrite.serverTiming)
-			changed = true
+		if (rewrite.serverTiming) {
+			if (stripServerTimingMetric(headers, 'credentialNeedsD1')) changed = true
+			if (rewrite.serverTiming.length > 0) {
+				applyServerTimingHeader(headers, rewrite.serverTiming)
+				changed = true
+			}
 		}
 		if (rewrite.requestId) {
 			headers.set(packageAppRequestIdHeader, rewrite.requestId)

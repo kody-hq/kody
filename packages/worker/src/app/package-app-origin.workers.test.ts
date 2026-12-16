@@ -1611,8 +1611,10 @@ test('the primary admission record is owner scoped and falls back in one read af
 	}
 	await applyD1Migrations(
 		db,
-		TEST_MIGRATIONS.filter(({ name }) =>
-			name.endsWith('-package-app-admission-record.sql'),
+		TEST_MIGRATIONS.filter(
+			({ name }) =>
+				name.endsWith('-package-app-admission-record.sql') ||
+				name.endsWith('-package-app-credential-needs.sql'),
 		),
 	)
 

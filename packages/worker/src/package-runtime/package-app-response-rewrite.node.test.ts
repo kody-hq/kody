@@ -66,6 +66,20 @@ test('an unchanged response is returned as is', () => {
 	).toBe(fetched)
 })
 
+test('only the platform can attest an authoritative credential-needs read', () => {
+	const response = new Response('app', {
+		headers: { 'Server-Timing': 'app;desc="a,b", credentialNeedsD1;dur=8' },
+	})
+	const strip = applyPackageAppResponseRewrite(response, { serverTiming: [] })
+	expect(strip.response.headers.get('Server-Timing')).toBe('app;desc="a,b"')
+	const attested = applyPackageAppResponseRewrite(response, {
+		serverTiming: [{ name: 'credentialNeedsD1', durationMs: 3 }],
+	})
+	expect(attested.response.headers.get('Server-Timing')).toBe(
+		'app;desc="a,b", credentialNeedsD1;dur=3',
+	)
+})
+
 test('null-body statuses keep their status without a body', () => {
 	for (const status of [204, 205, 304]) {
 		const { response } = applyPackageAppResponseRewrite(

@@ -177,6 +177,7 @@ export async function resolvePackageAppRunLocation(input: {
 	baseUrl: string
 	savedPackage: { name: string; hasApp: boolean }
 	scope?: PackageHostnameScope
+	verifiedHostname?: string | null
 }): Promise<PackageAppRunLocation> {
 	if (!input.savedPackage.hasApp) return noPackageAppRunLocation
 	return await resolveCanonicalPackageAppLocation({
@@ -184,6 +185,7 @@ export async function resolvePackageAppRunLocation(input: {
 		baseUrl: input.baseUrl,
 		packageName: input.savedPackage.name,
 		scope: input.scope,
+		verifiedHostname: input.verifiedHostname,
 	})
 }
 

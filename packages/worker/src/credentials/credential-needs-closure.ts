@@ -112,6 +112,7 @@ type PublishedNeedsInput = {
 	source?: EntitySourceRow | null
 
 	packageAppCache?: boolean
+	readNeeds?: () => Promise<unknown>
 	manifest?: AuthoredPackageJson
 	loadManifest?: () => Promise<AuthoredPackageJson>
 	request?: object | null
@@ -142,10 +143,13 @@ export async function readStoredPublishedCredentialNeeds(input: {
 	publishedCommit: string
 
 	packageAppCache?: boolean
+	readNeeds?: () => Promise<unknown>
 	loadManifest: () => Promise<AuthoredPackageJson | null>
 }) {
 	const stored = readStoredCredentialNeeds(
-		await readPublishedCredentialNeeds(input),
+		await (input.readNeeds
+			? input.readNeeds()
+			: readPublishedCredentialNeeds(input)),
 	)
 	if (!stored) throw new PublishedCredentialNeedsMissingError()
 	const manifest = await input.loadManifest()
@@ -180,6 +184,7 @@ async function loadStoredNeedsForSource(
 		publishedCommit,
 
 		packageAppCache: input.packageAppCache,
+		readNeeds: input.readNeeds,
 		loadManifest:
 			input.loadManifest ??
 			(() =>
