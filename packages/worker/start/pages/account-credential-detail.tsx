@@ -555,7 +555,9 @@ export function renderCredentialDetail(input: {
 						manageHref={input.manageHref}
 						listHref={input.listHref}
 						label={
-							detail?.pinned ? 'View OAuth app' : editLabel(credential.kind)
+							detail?.pinned || detail?.memberOAuthAppSlug
+								? 'View OAuth app'
+								: editLabel(credential.kind)
 						}
 					/>
 				</div>

@@ -50,7 +50,8 @@ import { refreshIntegrationTokens } from '#worker/integrations/token-refresh.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { updateOrgMemberCreation } from '#worker/orgs/member-creation.ts'
 import { listCredentialsForViewer } from '#worker/credentials/credential-list.ts'
-import { authorizePersonalCredentialUse } from '#worker/credentials/personal-credentials.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { permissionsForGrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import { getIntegrationCredentialCiphertexts } from '#worker/integrations/repo.ts'
 import {
 	connectOAuthSchema,
@@ -59,7 +60,10 @@ import {
 import { loadConnectOauthLoaderData } from './connect-oauth.ts'
 import { loadAccountMcpServersData } from '#app/account-mcp-servers-data.ts'
 import { loadConnectOauthChooser } from '#app/connect-oauth-chooser.ts'
-import { loadResourceListScope } from '#worker/authorization/authorize.ts'
+import {
+	authorize,
+	loadResourceListScope,
+} from '#worker/authorization/authorize.ts'
 import { insertMcpServerSettingRow } from '#worker/mcp-client/settings-repo.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
 import { setCredentialHosts } from '#app/credential-host-mutation.ts'
@@ -438,7 +442,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 			{
 				id: credentialId,
 				name,
-				scope: 'personal',
+				scope: 'org',
 				href: `/@${teamSlug}/-/credentials/${credentialId}#edit-hosts`,
 			},
 		],
@@ -455,13 +459,13 @@ test('a Member manages only their own credential through the team OAuth app', as
 			user: ownUser(),
 			selectedId: credentialId,
 		})
-		expect(pinnedLookup).toHaveBeenCalledOnce()
-		expect(page.credentials.map((item) => item.id)).toContain(credentialId)
+		expect(pinnedLookup).not.toHaveBeenCalled()
+		expect(page.credentials).toContainEqual(
+			expect.objectContaining({ id: credentialId, scope: 'org' }),
+		)
 		expect(page.selected).toMatchObject({
 			id: credentialId,
-			grantsUnavailable: true,
-			hostSettings: null,
-			renameUnavailable: true,
+			memberOAuthAppSlug: 'github',
 		})
 	} finally {
 		pinnedLookup.mockRestore()
@@ -469,11 +473,15 @@ test('a Member manages only their own credential through the team OAuth app', as
 	expect(
 		await db
 			.prepare(`SELECT p.permission FROM grant_permissions p JOIN grants g ON p.grant_id = g.id
-		WHERE g.org_id = ? AND g.resource_id = ? AND g.deleted_at IS NULL`)
+		WHERE g.org_id = ? AND g.resource_id = ? AND g.deleted_at IS NULL ORDER BY p.permission`)
 			.bind(teamId, credentialId)
 			.all()
 			.then((result) => result.results),
-	).toEqual([{ permission: 'integration:write' }])
+	).toEqual(
+		[...permissionsForGrantPreset('integration', 'manage')]
+			.sort()
+			.map((permission) => ({ permission })),
+	)
 	await expect(
 		authorizeGrantTarget(
 			{
@@ -483,7 +491,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 			'credential',
 			credentialId,
 		),
-	).rejects.toThrow('Credential was not found in this organization')
+	).rejects.toThrow(/integration:manage_access/)
 	const editHosts = (user: WebsiteUser) =>
 		setCredentialHosts({
 			env,
@@ -491,14 +499,11 @@ test('a Member manages only their own credential through the team OAuth app', as
 			body: { credentialId, hosts: ['uploads.github.com'] },
 		})
 	expect(await editHosts(memberPersonal)).toMatchObject({
-		status: 400,
-		data: {
-			error:
-				'Manage this connection in the team organization that owns its OAuth app.',
-		},
+		status: 404,
+		data: { error: 'No credential with that id in this org.' },
 	})
 	expect(await editHosts(otherMember)).toMatchObject({ status: 403 })
-	expect(await editHosts(teamAdmin)).toMatchObject({ status: 404 })
+	expect(await editHosts(teamAdmin)).toMatchObject({ status: 403 })
 	expect(await editHosts(ownUser())).toMatchObject({
 		status: 200,
 		data: { hosts: ['uploads.github.com'] },
@@ -525,7 +530,6 @@ test('a Member manages only their own credential through the team OAuth app', as
 			env,
 			user: ownUser(),
 			name,
-			pinnedCredentialId: credentialId,
 			usageMode: 'packages',
 			allowedPackageIds: ['test-package'],
 		}),
@@ -557,13 +561,12 @@ test('a Member manages only their own credential through the team OAuth app', as
 		expect(metadata.connections[0]?.yours).toBe(false)
 		expect(JSON.stringify(metadata)).not.toContain('fixture-member-token')
 		await expect(
-			authorizePersonalCredentialUse({
-				db,
-				actorPersonId: user.mcpUser.userId,
+			authorize({ env, request: user.request }, 'integration:use', {
+				type: 'credential',
 				orgId: teamId,
-				credentialId,
+				id: credentialId,
 			}),
-		).rejects.toThrow('Only its owner can')
+		).rejects.toThrow(/integration:use/)
 	}
 	const loadIntegrations = (user: WebsiteUser) =>
 		loadAccountIntegrationsData(env, user, {
@@ -596,9 +599,14 @@ test('a Member manages only their own credential through the team OAuth app', as
 		.run()
 	const loadDetails = (user: WebsiteUser) =>
 		loadAccountCredentialsData({ env, user, selectedId: credentialId })
+	const creatorGrant = {
+		subjectType: 'user',
+		preset: null,
+		permissions: [...permissionsForGrantPreset('integration', 'manage')].sort(),
+	}
 	expect(await loadDetails(ownUser())).toMatchObject({
-		selected: { id: credentialId, pinned: { canWrite: true } },
-		selectedDirectGrants: null,
+		selected: { id: credentialId },
+		selectedDirectGrants: [creatorGrant],
 	})
 	expect(await loadDetails(teamAdmin)).toMatchObject({
 		selected: null,
@@ -619,9 +627,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 	expect(
 		await loadDetails(userFor('member', { id: teamId, role: 'admin' })),
 	).toMatchObject({
-		selectedDirectGrants: [
-			{ subjectType: 'user', preset: null, permissions: ['integration:write'] },
-		],
+		selectedDirectGrants: [creatorGrant],
 	})
 	await setConnectionOwnerRole('member')
 
@@ -652,6 +658,7 @@ test('a Member manages only their own credential through the team OAuth app', as
 test('the pinned Write migration fills missing grants once and preserves manual grants and revocations', async () => {
 	const {
 		env,
+		db,
 		sqlite,
 		teamId,
 		teamOwner,
@@ -660,7 +667,6 @@ test('the pinned Write migration fills missing grants once and preserves manual 
 		teamAdmin,
 		userFor,
 	} = await setup()
-	const request = new Request('https://kody.local/connect/oauth')
 	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
 	const credentials = []
 	for (const user of [
@@ -679,27 +685,28 @@ test('the pinned Write migration fills missing grants once and preserves manual 
 				now,
 				now,
 			)
-		const connected = await connectAccountOAuth({
-			env,
-			user,
-			request,
-			refresh: {} as never,
-			fields: {
-				provider: 'github',
-				pinnedAppSlug: 'github',
-				scopes: [],
-				tokenPayload: { access_token: 'test-token' },
-			},
-		})
-		expect(connected.status).toBe(200)
-		const { own } = await loadOrgAppMemberConnections({
-			env,
-			user,
-			appSlug: 'github',
-		})
-		credentials.push(own!.credentialId)
+		const person = user.mcpUser.userId
+		const personalOrg = await loadPersonalOrgIdForPerson(db, person)
+		const id = crypto.randomUUID()
+		sqlite
+			.prepare(`INSERT INTO user_integrations (id, user_id, name, app_slug, app_owner_id)
+			VALUES (?, ?, 'github', 'github', ?)`)
+			.run(id, personalOrg, teamId)
+		sqlite
+			.prepare(`INSERT INTO credential_org_grants (credential_id, user_id, org_id, created_at)
+			VALUES (?, ?, ?, ?)`)
+			.run(id, person, teamId, now)
+		credentials.push(id)
 	}
 	const [missing, manual, revoked, expired] = credentials
+	const legacyMigration = readFileSync(
+		new URL(
+			'../../../migrations/0374-pinned-credential-owner-write.sql',
+			import.meta.url,
+		),
+		'utf8',
+	)
+	sqlite.exec(legacyMigration)
 	sqlite
 		.prepare(
 			`DELETE FROM grant_permissions WHERE grant_id IN (SELECT id FROM grants WHERE resource_id = ?)`,
@@ -723,14 +730,7 @@ test('the pinned Write migration fills missing grants once and preserves manual 
 	`)
 			.all(teamId)
 	const before = readGrants()
-	const sql = readFileSync(
-		new URL(
-			'../../../migrations/0374-pinned-credential-owner-write.sql',
-			import.meta.url,
-		),
-		'utf8',
-	)
-	sqlite.exec(sql)
+	sqlite.exec(legacyMigration)
 	const after = readGrants()
 	expect(after).toHaveLength(4)
 	expect(after.filter((row) => row.resource_id !== missing)).toEqual(before)
@@ -743,7 +743,7 @@ test('the pinned Write migration fills missing grants once and preserves manual 
 	const epoch = () =>
 		sqlite.prepare('SELECT access_epoch FROM orgs WHERE id = ?').get(teamId)
 	const afterEpoch = epoch()
-	sqlite.exec(sql)
+	sqlite.exec(legacyMigration)
 	expect(readGrants()).toEqual(after)
 	expect(epoch()).toEqual(afterEpoch)
 })

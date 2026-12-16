@@ -27,6 +27,7 @@ import {
 	type OrgResource,
 	type SurfacePermission,
 } from '#worker/authorization/authorize.ts'
+import { loadPinnedConnectionPermissions } from '#worker/authorization/pinned-connection-policy.ts'
 import { resourceGrantKey } from '#worker/authorization/access-compile.ts'
 import { credentialPermissionFamily } from '#worker/credentials/credential-ids.ts'
 import { listPersonalCredentialCandidates } from '#worker/credentials/personal-credentials.ts'
@@ -312,14 +313,16 @@ export async function loadPublisherAccess(input: {
 		publisherId: input.publisherId,
 	})
 	if (!request) return null
-	const [access, personal] = await Promise.all([
+	const [effective, personal, pinnedConnectionPermissions] = await Promise.all([
 		computeEffectivePermissions({ env: input.env, request }),
 		listPersonalCredentialCandidates({
 			db: input.env.APP_DB,
 			orgId: request.org.id,
 			actorPersonId: request.actor?.userId ?? null,
 		}),
+		loadPinnedConnectionPermissions(input.env.APP_DB, request),
 	])
+	const access = { ...effective, pinnedConnectionPermissions }
 	const personalCredentialUse = new Map<string, OrgPermission>()
 	if (personal.length === 0) return { ...access, personalCredentialUse }
 	const resourcePermissions = new Map(access.resourcePermissions)

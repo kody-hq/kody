@@ -303,6 +303,8 @@ export function AccountCredentialsRoute({
 	const selectedMissing =
 		selectedId !== null && !selectedItem && !selectedProvider
 	const [filtersOpen, setFiltersOpen] = useState(false)
+	const oauthAppSlug =
+		selectedDetail?.memberOAuthAppSlug ?? selectedDetail?.pinned?.appSlug
 	if (selectedItem || selectedProvider) {
 		return (
 			<AccountManagementShell
@@ -329,11 +331,11 @@ export function AccountCredentialsRoute({
 								credential: selectedItem,
 								detail: selectedDetail,
 								directGrants: payload?.selectedDirectGrants,
-								manageHref: selectedDetail?.pinned
+								manageHref: oauthAppSlug
 									? orgResourcePath(
 											orgSlug,
 											'integrations',
-											`apps/${encodeURIComponent(selectedDetail.pinned.appSlug)}`,
+											`apps/${encodeURIComponent(oauthAppSlug)}`,
 										)
 									: credentialManageHref(selectedItem, {
 											orgSlug,

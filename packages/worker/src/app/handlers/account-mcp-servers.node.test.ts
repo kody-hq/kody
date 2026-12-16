@@ -265,6 +265,16 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 		mockModule.authorize(...args),
 }))
 
+vi.mock(
+	'#worker/authorization/pinned-connection-policy.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('#worker/authorization/pinned-connection-policy.ts')
+		>()),
+		loadPinnedConnectionPermissions: async () => new Map(),
+	}),
+)
+
 vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 	getCachedMcpClientHubReadSnapshot: (
 		...args: Parameters<typeof hubClient.getCachedMcpClientHubReadSnapshot>

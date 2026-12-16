@@ -2135,7 +2135,7 @@
 			"export type AuthorizationDenialCode = 'unauthenticated' | 'wrong_org' | 'missing_permission' | 'credential_scope' | 'profile_inactive' | 'profile_grant' | 'unmappable_credentials';"
 		],
 		"packages/worker/src/authorization/authorize.ts:EffectivePermissions": [
-			"export type EffectivePermissions = {\n    orgId: OwnerId;\n    permissions: ReadonlySet<OrgPermission>;\n    isOwner: boolean;\n    isAdmin?: boolean;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n    credentialScopes: ReadonlySet<OrgPermission> | null;\n    profileChain?: ProfileChainAccess | null;\n    validUntil?: string | null;\n    unmappableCredentialLocks?: ReadonlyMap<string, ReadonlyArray<UnmappableCredential>> | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/worker/src/authorization/authorize.ts:ProfileChainAccess, packages/worker/src/credentials/package-unmappable-credentials.ts:UnmappableCredential */"
+			"export type EffectivePermissions = {\n    pinnedConnectionPermissions?: PinnedConnectionPermissions;\n    orgId: OwnerId;\n    permissions: ReadonlySet<OrgPermission>;\n    isOwner: boolean;\n    isAdmin?: boolean;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n    credentialScopes: ReadonlySet<OrgPermission> | null;\n    profileChain?: ProfileChainAccess | null;\n    validUntil?: string | null;\n    unmappableCredentialLocks?: ReadonlyMap<string, ReadonlyArray<UnmappableCredential>> | null;\n}; /* resolves: packages/worker/src/authorization/pinned-connection-policy.ts:PinnedConnectionPermissions, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/worker/src/authorization/authorize.ts:ProfileChainAccess, packages/worker/src/credentials/package-unmappable-credentials.ts:UnmappableCredential */"
 		],
 		"packages/worker/src/authorization/authorize.ts:OrgResource": [
 			"export type OrgResource = {\n    type: OrgGrantResourceType;\n    id: string;\n    orgId: OwnerId;\n    label?: string;\n}; /* resolves: packages/shared/src/org-permissions.ts:OrgGrantResourceType, packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -2148,6 +2148,9 @@
 		],
 		"packages/worker/src/authorization/authorize.ts:SurfacePermission": [
 			"export type SurfacePermission = OrgPermission | 'none' | readonly [\n    OrgPermission,\n    OrgPermission,\n    ...Array<OrgPermission>\n]; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
+		],
+		"packages/worker/src/authorization/pinned-connection-policy.ts:PinnedConnectionPermissions": [
+			"export type PinnedConnectionPermissions = ReadonlyMap<string, ReadonlySet<string>>;"
 		],
 		"packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapInput": [
 			"export type CredentialCallMapInput = z.infer<typeof credentialCallMapSchema>; /* resolves: typeof packages/worker/src/credentials/credential-call-map.ts:credentialCallMapSchema */"
