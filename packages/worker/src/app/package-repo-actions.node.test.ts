@@ -211,10 +211,12 @@ async function setupInstallPage({
 	orgOverride,
 	userOverride,
 	loggedIn,
+	hosted = true,
 }: {
 	orgOverride?: boolean
 	userOverride?: boolean
 	loggedIn: boolean
+	hosted?: boolean
 }) {
 	const cookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 	setAuthSessionSecret(cookieSecret)
@@ -260,7 +262,7 @@ async function setupInstallPage({
 		}
 	}
 	const env = {
-		PACKAGE_APP_BASE_URL: 'https://kody.run',
+		...(hosted ? { PACKAGE_APP_BASE_URL: 'https://kody.run' } : {}),
 		APP_BASE_URL: 'https://kody.test',
 		COOKIE_SECRET: cookieSecret,
 		APP_DB: { prepare, batch: executePreparedD1Batch },
@@ -337,13 +339,10 @@ test('inline apps keep Open app without looking up the desktop install flag', as
 	const { env, page, request } = await setupInstallPage({
 		orgOverride: true,
 		loggedIn: true,
+		hosted: false,
 	})
 	const batch = vi.spyOn(env.APP_DB, 'batch')
-	const actions = await buildPackageRepoActionsForPage(
-		page,
-		{ ...env, PACKAGE_APP_BASE_URL: '' },
-		request,
-	)
+	const actions = await buildPackageRepoActionsForPage(page, env, request)
 	expect(actions.packageAppHref).toBe('/@pkg-owner/packages/demo-app')
 	expect(actions.packageAppInstall).toBeNull()
 	expect(batch).not.toHaveBeenCalled()
