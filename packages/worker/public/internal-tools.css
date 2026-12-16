@@ -24,6 +24,23 @@
 	--it-ease: cubic-bezier(0.22, 1, 0.36, 1);
 	--it-header: 72px;
 
+	--color-primary: var(--color-primary-dark);
+	--color-primary-hover: var(--color-primary-hover-dark);
+	--color-primary-active: var(--color-primary-active-dark);
+	--color-on-primary: var(--color-on-primary-dark);
+	--color-primary-text: var(--color-primary-text-dark);
+	--color-background: var(--color-background-dark);
+	--color-surface: var(--color-surface-dark);
+	--color-text: var(--color-text-dark);
+	--color-text-muted: var(--color-text-muted-dark);
+	--color-border: var(--color-border-dark);
+	--color-field-border: var(--color-field-border-dark);
+	--color-danger: var(--color-danger-dark);
+	--color-danger-hover: var(--color-danger-hover-dark);
+	--color-on-danger: var(--color-on-danger-dark);
+	--color-warning: var(--color-warning-dark);
+	--color-warning-text: var(--color-warning-text-dark);
+
 	position: relative;
 	isolation: isolate;
 	background: var(--it-bg);
