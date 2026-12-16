@@ -46,6 +46,7 @@ export type MappingCellInput = {
 	stored: StoredCredentialMapping | null
 	inheritLabel: string
 	editable: boolean
+	candidates?: ReadonlyArray<CredentialRef>
 	clearable?: boolean
 	trigger: PackageTriggerView | null
 }
@@ -101,6 +102,7 @@ function toneColor(tone: MappingStatusTone) {
 	}
 }
 function effectiveSourceLabel(mapping: EffectiveCredentialMapping) {
+	if (mapping.status === 'ambiguous') return 'No default selected'
 	return mappingSourceLabel(
 		mapping.status === 'unbound' ? 'none' : mapping.source,
 	)
@@ -209,7 +211,19 @@ export function renderEffective(
 			}
 			return <span css={mutedCss}>No matching credential</span>
 		case 'ambiguous':
-			return <span>One of: {renderRefs(orgSlug, mapping.candidates)}</span>
+			return (
+				<span>
+					One of: {renderRefs(orgSlug, mapping.candidates)}
+					{pickHref ? (
+						<>
+							{' '}
+							<TextLink href={pickHref}>Choose in Default mappings</TextLink>
+						</>
+					) : pickHref === null ? (
+						<span css={mutedCss}> Ask a package manager to choose.</span>
+					) : null}
+				</span>
+			)
 		case 'unusable':
 			return (
 				<span css={{ color: colors.danger }}>
@@ -291,6 +305,7 @@ export function renderIncomplete(
 					const tab = incompleteMappingTab(item, need?.supplier)
 					const createUrl = need?.createUrl
 					const canLink = canLinkNeed(view, need)
+					const mappingsAnchor = `#package-mapping-${item.needKey}`
 					const key = `${item.needKey}:${item.where.type === 'trigger' ? `${item.where.trigger.kind}:${item.where.trigger.name}` : 'default'}`
 					return (
 						<li key={key} css={attentionItemCss}>
@@ -301,13 +316,17 @@ export function renderIncomplete(
 								})}
 							</span>
 							<span css={attentionActionsCss}>
-								{tab === currentTab ? null : (
+								{tab === 'mappings' && currentTab === 'mappings' && need ? (
+									<TextLink href={mappingsAnchor}>
+										Go to {item.needKey} mapping
+									</TextLink>
+								) : tab === currentTab ? null : (
 									<TextLink
-										href={packageCredentialsTabHref({
+										href={`${packageCredentialsTabHref({
 											username: context.username,
 											kodyId: context.kodyId,
 											tab,
-										})}
+										})}${tab === 'mappings' && item.status === 'ambiguous' ? mappingsAnchor : ''}`}
 									>
 										Open {packageCredentialsTabLabel(tab)}
 									</TextLink>
@@ -486,7 +505,7 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 			<p css={tabLedeCss}>
 				Default mappings pick the credential each need uses when you run the
 				package yourself. Your default wins over the org default; with neither,
-				Kody uses the only credential that matches.
+				Kody picks a credential automatically when it can.
 			</p>
 			{view.needs.map((need) => (
 				<AccountManagementPanel
@@ -515,7 +534,13 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 									need,
 									stored: need.defaults.org,
 									inheritLabel: 'Not set',
-									editable: view.package.canManage,
+									editable:
+										view.package.canManage && need.supplier !== 'executor',
+									candidates:
+										need.supplier === 'publisher' &&
+										need.effective.status === 'ambiguous'
+											? need.effective.candidates
+											: undefined,
 									trigger: null,
 								})}
 							</dd>
@@ -529,6 +554,11 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 									stored: need.defaults.mine,
 									inheritLabel: 'Not set (uses the org default)',
 									editable: need.supplier !== 'publisher',
+									candidates:
+										need.supplier !== 'publisher' &&
+										need.effective.status === 'ambiguous'
+											? need.effective.candidates
+											: undefined,
 									clearable:
 										need.supplier === 'publisher' &&
 										((need.defaults.mine?.credentials.length ?? 0) > 0 ||
@@ -540,7 +570,14 @@ export function renderMappingsTab(context: PackageTabContext): ReactNode {
 						<div css={insetCardCss}>
 							<dt css={sectionTitleCss}>Your runs use</dt>
 							<dd css={{ ...rowCss, margin: 0 }}>
-								{renderEffective(orgSlug, need.effective)}
+								{renderEffective(
+									orgSlug,
+									need.effective,
+									need.effective.status === 'ambiguous' &&
+										!canLinkNeed(view, need)
+										? null
+										: undefined,
+								)}
 								<span css={mutedCss}>
 									{effectiveSourceLabel(need.effective)}
 								</span>
