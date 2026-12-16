@@ -1,4 +1,4 @@
-import { expect, test } from './playwright-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 test('insight tabs support keyboard selection and deep links', async ({
 	page,
@@ -8,6 +8,7 @@ test('insight tabs support keyboard selection and deep links', async ({
 	const admin = await seedE2eUser({ admin: true })
 	await login({ ...admin, mode: 'login' })
 	await page.goto('/admin/insights?tab=unknown')
+	await waitForClientHydration(page)
 	const list = page.getByRole('tablist', { name: 'Insight categories' })
 	const growth = list.getByRole('tab', { name: 'Growth & activation' })
 	await expect(growth).toHaveAttribute('aria-selected', 'true')
@@ -28,6 +29,7 @@ test('insight tabs support keyboard selection and deep links', async ({
 	await list.getByRole('tab', { name: 'Cost' }).click()
 	await expect(page).toHaveURL(/tab=cost/)
 	await page.reload()
+	await waitForClientHydration(page)
 	await expect(
 		page.getByRole('heading', { name: 'Cloudflare bill by architecture area' }),
 	).toBeVisible()
@@ -41,6 +43,7 @@ test('insight tabs support keyboard selection and deep links', async ({
 	).toBeFocused()
 	await expect(page).toHaveURL(/period=current/)
 	await page.reload()
+	await waitForClientHydration(page)
 	await expect(page.getByText('$178.47', { exact: true })).toBeVisible()
 	await page.getByText('11 areas · estimated').click()
 	await expect(page.getByText('$23.6093', { exact: true })).toBeVisible()

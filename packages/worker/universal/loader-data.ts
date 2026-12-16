@@ -804,7 +804,6 @@ export type AdminUsageMetric =
 	| 'package_static_call'
 	| 'job_run'
 	| 'workflow_run'
-	| 'realtime_session'
 	| 'outbound_fetch'
 	| 'email_send'
 	| 'email_received'
@@ -930,7 +929,7 @@ export type AdminInsightsSignupWeek = {
 
 export type AdminInsightsUsageMonth = {
 	month: string
-	events: Record<AdminUsageMetric, number>
+	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number
 }
 

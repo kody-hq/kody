@@ -4,16 +4,21 @@ import {
 } from '#universal/usage-event-types.ts'
 import { usageMetricSeries } from '#client/charts/usage-metric-series.ts'
 import type { AdminInsightsLoaderData } from '#universal/loader-data.ts'
-import { formatIntegerNumber } from '#client/charts/chart-theme.ts'
+import { chartColor, formatIntegerNumber } from '#client/charts/chart-theme.ts'
 import { formatRunLogCompletenessWarning } from './admin-insights-shared.ts'
 
 // Match the fleet ranking exclusions. In particular, row reads store units
 // in event_count, so stacking them with events would distort both the chart
 // and its anomaly baseline.
 const observeOnly = new Set<string>(observeOnlyUsageEventTypes)
-export const activitySeries = usageMetricSeries.filter(
-	({ metric }) => !observeOnly.has(metric),
-)
+export const activitySeries = [
+	...usageMetricSeries.filter(({ metric }) => !observeOnly.has(metric)),
+	{
+		metric: 'realtime_session',
+		label: 'Realtime sessions',
+		color: chartColor.orange,
+	},
+] as const
 export const diagnosticSeries = usageMetricSeries.filter(({ metric }) =>
 	observeOnly.has(metric),
 )

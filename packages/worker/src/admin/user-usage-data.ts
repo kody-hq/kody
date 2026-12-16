@@ -32,7 +32,6 @@ export const adminUsageMetrics = [
 	'package_static_call',
 	'job_run',
 	'workflow_run',
-	'realtime_session',
 	'outbound_fetch',
 	'email_send',
 	'email_received',

@@ -32,7 +32,6 @@ import type {
 	AdminInsightsSignupWeek,
 	AdminInsightsTotals,
 	AdminInsightsUsageMonth,
-	AdminUsageMetric,
 } from '#universal/loader-data.ts'
 
 import {
@@ -572,7 +571,7 @@ export function buildUsageMonths(
 	}
 	for (const row of rows) {
 		const entry = byMonth.get(row.month)
-		if (!entry || !isAdminUsageMetric(row.metric)) continue
+		if (!entry || !isInsightsMetric(row.metric)) continue
 		entry.events[row.metric] += Number(row.events)
 		entry.errorCount += Number(row.errors)
 	}
@@ -678,14 +677,19 @@ export function buildHeatmapCells(
 	)
 }
 
-function emptyMetricEvents(): Record<AdminUsageMetric, number> {
-	const events = {} as Record<AdminUsageMetric, number>
-	for (const metric of adminUsageMetrics) {
+// Realtime sessions contribute to fleet activity but are outside the
+// per-user and per-org usage API contracts.
+const insightsMetrics = [...adminUsageMetrics, 'realtime_session'] as const
+function emptyMetricEvents(): AdminInsightsUsageMonth['events'] {
+	const events = {} as AdminInsightsUsageMonth['events']
+	for (const metric of insightsMetrics) {
 		events[metric] = 0
 	}
 	return events
 }
 
-function isAdminUsageMetric(metric: string): metric is AdminUsageMetric {
-	return (adminUsageMetrics as ReadonlyArray<string>).includes(metric)
+function isInsightsMetric(
+	metric: string,
+): metric is keyof AdminInsightsUsageMonth['events'] {
+	return (insightsMetrics as ReadonlyArray<string>).includes(metric)
 }
