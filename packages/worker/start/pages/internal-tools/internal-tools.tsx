@@ -141,7 +141,7 @@ function Hero() {
 					Kody for internal tools
 				</p>
 				<h1 className="it-rise" style={{ '--i': '1' } as Vars}>
-					A thousand internal tools are coming.
+					A thousand internal tools are coming.{' '}
 					<span className="it-accent">Give them a home.</span>
 				</h1>
 				<div className="it-actions it-rise" style={{ '--i': '2' } as Vars}>
