@@ -54,10 +54,11 @@ These paths exist only until their stated condition holds. Remove each in the
 change that makes the condition true
 ([cleanup after migrations](../cleanup-after-migrations.md)).
 
-- **Credential stamps.** A package whose publish stored a credential stamp may
-  use only its declared needs. A package with no stamp keeps the legacy path,
-  and the global `credential-need-enforcement` flag stays off. The conversion
-  tools (`adminCredentialStampMigrate`, `adminCredentialStampBackfill`, package
+- **Credential stamps.** Every publish stamps the declared credential needs,
+  including an empty list. A stamped package may use only its declared needs. A
+  package with no stamp keeps the legacy path, and the global
+  `credential-need-enforcement` flag stays off. The conversion tools
+  (`adminCredentialStampMigrate`, `adminCredentialStampBackfill`, package
   codemods `0014-seal-credential-stamps` and `0015-convert-credential-stamps`,
   and the holdout list) stay until every published package has a stamp, because
   they are the only conversion path.

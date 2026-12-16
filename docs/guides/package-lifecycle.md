@@ -89,27 +89,20 @@ package-owned behavior.
   publish a thin package, then lock it (`guide:locked_gmail_drafts`).
 - Apps: `guide:package_apps`. Cost model: `guide:platform_efficiency`.
 
+## Before publishing: certify credential needs
+
+List every credential the package uses in `package.json#kody.credentials`, each
+with a description. The publishing agent certifies that the list is complete.
+Publish stores the declaration stamp even when there are no needs; undeclared
+credential use fails at runtime. For arbitrary request bodies such as files or
+documentation, set `x-kody-secret-resolution: headers-only` so text such as
+`{{secret:name}}` is not interpreted as a live placeholder.
+
 ## Saved package composition
 
 Saved package code reuses another package through a static
 `kody:@scope/package/export` import declared in
 `package.json#kody.dependencies`.
-
-### Server code cannot use computed `import()`
-
-The credential stamp publish gate refuses, in server-runtime code (exports,
-jobs, subscription handlers, the app server entry and their imports):
-
-- `import()` with a non-literal specifier. A literal
-  `import('kody:@scope/package/export')` is also refused and throws a teaching
-  error at runtime.
-- `eval`, `new Function` and `Function(...)`, except the exact
-  `Function("return this")()` global lookup (only when the gate can parse the
-  source).
-
-If a framework leaves a lazy loader such as `import(route.module)` in server
-output, resolve it statically, tree-shake it, or move it to a `kody.app.client`
-entry the server graph does not import.
 
 ### Static dependency cycles are refused
 

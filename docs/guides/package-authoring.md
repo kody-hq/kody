@@ -258,8 +258,15 @@ is too big.
 
 ## Secret-using packages
 
-Declare each credential need in the manifest; the owner picks the credential by
-ID and approves hosts and placement. Call
+Before publishing, list every credential the package uses in
+`package.json#kody.credentials`, with a description explaining each need.
+Include every possible credential name selected at runtime. As the publishing
+agent, you certify by publishing that the list is complete. Kody validates the
+declarations, does not infer needs by scanning code, and stores a credential
+stamp even when the package declares none. Undeclared credential use is refused
+at runtime.
+
+The owner picks the credential by ID and approves hosts and placement. Call
 `(await credential('service')).fetch(url, init)`. Vault items map the same way
 ([Credentials](./credentials.md)). Smoke-test with a read-only authenticated
 export before calling it ready.
