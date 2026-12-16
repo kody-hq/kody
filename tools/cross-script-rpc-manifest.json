@@ -130,6 +130,14 @@
 		},
 		{
 			"caller": "kody",
+			"environment": "production",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody",
 			"environment": "preview",
 			"binding": "MCP_OBJECT",
 			"script": "kody-platform",
@@ -257,6 +265,22 @@
 			"contract": "packages/worker/src/runtime-worker.ts:RuntimeWorkerService"
 		},
 		{
+			"caller": "kody",
+			"environment": "preview",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody",
+			"environment": "test",
+			"binding": "JOBS",
+			"script": "kody-jobs-test",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
 			"caller": "kody-platform",
 			"environment": "production",
 			"binding": "STORAGE_RUNNER",
@@ -282,6 +306,14 @@
 		},
 		{
 			"caller": "kody-platform",
+			"environment": "production",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody-platform",
 			"environment": "preview",
 			"binding": "STORAGE_RUNNER",
 			"script": "kody-runtime",
@@ -303,6 +335,14 @@
 			"script": "kody-runtime",
 			"kind": "durable-object",
 			"contract": "packages/worker/src/runtime-worker.ts:PackageRealtimeSession"
+		},
+		{
+			"caller": "kody-platform",
+			"environment": "preview",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
 		},
 		{
 			"caller": "kody-runtime",
@@ -378,6 +418,14 @@
 		},
 		{
 			"caller": "kody-runtime",
+			"environment": "production",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody-runtime",
 			"environment": "preview",
 			"binding": "PACKAGE_APP_RATE_LIMIT_BUCKET",
 			"script": "kody-platform",
@@ -447,6 +495,38 @@
 			"script": "kody-platform",
 			"kind": "durable-object",
 			"contract": "packages/worker/src/platform-worker.ts:ExecutionContextSessionV1"
+		},
+		{
+			"caller": "kody-runtime",
+			"environment": "preview",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody-jobs",
+			"environment": "production",
+			"binding": "HOST",
+			"script": "kody-production",
+			"kind": "service",
+			"contract": "packages/worker/src/production-worker.ts:JobsHost"
+		},
+		{
+			"caller": "kody-jobs",
+			"environment": "preview",
+			"binding": "HOST",
+			"script": "kody",
+			"kind": "service",
+			"contract": "packages/worker/src/production-worker.ts:JobsHost"
+		},
+		{
+			"caller": "kody-jobs",
+			"environment": "test",
+			"binding": "HOST",
+			"script": "kody-test",
+			"kind": "service",
+			"contract": "packages/worker/src/index.ts:JobsHost"
 		}
 	],
 	"contracts": {
@@ -1939,9 +2019,150 @@
 			"servePackageApp": [
 				"(input: RuntimePackageAppServeInput): Promise<Response> /* resolves: packages/shared/src/runtime-worker.ts:RuntimePackageAppServeInput */"
 			]
+		},
+		"packages/jobs-worker/src/index.ts:JobsService": {
+			"claimJob": [
+				"(input: { userId: string; jobId: string; nowMs: number; claimToken: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"countJobsBySourceId": [
+				"(input: { userId: string; }): Promise<Array<JobCountBySourceId>> /* resolves: packages/shared/src/jobs/repo.ts:JobCountBySourceId */"
+			],
+			"countJobsForUser": ["(input: { userId: string; }): Promise<number>"],
+			"deleteJob": [
+				"(input: { userId: string; jobId: string; }): Promise<boolean>"
+			],
+			"disableExpiredJobsForUser": [
+				"(input: { userId: string; nowIso: string; }): Promise<number>"
+			],
+			"exportUser": [
+				"(input: { userId: OwnerId; }): Promise<JobManagerDebugState> /* resolves: packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"finalizeClaimedJob": [
+				"(input: { userId: string; job: JobRecord; claimToken: string; scheduledFor: string; preserveLastRun?: boolean; }): Promise<boolean> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"getDebugState": [
+				"(input: { userId: OwnerId; }): Promise<JobManagerDebugState> /* resolves: packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"getJobById": [
+				"(input: { userId: string; jobId: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"getJobInsights": ["(): Promise<{ total: number; enabled: number; }>"],
+			"getNextRunnableJob": [
+				"(input: { userId: string; nowIso: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"insertJob": [
+				"(input: { userId: string; job: JobRecord; callerContextJson: string; }): Promise<void> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"listAllJobStorageOwners": [
+				"(): Promise<Array<{ userId: string; storageId: string; }>>"
+			],
+			"listDueJobs": [
+				"(input: { userId: string; nowIso: string; }): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"listJobIdsForUser": [
+				"(input: { userId: string; }): Promise<Array<string>>"
+			],
+			"listJobStorageIdsForUser": [
+				"(input: { userId: string; }): Promise<Array<string>>"
+			],
+			"listJobsForUser": [
+				"(input: { userId: string; } & JobRowsForUserOptions): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRowsForUserOptions */"
+			],
+			"listJobsPage": [
+				"(input: { afterId: string | null; limit: number; }): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"purgeUser": [
+				"(input: { userId: OwnerId; }): Promise<{ ok: true; userId: string; purged: boolean; }> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"purgeUserJobsData": ["(input: { userId: string; }): Promise<void>"],
+			"recordDeferredJobTerminalStatus": [
+				"(input: { userId: string; jobId: string; lastRunStatus: \"success\" | \"error\"; lastRunAt: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"recordJobRunNowOutcome": [
+				"(input: { userId: string; jobId: string; lastRunAt: string; lastRunStatus: JobRecord[\"lastRunStatus\"]; updatedAt: string; nextRunAt: string; scheduleJson: string; timezone: string; preserveLastRun?: boolean; }): Promise<boolean> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"refreshPackageJobIdentity": [
+				"(input: { userId: string; jobId: string; sourceId: string; publishedCommit: string | null; callerContextJson: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"renewClaimedJob": [
+				"(input: { userId: string; jobId: string; claimToken: string; nowMs: number; }): Promise<boolean>"
+			],
+			"repairPackageJobPublishedCommit": [
+				"(input: { userId: string; jobId: string; sourceId: string; expectedPublishedCommit: string; publishedCommit: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"replayScheduledDispatchMessage": [
+				"(input: { body: unknown; }): Promise<{ ok: true; lane: string; }>"
+			],
+			"restoreJobsForUser": [
+				"(input: { userId: string; deletedAt: string; restoredAt: string; }): Promise<number>"
+			],
+			"retryClaimedJob": [
+				"(input: { userId: string; jobId: string; claimToken: string; nextRunAt: string; }): Promise<boolean>"
+			],
+			"runJobNow": [
+				"(input: { userId: OwnerId; jobId: string; callerContext?: McpCallerContext | null; repoCheckPolicyOverride?: JobRepoCheckPolicy | null; }): Promise<Awaited<ReturnType<JobsHostContract[\"runJobNow\"]>>> /* resolves: packages/shared/src/jobs/rpc.ts:JobsHostContract, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy */"
+			],
+			"runJobNowFollow": [
+				"(input: RunJobNowFollowInput): Promise<import(\"@kody-internal/shared/jobs/rpc.ts\").RunJobNowFollowResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunJobNowFollowInput */"
+			],
+			"softDeleteJobsForUser": [
+				"(input: { userId: string; deletedAt: string; }): Promise<number>"
+			],
+			"sumJobsStorageBytesForUser": [
+				"(input: { userId: string; }): Promise<number>"
+			],
+			"syncAlarm": [
+				"(input: { userId: OwnerId; }): Promise<{ ok: true; userId: string; nextRunAt: string | null; }> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"transferJobsOwner": [
+				"(input: { fromUserId: string; toUserId: string; jobs: Array<{ jobId: string; callerContextJson: string; }>; updatedAt: string; }): Promise<{ transferred: number; }>"
+			],
+			"updateJob": [
+				"(input: { userId: string; job: JobRecord; callerContextJson: string; }): Promise<boolean> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"updateJobCallerContextJson": [
+				"(input: { userId: string; jobId: string; expectedCallerContextJson: string; callerContextJson: string; updatedAt: string; }): Promise<boolean>"
+			]
+		},
+		"packages/worker/src/production-worker.ts:JobsHost": {
+			"readD1PacedRestoreDrillCheckpoint": [
+				"(): Promise<PacedRestoreDrillCheckpoint | null> /* resolves: packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+			],
+			"runDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<RunDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"runJobNow": [
+				"(input: { userId: OwnerId; jobId: string; callerContext?: McpCallerContext | null; repoCheckPolicyOverride?: JobRepoCheckPolicy | null; onStarted?: (runId: string) => Promise<void>; }): Promise<RunJobNowResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy */"
+			],
+			"runScheduledLane": [
+				"(message: ScheduledLaneMessage): Promise<\"completed\" | \"d1_lock_contention\" | \"failed\"> /* resolves: packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage */"
+			],
+			"settleHungDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<SettleHungDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			]
+		},
+		"packages/worker/src/index.ts:JobsHost": {
+			"readD1PacedRestoreDrillCheckpoint": [
+				"(): Promise<PacedRestoreDrillCheckpoint | null> /* resolves: packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+			],
+			"runDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<RunDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"runJobNow": [
+				"(input: { userId: OwnerId; jobId: string; callerContext?: McpCallerContext | null; repoCheckPolicyOverride?: JobRepoCheckPolicy | null; onStarted?: (runId: string) => Promise<void>; }): Promise<RunJobNowResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy */"
+			],
+			"runScheduledLane": [
+				"(message: ScheduledLaneMessage): Promise<\"completed\" | \"d1_lock_contention\" | \"failed\"> /* resolves: packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage */"
+			],
+			"settleHungDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<SettleHungDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			]
 		}
 	},
 	"types": {
+		"packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint": [
+			"export type PacedRestoreDrillCheckpoint = {\n    day: string;\n    source: string | null;\n    table: string | null;\n    phase: string | null;\n};"
+		],
 		"packages/shared/src/chat.ts:McpCallerContext": [
 			"export type McpCallerContext = McpCallerContextWire & {\n    request: RequestContext | null;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContextWire, packages/shared/src/request-context.ts:RequestContext */"
 		],
@@ -2010,6 +2231,75 @@
 		],
 		"packages/shared/src/execution-context-protocol/http-signature.ts:EcpHttpSignature": [
 			"export type EcpHttpSignature = {\n    ec: string;\n    ts: number;\n    n: string;\n    s: string;\n};"
+		],
+		"packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState": [
+			"export type JobManagerDebugState = {\n    bindingAvailable: boolean;\n    status: JobManagerDebugStatus;\n    storedUserId: string | null;\n    alarmScheduledFor: string | null;\n    nextRunnableJobId: string | null;\n    nextRunnableRunAt: string | null;\n    alarmInSync: boolean | null;\n}; /* resolves: packages/shared/src/jobs/manager-debug.ts:JobManagerDebugStatus */"
+		],
+		"packages/shared/src/jobs/manager-debug.ts:JobManagerDebugStatus": [
+			"export type JobManagerDebugStatus = 'missing_binding' | 'idle' | 'armed' | 'out_of_sync';"
+		],
+		"packages/shared/src/jobs/repo.ts:JobCountBySourceId": [
+			"export type JobCountBySourceId = {\n    sourceId: string;\n    count: number;\n};"
+		],
+		"packages/shared/src/jobs/repo.ts:JobRow": [
+			"export type JobRow = JobRowRecord & {\n    record: JobRecord;\n    callerContextJson: string;\n    callerContext: PersistedJobCallerContext | null;\n    schedulerWakeAt: string;\n}; /* resolves: packages/shared/src/jobs/repo.ts:JobRowRecord, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/types.ts:PersistedJobCallerContext */"
+		],
+		"packages/shared/src/jobs/repo.ts:JobRowRecord": [
+			"type JobRowRecord = {\n    id: string;\n    user_id: OwnerId;\n    created_by_user_id: string | null;\n    deleted_at: string | null;\n    deleting_at: string | null;\n    name: string;\n    source_id: string;\n    published_commit: string | null;\n    repo_check_policy_json: string | null;\n    storage_id: string | null;\n    params_json: string | null;\n    schedule_json: string;\n    timezone: string;\n    enabled: number;\n    kill_switch_enabled: number;\n    expires_at: string | null;\n    disabled_reason: string | null;\n    caller_context_json: string;\n    created_at: string;\n    updated_at: string;\n    last_run_at: string | null;\n    last_run_status: JobRecord['lastRunStatus'] | null;\n    next_run_at: string;\n    claim_token: string | null;\n    running_since: string | null;\n    lease_expires_at: string | null;\n    claimed_scheduled_for: string | null;\n    retry_scheduled_for: string | null;\n    retry_count: number;\n    last_completed_scheduled_for: string | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/types.ts:JobRecord */"
+		],
+		"packages/shared/src/jobs/repo.ts:JobRowsForUserOptions": [
+			"export type JobRowsForUserOptions = {\n    runnableAt?: string;\n    limit?: number;\n    offset?: number;\n};"
+		],
+		"packages/shared/src/jobs/rpc.ts:JobsHostContract": [
+			"export type JobsHostContract = {\n    runDueJobsForUser(input: {\n        userId: string;\n    }): Promise<RunDueJobsResult>;\n    settleHungDueJobsForUser(input: {\n        userId: string;\n    }): Promise<SettleHungDueJobsResult>;\n    runJobNow(input: {\n        userId: string;\n        jobId: string;\n        callerContext?: McpCallerContext | null;\n        repoCheckPolicyOverride?: JobRepoCheckPolicy | null;\n        onStarted?: (runId: string) => Promise<void>;\n    }): Promise<RunJobNowResult>;\n    runScheduledLane(message: ScheduledLaneMessage): Promise<ScheduledLaneOutcome>;\n    readD1PacedRestoreDrillCheckpoint(): Promise<PacedRestoreDrillCheckpoint | null>;\n}; /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneOutcome, packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunDueJobsResult": [
+			"export type RunDueJobsResult = {\n    dueJobCount: number;\n    successCount: number;\n    errorCount: number;\n    jobOutcomes: Array<SchedulerJobOutcomeLog>;\n    skippedReason?: 'account_deleted';\n}; /* resolves: packages/shared/src/jobs/scheduler-logging.ts:SchedulerJobOutcomeLog */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunJobNowFollowInput": [
+			"export type RunJobNowFollowInput = {\n    userId: OwnerId;\n    jobId: string;\n    callerContext: McpCallerContext;\n    wait: boolean;\n    waitForCompletion?: boolean;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunJobNowFollowResult": [
+			"export type RunJobNowFollowResult = {\n    status: 'completed';\n    run_id: string;\n    job: JobView;\n    execution: JobExecutionResult;\n} | {\n    status: 'in_progress';\n    run_id: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobView, packages/shared/src/jobs/types.ts:JobExecutionResult */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunJobNowResult": [
+			"export type RunJobNowResult = {\n    job: JobView;\n    execution: JobExecutionResult;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobView, packages/shared/src/jobs/types.ts:JobExecutionResult */"
+		],
+		"packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult": [
+			"export type SettleHungDueJobsResult = {\n    settledCount: number;\n    jobOutcomes: Array<SchedulerJobOutcomeLog>;\n}; /* resolves: packages/shared/src/jobs/scheduler-logging.ts:SchedulerJobOutcomeLog */"
+		],
+		"packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage": [
+			"export type ScheduledLaneMessage = {\n    lane: ScheduledLaneName;\n    scheduledTime: number;\n    cron: string;\n}; /* resolves: packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneName */"
+		],
+		"packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneName": [
+			"export type ScheduledLaneName = (typeof scheduledLaneNames)[number]; /* resolves: typeof packages/shared/src/jobs/scheduled-lanes.ts:scheduledLaneNames */"
+		],
+		"packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneOutcome": [
+			"export type ScheduledLaneOutcome = 'completed' | 'd1_lock_contention' | 'failed';"
+		],
+		"packages/shared/src/jobs/scheduler-logging.ts:SchedulerJobOutcomeLog": [
+			"export type SchedulerJobOutcomeLog = {\n    jobId: string;\n    scheduleType: JobSchedule['type'];\n    outcome: 'success' | 'failure';\n    nextRunAt: string | null;\n    deleted: boolean;\n    error?: string;\n    rescheduleError?: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobSchedule */"
+		],
+		"packages/shared/src/jobs/types.ts:JobExecutionResult": [
+			"export type JobExecutionResult = {\n    ok: true;\n    result?: unknown;\n    logs: Array<string>;\n    deferred?: boolean;\n} | {\n    ok: false;\n    error: string;\n    logs: Array<string>;\n};"
+		],
+		"packages/shared/src/jobs/types.ts:JobRecord": [
+			"export type JobRecord = {\n    version: 1;\n    id: string;\n    userId: OwnerId;\n    name: string;\n    sourceId: string;\n    publishedCommit: string | null;\n    repoCheckPolicy?: JobRepoCheckPolicy;\n    storageId: string;\n    params?: Record<string, unknown>;\n    schedule: JobSchedule;\n    timezone: string;\n    enabled: boolean;\n    killSwitchEnabled: boolean;\n    expiresAt: string | null;\n    disabledReason?: string | null;\n    createdAt: string;\n    updatedAt: string;\n    lastRunAt?: string;\n    lastRunStatus?: JobRunStatus;\n    lastRunError?: string;\n    lastDurationMs?: number;\n    nextRunAt: string;\n    runCount: number;\n    successCount: number;\n    errorCount: number;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/types.ts:JobSchedule, packages/shared/src/jobs/types.ts:JobRunStatus */"
+		],
+		"packages/shared/src/jobs/types.ts:JobRepoCheckPolicy": [
+			"export type JobRepoCheckPolicy = {\n    allowTypecheckFailures?: boolean;\n};"
+		],
+		"packages/shared/src/jobs/types.ts:JobRunStatus": [
+			"export type JobRunStatus = 'success' | 'error';"
+		],
+		"packages/shared/src/jobs/types.ts:JobSchedule": [
+			"export type JobSchedule = {\n    type: 'cron';\n    expression: string;\n} | {\n    type: 'interval';\n    every: string;\n};"
+		],
+		"packages/shared/src/jobs/types.ts:JobView": [
+			"export type JobView = Omit<JobRecord, 'userId'> & {\n    scheduleSummary: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+		],
+		"packages/shared/src/jobs/types.ts:PersistedJobCallerContext": [
+			"export type PersistedJobCallerContext = Pick<McpCallerContext, 'baseUrl' | 'executionOrigin' | 'storageContext' | 'repoContext'> & {\n    user: McpUserContext;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/chat.ts:McpUserContext */"
 		],
 		"packages/shared/src/mcp-servers.ts:McpOAuthClientMode": [
 			"export type McpOAuthClientMode = 'cimd' | 'dcr' | 'pre-registered';"
@@ -3594,6 +3884,9 @@
 		],
 		"typeof packages/shared/src/execution-context-protocol/frames.ts:packageGraphCacheMissReasons": [
 			"readonly [\"no_entry\", \"revision_changed\", \"no_revision\", \"no_cache\"]"
+		],
+		"typeof packages/shared/src/jobs/scheduled-lanes.ts:scheduledLaneNames": [
+			"readonly [\"reconcile_artifacts_pushes\", \"repo_session_cleanup\", \"reconcile_inbound_deliveries\", \"system_email_retention\", \"storage_bucket_estimate_backfill\", \"community_listing_behind_backfill\", \"data_backfills\", \"d1_storage_reconciliation\", \"second_agent_gift_reconciliation\", \"oauth_purge_expired\", \"retention\", \"unverified_account_purge\", \"soft_delete_purge\", \"package_preview_purge\", \"usage_aggregation\", \"recap_rollups\", \"durable_object_duration_attribution\", \"auth_denial_alert\", \"dlq_depth_alert\", \"email_delivery_alert\", \"email_verification_stall_alert\", \"usage_entitlement_alert\", \"kit_subscriber_sync\", \"dr_export\", \"dr_export_watchdog\", \"dr_d1_paced_backup\", \"dr_d1_paced_backup_watchdog\", \"dr_d1_paced_freshness\", \"dr_d1_paced_restore_drill\", \"job_schedule_watchdog\", \"fleet_users_affected_alert\", \"d1_replica_read_alert\", \"app_db_storage_alert\", \"vectorize_account_alert\", \"org_audit_outbox\", \"package_app_custom_hostnames_reconcile\", \"follow_maintenance\", \"package_app_host_migration_reminder\"]"
 		],
 		"typeof packages/shared/src/org-permissions.ts:creatableResourceTypes": [
 			"readonly [\"file\", \"package\", \"secret\", \"integration\", \"memory\", \"execution_context\"]"
