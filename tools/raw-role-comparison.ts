@@ -141,6 +141,15 @@ function hasOptOutComment(
 	source: ts.SourceFile,
 	text: string,
 ): boolean {
+	let enclosingStatement: ts.Node = node
+	while (
+		enclosingStatement.parent &&
+		!ts.isStatement(enclosingStatement) &&
+		!ts.isSourceFile(enclosingStatement.parent)
+	) {
+		enclosingStatement = enclosingStatement.parent
+	}
+	const statementStart = enclosingStatement.getStart(source)
 	const nodeStartLine = source.getLineAndCharacterOfPosition(
 		node.getStart(source),
 	).line
@@ -152,15 +161,33 @@ function hasOptOutComment(
 
 	let current: ts.Node | undefined = node
 	while (current && !ts.isSourceFile(current)) {
-		const isEnclosingStatement = ts.isStatement(current)
+		const isEnclosingStatement = current === enclosingStatement
 		const currentStartLine = source.getLineAndCharacterOfPosition(
 			current.getStart(source),
 		).line
-		if (
-			(isEnclosingStatement || currentStartLine === nodeStartLine) &&
-			hasMarker(ts.getLeadingCommentRanges(text, current.getFullStart()))
-		) {
-			return true
+		if (isEnclosingStatement || currentStartLine === nodeStartLine) {
+			if (hasMarker(ts.getLeadingCommentRanges(text, current.getFullStart()))) {
+				return true
+			}
+			if (current.getFullStart() >= statementStart) {
+				const inlineBefore = ts.getTrailingCommentRanges(
+					text,
+					current.getFullStart(),
+				)
+				if (
+					inlineBefore?.some(
+						(range) =>
+							range.kind === ts.SyntaxKind.MultiLineCommentTrivia &&
+							source.getLineAndCharacterOfPosition(range.pos).line ===
+								nodeStartLine &&
+							text
+								.slice(range.pos, range.end)
+								.includes(rawRoleComparisonOptOutMarker),
+					)
+				) {
+					return true
+				}
+			}
 		}
 		const end = current.getEnd()
 		const trailingPos = text[end] === ',' ? end + 1 : end
