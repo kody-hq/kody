@@ -6,10 +6,11 @@ window and add a launcher on this computer.
 ## Install and launch
 
 The [package page control](../worker/start/components/package-app-install.tsx)
-shows **Install** when the shell session has the `desktop-install-package-apps`
-flag. The main Kody window's [`window.kodyDesktop.apps` bridge](preload.cjs)
-provides `install`, `list`, and `uninstall`. When the bridge is absent, the page
-uses the browser handoff. The shell checks `/session?org=<owner>` and
+shows **Install** when `desktop-install-package-apps` is enabled for the
+signed-in viewer in the package owner's org. The main Kody window's
+[`window.kodyDesktop.apps` bridge](preload.cjs) provides `install`, `list`, and
+`uninstall`. When the bridge is absent, the page uses the browser handoff. The
+shell checks `/session?org=<owner>` and
 [installs only when the package owner's flag is on](test/package-apps.test.cjs).
 Installing a package app:
 
