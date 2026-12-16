@@ -40,7 +40,7 @@ export function createPackageAppColoArtifacts(
 			}))
 	}
 	async function read<T>(
-		kind: 'manifest' | 'template' | 'credential-needs',
+		kind: 'template' | 'credential-needs',
 		decode: (payload: unknown) => T | null,
 	) {
 		const key = JSON.stringify([

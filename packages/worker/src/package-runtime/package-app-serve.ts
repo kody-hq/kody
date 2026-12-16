@@ -1924,7 +1924,6 @@ async function servePackageAppRequestWithId(input: {
 				env,
 				userId: owner.userId,
 				source: await sourceRead,
-				coloArtifacts,
 			}),
 		)
 		const startBuildRead = (publishedCommit: string | null) =>

@@ -41,8 +41,15 @@ vi.mock('./package-app.ts', () => ({
 	buildPackageAppWorker: mocks.build,
 }))
 
-function setup(kodyId: string) {
+function setup(
+	kodyId: string,
+	artifactProjection?: { revision: string; epoch: number; hostname: null },
+) {
 	const { source, savedPackage, manifestContent } = createFixture({ kodyId })
+	if (artifactProjection) {
+		savedPackage.isInternetVisible = true
+		savedPackage.isPrivate = false
+	}
 	const manifest = { source, content: manifestContent }
 	const usageStarted = Promise.withResolvers<void>()
 	const get = vi.fn(async () => {
@@ -57,6 +64,7 @@ function setup(kodyId: string) {
 	})
 	return {
 		manifest,
+		savedPackage,
 		get,
 		usageStarted: usageStarted.promise,
 		serve: (agent = false) =>
@@ -76,11 +84,13 @@ function setup(kodyId: string) {
 					email: '',
 					displayName: 'Demo User',
 				},
-				visitor: {
-					userId: personIdFromStored('signed-in-visitor'),
-					username: 'visitor',
-					role: 'owner',
-				},
+				visitor: artifactProjection
+					? null
+					: {
+							userId: personIdFromStored('signed-in-visitor'),
+							username: 'visitor',
+							role: 'owner',
+						},
 				packagePath: {
 					kodyId,
 					username: 'demo-user',
@@ -92,10 +102,57 @@ function setup(kodyId: string) {
 					retired: false,
 				},
 				resolvedManifestSource: source,
+				...(artifactProjection && {
+					approvedPublishedCommit: source.published_commit,
+					artifactProjection,
+				}),
 				...(agent && { dispatch: { agent: true as const } }),
 			}),
 	}
 }
+
+test('an admitted cold app load uses a repaired manifest instead of the old colo entry for the same commit', async () => {
+	const app = setup('repaired-manifest-app', {
+		revision: 'revision-1',
+		epoch: 1,
+		hostname: null,
+	})
+	const { source, content } = app.manifest
+	const { savedPackage } = app
+	const oldKey = JSON.stringify([
+		1,
+		'manifest',
+		savedPackage.userId,
+		savedPackage.id,
+		source.id,
+		source.published_commit,
+	])
+	const oldUrl =
+		'https://package-app-artifacts.invalid/' + encodeURIComponent(oldKey)
+	const open = vi.fn(async () => ({
+		match: async (url: string) =>
+			url === oldUrl
+				? Response.json({ key: oldKey, payload: content })
+				: undefined,
+	}))
+	vi.stubGlobal('caches', { open })
+	mocks.needs.mockResolvedValueOnce([])
+	mocks.manifest.mockResolvedValueOnce({
+		source,
+		content: content.replace('Minimal hello-world app', 'Repaired description'),
+	})
+	try {
+		expect((await app.serve()).status).toBe(200)
+		const build = mocks.buildRead.mock.lastCall?.[0]
+		expect(build?.coloArtifacts).toBeDefined()
+		await expect(build?.manifest).resolves.toMatchObject({
+			manifest: { kody: { description: 'Repaired description' } },
+		})
+		expect(open).not.toHaveBeenCalled()
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
 
 test('signed-in prefetches do not wait for the manifest', async () => {
 	const app = setup('parallel-needs-app')
