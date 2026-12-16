@@ -13,6 +13,7 @@ import {
 	McpCallerError,
 	isMcpCallerError,
 } from '#worker/errors/caller-error.ts'
+import { PackageNameInputError } from '#worker/package-registry/package-name.ts'
 import { PersonalApiTokenCapError } from '#worker/api-tokens/service.ts'
 import { AuthorizationUnavailableError } from '#worker/authorization/authorization-unavailable.ts'
 import { TriggerEnablementError } from '#worker/enablements/trigger-enablement-error.ts'
@@ -251,6 +252,10 @@ export function toApiError(
 	},
 ): ApiError {
 	if (error instanceof ApiError) return error
+	const packageNameError = getErrorCauseChain(error).find(
+		(entry) => entry instanceof PackageNameInputError,
+	)
+	if (packageNameError) return invalidRequest(packageNameError.message)
 	const deadline = getErrorCauseChain(error).find(isDeadlineExceededError)
 	if (deadline) {
 		return new ApiError({
