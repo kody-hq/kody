@@ -293,7 +293,7 @@ test('a late KV writer cannot complete or release a replacement lease', async ()
 	})
 })
 
-test('dry-run changes nothing, apply repairs only incomplete closures, and rerunning is a no-op', async () => {
+test('dry-run changes nothing, and repeat repair only reconciles persistently divergent KV', async () => {
 	const { db, repair, put, remove, store, seedVersion } = setupBackfill()
 	const need = {
 		key: 'calendar',
@@ -378,14 +378,34 @@ test('dry-run changes nothing, apply repairs only incomplete closures, and rerun
 			"SELECT revision, complete FROM package_app_credential_needs WHERE published_commit = 'latest'",
 		)
 		.get()
-	store.set(latestKey, before.get(latestKey)!)
-	await expect(repair()).resolves.toMatchObject({
-		counts: { wouldUpdate: 0, skipped: 2, errors: 0 },
+	const originalGet = store.get.bind(store)
+	const get = vi.spyOn(store, 'get').mockImplementation((key) => {
+		if (key === latestKey) {
+			get.mockRestore()
+			return before.get(key)
+		}
+		return originalGet(key)
 	})
 	await expect(repair(false)).resolves.toMatchObject({
-		counts: { updated: 0, skipped: 2, errors: 0 },
+		counts: { updated: 0, skipped: 2, kvReconciled: 0, errors: 0 },
 	})
 	expect(put).toHaveBeenCalledTimes(1)
+	store.set(latestKey, before.get(latestKey)!)
+	await expect(repair()).resolves.toMatchObject({
+		counts: { wouldUpdate: 0, skipped: 1, kvReconcileNeeded: 1, errors: 0 },
+	})
+	db.exec(`INSERT INTO package_app_credential_needs_write_leases
+		VALUES ('owner', 'package', 'source', 'latest', 'busy', unixepoch() + 60)`)
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 0, kvReconcileNeeded: 1, kvReconciled: 0, errors: 0 },
+	})
+	expect(put).toHaveBeenCalledTimes(1)
+	db.exec('DELETE FROM package_app_credential_needs_write_leases')
+	await expect(repair(false)).resolves.toMatchObject({
+		counts: { updated: 0, kvReconcileNeeded: 0, kvReconciled: 1, errors: 0 },
+	})
+	expect(put).toHaveBeenCalledTimes(2)
+	expect(JSON.parse(String(store.get(latestKey)))).toEqual([updated, legacy])
 	expect(
 		db
 			.prepare(

@@ -16,9 +16,11 @@ import {
 } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import {
 	readPublishedCredentialNeedsRevision,
+	type PublishedCredentialNeedsRevision,
 	readPublishedCredentialNeeds,
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
+	reconcilePublishedCredentialNeedsKv,
 	writePublishedCredentialNeeds,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -226,6 +228,8 @@ export async function runCredentialNeedsBackfill(input: {
 		totalScanned: page.length,
 		alreadyStored: 0,
 		pendingRevision: 0,
+		kvReconciled: 0,
+		kvReconcileNeeded: 0,
 		totalLegacy: 0,
 		backfillable: 0,
 		noSnapshot: 0,
@@ -242,6 +246,20 @@ export async function runCredentialNeedsBackfill(input: {
 			publishedCommit: row.published_commit,
 		}
 		try {
+			const reconcile = async (
+				revision: NonNullable<PublishedCredentialNeedsRevision>,
+				stored: unknown,
+			) => {
+				const outcome = await reconcilePublishedCredentialNeedsKv(
+					artifact,
+					revision,
+					stored,
+					mode === 'dryRun',
+				)
+				if (outcome === 'skipped') counts.alreadyStored++
+				else counts[outcome]++
+				if (outcome === 'kvReconcileNeeded' && mode === 'apply') counts.failed++
+			}
 			const observedRevision =
 				await readPublishedCredentialNeedsRevision(artifact)
 			if (observedRevision?.complete === 0) {
@@ -255,11 +273,11 @@ export async function runCredentialNeedsBackfill(input: {
 				counts.written++
 				continue
 			}
+			const stored = await readPublishedCredentialNeeds(artifact)
 			if (observedRevision?.current) {
-				counts.alreadyStored++
+				await reconcile(observedRevision, stored)
 				continue
 			}
-			const stored = await readPublishedCredentialNeeds(artifact)
 			if (stored !== null || observedRevision) {
 				counts.pendingRevision++
 				if (mode === 'dryRun') continue
@@ -303,11 +321,14 @@ export async function runCredentialNeedsBackfill(input: {
 			}
 			const latestRevision =
 				await readPublishedCredentialNeedsRevision(artifact)
-			if (latestRevision?.current) continue
 			const latest =
 				latestRevision?.complete === 0
 					? JSON.parse(latestRevision.payload_json)
 					: await readPublishedCredentialNeeds(artifact)
+			if (latestRevision?.current) {
+				await reconcile(latestRevision, latest)
+				continue
+			}
 			if (latestRevision?.complete === 1)
 				requireMatchingClosure(latestRevision, latest)
 			await writePublishedCredentialNeeds({

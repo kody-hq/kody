@@ -22,11 +22,14 @@ refreshed. Run `adminCredentialNeedsBackfill` with `mode: "apply"` and
 `targets` for all retained published versions. Continue with the same targets
 and each returned `nextCursor` until it is null. Confirm no page reports
 failures. Existing stored KV closures are used to write a new revision in the
-active epoch; already-complete rows in that epoch are not rewritten. If KV
-disagrees with an older complete D1 revision or does not return a closure,
-backfill reports a failure without writing either copy. KV can return stale data
-even on an uncached read. Retry after KV converges; investigate persistent
-disagreement before continuing the rollout.
+active epoch; already-complete rows in that epoch are not rewritten. For a
+current complete row, a second KV mismatch triggers a lease-guarded repair of KV
+from the D1 payload (`kvReconciled`) without changing the revision. Dry runs and
+blocked repairs report `kvReconcileNeeded`. If KV disagrees with an older
+complete D1 revision or does not return a closure, backfill reports a failure
+without writing either copy. KV can return stale data even on an uncached read.
+Retry after KV converges; investigate persistent disagreement before continuing
+the rollout.
 
 Backfill resumes an incomplete row from its reserved D1 payload, not from the
 potentially older KV closure. If supplier repair reports `pendingRevision`,
