@@ -9,6 +9,7 @@ const {
 } = require('../package-app-ipc.cjs')
 
 test('the private broker routes requests to the connected package process', async (t) => {
+	if (process.platform === 'win32') return t.skip('Requires a Unix socket')
 	const userData = await fs.mkdtemp(join(tmpdir(), 'kody-ipc-test-'))
 	t.after(() => fs.rm(userData, { recursive: true, force: true }))
 	const peers = new Map()

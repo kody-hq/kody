@@ -17,7 +17,7 @@ function bundlePath(executable) {
 	const contents = dirname(macOS)
 	const bundle = dirname(contents)
 	return isAbsolute(bundle) &&
-		executable.startsWith(join(bundle, 'Contents', 'MacOS') + '/') &&
+		macOS === join(bundle, 'Contents', 'MacOS') &&
 		bundle.endsWith('.app')
 		? bundle
 		: null

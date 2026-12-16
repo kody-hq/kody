@@ -15,6 +15,7 @@ const {
 } = require('../package-app-native.cjs')
 
 test('cold links are queued for their app, warm links use its peer, and uninstall removes only its profile', async (t) => {
+	if (process.platform === 'win32') return t.skip('Requires a Unix socket')
 	const userData = await fs.mkdtemp(join(tmpdir(), 'native-app-routing-'))
 	t.after(() => fs.rm(userData, { recursive: true, force: true }))
 	const weather = { owner: 'example', packageName: 'weather' }
