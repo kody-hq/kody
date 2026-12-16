@@ -2918,7 +2918,7 @@
 			"export type PackageTypecheckTarget = PublishBuildTypecheckTarget; /* resolves: packages/shared/src/execution-context-protocol/frames.ts:PublishBuildTypecheckTarget */"
 		],
 		"packages/worker/src/repo/checks.ts:RepoCheckFailureOrigin": [
-			"export type RepoCheckFailureOrigin = 'platform' | 'author';"
+			"type RepoCheckFailureOrigin = 'platform' | 'author';"
 		],
 		"packages/worker/src/repo/checks.ts:RepoCheckKind": [
 			"export type RepoCheckKind = (typeof repoCheckKinds)[number]; /* resolves: typeof packages/worker/src/repo/checks.ts:repoCheckKinds */"
@@ -2987,31 +2987,31 @@
 			"export type ExternalRefCloneResult = {\n    stagingKey: string;\n    headCommit: string | null;\n    isFastForward: boolean | null;\n    phaseTimings: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkApprovalInput": [
-			"export type PublishWorkApprovalInput = {\n    source: EntitySourceRow;\n    pendingCommit: string;\n    requestedByUserId?: string | null;\n    pausedSession?: PausedSessionPublish;\n    pausedExternalPublish?: PausedExternalPublish;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/credentials/credential-needs-approval.ts:PausedSessionPublish, packages/worker/src/credentials/credential-needs-approval.ts:PausedExternalPublish */"
+			"type PublishWorkApprovalInput = {\n    source: EntitySourceRow;\n    pendingCommit: string;\n    requestedByUserId?: string | null;\n    pausedSession?: PausedSessionPublish;\n    pausedExternalPublish?: PausedExternalPublish;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/credentials/credential-needs-approval.ts:PausedSessionPublish, packages/worker/src/credentials/credential-needs-approval.ts:PausedExternalPublish */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkChecksInput": [
 			"export type PublishWorkChecksInput = {\n    manifestPath: string;\n    sourceRoot: string;\n    baseUrl: string;\n    sourceId?: string;\n    expectedPackageScope?: string;\n    mode: 'authoring' | 'session';\n    deferBundleCheckToRebuild?: boolean;\n    typecheckRanOffWorker?: boolean;\n    requirePackageDocs?: boolean;\n    enforceAppCapabilities?: boolean;\n};"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkChecksResult": [
-			"export type PublishWorkChecksResult = {\n    ok: boolean;\n    results: Array<RepoCheckResult>;\n    manifest: AuthoredPackageJson | null;\n    phaseTimings?: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckResult, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
+			"type PublishWorkChecksResult = {\n    ok: boolean;\n    results: Array<RepoCheckResult>;\n    manifest: AuthoredPackageJson | null;\n    phaseTimings?: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckResult, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkNotices": [
-			"export type PublishWorkNotices = {\n    secretMountCompat: string | null;\n    allowedPackagesPublishNotice: string | null;\n    allowedPackagesPublishNoticeEvaluated?: boolean;\n};"
+			"type PublishWorkNotices = {\n    secretMountCompat: string | null;\n    allowedPackagesPublishNotice: string | null;\n    allowedPackagesPublishNoticeEvaluated?: boolean;\n};"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkNoticesInput": [
-			"export type PublishWorkNoticesInput = {\n    source: EntitySourceRow;\n    nextCommit: string;\n    baseUrl: string;\n    slots?: Record<string, PackageCredentialSlot>;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/package-registry/types.ts:PackageCredentialSlot */"
+			"type PublishWorkNoticesInput = {\n    source: EntitySourceRow;\n    nextCommit: string;\n    baseUrl: string;\n    slots?: Record<string, PackageCredentialSlot>;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/package-registry/types.ts:PackageCredentialSlot */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkOp": [
-			"export type PublishWorkOp = keyof PublishWorkOps; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOps */"
+			"type PublishWorkOp = keyof PublishWorkOps; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOps */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkOps": [
 			"type PublishWorkOps = {\n    checks: {\n        input: PublishWorkChecksInput;\n        result: PublishWorkChecksResult;\n    };\n    notices: {\n        input: PublishWorkNoticesInput;\n        result: PublishWorkNotices;\n    };\n    approval: {\n        input: PublishWorkApprovalInput;\n        result: CredentialNeedsApprovalRequired | null;\n    };\n    'check-approval': {\n        input: Pick<PublishWorkApprovalInput, 'source' | 'pendingCommit'>;\n        result: boolean;\n    };\n    'write-snapshot': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: {\n            written: boolean;\n        };\n    };\n    'store-credential-needs': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: null;\n    };\n    'store-credential-stamp': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: {\n            stamped: boolean;\n        };\n    };\n    'refresh-projection': {\n        input: PublishWorkProjectionInput;\n        result: null;\n    };\n    'refresh-already-published-snapshot': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: {\n            forceArtifactRebuild: boolean;\n        };\n    };\n    'package-app-profile-scan': {\n        input: PublishWorkPackageAppProfileInput;\n        result: PackageAppProfileScan | null;\n    };\n    'package-app-profile-grants': {\n        input: PublishWorkPackageAppProfileInput & {\n            scan: PackageAppProfileScan;\n        };\n        result: PackageAppProfileReconcileResult;\n    };\n}; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkChecksInput, packages/worker/src/repo/publish-work.ts:PublishWorkChecksResult, packages/worker/src/repo/publish-work.ts:PublishWorkNoticesInput, packages/worker/src/repo/publish-work.ts:PublishWorkNotices, packages/worker/src/repo/publish-work.ts:PublishWorkApprovalInput, packages/worker/src/credentials/credential-needs-approval.ts:CredentialNeedsApprovalRequired, packages/worker/src/repo/publish-work.ts:PublishWorkApprovalInput, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/publish-work.ts:PublishWorkProjectionInput, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/publish-work.ts:PublishWorkPackageAppProfileInput, packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileScan, packages/worker/src/repo/publish-work.ts:PublishWorkPackageAppProfileInput, packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileScan, packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileReconcileResult */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkPackageAppProfileInput": [
-			"export type PublishWorkPackageAppProfileInput = {\n    source: EntitySourceRow;\n    publishedCommit: string;\n    publisherId: string;\n    baseUrl: string;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
+			"type PublishWorkPackageAppProfileInput = {\n    source: EntitySourceRow;\n    publishedCommit: string;\n    publisherId: string;\n    baseUrl: string;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkProjectionInput": [
-			"export type PublishWorkProjectionInput = {\n    source: EntitySourceRow;\n    baseUrl: string;\n    rebuildArtifacts: boolean;\n    firstPublish: boolean;\n    creatorUserId: string | null;\n    creatorProfileId?: string | null;\n    writeAudit: boolean;\n    auditUserId: string | null;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
+			"type PublishWorkProjectionInput = {\n    source: EntitySourceRow;\n    baseUrl: string;\n    rebuildArtifacts: boolean;\n    firstPublish: boolean;\n    creatorUserId: string | null;\n    creatorProfileId?: string | null;\n    writeAudit: boolean;\n    auditUserId: string | null;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkRequest": [
 			"export type PublishWorkRequest = {\n    [Op in PublishWorkOp]: {\n        op: Op;\n        stagingKey: string;\n        userId: OwnerId;\n        input: PublishWorkOps[Op]['input'];\n    };\n}[PublishWorkOp]; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOp, packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/publish-work.ts:PublishWorkOps, packages/worker/src/repo/publish-work.ts:PublishWorkOp */"
