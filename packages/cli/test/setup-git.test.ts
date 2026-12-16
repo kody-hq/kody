@@ -770,3 +770,249 @@ test('installGitCredentialConfig appends after a reset when the Kody entry is in
 		['--unset-all', '--add', '--replace-all'],
 	)
 })
+
+test('gitCredentialHelperCommand appends shell-quoted destination flags for non-default URLs in all three forms', () => {
+	const previewMcp = 'https://kody-pr-1234.kody-a99.workers.dev/mcp'
+	const previewApi = 'https://kody-pr-1234-api.kody-a99.workers.dev'
+	const expectedFlags = `--mcp-url ${previewMcp} --api-url ${previewApi}`
+
+	// 1. Global kody
+	assert.equal(
+		gitCredentialHelperCommand({
+			entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+			which: () => '/usr/local/bin/kody',
+			readKodyVersion: () => '1.16.5',
+			mcpUrl: previewMcp,
+			apiUrl: previewApi,
+		}),
+		`!/usr/local/bin/kody git-credential ${expectedFlags}`,
+	)
+
+	// 2. Node entry path
+	assert.equal(
+		gitCredentialHelperCommand({
+			execPath: '/usr/bin/node',
+			entryPath: '/tmp/kody-bot-cli/dist/bin.js',
+			which: () => undefined,
+			mcpUrl: previewMcp,
+			apiUrl: previewApi,
+		}),
+		`!/usr/bin/node /tmp/kody-bot-cli/dist/bin.js git-credential ${expectedFlags}`,
+	)
+
+	// 3. npx exact pin
+	assert.equal(
+		gitCredentialHelperCommand({
+			entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+			which: () => undefined,
+			packageVersion: '1.16.5',
+			mcpUrl: previewMcp,
+			apiUrl: previewApi,
+		}),
+		`!npx -y @kodycodes/cli@1.16.5 git-credential ${expectedFlags}`,
+	)
+
+	// Shell-quotes URLs with special characters
+	assert.equal(
+		gitCredentialHelperCommand({
+			entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+			which: () => undefined,
+			packageVersion: '1.16.5',
+			mcpUrl: 'https://preview.test/mcp?env=pr&x=1',
+			apiUrl: 'https://api.preview.test',
+		}),
+		`!npx -y @kodycodes/cli@1.16.5 git-credential --mcp-url 'https://preview.test/mcp?env=pr&x=1' --api-url https://api.preview.test`,
+	)
+
+	// Default prod URLs write no flags in any form
+	assert.equal(
+		gitCredentialHelperCommand({
+			entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+			which: () => '/usr/local/bin/kody',
+			readKodyVersion: () => '1.16.5',
+			mcpUrl: 'https://kody.codes/mcp',
+			apiUrl: 'https://api.kody.codes',
+		}),
+		'!/usr/local/bin/kody git-credential',
+	)
+	assert.equal(
+		gitCredentialHelperCommand({
+			execPath: '/usr/bin/node',
+			entryPath: '/tmp/kody-bot-cli/dist/bin.js',
+			which: () => undefined,
+			mcpUrl: 'https://kody.codes/mcp',
+			apiUrl: 'https://api.kody.codes',
+		}),
+		'!/usr/bin/node /tmp/kody-bot-cli/dist/bin.js git-credential',
+	)
+	assert.equal(
+		gitCredentialHelperCommand({
+			entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+			which: () => undefined,
+			packageVersion: '1.16.5',
+			mcpUrl: 'https://kody.codes/mcp',
+			apiUrl: 'https://api.kody.codes',
+		}),
+		'!npx -y @kodycodes/cli@1.16.5 git-credential',
+	)
+})
+
+test('helper detection, repair, pin refresh, and remove-git recognize helpers with trailing destination flags', async () => {
+	const previewMcp = 'https://kody-pr-1234.kody-a99.workers.dev/mcp'
+	const previewApi = 'https://kody-pr-1234-api.kody-a99.workers.dev'
+	const flags = `--mcp-url ${previewMcp} --api-url ${previewApi}`
+
+	for (const helper of [
+		`!/usr/local/bin/kody git-credential ${flags}`,
+		`!/usr/bin/node /tmp/kody-cli/dist/bin.js git-credential ${flags}`,
+		`!npx -y @kodycodes/cli@1.16.5 git-credential ${flags}`,
+	]) {
+		assert.equal(isKodyGitCredentialHelperValue(helper), true, helper)
+	}
+
+	// Binary version probing still recognizes global kody with trailing flags
+	assert.equal(
+		gitCredentialHelperNeedsRepair({
+			helper: `!/usr/local/bin/kody git-credential ${flags}`,
+			packageVersion: '1.16.5',
+			readKodyVersion: (bin) => {
+				assert.equal(bin, '/usr/local/bin/kody')
+				return '1.1.0'
+			},
+			probeBinaryVersion: true,
+		}),
+		true,
+	)
+	assert.equal(
+		gitCredentialHelperNeedsRepair({
+			helper: `!/usr/local/bin/kody git-credential ${flags}`,
+			packageVersion: '1.16.5',
+			readKodyVersion: (bin) => {
+				assert.equal(bin, '/usr/local/bin/kody')
+				return '1.16.5'
+			},
+			probeBinaryVersion: true,
+		}),
+		false,
+	)
+	// Stale npx pin with trailing flags is still detected and refreshed with flags preserved
+	const writes: Array<Array<string>> = []
+	const refreshed = refreshGitCredentialHelperPinIfNeeded({
+		mcpUrl: previewMcp,
+		apiUrl: previewApi,
+		packageVersion: '1.16.5',
+		which: () => undefined,
+		entryPath: '/Users/kent/.npm/_npx/abc/node_modules/.bin/kody',
+		runGitGet: () => ({
+			status: 0,
+			stdout: `!npx -y @kodycodes/cli@1.16.4 git-credential ${flags}`,
+			stderr: '',
+		}),
+		runGit: (args) => {
+			writes.push([...args])
+			return { status: 0, stderr: '' }
+		},
+	})
+	assert.equal(refreshed, true)
+	assert.equal(
+		writes[0]?.[4],
+		`!npx -y @kodycodes/cli@1.16.5 git-credential ${flags}`,
+	)
+
+	// authRemoveGit removes preview helpers that carry trailing flags
+	const home = mkdtempSync(join(tmpdir(), 'kody-remove-git-preview-'))
+	const config: Record<string, string> = {
+		'--global\tcredential.https://kody-pr-1234.kody-a99.workers.dev.helper': `!/usr/local/bin/kody git-credential ${flags}`,
+		'--global\tcredential.https://kody-pr-1234.kody-a99.workers.dev.useHttpPath':
+			'true',
+	}
+	const removed = await authRemoveGit({
+		mcpUrl: previewMcp,
+		apiUrl: previewApi,
+		backend: createFileBackend(join(home, 'missing.json')),
+		runGitGet: (args) => {
+			const scope = args[1] as string
+			const key = args.at(-1) as string
+			const value = config[`${scope}\t${key}`]
+			if (!value) return { status: 1, stdout: '', stderr: '' }
+			return {
+				status: 0,
+				stdout: args.includes('-z') ? `${value}\0` : value,
+				stderr: '',
+			}
+		},
+		runGit: (args) => {
+			if (args[2] === '--unset-all') delete config[`${args[1]}\t${args[3]}`]
+			return { status: 0, stderr: '' }
+		},
+	})
+	assert.equal(removed.removedHelpers.length, 1)
+	assert.equal(
+		removed.removedHelpers[0]?.value,
+		`!/usr/local/bin/kody git-credential ${flags}`,
+	)
+})
+
+test('authSetupGit writes destination flags for preview URLs and omits them for default prod', async () => {
+	const savedToken = `kody_at_${'p'.repeat(20)}_${'Q'.repeat(43)}`
+	const okTokenFetch = (async () =>
+		new Response(
+			JSON.stringify({
+				id: 'tok_preview',
+				org_binding: 'user',
+				scopes: ['package:read', 'package:write'],
+				expires_at: null,
+			}),
+			{ status: 200, headers: { 'content-type': 'application/json' } },
+		)) as typeof fetch
+
+	const previewMcp = 'https://kody-pr-1234.kody-a99.workers.dev/mcp'
+	const previewApi = 'https://kody-pr-1234-api.kody-a99.workers.dev'
+	const previewResult = await authSetupGit({
+		mcpUrl: previewMcp,
+		resolveToken: async () => savedToken,
+		runGitGet: () => ({ status: 1, stdout: '', stderr: '' }),
+		runGit: () => ({ status: 0, stderr: '' }),
+		fetchFn: okTokenFetch,
+	})
+	assert.equal(previewResult.host, 'kody-pr-1234.kody-a99.workers.dev')
+	assert.ok(
+		previewResult.helperCommand.includes(
+			`git-credential --mcp-url ${previewMcp} --api-url ${previewApi}`,
+		),
+		`expected destination flags in helper: ${previewResult.helperCommand}`,
+	)
+
+	const prodResult = await authSetupGit({
+		mcpUrl: 'https://kody.codes/mcp',
+		apiUrl: 'https://api.kody.codes',
+		resolveToken: async () => savedToken,
+		runGitGet: () => ({ status: 1, stdout: '', stderr: '' }),
+		runGit: () => ({ status: 0, stderr: '' }),
+		fetchFn: okTokenFetch,
+	})
+	assert.equal(prodResult.host, 'kody.codes')
+	assert.doesNotMatch(prodResult.helperCommand, /--mcp-url|--api-url/)
+	assert.ok(prodResult.helperCommand.endsWith(' git-credential'))
+})
+
+test('resolveCommand parses --mcp-url and --api-url flags on git-credential', () => {
+	const parsed = resolveCommand([
+		'git-credential',
+		'--mcp-url',
+		'https://kody-pr-1234.kody-a99.workers.dev/mcp',
+		'--api-url',
+		'https://kody-pr-1234-api.kody-a99.workers.dev',
+		'get',
+	])
+	assert.equal(parsed.command, 'git-credential')
+	assert.deepEqual(parsed.positionals, ['get'])
+	assert.equal(
+		parsed.values['mcp-url'],
+		'https://kody-pr-1234.kody-a99.workers.dev/mcp',
+	)
+	assert.equal(
+		parsed.values['api-url'],
+		'https://kody-pr-1234-api.kody-a99.workers.dev',
+	)
+})
