@@ -207,7 +207,8 @@ function createPackageAppWindows(deps) {
 			if (!current) throw new Error('This package app is not installed.')
 			if (!(await macHelperCurrent(planFor(current), launcherIo)))
 				store.put({
-					...current,
+					owner,
+					packageName,
 					...(await reconcileLauncher(current, current)),
 				})
 			return planFor(store.get(owner, packageName)).path
@@ -221,7 +222,13 @@ function createPackageAppWindows(deps) {
 			const renamed = { ...current, name, nameFromWebManifest: false }
 			const launcher =
 				name === current.name ? {} : await reconcileLauncher(renamed, current)
-			return store.put({ ...renamed, ...launcher })
+			return store.put({
+				owner,
+				packageName,
+				name,
+				nameFromWebManifest: false,
+				...launcher,
+			})
 		})
 	}
 

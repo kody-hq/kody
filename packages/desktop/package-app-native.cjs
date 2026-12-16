@@ -11,6 +11,7 @@ const {
 
 const run = promisify(execFile)
 const hostArgument = '--package-app-host'
+const brokerLaunchArgument = '--package-app-broker-launch'
 const keyFor = (record) => packageAppKey(record.owner, record.packageName)
 const profilePath = (userData, record) =>
 	join(userData, 'package-app-profiles', record.owner, record.packageName)
@@ -119,7 +120,13 @@ function createNativeHost({
 			await start()
 			const path = await prepare(app)
 			if (pending.get(key) !== queued || closing || peers.has(key)) return
-			await io.run('/usr/bin/open', ['-g', '-a', path])
+			await io.run('/usr/bin/open', [
+				'-g',
+				'-a',
+				path,
+				'--args',
+				brokerLaunchArgument,
+			])
 			const timer = setTimeout(() => {
 				if (pending.get(key) === queued) pending.delete(key)
 			}, 20_000)
@@ -203,6 +210,7 @@ async function connectNativeHelper({
 }
 
 module.exports = {
+	brokerLaunchArgument,
 	connectNativeHelper,
 	createNativeHost,
 	hostArgument,

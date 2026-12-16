@@ -81,7 +81,10 @@ const {
 const { createTrayIcon } = require('./tray-icon.cjs')
 const { bundlePath, macHelperMarkerPath } = require('./package-app-mac.cjs')
 const { createNativeHost, hostArgument } = require('./package-app-native.cjs')
-const { requestPackageAppGrant } = require('./package-app-session.cjs')
+const {
+	requestPackageAppGrant,
+	watchPackageAppAccount,
+} = require('./package-app-session.cjs')
 const { startPackageAppHelper } = require('./package-app-helper.cjs')
 const fs = require('node:fs')
 const run = require('node:util').promisify(
@@ -195,8 +198,10 @@ function installedApps() {
 			store,
 			prepare: ({ owner, packageName }) =>
 				packageApps.prepareNativeLauncher(owner, packageName),
-			grant: (challenge) =>
-				requestPackageAppGrant(kodySession, appOrigin, challenge),
+			grant: async (challenge) => {
+				await accountReady
+				return requestPackageAppGrant(kodySession, appOrigin, challenge)
+			},
 			rename: ({ owner, packageName }, name) =>
 				packageApps.renameNativeLauncher(owner, packageName, name),
 			uninstall: (record) => packageApps.uninstall(record),
@@ -204,13 +209,12 @@ function installedApps() {
 			failed: (error) =>
 				console.warn(`Kody could not route a package app: ${error.message}`),
 		})
-		kodySession.cookies.on('changed', (_event, cookie) => {
-			if (
-				cookie.name === '__Host-kody_session' &&
-				cookie.domain === new URL(appOrigin).hostname
-			)
-				void nativeHost.stopAll().catch((error) => console.warn(error.message))
-		})
+		const accountReady = watchPackageAppAccount(
+			kodySession,
+			appOrigin,
+			() => nativeHost.stopAll(),
+			(error) => console.warn(error.message),
+		)
 	}
 	packageApps = createPackageAppWindows({
 		BrowserWindow,

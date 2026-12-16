@@ -3,6 +3,49 @@ const { readDesktopSessionCookie } = require('./browser-login.cjs')
 
 const secretPattern = /^[A-Za-z0-9_-]{43}$/
 
+function watchPackageAppAccount(session, origin, changed, failed) {
+	const host = new URL(origin).hostname
+	const name = '__Host-kody_session'
+	let account
+	let queue = Promise.resolve()
+	function refresh() {
+		queue = queue
+			.then(async () => {
+				const cookies = await session.cookies.get({ url: origin, name })
+				const next = cookies.length ? await readAccount() : null
+				const previous = account
+				account = next
+				if (previous !== undefined && previous !== next) await changed()
+			})
+			.catch(failed)
+		return queue
+	}
+	async function readAccount() {
+		const response = await session.fetch(`${origin}/session?accounts`, {
+			credentials: 'include',
+			redirect: 'error',
+			cache: 'no-store',
+			signal: AbortSignal.timeout(10_000),
+		})
+		if (!response.ok)
+			throw new Error('Could not verify the active Kody account.')
+		const result = await response.json()
+		const next = result.ok === false ? null : result.activeAccountId
+		if (next !== null && (typeof next !== 'string' || !next))
+			throw new Error('Could not verify the active Kody account.')
+		return next
+	}
+	session.cookies.on('changed', (_event, cookie, cause, removed) => {
+		if (
+			cookie.name === name &&
+			cookie.domain === host &&
+			!(removed && cause === 'overwrite')
+		)
+			void refresh()
+	})
+	return refresh()
+}
+
 function post(data, options = {}) {
 	return {
 		method: 'POST',
@@ -61,4 +104,8 @@ async function signInPackageApp({ origin, requestGrant, session, fetch }) {
 	})
 }
 
-module.exports = { requestPackageAppGrant, signInPackageApp }
+module.exports = {
+	requestPackageAppGrant,
+	signInPackageApp,
+	watchPackageAppAccount,
+}

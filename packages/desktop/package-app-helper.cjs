@@ -6,7 +6,11 @@ const {
 	packageAppKey,
 	parsePackageAppLink,
 } = require('./package-app-links.cjs')
-const { connectNativeHelper, profilePath } = require('./package-app-native.cjs')
+const {
+	brokerLaunchArgument,
+	connectNativeHelper,
+	profilePath,
+} = require('./package-app-native.cjs')
 const { PackageAppStore, packageAppStorePath } = require('./package-apps.cjs')
 const { createPackageAppWindows } = require('./package-app-windows.cjs')
 const { permissionLabels } = require('./package-app-permissions.cjs')
@@ -54,22 +58,13 @@ async function startPackageAppHelper({
 		app.quit()
 		return
 	}
-	const preflight = await preflightMacHelper(executable, {
-		fs: fs.promises,
-		run: async (...args) => (await run(...args)).stdout,
-	})
-	if (preflight.mode !== 'package-app') {
-		app.exit(0)
-		return
-	}
-	const { marker } = preflight
-
 	let record = installed
 	let apps
 	let peer
 	let stopping = false
 	let open = Promise.resolve()
 	let ready = false
+	let focusRequested = !process.argv.includes(brokerLaunchArgument)
 	let finishStarting
 	const started = new Promise((resolve) => {
 		finishStarting = resolve
@@ -90,12 +85,31 @@ async function startPackageAppHelper({
 		)
 	}
 	function focus() {
-		if (ready && !stopping) void apps.openNativeApp(record, { path: '/' })
+		if (stopping) return
+		if (ready) void apps.openNativeApp(record, { path: '/' })
+		else focusRequested = true
 	}
-	app.on('second-instance', focus)
+	app.on('second-instance', (_event, argv) => {
+		if (!argv.includes(brokerLaunchArgument)) focus()
+	})
 	app.on('activate', focus)
 	app.on('browser-window-focus', updateMenu)
 	app.on('window-all-closed', () => {})
+
+	const preflight = await preflightMacHelper(executable, {
+		fs: fs.promises,
+		run: async (...args) => (await run(...args)).stdout,
+	})
+	if (preflight.mode !== 'package-app') {
+		app.exit(0)
+		return
+	}
+	const { marker } = preflight
+	const preload = join(profile, 'package-app-preload.cjs')
+	await fs.promises.copyFile(
+		join(__dirname, 'package-app-preload.cjs'),
+		preload,
+	)
 
 	await app.whenReady()
 	const appSession = session.fromPartition('persist:kody')
@@ -149,7 +163,7 @@ async function startPackageAppHelper({
 		fs: fs.promises,
 		kodyOrigin: appOrigin,
 		launcherContext: {},
-		preload: join(__dirname, 'package-app-preload.cjs'),
+		preload,
 		async askPermission(installed, origin, kind) {
 			const { response } = await dialog.showMessageBox({
 				type: 'question',
@@ -285,6 +299,13 @@ async function startPackageAppHelper({
 		for (const launch of launches.length ? launches : [{ path: '/' }])
 			await apps.openNativeApp(record, launch)
 		ready = true
+		if (
+			!stopping &&
+			focusRequested &&
+			launches.length &&
+			launches.every((launch) => launch.hidden)
+		)
+			await apps.openNativeApp(record, { path: '/' })
 		updateMenu()
 	} finally {
 		finishStarting()

@@ -1,9 +1,11 @@
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
+const { EventEmitter } = require('node:events')
 const { test } = require('node:test')
 const {
 	requestPackageAppGrant,
 	signInPackageApp,
+	watchPackageAppAccount,
 } = require('../package-app-session.cjs')
 
 test('the helper supplies only a challenge over IPC and sets only the redeemed session', async () => {
@@ -61,4 +63,45 @@ test('the helper supplies only a challenge over IPC and sets only the redeemed s
 		secure: true,
 		sameSite: 'lax',
 	})
+})
+
+test('cookie renewal keeps helpers open, but account switch and sign-out stop them', async () => {
+	const origin = 'https://example.test'
+	const cookie = { name: '__Host-kody_session', domain: 'example.test' }
+	const cookies = new EventEmitter()
+	let account = 'account-a'
+	cookies.get = async () => (account ? [cookie] : [])
+	let reads = 0
+	let stops = 0
+	const failed = []
+	await watchPackageAppAccount(
+		{
+			cookies,
+			async fetch(url) {
+				assert.equal(url, origin + '/session?accounts')
+				reads++
+				return Response.json({ ok: true, activeAccountId: account })
+			},
+		},
+		origin,
+		() => stops++,
+		(error) => failed.push(error),
+	)
+
+	const changed = async (cause, removed) => {
+		cookies.emit('changed', null, cookie, cause, removed)
+		await new Promise(setImmediate)
+	}
+	await changed('overwrite', true)
+	assert.equal(reads, 1)
+	await changed('explicit', false)
+	assert.equal(reads, 2)
+	assert.equal(stops, 0)
+	account = 'account-b'
+	await changed('explicit', false)
+	assert.equal(stops, 1)
+	account = null
+	await changed('explicit', true)
+	assert.equal(stops, 2)
+	assert.deepEqual(failed, [])
 })
