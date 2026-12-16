@@ -211,11 +211,13 @@ slot). An undeclared use fails with `credential_need_undeclared`, naming the
 package and the key to add. For credential selection, a slot with no `kind`
 accepts only fetch-capable kinds (Key, OAuth, or login). Declare
 `kind: "signing"` to sign JWTs or use other signing-only operations. HMAC
-signing works with either a Key or a signing credential. A signing slot also
-fills `secretJwtSign` and legacy secret references. Literal `kody.mcp.SERVER`
-calls and `integrationTokenRefresh` may use only a declared server or
-integration name. Slots its imports declare count too. `credential.named()` is
-refused. This does not depend on the `credential-need-enforcement` flag.
+signing works with either a Key or a signing credential. A signing slot can
+satisfy the declaration check for `secretJwtSign` and legacy secret references,
+but both look up a stored Key (`kind: "secret"`), not a signing credential.
+Literal `kody.mcp.SERVER` calls and `integrationTokenRefresh` may use only a
+declared server or integration name. Slots its imports declare count too.
+`credential.named()` is refused. This does not depend on the
+`credential-need-enforcement` flag.
 
 A package with no stamp uses the unstamped path. Your own unstamped package
 needs no declarations: a package in your personal org that is not an unadopted
@@ -317,9 +319,10 @@ with an inject for header or query placeholders; an OAuth connection's
 `credential(key)` for an integration token sent as `Authorization: Bearer`; a
 `url` credential for path or whole-URL placeholders; a `login` credential for a
 password, refresh token, or client secret field on a login or token exchange;
-and a `signing` credential for `secretJwtSign` or signature keys. They are
-suggestions only, without credential names; nothing is suggested for a placement
-no type fits, including basic auth that names two secrets.
+and a `signing` credential for migrating legacy signing code to the credential
+client. They are suggestions only, without credential names; nothing is
+suggested for a placement no type fits, including basic auth that names two
+secrets.
 
 ### Machine access (`kody.machine`)
 
