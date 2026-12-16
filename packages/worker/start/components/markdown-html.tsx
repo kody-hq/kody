@@ -827,14 +827,17 @@ function renderHtmlNode(
 	}
 
 	if (tag === 'a') {
+		const href = attrs.href ? cleanUrlInput(attrs.href) : ''
+		const emitsAnchor = Boolean(
+			href && !insideLink && context.isAllowedLink(href),
+		)
 		const children = renderHtmlNodes(
 			node.children,
 			context,
-			true,
+			insideLink || emitsAnchor,
 			insideParagraph,
 		)
-		const href = attrs.href ? cleanUrlInput(attrs.href) : ''
-		if (!href || insideLink) {
+		if (!emitsAnchor) {
 			return <span key={key}>{children}</span>
 		}
 		return context.renderLink(key, href, children, attrs.title || undefined)
@@ -918,8 +921,12 @@ function renderHtmlNode(
 
 		// Remote or disallowed image URLs stay links (if safe and not inside a link)
 		// or plain alt text, preserving the renderer's no-third-party-hotlink policy.
-		if (rawSrc && !insideLink && context.isAllowedLink(rawSrc)) {
-			return context.renderLink(key, rawSrc, alt || rawSrc, title)
+		if (rawSrc && context.isAllowedLink(rawSrc)) {
+			if (!insideLink) {
+				return context.renderLink(key, rawSrc, alt || rawSrc, title)
+			}
+			const fallbackLabel = alt || title || rawSrc
+			return <span key={key}>{fallbackLabel}</span>
 		}
 		return alt ? <span key={key}>{alt}</span> : null
 	}

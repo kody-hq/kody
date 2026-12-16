@@ -699,10 +699,29 @@ test('HTML sanitizer handles disclosures without blank lines, list disclosures, 
 		'<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
 	)
 
-	// 5. HTML <p> wrapping markdown paragraphs does not produce nested <p><p>.
+	// 5. HTML <p> wrapping markdown paragraphs does not produce nested <p><p> and keeps paragraphs separated.
 	const mixedParagraphs = await renderMarkdown(
-		'<p align="center">\n\nMarkdown prose inside HTML paragraph\n\n</p>',
+		'<p align="center">\n\nFirst paragraph\n\nSecond paragraph\n\n</p>',
 	)
 	expect(mixedParagraphs).not.toMatch(/<p[^>]*>\s*<p\b/)
-	expect(mixedParagraphs).toContain('Markdown prose inside HTML paragraph')
+	expect(mixedParagraphs).toContain('display:block')
+	expect(mixedParagraphs).toContain('First paragraph')
+	expect(mixedParagraphs).toContain('Second paragraph')
+
+	// 6. Linked remote badge without alt text keeps clickable fallback text.
+	const altlessLinkedBadge = await renderMarkdown(
+		'<a href="https://ci.example.com/run"><img src="https://img.shields.io/badge/ok-green"></a>',
+	)
+	expect(altlessLinkedBadge).toContain('href="https://ci.example.com/run"')
+	expect(altlessLinkedBadge).toContain(
+		'<span>https://img.shields.io/badge/ok-green</span>',
+	)
+
+	// 7. Rejected outer link still allows an inner safe remote image link.
+	const rejectedOuterLink = await renderMarkdown(
+		'[<img src="https://img.shields.io/badge/ok-green" alt="Status">](/relative/nope)',
+	)
+	expect(rejectedOuterLink).toContain(
+		'<a href="https://img.shields.io/badge/ok-green" target="_blank" rel="noopener noreferrer nofollow ugc">Status</a>',
+	)
 })

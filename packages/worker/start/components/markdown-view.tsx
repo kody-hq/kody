@@ -594,13 +594,15 @@ function renderToken(
 			return <code key={key}>{token.value}</code>
 		case 'break':
 			return <br key={key} />
-		case 'link':
+		case 'link': {
+			const emitsAnchor = Boolean(resolveMarkdownLink(token.href, options))
 			return renderLink(
 				key,
 				token.href,
-				renderTokens(token.children, options, true, true),
+				renderTokens(token.children, options, true, emitsAnchor),
 				options,
 			)
+		}
 		case 'image': {
 			if (options.blogImages && isBlogImagePath(token.src)) {
 				return (
@@ -662,6 +664,26 @@ function isRawHtmlToken(
 	return true
 }
 
+function hasMatchingOpenTagInInlineNodes(
+	nodes: Array<InlineNode>,
+	closingHtml: string,
+): boolean {
+	const closeMatch = /^\s*<\/([a-z][a-z0-9-]*)\s*>\s*$/i.exec(closingHtml)
+	const tagName = closeMatch?.[1]?.toLowerCase()
+	if (!tagName) return false
+	let depth = 0
+	const openRe = new RegExp(`<${tagName}(?=[\\s/>]|$)`, 'gi')
+	const closeRe = new RegExp(`<\\/${tagName}\\s*>`, 'gi')
+	for (const node of nodes) {
+		if (node.type !== 'inlineHtml') continue
+		const opens = node.value.match(openRe)?.length ?? 0
+		const closes = node.value.match(closeRe)?.length ?? 0
+		depth += opens - closes
+		if (depth < 0) depth = 0
+	}
+	return depth > 0
+}
+
 function hoistTrailingBlockClosingHtml(
 	tokens: Array<MarkdownNode>,
 ): Array<MarkdownNode> {
@@ -677,7 +699,8 @@ function hoistTrailingBlockClosingHtml(
 			const last = children[children.length - 1]!
 			if (
 				last.type === 'inlineHtml' &&
-				isMarkdownHtmlBlockClosingTag(last.value)
+				isMarkdownHtmlBlockClosingTag(last.value) &&
+				!hasMatchingOpenTagInInlineNodes(children.slice(0, -1), last.value)
 			) {
 				children.pop()
 				hoisted.unshift({ type: 'html', value: last.value })
@@ -755,7 +778,7 @@ function renderTokens(
 			const resolvedKey = typeof key === 'number' ? key : slotIndex
 			if (token.type === 'paragraph' && state.insideParagraph) {
 				return (
-					<span key={resolvedKey}>
+					<span key={resolvedKey} css={inlineParagraphBlockCss}>
 						{renderTokens(
 							token.children,
 							options,
@@ -819,4 +842,8 @@ const firstPartyDetailsCss = {
 	...nativeDisclosureCss,
 	margin: `${spacing.lg} 0 0`,
 	maxWidth: '62ch',
+} satisfies CSSObject
+
+const inlineParagraphBlockCss = {
+	display: 'block',
 } satisfies CSSObject
