@@ -57,6 +57,8 @@ const appTablesWithSeparateLifecycles = [
 	'package_app_admission_cache_keys',
 	'package_app_admission_cache_revision',
 	'package_app_credential_needs_rollout',
+	// Locks coordinate live KV writes and are released by their writer, not by transfer or deletion.
+	'package_app_credential_needs_write_locks',
 	'package_app_custom_hostname_reconcile_cursor',
 	'permissions',
 	'role_permissions',
