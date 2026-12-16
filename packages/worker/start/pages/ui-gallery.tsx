@@ -603,11 +603,22 @@ const uiGallerySections: ReadonlyArray<{
 		id: 'experiment-badge',
 		title: 'Experiment badge',
 		render: () => (
-			<GalleryRow label="after a link label">
-				<a href="#experiment-badge" css={{ color: colors.text }}>
-					Files <ExperimentBadge id="gallery-experiment-badge" />
-				</a>
-			</GalleryRow>
+			<>
+				<GalleryRow label="after a link label">
+					<a href="#experiment-badge" css={{ color: colors.text }}>
+						Files <ExperimentBadge id="gallery-experiment-badge" />
+					</a>
+				</GalleryRow>
+				<GalleryRow label="superscript">
+					<a href="#experiment-badge" css={{ color: colors.text }}>
+						Execution contexts
+						<ExperimentBadge
+							id="gallery-experiment-badge-superscript"
+							superscript
+						/>
+					</a>
+				</GalleryRow>
+			</>
 		),
 	},
 	{

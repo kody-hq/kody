@@ -40,6 +40,29 @@ test('Execution contexts shows a saved machine and its selected detail', async (
 	const response = await page.goto(`/@${user.username}/-/execution-contexts`)
 	expect(response?.status()).toBe(200)
 	await waitForClientHydration(page)
+	const railLink = page
+		.locator('[data-account-nav]')
+		.getByRole('link', { name: 'Execution contexts Experiment', exact: true })
+	await expect(railLink).toBeVisible()
+	const { labelRight, labelMiddle, badgeLeft, badgeMiddle, badgeHeight } =
+		await railLink.evaluate((link) => {
+			const label = document.createRange()
+			label.selectNode(link.querySelector('[data-rail-label]')!.firstChild!)
+			const labelBox = label.getBoundingClientRect()
+			const badgeBox = link
+				.querySelector('[data-experiment-badge]')!
+				.getBoundingClientRect()
+			return {
+				labelRight: labelBox.right,
+				labelMiddle: labelBox.top + labelBox.height / 2,
+				badgeLeft: badgeBox.left,
+				badgeMiddle: badgeBox.top + badgeBox.height / 2,
+				badgeHeight: badgeBox.height,
+			}
+		})
+	expect(badgeLeft).toBeGreaterThan(labelRight)
+	expect(badgeMiddle).toBeLessThan(labelMiddle - 2)
+	expect(badgeHeight).toBeLessThan(14)
 	const question = 'What is an execution context?'
 	await page.getByRole('button', { name: question }).click()
 	const explainer = page.getByRole('dialog', { name: question })

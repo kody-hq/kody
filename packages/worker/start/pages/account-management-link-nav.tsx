@@ -246,12 +246,12 @@ function renderAccountNavLinks(
 			css={linkCss}
 		>
 			{item.icon ? renderIcon(item.icon, { size: '1.05em' }) : null}
-			<span data-rail-label>{item.label}</span>
-			{item.experiment ? (
-				<span data-rail-label data-rail-badge>
-					<ExperimentBadge id={`experiment-rail-${item.href}`} />
-				</span>
-			) : null}
+			<span data-rail-label>
+				{item.label}
+				{item.experiment ? (
+					<ExperimentBadge id={`experiment-rail-${item.href}`} superscript />
+				) : null}
+			</span>
 		</SiteLink>
 	))
 }
