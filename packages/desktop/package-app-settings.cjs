@@ -107,10 +107,7 @@ function packageWindowOptions(app, extra, screen, platform) {
 		backgroundColor: settings?.backgroundColor ?? '#ffffff',
 	}
 	if (window.resizable !== undefined) result.resizable = window.resizable
-	if (
-		window.titleBarStyle &&
-		(window.titleBarStyle !== 'hiddenInset' || platform === 'darwin')
-	)
+	if (platform === 'darwin' && window.titleBarStyle)
 		result.titleBarStyle = window.titleBarStyle
 	if (display && Number.isFinite(bounds?.x) && Number.isFinite(bounds?.y)) {
 		result.x = clamp(bounds.x, display.x, display.x + display.width - width)

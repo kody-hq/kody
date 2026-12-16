@@ -1519,8 +1519,9 @@ launcher (confirm in Kody, or download it first). Optional `kody.app.desktop`:
 - `window`: optional `width`, `height`, `minWidth`, `minHeight`, `resizable`,
   and `titleBarStyle`. Widths must be integers from 320 to 2400, and heights
   from 240 to 1600. Defaults are 1100 × 760 with a 360 × 280 minimum, resizable,
-  with a standard title bar. Use `default`, `hidden`, or `hiddenInset` (macOS
-  only). Kody remembers window bounds and fits them to the current display.
+  with a standard title bar. On macOS, use `default`, `hidden`, or
+  `hiddenInset`. Windows and Linux always use the standard title bar. Kody
+  remembers window bounds and fits them to the current display.
 - `backgroundColor`: a six-digit hex color such as `"#120a24"` shown behind the
   page. The default is white.
 - `menu`: up to 20 entries in a **Package** menu while the app is focused. Use

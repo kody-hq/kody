@@ -581,6 +581,21 @@ test('desktop settings layer safe remembered bounds over authored defaults', () 
 	)
 })
 
+test('authored title bar styles leave native window controls intact off macOS', () => {
+	for (const titleBarStyle of ['default', 'hidden', 'hiddenInset']) {
+		const installed = { ...app, desktop: { window: { titleBarStyle } } }
+		assert.equal(
+			packageWindowOptions(installed, null, null, 'darwin').titleBarStyle,
+			titleBarStyle,
+		)
+		for (const platform of ['win32', 'linux'])
+			assert.equal(
+				packageWindowOptions(installed, null, null, platform).titleBarStyle,
+				undefined,
+			)
+	}
+})
+
 test('macOS migration preserves owned icon and grants and leaves colliding apps untouched', async (t) => {
 	const home = mkdtempSync(join(tmpdir(), 'kody-launcher-migration-'))
 	t.after(() => fs.rmSync(home, { recursive: true, force: true }))
