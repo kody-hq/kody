@@ -29,8 +29,14 @@ export type MarkdownHtmlRenderContext = {
 		title?: string,
 	) => ReactNode
 	isAllowedLink: (href: string) => boolean
-	renderSlot: (index: number, key: number | string) => ReactNode
+	renderSlot: (
+		index: number,
+		key: number | string,
+		state: { insideLink: boolean; insideParagraph: boolean },
+	) => ReactNode
 	inlineOnly?: boolean
+	insideLink?: boolean
+	insideParagraph?: boolean
 }
 
 const rawtextDropTags = new Set([
@@ -218,6 +224,25 @@ const tableStructuralTags = new Set([
 	'tr',
 	'colgroup',
 ])
+
+const tableSectionCloseTags = new Set([
+	'td',
+	'th',
+	'tr',
+	'thead',
+	'tbody',
+	'tfoot',
+	'colgroup',
+	'caption',
+])
+
+const tableRowCloseTags = new Set(['td', 'th', 'tr', 'colgroup', 'caption'])
+
+export function isMarkdownHtmlBlockClosingTag(raw: string): boolean {
+	const match = /^\s*<\/([a-z][a-z0-9-]*)\s*>\s*$/i.exec(raw)
+	if (!match) return false
+	return blockTags.has(match[1]!.toLowerCase())
+}
 
 const allowedAlignValues = new Set<MarkdownAlign>([
 	'left',
@@ -657,7 +682,21 @@ function parseSanitizedHtmlTree(
 
 		// HTML5 auto-closing rules for common elements to prevent invalid nesting.
 		const topTag = stack.length > 0 ? stack[stack.length - 1]!.tag : null
-		if (blockTags.has(tag) && topTag === 'p') {
+		if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+			while (
+				stack.length > 0 &&
+				tableSectionCloseTags.has(stack[stack.length - 1]!.tag)
+			) {
+				stack.pop()
+			}
+		} else if (tag === 'tr') {
+			while (
+				stack.length > 0 &&
+				tableRowCloseTags.has(stack[stack.length - 1]!.tag)
+			) {
+				stack.pop()
+			}
+		} else if (blockTags.has(tag) && topTag === 'p') {
 			stack.pop()
 		} else if (tag === 'li' && topTag === 'li') {
 			stack.pop()
@@ -671,17 +710,6 @@ function parseSanitizedHtmlTree(
 			(topTag === 'td' || topTag === 'th')
 		) {
 			stack.pop()
-		} else if (tag === 'tr') {
-			while (
-				stack.length > 0 &&
-				(stack[stack.length - 1]!.tag === 'td' ||
-					stack[stack.length - 1]!.tag === 'th')
-			) {
-				stack.pop()
-			}
-			if (stack.length > 0 && stack[stack.length - 1]!.tag === 'tr') {
-				stack.pop()
-			}
 		}
 
 		const node: HtmlAstNode = {
@@ -764,17 +792,28 @@ function renderHtmlNode(
 	key: number,
 	context: MarkdownHtmlRenderContext,
 	insideLink: boolean,
+	insideParagraph: boolean,
 ): ReactNode {
 	if (node.type === 'text') return node.value
-	if (node.type === 'slot') return context.renderSlot(node.index, key)
+	if (node.type === 'slot') {
+		return context.renderSlot(node.index, key, {
+			insideLink,
+			insideParagraph,
+		})
+	}
 
 	const { tag, attrs } = node
 	const align = sanitizeAlign(attrs.align)
 
 	// In inline-only contexts (inside a markdown paragraph), avoid emitting
 	// block-level elements that violate HTML/React <p> nesting.
-	if (context.inlineOnly && blockTags.has(tag)) {
-		const inlineChildren = renderHtmlNodes(node.children, context, insideLink)
+	if ((context.inlineOnly || insideParagraph) && blockTags.has(tag)) {
+		const inlineChildren = renderHtmlNodes(
+			node.children,
+			context,
+			insideLink,
+			insideParagraph,
+		)
 		if (inlineChildren.length === 0) return null
 		return (
 			<span
@@ -788,7 +827,12 @@ function renderHtmlNode(
 	}
 
 	if (tag === 'a') {
-		const children = renderHtmlNodes(node.children, context, true)
+		const children = renderHtmlNodes(
+			node.children,
+			context,
+			true,
+			insideParagraph,
+		)
 		const href = attrs.href ? cleanUrlInput(attrs.href) : ''
 		if (!href || insideLink) {
 			return <span key={key}>{children}</span>
@@ -893,7 +937,12 @@ function renderHtmlNode(
 					)
 				: node.children
 
-	const children = renderHtmlNodes(rawChildren, context, insideLink)
+	const children = renderHtmlNodes(
+		rawChildren,
+		context,
+		insideLink,
+		insideParagraph || tag === 'p',
+	)
 
 	// Headings are demoted via headingOffset (clamped to h2-h6) so package
 	// READMEs never emit a duplicate page h1.
@@ -1022,9 +1071,12 @@ function renderHtmlNodes(
 	nodes: Array<HtmlAstNode>,
 	context: MarkdownHtmlRenderContext,
 	insideLink: boolean,
+	insideParagraph: boolean,
 ): Array<ReactNode> {
 	return nodes
-		.map((node, index) => renderHtmlNode(node, index, context, insideLink))
+		.map((node, index) =>
+			renderHtmlNode(node, index, context, insideLink, insideParagraph),
+		)
 		.filter((node) => node !== null && node !== undefined)
 }
 
@@ -1034,6 +1086,11 @@ export function renderSanitizedMarkdownHtml(
 	context: MarkdownHtmlRenderContext,
 ): Array<ReactNode> {
 	const ast = parseSanitizedHtmlTree(html, slotTag)
-	const rendered = renderHtmlNodes(ast, context, false)
+	const rendered = renderHtmlNodes(
+		ast,
+		context,
+		Boolean(context.insideLink),
+		Boolean(context.insideParagraph),
+	)
 	return rendered.map((node, index) => <Fragment key={index}>{node}</Fragment>)
 }

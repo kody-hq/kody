@@ -91,6 +91,7 @@ import {
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { Checkbox } from './choice-controls.tsx'
 import {
+	isMarkdownHtmlBlockClosingTag,
 	pickMarkdownHtmlSlotTag,
 	renderSanitizedMarkdownHtml,
 } from './markdown-html.tsx'
@@ -486,22 +487,29 @@ function renderToken(
 		}
 		case 'list': {
 			const listToken = token
-			const items = listToken.items.map((item, index) => (
-				<li key={index}>
-					{item.checked !== undefined ? (
-						<Checkbox disabled checked={item.checked} />
-					) : null}
-					{item.children.map((child, childIndex) =>
-						child.type === 'paragraph' && !listToken.loose ? (
-							<span key={childIndex}>
-								{renderTokens(child.children, options, true)}
-							</span>
-						) : (
-							renderToken(child, childIndex, options)
-						),
-					)}
-				</li>
-			))
+			const items = listToken.items.map((item, index) => {
+				const hasHtmlChild = item.children.some((child) =>
+					isRawHtmlToken(child, options),
+				)
+				return (
+					<li key={index}>
+						{item.checked !== undefined ? (
+							<Checkbox disabled checked={item.checked} />
+						) : null}
+						{hasHtmlChild
+							? renderTokens(item.children, options)
+							: item.children.map((child, childIndex) =>
+									child.type === 'paragraph' && !listToken.loose ? (
+										<span key={childIndex}>
+											{renderTokens(child.children, options, true)}
+										</span>
+									) : (
+										renderToken(child, childIndex, options)
+									),
+								)}
+					</li>
+				)
+			})
 			if (!listToken.ordered) return <ul key={key}>{items}</ul>
 			const start =
 				typeof listToken.start === 'number' && listToken.start !== 1
@@ -590,7 +598,7 @@ function renderToken(
 			return renderLink(
 				key,
 				token.href,
-				renderTokens(token.children, options, true),
+				renderTokens(token.children, options, true, true),
 				options,
 			)
 		case 'image': {
@@ -654,26 +662,79 @@ function isRawHtmlToken(
 	return true
 }
 
+function hoistTrailingBlockClosingHtml(
+	tokens: Array<MarkdownNode>,
+): Array<MarkdownNode> {
+	const result: Array<MarkdownNode> = []
+	for (const token of tokens) {
+		if (token.type !== 'paragraph' || token.children.length === 0) {
+			result.push(token)
+			continue
+		}
+		const children = [...token.children]
+		const hoisted: Array<MarkdownNode> = []
+		while (children.length > 0) {
+			const last = children[children.length - 1]!
+			if (
+				last.type === 'inlineHtml' &&
+				isMarkdownHtmlBlockClosingTag(last.value)
+			) {
+				children.pop()
+				hoisted.unshift({ type: 'html', value: last.value })
+				// Trim trailing whitespace/break left immediately before the hoisted tag.
+				while (children.length > 0) {
+					const prev = children[children.length - 1]!
+					if (prev.type === 'break') {
+						children.pop()
+					} else if (prev.type === 'text' && prev.value.trim() === '') {
+						children.pop()
+					} else {
+						break
+					}
+				}
+				continue
+			}
+			break
+		}
+		if (hoisted.length === 0) {
+			result.push(token)
+		} else {
+			if (children.length > 0) {
+				result.push({ ...token, children })
+			}
+			result.push(...hoisted)
+		}
+	}
+	return result
+}
+
 function renderTokens(
 	tokens: Array<MarkdownNode> | undefined,
 	options: ResolvedRenderOptions,
 	inlineOnly = false,
+	insideLink = false,
+	insideParagraph = false,
 ): Array<ReactNode> {
 	if (!tokens) return []
+	const normalizedTokens = inlineOnly
+		? tokens
+		: hoistTrailingBlockClosingHtml(tokens)
 	const htmlParts: Array<string> = []
-	for (const token of tokens) {
+	for (const token of normalizedTokens) {
 		if (isRawHtmlToken(token, options)) {
 			htmlParts.push(token.value)
 		}
 	}
 	if (htmlParts.length === 0) {
-		return tokens.map((token, index) => renderToken(token, index, options))
+		return normalizedTokens.map((token, index) =>
+			renderToken(token, index, options),
+		)
 	}
 
 	const slotTag = pickMarkdownHtmlSlotTag(htmlParts)
 	let combined = ''
-	for (let index = 0; index < tokens.length; index++) {
-		const token = tokens[index]!
+	for (let index = 0; index < normalizedTokens.length; index++) {
+		const token = normalizedTokens[index]!
 		if (isRawHtmlToken(token, options)) {
 			combined += token.value
 		} else {
@@ -688,16 +749,28 @@ function renderTokens(
 		renderLink: (linkKey, href, children, title) =>
 			renderLink(linkKey, href, children, options, title),
 		isAllowedLink: (href) => Boolean(resolveMarkdownLink(href, options)),
-		renderSlot: (slotIndex, key) => {
-			const token = tokens[slotIndex]
+		renderSlot: (slotIndex, key, state) => {
+			const token = normalizedTokens[slotIndex]
 			if (!token) return null
-			return renderToken(
-				token,
-				typeof key === 'number' ? key : slotIndex,
-				options,
-			)
+			const resolvedKey = typeof key === 'number' ? key : slotIndex
+			if (token.type === 'paragraph' && state.insideParagraph) {
+				return (
+					<span key={resolvedKey}>
+						{renderTokens(
+							token.children,
+							options,
+							true,
+							state.insideLink,
+							true,
+						)}
+					</span>
+				)
+			}
+			return renderToken(token, resolvedKey, options)
 		},
 		inlineOnly,
+		insideLink,
+		insideParagraph,
 	})
 }
 

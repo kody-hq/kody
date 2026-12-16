@@ -650,3 +650,59 @@ test('HTML sanitizer strips XSS payloads: scripts, handlers, unsafe URLs, svg/ma
 	expect(html).toContain('js-link')
 	expect(html).toContain('nested')
 })
+
+test('HTML sanitizer handles disclosures without blank lines, list disclosures, linked remote badges, omitted table tags, and mixed paragraphs', async () => {
+	// 1. Disclosure without a blank line before </details> does not swallow later sections.
+	const tightDetails = await renderMarkdown(
+		[
+			'<details>',
+			'<summary>Toggle</summary>',
+			'',
+			'Inside body',
+			'</details>',
+			'',
+			'## Following section',
+		].join('\n'),
+	)
+	expect(tightDetails).toMatch(
+		/<details[^>]*>\s*<summary>Toggle<\/summary><p>Inside body\s*<\/p><\/details><h4>Following section<\/h4>/,
+	)
+
+	// 2. Disclosure inside a markdown list item wraps its body.
+	const listDetails = await renderMarkdown(
+		[
+			'- <details>',
+			'  <summary>List toggle</summary>',
+			'',
+			'  Body in list',
+			'',
+			'  </details>',
+		].join('\n'),
+	)
+	expect(listDetails).toMatch(
+		/<li><style[^>]*>[\s\S]*?<\/style><details[^>]*>\s*<summary>List toggle<\/summary><p>Body in list<\/p><\/details><\/li>/,
+	)
+
+	// 3. Remote HTML badge inside a markdown link keeps the outer link destination (no nested <a>).
+	const linkedBadge = await renderMarkdown(
+		'[<img src="https://img.shields.io/badge/build-passing-green" alt="Build">](https://ci.example.com/run)',
+	)
+	expect(linkedBadge).toContain('href="https://ci.example.com/run"')
+	expect(linkedBadge).not.toContain('href="https://img.shields.io')
+	expect(linkedBadge).toContain('<span>Build</span>')
+
+	// 4. HTML table with omitted end tags closes thead/th before tbody.
+	const omittedTableTags = await renderMarkdown(
+		'<table><thead><tr><th>A<th>B<tbody><tr><td>1<td>2</table>',
+	)
+	expect(omittedTableTags).toContain(
+		'<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+	)
+
+	// 5. HTML <p> wrapping markdown paragraphs does not produce nested <p><p>.
+	const mixedParagraphs = await renderMarkdown(
+		'<p align="center">\n\nMarkdown prose inside HTML paragraph\n\n</p>',
+	)
+	expect(mixedParagraphs).not.toMatch(/<p[^>]*>\s*<p\b/)
+	expect(mixedParagraphs).toContain('Markdown prose inside HTML paragraph')
+})
