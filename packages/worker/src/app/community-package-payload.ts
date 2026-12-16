@@ -266,7 +266,7 @@ export async function loadCommunityPackagePayload(input: {
 			viewerCanManage: page.viewerCanManage,
 			viewerCanManageAccess: page.viewerCanManageAccess,
 			viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
-			repoActions: await buildPackageRepoActionsForPage(page, env),
+			repoActions: await buildPackageRepoActionsForPage(page, env, request),
 			redirectsToApp: page.redirectsToApp === true,
 			viewerCanPublish: page.viewerCanPublish,
 			viewerCanDelete: page.viewerCanDelete,

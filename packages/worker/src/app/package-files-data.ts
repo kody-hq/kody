@@ -796,7 +796,7 @@ export async function loadAccessiblePackageFilesData(input: {
 	if (page.kind !== 'page') return null
 	const loadRepoActions = () =>
 		detailPage?.kind === 'page'
-			? buildPackageRepoActionsForPage(detailPage, input.env)
+			? buildPackageRepoActionsForPage(detailPage, input.env, input.request)
 			: undefined
 
 	if (page.listing?.listing) {

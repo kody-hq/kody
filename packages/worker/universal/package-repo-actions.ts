@@ -43,8 +43,7 @@ export type PackageRepoActions = {
 	packageAppOriginHref?: string | null
 	/**
 	 * Install as a desktop app: set with Open app when the app has its own
-	 * hosted origin. The flag-gated action installs through the desktop bridge
-	 * or offers the browser handoff.
+	 * hosted origin and the viewer's flag is enabled in the owner's org.
 	 */
 	packageAppInstall?: PackageAppInstallTarget | null
 	follow?: PackageRepoFollowAction | null

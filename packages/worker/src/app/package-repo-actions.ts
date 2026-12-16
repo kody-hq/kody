@@ -5,6 +5,8 @@ import {
 } from '@kody-internal/shared/public-urls.ts'
 import type { PublicCommunityListing } from '#app/community-public.ts'
 import type { PackagePageAccess } from '#app/package-page.ts'
+import { loadRequestFeatureFlags } from '#app/request-feature-flags-cache.ts'
+import { loadSessionViewer } from '#app/session-info.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
 import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
@@ -342,6 +344,7 @@ function ownerPackageSourceAhead(ownerPackage: {
 export async function buildPackageRepoActionsForPage(
 	page: Extract<PackagePageAccess, { kind: 'page' }>,
 	env: Env,
+	request: Request,
 ) {
 	const owner = page.ownerPackage
 	const actions = buildPackageRepoActions({
@@ -382,10 +385,29 @@ export async function buildPackageRepoActionsForPage(
 	return {
 		...actions,
 		...links,
-		packageAppInstall: links.packageAppHref
-			? await resolvePackageAppInstallTarget(page, env)
-			: null,
+		packageAppInstall:
+			links.packageAppHref &&
+			page.loggedIn &&
+			(await packageAppInstallEnabled(request, env, page.username))
+				? await resolvePackageAppInstallTarget(page, env)
+				: null,
 	}
+}
+
+async function packageAppInstallEnabled(
+	request: Request,
+	env: Env,
+	owner: string,
+) {
+	const { user } = await loadSessionViewer(request, env)
+	if (!user) return false
+	const flags = await loadRequestFeatureFlags(
+		request,
+		env,
+		{ userId: user.userId, stableUserId: user.mcpUser.userId },
+		`/@${encodeURIComponent(owner)}`,
+	)
+	return flags['desktop-install-package-apps']
 }
 
 async function resolvePackageAppInstallTarget(
