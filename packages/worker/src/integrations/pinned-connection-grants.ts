@@ -19,7 +19,7 @@ export async function grantPinnedConnectionCreatorManage(input: {
 	const { db, orgId, personId, credentialId } = input
 	const id = crypto.randomUUID()
 	const now = new Date().toISOString()
-	await runAppDbBatchWithOrgAudit({
+	const { changed } = await runAppDbBatchWithOrgAudit({
 		appDb: db,
 		audit: input.audit,
 		onlyIfChanged: true,
@@ -74,4 +74,18 @@ export async function grantPinnedConnectionCreatorManage(input: {
 			},
 		},
 	})
+	if (changed) return 'created'
+	const existing = await db
+		.prepare(
+			`SELECT 1 FROM user_integrations i
+		JOIN org_memberships m ON m.org_id = i.user_id AND m.user_id = i.connected_by_user_id
+		JOIN grants g ON g.org_id = i.user_id AND g.resource_type = 'credential'
+			AND g.resource_id = i.id AND g.subject_type = 'user' AND g.subject_id = i.connected_by_user_id
+		WHERE i.id = ? AND i.user_id = ? AND i.app_owner_id = i.user_id
+			AND i.member_connection = 1 AND i.connected_by_user_id = ?
+			AND i.deleted_at IS NULL AND m.deleted_at IS NULL`,
+		)
+		.bind(credentialId, orgId, personId)
+		.first()
+	return existing ? 'existing' : 'ineligible'
 }

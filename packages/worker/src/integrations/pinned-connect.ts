@@ -15,10 +15,15 @@ import type {
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
-import { getOrgById, loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import {
+	getOrgById,
+	loadLiveOrgBindingForOrg,
+	loadOrgBindingForOrg,
+} from '#worker/orgs/repo.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	orgAuditWriterFromRequest,
@@ -90,10 +95,12 @@ export type PinnedConnectTarget = {
 
 type Failure = { ok: false; error: string; status: number }
 
-export function pinnedConnectionName(appSlug: string, personId: string) {
-	return (
-		canonicalIntegrationName(`${appSlug.slice(0, 60)}-${personId}`) ?? appSlug
-	)
+export async function pinnedConnectionName(appSlug: string, personId: string) {
+	const appPart =
+		appSlug.length <= 60
+			? appSlug
+			: `${appSlug.slice(0, 39)}-${(await sha256Hex(appSlug)).slice(0, 22)}`
+	return canonicalIntegrationName(`${appPart}-${personId}`)
 }
 
 /**
@@ -201,7 +208,7 @@ export async function resolvePinnedConnectTarget(input: {
 		personId,
 		personalOrgId,
 		app,
-		connectionName: pinnedConnectionName(app.slug, personId),
+		connectionName: await pinnedConnectionName(app.slug, personId),
 	}
 }
 
@@ -355,17 +362,25 @@ export async function savePinnedConnection(input: {
 		})
 	}
 	try {
-		if (!(await loadOrgBindingForOrg(db, target.personId, target.orgId))) {
+		const liveBinding = await loadLiveOrgBindingForOrg(
+			db,
+			target.personId,
+			target.orgId,
+		)
+		if (!liveBinding?.role) {
 			throw new Error('The member no longer belongs to this organization.')
 		}
 		if (!existing) {
-			await grantPinnedConnectionCreatorManage({
+			const outcome = await grantPinnedConnectionCreatorManage({
 				db,
 				orgId: target.orgId,
 				personId: target.personId,
 				credentialId,
 				audit,
 			})
+			if (outcome === 'ineligible') {
+				throw new Error('The member or connection is no longer eligible.')
+			}
 		}
 	} catch (error) {
 		// The binding ended mid-connect: nothing pinned outlives it.

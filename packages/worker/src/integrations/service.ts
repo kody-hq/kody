@@ -54,6 +54,7 @@ import {
 	updateIntegrationUsage,
 	updateOauthAppClientCredentials,
 	upsertIntegrationConnection,
+	updateMemberIntegrationConnection,
 	upsertOauthApp,
 } from './repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -442,6 +443,7 @@ export async function upsertIntegration(
 		audit: OrgAuditWriter | null
 		/** Website saves: refuse to swap a live connection's app unconfirmed. */
 		liveConnectionGuard?: LiveConnectionGuard
+		authorizeAppWrite?: () => Promise<void>
 	} & LogoWriteInput,
 ): Promise<IntegrationConfig> {
 	const parsed = integrationConfigSchema.parse(input.config)
@@ -460,6 +462,75 @@ export async function upsertIntegration(
 		name: config.name,
 	})
 	assertLocallyManagedIntegration(existing)
+	const appConfig = oauthAppWriteConfigFromIntegration(config)
+	const member =
+		existing?.lane === 'user'
+			? await input.env.APP_DB.prepare(
+					`SELECT connected_by_user_id FROM user_integrations
+				WHERE id = ? AND user_id = ? AND member_connection = 1 AND deleted_at IS NULL`,
+				)
+					.bind(existing.connection.credentialId, input.userId)
+					.first<{ connected_by_user_id: string }>()
+			: null
+	if (member && existing?.lane === 'user') {
+		const appFields = (saved: IntegrationConfig) => {
+			const { authorization, ...fields } =
+				oauthAppWriteConfigFromIntegration(saved)
+			if (!authorization) return fields
+			const { scopes: _scopes, ...appAuthorization } = authorization
+			return { ...fields, authorization: appAuthorization }
+		}
+		if (
+			!input.authorizeAppWrite ||
+			input.appSlug ||
+			input.connecting ||
+			input.clientSecret ||
+			input.logoBase64 !== undefined ||
+			JSON.stringify(appFields(config)) !==
+				JSON.stringify(
+					appFields(toIntegrationConfig(existing.app, existing.connection)),
+				)
+		) {
+			throw new Error(
+				'Edit the organization OAuth app separately. Nothing was changed.',
+			)
+		}
+		await updateMemberIntegrationConnection({
+			db: input.env.APP_DB,
+			orgId: input.userId,
+			credentialId: existing.connection.credentialId,
+			name: config.name,
+			creatorId: member.connected_by_user_id,
+			appSlug: existing.app.slug,
+			accountLabel:
+				input.accountLabel === undefined
+					? existing.connection.accountLabel
+					: input.accountLabel?.trim() || null,
+			description:
+				input.description === undefined
+					? existing.connection.description
+					: (input.description?.trim() ?? ''),
+			scopes: config.authorization?.scopes ?? [],
+			requiredHosts: normalizeAllowedHosts(config.requiredHosts ?? []),
+			now,
+		})
+		const saved = await getIntegration({
+			env: input.env,
+			userId: input.userId,
+			name: config.name,
+		})
+		if (!saved)
+			throw new Error(`Failed to update integration "${config.name}".`)
+		await auditIntegrationUpsert({
+			db: input.env.APP_DB,
+			audit: input.audit,
+			orgId: input.userId,
+			name: config.name,
+			before: existing.connection,
+			beforeApp: existing.app,
+		})
+		return saved
+	}
 	const resetRefreshToken = Boolean(
 		existing &&
 		(existing.lane !== 'user' ||
@@ -470,12 +541,13 @@ export async function upsertIntegration(
 	const { appSlug } = await resolveOrCreateOauthApp({
 		env: input.env,
 		userId: input.userId,
-		config: oauthAppWriteConfigFromIntegration(config),
+		config: appConfig,
 		existingConnectionApp: existing?.lane === 'user' ? existing.app : null,
 		appSlug: input.appSlug,
 		connecting: input.connecting,
 		clientSecret: input.clientSecret,
 		resetRefreshToken,
+		authorizeAppWrite: existing ? input.authorizeAppWrite : undefined,
 	})
 
 	// Repoint only after clearing the old app's refresh token. In-place app
@@ -539,6 +611,8 @@ export async function upsertIntegration(
 		})
 	}
 
+	if (existing && input.logoBase64 !== undefined)
+		await input.authorizeAppWrite?.()
 	await applyUserOauthAppLogoWrite({
 		env: input.env,
 		userId: input.userId,
@@ -1427,6 +1501,7 @@ async function resolveOrCreateOauthApp(input: {
 	newApp?: boolean
 	clientSecret?: string | null
 	resetRefreshToken?: boolean
+	authorizeAppWrite?: (() => Promise<void>) | undefined
 }): Promise<{ appSlug: string }> {
 	const db = input.env.APP_DB
 	const now = new Date().toISOString()
@@ -1441,6 +1516,7 @@ async function resolveOrCreateOauthApp(input: {
 			updatedAt: now,
 		})
 	const save = async (slug: string, app?: UserOauthApp, reuse = false) => {
+		await input.authorizeAppWrite?.()
 		const key = input.env.SECRET_STORE_KEY
 		if (clientSecret && !key) throw new Error('Secret storage is unavailable.')
 		const clientSecretEncrypted =

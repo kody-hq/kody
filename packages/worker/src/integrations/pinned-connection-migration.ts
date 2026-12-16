@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
 import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
@@ -39,30 +40,35 @@ export async function scanPinnedConnectionNameReferences(
 	db: D1Database,
 	name: string,
 ) {
-	const result = await db
-		.prepare(
-			bindingReferences
-				.map(
-					([table, ...columns]) =>
-						`SELECT '${table}' AS source, COUNT(*) AS count FROM ${table} WHERE ${columns
-							.map(
-								(
-									column,
-								) => `(${column} = ?1 OR instr(${column}, ?2) > 0 OR instr(${column}, ?3) > 0
+	const results = await db.batch<{ source: string; count: number }>(
+		chunkArray(bindingReferences, 5).map((references) =>
+			db
+				.prepare(
+					references
+						.map(
+							([table, ...columns]) =>
+								`SELECT '${table}' AS source, COUNT(*) AS count FROM ${table} WHERE ${columns
+									.map(
+										(
+											column,
+										) => `(${column} = ?1 OR instr(${column}, ?2) > 0 OR instr(${column}, ?3) > 0
 				OR instr(${column}, ?4) > 0)`,
-							)
-							.join(' OR ')}`,
+									)
+									.join(' OR ')}`,
+						)
+						.join(' UNION ALL '),
 				)
-				.join(' UNION ALL '),
-		)
-		.bind(
-			name,
-			JSON.stringify(name),
-			`{{integration-token:${name}}}`,
-			`{{integration-refresh:${name}}}`,
-		)
-		.all<{ source: string; count: number }>()
-	return result.results.filter((row) => row.count > 0)
+				.bind(
+					name,
+					JSON.stringify(name),
+					`{{integration-token:${name}}}`,
+					`{{integration-refresh:${name}}}`,
+				),
+		),
+	)
+	return results.flatMap((result) =>
+		result.results.filter((row) => row.count > 0),
+	)
 }
 
 async function chooseName(
@@ -97,8 +103,8 @@ async function findMoveBlockers(
 	row: LegacyConnection,
 	personId: string,
 ) {
-	const result = await db
-		.prepare(
+	const results = await db.batch<{ reason: string }>(
+		[
 			`SELECT 'missing_live_membership' AS reason WHERE NOT EXISTS (
 			SELECT 1 FROM org_memberships m JOIN orgs o ON o.id = m.org_id
 			JOIN user_oauth_apps a ON a.user_id = m.org_id
@@ -123,7 +129,8 @@ async function findMoveBlockers(
 					)
 				)
 		)
-		UNION ALL SELECT 'source_invite' WHERE EXISTS (
+		`,
+			`SELECT 'source_invite' AS reason WHERE EXISTS (
 			SELECT 1 FROM invites WHERE org_id = ?5 AND resource_type = 'credential'
 				AND resource_id = ?4 AND status = 'pending'
 		)
@@ -139,10 +146,15 @@ async function findMoveBlockers(
 		UNION ALL SELECT 'pending_token_transfer' WHERE EXISTS (
 			SELECT 1 FROM user_integrations WHERE pending_source_id = ?4
 		)`,
-		)
-		.bind(row.app_owner_id, personId, row.app_slug, row.id, row.user_id)
-		.all<{ reason: string }>()
-	return result.results.map((entry) => entry.reason)
+		].map((sql) =>
+			db
+				.prepare(sql)
+				.bind(row.app_owner_id, personId, row.app_slug, row.id, row.user_id),
+		),
+	)
+	return results.flatMap((result) =>
+		result.results.map((entry) => entry.reason),
+	)
 }
 
 async function moveConnection(input: {
@@ -182,6 +194,7 @@ async function moveConnection(input: {
 		SELECT 1 FROM user_integrations i JOIN org_memberships m ON m.org_id = i.app_owner_id
 		WHERE i.id = ? AND i.user_id = ? AND i.name = ? AND i.app_owner_id = ?
 			AND i.oauth_grant_version = ? AND i.deleted_at IS NULL AND i.deleting_at IS NULL
+			AND i.access_token_encrypted IS ? AND i.refresh_token_encrypted IS ?
 			AND (i.token_refresh_lease_expires_at IS NULL OR i.token_refresh_lease_expires_at <= ?)
 			AND m.user_id = ? AND m.deleted_at IS NULL
 	)`
@@ -191,6 +204,8 @@ async function moveConnection(input: {
 		row.name,
 		row.app_owner_id,
 		row.oauth_grant_version,
+		row.access_token_encrypted,
+		row.refresh_token_encrypted,
 		now,
 		personId,
 	]

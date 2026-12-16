@@ -689,6 +689,43 @@ export async function upsertIntegrationConnection(input: {
 	}
 }
 
+export async function updateMemberIntegrationConnection(input: {
+	db: D1Database
+	orgId: string
+	credentialId: string
+	name: string
+	creatorId: string
+	appSlug: string
+	accountLabel: string | null
+	description: string
+	scopes: Array<string>
+	requiredHosts: Array<string>
+	now: string
+}) {
+	const result = await input.db
+		.prepare(
+			`UPDATE user_integrations
+		SET account_label = ?, description = ?, scopes_json = ?, required_hosts_json = ?, updated_at = ?
+		WHERE id = ? AND user_id = ? AND name = ? AND app_slug = ? AND app_owner_id = user_id
+			AND member_connection = 1 AND connected_by_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
+		)
+		.bind(
+			input.accountLabel,
+			input.description,
+			JSON.stringify(input.scopes),
+			JSON.stringify(input.requiredHosts),
+			input.now,
+			input.credentialId,
+			input.orgId,
+			input.name,
+			input.appSlug,
+			input.creatorId,
+		)
+		.run()
+	if (!result.meta.changes)
+		throw new Error('The member connection changed. Try again.')
+}
+
 export async function addPlatformIntegrationRequiredHosts(input: {
 	db: D1Database
 	userId: string

@@ -100,8 +100,12 @@ export async function listPinnedConnectionsForOrg(input: {
 		binds.push(input.appSlug)
 	}
 	if (input.ownerPersonId) {
-		filters.push('u.stable_user_id = ?')
-		binds.push(input.ownerPersonId)
+		filters.push(`((i.member_connection = 1 AND i.connected_by_user_id = ?)
+			OR (i.app_owner_id <> i.user_id AND EXISTS (
+				SELECT 1 FROM users owner WHERE owner.stable_user_id = ?
+					AND COALESCE(NULLIF(TRIM(owner.personal_org_id), ''), owner.stable_user_id) = i.user_id
+			)))`)
+		binds.push(input.ownerPersonId, input.ownerPersonId)
 	}
 	if (input.credentialId) {
 		filters.push('i.id = ?')
@@ -111,7 +115,8 @@ export async function listPinnedConnectionsForOrg(input: {
 		.prepare(
 			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, i.provider, i.required_hosts_json,
 				i.account_label, i.connected_at, i.created_at,
-				u.stable_user_id AS person_id, u.username, u.display_name,
+				CASE WHEN i.member_connection = 1 THEN i.connected_by_user_id ELSE u.stable_user_id END AS person_id,
+				u.username, u.display_name,
 				a.label AS app_label
 			FROM user_integrations i
 			LEFT JOIN users u ON u.deleted_at IS NULL AND (

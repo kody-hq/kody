@@ -16,6 +16,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { accessGrantCapability } from '#mcp/capabilities/access/access-grants.ts'
+import { integrationSaveCapability } from '#mcp/capabilities/integrations/integration-save.ts'
+import { loadPinnedConnectionPermissions } from '#worker/authorization/pinned-connection-policy.ts'
 import {
 	integrationMemberConnectionListCapability,
 	integrationMemberConnectionRevokeCapability,
@@ -46,6 +48,7 @@ import {
 import {
 	resolvePinnedConnectTarget,
 	savePinnedConnection,
+	pinnedConnectionName,
 	pinnedReconnectHref,
 } from './pinned-connect.ts'
 import {
@@ -334,6 +337,76 @@ test('save refuses an app from a different org even when the caller belongs to b
 	).resolves.toMatchObject({ ok: false, status: 403 })
 })
 
+test('member connection metadata can change without editing or rebinding the org OAuth app', async () => {
+	const t = await setup()
+	const result = await t.connect('ann', t.orgs.acme)
+	if (!result.ok) throw new Error(result.error)
+	const ctx = t.as('ann', t.orgs.acme, 'member') as never
+	const readApp = () =>
+		t.db
+			.prepare('SELECT * FROM user_oauth_apps WHERE user_id = ? AND slug = ?')
+			.bind(t.orgs.acme.id, 'github')
+			.first()
+	const before = await readApp()
+	await expect(
+		integrationSaveCapability.handler(
+			{
+				name: result.integrationName,
+				authorization: {
+					authorizeUrl: 'https://example.com/oauth',
+					scopes: ['repo'],
+				},
+			},
+			ctx,
+		),
+	).rejects.toThrow('Edit the organization OAuth app separately')
+	await integrationSaveCapability.handler(
+		{ name: result.integrationName, accountLabel: 'Work account' },
+		ctx,
+	)
+	expect(await readApp()).toEqual(before)
+	expect(
+		await t.db
+			.prepare(`SELECT id, account_label, app_slug, member_connection, connected_by_user_id
+		FROM user_integrations WHERE id = ?`)
+			.bind(result.credentialId)
+			.first(),
+	).toEqual({
+		id: result.credentialId,
+		account_label: 'Work account',
+		app_slug: 'github',
+		member_connection: 1,
+		connected_by_user_id: t.ids.ann,
+	})
+})
+
+test('pinned names distinguish OAuth apps with long common prefixes', async () => {
+	const prefix = 'a'.repeat(60)
+	const person = 'e469311c-7469-4388-bd08-080694cbba54'
+	const first = await pinnedConnectionName(`${prefix}-first`, person)
+	expect(first.length).toBeLessThanOrEqual(100)
+	expect(first).not.toBe(await pinnedConnectionName(`${prefix}-second`, person))
+	await expect(pinnedConnectionName(`${prefix}-first`, person)).resolves.toBe(
+		first,
+	)
+})
+
+test('member grant storage failures preserve the retryable authorization error', async () => {
+	const t = await setup()
+	const cause = new Error('read unavailable')
+	const db = {
+		prepare() {
+			throw cause
+		},
+	} as unknown as D1Database
+	await expect(
+		loadPinnedConnectionPermissions(
+			db,
+			t.as('ann', t.orgs.acme, 'member').callerContext.request!,
+		),
+	).rejects.toMatchObject({ code: 'authorization_unavailable', cause })
+})
+
 test('the member can grant Use and another member and the Owner need an explicit grant', async () => {
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
@@ -419,6 +492,48 @@ test('a binding that ends mid-connect leaves no connection behind', async () => 
 		.bind(t.orgs.acme.id)
 		.first<{ n: number }>()
 	expect(remaining!.n).toBe(0)
+})
+
+test('membership ending before the creator grant batch fails connect and wipes its tokens', async () => {
+	const t = await setup()
+	const prepare = t.db.prepare.bind(t.db)
+	const batch = t.db.batch.bind(t.db)
+	let preparedCreatorGrant = false
+	const prepareSpy = vi.spyOn(t.db, 'prepare').mockImplementation((sql) => {
+		if (
+			sql.includes('INSERT INTO grants') &&
+			sql.includes('i.connected_by_user_id')
+		)
+			preparedCreatorGrant = true
+		return prepare(sql)
+	})
+	const batchSpy = vi
+		.spyOn(t.db, 'batch')
+		.mockImplementation(async (statements) => {
+			if (preparedCreatorGrant) {
+				batchSpy.mockRestore()
+				prepareSpy.mockRestore()
+				await prepare(
+					'DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?',
+				)
+					.bind(t.orgs.acme.id, t.ids.ann)
+					.run()
+			}
+			return batch(statements)
+		})
+	stubUpstream(204)
+	await expect(t.connect('ann', t.orgs.acme)).rejects.toThrow(
+		'no longer eligible',
+	)
+	expect(
+		await t.db
+			.prepare(
+				`SELECT deleted_at, access_token_encrypted, refresh_token_encrypted
+		FROM user_integrations WHERE user_id = ? AND member_connection = 1`,
+			)
+			.bind(t.orgs.acme.id)
+			.first(),
+	).toBeNull()
 })
 
 test('an org member connection cannot be shared or discovered as a personal credential', async () => {
@@ -538,6 +653,10 @@ test('leaving or removal wipes the member’s pinned connections and revokes ups
 	const t = await setup()
 	const saved = await t.connect('ann', t.orgs.acme)
 	if (!saved.ok) throw new Error(saved.error)
+	await t.db
+		.prepare('UPDATE users SET deleted_at = ? WHERE stable_user_id = ?')
+		.bind(now, t.ids.ann)
+		.run()
 	const fetchMock = stubUpstream(204)
 	await wipePinnedConnectionsForMember({
 		env: t.env,
@@ -548,7 +667,7 @@ test('leaving or removal wipes the member’s pinned connections and revokes ups
 	expect(fetchMock).toHaveBeenCalledTimes(1)
 	const remaining = await t.db
 		.prepare(`SELECT COUNT(*) AS n FROM user_integrations WHERE user_id = ?`)
-		.bind(t.personalOf('ann'))
+		.bind(t.orgs.acme.id)
 		.first<{ n: number }>()
 	expect(remaining!.n).toBe(0)
 })
@@ -859,6 +978,12 @@ test('moving legacy connections reseals their tokens, follows stable bindings, a
 		limit: 5,
 		rename: { 'legacy-live': 'new-github' },
 	}
+	const prepare = t.db.prepare.bind(t.db)
+	const bounded = vi.spyOn(t.db, 'prepare').mockImplementation((sql) => {
+		if ((sql.match(/UNION ALL/g) ?? []).length >= 5)
+			throw new Error('too many terms in compound SELECT')
+		return prepare(sql)
+	})
 	await expect(
 		scanPinnedConnectionNameReferences(t.db, 'legacy-github'),
 	).resolves.toEqual([])
@@ -881,6 +1006,37 @@ test('moving legacy connections reseals their tokens, follows stable bindings, a
 			},
 		],
 	})
+	const batch = t.db.batch.bind(t.db)
+	const concurrentRefresh = vi
+		.spyOn(t.db, 'batch')
+		.mockImplementation(async (statements) => {
+			if (statements.length > 2) {
+				concurrentRefresh.mockRestore()
+				await t.db
+					.prepare(
+						'UPDATE user_integrations SET refresh_token_encrypted = NULL WHERE id = ?',
+					)
+					.bind('legacy-live')
+					.run()
+			}
+			return batch(statements)
+		})
+	await expect(
+		migratePinnedConnections({ ...migration, mode: 'apply', limit: 1 }),
+	).resolves.toMatchObject({
+		entries: [
+			{ status: 'blocked', reasons: ['connection_changed_or_refresh_active'] },
+		],
+	})
+	await persistIntegrationTokens({
+		env: t.env,
+		userId: fromOrg,
+		name: 'legacy-github',
+		accessToken: fixtureTokens.access_token,
+		refreshToken: fixtureTokens.refresh_token,
+		refreshPolicy: 'required',
+		audit: null,
+	})
 	await expect(
 		migratePinnedConnections({ ...migration, mode: 'apply' }),
 	).resolves.toMatchObject({
@@ -890,6 +1046,7 @@ test('moving legacy connections reseals their tokens, follows stable bindings, a
 	await expect(
 		migratePinnedConnections({ ...migration, mode: 'apply' }),
 	).resolves.toEqual({ entries: [], nextCursor: null })
+	bounded.mockRestore()
 	expect(
 		await t.db
 			.prepare(

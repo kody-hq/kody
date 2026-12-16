@@ -534,7 +534,7 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 					baseUrl: 'https://example.com',
 				} as McpCallerContext,
 				binding: 'run:google',
-				packageId: t.savedPackage.id,
+				packageId: 'key' in input ? t.savedPackage.id : null,
 				runNeeds: async () => new Map([[googleNeed.key, googleNeed]]),
 				...(asApp
 					? {
@@ -565,7 +565,22 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 	})
 	await expect(
 		open(ownerRequest, false, { name: google.integrationName }),
-	).rejects.toThrow(/credential/i)
+	).rejects.toMatchObject({ body: { code: 'credential_not_found' } })
+	await upsertGrant({
+		db: t.db,
+		orgId: t.acmeId,
+		resourceType: 'credential',
+		resourceId: google.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: t.people.bea.personId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: publisher,
+		audit: createTestOrgAuditWriter(),
+	})
+	await expect(
+		open(t.requestAs('bea', 'owner'), false, { name: google.integrationName }),
+	).resolves.toMatchObject(expected)
 })
 
 test('a publisher need never offers, accepts, or auto-resolves a personal MCP server', async () => {

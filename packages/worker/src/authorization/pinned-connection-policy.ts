@@ -1,3 +1,4 @@
+import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { grantSubjectMatchSql } from './grant-subjects.ts'
@@ -30,9 +31,10 @@ export async function loadPinnedConnectionPermissions(
 			personId,
 			boundOrgId: request.org.id,
 		})
-	const result = await db
-		.prepare(
-			`SELECT i.id, gp.permission
+	const read = () =>
+		db
+			.prepare(
+				`SELECT i.id, gp.permission
 		FROM user_integrations i
 		LEFT JOIN grants g ON g.org_id = i.user_id AND g.resource_id = i.id
 			AND g.resource_type = 'credential' AND g.deleted_at IS NULL
@@ -40,13 +42,19 @@ export async function loadPinnedConnectionPermissions(
 		LEFT JOIN grant_permissions gp ON gp.grant_id = g.id
 		WHERE i.user_id = ? AND i.member_connection = 1 AND i.deleted_at IS NULL
 			${credentialId === undefined ? '' : 'AND i.id = ?'}`,
-		)
-		.bind(
-			...(match ? match.binds : []),
-			request.org.id,
-			...(credentialId === undefined ? [] : [credentialId]),
-		)
-		.all<{ id: string; permission: string | null }>()
+			)
+			.bind(
+				...(match ? match.binds : []),
+				request.org.id,
+				...(credentialId === undefined ? [] : [credentialId]),
+			)
+			.all<{ id: string; permission: string | null }>()
+	let result: Awaited<ReturnType<typeof read>>
+	try {
+		result = await read()
+	} catch (cause) {
+		throw new AuthorizationUnavailableError({ cause })
+	}
 	const permissions = new Map<string, Set<string>>()
 	for (const row of result.results ?? []) {
 		const allowed = permissions.get(row.id) ?? new Set<string>()

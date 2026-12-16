@@ -74,7 +74,7 @@ const handWrittenSubjectMatches: Record<
 			'Exact subject identity: upsert dedupe and the list filter bind one subject type; listGrants keeps profile grants out of person listings.',
 	},
 	'integrations/pinned-connection-grants.ts': {
-		count: 1,
+		count: 2,
 		reason:
 			'Exact subject identity: dedupes the pinned owner grant, including past grants.',
 	},
