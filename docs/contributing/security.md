@@ -41,14 +41,22 @@ cross-cutting review:
 8. **Untrusted markdown uses the safe renderer only**
    (`start/components/markdown-view.tsx`, JSX from an allowlist of TanStack
    Markdown nodes). Never an HTML string, `innerHTML` or markdown-to-HTML.
-   - Raw HTML renders as escaped text. Only first-party guides may emit
-     allowlisted `<details>`/`<summary>` and `> [!TIP]` callouts.
+   - Raw HTML (block and inline) passes through a strict allowlist HTML-to-JSX
+     sanitizer (`start/components/markdown-html.tsx`) allowing GitHub-style
+     formatting, demoted headings, links, images, tables, details/summary,
+     lists, and safe `align`/`width`/`height` attributes. Scripts, styles, event
+     handlers, iframes, forms, objects, embeds, svg/math, and unsafe URLs are
+     stripped. Only first-party guides may emit `> [!TIP]` callouts,
+     `> [!WATCH]` embeds, `> [!DIAGRAM]` figures, and standalone section
+     anchors.
    - Links: absolute `http:`/`https:`/`mailto:` only; `/@...` and
      `/packages/...` paths are refused on any host, so READMEs never point at
-     hosted package endpoints.
+     hosted package endpoints. External links carry
+     `rel="noopener noreferrer nofollow ugc"`.
    - `<img>` only for in-repo relative paths rewritten to that package's
      first-party `/assets/` route (published or pinned bytes, sniffed type,
-     size-capped) when viewing that same commit. Other URLs stay links.
+     size-capped) when viewing that same commit, or safe raster `data:image/*`
+     URLs (no SVG). Other URLs stay links.
 9. **Package code never receives first-party credentials or runs on the app
    origin in production.** `createPackageCodeRequest`
    (`app/handlers/package-app.ts`) strips `Cookie`, `Authorization`,

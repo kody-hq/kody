@@ -744,6 +744,56 @@ export default async function main(input) {
 	expect(html).toContain('picker_mail')
 	expect(html).not.toContain('local-fixture-key')
 	await expect(page.getByTestId('credential-approval-approve')).toBeEnabled()
+
+	await page.goto(
+		`/connect/credential?kind=secret&kindMode=required&name=alternate_mail&provider=resend&org=${user.username}`,
+	)
+	await waitForClientHydration(page)
+	await page.getByLabel('Value', { exact: true }).fill('alternate-fixture-key')
+	await page.getByTestId('connect-credential-save').click()
+	await expect(page.getByTestId('connect-credential-saved')).toContainText(
+		'alternate_mail is saved',
+	)
+	await page.goto(`/@${user.username}/${kodyId}/mappings`)
+	await waitForClientHydration(page)
+	const banner = page.getByTestId('package-credentials-incomplete')
+	const row = page.getByTestId('package-mapping-mail')
+	const picker = row.getByRole('combobox', {
+		name: 'Credential for mail in your default',
+	})
+	const screenshotDir = process.env.KODY_E2E_SCREENSHOT_DIR
+	await expect(banner).toContainText('1 mapping needs attention')
+	if (screenshotDir)
+		await banner.screenshot({ path: `${screenshotDir}/banner.png` })
+	await banner.getByRole('link', { name: 'Go to mail mapping' }).click()
+	await expect(page).toHaveURL(/#package-mapping-mail$/)
+	await expect(picker).toBeInViewport()
+	await expect(picker.locator('option')).toHaveCount(3)
+	await expect(picker.getByRole('option', { name: 'picker_mail' })).toHaveCount(
+		1,
+	)
+	await expect(
+		picker.getByRole('option', { name: 'alternate_mail' }),
+	).toHaveCount(1)
+	if (screenshotDir)
+		await row.screenshot({ path: `${screenshotDir}/before-choice.png` })
+	await picker.selectOption({ label: 'picker_mail' })
+	await row.getByRole('button', { name: 'Save mapping' }).click()
+	await expect(banner).toHaveCount(0)
+	await expect(row.locator('dd').last()).toContainText('picker_mail')
+	if (screenshotDir)
+		await row.screenshot({ path: `${screenshotDir}/after-choice.png` })
+	await page.reload()
+	await waitForClientHydration(page)
+	await expect(banner).toHaveCount(0)
+	await expect(row.locator('dd').last()).toContainText('picker_mail')
+	await row
+		.getByRole('button', { name: 'Change your default for mail' })
+		.click()
+	await expect(editor.getByRole('radio', { name: 'picker_mail' })).toBeChecked()
+	await editor.getByRole('radio', { name: 'alternate_mail' }).check()
+	await editor.getByRole('button', { name: 'Save mapping' }).click()
+	await expect(row.locator('dd').last()).toContainText('alternate_mail')
 })
 
 test('the access summary reflects a save before the credential refresh finishes', async ({
