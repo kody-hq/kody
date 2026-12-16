@@ -805,7 +805,6 @@ function renderHtmlNode(
 
 		if (rawSrc && context.blogImages && isBlogImagePath(rawSrc)) {
 			const imgProps = {
-				src: publicAsset(rawSrc),
 				title,
 				width,
 				height,
@@ -814,41 +813,62 @@ function renderHtmlNode(
 				...(align ? { 'data-markdown-align': align } : {}),
 			}
 			return align ? (
-				<img key={key} {...imgProps} alt={alt} css={alignCss[align]} />
+				<img
+					key={key}
+					src={publicAsset(rawSrc)}
+					alt={alt}
+					{...imgProps}
+					css={alignCss[align]}
+				/>
 			) : (
-				<img key={key} {...imgProps} alt={alt} />
+				<img key={key} src={publicAsset(rawSrc)} alt={alt} {...imgProps} />
 			)
 		}
 
 		const resolvedAssetSrc = rawSrc ? context.resolveImageSrc(rawSrc) : null
 		if (resolvedAssetSrc) {
 			const imgProps = {
-				src: publicAsset(resolvedAssetSrc),
 				title,
 				width,
 				height,
 				...(align ? { 'data-markdown-align': align } : {}),
 			}
 			return align ? (
-				<img key={key} {...imgProps} alt={alt} css={alignCss[align]} />
+				<img
+					key={key}
+					src={publicAsset(resolvedAssetSrc)}
+					alt={alt}
+					{...imgProps}
+					css={alignCss[align]}
+				/>
 			) : (
-				<img key={key} {...imgProps} alt={alt} />
+				<img
+					key={key}
+					src={publicAsset(resolvedAssetSrc)}
+					alt={alt}
+					{...imgProps}
+				/>
 			)
 		}
 
 		const safeDataSrc = rawSrc ? sanitizeSafeRasterDataImageUrl(rawSrc) : null
 		if (safeDataSrc) {
 			const imgProps = {
-				src: safeDataSrc,
 				title,
 				width,
 				height,
 				...(align ? { 'data-markdown-align': align } : {}),
 			}
 			return align ? (
-				<img key={key} {...imgProps} alt={alt} css={alignCss[align]} />
+				<img
+					key={key}
+					src={safeDataSrc}
+					alt={alt}
+					{...imgProps}
+					css={alignCss[align]}
+				/>
 			) : (
-				<img key={key} {...imgProps} alt={alt} />
+				<img key={key} src={safeDataSrc} alt={alt} {...imgProps} />
 			)
 		}
 
