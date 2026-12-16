@@ -30,7 +30,10 @@ import {
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { offboardOrgMember } from '#worker/orgs/offboarding.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import { consoleWarn } from '#worker/test-support/console-spies.ts'
+import {
+	consoleWarn,
+	silenceExpectedConsoleErrors,
+} from '#worker/test-support/console-spies.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import {
 	createAuditTestDb,
@@ -302,6 +305,80 @@ test('a member connects through the org app and owns the credential in that org'
 	// Reconnecting refreshes the same connection.
 	const again = await t.connect('ann', t.orgs.acme)
 	expect(again).toMatchObject({ ok: true, credentialId: saved.credentialId })
+})
+
+test('reconnect repairs a missing creator grant without restoring a revoked grant', async () => {
+	const t = await setup()
+	const orgId = t.orgs.acme.id
+	silenceExpectedConsoleErrors(['Failed to enqueue org audit outbox row:'])
+	await t.db
+		.prepare(`CREATE TRIGGER fail_credential_created_audit
+		BEFORE INSERT ON org_audit_outbox
+		WHEN json_extract(NEW.payload_json, '$.action') = 'credential.created'
+		BEGIN SELECT RAISE(ABORT, 'fixture audit enqueue failure'); END`)
+		.run()
+	await expect(t.connect('ann', t.orgs.acme)).rejects.toThrow(
+		'fixture audit enqueue failure',
+	)
+	await t.db.prepare('DROP TRIGGER fail_credential_created_audit').run()
+	const row = await t.db
+		.prepare('SELECT id FROM user_integrations WHERE user_id = ?')
+		.bind(orgId)
+		.first<{ id: string }>()
+	if (!row) throw new Error('Expected the saved connection')
+	const readGrant = () =>
+		t.db
+			.prepare(
+				'SELECT id, deleted_at FROM grants WHERE org_id = ? AND resource_id = ?',
+			)
+			.bind(orgId, row.id)
+			.first<{ id: string; deleted_at: string | null }>()
+	expect(await readGrant()).toBeNull()
+
+	await t.db
+		.prepare(`CREATE TRIGGER fail_creator_grant BEFORE INSERT ON grants
+		BEGIN SELECT RAISE(ABORT, 'fixture grant failure'); END`)
+		.run()
+	await expect(t.connect('ann', t.orgs.acme)).rejects.toThrow(
+		'fixture grant failure',
+	)
+	await t.db.prepare('DROP TRIGGER fail_creator_grant').run()
+
+	await expect(t.connect('ann', t.orgs.acme)).resolves.toMatchObject({
+		ok: true,
+		credentialId: row.id,
+	})
+	const grant = await readGrant()
+	if (!grant) throw new Error('Expected the repaired creator grant')
+	const permissions = await loadPinnedConnectionPermissions(
+		t.db,
+		t.as('ann', t.orgs.acme, 'member').callerContext.request!,
+		row.id,
+	)
+	expect(permissions.get(row.id)).toEqual(
+		new Set([
+			'integration:use',
+			'integration:read',
+			'integration:write',
+			'integration:delete',
+			'integration:manage_access',
+		]),
+	)
+	await t.db
+		.prepare('UPDATE grants SET deleted_at = ? WHERE id = ?')
+		.bind(now, grant.id)
+		.run()
+	await expect(t.connect('ann', t.orgs.acme)).resolves.toMatchObject({
+		ok: true,
+		credentialId: row.id,
+	})
+	const { results } = await t.db
+		.prepare(
+			'SELECT id, deleted_at FROM grants WHERE org_id = ? AND resource_id = ?',
+		)
+		.bind(orgId, row.id)
+		.all()
+	expect(results).toEqual([{ id: grant.id, deleted_at: now }])
 })
 
 test('save refuses an app from a different org even when the caller belongs to both', async () => {

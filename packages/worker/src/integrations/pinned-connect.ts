@@ -361,6 +361,7 @@ export async function savePinnedConnection(input: {
 			},
 		})
 	}
+	let checkingCreatorGrant = false
 	try {
 		const liveBinding = await loadLiveOrgBindingForOrg(
 			db,
@@ -370,19 +371,20 @@ export async function savePinnedConnection(input: {
 		if (!liveBinding?.role) {
 			throw new Error('The member no longer belongs to this organization.')
 		}
-		if (!existing) {
-			const outcome = await grantPinnedConnectionCreatorManage({
-				db,
-				orgId: target.orgId,
-				personId: target.personId,
-				credentialId,
-				audit,
-			})
-			if (outcome === 'ineligible') {
-				throw new Error('The member or connection is no longer eligible.')
-			}
+		checkingCreatorGrant = true
+		const outcome = await grantPinnedConnectionCreatorManage({
+			db,
+			orgId: target.orgId,
+			personId: target.personId,
+			credentialId,
+			audit,
+		})
+		checkingCreatorGrant = false
+		if (outcome === 'ineligible') {
+			throw new Error('The member or connection is no longer eligible.')
 		}
 	} catch (error) {
+		if (existing && checkingCreatorGrant) throw error
 		// The binding ended mid-connect: nothing pinned outlives it.
 		const orphaned = await listPinnedConnectionsForOrg({
 			db,
