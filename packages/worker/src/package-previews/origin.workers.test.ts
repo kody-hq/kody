@@ -258,6 +258,7 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 	expect((await hosted('/'))?.status).toBe(403)
 	const realFetch = globalThis.fetch
 	const dispatchGate = Promise.withResolvers<void>()
+	let dispatchGateReached = false
 	const deferredFetch = vi.fn()
 	const upstream = vi.fn(
 		async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -268,7 +269,10 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 				'Bearer test-access-token',
 			)
 			const path = new URL(request.url).pathname
-			if (path === '/v1/dispatch-gate') await dispatchGate.promise
+			if (path === '/v1/dispatch-gate') {
+				dispatchGateReached = true
+				await dispatchGate.promise
+			}
 			if (path === '/v1/dispatch-deferred') deferredFetch()
 			return new Response(path)
 		},
@@ -343,7 +347,15 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 		})
 		dispatchGate.resolve()
 		expect(dispatched).toMatchObject({ status: 'success', result: 'scheduled' })
-		await expect.poll(() => deferredFetch.mock.calls.length).toBe(1)
+		await expect
+			.poll(
+				() => ({
+					dispatchGateReached,
+					deferredCalls: deferredFetch.mock.calls.length,
+				}),
+				{ timeout: 10_000 },
+			)
+			.toEqual({ dispatchGateReached: true, deferredCalls: 1 })
 		const upgrade = await connect()
 		expect(upgrade?.status).toBe(101)
 		const socket = upgrade!.webSocket!
@@ -393,6 +405,7 @@ test('approved prod preview authenticates hosted fetches and runs realtime until
 			socket.close()
 		}
 	} finally {
+		dispatchGate.resolve()
 		vi.unstubAllGlobals()
 	}
 })
