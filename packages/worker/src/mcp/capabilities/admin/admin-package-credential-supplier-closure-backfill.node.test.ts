@@ -46,7 +46,6 @@ function setupBackfill() {
 			),
 		)
 	}
-	db.exec('PRAGMA query_only = ON')
 	const { kv, store } = createMemoryKvNamespace()
 	const put = vi.spyOn(kv, 'put')
 	const remove = vi.spyOn(kv, 'delete')
