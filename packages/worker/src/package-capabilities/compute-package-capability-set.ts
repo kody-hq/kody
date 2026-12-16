@@ -10,6 +10,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listSecrets } from '#worker/secrets/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
+	listOrgPackageBoundCredentials,
 	listOrgReachableCredentials,
 	liveUsableCredentials,
 	resolveNeedCandidates,
@@ -201,21 +202,38 @@ export async function computePackageCapabilitySet(input: {
 		manifestFields: [] as Array<DeclaredManifestField>,
 	}
 	const viaRoot = [input.packageKodyId]
-	const reachableByPackage = new Map<string, Promise<Array<UsableCredential>>>()
-	const loadReachableCredentials = (packageId: string) => {
-		const existing = reachableByPackage.get(packageId)
-		if (existing) return existing
-		const next = (
-			input.transferProjection?.loadCredentials(packageId) ??
-			listOrgReachableCredentials({
+	const now = new Date()
+	let sharedCandidates: Promise<CredentialCandidateIndex> | undefined
+	let userSecrets: ReturnType<typeof listSecrets> | undefined
+	const loadUserSecrets = () =>
+		(userSecrets ??= (input.transferProjection?.loadSecrets ?? listSecrets)({
+			env: input.env,
+			userId: input.ownerUserId,
+			scope: 'user',
+		}))
+	const loadReachableCredentials = async (packageId: string) => {
+		if (input.transferProjection) {
+			return [
+				indexLiveCredentialCandidates(
+					await input.transferProjection.loadCredentials(packageId),
+				),
+			]
+		}
+		sharedCandidates ??= listOrgReachableCredentials({
+			db: input.env.APP_DB,
+			orgId: input.ownerUserId,
+			actorPersonId: input.actorPersonId,
+			now,
+		}).then(indexLiveCredentialCandidates)
+		return await Promise.all([
+			sharedCandidates,
+			listOrgPackageBoundCredentials({
 				db: input.env.APP_DB,
 				orgId: input.ownerUserId,
 				packageId,
-				actorPersonId: input.actorPersonId,
-			})
-		).then(liveUsableCredentials)
-		reachableByPackage.set(packageId, next)
-		return next
+				now,
+			}).then(indexLiveCredentialCandidates),
+		])
 	}
 
 	const rootManifest =
@@ -280,6 +298,7 @@ export async function computePackageCapabilitySet(input: {
 		entries,
 		declarations,
 		loadReachableCredentials,
+		loadUserSecrets,
 
 		needs: rootNeeds,
 		loadedManifest: rootManifest,
@@ -343,6 +362,7 @@ export async function computePackageCapabilitySet(input: {
 			entries,
 			declarations,
 			loadReachableCredentials,
+			loadUserSecrets,
 
 			...(input.transferProjection
 				? {
@@ -792,6 +812,26 @@ async function appendAnonymousRealtimeEntry(input: {
 	})
 }
 
+type CredentialCandidateIndex = ReturnType<typeof indexLiveCredentialCandidates>
+
+function indexLiveCredentialCandidates(credentials: Array<UsableCredential>) {
+	const byId = new Map<string, UsableCredential>()
+	const byProvider = new Map<string, Array<UsableCredential>>()
+	const providerlessPackageKeys = new Map<string, Array<UsableCredential>>()
+	for (const credential of liveUsableCredentials(credentials)) {
+		byId.set(credential.id, credential)
+		const index =
+			credential.provider === null ? providerlessPackageKeys : byProvider
+		const key =
+			credential.provider ?? (credential.packageId ? credential.name : null)
+		if (key === null) continue
+		let matches = index.get(key)
+		if (!matches) index.set(key, (matches = []))
+		matches.push(credential)
+	}
+	return { byId, byProvider, providerlessPackageKeys }
+}
+
 async function appendPackageCapabilityEntries(input: {
 	env: Env
 	ownerUserId: OwnerId
@@ -806,7 +846,8 @@ async function appendPackageCapabilityEntries(input: {
 	}
 	loadReachableCredentials: (
 		packageId: string,
-	) => Promise<Array<UsableCredential>>
+	) => Promise<Array<CredentialCandidateIndex>>
+	loadUserSecrets: () => ReturnType<typeof listSecrets>
 
 	/** Needs beyond the package's own manifest (the root's published closure). */
 	needs?: ReadonlyArray<CredentialNeed>
@@ -882,11 +923,7 @@ async function appendPackageCapabilityEntries(input: {
 	}
 
 	const [userSecrets, packageSecrets] = await Promise.all([
-		(input.loadSecrets ?? listSecrets)({
-			env: input.env,
-			userId: input.ownerUserId,
-			scope: 'user',
-		}),
+		input.loadUserSecrets(),
 		(input.loadSecrets ?? listSecrets)({
 			env: input.env,
 			userId: input.ownerUserId,
@@ -941,9 +978,12 @@ async function appendPackageCapabilityEntries(input: {
 			packageId: input.packageId,
 		}),
 	])
-	const reachableById = new Map(
-		reachableCredentials.map((credential) => [credential.id, credential]),
-	)
+	const mappedIdsByNeed = new Map<string, Array<string>>()
+	for (const row of mappings) {
+		let ids = mappedIdsByNeed.get(row.needKey)
+		if (!ids) mappedIdsByNeed.set(row.needKey, (ids = []))
+		for (const id of row.credentialIds) ids.push(id)
+	}
 	// A credential visitors may use through a need is its own entry even when
 	// the package also reaches it another way, so the flag always reaches the
 	// fingerprint and the approval page.
@@ -964,14 +1004,19 @@ async function appendPackageCapabilityEntries(input: {
 		const forVisitors = need.ownerCredentialForVisitors === true
 		// A stored mapping (any layer) can point the need at a credential the
 		// provider match would not pick, so list those too.
-		const mapped = mappings
-			.filter((row) => row.needKey === need.key)
-			.flatMap((row) => row.credentialIds)
-			.flatMap((id) => {
-				const credential = reachableById.get(id)
-				return credential ? [credential] : []
-			})
-		const resolution = resolveNeedCandidates(need, reachableCredentials)
+		const mapped = (mappedIdsByNeed.get(need.key) ?? []).flatMap((id) => {
+			const credential = reachableCredentials
+				.findLast((index) => index.byId.has(id))
+				?.byId.get(id)
+			return credential ? [credential] : []
+		})
+		const resolution = resolveNeedCandidates(
+			need,
+			reachableCredentials.flatMap((index) => [
+				...(index.byProvider.get(need.provider) ?? []),
+				...(index.providerlessPackageKeys.get(need.key) ?? []),
+			]),
+		)
 		const fromResolution = resolution.autoPick
 			? [resolution.autoPick]
 			: resolution.candidates

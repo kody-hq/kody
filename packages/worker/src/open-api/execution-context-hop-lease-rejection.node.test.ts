@@ -21,6 +21,7 @@ import {
 } from '#worker/execution-contexts/hop-diagnostic.ts'
 import {
 	consoleInfo,
+	consoleWarn,
 	silenceExpectedConsoleWarns,
 } from '#worker/test-support/console-spies.ts'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
@@ -76,6 +77,7 @@ function signedHopRequest(input?: {
 	ecid?: string
 	runId?: string
 	omitSignature?: boolean
+	signedAt?: number
 	body?: unknown
 }) {
 	const headers = new Headers({
@@ -87,7 +89,7 @@ function signedHopRequest(input?: {
 			ecpSignatureHeader,
 			formatEcpSignatureHeader({
 				ec: input?.ecid ?? 'ec_test_1',
-				ts: Date.now(),
+				ts: input?.signedAt ?? Date.now(),
 				n: 'nonce_1',
 				s: 'c2ln',
 			}),
@@ -235,7 +237,6 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 	for (const code of [
 		'lease_ended',
 		'revoked',
-		'clock_skew',
 		'bad_signature',
 		'replay',
 	] as const) {
@@ -263,6 +264,39 @@ test('explicit session verdict rejection returns an actionable 401 ApiError and 
 			code,
 		)
 	}
+})
+
+test('an expired hop returns an actionable clock-skew 401 and logs its age without a Sentry error', async () => {
+	consoleWarn.mockImplementation(() => {})
+	mocks.authorizeRunCall.mockResolvedValueOnce({
+		ok: false,
+		code: 'clock_skew',
+	})
+
+	const response = await handleOpenApiRequest({
+		...authBase,
+		request: signedHopRequest({ signedAt: Date.now() - 67_000 }),
+	})
+
+	expect(response.status).toBe(401)
+	await expect(response.json()).resolves.toEqual({
+		error: {
+			code: 'execution_context_lease_invalid',
+			message: expect.stringContaining('sync the runner system clock'),
+			details: { reason: 'clock_skew' },
+		},
+	})
+	expect(consoleWarn).toHaveBeenCalledWith(
+		'execution-context-hop-clock-skew',
+		expect.objectContaining({
+			path: '/v1/capability-proxy/call',
+			signatureAgeAtRejectionMs: expect.any(Number),
+		}),
+	)
+	expect(
+		consoleWarn.mock.calls[0]?.[1].signatureAgeAtRejectionMs,
+	).toBeGreaterThanOrEqual(67_000)
+	expect(mocks.captureException).not.toHaveBeenCalled()
 })
 
 test('missing hop signature or disallowed route returns 401 without consuming Sentry quota', async () => {

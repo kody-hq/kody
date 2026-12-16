@@ -121,6 +121,7 @@ export async function ensureCommunityFlowSchema(db: D1Database) {
 			branch TEXT NOT NULL,
 			base_commit TEXT NOT NULL,
 			head_commit TEXT NOT NULL,
+			absorbed_upstream_commit TEXT,
 			title TEXT NOT NULL,
 			description TEXT NOT NULL DEFAULT '',
 			requested_by_user_id TEXT NOT NULL,

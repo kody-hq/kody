@@ -559,6 +559,22 @@ const routeDocumentHeads = {
 		'business',
 		'AI Agent Cloud for Business and Agencies | Kody',
 	),
+	internalTools: {
+		...publicPageHead(
+			'internal-tools',
+			'Internal Tools Built by AI Agents, Governed in One Place | Kody',
+			{
+				links: [
+					{
+						rel: 'stylesheet',
+						hrefPath: '/internal-tools.css',
+						sameOrigin: true,
+					},
+				],
+			},
+		),
+		description: publicOgPages['internal-tools'].ogDescription,
+	},
 	pricing: publicPageHead('pricing', 'Pricing'),
 	withTanStack: featurePageHead('with-tanstack', 'Kody + TanStack', 'tanstack'),
 	faq: publicPageHead('faq', 'FAQ'),

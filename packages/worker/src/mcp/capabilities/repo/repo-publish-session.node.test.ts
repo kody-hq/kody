@@ -25,6 +25,7 @@ const mockModule = vi.hoisted(() => ({
 	getEntitySourceByIdForUser: vi.fn(),
 	getRepoSessionById: vi.fn(),
 	absorbCommunityForkUpstream: vi.fn(),
+	validateCommunityForkPublishAbsorb: vi.fn(),
 	openPackageMergeRequest: vi.fn(),
 	getSavedPackageById: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
@@ -93,6 +94,8 @@ vi.mock('#worker/repo/repo-sessions.ts', () => ({
 vi.mock('#worker/community/service.ts', () => ({
 	absorbCommunityForkUpstream: (...args: Array<unknown>) =>
 		mockModule.absorbCommunityForkUpstream(...args),
+	validateCommunityForkPublishAbsorb: (...args: Array<unknown>) =>
+		mockModule.validateCommunityForkPublishAbsorb(...args),
 }))
 
 vi.mock(
@@ -147,6 +150,7 @@ function resetMocks() {
 		serving_commit: 'commit-1',
 	})
 	mockModule.absorbCommunityForkUpstream.mockResolvedValue(undefined)
+	mockModule.validateCommunityForkPublishAbsorb.mockResolvedValue(null)
 	mockModule.getSavedPackageById.mockResolvedValue({
 		id: 'package-1',
 		kodyId: 'demo',
@@ -903,6 +907,69 @@ test('repoPublishSession opens a request for protected package changes', async (
 	})
 	expect(result.message).toContain('merge request')
 	expect(result.message).toContain(`\n\n${credentialNotice}`)
+})
+
+test('repoPublishSession passes the validated upstream commit to the protected merge request', async () => {
+	resetMocks()
+	mockModule.validateCommunityForkPublishAbsorb.mockResolvedValue(
+		'upstream-pin',
+	)
+	mockModule.openPackageMergeRequest.mockResolvedValue({
+		id: 'mr-1',
+		absorbedUpstreamCommit: 'upstream-pin',
+	})
+	mockModule.repoSessionRpc.mockReturnValue({
+		getSessionInfo: vi.fn(async () => ({
+			entity_type: 'package',
+			source_id: 'source-1',
+		})),
+		publishSession: vi.fn(async () => ({
+			status: 'merge_request_ready',
+			sessionId: 'session-1',
+			pendingCommit: 'commit-1',
+			currentPublishedCommit: 'commit-1',
+			packageId: 'package-1',
+			branch: 'changes/session-1',
+			title: 'Changes from repo session',
+		})),
+	})
+
+	const result = await repoPublishSessionCapability.handler(
+		{ session_id: 'session-1', absorbed_upstream_commit: 'upstream-pin' },
+		createCtx(),
+	)
+
+	expect(result).toMatchObject({
+		status: 'merge_request_opened',
+		pending_commit: 'commit-1',
+		absorbed_upstream_commit: 'upstream-pin',
+	})
+	expect(result.message).toContain(
+		'Merging will record upstream commit upstream-pin as absorbed.',
+	)
+	expect(mockModule.openPackageMergeRequest).toHaveBeenCalledWith(
+		expect.objectContaining({ absorbedUpstreamCommit: 'upstream-pin' }),
+	)
+	expect(mockModule.absorbCommunityForkUpstream).not.toHaveBeenCalled()
+})
+
+test('repoPublishSession rejects an invalid upstream commit before pushing or opening a request', async () => {
+	resetMocks()
+	const error = new CommunityActionError(
+		'Commit is not in the listing history.',
+	)
+	mockModule.validateCommunityForkPublishAbsorb.mockRejectedValue(error)
+	const rpc = mockModule.repoSessionRpc()
+
+	await expect(
+		repoPublishSessionCapability.handler(
+			{ session_id: 'session-1', absorbed_upstream_commit: 'invalid-commit' },
+			createCtx(),
+		),
+	).rejects.toBe(error)
+
+	expect(rpc.publishSession).not.toHaveBeenCalled()
+	expect(mockModule.openPackageMergeRequest).not.toHaveBeenCalled()
 })
 
 test('repoPublishSession reports a compute-limit reset as a caller error naming the limit', async () => {

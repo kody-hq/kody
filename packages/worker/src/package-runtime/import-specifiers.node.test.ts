@@ -77,6 +77,26 @@ test('collectModuleImportNodes parses once for literal and dynamic import sites'
 	parseSpy.mockRestore()
 })
 
+test('plain JS import scanning preserves namespace exports and dynamic source spans', async () => {
+	const source = [
+		'#!/usr/bin/env node',
+		'export * as helpers from "./helpers.js"',
+		'void import(("./lazy.js"))',
+		'void import((specifier))',
+		'void /import("not-a-module")/',
+	].join('\n')
+	const result = await collectModuleImportNodes(source, { filePath: 'app.js' })
+	expect(result.literalImports.map(({ specifier }) => specifier)).toEqual([
+		'./helpers.js',
+		'./lazy.js',
+	])
+	expect(
+		result.dynamicImportExpressions.map(({ sourceStart, sourceEnd }) =>
+			source.slice(sourceStart, sourceEnd),
+		),
+	).toEqual(['"./lazy.js"', 'specifier'])
+})
+
 test('dynamic import() with TS assertion or static template stays literal', async () => {
 	const cases: Array<{ source: string; specifier: string }> = [
 		{

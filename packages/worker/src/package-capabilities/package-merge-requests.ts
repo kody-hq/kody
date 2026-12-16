@@ -870,6 +870,7 @@ export async function openPackageMergeRequest(input: {
 	description?: string
 	codemodId?: string | null
 	baseCommit?: string | null
+	absorbedUpstreamCommit?: string
 }) {
 	const access = await loadPackageAccess({
 		...input,
@@ -903,6 +904,9 @@ export async function openPackageMergeRequest(input: {
 		branch,
 		baseCommit: input.baseCommit ?? git.head.commit,
 		headCommit: branchHead,
+		...(input.absorbedUpstreamCommit && {
+			absorbedUpstreamCommit: input.absorbedUpstreamCommit,
+		}),
 		title: input.title.trim(),
 		description: input.description?.trim() ?? '',
 		requestedByUserId: input.actorUserId,
@@ -1317,7 +1321,7 @@ export async function mergePackageMergeRequest(input: {
 	expectedHeadCommit: string
 	expectedBaseCommit: string
 	credentialNeedsApproved?: boolean
-}): Promise<PackageMergeRequestResult> {
+}): Promise<PackageMergeRequestResult & { upstream_absorb_warning?: string }> {
 	const access = await loadPackageAccess({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
@@ -1405,34 +1409,52 @@ export async function mergePackageMergeRequest(input: {
 			}),
 	)
 	if (result.status === 'merged') {
+		let upstreamAbsorbWarning: string | undefined
 		if (
 			input.via === 'website' &&
-			isSavedPackageLocked(access.savedPackage.lockedAt)
+			(request.absorbedUpstreamCommit ||
+				isSavedPackageLocked(access.savedPackage.lockedAt))
 		) {
 			try {
-				const fork = await getCommunityForkByForkedPackageId(input.env.APP_DB, {
-					forkerUserId: input.ownerUserId,
-					forkedPackageId: request.packageId,
-				})
-				if (fork?.listingId) {
-					const listing = await getCommunityListingById(input.env.APP_DB, {
-						listingId: fork.listingId,
-						includeDelisted: false,
+				if (request.absorbedUpstreamCommit) {
+					await absorbCommunityForkUpstream({
+						env: input.env,
+						userId: input.ownerUserId as OwnerId,
+						packageId: request.packageId,
+						originCommit: request.absorbedUpstreamCommit,
+						publishedRevision: {
+							sourceId: git.source.id,
+							commit: result.merged_commit,
+						},
 					})
-					if (listing) {
-						const ancestry = await checkSourceRepoCommitAncestry({
-							env: input.env,
-							repoId: git.source.repo_id,
-							ancestor: listing.pinnedCommit,
-							descendant: result.merged_commit,
+				} else {
+					const fork = await getCommunityForkByForkedPackageId(
+						input.env.APP_DB,
+						{
+							forkerUserId: input.ownerUserId,
+							forkedPackageId: request.packageId,
+						},
+					)
+					if (fork?.listingId) {
+						const listing = await getCommunityListingById(input.env.APP_DB, {
+							listingId: fork.listingId,
+							includeDelisted: false,
 						})
-						if (ancestry.isAncestor) {
-							await absorbCommunityForkUpstream({
+						if (listing) {
+							const ancestry = await checkSourceRepoCommitAncestry({
 								env: input.env,
-								userId: input.ownerUserId as OwnerId,
-								packageId: request.packageId,
-								originCommit: listing.pinnedCommit,
+								repoId: git.source.repo_id,
+								ancestor: listing.pinnedCommit,
+								descendant: result.merged_commit,
 							})
+							if (ancestry.isAncestor) {
+								await absorbCommunityForkUpstream({
+									env: input.env,
+									userId: input.ownerUserId as OwnerId,
+									packageId: request.packageId,
+									originCommit: listing.pinnedCommit,
+								})
+							}
 						}
 					}
 				}
@@ -1441,6 +1463,9 @@ export async function mergePackageMergeRequest(input: {
 					'acknowledge-community-fork-upstream-after-merge',
 					error,
 				)
+				if (request.absorbedUpstreamCommit) {
+					upstreamAbsorbWarning = `Upstream commit ${request.absorbedUpstreamCommit} was not recorded as absorbed. If it is still valid, you can absorb it separately with repoPublishSession and absorbed_upstream_commit.`
+				}
 			}
 		}
 		await resolvePackageMergeRequest(input.env.APP_DB, {
@@ -1475,6 +1500,9 @@ export async function mergePackageMergeRequest(input: {
 				event: 'merged',
 				actorUserId: input.mergerUserId,
 			})
+		}
+		if (upstreamAbsorbWarning) {
+			return { ...result, upstream_absorb_warning: upstreamAbsorbWarning }
 		}
 	}
 	return result

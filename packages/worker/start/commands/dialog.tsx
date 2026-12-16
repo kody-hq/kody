@@ -1,20 +1,28 @@
 /** @jsxImportSource @emotion/react */
 import { Inline, stackCss } from '../components/layout.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
-import { useCallback, useId, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useId, useRef, useState } from 'react'
 import { useHotkeys, formatForDisplay } from '@tanstack/react-hotkeys'
 import { useRouter } from '@tanstack/react-router'
-import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useJobCommands } from './job-commands.ts'
 import type { SessionInfo } from '#client/session.ts'
-import { searchCommands } from '#start/server/command-search'
+import {
+	searchCommands,
+	searchCommunityCommands,
+} from '#start/server/command-search'
 import { toast } from '#client/toast.ts'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { renderIcon } from '../components/icon.tsx'
 import { appHotkeys, menuResultDigits } from './hotkeys.ts'
 import { commandCatalog } from './catalog.ts'
 import { rankCommands, parseCommandQuery, type Command } from './model.ts'
-import { readCommandHistory, saveCommandHistory } from './preferences.ts'
+import {
+	readCommandHistory,
+	readIncludeCommunityPackages,
+	saveCommandHistory,
+	saveIncludeCommunityPackages,
+} from './preferences.ts'
 import {
 	dialogCss,
 	rowCss,
@@ -67,6 +75,9 @@ export function CommandDialog({
 	const historyKey = `kody:commands:v1:${session?.username ?? 'public'}`
 	const [history, setHistory] = useState(() => readCommandHistory(historyKey))
 	const [favorites, setFavorites] = useState(false)
+	const [includeCommunity, setIncludeCommunity] = useState(
+		() => !session || readIncludeCommunityPackages(session.username),
+	)
 	const historyRef = useRef(history)
 	const parsed = parseCommandQuery(query)
 	const parsedDebounced = parseCommandQuery(debounced)
@@ -140,12 +151,41 @@ export function CommandDialog({
 			}
 		}),
 	})
+	const showCommunity = Boolean(
+		session &&
+		!scopeLabel &&
+		includeCommunity &&
+		parsed.text &&
+		!parsed.commandsOnly &&
+		(!parsed.kind || parsed.kind === 'repository') &&
+		query === debounced,
+	)
+	const community = useQuery({
+		queryKey: [
+			'community-command-search',
+			session?.username,
+			parsedDebounced.text,
+		],
+		queryFn: ({ signal }) =>
+			searchCommunityCommands({
+				data: { query: parsedDebounced.text },
+				signal,
+			}),
+		enabled: showCommunity,
+		gcTime: 60_000,
+		retry: false,
+	})
 	const loading =
 		!scopeLabel &&
-		(query !== debounced || searches.some((search) => search.isFetching))
+		(query !== debounced ||
+			searches.some((search) => search.isFetching) ||
+			(showCommunity && community.isFetching))
 	const failures = scopeLabel
 		? []
-		: searches.flatMap((search, i) => (search.isError ? [kinds[i]] : []))
+		: [
+				...searches.flatMap((search, i) => (search.isError ? [kinds[i]] : [])),
+				...(showCommunity && community.isError ? ['Community packages'] : []),
+			]
 	const catalog = commandCatalog(session, slug, pathname)
 	const copyPage: Command = {
 		id: 'copy-page',
@@ -211,9 +251,16 @@ export function CommandDialog({
 		query,
 		history,
 	)
-	const results = (
+	const workspaceResults = (
 		favorites ? ranked.filter((command) => history[command.id]?.pinned) : ranked
 	).slice(0, 60)
+	const communityResults =
+		showCommunity && community.isSuccess && !community.isFetching
+			? community.data.filter(
+					(command) => !favorites || history[command.id]?.pinned,
+				)
+			: []
+	const results = [...workspaceResults, ...communityResults]
 	const selected = selectionId
 		? results.find((command) => command.id === selectionId)
 		: results[Math.min(index, Math.max(0, results.length - 1))]
@@ -609,6 +656,22 @@ export function CommandDialog({
 								>
 									Commands
 								</Button>
+								{session && !scopeLabel ? (
+									<Button
+										variant="secondary"
+										size="xs"
+										css={pressedCss}
+										aria-pressed={includeCommunity}
+										onClick={() => {
+											const next = !includeCommunity
+											setIncludeCommunity(next)
+											saveIncludeCommunityPackages(session.username, next)
+											resetSelection()
+										}}
+									>
+										Community packages
+									</Button>
+								) : null}
 							</>
 						)}
 						<span
@@ -636,78 +699,86 @@ export function CommandDialog({
 							padding: spacing.sm,
 						}}
 					>
-						{rows.map((command, i) => (
-							<div
-								key={command.id}
-								id={`${id}-${i}`}
-								role="option"
-								tabIndex={-1}
-								aria-selected={active?.id === command.id}
-								ref={active?.id === command.id ? scrollIntoNearest : undefined}
-								css={rowCss}
-								onMouseMove={() => selectIndex(i)}
-								onClick={() => void execute(command)}
-							>
-								<span
-									css={{
-										display: 'grid',
-										placeItems: 'center',
-										width: 34,
-										height: 34,
-										border: `1px solid ${colors.border}`,
-										borderRadius: 8,
-										flexShrink: 0,
-									}}
+						{renderResultGroups(
+							rows.map((command, i) => (
+								<div
+									key={command.id}
+									id={`${id}-${i}`}
+									role="option"
+									tabIndex={-1}
+									aria-selected={active?.id === command.id}
+									ref={
+										active?.id === command.id ? scrollIntoNearest : undefined
+									}
+									css={rowCss}
+									onMouseMove={() => selectIndex(i)}
+									onClick={() => void execute(command)}
 								>
-									{renderIcon(command.icon, { size: '17px' })}
-								</span>
-								<span css={{ minWidth: 0, flex: 1 }}>
 									<span
 										css={{
-											display: 'block',
-											fontWeight: 550,
-											overflowWrap: 'anywhere',
+											display: 'grid',
+											placeItems: 'center',
+											width: 34,
+											height: 34,
+											border: `1px solid ${colors.border}`,
+											borderRadius: 8,
+											flexShrink: 0,
 										}}
 									>
-										{command.title}
-										{history[command.id]?.pinned ? (
-											<span
-												aria-label="Favorite"
-												css={{ marginLeft: spacing.sm, color: colors.primary }}
-											>
-												★
-											</span>
-										) : null}
+										{renderIcon(command.icon, { size: '17px' })}
 									</span>
-									<span
-										css={{
-											display: 'block',
-											overflow: 'hidden',
-											textOverflow: 'ellipsis',
-											whiteSpace: 'nowrap',
-											fontSize: 12,
-											color: colors.textMuted,
-										}}
-									>
-										{command.subtitle ?? command.href ?? ''}
+									<span css={{ minWidth: 0, flex: 1 }}>
+										<span
+											css={{
+												display: 'block',
+												fontWeight: 550,
+												overflowWrap: 'anywhere',
+											}}
+										>
+											{command.title}
+											{history[command.id]?.pinned ? (
+												<span
+													aria-label="Favorite"
+													css={{
+														marginLeft: spacing.sm,
+														color: colors.primary,
+													}}
+												>
+													★
+												</span>
+											) : null}
+										</span>
+										<span
+											css={{
+												display: 'block',
+												overflow: 'hidden',
+												textOverflow: 'ellipsis',
+												whiteSpace: 'nowrap',
+												fontSize: 12,
+												color: colors.textMuted,
+											}}
+										>
+											{command.subtitle ?? command.href ?? ''}
+										</span>
 									</span>
-								</span>
-								<span css={{ fontSize: 11, color: colors.textMuted }}>
-									{command.kind}
-								</span>
-								{i < 9 ? (
-									<kbd
-										css={{
-											fontSize: 11,
-											color: colors.textMuted,
-											minWidth: 24,
-										}}
-									>
-										{`${formatForDisplay('Mod+1').slice(0, -1)}${i + 1}`}
-									</kbd>
-								) : null}
-							</div>
-						))}
+									<span css={{ fontSize: 11, color: colors.textMuted }}>
+										{command.kind}
+									</span>
+									{i < 9 ? (
+										<kbd
+											css={{
+												fontSize: 11,
+												color: colors.textMuted,
+												minWidth: 24,
+											}}
+										>
+											{`${formatForDisplay('Mod+1').slice(0, -1)}${i + 1}`}
+										</kbd>
+									) : null}
+								</div>
+							)),
+							actions ? rows.length : workspaceResults.length,
+						)}
 						{rows.length === 0 ? (
 							<p css={{ padding: spacing.lg, color: colors.textMuted }}>
 								{favorites
@@ -776,6 +847,7 @@ export function CommandDialog({
 						onClick={() => {
 							for (const search of searches)
 								if (search.isError) void search.refetch()
+							if (showCommunity && community.isError) void community.refetch()
 						}}
 					>
 						Retry
@@ -783,6 +855,30 @@ export function CommandDialog({
 				</div>
 			) : null}
 		</dialog>
+	)
+}
+
+function renderResultGroups(options: Array<ReactNode>, workspaceCount: number) {
+	if (options.length === workspaceCount) return options
+	return (
+		<>
+			{options.slice(0, workspaceCount)}
+			<div role="group" aria-label="Community">
+				<div
+					aria-hidden="true"
+					css={{
+						padding: `${spacing.sm} ${spacing.md}`,
+						borderTop: `1px solid ${colors.border}`,
+						color: colors.textMuted,
+						fontSize: 12,
+						fontWeight: 600,
+					}}
+				>
+					Community
+				</div>
+				{options.slice(workspaceCount)}
+			</div>
+		</>
 	)
 }
 

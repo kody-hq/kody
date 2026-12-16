@@ -468,6 +468,24 @@ export async function listOrgReachableCredentials(input: {
 	return credentials
 }
 
+export async function listOrgPackageBoundCredentials(input: {
+	db: D1Database
+	orgId: OwnerId
+	packageId: string
+	now: Date
+}): Promise<Array<UsableCredential>> {
+	const now = input.now.toISOString()
+	const rows = await loadRows({
+		db: input.db,
+		ownerId: input.orgId,
+		ids: null,
+		now,
+		secretScope: { includeUserScope: false, packageIds: [input.packageId] },
+		families: ['secret'],
+	})
+	return rows.map((row) => toUsable(row, 'org', now))
+}
+
 /**
  * Usable-credential lists for one `RequestContext` share one D1 load of org
  * rows, personal grants, and MCP server settings (KODY-AZ concurrent opens;

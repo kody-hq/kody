@@ -186,6 +186,15 @@ export const publicOgPages = {
 			'Give your teams and AI agents a shared home for tools, data, and automations. Run work across departments and client organizations with clear ownership.',
 		path: '/for/business',
 	},
+	'internal-tools': {
+		imageTitle: 'Internal tools,\nwithout the chaos',
+		imageSubtitle:
+			'One home for the tools your agents build: hosted apps, hidden credentials, and real access control.',
+		ogTitle: 'Internal Tools Built by AI Agents, Governed in One Place | Kody',
+		ogDescription:
+			'Developers and everyone else are building internal tools with AI agents. Kody hosts them with credentials no agent sees, access that matches your org, and a record of every run.',
+		path: '/for/internal-tools',
+	},
 	'with-tanstack': {
 		imageTitle: 'Kody + TanStack',
 		imageSubtitle: 'Fork a starter. Publish a package app.',

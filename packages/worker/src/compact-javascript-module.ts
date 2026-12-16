@@ -120,13 +120,16 @@ function normalize(node: Node): Node {
 	return node
 }
 
-function parseWithNormalizedDiagnostics(source: string) {
+function parseWithNormalizedDiagnostics(
+	source: string,
+	preserveParens: boolean,
+) {
 	try {
 		return parse(source, {
 			ecmaVersion: 'latest',
 			sourceType: 'module',
 			locations: false,
-			preserveParens: true,
+			preserveParens,
 		})
 	} catch (error) {
 		if (!(error instanceof SyntaxError)) throw error
@@ -147,10 +150,17 @@ function parseWithNormalizedDiagnostics(source: string) {
 }
 
 /** Normalize in place; the shared scanner walk then counts Babel cardinality. */
-export function parseCompactJavaScriptModule(source: string): Node {
-	const program = normalize(
-		parseWithNormalizedDiagnostics(source) as unknown as Node,
-	)
+export function parseCompactJavaScriptModule(
+	source: string,
+	options?: { normalize?: boolean },
+): Node {
+	const normalized = options?.normalize !== false
+	const raw = parseWithNormalizedDiagnostics(
+		source,
+		normalized,
+	) as unknown as Node
+	if (!normalized) return raw
+	const program = normalize(raw)
 	if (source.startsWith('#!')) {
 		const end = source.search(/[\r\n\u2028\u2029]/)
 		program.interpreter = {

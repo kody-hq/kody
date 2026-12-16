@@ -1,8 +1,13 @@
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
+import { ensureCommunityFlowSchema } from '#worker/community/community-flow-test-schema.ts'
+import { insertCommunityListing } from '#worker/community/repo.ts'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 const state = vi.hoisted(() => ({
 	repositories: vi.fn(),
 	credentials: vi.fn(),
 	jobs: vi.fn(),
+	websiteRead: vi.fn(),
 }))
 vi.mock('@tanstack/react-start', () => ({
 	createServerFn: () => {
@@ -24,7 +29,8 @@ vi.mock('./org-management.ts', () => ({
 }))
 vi.mock('./credentials.ts', () => ({ loadCredentialsPage: state.credentials }))
 vi.mock('./account-collections.ts', () => ({ loadJobsPage: state.jobs }))
-import { searchCommands } from './command-search.ts'
+vi.mock('./mutation-context.ts', () => ({ withWebsiteRead: state.websiteRead }))
+import { searchCommands, searchCommunityCommands } from './command-search.ts'
 
 test('repository search preserves visibility decisions and the authenticated workspace', async () => {
 	state.repositories.mockResolvedValue({
@@ -185,4 +191,66 @@ test('all-mode job actions leave room for job destinations', async () => {
 	expect(results.filter((command) => command.kind === 'action')).toHaveLength(
 		20,
 	)
+})
+
+test('Community commands return only visible listings and no package source', async () => {
+	using sqlite = new DatabaseSync(':memory:')
+	const db = createD1FromSqlite(sqlite)
+	await ensureCommunityFlowSchema(db)
+	state.websiteRead.mockImplementationOnce((_options, read) =>
+		read({ env: { APP_DB: db } }),
+	)
+	for (const visibility of [
+		'public',
+		'private',
+		'hidden',
+		'delisted',
+		'unlisted',
+	]) {
+		const kodyId = `example-${visibility}`
+		const name = `@publisher/${kodyId}`
+		await db
+			.prepare(
+				`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, is_private, hidden)
+			 VALUES (?, 'publisher-org', ?, ?, '', ?, ?, ?)`,
+			)
+			.bind(
+				kodyId,
+				name,
+				kodyId,
+				`source-${kodyId}`,
+				Number(visibility === 'private'),
+				Number(visibility === 'hidden'),
+			)
+			.run()
+		if (visibility === 'unlisted') continue
+		await insertCommunityListing(db, {
+			id: `listing-${kodyId}`,
+			owner_user_id: 'publisher-org',
+			package_id: kodyId,
+			source_id: `source-${kodyId}`,
+			kody_id: kodyId,
+			name,
+			description: 'Example package',
+			tags_json: '[]',
+			category: 'other',
+			search_text: null,
+			readme_content: 'Example README content',
+			license: 'MIT',
+			pinned_commit: 'example-commit',
+			status: visibility === 'delisted' ? 'delisted' : 'active',
+		})
+	}
+	await expect(
+		searchCommunityCommands({ data: { query: '@publisher/example' } }),
+	).resolves.toEqual([
+		{
+			id: 'community:listing-example-public',
+			title: '@publisher/example-public',
+			subtitle: '@publisher',
+			href: '/@publisher/example-public',
+			kind: 'repository',
+			icon: 'box',
+		},
+	])
 })

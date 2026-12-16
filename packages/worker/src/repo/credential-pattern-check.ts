@@ -31,6 +31,7 @@ import {
 	sealCredentialStamp,
 } from '#worker/credentials/credential-stamp.ts'
 import {
+	collectLiteralUserSecretNames,
 	isLoginExchangeBodyPlacement,
 	mergePackageCredentialScans,
 	scanPackageCredentials,
@@ -260,6 +261,7 @@ export type CredentialPatternCheckResult = {
 	/** Manifest may gain auto-written stamp keys (never overwrites descriptions). */
 	sourceFiles: Record<string, string>
 	stampKeys: Array<string>
+	literalUserSecretNames?: Array<string>
 	/** Absent only from an isolated scan that hit its runner limit. */
 	requestPlacementHits?: Array<SecretPlaceholderRequestPlacementHit>
 	/** Fetch bodies the gateway would still scan. Absent like the hits above. */
@@ -699,6 +701,12 @@ export async function buildCredentialPatternCheck(
 		return {
 			stamp,
 			legacyFindings,
+			literalUserSecretNames: collectLiteralUserSecretNames(
+				inventory,
+				Object.entries(
+					readDeclaredCredentialSlots(files['package.json']) ?? {},
+				).map(([name, slot]) => ({ name, ...slot })),
+			),
 			placeholderCount: Object.values(inventory.placeholders).reduce(
 				(total, count) => total + count,
 				0,
@@ -726,6 +734,7 @@ export async function buildCredentialPatternCheck(
 	const {
 		stamp,
 		legacyFindings,
+		literalUserSecretNames,
 		placeholderCount,
 		typeHintLines,
 		requestPlacementHits,
@@ -785,6 +794,7 @@ export async function buildCredentialPatternCheck(
 			].join('\n'),
 			sourceFiles: merged.files,
 			stampKeys: stamp.keys,
+			literalUserSecretNames,
 			requestPlacementHits,
 			fetchBodyHits,
 		}
@@ -811,6 +821,7 @@ export async function buildCredentialPatternCheck(
 				.join('\n'),
 			sourceFiles: merged.files,
 			stampKeys: stamp.keys,
+			literalUserSecretNames,
 			requestPlacementHits,
 			fetchBodyHits,
 		}
@@ -850,6 +861,7 @@ export async function buildCredentialPatternCheck(
 			.join('\n'),
 		sourceFiles: merged.files,
 		stampKeys: stamp.keys,
+		literalUserSecretNames,
 		requestPlacementHits,
 		fetchBodyHits,
 	}
