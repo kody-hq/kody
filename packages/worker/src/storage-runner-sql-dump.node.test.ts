@@ -651,4 +651,32 @@ test('WITHOUT ROWID keyset paging preserves non-finite REAL keys, 64-bit integer
 		legacyCursor = page.nextCursor
 	}
 	expect([legacyFirst[0]!.id, ...legacyRest].sort()).toEqual(['a', 'b', 'c'])
+
+	// 4. Mixed integer and text keys in an affinityless WITHOUT ROWID table:
+	// unary `+` on CAST(? AS INTEGER) strips INTEGER affinity so text `'0'`
+	// is not coerced to numeric `0` when paging past integer `1`.
+	db.exec(`CREATE TABLE mixed_affinity (k PRIMARY KEY, v TEXT) WITHOUT ROWID`)
+	db.prepare('INSERT INTO mixed_affinity (k, v) VALUES (?, ?)').run(1, 'int-1')
+	db.prepare('INSERT INTO mixed_affinity (k, v) VALUES (?, ?)').run(
+		'0',
+		'text-0',
+	)
+	const mixedRows: Array<Array<StorageSqlValue>> = []
+	let mixedCursor: StorageSqlCursor = null
+	for (;;) {
+		const page = readStorageSqlRowsPage(exec, {
+			table: 'mixed_affinity',
+			cursor: mixedCursor,
+			pageSize: 1,
+		})
+		mixedRows.push(...page.rows)
+		if (page.nextCursor === null) break
+		mixedCursor = JSON.parse(
+			JSON.stringify(page.nextCursor),
+		) as StorageSqlCursor
+	}
+	expect(mixedRows).toEqual([
+		[1, 'int-1'],
+		['0', 'text-0'],
+	])
 })

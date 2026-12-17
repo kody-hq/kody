@@ -436,7 +436,7 @@ function buildKeysetWhereClause(
 	const columnExpr = (pk: StorageSqlPrimaryKeyColumn) =>
 		`${quoteIdentifier(pk.name)} COLLATE ${quoteIdentifier(pk.collation)}`
 	const valueExpr = (key: StorageSqlKeyValue) =>
-		key.kind === 'int64' ? 'CAST(? AS INTEGER)' : '?'
+		key.kind === 'int64' ? '+CAST(? AS INTEGER)' : '?'
 	const values = keys.map(decodeKeyValue)
 	if (primaryKey.length === 1) {
 		const pk = primaryKey[0]!
