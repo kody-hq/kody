@@ -1,0 +1,358 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { expect, test } from 'vitest'
+import {
+	buildSealedPacedChain,
+	pacedTestSource,
+	pacedTestTipDay,
+	pacedTestBaseDay,
+	pacedTestTable,
+} from '@kody-internal/shared/backup-d1-paced-test-support.ts'
+import { pacedD1SealedManifestKey } from '@kody-internal/shared/backup-d1-paced.ts'
+import { backupStagingSchemaVersion } from '@kody-internal/shared/backup-staging.ts'
+import {
+	canonicalBackupFullManifestPayload,
+	type BackupFullManifestPayload,
+} from '@kody-internal/shared/backup-full-manifest.ts'
+import { assessRecovery } from './recovery-preflight.ts'
+import { checkInvocationContinuity } from '../../packages/worker/src/run-records/invocation-recovery.ts'
+const now = Date.parse('2026-11-16T11:00:00.000Z')
+const clock = (minutes: number) =>
+	new Date(now - minutes * 60_000).toISOString()
+
+function frozenOwner() {
+	const ownerId = 'owner-a'
+	const snapshot = (minutes: number) => ({
+		manifest: {
+			user: { userId: ownerId },
+			schemaVersion: 1,
+			generatedAt: clock(minutes),
+			sections: { run_records: { count: 2, warnings: [] as Array<string> } },
+		},
+		durableObjects: {
+			runRecords: {
+				runs: [],
+				workflowProjections: [],
+				jobRunObservability: [],
+				packageRunSuccesses: [],
+				activationMilestones: [],
+				truncated: false,
+				nextStartAfter: null as string | null,
+				packageInvocations: ['a', 'b'].map((id) => ({
+					id,
+					tokenId: 't',
+					packageId: 'p',
+					exportName: './send',
+					idempotencyKey: 'private-' + id,
+					requestHash: 'hash-' + id,
+					createdAt: clock(500),
+					updatedAt: clock(490),
+					status: 'completed',
+					responseJson: '{"status":200,"body":{"value":"private-response"}}' as
+						| string
+						| null,
+				})),
+			},
+		},
+	})
+	return {
+		ownerId,
+		expectedKeys: 2,
+		stoppedAt: clock(60),
+		before: snapshot(55),
+		after: snapshot(10),
+	}
+}
+
+test('compares a frozen inventory without leaking keys, replay bodies, or changing newer live state', () => {
+	const input = frozenOwner()
+	const check = () => checkInvocationContinuity(input, now)
+	const result = check()
+	expect(result).toMatchObject({ coverage: 'full', covered: 2, stop: false })
+	expect(JSON.stringify(result)).not.toContain('private-')
+	expect(check()).toEqual(result)
+	const page = input.after.durableObjects.runRecords
+	const first = page.packageInvocations[0]!
+	first.requestHash = 'different'
+	expect(check()).toMatchObject({
+		coverage: 'partial',
+		covered: 1,
+		changed: 1,
+		stop: true,
+	})
+	first.requestHash = 'hash-a'
+	first.updatedAt = clock(20)
+	expect(check()).toMatchObject({ changed: 1, stop: true })
+	expect(first.updatedAt).toBe(clock(20))
+	first.status = 'in_progress'
+	expect(check()).toMatchObject({ pending: 1, stop: true })
+	first.responseJson = null
+	expect(check()).toMatchObject({ pending: 1, stop: true })
+	page.packageInvocations.shift()
+	input.after.manifest.sections.run_records.count--
+	expect(check()).toMatchObject({ missing: 1, covered: 1, stop: true })
+})
+
+test('oversized completed results still fence delivery, corrupt rows and writes after freeze stop it', () => {
+	const input = frozenOwner()
+	const before = input.before.durableObjects.runRecords.packageInvocations[0]!
+	const after = input.after.durableObjects.runRecords.packageInvocations[0]!
+	before.responseJson = after.responseJson = null
+	expect(checkInvocationContinuity(input, now)).toMatchObject({
+		coverage: 'full',
+		stop: false,
+	})
+	before.responseJson = after.responseJson = 'truncated'
+	expect(checkInvocationContinuity(input, now)).toMatchObject({
+		changed: 1,
+		stop: true,
+	})
+	before.responseJson = after.responseJson = null
+	before.updatedAt = after.updatedAt = clock(58)
+	expect(checkInvocationContinuity(input, now)).toMatchObject({
+		changed: 1,
+		stop: true,
+	})
+})
+
+test('gaps, expiry, ownership, incomplete pages and a sealed index cannot certify continuity', () => {
+	const input = frozenOwner()
+	const check = () => checkInvocationContinuity(input, now)
+	expect(checkInvocationContinuity({ runLogIndex: {} }, now)).toMatchObject({
+		coverage: 'unknown',
+		stop: true,
+	})
+	input.before.manifest.generatedAt = clock(65)
+	expect(check()).toMatchObject({ gapMs: 300000, stop: true })
+	input.before.manifest.generatedAt = clock(55)
+	expect(checkInvocationContinuity(input, now + 86_400_000)).toMatchObject({
+		stale: true,
+		stop: true,
+	})
+	for (const snapshot of [input.before, input.after]) {
+		snapshot.durableObjects.runRecords.packageInvocations[0]!.createdAt = clock(
+			90 * 1440,
+		)
+	}
+	expect(check()).toMatchObject({ expired: 1, stop: true })
+	input.after.manifest.user.userId = 'other'
+	expect(check()).toMatchObject({ coverage: 'unknown', stop: true })
+	input.after.manifest.user.userId = input.ownerId
+	const page = input.before.durableObjects.runRecords
+	page.truncated = true
+	expect(check()).toMatchObject({ coverage: 'unknown', stop: true })
+	page.truncated = false
+	page.nextStartAfter = 'invocation-ledger:a'
+	expect(check()).toMatchObject({ coverage: 'unknown', stop: true })
+	page.nextStartAfter = null
+	page.packageInvocations.pop()
+	expect(check()).toMatchObject({ coverage: 'unknown', stop: true })
+})
+
+async function rehearsal() {
+	const day = pacedTestTipDay
+	const { id, name } = pacedTestSource
+	const { objects, expectedChecksum } = await buildSealedPacedChain()
+	const manifestKey = pacedD1SealedManifestKey('daily', id, day)
+	const raw = objects.get(manifestKey)!
+	const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+	const signing = { algorithm: 'Ed25519' as const, keyId: 'dr-test' }
+	const keys = {
+		schemaVersion: 1 as const,
+		keys: [
+			{
+				...signing,
+				publicKeyPem: publicKey
+					.export({ format: 'pem', type: 'spki' })
+					.toString(),
+			},
+		],
+	}
+	const indexes = (prefix: string) => {
+		const file = (suffix: string) => ({
+			objectKey: `${prefix}/${day}/${suffix}`,
+			bytes: 2,
+			sha256: createHash('sha256').update(suffix).digest('hex'),
+		})
+		return {
+			mailboxIndex: file('mailbox-index.json'),
+			runLogIndex: file('run-log-index.json'),
+			storageIndex: file('storage-index.json'),
+			artifactsIndex: file('artifacts-index.json'),
+			r2Indexes: {
+				'email-blobs': file('r2-index/email-blobs.ndjson'),
+				'community-assets': file('r2-index/community-assets.ndjson'),
+			},
+		}
+	}
+	const payload: BackupFullManifestPayload = {
+		schemaVersion: 3,
+		day,
+		signing,
+		buildCommit: 'build',
+		sealedAt: clock(420),
+		...indexes('daily/full'),
+		d1Paced: [
+			{
+				databaseId: id,
+				databaseName: name,
+				manifestKey,
+				manifestSha256: createHash('sha256').update(raw).digest('hex'),
+			},
+		],
+	}
+	const signature = {
+		...signing,
+		value: sign(
+			null,
+			Buffer.from(canonicalBackupFullManifestPayload(payload)),
+			privateKey,
+		).toString('base64'),
+	}
+	const { r2Indexes, ...remaining } = indexes('daily/full')
+	const checks = Object.fromEntries(
+		Object.entries({ ...remaining, ...r2Indexes }).map(([lane, file]) => [
+			lane,
+			{ expected: 1, verified: 1, indexSha256: file.sha256 },
+		]),
+	)
+	const table = {
+		table: pacedTestTable,
+		manifestCount: 4,
+		targetCount: 4,
+		manifestChecksum: expectedChecksum,
+		targetChecksum: expectedChecksum,
+		ok: true,
+		importedRows: 6,
+	}
+	const source = {
+		databaseId: id,
+		databaseName: name,
+		targetDatabaseId: 'isolated',
+		phase: 'passed',
+		chainDays: [pacedTestBaseDay, day],
+		unitsDone: 2,
+		unitsTotal: 2,
+		quickCheck: 'ok',
+		keptForInspection: false,
+		error: null,
+		tables: [table],
+	}
+	const input = {
+		day,
+		manifest: { schemaVersion: 3, payload, signature },
+		nights: { [id]: raw },
+		summary: {
+			schemaVersion: backupStagingSchemaVersion,
+			day,
+			startedAt: clock(610),
+			completedAt: clock(460),
+			buildCommit: 'build',
+			blobsWritten: 1,
+			blobsReused: 0,
+			warnings: [] as Array<string>,
+			...indexes('staging'),
+		},
+		drill: {
+			day,
+			runId: `paced-drill-${day}-${Date.parse(clock(300))}`,
+			status: 'passed',
+			updatedAt: clock(250),
+			sources: [source],
+		},
+		checks,
+		mailbox: {
+			done: true,
+			verified: true,
+			warnings: [],
+			progress: {
+				phase: 'done',
+				day,
+				totalOwners: 1,
+				ownersPassed: 1,
+				ownerIndex: 1,
+				ownersMismatched: 0,
+			},
+		},
+		expectedOwners: ['owner-a'],
+		keyed: [frozenOwner()],
+		unresolvedEffects: 0,
+		startedAt: clock(300),
+		verifiedAt: clock(5),
+	}
+	return {
+		input,
+		table,
+		assess: (data: unknown = input, at = now) =>
+			assessRecovery(data, at, keys, [pacedTestSource]),
+	}
+}
+
+test('ties signed paced tips to complete table results and checks the separate store receipts', async () => {
+	const { input, table, assess } = await rehearsal()
+	expect(assess()).toMatchObject({
+		stop: false,
+		d1Verified: true,
+		withinRpo: true,
+		elapsedMs: 295 * 60000,
+		keyedVerified: true,
+	})
+	expect(assess(input, now + 15 * 3600000)).toMatchObject({
+		stop: true,
+		withinRpo: false,
+	})
+	expect(assess({ ...input, mailbox: undefined })).toMatchObject({
+		d1Verified: true,
+		stop: true,
+	})
+	expect(assess({ ...input, keyed: [] })).toMatchObject({
+		d1Verified: true,
+		keyedVerified: false,
+		stop: true,
+	})
+	expect(assess({ ...input, expectedOwners: ['owner-b'] })).toMatchObject({
+		keyedVerified: false,
+		stop: true,
+	})
+	expect(assess({ ...input, unresolvedEffects: 1 }).stop).toBe(true)
+	expect(assess({ ...input, verifiedAt: undefined }).stop).toBe(true)
+	expect(assess({ ...input, nights: {} })).toMatchObject({
+		d1Verified: false,
+		stop: true,
+	})
+	expect(assess({ ...input, checks: {} }).stop).toBe(true)
+	expect(
+		assess({
+			...input,
+			keyed: [...input.keyed, ...input.keyed],
+			expectedOwners: ['owner-a', 'owner-a'],
+		}).keyedVerified,
+	).toBe(false)
+	const source = input.drill.sources[0]!
+	const target = source.targetDatabaseId
+	source.targetDatabaseId = source.databaseId
+	expect(assess().d1Verified).toBe(false)
+	source.targetDatabaseId = target
+	source.chainDays = [input.day]
+	expect(assess().d1Verified).toBe(false)
+	source.chainDays = [pacedTestBaseDay, input.day]
+	input.mailbox.progress.ownersPassed = 0
+	expect(assess().stop).toBe(true)
+	input.mailbox.progress.ownersPassed = 1
+	expect(assess().stop).toBe(false)
+	input.checks['artifactsIndex']!.verified = 0
+	expect(
+		assess().stores.find((s) => s.name === 'artifactsIndex')?.matched,
+	).toBe(false)
+	input.summary.warnings.push('storage dump failed')
+	expect(assess().stores.every((s) => !s.matched)).toBe(true)
+	table.targetChecksum = '0'.repeat(16)
+	expect(assess().d1Verified).toBe(false)
+	table.targetChecksum = table.manifestChecksum
+	input.drill.sources[0]!.tables = []
+	expect(assess().d1Verified).toBe(false)
+	input.manifest.payload.day = '2026-11-15'
+	expect(() => assess()).toThrow('Invalid seal')
+	expect(() => assess({ ...input, manifest: { schemaVersion: 2 } })).toThrow(
+		/REST-era/,
+	)
+})

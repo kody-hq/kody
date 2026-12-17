@@ -110,6 +110,65 @@ with `{ "force": true }`, omit `phases`, follow `cursor` until `complete`); let
 APP_DB is not the job schedule store); recreate queues from Wrangler config; and
 expect users to reauthorize OAuth and reconnect MCP servers.
 
+### Offline recovery preflight
+
+Keep ingress, scheduled work and redelivery paused. Check the intended day and
+affected owner set in a trusted workspace. The
+[preflight](../../../tools/disaster-recovery/recovery-preflight.ts) reads up to
+16 MiB of JSON on stdin, makes no network calls and prints aggregate results.
+Keep inputs outside the checkout. Feed existing authorized evidence through a
+private pipe. Never log or retain ledger keys or response bodies.
+
+```sh
+node tools/disaster-recovery/recovery-preflight.ts keyed < "$PRIVATE_OWNER_INPUT"
+node tools/disaster-recovery/recovery-preflight.ts < "$PRIVATE_REHEARSAL_INPUT"
+```
+
+For one owner, supply `ownerId`, `stoppedAt` (UTC write freeze), an independent
+`expectedKeys` count, and `before` and `after` from existing account exports on
+either side of recovery. Only the manifest user, schema, generation time,
+run-record section and `durableObjects.runRecords` are needed. Use the exact
+RunLog owner. Each snapshot must be a complete page. A truncated export, missing
+inventory, or sealed RunLog index alone gives **unknown** coverage. The
+comparison uses the scoped token, package, export and key, and checks the same
+invocation, request hash, timestamps and terminal result within retention. It
+does no writes.
+
+**Full** applies only to the independently counted frozen scope. **Partial**
+includes an uncovered interval (`gapMs`), extra or changed live rows, expiry,
+pending or staged results and stale verification. For either partial or unknown,
+hold retries and reconcile sender records and downstream receipts through the
+write freeze. An effect between capture and failure can survive even when its
+completion record does not. Preserve newer state, existing claims and staged
+results. Use [whole-object PITR](#durable-object-point-in-time-recovery) only
+after assessing the other tables and keeping the undo bookmark. Never infer
+completion from a run, a success counter or a successful D1 drill.
+
+For a service rehearsal supply these fields together.
+
+- `day`, signed full `manifest`, staging `summary`, isolated paced `drill`
+  progress JSON and `nights` keyed by configured database ID with each exact
+  UTF-8 tip manifest as a string. Keep whitespace for digest verification.
+- `checks` keyed by `storageIndex`, `artifactsIndex`, `mailboxIndex`,
+  `runLogIndex`, `email-blobs` and `community-assets`. Supply
+  `{ "indexSha256": "...", "expected": 1, "verified": 1 }` per lane from
+  independent inventories and verified target reads. Count distinct buckets,
+  published snapshots, owners or objects across all parts and ticks. Verify
+  every expected identity and digest before counting it. Check selected RunLog
+  counters separately because graduated restore has no importer for them.
+  Include the final Mailbox import result as `mailbox`.
+- `expectedOwners` as the stable IDs in scope, `keyed` as their owner inputs,
+  `startedAt` and `verifiedAt` as UTC rehearsal timestamps, and
+  `unresolvedEffects` as the remaining count after checking in-flight
+  deliveries, queues and workflow steps.
+
+Exit 1 or `stop: true` blocks resumption. The report uses each D1 walk start and
+the conservative common staging start for other stores. A fresh seal cannot
+refresh old captures. Receipts, timestamps and scope require operator
+verification. The consistency check cannot authenticate the drill log, prove
+inventory completeness or authorize cutover. Continue the recovery checks above
+even on exit 0.
+
 ### Durable Object point-in-time recovery
 
 Use Durable Object (DO) PITR for an application bug or corruption inside one

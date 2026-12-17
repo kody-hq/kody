@@ -1,3 +1,4 @@
+import { checkInvocationContinuity } from './invocation-recovery.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -705,4 +706,66 @@ test('a keyed package invocation keeps its started log when the running row is l
 		errorName: runRecordPlatformInterruptedErrorName,
 	})
 	expect(interrupted?.logs.map((entry) => entry.message)).toEqual(startedLog)
+})
+
+test('a surviving ledger fences delivery after losing run history, while the sealed lane alone cannot', async () => {
+	silenceExpectedConsoleWarns(['activation-run-record-failed'])
+	const userId = uniqueUserId('continuity')
+	let effects = 0
+	const deliver = async () => {
+		const result = await claimRaw(userId, 'delivery')
+		if (result.outcome === 'existing') return result.record.status
+		effects++
+		await finish(userId, result)
+		return 'sent'
+	}
+	expect(await deliver()).toBe('sent')
+	const stoppedAt = new Date().toISOString()
+	const capture = async (generatedAt: string) => {
+		const runRecords = await exportRunRecords({ env, userId, pageSize: 100 })
+		const count =
+			runRecords.runs.length +
+			runRecords.packageInvocations.length +
+			runRecords.workflowProjections.length +
+			runRecords.jobRunObservability.length +
+			runRecords.packageRunSuccesses.length +
+			runRecords.activationMilestones.length +
+			runRecords.skillReads.length
+		return {
+			manifest: {
+				schemaVersion: 1,
+				user: { userId },
+				generatedAt,
+				sections: { run_records: { count, warnings: [] } },
+			},
+			durableObjects: { runRecords },
+		}
+	}
+	const before = await capture(stoppedAt)
+	// Isolated test object only. Emulation has no PITR. Simulate the state
+	// boundary by removing history while preserving the original ledger.
+	await sqlExec(userId, 'DELETE FROM run_logs')
+	await sqlExec(userId, 'DELETE FROM runs')
+	const now = Date.now() + 1
+	const after = await capture(new Date(now).toISOString())
+	const input = { ownerId: userId, stoppedAt, expectedKeys: 1, before, after }
+	expect(after.durableObjects.runRecords.runs).toEqual([])
+	for (let i = 0; i < 2; i++) {
+		expect(checkInvocationContinuity(input, now)).toMatchObject({
+			coverage: 'full',
+			covered: 1,
+			stop: false,
+		})
+		expect(await deliver()).toBe('completed')
+	}
+	expect(effects).toBe(1)
+	const sealed = await exportRunRecords({
+		env,
+		userId,
+		startAfter: 'job-run-observability:',
+	})
+	expect(sealed.packageInvocations).toEqual([])
+	expect(
+		checkInvocationContinuity({ ...input, after: sealed }, now),
+	).toMatchObject({ coverage: 'unknown', stop: true })
 })
