@@ -22,6 +22,7 @@ import {
 	type IsomorphicGit,
 } from '#worker/isomorphic-git-load.ts'
 import { createPackageMergeCandidate } from './package-merge-git.ts'
+import { checkSourceRepoCommitAncestry } from './commit-ancestry.ts'
 import type { PackageMergeRequestResult } from './package-merge-result.ts'
 import { getEntitySourceById } from './entity-sources.ts'
 import { isRepoSessionRebaseStoppedMessage } from './repo-session-caller-error.ts'
@@ -262,20 +263,30 @@ export async function runPackageMergeEngine(input: {
 
 	// Reconcile when a prior merge attempt already landed the requested commit
 	// on the default branch and sealed publication, so retries do not republish
-	// or time out again. Require expectedBaseCommit !== currentBaseCommit for a
-	// hidden candidate match so a refreshed client merging newer topic commits
-	// on top of the landed candidate rebuilds instead of reconciling old work.
-	const candidateMatchesBase =
-		currentBaseCommit !== null &&
-		currentBaseCommit === candidateCommit &&
-		request.expectedBaseCommit !== currentBaseCommit
+	// or time out again. When matching a hidden candidate commit, verify that
+	// the landed commit actually contains request.expectedHeadCommit so a
+	// refreshed merge for a newer topic head rebuilds instead of reconciling
+	// old work, while a retry with the refreshed base still reconciles.
 	const headMatchesBase =
 		currentBaseCommit !== null &&
 		currentBaseCommit === request.expectedHeadCommit
+	const candidateContainsHead =
+		!headMatchesBase &&
+		currentBaseCommit !== null &&
+		currentBaseCommit === candidateCommit &&
+		source.published_commit === currentBaseCommit &&
+		(
+			await checkSourceRepoCommitAncestry({
+				env: input.env,
+				repoId: source.repo_id,
+				ancestor: request.expectedHeadCommit,
+				descendant: currentBaseCommit,
+			})
+		).isAncestor === true
 	if (
 		currentBaseCommit !== null &&
 		source.published_commit === currentBaseCommit &&
-		(candidateMatchesBase || headMatchesBase) &&
+		(headMatchesBase || candidateContainsHead) &&
 		(await publishedPublishChecksAreCurrent({
 			env: input.env,
 			sourceId: source.id,
