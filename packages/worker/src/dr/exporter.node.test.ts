@@ -1,7 +1,6 @@
 import * as Sentry from '@sentry/cloudflare'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
-import { createHash } from 'node:crypto'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
@@ -51,7 +50,13 @@ import {
 	DrBackupPreconditionFailedError,
 	type DrBackupS3Client,
 } from '#worker/dr/backup-s3.ts'
-import { createMemoryS3, encode } from './exporter.test-support.ts'
+import {
+	createMemoryS3,
+	encode,
+	NodeDigestStream,
+	observeStreamWrites,
+	useBudgetClock,
+} from './exporter.test-support.ts'
 
 const storageMocks = vi.hoisted(() => ({
 	exportStorage: vi.fn(),
@@ -97,20 +102,6 @@ vi.mock('#worker/storage-buckets/service.ts', () => ({
 	registerStorageBucket: vi.fn(),
 }))
 
-// Node has no `crypto.DigestStream` (a Workers runtime extension).
-class NodeDigestStream extends WritableStream<Uint8Array> {
-	readonly digest: Promise<ArrayBuffer>
-
-	constructor() {
-		const hash = createHash('sha256')
-		const done = Promise.withResolvers<ArrayBuffer>()
-		super({
-			write: (chunk) => void hash.update(chunk),
-			close: () => done.resolve(new Uint8Array(hash.digest()).buffer),
-		})
-		this.digest = done.promise
-	}
-}
 Object.assign(crypto as object, { DigestStream: NodeDigestStream })
 
 const day = '2026-07-23'
@@ -118,30 +109,6 @@ const progressKey = `staging/${day}/exporter/progress.json`
 const byteLength = (text: string) => encode(text).byteLength
 const isStorageDump = (key: string) =>
 	key.includes('/storage/') && key.endsWith('.ndjson')
-
-/**
- * Fakes `Date.now` and burns 50s of tick budget after any put matching
- * `exhaustAfter`, so a run defers remaining work to the next tick.
- */
-function useBudgetClock(
-	client: DrBackupS3Client,
-	exhaustAfter: (key: string, body: string | Uint8Array) => boolean,
-	putDurationMs = 50_000,
-) {
-	const clock = { nowMs: 1_000_000 }
-	const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => clock.nowMs)
-	const originalPut = client.put.bind(client)
-	client.put = async (key, body, options) => {
-		const result = await originalPut(key, body, options)
-		if (exhaustAfter(key, body)) clock.nowMs += putDurationMs
-		return result
-	}
-	return {
-		clock,
-		originalPut,
-		[Symbol.dispose]: () => dateNow.mockRestore(),
-	}
-}
 
 function createDb(results: {
 	users?: Array<{ ownerId: string }>
@@ -1324,7 +1291,7 @@ test.each(['mailbox', 'run-log'] as const)(
 )
 
 test('a storage dump over the buffer is exported in parts and restores whole', async () => {
-	const value = 'x'.repeat(7 * 1024 * 1024)
+	const value = 'é'.repeat(3.5 * 1024 * 1024)
 	const pages: Record<string, { key: string; next: string | null }> = {
 		start: { key: 'k1', next: 'k1' },
 		k1: { key: 'k2', next: 'k2' },
@@ -1342,12 +1309,29 @@ test('a storage dump over the buffer is exported in parts and restores whole', a
 		},
 	)
 	const { client, objects, readText } = createMemoryS3()
+	const writes = observeStreamWrites(client)
 	const env = createEnv({
 		APP_DB: createDb({
 			jobs: [{ userId: ownerIdFromStored('user-a'), storageId: 'job:big' }],
 		}),
 	})
 
+	{
+		using _budget = useBudgetClock(client, (key) =>
+			key.includes('/exporter/chunks/storage-dump/'),
+		)
+		const partial = await runDrExportTick({
+			env,
+			now: at('00:55'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		})
+		expect(partial).toMatchObject({
+			phase: 'storage',
+			storagePagesProcessed: 1,
+			summaryWritten: false,
+		})
+	}
 	const exported = await runDrExportTick({
 		env,
 		now: at('01:00'),
@@ -1355,6 +1339,8 @@ test('a storage dump over the buffer is exported in parts and restores whole', a
 		s3: client,
 	})
 	expect(exported.summaryWritten).toBe(true)
+	expect(writes.largestChunk).toBeGreaterThan(0)
+	expect(writes.largestChunk).toBeLessThan(8 * 1024 * 1024)
 	const index = JSON.parse(
 		await readText(stagingStorageIndexKey(day)),
 	) as StorageIndex
@@ -1366,6 +1352,9 @@ test('a storage dump over the buffer is exported in parts and restores whole', a
 		expect(entry.objectKey).toBe(
 			stagingStorageDumpPartKey(day, entry.storageId, entry.sha256),
 		)
+		const bytes = objects.get(entry.objectKey)!.bytes
+		expect(entry.bytes).toBe(bytes.length)
+		expect(entry.sha256).toBe(await sha256Hex(bytes))
 	}
 	const dumpBytes = index.entries.map((entry) => entry.bytes)
 	expect(dumpBytes.reduce((sum, bytes) => sum + bytes, 0)).toBeGreaterThan(
@@ -1381,8 +1370,15 @@ test('a storage dump over the buffer is exported in parts and restores whole', a
 		}
 	}
 	const imported: Array<{ replacePage: string; keys: Array<string> }> = []
+	const valueJson = JSON.stringify(value)
 	storageMocks.importStorage.mockImplementation(
-		async (input: { replacePage: string; entries: Array<{ key: string }> }) => {
+		async (input: {
+			replacePage: string
+			entries: Array<{ key: string; valueJson: string }>
+		}) => {
+			expect(
+				input.entries.every((entry) => entry.valueJson === valueJson),
+			).toBe(true)
 			imported.push({
 				replacePage: input.replacePage,
 				keys: input.entries.map((entry) => entry.key),
@@ -1616,7 +1612,10 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 	const count = 20
 	const pad = (index: number) => String(index).padStart(2, '0')
 	const snapshotFor = (index: number) =>
-		JSON.stringify({ version: 1, files: { 'a.ts': `export default ${index}` } })
+		JSON.stringify({
+			version: 1,
+			files: { 'a.ts': `export default ${index}` },
+		})
 	const kvKeyFor = (index: number) =>
 		`source-snapshot:v1:src-${pad(index)}:commit-${pad(index)}`
 	const newIndex = 5
@@ -1784,7 +1783,10 @@ test('artifact export resumes at the next wave after the tick budget runs out', 
 		timeBudgetMs: 60_000,
 		s3: client,
 	})
-	expect(second).toMatchObject({ summaryWritten: true, artifactsProcessed: 12 })
+	expect(second).toMatchObject({
+		summaryWritten: true,
+		artifactsProcessed: 12,
+	})
 	const index = JSON.parse(await readText(stagingArtifactsIndexKey(day))) as {
 		entries: Array<{ sourceId: string }>
 	}

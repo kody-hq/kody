@@ -49,6 +49,17 @@ export type DrBackupS3Client = {
 	) => Promise<{ etag: string | null }>
 }
 
+export type DrBackupS3StreamingClient = DrBackupS3Client & {
+	getStream: (key: string) => Promise<ReadableStream<Uint8Array> | null>
+	putStream: (
+		key: string,
+		body: () => ReadableStream<Uint8Array>,
+		length: number,
+		sha256: string,
+		options: DrBackupS3PutOptions,
+	) => Promise<void>
+}
+
 function sleep(ms: number) {
 	return new Promise<void>((resolve) => setTimeout(resolve, ms))
 }
@@ -95,7 +106,7 @@ export function createDrBackupS3Client(
 		maxAttempts?: number
 		baseDelayMs?: number
 	},
-): DrBackupS3Client {
+): DrBackupS3StreamingClient {
 	const aws = new AwsClient({
 		accessKeyId: config.accessKeyId,
 		secretAccessKey: config.secretAccessKey,
@@ -123,13 +134,16 @@ export function createDrBackupS3Client(
 	 */
 	async function signedFetchWithRetry(
 		key: string,
-		init?: RequestInit,
+		init?: RequestInit | (() => RequestInit),
 		options: { retryConflict?: boolean } = {},
 	) {
 		let lastError: unknown
 		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 			try {
-				const response = await signedFetch(key, init)
+				const response = await signedFetch(
+					key,
+					typeof init === 'function' ? init() : init,
+				)
 				const retryable =
 					isTransientDrBackupHttpStatus(response.status) ||
 					(options.retryConflict === true && response.status === 409)
@@ -144,6 +158,36 @@ export function createDrBackupS3Client(
 			await sleep(backupR2RetryDelayMs(attempt, baseDelayMs))
 		}
 		throw lastError ?? new Error('DR backup request failed after retries')
+	}
+
+	async function put(
+		key: string,
+		body: () => BodyInit,
+		options: DrBackupS3PutOptions,
+		sha256?: string,
+	) {
+		const headers: Record<string, string> = {
+			'Content-Type': options.contentType ?? 'application/octet-stream',
+		}
+		if (sha256 !== undefined) headers['X-Amz-Content-Sha256'] = sha256
+		if (options.ifMatch) headers['If-Match'] = options.ifMatch
+		if (options.ifNoneMatch) headers['If-None-Match'] = options.ifNoneMatch
+		// R2 answers a conditional PUT that races another write with 409 instead of 412.
+		const conditional = Boolean(options.ifMatch || options.ifNoneMatch)
+		const response = await signedFetchWithRetry(
+			key,
+			() => ({ method: 'PUT', headers, body: body() }),
+			{ retryConflict: conditional },
+		)
+		if (response.status === 412 || (conditional && response.status === 409)) {
+			throw new DrBackupPreconditionFailedError(key, response.status)
+		}
+		if (!response.ok) {
+			throw new Error(
+				`DR backup PUT failed for ${key}: HTTP ${response.status}`,
+			)
+		}
+		return { etag: readEtag(response) }
 	}
 
 	return {
@@ -186,34 +230,37 @@ export function createDrBackupS3Client(
 			}
 			return new Uint8Array(await response.arrayBuffer())
 		},
-		async put(key, body, options = {}) {
-			const headers: Record<string, string> = {
-				'Content-Type': options.contentType ?? 'application/octet-stream',
-			}
-			if (options.ifMatch) {
-				headers['If-Match'] = options.ifMatch
-			}
-			if (options.ifNoneMatch) {
-				headers['If-None-Match'] = options.ifNoneMatch
-			}
-			// R2 answers a conditional PUT that races another write to the same
-			// key with 409 instead of 412. Retry it; a conflict that outlasts
-			// the retries is the same "someone else wrote it" signal as 412.
-			const conditional = Boolean(options.ifMatch || options.ifNoneMatch)
-			const response = await signedFetchWithRetry(
-				key,
-				{ method: 'PUT', headers, body: body as BodyInit },
-				{ retryConflict: conditional },
-			)
-			if (response.status === 412 || (conditional && response.status === 409)) {
-				throw new DrBackupPreconditionFailedError(key, response.status)
-			}
+		async getStream(key) {
+			const response = await signedFetchWithRetry(key, { method: 'GET' })
+			if (response.status === 404) return null
 			if (!response.ok) {
 				throw new Error(
-					`DR backup PUT failed for ${key}: HTTP ${response.status}`,
+					`DR backup GET failed for ${key}: HTTP ${response.status}`,
 				)
 			}
-			return { etag: readEtag(response) }
+			return (
+				response.body ?? new ReadableStream({ start: (out) => out.close() })
+			)
+		},
+		async put(key, body, options = {}) {
+			return await put(key, () => body as BodyInit, options)
+		},
+		async putStream(key, body, length, sha256, options) {
+			await put(
+				key,
+				() => {
+					if (length === 0) return ''
+					const fixed = new FixedLengthStream(length)
+					void body()
+						.pipeTo(fixed.writable)
+						.catch(() => {
+							// pipeTo propagates source errors to the request body read by fetch.
+						})
+					return fixed.readable
+				},
+				options,
+				sha256,
+			)
 		},
 	}
 }

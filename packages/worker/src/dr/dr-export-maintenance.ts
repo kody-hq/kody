@@ -3,7 +3,7 @@ import {
 	handleSecretMaintenanceRequest,
 	MaintenanceFailureError,
 } from '#worker/maintenance-handler.ts'
-import type { DrBackupS3Client } from '#worker/dr/backup-s3.ts'
+import type { DrBackupS3StreamingClient } from '#worker/dr/backup-s3.ts'
 import {
 	runDrExportTick,
 	type DrExportTickResult,
@@ -56,7 +56,7 @@ function parseMaxTicks(value: unknown): number {
 export async function handleDrExportRequest(
 	request: Request,
 	env: Env,
-	s3?: DrBackupS3Client,
+	s3?: DrBackupS3StreamingClient,
 ): Promise<Response> {
 	return handleSecretMaintenanceRequest({
 		request,
