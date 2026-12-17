@@ -51,6 +51,10 @@ import {
 import { captureInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	isRepoChecksFailedError,
+	repoChecksFailedCallerMessage,
+} from '#worker/repo/repo-checks-failed-error.ts'
 import { readRemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ArtifactsGitUnavailableError,
@@ -171,6 +175,7 @@ export type ApiErrorBody = {
 		code: ApiErrorCode
 		message: string
 		details?: unknown
+		caller?: { name: string; code?: string }
 	}
 }
 
@@ -178,6 +183,7 @@ export class ApiError extends Error {
 	readonly status: number
 	readonly code: ApiErrorCode
 	readonly details: unknown
+	readonly caller?: ApiErrorBody['error']['caller']
 	readonly headers: Record<string, string>
 	/**
 	 * Owning user for observe-only metering when auth fails before
@@ -190,6 +196,7 @@ export class ApiError extends Error {
 		code: ApiErrorCode
 		message: string
 		details?: unknown
+		caller?: ApiErrorBody['error']['caller']
 		headers?: Record<string, string>
 		meteringUserId?: OwnerId
 		cause?: unknown
@@ -202,6 +209,7 @@ export class ApiError extends Error {
 		this.status = input.status
 		this.code = input.code
 		this.details = input.details
+		this.caller = input.caller
 		this.headers = input.headers ?? {}
 		this.meteringUserId = input.meteringUserId
 	}
@@ -211,6 +219,7 @@ export class ApiError extends Error {
 			error: {
 				code: this.code,
 				message: redactKodyCredentials(this.message),
+				...(this.caller === undefined ? {} : { caller: this.caller }),
 				...(this.details === undefined
 					? {}
 					: { details: redactKodyCredentialsDeep(this.details) }),
@@ -614,6 +623,12 @@ export function toApiError(
 				? { code: error.code }
 				: undefined,
 		)
+	}
+	const repoChecksFailed = getErrorCauseChain(error).find(
+		isRepoChecksFailedError,
+	)
+	if (repoChecksFailed) {
+		return invalidRequest(repoChecksFailedCallerMessage(repoChecksFailed))
 	}
 	if (error instanceof EncodedPlaceholderError) {
 		return invalidRequest(error.message)

@@ -12,6 +12,7 @@ import {
 	browserAccountAddState,
 } from '#app/browser-account-switch.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
+import { desktopPackageAppSession } from './desktop-package-app-session.ts'
 
 export async function desktopSessionHttp({ request }: { request: Request }) {
 	const env = getStartRequestEnv()
@@ -28,12 +29,24 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 			request.headers.get('Origin') !== new URL(request.url).origin)
 	)
 		return reject()
-	let data: { code?: unknown; verifier?: unknown; adding?: unknown }
+	let data: {
+		code?: unknown
+		verifier?: unknown
+		adding?: unknown
+		kind?: unknown
+		challenge?: unknown
+		accountId?: unknown
+	}
 	try {
 		data = await request.json()
 	} catch {
 		return reject()
 	}
+	if (
+		data?.kind === 'package-app-grant' ||
+		data?.kind === 'package-app-session'
+	)
+		return desktopPackageAppSession(request, env, data, headers)
 	if (
 		typeof data?.code !== 'string' ||
 		!/^[A-Za-z0-9_-]{43}$/.test(data.code) ||

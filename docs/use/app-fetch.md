@@ -162,10 +162,13 @@ Open API `POST /v1/apps/open-link`, CLI `kody app open-link`. Input: `app` or
 - Opening it sets a host-only visit cookie for 60 minutes (person, credential
   scopes and profile chain; never a Kody session) and redirects without the
   token.
-- Every request reruns
-  [the `appFetch` visit check](../../packages/worker/src/app/package-app-visit-authorization.ts):
-  revoked or expired tokens, inactive profiles or removed grants end the visit
-  (MCP and CLI sign-ins just expire at 60 minutes).
+- Requests carrying the visit cookie rerun
+  [the same access decision as `appFetch`](../../packages/worker/src/app/package-app-visit-authorization.ts).
+  The session retains the scoped credential and profile chain, so inactive
+  profiles or lost access can end the visit before the cookie expires. An API
+  token behind the visit is also
+  [checked for revocation and expiration](../../packages/worker/src/authorization/package-viewer-access.ts).
+  MCP OAuth and CLI visits skip that token-record check, not the access check.
 - Missing consent: the call returns `app_consent_required` and mints no link;
   later in the browser, a 403 naming `consent_url`.
 - Refused links (expired, used, wrong app or host, access removed) get a 403

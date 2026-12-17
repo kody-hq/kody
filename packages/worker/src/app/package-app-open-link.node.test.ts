@@ -95,15 +95,18 @@ test('an open link is exchanged once, within five minutes, for the credential it
 			cred: { kind: 'session', id: null, scopes: null },
 		}),
 	).toString('base64url')
+	// Change a full base64url digit even when the signature already ends in AA.
+	const modified = (signature.startsWith('A') ? 'B' : 'A') + signature.slice(1)
 	for (const forged of [
 		`${widened}.${signature}`,
-		`${payload}.${signature.slice(0, -2)}AA`,
+		`${payload}.${modified}`,
 		payload,
 		`${payload}.${signature}.extra`,
 		'',
 	]) {
 		await expect(consume(forged)).resolves.toBeNull()
 	}
+	await expect(consume(`${payload}.${signature}`)).resolves.toEqual(claims)
 })
 
 test('an open link fails closed when it cannot be burned', async () => {

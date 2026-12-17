@@ -122,8 +122,11 @@ personal orgs only invite package collaborators through the
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: Kody packages and
 > credentials: declare, map, and lock
 
-A published `supplier: "publisher"` need uses the owner's credential without
-caller substitution. For apps, use the
+A published `supplier: "publisher"` need
+[does not accept execute call-map picks](../../packages/worker/src/credentials/credential-client-suppliers.node.test.ts).
+See
+[how publisher credentials resolve](./credentials.md#choose-who-supplies-a-package-credential).
+For apps, use the
 [app credential recipes](./credentials.md#app-credential-recipes) to choose
 between the publisher's credential and the visitor's own.
 

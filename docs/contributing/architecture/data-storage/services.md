@@ -171,12 +171,13 @@ Job schedule metadata lives in the dedicated `kody-jobs` D1 database bound as
 ## Analytics Engine reporting
 
 The role-gated admin insights page reads its 28-day email volume and outbound
-delivery-outcome charts from the `EMAIL_EVENTS` Analytics Engine dataset.
-Workflow status totals and activation funnel/latency on the same page come from
-**bounded, content-free per-user RunLog point reads** (see
-[Run records — Admin insights RunLog reads](../run-records.md#admin-insights-runlog-reads)),
-not from D1 projection tables. The loader exposes `runLogCompleteness` when that
-fanout is partial. Charged sends and receives write one event after entitlement
+delivery-outcome charts from the `EMAIL_EVENTS` Analytics Engine dataset. The
+page reads workflow and job outcomes from the hourly KV snapshot of bounded,
+content-free per-user RunLog reads, not directly from RunLog or D1 projection
+tables (see
+[Admin insights RunLog reads](../run-records.md#admin-insights-runlog-reads)).
+The loader exposes `runLogCompleteness`, including whether the snapshot is
+partial. Charged sends and receives write one event after entitlement
 consumption; persisted `cloudflare-email` provider outcomes write one delivery
 event. The layout is `index1 = userId`, `blob1 = event type`,
 `blob2 = delivery outcome`, `blob3 = source timestamp`, and `double1 = 1`. Admin

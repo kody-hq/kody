@@ -11,15 +11,13 @@ A legacy provider placeholder wraps `secret/<provider>:<ref>` in the placeholder
 delimiters and splits on the **first** `:` after `secret/`. The `ref` is opaque
 to core. Angle-bracket markers such as `<provider>`, `<item-id>`, or `<field>`,
 and the grammar metavariable form (provider `provider`, ref `ref`), make a token
-inert documentation (never filled, including in ordinary message bodies). The
-publish stamp also ignores vault tokens that appear only in display/help text
-(for example `status()` example fields), even with a concrete provider id and
-ref. A token in a fetch/request or credential-mapped site stamps only when the
-package declares a described `kind: "secret-provider"` slot whose `package`
-(looked up in the publishing org) declares the token's literal provider id as
-`kody.secretProvider.id`; that slot key is sealed into the stamp. At run time a
-provider use is declared only when the org's binding for the id names the
-declared package (an older slot keyed by the provider id still counts).
+inert documentation (never filled, including in ordinary message bodies).
+[Publish stamps the declared slot keys](../../packages/worker/src/credentials/credential-stamp-store.ts)
+without inspecting vault tokens in source. At runtime, for a
+`kind: "secret-provider"` slot with a `package` field, the
+[declaration check](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)
+requires the org's binding for the token's provider ID to name that package. An
+older slot keyed by the provider ID still counts.
 
 - `secret/1password:i/<item-id>/password` — canonical form (`<item-id>` is a
   UUID or a 1Password Connect 26-char id `^[a-z0-9]{26}$`)

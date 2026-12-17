@@ -3,8 +3,10 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { readFileSync } = require('node:fs')
 const { runInNewContext } = require('node:vm')
+const { createRequire } = require('node:module')
+const requireFromMain = createRequire(require.resolve('../main.cjs'))
 
-function fixture(platform = 'darwin', background = false) {
+function fixture(platform = 'darwin', background = false, nativeHost) {
 	const windows = []
 	const errors = []
 	let ready
@@ -26,7 +28,7 @@ function fixture(platform = 'darwin', background = false) {
 	const app = Object.assign(new EventEmitter(), {
 		setAsDefaultProtocolClient: () => true,
 		setName() {},
-		isPackaged: false,
+		isPackaged: Boolean(nativeHost),
 		isReady: () => true,
 		requestSingleInstanceLock: () => true,
 		whenReady: () =>
@@ -165,7 +167,11 @@ function fixture(platform = 'darwin', background = false) {
 			net: { fetch: async () => windowProbe ?? { ok: false } },
 		},
 		'./architecture.cjs': require('../architecture.cjs'),
-		'./updates.cjs': { startUpdates() {}, finishQuit: async () => app.quit() },
+		'./updates.cjs': {
+			isDebInstall: () => false,
+			startUpdates() {},
+			finishQuit: async () => app.quit(),
+		},
 		'./browser-login.cjs': {
 			browserLogin() {
 				let reject
@@ -190,6 +196,14 @@ function fixture(platform = 'darwin', background = false) {
 		'./window-navigation.cjs': require('../window-navigation.cjs'),
 		'./app-links.cjs': require('../app-links.cjs'),
 		'./package-app-links.cjs': require('../package-app-links.cjs'),
+		'./package-app-mac.cjs': {
+			bundlePath: () => '/Applications/Kody.app',
+			macHelperMarkerPath: () => null,
+		},
+		...(nativeHost && {
+			'./package-app-native.cjs': { createNativeHost: () => nativeHost },
+			'./package-app-session.cjs': { watchPackageAppAccount() {} },
+		}),
 		'./package-apps.cjs': require('../package-apps.cjs'),
 		'./package-app-windows.cjs': require('../package-app-windows.cjs'),
 		'./package-app-permissions.cjs': require('../package-app-permissions.cjs'),
@@ -233,13 +247,17 @@ function fixture(platform = 'darwin', background = false) {
 		},
 	}
 	const context = {
-		require: (name) => (name in mocks ? mocks[name] : require(name)),
+		require: (name) => (name in mocks ? mocks[name] : requireFromMain(name)),
 		process: { platform, argv: [], env: {}, execPath: '/kody' },
 		__dirname: require('node:path').join(__dirname, '..'),
 		URL,
 		AbortSignal,
 	}
-	runInNewContext(readFileSync(require.resolve('../main.cjs'), 'utf8'), context)
+	const source = readFileSync(require.resolve('../main.cjs'), 'utf8')
+	runInNewContext(
+		`(function () { ${source}\nObject.assign(this, { showApp, newWindow }) }).call(this)`,
+		context,
+	)
 	return {
 		app,
 		windows,
@@ -307,6 +325,26 @@ test('startup, Dock activation, and second launch share one initial page load', 
 	await f.finish()
 	assert.equal(f.windows.length, 1)
 	assert.deepEqual(f.windows[0].loads, ['https://kody.codes/account'])
+	assert.deepEqual(f.errors, [])
+})
+
+test('broker startup and shutdown failures do not prevent dashboard startup or normal quit', async () => {
+	const f = fixture('darwin', false, {
+		async start() {
+			throw new Error('Could not publish broker')
+		},
+		async close() {
+			throw new Error('Could not stop helper')
+		},
+	})
+	await f.start()
+	await f.finish()
+	assert.deepEqual(f.errors, [])
+	assert.equal(f.windows.length, 1)
+	assert.equal(f.quitCount(), 0)
+	f.app.emit('before-quit', { preventDefault() {} })
+	await new Promise(setImmediate)
+	assert.equal(f.quitCount(), 1)
 	assert.deepEqual(f.errors, [])
 })
 

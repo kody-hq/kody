@@ -87,17 +87,27 @@ export async function executeLocalPackageExport(input: {
 		const code = resolveExecuteInvokeCode(
 			`kody:${input.export.manifest.name}${suffix}`,
 		)
-		return withLocalRanOn(
-			await runRemoteExecuteWithToken({
-				code,
-				params: input.params,
-				conversationId: input.conversationId,
-				credentials: input.credentials,
-				apiUrl: session.api.origin,
-				token: session.api.apiToken,
-			}),
-			session.ranOn,
-		)
+		const result = await runRemoteExecuteWithToken({
+			code,
+			params: input.params,
+			conversationId: input.conversationId,
+			credentials: input.credentials,
+			apiUrl: session.api.origin,
+			token: session.api.apiToken,
+		})
+		const structured = result.structuredContent as
+			| Record<string, unknown>
+			| undefined
+		if (
+			result.isError &&
+			structured &&
+			typeof structured.error === 'string' &&
+			typeof structured.errorCode === 'string'
+		) {
+			const { error: message, errorCode: code, ...rest } = structured
+			result.structuredContent = { ...rest, error: { code, message } }
+		}
+		return withLocalRanOn(result, session.ranOn)
 	} finally {
 		await session.close()
 	}

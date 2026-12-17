@@ -35,9 +35,12 @@ floating on current `published_commit`
 The
 [capability computation](../../packages/worker/src/package-capabilities/compute-package-capability-set.ts)
 uses the app entry's static import graph for app dependencies, inherited
-credential needs, storage use, and profile grants. The approval snapshot also
-keeps declared credential needs (bound and unbound) for comparing reviews,
-separately from the capability-set fingerprint.
+credential needs, storage use, and profile grants. Credential candidate lookup
+combines a shared org-wide lookup with
+[package-bound Keys](../../packages/worker/src/credentials/credential-candidates.ts)
+looked up for each declaring package. The approval snapshot also keeps declared
+credential needs (bound and unbound) for comparing reviews, separately from the
+capability-set fingerprint.
 
 Turning internet-visible on (settings toggle or `packageUpdate`) records the
 `went_public` request right away when the capability set is not yet approved.
@@ -78,6 +81,13 @@ self-publish, the
 checks a review fingerprint that includes the held commit. If the credential
 delta is unavailable or the reviewed version changes, reload the page and review
 the current changes before approving.
+
+When the current capability set is already approved and no review is pending,
+**Package capabilities** offers **Copy prompt for your agent**. The
+[prompt](../../packages/worker/client/routes/account-package-approve-capabilities-copy.ts)
+summarizes credentials and their approved hosts, storage, anonymous realtime,
+app access, unbound credential needs, and declared manifest fields as
+applicable.
 
 Every runtime reader (members, the owner, jobs, module calls, and anonymous
 visitors) runs `serving_commit`, so members and the public never run different
@@ -175,8 +185,8 @@ public themselves when `evaluateSelfPublish`
   capability fingerprint;
 - the caller has `package:publish` on the package.
 
-It does not wait on the `credential-need-enforcement` flag. See the credential
-guard below for what happens before the owner reviews a change.
+See the credential guard below for what happens before the owner reviews a
+change.
 
 It is evaluated in three places, all through `attemptSelfPublish`: when
 `packageUpdate` sets `internet_visible: true` (again on every re-toggle), when

@@ -1,5 +1,8 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import * as warnings from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
+import * as mounts from '#worker/package-runtime/secret-mount-compat.ts'
+import { readPublishedCredentialStamp } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import {
 	bindPublishHeavyWork,
 	createIsolatedPublishWorkRunner,
@@ -16,12 +19,15 @@ const userId = ownerIdFromStored('user-1')
 
 function createFakeKv() {
 	const store = new Map<string, unknown>()
+	const cancel = vi.fn()
 	const kv = {
 		store,
+		cancel,
 		get: vi.fn(async (key: string, type?: string) => {
 			const value = store.get(key)
 			if (value === undefined) return null
 			if (type === 'json') return JSON.parse(value as string)
+			if (type === 'stream') return new ReadableStream({ cancel })
 			return value
 		}),
 		put: vi.fn(async (key: string, value: unknown) => {
@@ -85,6 +91,169 @@ test('publish work staging round-trips a tree larger than one KV value, binary b
 		}),
 	).resolves.toBeNull()
 })
+
+test('a static package decodes one batch per manifest operation and still seals an empty stamp', async () => {
+	const kv = createFakeKv()
+	const env = { BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
+	const manifest = JSON.stringify({
+		name: '@user/demo',
+		kody: {
+			id: 'demo',
+			description: 'Static demo',
+			app: { entry: 'src/index.ts' },
+		},
+	})
+	// Latin-1 bytes and escaped controls strain JSON staging even for a small app.
+	const tile = ('é'.repeat(35) + '\0').repeat(620)
+	const files: Record<string, string> = {}
+	for (let i = 0; i < 640; i++) {
+		if (i === 320) files['package.json'] = manifest
+		files['assets/tile-' + i + '.png'] = tile
+	}
+	files['src/index.ts'] =
+		'export default { fetch() { return new Response("ok") } }'
+	const stagingKey = await stagePublishWorkFiles({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		userId,
+		tree: { files, kodyIgnoredDeclarationFiles: [] },
+	})
+	const batches = kv.store.size - 1
+	expect(batches).toBe(8)
+	const steps: Array<string> = []
+	const run = (request: PublishWorkRequest) =>
+		runStagedPublishWorkStep({
+			env,
+			request,
+			onStep: async (step) => {
+				steps.push(step)
+			},
+		})
+	const common = { userId, stagingKey }
+	using compat = vi
+		.spyOn(mounts, 'loadSecretMountCompatNotice')
+		.mockResolvedValue('compat')
+	using warning = vi
+		.spyOn(warnings, 'loadCredentialAllowedPackagesPublishWarningNotice')
+		.mockResolvedValue('warning')
+	await expect(
+		run({
+			...common,
+			op: 'notices',
+			input: { source, nextCommit: 'head', baseUrl: 'https://kody.test' },
+		}),
+	).resolves.toMatchObject({
+		secretMountCompat: 'compat',
+		allowedPackagesPublishNotice: 'warning',
+		allowedPackagesPublishNoticeEvaluated: true,
+	})
+	await expect(
+		run({
+			...common,
+			op: 'store-credential-stamp',
+			input: { source, publishedCommit: 'head' },
+		}),
+	).resolves.toEqual({ stamped: true })
+	const reads = kv.get.mock.calls.filter(([key]) => key.includes(':chunk:'))
+	expect(reads).toHaveLength(2 * batches)
+	expect(reads.filter(([, type]) => type === 'json')).toHaveLength(2)
+	expect(kv.cancel).toHaveBeenCalledTimes(2 * (batches - 1))
+	expect(steps).toEqual(['staging', 'notices', 'staging', 'credentials'])
+	expect(compat.mock.calls[0]![0].nextFiles).toEqual({
+		'package.json': manifest,
+	})
+	expect(warning.mock.calls[0]![0].files).toEqual({ 'package.json': manifest })
+	await expect(
+		readPublishedCredentialStamp({
+			env,
+			sourceId: source.id,
+			publishedCommit: 'head',
+		}),
+	).resolves.toMatchObject({ keys: [], depStamps: [] })
+})
+
+test('a staged manifest locator never substitutes a different entry or hides source from other steps', async () => {
+	const kv = createFakeKv()
+	const env = { BUNDLE_ARTIFACTS_KV: kv } as unknown as Env
+	const files = {
+		'package.json': '{"name":"@user/demo"}',
+		'assets/image.png': '\0'.repeat(740_000),
+	}
+	const tree = { files, kodyIgnoredDeclarationFiles: ['types.d.ts'] }
+	const stagingKey = await stagePublishWorkFiles({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		userId,
+		tree,
+	})
+	const stamp = (owner = userId) =>
+		runStagedPublishWorkStep({
+			env,
+			request: {
+				op: 'store-credential-stamp',
+				userId: owner,
+				stagingKey,
+				input: { source, publishedCommit: 'head' },
+			},
+		})
+	await expect(stamp(ownerIdFromStored('other'))).rejects.toThrow(
+		'does not belong',
+	)
+	expect(kv.get).not.toHaveBeenCalled()
+	const full = (onlyManifestPath?: string) =>
+		loadStagedPublishWorkFiles({
+			kv: env.BUNDLE_ARTIFACTS_KV,
+			stagingKey,
+			...(onlyManifestPath ? { onlyManifestPath } : {}),
+		})
+	await expect(full()).resolves.toEqual(tree)
+	await expect(full('other/package.json')).resolves.toEqual(tree)
+	const locator = JSON.parse(String(kv.store.get(stagingKey)))
+	expect(locator.packageJson).toMatchObject({ path: 'package.json', chunk: 0 })
+	// Legacy stagers wrote only chunk counts and ignored declarations.
+	const { packageJson, ...legacy } = locator
+	kv.store.set(stagingKey, JSON.stringify(legacy))
+	await expect(full('package.json')).resolves.toEqual(tree)
+	expect(kv.cancel).not.toHaveBeenCalled()
+	kv.store.set(stagingKey, JSON.stringify({ ...legacy, packageJson }))
+	const first = stagingKey + ':chunk:0'
+	kv.store.set(
+		first,
+		String(kv.store.get(first)).replace('@user/demo', '@user/changed'),
+	)
+	await expect(stamp()).rejects.toThrow('staging data expired or is missing')
+	await expect(
+		readPublishedCredentialStamp({
+			env,
+			sourceId: source.id,
+			publishedCommit: 'head',
+		}),
+	).resolves.toBeNull()
+})
+
+test.each(['split', 'ambiguous'])(
+	'a %s manifest keeps the full staged tree',
+	async (scenario) => {
+		const kv = createFakeKv() as unknown as KVNamespace
+		const files: Record<string, string> = {
+			'package.json':
+				scenario === 'split' ? ' '.repeat(64 * 1024) + '{}' : '{}',
+			'asset.bin': '\0'.repeat(740_000),
+		}
+		if (scenario === 'ambiguous')
+			files['app/package.json'] = '{"name":"nested"}'
+		const tree = {
+			files,
+			kodyIgnoredDeclarationFiles: [],
+		}
+		const stagingKey = await stagePublishWorkFiles({ kv, userId, tree })
+		await expect(
+			loadStagedPublishWorkFiles({
+				kv,
+				stagingKey,
+				onlyManifestPath: 'package.json',
+			}),
+		).resolves.toEqual(tree)
+	},
+)
 
 test('a missing publish staging manifest returns null and leaves nothing to discard', async () => {
 	const kv = createFakeKv()
@@ -274,12 +443,12 @@ test('every publish work step runs on its own fresh throwaway isolate', async ()
 	).toBeNull()
 })
 
-test('a credential-step compute-limit error names large ignorable files, not the runtime graph', async () => {
+test('a credential needs scan names large ignorable files, not the runtime graph', async () => {
 	const fake = createFakeNamespace(async () => {
 		throw new Error(
 			"Durable Object's isolate exceeded its memory limit and was reset.",
 		)
-	}, 'credentials')
+	}, 'package-checks')
 	const runner = createIsolatedPublishWorkRunner({
 		REPO_SESSION: fake.namespace,
 		BUNDLE_ARTIFACTS_KV: createFakeKv(),
@@ -301,16 +470,14 @@ test('a credential-step compute-limit error names large ignorable files, not the
 	})
 	const error = await runner
 		.run({
-			op: 'store-credential-stamp',
+			op: 'store-credential-needs',
 			stagingKey,
 			userId,
 			input: { source, publishedCommit: 'commit-2' },
 		})
 		.catch((caught: unknown) => caught as Error)
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
-	expect((error as Error).message).toContain(
-		'storing the declared credential stamp',
-	)
+	expect((error as Error).message).toContain('the package checks')
 	expect((error as Error).message).toContain('`scripts/generate.ts`')
 	expect((error as Error).message).toContain('`.kodyignore`')
 	// The credential scan reads source text and never bundles, so the
@@ -318,6 +485,41 @@ test('a credential-step compute-limit error names large ignorable files, not the
 	expect((error as Error).message).not.toContain('Runtime code reachable')
 	expect((error as Error).message).not.toContain('tsconfig.json')
 })
+
+test.each([
+	['notices', 'preparing publish notices'],
+	['credentials', 'preparing publish notices'], // previous isolate version
+	['staging', 'staging the package files'],
+	[null, 'could not confirm the publish step'],
+] as const)(
+	'a notices reset with marker %s does not blame the stamp or reload source',
+	async (lastStep, label) => {
+		const kv = createFakeKv()
+		const reset = new Error(
+			'Durable Object exceeded its CPU time limit and was reset.',
+		)
+		const fake = createFakeNamespace(async () => {
+			throw reset
+		}, lastStep)
+		const runner = createIsolatedPublishWorkRunner({
+			REPO_SESSION: fake.namespace,
+			BUNDLE_ARTIFACTS_KV: kv,
+		} as unknown as Env)!
+		const failure = await runner
+			.run({
+				op: 'notices',
+				stagingKey: 'repo-checks-staging:v1:user-1:key',
+				userId,
+				input: { source, nextCommit: 'commit-2', baseUrl: 'https://kody.test' },
+			})
+			.catch((error: unknown) => error as Error)
+		expect(failure).toBeInstanceOf(Error)
+		expect((failure as Error).cause).toBe(reset)
+		expect((failure as Error).message).toContain(label)
+		expect((failure as Error).message).not.toMatch(/credential stamp|dev check/)
+		expect(kv.get).not.toHaveBeenCalled()
+	},
+)
 
 test('a step that still hits the CPU limit on its own fails with a compute-limit message naming the step', async () => {
 	const cpuReset = new Error(
@@ -344,6 +546,7 @@ test('a step that still hits the CPU limit on its own fails with a compute-limit
 		'storing the declared credential stamp',
 	)
 	expect((error as Error).cause).toBe(cpuReset)
+	expect((error as Error).message).not.toContain('dev check')
 
 	// Checks report the limit as a failed check, like packageCheck.
 	await expect(

@@ -173,10 +173,16 @@ returned link or:
 
 Check `pending_secret_package_approvals` after save or publish. Prefer
 `bulk_approval_url` if several Keys are pending. When the list is empty and
-source review supports adoption, `communityForkAdopt` returns an owner-only
-adoption link instead. Publishing can succeed with a warning even though runtime
-denies a Key; wait for approval or adoption, then test a read-only export via a
-static package import.
+source review supports adoption, `communityForkAdopt` returns an adoption link
+instead. The
+[website checks adoption authority](../../packages/worker/src/app/account-package-adopt.ts)
+before recording the adoption. The non-blocking
+[publish and save warning](../../packages/worker/src/credentials/credential-allowed-packages-publish-warning.node.test.ts)
+checks declared untyped or secret needs by name or prefix, not actual use.
+[Runtime denies](../../packages/worker/src/secrets/package-access.node.test.ts)
+use of a user-scoped Key with a non-empty list that excludes the package,
+including for self-authored and adopted packages. Wait for approval or adoption
+as applicable, then test a read-only export via a static package import.
 
 ### Approve an exact request
 
@@ -283,10 +289,18 @@ default. Edit existing placement on the credential page.
 
 Without a supplier, ordinary [mapping order](#picking-a-credential) applies.
 
-| `supplier`  | Who maps it                                                      | App code                    |
-| ----------- | ---------------------------------------------------------------- | --------------------------- |
-| `publisher` | Publisher's org default only; no per-person or trigger overrides | `credential("key")`         |
-| `executor`  | Visitor's live Sign in with Kody grant (`need:<key>`)            | `credential.visitor("key")` |
+| `supplier`  | Who maps it                                           | App code                    |
+| ----------- | ----------------------------------------------------- | --------------------------- |
+| `publisher` | Package org default                                   | `credential("key")`         |
+| `executor`  | Visitor's live Sign in with Kody grant (`need:<key>`) | `credential.visitor("key")` |
+
+For a publisher need, Kody tries the org default, then auto-resolution, after
+any qualifying stored legacy overrides. The recorded publisher's own usable
+personal credentials can qualify for the org default or auto-resolution when
+running as that person, except for personal MCP servers. See the
+[selection rules](../contributing/contracts/credential-mappings-api.md#resolution-order)
+and
+[resolver](../../packages/worker/src/credentials/resolve-declared-credential-need.ts).
 
 For setup, start with the [app recipes](#app-credential-recipes). App executor
 selection uses only the visitor's grant mapping and rechecks Use on each call.
@@ -352,8 +366,10 @@ inject.
 JSON fields, GraphQL selectors, path segments, sealed-box output, and multi-Key
 composition. For composition save the same profile on every participating Key,
 map the entry Key, omit protected fields, and set
-`publicBody: "application/json"` when the request carries only public JSON.
-Review each Key's **Fill placement**.
+`publicBody: "application/json"` when the request carries only public JSON. To
+combine a secret path segment with a separate Bearer token, use a `path` site
+and an `Authorization` header site, and pass the approved endpoint with its
+literal `:credential` segment. Review each Key's **Fill placement**.
 
 For vault-backed Keys see
 [Custom secret providers](./secret-providers.md#use-a-vault-backed-key).

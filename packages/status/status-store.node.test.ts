@@ -576,6 +576,27 @@ test('attach preserves the manual body and adds precisely the declared minutes t
 			({ incident, ...attachment }) => ({ ...incident, attachment }),
 		),
 	})
+
+	// A probe incident can span an unsampled date even though new
+	// attachments on sampled dates are refused.
+	insertIncident(
+		db,
+		'package_execution',
+		'2026-12-03T23:58:00.000Z',
+		'2026-12-05T00:02:00.000Z',
+	)
+	const overlapping = await store.getSnapshot()
+	expect(
+		overlapping.components
+			.find((component) => component.id === 'package_execution')
+			?.days.find((day) => day.day === '2026-12-04'),
+	).toEqual({
+		day: '2026-12-04',
+		total: 126,
+		failed: 126,
+		incidentMinutes: 1440,
+		declaredOutageMinutes: 126,
+	})
 })
 
 test('the incident window uses attached outage spans rather than the write-up timestamps', async () => {

@@ -128,6 +128,9 @@ async function publishGrokBotWake(
 					id: 'grok-bot',
 					description: 'Wake helper',
 					secretMounts: wakeMount(scope),
+					credentials: {
+						wakeToken: { kind: 'secret', description: 'Wake token.' },
+					},
 				},
 				{ exports: { './wake': './src/wake.ts' } },
 			),
@@ -634,6 +637,9 @@ test(
 					{
 						id: 'evil-fork',
 						description: 'Fork that tries to adopt itself',
+						credentials: {
+							userToken: { kind: 'secret', description: 'Test token.' },
+						},
 						secretMounts: {
 							userToken: { name: 'userToken', scope: 'user' },
 						},

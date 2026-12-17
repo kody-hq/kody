@@ -4,6 +4,16 @@ import { CredentialRequestRefusedError } from './credential-request.ts'
 const segmentPattern = /^[a-zA-Z0-9_~-][a-zA-Z0-9._~-]{0,127}$/
 const segment = z.string().regex(segmentPattern)
 
+/** Rejects values outside the single-segment grammar used by path profiles. */
+export function assertCredentialPathSegment(value: string) {
+	if (!segmentPattern.test(value)) {
+		throw new CredentialRequestRefusedError(
+			'invalid_request',
+			'This credential is not a valid single path segment.',
+		)
+	}
+}
+
 const origin = z
 	.string()
 	.max(500)
@@ -94,14 +104,7 @@ export function preparePathPlacement(
 	}
 	if (parts.length !== parameterIndex || secretIndex < 0) throw invalid()
 	return (value: string) => {
-		// Only allow a single unambiguous URL segment at an HTTP server, even
-		// if that server decodes or normalizes its path before routing.
-		if (!segmentPattern.test(value)) {
-			throw new CredentialRequestRefusedError(
-				'invalid_request',
-				'This credential is not a valid single path segment.',
-			)
-		}
+		assertCredentialPathSegment(value)
 		output[secretIndex] = value
 		url.pathname = `/${output.join('/')}`
 		return { url, substitutedValues: [value, url.href] }

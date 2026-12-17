@@ -173,12 +173,14 @@ kind, including the opt-in types (`url`, `login`, `signing`), is in
   package is named exactly like the need key; `autoPick` names it), `ambiguous`
   (several match and neither a default mapping nor a package-bound Key named for
   the need picks one), or `unbound` (none, or a default maps the need to no
-  credential on purpose). `source` says which: `mine`, `org`, or `auto`.
-  `yourOptions` lists what you could pick (name, `org` or `personal` scope,
-  hosts): the matches plus matching-kind credentials with no provider, which
-  resolve automatically once their provider is set (`credentialUpdate`). Only
-  credentials you can Use are listed, and needs inherited from a dependency
-  carry `from`.
+  credential on purpose). Mapped or automatic picks can report `expired`.
+  `source` says which: `mine`, `org`, or `auto`. An executor need instead
+  reports `status: "executor_supplied"`, `source: "visitor"`, and
+  `autoPick: null`; this is not a check of a visitor's grant. `yourOptions`
+  lists usable provider matches (name, `org` or `personal` scope, hosts). For an
+  automatically resolved need that is unbound, `nearMisses` explains why a
+  same-named credential did not match. Needs inherited from a dependency carry
+  `from`.
 - To choose which credential a need uses, an agent calls
   `credentialMappingPropose` with org defaults, your own defaults, or mappings
   for your instance of a trigger. It writes nothing and returns an approval
@@ -215,15 +217,14 @@ signing works with either a Key or a signing credential. A signing slot can
 satisfy the declaration check for `secretJwtSign` and legacy secret references,
 but both look up a stored Key (`kind: "secret"`), not a signing credential.
 Literal `kody.mcp.SERVER` calls and `integrationTokenRefresh` may use only a
-declared server or integration name. Slots its imports declare count too.
-`credential.named()` is refused. This does not depend on the
-`credential-need-enforcement` flag.
+declared server or integration name. Slots its imports declare count too. A
+limited package cannot use `credential.named()`.
 
-A package with no stamp uses the unstamped path. Your own unstamped package
-needs no declarations: a package in your personal org that is not an unadopted
-Community fork and is not internet-visible. When the
-`credential-need-enforcement` flag is on, a package anyone else runs may use
-only the credentials it declares. The flag is off by default. Design record:
+An unstamped package is limited to declared needs too, except when its author
+runs it in their personal org and it is neither an unadopted Community fork nor
+internet-visible. Team-org packages, Use collaborators' runs, unadopted
+Community forks, and internet-visible packages are limited even without a stamp.
+Design record:
 [ADR 0068](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md).
 
 #### Credential clients
@@ -304,25 +305,6 @@ Use `supplier: "publisher"` in authored manifests. Stored versions with the
 legacy `ownerCredentialForVisitors: true` still work; publish accepts it with a
 deprecation warning. Existing `kody.app.visitorNeeds` entries and their consent
 scopes are still supported.
-
-To list credential references that match the detect-only scan, run
-`repoRunChecks`. Its `credentials` result lists each file with the codemod 0010
-pattern labels it matches (for example `- src/index.ts: literal secret`),
-without credential names. `repoPublishSession` and `packageSave` repeat that
-list in their output, and `packagePublishExternalPush` includes the result in
-`checks`. It never fails a check or blocks a publish. The labels are described
-in
-[package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns).
-When the list is shown, it may end with optional credential types that fit
-legacy placeholders the list did not already cover with a declared slot: a Key
-with an inject for header or query placeholders; an OAuth connection's
-`credential(key)` for an integration token sent as `Authorization: Bearer`; a
-`url` credential for path or whole-URL placeholders; a `login` credential for a
-password, refresh token, or client secret field on a login or token exchange;
-and a `signing` credential for migrating legacy signing code to the credential
-client. They are suggestions only, without credential names; nothing is
-suggested for a placement no type fits, including basic auth that names two
-secrets.
 
 ### Machine access (`kody.machine`)
 
@@ -576,9 +558,12 @@ nothing.
 package (or in `kody.secretMounts`) keeps that authority when imported, without
 the importer's own `allowed_packages` grant, while the importer's own code still
 cannot read it (even via `kody.packageSecretGet` / `Has` with the declaring id;
-[Package approval](./secrets-and-values.md#package-approval)). Publish and save
-warn when a package fills a credential whose non-empty `allowed_packages`
-excludes it, since runtime denies that for every package.
+[Package approval](./secrets-and-values.md#package-approval)). The
+[publish and save warning](../../packages/worker/src/credentials/credential-allowed-packages-publish-warning.node.test.ts)
+checks declared untyped or secret needs against user-scope credentials by exact
+name or declared prefix. It warns when a match has a non-empty
+`allowed_packages` list that excludes the package. This is not a source scan or
+a check that the package will actually fill the matched credential.
 
 ### Ambient `storage` is not a `kody:runtime` export
 

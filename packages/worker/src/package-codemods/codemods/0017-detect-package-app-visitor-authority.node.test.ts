@@ -31,6 +31,24 @@ async function patterns(kody: Record<string, unknown>, source: string) {
 
 const app = { entry: './index.ts' }
 
+test('0017 reports imported credential placeholders in unresolved concatenations', async () => {
+	const findings = await detectPackageAppVisitorAuthorityCodemod.detect(
+		{
+			'package.json': manifest({ app }),
+			'index.ts':
+				"import { token } from './constants.ts'; export default (suffix) => token + suffix",
+			'constants.ts': "export const token = '{{secret:token}}'",
+		},
+		packageContext,
+	)
+	expect(
+		findings
+			.filter((finding) => finding.message.startsWith('visitor credential:'))
+			.map((finding) => finding.path)
+			.sort(),
+	).toEqual(['constants.ts', 'index.ts'])
+})
+
 test('0017 ignores packages that are not apps', async () => {
 	expect(
 		await patterns(

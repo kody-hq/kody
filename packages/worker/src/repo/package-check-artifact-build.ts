@@ -128,17 +128,23 @@ async function buildStagedTargets(input: {
 }): Promise<RepoCheckResult> {
 	const { allTargets, stagingKey } = input
 	const reusable = new Set<PublishedPackageArtifactBuildTarget>()
+	const refreshStaging =
+		input.refreshStaging ??
+		createStagingRefresher(input.runner, stagingKey, input.stagingTtlSeconds)
 	if (input.reuseSource) {
-		const scan = await input.runner.reuseScan({
-			stagingKey,
-			userId: input.userId,
-			source: {
-				id: input.reuseSource.id,
-				manifest_path: input.reuseSource.manifest_path,
-				source_root: input.reuseSource.source_root,
+		const scan = await input.runner.reuseScan(
+			{
+				stagingKey,
+				userId: input.userId,
+				source: {
+					id: input.reuseSource.id,
+					manifest_path: input.reuseSource.manifest_path,
+					source_root: input.reuseSource.source_root,
+				},
+				targets: allTargets,
 			},
-			targets: allTargets,
-		})
+			refreshStaging,
+		)
 		if (!scan.ok) return { kind: 'bundle', ok: false, message: scan.message }
 		for (const index of scan.reusableIndexes) {
 			const target = allTargets[index]
@@ -165,9 +171,6 @@ async function buildStagedTargets(input: {
 	let platformError: unknown = null
 	let built = 0
 	const chunks = chunkArtifactTargetsPerIsolate(targets)
-	const refreshStaging =
-		input.refreshStaging ??
-		createStagingRefresher(input.runner, stagingKey, input.stagingTtlSeconds)
 	const totalChunks = chunks.length
 	let doneChunks = 0
 	await input.onChunkDone?.({ done: 0, total: totalChunks })

@@ -145,11 +145,14 @@ hard-delete a person must settle their orgs with the rules
 
 - **Shared inventory:** D1 targets, kind→SQL matchers and redaction columns in
   `account/data-targets.ts` (`accountUserDataTargets`,
-  `buildUserScopedTargetMatch`); out-of-band surfaces (DOs, KV schemes, R2,
-  Vectorize, Artifacts) in `user-owned-surfaces.ts`; growth-table retention in
+  `resolveUserScopedTargetTable`, `buildUserScopedTargetMatch`); out-of-band
+  surfaces (DOs, KV schemes, R2, Vectorize, Artifacts) in
+  `user-owned-surfaces.ts`; growth-table retention in
   `account-retention-dispositions.ts`. `export.node.test.ts` fails on any
-  uncovered `user_id` / `*_user_id` column. Every query and DO lookup is scoped
-  to the authenticated stable MCP `userId`.
+  uncovered `user_id` / `*_user_id` column. Account export
+  [uses the person id for OAuth grants and the personal org id for owner-scoped inventory](../../../../packages/worker/src/account/export.node.test.ts).
+  D1 target matching can use both ids; for legacy accounts they are equal
+  ([ADR 0063](../../decisions/0063-teams-expand-orgs.md)).
 - **Org and person hard purge** share it via `hardPurgeDataTargets`
   (`orgs/data-targets.ts`; `person` = `accountUserDataTargets`). Team purge
   collects the owner's out-of-band keys (`purgeOwnerOutOfBandSurfaces`), deletes

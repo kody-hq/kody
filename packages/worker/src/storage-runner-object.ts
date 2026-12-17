@@ -26,6 +26,7 @@ import {
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	stageStorageSqlRows,
+	type StorageSqlCursor,
 	type StorageSqlExec,
 	type StorageSqlRowsPage,
 	type StorageSqlSchemaObject,
@@ -687,7 +688,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 		request:
 			| { kind: 'kv'; cursor: string | null }
 			| { kind: 'schema' }
-			| { kind: 'sql'; table: string; cursor: number | null }
+			| { kind: 'sql'; table: string; cursor: StorageSqlCursor }
 	}) {
 		return this.#withAdmission(() => this.#readOrgTransferPage(input))
 	}
@@ -1286,7 +1287,7 @@ class StorageRunnerBase extends DurableObject<Env> {
 
 	async exportSqlRows(input: {
 		table: string
-		cursor: number | null
+		cursor: StorageSqlCursor
 		pageSize?: number
 	}): Promise<StorageSqlRowsPage> {
 		return this.#withAdmission(async () => {

@@ -1,7 +1,7 @@
 /**
- * Non-blocking publish/save warnings when a package declares a need whose name matches a user-scope
- * Key and that Key's allowed-packages list is
- * non-empty and does not include this package.
+ * Non-blocking publish/save warnings for user-scope credentials matched by
+ * declared untyped or secret needs (exact names or declared prefixes) whose
+ * non-empty allowed-packages lists exclude the package.
  *
  * Kody denies those uses at runtime for every package, including
  * self-authored and adopted ones (see `assertPackageCanAccessResolvedSecret`,
@@ -133,8 +133,8 @@ export async function buildCredentialAllowedPackagesPublishWarningNotice(input: 
 
 /**
  * Resolve the saved package then build the notice. Lookup
- * failures leave the notice unevaluated (undefined), unlike an evaluated
- * result with no warning (null).
+ * failures or an unavailable approval URL leave the notice unevaluated
+ * (undefined), unlike an evaluated result with no warning (null).
  */
 export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
@@ -181,8 +181,7 @@ export async function loadCredentialAllowedPackagesPublishWarningNotice(input: {
  * Contract: pass `sourceRoot` only when `files` is keyed from the repo root.
  * With a non-empty root this returns only paths under `root/` (stripped), or
  * `{}` when none match — never falls back to the unscoped map. Already
- * package-relative trees must omit `sourceRoot` (same as
- * `package-relative files` without a root).
+ * package-relative trees must omit `sourceRoot`.
  */
 export function filesForPackageSourceRoot(
 	files: Record<string, string>,

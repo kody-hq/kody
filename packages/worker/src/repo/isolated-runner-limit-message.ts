@@ -121,30 +121,6 @@ const credentialScanSizeLimitPhrase =
 	'more source than the credential stamp scan reads in one publish'
 
 /**
- * The credential stamp scan refused a tree before walking it. Its CPU time
- * grows with the syntax nodes it walks, so past the limit the runner would
- * be reset part way through, with nothing to say what it was reading.
- */
-export function credentialScanSizeLimitMessage(input: {
-	moduleCount: number
-	maxAstNodes: number
-	/** The heaviest modules read before the scan stopped. */
-	largest: Array<LargePathHint>
-}) {
-	return (
-		`The credential stamp scan stopped early: this package has ` +
-		`${credentialScanSizeLimitPhrase}. It parses every JavaScript and ` +
-		`TypeScript module the package's runtime can import ` +
-		`(${input.moduleCount} here, committed build output included), and its ` +
-		`cost grows with the amount of code in them. ` +
-		`The limit is ${input.maxAstNodes.toLocaleString('en-US')} syntax ` +
-		`nodes across those modules. The heaviest it read before stopping are ` +
-		`${formatHintList(input.largest)}. ` +
-		credentialScanShrinkAdvice
-	)
-}
-
-/**
  * True for a check result that only says the check could not run within
  * the check runner's limits, so it found nothing either way.
  */
@@ -182,6 +158,7 @@ export type RepoCheckStep =
 	| 'staging'
 	| 'source-walk'
 	| 'credentials'
+	| 'notices'
 	| 'package-checks'
 	| 'lint'
 	| 'bundle'
@@ -197,6 +174,7 @@ const repoCheckStepLabels: Record<RepoCheckStep, string> = {
 	staging: 'staging the package files for the publish steps',
 	'source-walk': 'reading the package source tree',
 	credentials: 'storing the declared credential stamp',
+	notices: 'preparing publish notices',
 	'package-checks':
 		'the package checks (credential needs, app surface, docs, and skills)',
 	lint: 'the lint check',
@@ -227,10 +205,6 @@ const sourceTreeAdvice =
 	'package.json (keep README.md, AGENTS.md, and the declared app assets), ' +
 	'then run `kody dev check` again.'
 
-const credentialScanShrinkAdvice =
-	'Keep the declared app assets in the published tree. Unreferenced static assets do not need credential scanning; assets imported as code still do. ' +
-	'Reduce the executable code the scan reads: remove unused bundled code and dependencies, then run `kody dev check` again.'
-
 const publishSourceFilesAdvice =
 	'Remove files the published package does not need or list them in `.kodyignore` next to ' +
 	'package.json. Keep README.md, AGENTS.md, and declared app assets. ' +
@@ -258,6 +232,7 @@ export function repoCheckStepResourceLimitAdvice(
 ) {
 	if (
 		step === 'credentials' ||
+		step === 'notices' ||
 		step === 'source-snapshot' ||
 		step === 'staging'
 	) {
@@ -293,7 +268,8 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 		case 'app-profile-grants':
 			return sourceTreeAdvice
 		case 'credentials':
-			return 'Retry the publish. If storing the credential stamp still fails, report the error.'
+		case 'notices':
+			return 'This step runs on Kody during publish, including with a local build. If the limit persists, report the step with `feedbackSubmit`.'
 		case 'bundle':
 		case 'rebuild':
 		case 'finalize':
@@ -319,15 +295,17 @@ export function externalPublishResourceLimitMessage(
 	step: RepoCheckStep | null = null,
 	offloadedBuild = false,
 ) {
+	const manifestStep = step === 'credentials' || step === 'notices'
 	const where = step
 		? `during ${repoCheckStepLabel(step)}`
 		: 'while cloning, checking, or rebuilding this package'
 	return (
 		'packagePublishExternalPush hit the Durable Object isolate memory or ' +
 		`CPU limit ${where}, so the publish stopped instead of retrying the ` +
-		`same limit. ${resourceLimitVarianceNote} ` +
+		'same limit. ' +
+		(manifestStep ? '' : resourceLimitVarianceNote + ' ') +
 		`${repoCheckStepResourceLimitAdvice(step, offloadedBuild)}` +
-		(offloadedBuild
+		(offloadedBuild || manifestStep
 			? ''
 			: ' `kody dev check` runs the same checks under the same limits, so use it to confirm a fix before publishing again.')
 	)
@@ -380,13 +358,19 @@ export function publishComputeLimitMessage(
 	offloadedBuild = false,
 ) {
 	const where = step ? ` during ${repoCheckStepLabel(step)}` : ''
+	const manifestStep = step === 'notices' || step === 'credentials'
 	return [
 		`This publish ${publishComputeLimitPhrase} (Durable Object CPU time or ` +
 			`memory)${where}, so it stopped before it finished. This is not a ` +
-			`storage outage. ${resourceLimitVarianceNote}`,
-		repoCheckStepResourceLimitAdvice(step, offloadedBuild),
+			'storage outage.',
+		step && !manifestStep && resourceLimitVarianceNote,
+		step
+			? repoCheckStepResourceLimitAdvice(step, offloadedBuild)
+			: 'Kody could not confirm the publish step. If the limit persists, report this message with `feedbackSubmit`.',
 		formatPublishSizeHints(sizeHints, step),
 		!offloadedBuild &&
+			step &&
+			!manifestStep &&
 			step !== 'clone' &&
 			step !== 'staging' &&
 			step !== 'source-snapshot' &&

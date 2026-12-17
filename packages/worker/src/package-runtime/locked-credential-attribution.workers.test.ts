@@ -291,7 +291,13 @@ async function publishLockedPackage(userId: string) {
 		sourceFiles: {
 			'package.json': manifest(
 				'@kentcdodds/locked-a',
-				{ id: 'locked-a', description: 'Uses the locked credential' },
+				{
+					id: 'locked-a',
+					description: 'Uses the locked credential',
+					credentials: {
+						locked: { kind: 'secret', description: 'Test credential.' },
+					},
+				},
 				{ exports: { './call': './src/call.ts' } },
 			),
 			'src/call.ts': `export default async function call(path = '/via/locked-a') {
@@ -874,6 +880,9 @@ async function publishListedPackage(input: {
 				{
 					id: input.kodyId,
 					description: 'Uses the locked credential',
+					credentials: {
+						locked: { kind: 'secret', description: 'Test credential.' },
+					},
 					...(input.dependencies ? { dependencies: input.dependencies } : {}),
 				},
 				{ exports: { './call': './src/call.ts' } },

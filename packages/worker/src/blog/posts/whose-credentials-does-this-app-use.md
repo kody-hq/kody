@@ -40,13 +40,14 @@ to fix, before anyone is granted access.
 
 ## 2. Who does it run as?
 
-A hosted package app runs as one person in the owning org. By default that is
-whoever published it last. Nobody picks someone else: to change it, publish the
-app again as the person it should act as.
+A hosted package app's capability calls use a profile derived from the last
+publisher in the owning org. To change who it acts as, publish the app again as
+that person.
 
-The check is live on every call, so if that person leaves the org or their
-account is suspended, the app stops acting as them and says why. It doesn't fall
-back to someone else.
+The
+[runs-as resolver](https://github.com/kody-hq/kody/blob/main/packages/worker/src/package-runtime/package-app-authority.ts)
+requires a live publisher account, an org role, and a ready profile.
+`packageGet` reports `app_runs_as_warning` if that authority is unavailable.
 
 Signing in does not change this. A visitor who signs in with Kody brings their
 identity, so the app knows who is visiting. They do not get the runs-as person's
@@ -62,7 +63,8 @@ it resolves for you right now:
 - `status` tells you whether the need is `ready`, `ambiguous`, `unbound`, or
   `expired`.
 - `source` tells you where the answer came from: `mine` (your own default
-  mapping), `org` (the org default), or `auto` (matched by provider).
+  mapping), `org` (the org default), or `auto` (matched by provider or by a
+  package-bound Key's name).
 - `autoPick` names the credential that would be used. It never shows a value.
 
 That answers "whose key" for you. It does not answer it for every teammate,
@@ -106,9 +108,11 @@ limit, so a public app with expensive calls needs its own rate limit.
 
 ## When visitors supply their own credentials
 
-Kody's design includes a mode where each visitor connects their own credential
-and the app uses that, with no fallback to the publisher's. In `packageGet`,
-look for `supplier: "executor"` on the credential need.
+For a hosted app need with `supplier: "executor"`, `packageGet` reports
+`status: "executor_supplied"` and `source: "visitor"`, not the visitor's
+credential choice. The visitor picks at consent, and
+[`credential.visitor(key)`](https://github.com/kody-hq/kody/blob/main/packages/worker/src/credentials/credential-client-suppliers.node.test.ts)
+uses that grant's mapping without falling back to the publisher's.
 
 ## Pick the least surprising route
 
@@ -120,8 +124,8 @@ Once you have the five answers, the choice usually makes itself:
   the package or the app, chosen on purpose, and make sure the runs-as person is
   someone who will still be there next quarter.
 - **They just need to sign in to an app you host:** grant app access and let
-  them sign in with Kody. Their identity comes along. Your credentials and your
-  bill still apply, unless they are an outside collaborator on an internal app.
+  them sign in with Kody. Their identity comes along. Check which needs use
+  visitor credentials and use the billing table to see who pays.
 
 If any answer surprised you, fix that first. Moving the app to a team org or
 changing who it runs as is easier before five people depend on it.
@@ -132,8 +136,7 @@ changing who it runs as is easier before five people depend on it.
 Audit my Kody package [package name] before I share it. Read only. Do not
 change grants, credentials, runs-as, visibility, or billing.
 1. Which org owns it, and is that a personal or team org?
-2. Who does its app run as (packageAppRunsAsGet), and is that source explicit
-   or the last publisher?
+2. Who last published the app? Does packageGet report an app_runs_as_warning?
 3. For each credential need in packageGet, give the key, status, source, and
    autoPick name and supplier.
 4. Who has access (packageCollaboratorList), with presets, and does anyone have

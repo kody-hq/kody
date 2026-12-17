@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	operation: vi.fn(),
 	request: null as unknown,
 	ownerAuthority: true,
+	permissionsError: null as unknown,
 	packageRows: [] as Array<{ id: string; name: string }>,
 	visible: new Set<string>(),
 }))
@@ -28,9 +29,10 @@ vi.mock('#app/website-capability.ts', () => ({
 	) => mocks.capability(capability.name, args),
 }))
 vi.mock('#worker/authorization/authorize.ts', () => ({
-	computeEffectivePermissions: async () => ({
-		isOwner: mocks.ownerAuthority,
-	}),
+	computeEffectivePermissions: async () => {
+		if (mocks.permissionsError) throw mocks.permissionsError
+		return { isOwner: mocks.ownerAuthority }
+	},
 	hasOwnerAuthority: (access: { isOwner: boolean }) => access.isOwner,
 	packageResource: (pkg: { id: string }) => ({ type: 'package', id: pkg.id }),
 	canSeeResource: (_access: unknown, resource: { id: string }) =>
@@ -105,6 +107,7 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.request = { org: { id: 'org_acme' } }
 	mocks.ownerAuthority = true
+	mocks.permissionsError = null
 	mocks.packageRows = []
 	mocks.visible = new Set()
 	mocks.binding.mockResolvedValue({
@@ -197,6 +200,21 @@ test('a refused list becomes a page message instead of a crash', async () => {
 		profiles: [],
 		listError: 'You need profile:manage.',
 	})
+})
+
+test('a failed permission read degrades to listError instead of rejecting', async () => {
+	mocks.permissionsError = Object.assign(
+		new Error('Permission store unavailable.'),
+		{ code: 'forbidden' },
+	)
+	const data = await loadProfilesPageData({ ...base, allMembers: true })
+	expect(data).toMatchObject({
+		allMembers: false,
+		viewer: { isOwner: false },
+		profiles: [],
+		listError: 'Permission store unavailable.',
+	})
+	expect(mocks.capability).not.toHaveBeenCalled()
 })
 
 test('a later expiry surfaces profile_expiry_extension', async () => {

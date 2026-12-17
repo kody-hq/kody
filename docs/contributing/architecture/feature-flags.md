@@ -112,8 +112,7 @@ Values: `everyone` (default) | `experiments_opt_in`.
   `isFeatureFlagEnabled(session, key)` (`client/feature-flags.ts`).
 - **Execute fetch gateway:** each `KodyFetchGateway` call has fresh props, so
   request memos miss. The host sets `executionId` and
-  `feature-flags/execution-scope.ts` reuses `evaluateFeatureFlag`,
-  `isFeatureGloballyEnabled` and the supplier flag's org-owner lookup per id
+  `feature-flags/execution-scope.ts` reuses `evaluateFeatureFlag` results per id
   (KODY-CS). Only settled reads are shared (awaiting another call's in-flight
   read is cancelled as hung).
 - **Capability gating:** `featureFlag: <key>` on a definition makes

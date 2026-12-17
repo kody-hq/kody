@@ -11,7 +11,7 @@ const globalFlags = globalThis as unknown as Record<symbol, boolean | undefined>
 
 if (!globalFlags[evaluateFetchPatchedSymbol]) {
 	const nativeFetch = globalThis.fetch.bind(globalThis)
-	globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const headers = new Headers(
 			init?.headers ??
 				(input && typeof input === 'object' && 'headers' in input
@@ -25,7 +25,7 @@ if (!globalFlags[evaluateFetchPatchedSymbol]) {
 		const reportedCaller = __kodyCaptureReportedCaller()
 		if (reportedCaller)
 			headers.set(platform.reportedCallerHeader, reportedCaller)
-		const visitTicket = currentVisitTicket()
+		const visitTicket = await currentVisitTicket()
 		if (visitTicket) headers.set(platform.visitTicketHeaderName, visitTicket)
 		// Leave x-kody-credential-client alone: globalOutbound KodyFetchGateway
 		// matches it against the run binding on its props and places the

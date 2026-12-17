@@ -14,13 +14,27 @@ for the website flow. The profile JSON describes locations, not secret values.
 - **Path:** Pin the package, HTTPS origin, method, and a path template with one
   credential segment. The
   [path schema](../../packages/worker/src/credentials/path-placement.ts) also
-  supports typed caller parameters (slug, integer, or UUID).
+  supports typed caller parameters (slug, integer, or UUID). Both path and
+  composition profiles validate the inserted Key value as a single segment:
+  1–128 ASCII letters, digits, or `_~.-`, starting with a character other than a
+  dot
+  ([path test](../../packages/worker/src/credentials/path-placement.node.test.ts),
+  [composition test](../../packages/worker/src/credentials/credential-composition.node.test.ts)).
 - **Composition:** Attach multiple credentials to one package, method, and
   endpoint. The
   [composition schema](../../packages/worker/src/credentials/credential-composition.ts)
-  describes header, Basic auth, query, JSON body, and Login or OAuth connection
-  sites. Save the same profile on each participating Key and call the need
-  mapped to its entry Key.
+  describes header, Basic auth, query, path, JSON body, and Login or OAuth
+  connection sites. Save the same profile on each participating Key and call the
+  need mapped to its entry Key.
+
+  To fill one secret path segment alongside another credential, put a literal
+  `:credential` segment in the endpoint, for example
+  `https://api.example.com/hooks/:credential`, and add one site
+  `{ "kind": "path", "credentialId": "<path Key ID>" }`. For a Bearer token from
+  a separate Key, add a header site named `Authorization` with
+  `parts: ["Bearer ", { "credentialId": "<Bearer Key ID>" }]`. Enable path
+  placement for the path Key. Pass the exact endpoint, including the marker, to
+  `credential(key).fetch`. The gateway replaces only that segment.
 
 ## Tracking legacy fills
 

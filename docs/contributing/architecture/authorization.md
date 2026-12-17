@@ -29,13 +29,17 @@ await authorize({ env, request }, 'package:read', {
 })
 ```
 
-Without a resource it checks an org-level permission. It throws
-`AuthorizationError` (an `McpCallerError`) naming the denial code, the
-permission, the org, and the resource. The message shows the resource's `label`
-only to a caller who holds some permission on it; anyone else reads a generic
-noun (`this package`, `this secret`), so a denial never names a resource the
-caller cannot see. `checkPermission` is the same decision, synchronous, for
-callers that already hold the compiled permissions.
+Without a resource it checks whether the permission is held anywhere in the org,
+including on an individual grant. Use `authorizeOrgWide` when the action needs
+that permission across the whole org. It throws `AuthorizationError` (an
+`McpCallerError`) naming the denial code, the permission, the org, and the
+resource. The
+[`authorize` decision](../../../packages/worker/src/authorization/authorize.ts)
+shows a supplied resource label in the message only for a resource in the bound
+org and a caller with Owner authority or a non-create permission on it in the
+resource's permission family. If there is no label, the message may show the
+supplied id. `checkPermission` applies the same decision rules synchronously to
+loaded access.
 
 `authorize` runs these steps in order:
 
@@ -44,29 +48,31 @@ callers that already hold the compiled permissions.
 3. **Effective permissions.** Start with the acting person's org role and
    applicable grants. See [Access compilation](#access-compilation) for role,
    cache, and batch behavior.
-4. **Credential scopes.** Non-null `credential.scopes` narrow the result.
-5. **Profile chain.** A profile-bound credential (`credential.profileId`)
+4. **Profile chain.** A profile-bound credential (`credential.profileId`)
    intersects the result with the acting profile's grants and every ancestor's
    snapshot grants (`computeEffectivePermissions` in `authorize.ts`,
    [ADR 0092](../decisions/0092-profiles-are-scoped-agent-identities.md)). An
    inactive link denies with `profile_inactive`, a missing grant with
    `profile_grant`, and Owner status does not bypass it. Unprofiled requests
-   load no chain. `package:write`, `package:delete`, and `package:publish`
-   handlers call `authorizePackageWrite` once the saved package row is known.
-   Handlers that read one saved package (its source files, manifest, export
-   contracts, or detail record) call `authorizePackageRead` once the row is
-   known and before loading any of them: `packageGet`, repo session reads, and
-   search `package:` entity detail. Search entity detail reports a denied
-   package with the same `Saved package not found for this user.` error as a
-   missing one, and an exact package identity query hides a package the caller
-   cannot see, so search does not confirm a package exists. `packageGet` keeps
-   its 403. Handlers that execute one call `authorize` with `package:execute` on
-   `packageResource`, and lists filter rows with `checkPermission`. Creating a
-   saved package goes through `authorizePackageCreate`: `packageSave` and
-   `packageGetGitRemote` when the package does not exist yet, `communityFork`,
-   and `repoPromoteToPackage`. It requires org-level `package:create` (grantable
-   on the org, unlike `package:write`). `packageGetGitRemote` create mode mints
-   a write remote for the package it just created on that check alone; it grants
+   load no chain. Unmappable credential locks also deny before the scope check.
+5. **Credential scopes.** Non-null `credential.scopes` narrow the result.
+
+   `package:write`, `package:delete`, and `package:publish` handlers call
+   `authorizePackageWrite` once the saved package row is known. Handlers that
+   read one saved package (its source files, manifest, export contracts, or
+   detail record) call `authorizePackageRead` once the row is known and before
+   loading any of them: `packageGet`, repo session reads, and search `package:`
+   entity detail. Search entity detail reports a denied package with the same
+   `Saved package not found for this user.` error as a missing one, and an exact
+   package identity query hides a package the caller cannot see, so search does
+   not confirm a package exists. `packageGet` keeps its 403. Handlers that
+   execute one call `authorize` with `package:execute` on `packageResource`, and
+   lists filter rows with `checkPermission`. Creating a saved package goes
+   through `authorizePackageCreate`: `packageSave` and `packageGetGitRemote`
+   when the package does not exist yet, `communityFork`, and
+   `repoPromoteToPackage`. It requires org-level `package:create` (grantable on
+   the org, unlike `package:write`). `packageGetGitRemote` create mode mints a
+   write remote for the package it just created on that check alone; it grants
    nothing on other packages. Plain repo create stays an org-level
    `package:create` check.
 
@@ -244,6 +250,12 @@ own credential: Use on its door-key secret is not Use on the vault.
 `secretList`, `integrationList`, `mcpServerList`, and `secretProviderList`
 return the ids that `accessGrant` takes.
 
+The credential detail page's
+[direct grants reader](../../../packages/worker/src/credentials/credential-direct-grants.ts)
+requires `secret:manage_access` or `integration:manage_access`, as appropriate
+for the credential. It lists active grants on the credential itself, not
+effective access from org roles or inheritance.
+
 `accessGrant` and grant invites also accept `secret` and `integration` targets
 by name. The name resolves to the credential id once, at grant time, and the
 grant is stored under `credential`; a name that matches no credential is
@@ -270,21 +282,18 @@ chain to hold Use on the personal credential, whether it is listed or named
 (`authorizeActorPersonalUse`). See
 ([ADR 0068](../decisions/0068-credentials-own-placement-scoped-clients.md)).
 
-**Pinned connections** (`integrations/pinned-connect.ts`,
-`integrations/pinned-connections.ts`) are personal OAuth connections whose
-`app_owner_id` is a team org: the member connected their own account through
-that org's app. Connecting needs a live binding with the Member or Owner role,
-not `integration:use` (a per-credential grant for org credentials, which this is
-not); Billing and outside collaborators are refused. Saving grants it to that
-org; `credentialOrgGrant` refuses any other org. Every candidate query filters
-with `integrationUsableInOrgSql` (`integrations/connected.ts`), so it resolves
-only in its pinned org and, as a personal credential, only for its owner.
-Listing and revoking members' connections (`integrationMemberConnectionList` /
-`Revoke`) calls `authorizeOrgWide('integration:manage_access')`: only Owners
-hold it org-wide, and a grant on one integration does not reach members'
-connections. Revoke, `offboardOrgMember`, and app deletion wipe locally first
-and then revoke upstream (`integrations/upstream-revoke.ts`); an upstream
-failure never keeps the connection.
+**Pinned member connections** are stored in the team org that owns the OAuth
+app, even though the member connects their own account. The
+[`pinned-connect` flow](../../../packages/worker/src/integrations/pinned-connect.ts)
+gives the creator a per-credential Manage grant. For Use, Read, Write, Delete,
+and Manage access,
+[`authorize` and `loadResourceListScope`](../../../packages/worker/src/authorization/authorize.ts)
+use
+[explicit grants on that connection](../../../packages/worker/src/authorization/pinned-connection-policy.ts)
+in place of implicit org-role permissions, including for Owners. Profile and
+scope checks still apply. See
+[Member connections](./credentials.md#amendment-2026-10-29-personal-connections-through-an-orgs-oauth-app)
+for connection and admin flows.
 
 `credential-storage-boundary.node.test.ts` fails if credential storage is read
 outside the door and its resolvers. Credential storage keys use
@@ -512,7 +521,7 @@ carries no site roles. With a publisher profile it takes the deferred path above
 is refused on the caller role check.
 
 API tokens carry org-permission scopes (`org:execute`, `package:read`, …).
-`authorize` step 4 narrows the compiled role by `credential.scopes`. There is no
+`authorize` step 5 narrows the compiled role by `credential.scopes`. There is no
 write-implies-read hierarchy and no separate `x-kody-scope` check. A scope
 denial (`credential_scope`) carries `mintScopes`: the credential's scopes plus
 the missing one. Its message prints the exact

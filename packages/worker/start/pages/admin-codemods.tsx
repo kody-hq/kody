@@ -92,7 +92,6 @@ export function AdminCodemodsPage(props: {
 	const [selectedMode, setSelectedMode] = useState<RunMode>('scan')
 	const [userIdsFilter, setUserIdsFilter] = useState('')
 	const [packageIdsFilter, setPackageIdsFilter] = useState('')
-	const [enforcementOnly, setEnforcementOnly] = useState(false)
 	const [revertOfRunId, setRevertOfRunId] = useState('')
 	const [pendingConfirmKey, setPendingConfirmKey] = useState<string | null>(
 		null,
@@ -170,11 +169,8 @@ export function AdminCodemodsPage(props: {
 			mode: input.mode,
 			scope: 'fleet',
 		}
-		if (userIds.length > 0 || packageIds.length > 0 || enforcementOnly) {
+		if (userIds.length > 0 || packageIds.length > 0) {
 			body.filters = {
-				...(enforcementOnly
-					? { scope: 'credential-need-enforcement' as const }
-					: {}),
 				...(userIds.length > 0 ? { userIds } : {}),
 				...(packageIds.length > 0 ? { packageIds } : {}),
 			}
@@ -503,23 +499,6 @@ export function AdminCodemodsPage(props: {
 										setPackageIdsFilter(event.currentTarget.value)
 									}}
 								/>
-							</Field>
-							<Field label="Credential enforcement scope">
-								<Select
-									value={enforcementOnly ? 'enforcement' : 'all'}
-									disabled={!canMutate || selectedMode === 'revert'}
-									onChange={(event) => {
-										setEnforcementOnly(
-											event.currentTarget.value === 'enforcement',
-										)
-										setPendingConfirmKey(null)
-									}}
-								>
-									<option value="all">All matching packages</option>
-									<option value="enforcement">
-										Packages subject to credential-need enforcement
-									</option>
-								</Select>
 							</Field>
 							{selectedMode === 'revert' ? (
 								<Field label="Revert of run ID">

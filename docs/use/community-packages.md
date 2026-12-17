@@ -241,12 +241,14 @@ history — that ahead badge is website UI only. The listing detail page uses a
 link-break icon for that same outdated action and a **Fork ahead** badge. For an
 outdated fork, compare origin HEAD with your package, port useful changes, keep
 your customizations, then publish with `repoPublishSession` and
-`absorbed_upstream_commit` so the behind-upstream banner clears. That commit
-must be the listing pin or one of its ancestors, so
-`git diff <origin_commit> <listing_pinned_commit>` after fetching the listing's
-Git remote always shows what changed upstream since your last absorb. For a
-locked package, `repoPublishSession` returns `merge_request_opened` with the
-requested `absorbed_upstream_commit`. The merge request page shows the commit.
+`absorbed_upstream_commit` to record the upstream commit you reviewed. It must
+be the listing pin or one of its ancestors. If the fork already absorbed a newer
+commit, the
+[absorb keeps that newer marker](../../packages/worker/src/app/package-merge-requests.node.test.ts).
+To compare the recorded marker with the pin, fetch the listing's Git remote and
+run `git diff <origin_commit> <listing_pinned_commit>`. For a locked package,
+`repoPublishSession` returns `merge_request_opened` with the requested
+`absorbed_upstream_commit`. The merge request page shows the commit.
 `origin_commit` does not change until the owner merges on the website. If the
 listing pin advances in the meantime, absorbing the earlier commit does not
 clear the newer update. The absorb path still opens a full repo session (clone +
