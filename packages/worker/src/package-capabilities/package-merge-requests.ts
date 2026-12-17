@@ -567,7 +567,10 @@ async function liveRequestWithRefs(input: {
 	if (!branch?.oid) {
 		const mergeRef = `refs/heads/kody/merge/${input.request.id}`
 		const merge = input.refs.find((ref) => ref.ref === mergeRef)
-		if (merge?.oid === input.defaultBranchCommit) {
+		if (
+			merge?.oid === input.defaultBranchCommit ||
+			input.request.headCommit === input.defaultBranchCommit
+		) {
 			return input.request
 		}
 		await resolvePackageMergeRequest(input.env.APP_DB, {
@@ -1365,10 +1368,34 @@ export async function mergePackageMergeRequest(input: {
 		fallbackUsername: merger.username || '',
 		requestId: request.id,
 	})
+	let baseMatchesOrAlreadyLanded = git.head.commit === input.expectedBaseCommit
+	if (
+		!baseMatchesOrAlreadyLanded &&
+		request.status === 'open' &&
+		request.headCommit === input.expectedHeadCommit
+	) {
+		if (
+			git.source.published_commit === git.head.commit &&
+			git.head.commit === input.expectedHeadCommit
+		) {
+			baseMatchesOrAlreadyLanded = true
+		} else {
+			const mergeRef = `refs/heads/kody/merge/${request.id}`
+			const refs = await listArtifactServerRefs({
+				remote: git.info.remote,
+				token: git.token,
+				prefix: mergeRef,
+			})
+			const candidate = refs.find((entry) => entry.ref === mergeRef)
+			if (candidate?.oid === git.head.commit) {
+				baseMatchesOrAlreadyLanded = true
+			}
+		}
+	}
 	if (
 		request.status !== 'open' ||
 		request.headCommit !== input.expectedHeadCommit ||
-		git.head.commit !== input.expectedBaseCommit
+		!baseMatchesOrAlreadyLanded
 	) {
 		return {
 			status: 'stale',

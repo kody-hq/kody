@@ -14,6 +14,7 @@ import { ensurePersonalOrg } from '#worker/orgs/provision.ts'
 import {
 	forgetPackageAppRunsAs,
 	recordPackageAppPublisher,
+	recordPackageAppPublisherUnknown,
 } from '#worker/package-runtime/package-app-authority.ts'
 import { insertPackageCapabilityApproval } from '#worker/package-capabilities/capability-approvals-repo.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
@@ -122,7 +123,7 @@ test.each([
 	},
 )
 
-const publisherSecret = 'synthetic-publisher-token-value'
+const publisherSecretPrefix = 'synthetic-publisher-token-value'
 const visitorSecret = 'synthetic-visitor-token-value'
 
 const appSource = `import { credential, packageStorage } from 'kody:runtime'
@@ -202,6 +203,7 @@ async function setup(input: {
 		teamOrg: true,
 		credentials: input.credentials,
 	})
+	const publisherSecret = `${publisherSecretPrefix}-${t.packageId}`
 	const scope = {
 		orgId: ownerIdFromStored(t.appOwnerId),
 		packageId: t.packageId,
@@ -420,7 +422,7 @@ test('anonymous native fetch does not activate an unused credential visit and ac
 })
 
 function expectNoSecretIn(text: string) {
-	expect(text).not.toContain(publisherSecret)
+	expect(text).not.toContain(publisherSecretPrefix)
 	expect(text).not.toContain(visitorSecret)
 }
 
@@ -573,5 +575,77 @@ test(
 		expect(s.seen).toEqual(['publisher'])
 		expectNoSecretIn(text)
 		await expectNoNewMembership(s)
+	},
+)
+
+test(
+	'warm cross-org app calls honor profile narrowing and publisher removal without affecting another team',
+	{ timeout: 120_000 },
+	async () => {
+		const first = await setup({
+			credentials: publisherNeed,
+			visitorCredential: true,
+		})
+		const control = await setup({ credentials: publisherNeed })
+		for (const app of [first, control]) {
+			await app.grantSignIn('profile')
+			const { text } = await app.open()
+			expect(JSON.parse(text).upstream).toEqual({ authenticated: true })
+			expectNoSecretIn(text)
+			expect(app.seen).toEqual(['publisher'])
+		}
+		expect(first.t.appOwnerId).not.toBe(control.t.appOwnerId)
+		expect(first.t.packageId).not.toBe(control.t.packageId)
+		const { t } = first
+		const profile = {
+			db: env.APP_DB,
+			orgId: t.appOwnerId,
+			packageId: t.packageId,
+			publisherId: t.ownerId,
+		}
+		const grant = await credentialGrant(
+			env.APP_DB,
+			`publisher-stub-${t.packageId}`,
+		)
+		if (!grant) throw new Error('Missing fixture credential')
+		// Reuse the visitor cookie. Leave cache invalidation to the real writers.
+		await grantPackageAppProfile({ ...profile, grants: [] })
+		const narrowed = await first.open()
+		expect(JSON.parse(narrowed.text).error).toMatch(/^credential_denied /)
+		expectNoSecretIn(narrowed.text)
+		expect(first.seen).toEqual(['publisher'])
+		await grantPackageAppProfile({ ...profile, grants: [grant] })
+		const restored = await first.open()
+		expectNoSecretIn(restored.text)
+		expect(JSON.parse(restored.text).upstream).toEqual({
+			authenticated: true,
+		})
+		expect(first.seen).toEqual(['publisher', 'publisher'])
+
+		expect(
+			await recordPackageAppPublisherUnknown({
+				db: env.APP_DB,
+				scope: {
+					orgId: ownerIdFromStored(t.appOwnerId),
+					packageId: t.packageId,
+				},
+			}),
+		).toBe(true)
+		const revoked = await first.open()
+		expect(first.seen).toEqual(['publisher', 'publisher'])
+		// The app catches credential errors and answers HTTP 200.
+		const refused = JSON.parse(revoked.text)
+		expect(refused.error).toEqual(expect.any(String))
+		expect(refused.upstream).toBeUndefined()
+		expect(refused.visitorOpened).toBeUndefined()
+		expectNoSecretIn(revoked.text)
+		const unchanged = await control.open()
+		expectNoSecretIn(unchanged.text)
+		expect(JSON.parse(unchanged.text).upstream).toEqual({
+			authenticated: true,
+		})
+		expect(control.seen).toEqual(['publisher', 'publisher'])
+		await expectNoNewMembership(first)
+		await expectNoNewMembership(control)
 	},
 )

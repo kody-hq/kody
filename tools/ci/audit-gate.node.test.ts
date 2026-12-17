@@ -3,6 +3,7 @@ import {
 	formatAuditMarkdown,
 	isDependencyManifestPath,
 	parseAuditFindings,
+	partitionNewAuditFindings,
 	resolveAuditMode,
 } from './audit-gate.ts'
 
@@ -117,4 +118,239 @@ test('an npm audit error report is not mistaken for a clean audit', () => {
 		parseAuditFindings({ error: { code: 'ENOTFOUND', summary: 'registry' } }),
 	).toThrow(/npm audit failed/)
 	expect(() => parseAuditFindings(null)).toThrow(/no JSON report/)
+})
+
+test('partitionNewAuditFindings separates pre-existing advisories from newly introduced or worsened ones', () => {
+	const base = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			semver: {
+				name: 'semver',
+				severity: 'moderate',
+				via: [
+					{
+						title: 'ReDoS in semver',
+						url: 'https://github.com/advisories/GHSA-1111',
+					},
+				],
+				fixAvailable: false,
+			},
+			hono: {
+				name: 'hono',
+				severity: 'moderate',
+				via: [
+					{
+						title: 'Old hono issue',
+						url: 'https://github.com/advisories/GHSA-2222',
+					},
+				],
+				fixAvailable: true,
+			},
+		},
+	})
+	const head = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			// Same advisory already on base -> pre-existing
+			semver: {
+				name: 'semver',
+				severity: 'moderate',
+				via: [
+					{
+						title: 'ReDoS in semver',
+						url: 'https://github.com/advisories/GHSA-1111',
+					},
+				],
+				fixAvailable: false,
+			},
+			// Severity worsened on an existing package -> introduced
+			hono: {
+				name: 'hono',
+				severity: 'high',
+				via: [
+					{
+						title: 'Old hono issue',
+						url: 'https://github.com/advisories/GHSA-2222',
+					},
+				],
+				fixAvailable: true,
+			},
+			// Brand new vulnerable package -> introduced
+			'new-vuln': {
+				name: 'new-vuln',
+				severity: 'moderate',
+				via: [
+					{
+						title: 'New issue',
+						url: 'https://github.com/advisories/GHSA-3333',
+					},
+				],
+				fixAvailable: true,
+			},
+		},
+	})
+
+	const result = partitionNewAuditFindings(head, base)
+	expect(result.preexisting.map((f) => f.name)).toEqual(['semver'])
+	expect(result.introduced.map((f) => f.name)).toEqual(['hono', 'new-vuln'])
+
+	// Adding a new advisory to an already-listed package also counts as introduced
+	const headWithExtraAdvisory = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			semver: {
+				name: 'semver',
+				severity: 'moderate',
+				via: [
+					{
+						title: 'ReDoS in semver',
+						url: 'https://github.com/advisories/GHSA-1111',
+					},
+					{
+						title: 'Second semver advisory',
+						url: 'https://github.com/advisories/GHSA-4444',
+					},
+				],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(
+		partitionNewAuditFindings(headWithExtraAdvisory, base).introduced.map(
+			(f) => f.name,
+		),
+	).toEqual(['semver'])
+
+	// Shrinking a transitive `via` chain on a partial fix stays pre-existing,
+	// while adding a new vulnerable `via` package counts as introduced.
+	const viaBase = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'parent-pkg': {
+				name: 'parent-pkg',
+				severity: 'high',
+				via: ['dep-a', 'dep-b'],
+				fixAvailable: false,
+			},
+		},
+	})
+	const viaShrunk = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'parent-pkg': {
+				name: 'parent-pkg',
+				severity: 'high',
+				via: ['dep-b'],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(partitionNewAuditFindings(viaShrunk, viaBase).introduced).toEqual([])
+	expect(
+		partitionNewAuditFindings(viaShrunk, viaBase).preexisting.map(
+			(f) => f.name,
+		),
+	).toEqual(['parent-pkg'])
+
+	const viaExpanded = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'parent-pkg': {
+				name: 'parent-pkg',
+				severity: 'high',
+				via: ['dep-b', 'dep-c'],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(
+		partitionNewAuditFindings(viaExpanded, viaBase).introduced.map(
+			(f) => f.name,
+		),
+	).toEqual(['parent-pkg'])
+
+	// Gaining only a low-severity advisory or low-severity `via` dependency on an
+	// already-high package stays pre-existing; gaining a moderate advisory blocks.
+	const highBase = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'existing-high': {
+				name: 'existing-high',
+				severity: 'high',
+				via: [
+					{
+						title: 'Existing high advisory',
+						url: 'https://github.com/advisories/GHSA-high-1',
+						severity: 'high',
+					},
+				],
+				fixAvailable: false,
+			},
+		},
+	})
+	const highPlusLow = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'existing-high': {
+				name: 'existing-high',
+				severity: 'high',
+				via: [
+					{
+						title: 'Existing high advisory',
+						url: 'https://github.com/advisories/GHSA-high-1',
+						severity: 'high',
+					},
+					{
+						title: 'New low advisory',
+						url: 'https://github.com/advisories/GHSA-low-1',
+						severity: 'low',
+					},
+					'low-dep',
+				],
+				fixAvailable: false,
+			},
+			'low-dep': {
+				name: 'low-dep',
+				severity: 'low',
+				via: [],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(partitionNewAuditFindings(highPlusLow, highBase).introduced).toEqual(
+		[],
+	)
+	expect(
+		partitionNewAuditFindings(highPlusLow, highBase).preexisting.map(
+			(f) => f.name,
+		),
+	).toEqual(['existing-high'])
+
+	const highPlusModerate = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'existing-high': {
+				name: 'existing-high',
+				severity: 'high',
+				via: [
+					{
+						title: 'Existing high advisory',
+						url: 'https://github.com/advisories/GHSA-high-1',
+						severity: 'high',
+					},
+					{
+						title: 'New moderate advisory',
+						url: 'https://github.com/advisories/GHSA-mod-1',
+						severity: 'moderate',
+					},
+				],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(
+		partitionNewAuditFindings(highPlusModerate, highBase).introduced.map(
+			(f) => f.name,
+		),
+	).toEqual(['existing-high'])
 })

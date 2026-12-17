@@ -206,8 +206,8 @@ export async function viewerCanManageSavedPackageAccess(input: {
 }
 
 /**
- * Adopting a community fork vouches for it with the org's credentials, so it
- * takes Owner authority (Owner or Admin after narrowing), not a package grant.
+ * Adopting a community fork requires Owner authority (Owner or Admin) and
+ * `package:manage_access` after credential narrowing.
  */
 export function savedPackageViewerCanAdoptFork(
 	resolved: SavedPackageViewerAccess | null,
@@ -305,9 +305,9 @@ export function visitSessionRequestFor(
 
 /**
  * Whether the credential behind an agent's visit session still stands. A
- * revoked or expired API token fails this check on the next request. Other
- * credential kinds skip the token lookup; visit authorization and cookie
- * expiry still apply.
+ * revoked or expired API token fails when checked by id. Credentials other
+ * than API tokens and credentials without a token id skip the token lookup;
+ * visit authorization and cookie expiry still apply.
  */
 export async function packageAppSessionCredentialIsLive(input: {
 	env: Env

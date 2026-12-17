@@ -560,10 +560,7 @@ function collectManifestEntryPaths(manifestSource: string | undefined) {
 }
 
 /**
- * Declared `kody.app.assets` directory from package.json, or null. Static
- * files under that directory are served as-is and are not package runtime
- * modules, so credential / stamp / eval AST walks skip them (multi-MB
- * prebuilt client bundles must not burn Durable Object CPU at publish).
+ * Declared `kody.app.assets` directory from package.json, or null.
  */
 export function readPackageAppAssetsDirectory(
 	manifestSource: string | undefined,
@@ -602,8 +599,8 @@ export function isPackageAppAssetPath(
  * subscription handlers) via static or bundler-resolved imports.
  *
  * Static prebuilt client bundles under assets are skipped for CPU (they are
- * never imported). An asset that a server/runtime entry actually imports
- * stays scannable so credential stamps and server_eval still cover it.
+ * not imported). An asset that a runtime entry actually imports stays
+ * scannable.
  */
 export async function listScannableModulePaths(files: Record<string, string>) {
 	const assetsDirectory = readPackageAppAssetsDirectory(
@@ -884,8 +881,8 @@ function indexStillMatches(
  * the constants from one parse per module, keeping only a small summary of
  * each, never the ASTs: a package with megabytes of source would otherwise
  * hold every AST at once and exceed the isolate memory limit. The result is
- * reused for the same unchanged file map, so the several credential scans of
- * one publish check parse each module for constants only once.
+ * reused for the same unchanged file map, so its scans parse each module for
+ * constants only once.
  */
 async function scannableModuleIndex(
 	files: Record<string, string>,
@@ -997,8 +994,7 @@ async function runSharedModulePass(
  * {@link forEachScannableModule} walks share one parse of each module. Each
  * scan parks at its walk; once every scan is parked or done, the modules are
  * parsed once each, in sorted path order, and every parked visitor sees each
- * AST in turn. Without this, ten scans cost ten parses of every module, which
- * ran publish out of CPU time on packages that commit their build output.
+ * AST in turn.
  *
  * Scans must not depend on each other's results, and a scan walks the
  * modules one walk at a time. A scan may itself call `shareModulePasses` for

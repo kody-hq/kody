@@ -206,20 +206,25 @@ export class PackageAppBridgeCore {
 
 	protected async requireVisit(
 		ticket: string | null | undefined,
-		options?: { startWork?: boolean; activate?: boolean },
+		options?: {
+			startWork?: boolean
+			activate?: boolean
+			skipAuthorize?: boolean
+		},
 	) {
 		if (typeof ticket !== 'string' || ticket === '') return null
 		const audience = this.ctx.props.visitAudience
 		if (!audience) {
 			throw new Error('Package app visit ticket is not valid.')
 		}
+		const { skipAuthorize, ...verifyOptions } = options ?? {}
 		return await verifyPackageAppVisitTicket({
 			env: this.env,
 			ticket,
 			audience,
-			...options,
+			...verifyOptions,
 			authorize:
-				this.ctx.props.preview?.target === 'prod'
+				!skipAuthorize && this.ctx.props.preview?.target === 'prod'
 					? (claims) => this.requireProdPreviewMember(claims)
 					: undefined,
 		})

@@ -53,9 +53,8 @@ function getTurnstileApi() {
 }
 
 /**
- * Exact messages thrown when challenges.cloudflare.com is blocked (ad
- * blocker / privacy extension / network) or the script loads without
- * exposing `window.turnstile`. Matched by browser Sentry filters (KODY-6D).
+ * Script loader rejects with these messages on load failure or timeout, or
+ * when the script loads without exposing `window.turnstile`.
  */
 const turnstileScriptFailedToLoadMessage = 'Turnstile script failed to load.'
 const turnstileApiDidNotInitializeMessage = 'Turnstile API did not initialize.'
@@ -320,9 +319,8 @@ export async function renderLoginTurnstile(
  * submit would resubmit a spent token and be rejected for the wrong reason.
  * Call this on any path that leaves the form up for another try.
  *
- * Never throws: a dead/orphaned widget (DOM wiped by a re-render) must not
- * surface as an unhandled rejection from submit handlers. Clear the marker so
- * the next `renderTurnstileWidgets` call can remount.
+ * Discard orphaned widgets and widgets that fail to reset so the next
+ * `renderTurnstileWidgets` call can remount them.
  */
 export function resetTurnstileWidgets() {
 	if (typeof document === 'undefined') return

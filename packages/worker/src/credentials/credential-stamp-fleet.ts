@@ -120,9 +120,9 @@ type CredentialStampFleetOutcome =
 	  }
 
 /**
- * True when a single error message is a known Durable Object CPU / isolate
- * reset (or BudgetLimitError name) from large-asset stamp seal. Walk the
- * cause chain via {@link isCredentialStampScanBudgetFailure}.
+ * True when a single error message matches a Durable Object CPU / isolate
+ * reset or names BudgetLimitError. See {@link isCredentialStampScanBudgetFailure}
+ * for cause-chain matching.
  */
 function isCredentialStampScanBudgetMessage(message: string): boolean {
 	if (isDurableObjectIsolateResetMessage(message)) return true
@@ -135,9 +135,8 @@ function isCredentialStampScanBudgetMessage(message: string): boolean {
 }
 
 /**
- * True when the failure is the known Durable Object CPU blowup on large
- * prebuilt client assets (publish seal / fleet scan), not an unconvertible
- * credential pattern. Walks `error.cause` the same way load/store paths do.
+ * Classify a fleet scan budget failure by matching messages in the error
+ * cause chain.
  */
 function isCredentialStampScanBudgetFailure(error: unknown): boolean {
 	return errorCauseChainIncludes(error, isCredentialStampScanBudgetMessage)
@@ -221,12 +220,10 @@ function failureOutcome(
 }
 
 /**
- * One package of the fleet scan: load its published source, plan the seal,
- * compare the stored stamp, and restamp when asked. Runs in a throwaway
- * `RepoSession` isolate. Whole package sources and the syntax walk over them
- * reset the shared API isolate, and every other request in it, when the fleet
- * loop did this inline (2026-11-16).
- * Remove after the previous origin can no longer call the fleet RPC.
+ * Compatibility fleet RPC: scan one package's published source in a throwaway
+ * `RepoSession` isolate. Compare the legacy seal plan with the stored stamp
+ * and use the manifest-based writer if applying a restamp.
+ * Remove when: the previous origin can no longer call the fleet RPC.
  */
 export async function runIsolatedCredentialStampFleetPackage(
 	env: Env,

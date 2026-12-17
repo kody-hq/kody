@@ -210,16 +210,12 @@ type CredentialStampScan = {
 	oauthKeys: Array<string>
 	/** The credential inventory of the scanned modules, with sites. */
 	scan: PackageCredentialScan
-	/**
-	 * Every 0010 legacy-pattern finding of the scanned modules.
-	 * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
-	 */
+	/** Every finding from the 0010 pattern detector. */
 	legacyFindings: Array<PackageCodemodFinding>
 }
 
 /**
- * A slot the `0014` seal codemod / stamp backfill can write without
- * overwriting an existing description.
+ * A manifest slot addition or description update proposed by the seal plan.
  */
 type CredentialStampSealSlot = {
 	key: string
@@ -245,11 +241,8 @@ const packageManifestPath = 'package.json'
 /**
  * 0010 labels that cannot be sealed into a stamp allowlist. `kody.mcp` stays
  * off this list: {@link scanLiteralMcpServerKeys} stamps literal server names
- * and fails dynamic access. Non-literal names, `|scope=`,
- * packageSecrets.get, and plain http still fail closed. Manifest-only
- * `kody.secretMounts` is a compat finding: publish may keep it for stale
- * static dependents, and it does not fail this gate.
- * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
+ * and reports dynamic access separately. Manifest-only
+ * `kody.secretMounts` is reported without blocking the seal plan.
  */
 const unstampableLegacyPatterns = new Set<LegacyCredentialPattern>([
 	'computed secret',
@@ -743,10 +736,8 @@ async function unparsedServerModuleFailure(
 }
 
 /**
- * Shared agent-facing fix for unstampable / non-literal credential use
- * (issue #3836 publish gate). Kent's pattern: fixed declared slots plus a
- * call map from each run to those slots; never a runtime-chosen name in
- * package source.
+ * Seal guidance: use fixed declared slots and a call map instead of
+ * choosing the credential name in package source.
  */
 const credentialStampConversionFixGuidance =
 	'Fix: declare every need with a real description in kody.credentials. Call credential("SLOT") or credentials("SLOT") with its literal key, or use a name-filled placeholder or createAuthenticatedFetch whose name matches a declared slot (a "prefix": true slot also covers "SLOT-<account>"). Callers can select a stable ID in the execute credentials call map ({ "SLOT": { "id": "credential-id" } }), with CLI --credential SLOT=id:credential-id, or with a stored mapping.'
@@ -885,7 +876,7 @@ function isEvalOrFunctionTarget(node: AstNode | null | undefined): boolean {
 					: templateLiteralStaticText(prop)
 			if (literal != null) return literal === 'eval' || literal === 'Function'
 			// Fail closed on globalThis[expr] / window[name]; property is not a
-			// static literal, so publish cannot prove it is not eval/Function.
+			// static literal, so the scan cannot rule out eval or Function.
 			const object = unwrapExpression(target.object)
 			return globalObjectNames.has(getNodeName(object) ?? '')
 		}
@@ -1607,8 +1598,7 @@ function mcpServerFromMember(
 /**
  * Infer a description for a stamp key from how the package uses it. Prefer
  * specific MCP / OAuth / signing wording; fall back to a factual use sentence
- * for other literal keys (never the empty "Describe what … is for." placeholder
- * the publish gate rejects).
+ * for other literal keys.
  */
 function inferCredentialStampDescription(input: {
 	key: string
@@ -1636,8 +1626,9 @@ function inferCredentialStampDescription(input: {
 }
 
 /**
- * Plan seal updates: add missing slots / descriptions where inferable, and
- * list blocking failures / uninferable keys that need an agent or owner.
+ * Plan legacy seal updates for the compatibility fleet RPC. Report inferred
+ * slots and descriptions, blocking failures, and uninferable keys.
+ * Remove when: the previous origin can no longer call the fleet RPC.
  */
 export async function planCredentialStampSeal(
 	files: Record<string, string>,
@@ -1733,11 +1724,9 @@ type CredentialStampPasses = {
 }
 
 /**
- * Walk the modules of `files` for a credential stamp. `files` must already
- * be without oversized client modules
+ * Walk the modules of `files` for the fleet seal plan. The caller filters
+ * oversized client modules first
  * ({@link omitOversizedClientCredentialStampModules}).
- * When the file map adopted a module plan, only that plan's modules are
- * walked; {@link mergeCredentialStampPasses} joins the parts.
  */
 async function collectCredentialStampPasses(
 	files: Record<string, string>,
@@ -1751,8 +1740,6 @@ async function collectCredentialStampPasses(
 	// One parse of each module serves every scan below.
 	const [scan, , , mcp, legacyFindings, serverEvalFailures] =
 		await shareModulePasses(files, [
-			// Sites ride along so the publish check reads its request-placement
-			// hits from this scan instead of walking every module again.
 			() =>
 				scanPackageCredentials({
 					files,
@@ -1860,13 +1847,7 @@ function compareFailurePaths(
 }
 
 /**
- * Join the 0010 findings of walks over disjoint module sets, given in sorted
- * module order. Every part reports the manifest findings; one of each stays.
- */
-
-/**
- * Scan package source for stampable literal credential keys and publish-time
- * gate failures (non-literal uses, unstampable legacy patterns, server eval).
+ * Scan package source for literal credential keys and legacy seal blockers.
  * Remove when: #1909 phase 4 drops `package_kody_id_redirects`.
  */
 async function scanCredentialStamp(
@@ -1886,8 +1867,8 @@ async function scanCredentialStamp(
 }
 
 /**
- * Turn the module passes of a whole tree into its stamp: the sorted keys and
- * the gate failures, checked against the manifest's `kody.credentials`.
+ * Check the scan's sorted keys and seal blockers against the manifest's
+ * `kody.credentials`.
  */
 function sealScannedCredentialStamp(
 	manifestSource: string | undefined,

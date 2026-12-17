@@ -51,6 +51,10 @@ import {
 import { captureInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import {
+	isRepoChecksFailedError,
+	repoChecksFailedCallerMessage,
+} from '#worker/repo/repo-checks-failed-error.ts'
 import { readRemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
 	ArtifactsGitUnavailableError,
@@ -619,6 +623,12 @@ export function toApiError(
 				? { code: error.code }
 				: undefined,
 		)
+	}
+	const repoChecksFailed = getErrorCauseChain(error).find(
+		isRepoChecksFailedError,
+	)
+	if (repoChecksFailed) {
+		return invalidRequest(repoChecksFailedCallerMessage(repoChecksFailed))
 	}
 	if (error instanceof EncodedPlaceholderError) {
 		return invalidRequest(error.message)
