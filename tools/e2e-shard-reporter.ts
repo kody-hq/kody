@@ -8,7 +8,7 @@ import type {
 } from '@playwright/test/reporter'
 import { allocateTestShards } from './ci-shard.ts'
 
-// Estimated seconds from five Validate reports, adjusted for the measured
+// Estimated seconds from Validate reports and local Linux runs, adjusted for
 // fixture savings. Only list outliers at least 20s from the default weight.
 // New tests and renamed tests still run, even when the matrix changes.
 const seconds: Record<string, number> = {
@@ -17,7 +17,7 @@ const seconds: Record<string, number> = {
 	'credentials.spec.ts': 59,
 	'file-browser-preferences.spec.ts': 1,
 	'file-viewers.spec.ts': 6,
-	'round-trip-budget.spec.ts': 70,
+	'round-trip-budget.spec.ts': 84,
 	'start/search-navigation.spec.ts': 46,
 	'workspace-document.spec.ts': 11,
 	'workspace-file-browser.spec.ts': 8,

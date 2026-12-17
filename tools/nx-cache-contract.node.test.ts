@@ -162,6 +162,8 @@ const suiteDependencyFiles: Record<string, ReadonlyArray<string>> = {
 		'packages/highlight-worker/src/index.ts',
 		'vite.config.ts',
 		'tools/e2e-web-server.ts',
+		'tools/ci-shard.ts',
+		'tools/e2e-shard-reporter.ts',
 		'e2e/x.spec.ts',
 		'playwright.config.ts',
 	],
