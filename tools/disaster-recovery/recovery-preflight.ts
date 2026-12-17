@@ -270,7 +270,7 @@ export function assessRecovery(
 		}
 	})
 	const keyed = input.keyed.map((item) =>
-		checkInvocationContinuity(item, now, verifiedAt),
+		checkInvocationContinuity(item, now, { startedAt, verifiedAt }),
 	)
 	const owners = new Set(
 		input.keyed.map(

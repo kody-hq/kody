@@ -132,7 +132,8 @@ RunLog owner. Each snapshot must be a complete page. A truncated export, missing
 inventory, or sealed RunLog index alone gives **unknown** coverage. The
 comparison uses the scoped token, package, export and key, and checks the same
 invocation, request hash, timestamps and terminal result within retention. It
-does no writes.
+does no writes. Matching terminal failures also fence retries and appear in
+`failed`. Reconcile downstream effects even when the caller saw an error.
 
 **Full** applies only to the independently counted frozen scope. **Partial**
 includes an uncovered interval (`gapMs`), extra or changed live rows, expiry,
@@ -161,6 +162,12 @@ For a service rehearsal supply these fields together.
   `startedAt` and `verifiedAt` as UTC rehearsal timestamps, and
   `unresolvedEffects` as the remaining count after checking in-flight
   deliveries, queues and workflow steps.
+
+The frozen `before` inventory may predate the rehearsal. Capture `after` from
+the recovered object during this rehearsal. Its manifest generation time must be
+on or after `startedAt` and on or before `verifiedAt`. Missing bounds or an
+inventory outside this interval give unknown keyed coverage
+(`outside_rehearsal`). A pair of older exports cannot verify this recovery.
 
 Exit 1 or `stop: true` blocks resumption. The report uses each D1 walk start and
 the conservative common staging start for other stores. A fresh seal cannot

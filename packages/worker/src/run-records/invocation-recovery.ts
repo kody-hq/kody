@@ -115,15 +115,27 @@ const evidence = z.object({
 export function checkInvocationContinuity(
 	input: unknown,
 	now = Date.now(),
-	verifiedAt = now,
+	rehearsal?: { startedAt: number | undefined; verifiedAt: number | undefined },
 ) {
 	const unknown = { coverage: 'unknown', covered: 0, stop: true } as const
 	const result = evidence.safeParse(input)
-	if (!result.success || !Number.isFinite(now) || !Number.isFinite(verifiedAt))
-		return unknown
+	if (!result.success || !Number.isFinite(now)) return unknown
 	const { ownerId, stoppedAt, expectedKeys, before, after } = result.data
+	if (rehearsal) {
+		const { startedAt, verifiedAt } = rehearsal
+		if (
+			startedAt === undefined ||
+			verifiedAt === undefined ||
+			!Number.isFinite(startedAt) ||
+			!Number.isFinite(verifiedAt) ||
+			after.manifest.generatedAt < startedAt ||
+			after.manifest.generatedAt > verifiedAt ||
+			verifiedAt > now
+		)
+			return { ...unknown, reason: 'outside_rehearsal' as const }
+	}
 	const original = inventory(before, ownerId, now)
-	const live = inventory(after, ownerId, Math.min(now, verifiedAt))
+	const live = inventory(after, ownerId, now)
 	if (
 		!original ||
 		!live ||
@@ -134,6 +146,7 @@ export function checkInvocationContinuity(
 		return unknown
 
 	let covered = 0,
+		failed = 0,
 		missing = 0,
 		changed = 0,
 		expired = 0,
@@ -141,9 +154,10 @@ export function checkInvocationContinuity(
 	for (const [tuple, prior] of original) {
 		const current = live.get(tuple)
 		if (!current) missing++
-		else if (prior.status !== 'completed' || current.status !== 'completed')
+		else if (prior.status === 'in_progress' || current.status === 'in_progress')
 			pending++
 		else if (
+			prior.status !== current.status ||
 			prior.updatedAt > stoppedAt ||
 			(prior.responseJson !== null &&
 				!parseStoredResponse(prior.responseJson)) ||
@@ -159,7 +173,12 @@ export function checkInvocationContinuity(
 			packageInvocationLedgerRetentionDays * dayMs
 		)
 			expired++
-		else covered++
+		else {
+			// Both retained terminal outcomes fence a new claim. Count failed
+			// results explicitly so operators can still reconcile their effects.
+			covered++
+			if (prior.status === 'failed') failed++
+		}
 	}
 	const extra = live.size - original.size + missing
 	const gapMs = Math.max(0, stoppedAt - before.manifest.generatedAt)
@@ -174,6 +193,7 @@ export function checkInvocationContinuity(
 	return {
 		coverage: full ? ('full' as const) : ('partial' as const),
 		covered,
+		failed,
 		expectedKeys,
 		missing,
 		changed,

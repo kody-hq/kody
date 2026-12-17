@@ -30,7 +30,7 @@ function frozenOwner() {
 		},
 		durableObjects: {
 			runRecords: {
-				runs: [],
+				runs: [] as Array<unknown>,
 				workflowProjections: [],
 				jobRunObservability: [],
 				packageRunSuccesses: [],
@@ -90,6 +90,54 @@ test('compares a frozen inventory without leaking keys, replay bodies, or changi
 	page.packageInvocations.shift()
 	input.after.manifest.sections.run_records.count--
 	expect(check()).toMatchObject({ missing: 1, covered: 1, stop: true })
+})
+
+test('a matching terminal failure fences the key, a status change does not match', () => {
+	const input = frozenOwner()
+	const first = input.before.durableObjects.runRecords.packageInvocations[0]!
+	const after = input.after.durableObjects.runRecords.packageInvocations[0]!
+	first.status = after.status = 'failed'
+	first.responseJson = after.responseJson = JSON.stringify({
+		status: 500,
+		body: { ok: false },
+	})
+	expect(checkInvocationContinuity(input, now)).toMatchObject({
+		coverage: 'full',
+		covered: 2,
+		failed: 1,
+		pending: 0,
+		stop: false,
+	})
+	after.status = 'completed'
+	expect(checkInvocationContinuity(input, now)).toMatchObject({
+		coverage: 'partial',
+		covered: 1,
+		failed: 0,
+		changed: 1,
+		stop: true,
+	})
+})
+
+test('bounds the complete inventory to one existing RunLog page', () => {
+	const input = frozenOwner()
+	for (const file of [input.before, input.after]) {
+		const rows = file.durableObjects.runRecords.packageInvocations
+		for (let i = rows.length; i < 100; i++)
+			rows.push({ ...rows[0]!, id: String(i), idempotencyKey: String(i) })
+		file.manifest.sections.run_records.count = rows.length
+	}
+	input.expectedKeys = 100
+	expect(checkInvocationContinuity(input, now)).toMatchObject({
+		coverage: 'full',
+		covered: 100,
+		stop: false,
+	})
+	input.after.durableObjects.runRecords.runs.push({})
+	input.after.manifest.sections.run_records.count++
+	expect(checkInvocationContinuity(input, now)).toMatchObject({
+		coverage: 'unknown',
+		stop: true,
+	})
 })
 
 test('oversized completed results still fence delivery, corrupt rows and writes after freeze stop it', () => {
@@ -355,4 +403,28 @@ test('ties signed paced tips to complete table results and checks the separate s
 	expect(() => assess({ ...input, manifest: { schemaVersion: 2 } })).toThrow(
 		/REST-era/,
 	)
+})
+
+test('only the post-recovery inventory must fall inside this rehearsal', async () => {
+	const { input, assess } = await rehearsal()
+	const owner = input.keyed[0]!
+	owner.stoppedAt = clock(450)
+	owner.before.manifest.generatedAt = clock(430)
+	owner.after.manifest.generatedAt = clock(410)
+	expect(checkInvocationContinuity(owner, now)).toMatchObject({
+		coverage: 'full',
+		stop: false,
+	})
+	expect(assess(input)).toMatchObject({
+		d1Verified: true,
+		keyedVerified: false,
+		keyed: [{ coverage: 'unknown', reason: 'outside_rehearsal' }],
+		stop: true,
+	})
+	owner.after.manifest.generatedAt = input.startedAt
+	expect(assess(input)).toMatchObject({ keyedVerified: true, stop: false })
+	owner.after.manifest.generatedAt = input.verifiedAt
+	expect(assess(input)).toMatchObject({ keyedVerified: true, stop: false })
+	owner.after.manifest.generatedAt = clock(4)
+	expect(assess(input)).toMatchObject({ keyedVerified: false, stop: true })
 })
