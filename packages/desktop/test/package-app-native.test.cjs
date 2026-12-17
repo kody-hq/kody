@@ -254,8 +254,9 @@ test('direct launch and startup activation focus a window even with a queued tra
 	}
 })
 
-test('broker startup can retry and account stop retires cold launch tokens', async (t) => {
+test('broker startup can retry, slow helpers can connect, and account stop retires cold tokens', async (t) => {
 	if (process.platform === 'win32') return t.skip('Requires a Unix socket')
+	t.mock.timers.enable({ apis: ['setTimeout'] })
 	const userData = await fs.mkdtemp(join(tmpdir(), 'native-app-retry-'))
 	t.after(() => fs.rm(userData, { recursive: true, force: true }))
 	const app = { owner: 'example', packageName: 'weather' }
@@ -316,6 +317,7 @@ test('broker startup can retry and account stop retires cold launch tokens', asy
 	assert.equal(calls.length, 0)
 	host.route(app, { path: '/disconnected' })
 	const first = await nextToken()
+	t.mock.timers.tick(20_001)
 	const connect = (launchToken) =>
 		connectNativeHelper({
 			userData,
@@ -348,10 +350,15 @@ test('broker startup can retry and account stop retires cold launch tokens', asy
 	await assert.rejects(connect(second), /No broker retry expected/)
 	host.route(app, { path: '/canceled-token' })
 	const canceled = await nextToken()
+	t.mock.timers.tick(20_001)
 	await host.stopAll()
 	await assert.rejects(connect(canceled), /No broker retry expected/)
+	host.route(app, { path: '/superseded' })
+	const late = await nextToken()
+	t.mock.timers.tick(20_001)
 	host.route(app, { path: '/latest' })
-	const latest = await connect(await nextToken())
+	assert.equal(await nextToken(), late)
+	const latest = await connect(late)
 	assert.deepEqual(await latest.peer.request('launches'), { path: '/latest' })
 	await latest.peer.request('uninstall')
 	assert.deepEqual(await uninstallError.promise, [

@@ -148,7 +148,7 @@ function createNativeHost({
 		}
 		const key = keyFor(app)
 		const waiting = pending.get(key)
-		if (waiting) {
+		if (waiting && (!waiting.retryable || peers.has(key))) {
 			waiting.launches.push(launch)
 			return
 		}
@@ -158,7 +158,7 @@ function createNativeHost({
 			return
 		}
 		if (live?.stopped) return
-		const queued = { launches: [launch], token: randomUUID() }
+		const queued = { launches: [launch], token: waiting?.token ?? randomUUID() }
 		pending.set(key, queued)
 		launchHelper(app, key, queued)
 	}
@@ -169,7 +169,8 @@ function createNativeHost({
 			const path = await prepare(app)
 			if (pending.get(key) !== queued || closing || peers.has(key)) return
 			const timer = setTimeout(() => {
-				if (pending.get(key) === queued && !peers.has(key)) pending.delete(key)
+				if (pending.get(key) === queued && !peers.has(key))
+					queued.retryable = true
 			}, 20_000)
 			timer.unref()
 			await io.run('/usr/bin/open', [
