@@ -39,6 +39,35 @@ Machines with at most 8 cores or under 48 GiB RAM run legs one at a time. CI
 runs the same checks as separate jobs. Focused commands:
 [checks](./setup/checks.md), [test runners](./test-runners.md).
 
+### Trace a package check across the CLI and Worker
+
+For a published package, `kody dev check --debug` calls the `packageCheck` API
+through [package-run.ts](../../packages/cli/src/package-run.ts). Find
+`artifact_reuse_scan` in the
+[check workflow](../../packages/worker/src/package-runtime/package-check-run.ts).
+The
+[bundle check](../../packages/worker/src/repo/package-check-artifact-build.ts)
+skips unchanged targets by index. Its
+[runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts) compares
+artifacts in fresh `REPO_SESSION` objects on `kody-platform`. Distinguish this
+phase from a failure during build, upload or publish finalization.
+
+From a clean checkout with Node 26, reproduce locally without a login or deploy.
+
+```sh
+npm ci
+npx vitest run --project 'node-unit*' isolated-artifact-rebuild.node.test.ts package-check-run.node.test.ts package-artifact-rebuild.node.test.ts
+```
+
+The 65-export fixture makes five comparison calls, seven when one group hits a
+resource limit. A singleton failure names its entry point. Check that the
+serving-commit tests still pass. Record the SHA, elapsed time and any setup
+fixes in the PR. After Validate and review, match the merged SHA to
+[Deploy](./production-deploy-operations.md) and check platform health alongside
+origin. If comparison regresses, follow the
+[rollback compatibility checks](./rollback.md#1-decide-fast) or revert the
+runner change through a forward PR. This scan writes no serving state.
+
 ## Deploy
 
 - Production ships only through `.github/workflows/deploy.yml`, which uploads

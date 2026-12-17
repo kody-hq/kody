@@ -5,6 +5,7 @@ import { getStagedJson, putStagedJson } from './chunked-kv-staging.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import {
 	createIsolatedArtifactRebuildRunner,
+	type IsolatedArtifactReuseScanOutcome,
 	isolatedArtifactRebuildStagingKeyBelongsToUser,
 	isolatedArtifactRebuildStagingKeyForUser,
 	isolatedArtifactRebuildStagingKeyPrefix,
@@ -381,15 +382,34 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 		bundleKind: 'module' as const,
 	}))
 	// Every third target changed since the published commit.
+	let active = 0
+	let peak = 0
+	let limit = 16
+	let failSecond = false
 	const runIsolatedArtifactReuseScan = vi.fn(
 		async (request: {
 			targets: Array<{ entryPoint: string }>
-		}): Promise<{ ok: true; reusableIndexes: Array<number> }> => ({
-			ok: true,
-			reusableIndexes: request.targets.flatMap((target, index) =>
-				Number(target.entryPoint.match(/\d+/)![0]) % 3 === 0 ? [] : [index],
-			),
-		}),
+		}): Promise<IsolatedArtifactReuseScanOutcome> => {
+			peak = Math.max(peak, ++active)
+			await Promise.resolve()
+			active--
+			if (
+				failSecond &&
+				request.targets.length === 16 &&
+				request.targets[0]?.entryPoint === 'src/export-16.ts'
+			)
+				throw new Error(
+					"Durable Object's isolate exceeded its memory limit and was reset.",
+				)
+			if (request.targets.length > limit)
+				throw new Error('Worker has exceeded memory limit.')
+			return {
+				ok: true,
+				reusableIndexes: request.targets.flatMap((target, index) =>
+					Number(target.entryPoint.match(/\d+/)![0]) % 3 === 0 ? [] : [index],
+				),
+			}
+		},
 	)
 	const idFromName = vi.fn((name: string) => ({ name }))
 	const runner = createIsolatedArtifactRebuildRunner({
@@ -426,22 +446,41 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 		),
 	})
 
-	runIsolatedArtifactReuseScan.mockRejectedValueOnce(
-		new Error(
-			"Durable Object's isolate exceeded its memory limit and was reset.",
+	// Only the second chunk fails. The healthy sibling must never be re-read.
+	failSecond = true
+	runIsolatedArtifactReuseScan.mockClear()
+	await expect(runner.reuseScan(request)).resolves.toEqual(outcome)
+	expect(
+		runIsolatedArtifactReuseScan.mock.calls.map(
+			([chunk]) => chunk.targets.length,
 		),
-	)
-	const reset = await runner.reuseScan(request)
-	expect(reset.ok).toBe(false)
-	expect(reset.ok ? '' : reset.message).toContain('memory or CPU limits')
+	).toEqual([16, 16, 8, 8, 16, 16, 1])
 
-	runIsolatedArtifactReuseScan.mockRejectedValueOnce(
-		new Error('Worker has exceeded memory limit.'),
-	)
-	await expect(runner.reuseScan(request)).resolves.toMatchObject({
+	failSecond = false
+	limit = 1
+	runIsolatedArtifactReuseScan.mockClear()
+	await expect(runner.reuseScan(request)).resolves.toEqual(outcome)
+	expect(runIsolatedArtifactReuseScan).toHaveBeenCalledTimes(4 * 31 + 1)
+	expect(peak).toBe(2)
+
+	limit = 0
+	const oneChunk = { ...request, targets: targets.slice(0, 16) }
+	runIsolatedArtifactReuseScan.mockClear()
+	await expect(runner.reuseScan(oneChunk)).resolves.toMatchObject({
 		ok: false,
-		message: expect.stringContaining('memory or CPU limits'),
+		message: expect.stringContaining('src/export-0.ts'),
 	})
+	expect(runIsolatedArtifactReuseScan).toHaveBeenCalledTimes(5)
+
+	const error = new Error('Durable Object reset because its code was updated.')
+	runIsolatedArtifactReuseScan.mockClear().mockRejectedValueOnce(error)
+	await expect(runner.reuseScan(oneChunk)).rejects.toBe(error)
+	expect(runIsolatedArtifactReuseScan).toHaveBeenCalledTimes(1)
+
+	const failure = { ok: false as const, message: 'staging data expired' }
+	runIsolatedArtifactReuseScan.mockClear().mockResolvedValueOnce(failure)
+	await expect(runner.reuseScan(oneChunk)).resolves.toEqual(failure)
+	expect(runIsolatedArtifactReuseScan).toHaveBeenCalledTimes(1)
 })
 
 test('persistUploaded runs one batch on a throwaway DO and maps an isolate reset to the caller message', async () => {
