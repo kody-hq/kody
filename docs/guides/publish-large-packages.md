@@ -181,9 +181,12 @@ of the same Git commit. They do not need a Kody daemon.
 
 1. Publish a package that declares `kody.buildProvider.id` and exports
    `./buildProvider`. Give the publisher permission to run it. Review its code
-   and credentials. It can supply the files that go live.
+   and credentials. The provider and its runners can supply executable server
+   code as well as public files. Kody verifies the source and upload hashes but
+   cannot prove the runner compiled that code from the source.
 2. As an owner, call `buildProviderBind` with `provider_package_id` and the
-   exact published `provider_commit`. Set `target_package_id` to limit it to one
+   exact published `provider_commit`. Explicitly grant this authority with
+   `approve_executable_builds: true`. Set `target_package_id` to limit it to one
    app. Omit the target to set the org default. Publishing a provider alone
    grants nothing. Review and bind again after changing its code.
 3. Push the app source and run `kody package publish @you/site`. An explicit
@@ -191,6 +194,15 @@ of the same Git commit. They do not need a Kody daemon.
    binding wins over the org default. A failed provider stops the publish.
 4. Use `buildProviderList` to inspect bindings. Call `buildProviderUnbind` with
    the target to restore the org default, or without it to remove the default.
+
+Source checks run without generated files. Protected merges and preview
+promotion cannot publish a site that requires generated files. Publish the
+commit through the build flow instead.
+
+A sealed upload can only be used once the provider accepts the job and Kody
+releases it under the original approval. Changing or removing that approval
+invalidates the release on the next publish or bundle verification. This does
+not take down an already published site.
 
 Kody calls the provider's default export with `buildId`, `packageId`,
 `packageName`, `commit`, `assetDirectory`, `builderVersion`, optional

@@ -36,7 +36,10 @@ operating system's sandbox so an idle machine needs no extra VM or container.
    inside a writable host folder.
 4. **No sandbox, no command.** Linux without `bwrap`, Windows, or a domain
    allowlist on Linux: refuse with `sandbox_unavailable`. A named command with
-   `"sandbox": false` still runs.
+   `"sandbox": false` still runs. Linux also refuses writable project folders
+   without explicit `writeGit` because mounts cannot protect new or nested Git
+   metadata. Only macOS honors `localhost`. Linux has private loopback with the
+   network off and shares host loopback with full network access.
 5. **Trusted step and untrusted step.** macOS cannot nest sandboxes. A script
    that does its own trusted host step (git push, publish) sets
    `"sandbox": false` and runs its untrusted step with

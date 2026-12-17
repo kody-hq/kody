@@ -50,6 +50,7 @@ process.stdout.write(JSON.stringify(files))
 
 type File = { path: string; bytes: Buffer }
 export async function buildContextAssets(input: {
+	signal?: AbortSignal
 	manifestSha256: string
 	tree: Array<File>
 	directory: string
@@ -87,6 +88,7 @@ export async function buildContextAssets(input: {
 	const cwd = await realpath(await mkdtemp(join(tmpdir(), 'kody-assets-')))
 	try {
 		for (const file of input.tree) {
+			input.signal?.throwIfAborted()
 			if (
 				file.path
 					.split('/')
@@ -127,7 +129,7 @@ export async function buildContextAssets(input: {
 			buildToolRoot: dirname(bin),
 		})
 		try {
-			const stdout = await runAssetBuilder(launch)
+			const stdout = await runAssetBuilder(launch, input.signal)
 			const result: unknown = JSON.parse(stdout)
 			if (
 				!Array.isArray(result) ||
@@ -160,7 +162,8 @@ export async function buildContextAssets(input: {
 	}
 }
 
-async function runAssetBuilder(launch: SandboxedLaunch) {
+async function runAssetBuilder(launch: SandboxedLaunch, signal?: AbortSignal) {
+	signal?.throwIfAborted()
 	const child = spawn(launch.file, launch.argv, {
 		cwd: launch.cwd,
 		env: { ...launch.env, HOME: launch.env.TMPDIR },
@@ -177,6 +180,7 @@ async function runAssetBuilder(launch: SandboxedLaunch) {
 				failure = 'Could not stop the asset build process group.'
 		}
 	}
+	signal?.addEventListener('abort', stop, { once: true })
 	const timer = setTimeout(() => {
 		failure = 'Asset build exceeded eight minutes.'
 		stop()
@@ -200,10 +204,12 @@ async function runAssetBuilder(launch: SandboxedLaunch) {
 	child.once('exit', stop)
 	try {
 		const [code] = await once(child, 'close')
+		signal?.throwIfAborted()
 		if (failure || code !== 0)
 			throw new Error(failure || 'Asset build failed. ' + log)
 		return Buffer.concat(output).toString()
 	} finally {
+		signal?.removeEventListener('abort', stop)
 		clearTimeout(timer)
 	}
 }

@@ -3310,7 +3310,7 @@
 			"export type PublishPhaseTimings = {\n    [K in PublishPhaseTimingField]?: number;\n}; /* resolves: packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimingField */"
 		],
 		"packages/worker/src/repo/publish-work.ts:ExternalRefCloneRequest": [
-			"export type ExternalRefCloneRequest = {\n    uploadedBuildId?: string;\n    userId: OwnerId;\n    source: EntitySourceRow;\n    commit: string;\n    branch?: string;\n    expectedHead?: string | null;\n    previousCommit: string | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/types.ts:EntitySourceRow */"
+			"export type ExternalRefCloneRequest = {\n    checkOnly?: true;\n    uploadedBuildId?: string;\n    userId: OwnerId;\n    source: EntitySourceRow;\n    commit: string;\n    branch?: string;\n    expectedHead?: string | null;\n    previousCommit: string | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/types.ts:EntitySourceRow */"
 		],
 		"packages/worker/src/repo/publish-work.ts:ExternalRefCloneResult": [
 			"export type ExternalRefCloneResult = {\n    stagingKey: string;\n    headCommit: string | null;\n    isFastForward: boolean | null;\n    phaseTimings: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"

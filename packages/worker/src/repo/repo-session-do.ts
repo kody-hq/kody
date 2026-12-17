@@ -3551,6 +3551,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		})
 		const manifest = collected.files['package.json']
 		if (
+			!request.checkOnly &&
 			request.source.entity_kind === 'package' &&
 			request.source.manifest_path === 'package.json' &&
 			request.source.source_root === '/' &&
@@ -3559,7 +3560,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		) {
 			if (!request.uploadedBuildId)
 				throw new McpCallerError(
-					'Publish this package with --build context to generate its static assets.',
+					'This package needs generated assets. Protected merges and preview promotion cannot generate them. Publish the commit with an approved build provider or --build context.',
 				)
 			const { addUploadedAssets } =
 				await import('#worker/publish-offload/persist-uploaded.ts')
@@ -3570,20 +3571,18 @@ class RepoSessionBase extends DurableObject<Env> {
 				buildId: request.uploadedBuildId,
 				files: collected.files,
 			})
-			if (request.source.published_commit === request.commit) {
-				const existing = await loadPublishedSourceSnapshot({
-					env: this.env,
-					userId: request.source.user_id,
-					source: request.source,
-				})
-				if (
-					existing &&
-					!publishedSourceSnapshotFilesMatch(existing, collected.files)
+			const existing = await loadPublishedSourceSnapshot({
+				env: this.env,
+				userId: request.source.user_id,
+				source: { ...request.source, published_commit: request.commit },
+			})
+			if (
+				existing &&
+				!publishedSourceSnapshotFilesMatch(existing, collected.files)
+			)
+				throw new McpCallerError(
+					'This commit already has different published files. Push a new commit before changing the site.',
 				)
-					throw new McpCallerError(
-						'This commit already has different published files. Push a new commit before changing the site.',
-					)
-			}
 		}
 		const tree: PublishWorkTree = {
 			files: collected.files,
@@ -5571,6 +5570,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		// Clone and checks each run on a throwaway isolate, never here.
 		const runner = this.publishWorkRunner()
 		const cloned = await runner.cloneExternalRef({
+			checkOnly: true,
 			userId: input.userId,
 			source,
 			commit: input.commit,

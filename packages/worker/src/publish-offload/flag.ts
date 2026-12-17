@@ -29,7 +29,13 @@ async function evaluateBuildFlag(
 					.bind(personId)
 					.first<{ id: number }>(),
 		)
-		if (!row) return false
+		if (!row) {
+			if (key === buildProvidersFlagKey)
+				throw new Error(
+					'Cannot evaluate build providers without an active user.',
+				)
+			return false
+		}
 		return await withDeadline(
 			{
 				label: 'feature_flags.publish_offload',

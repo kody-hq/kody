@@ -29,6 +29,7 @@ import type {
 export type { UploadedPublishBuildRef } from './types.ts'
 
 export type PublishBuildRow = {
+	provider_release_id?: string | null
 	id: string
 	package_id: string
 	source_id: string
@@ -564,6 +565,23 @@ export function mapUploadedPublishBuildFailure(
 	}
 }
 
+// Sealing authenticates the upload. Only dispatch can release it, and
+// changing the effective binding invalidates that release even on replay.
+export async function assertProviderRelease(
+	db: D1Database,
+	row: PublishBuildRow,
+) {
+	if (row.origin !== 'provider') return
+	const { resolveBuildBinding } = await import('./provider-binding.ts')
+	const binding = await resolveBuildBinding(db, row.org_id, row.package_id)
+	if (
+		!row.provider_release_id ||
+		binding?.approval_id !== row.provider_release_id
+	)
+		throw new McpCallerError(
+			'This provider build has no current approval for publication.',
+		)
+}
 /**
  * Commit-time gate for `packagePublishExternalPush({ publish_build_id })`:
  * the flag is on, the build belongs to this package, publisher and pushed
@@ -624,6 +642,11 @@ async function checkUploadedPublishBuild(input: {
 		return { kind: 'already_rejected', message: row.message }
 	}
 	if (!row.document_sha256) return { kind: 'no_manifest' }
+	if (row.origin === 'provider') {
+		if (row.org_id !== input.orgId)
+			return { kind: 'not_found', buildId: input.buildId }
+		await assertProviderRelease(input.db, row)
+	}
 	return {
 		buildId: row.id,
 		origin: row.origin,

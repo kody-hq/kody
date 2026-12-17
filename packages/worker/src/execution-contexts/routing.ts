@@ -457,6 +457,29 @@ export function grantRefusal(input: {
 	)
 }
 
+// Named commands are independent of shell opt-in. Command grants can also
+// change while a run waits, so decide this for every code run at dispatch.
+export async function hostCommandSandbox(
+	db: D1Database,
+	row: ExecutionContextRow,
+	requester: { orgId: string; userId: string },
+	previouslyRequired = false,
+) {
+	const operator = row.operator_user_id
+	const enabled = await buildProvidersEnabled(db, operator, requester.orgId)
+	if (
+		!previouslyRequired &&
+		(!enabled ||
+			(operator === requester.userId &&
+				(await loadPersonalOrgIdForPerson(db, operator as PersonId)) ===
+					requester.orgId))
+	)
+		return 'off'
+	return parseCapabilities(row).features?.includes(ecpSandboxFeature)
+		? 'required'
+		: 'outdated'
+}
+
 function noContext(attempts: Array<RoutingAttempt>, message: string): never {
 	throw new ExecutionContextError({
 		status: 409,
@@ -771,23 +794,10 @@ export async function routeExecute(input: {
 				? { enablementId: input.request.enablementId }
 				: {}),
 		}
-		const sandboxHostCommands =
-			!input.publishBuild &&
-			grant.commands?.enabled === true &&
-			(await buildProvidersEnabled(
-				db,
-				row.operator_user_id,
-				input.request.orgId,
-			)) &&
-			(sharedRun ||
-				(await loadPersonalOrgIdForPerson(
-					db,
-					row.operator_user_id as PersonId,
-				)) !== input.request.orgId)
-		if (
-			sandboxHostCommands &&
-			!(parseCapabilities(row).features ?? []).includes(ecpSandboxFeature)
-		) {
+		const sandbox = input.publishBuild
+			? 'off'
+			: await hostCommandSandbox(db, row, input.request)
+		if (sandbox === 'outdated') {
 			skip('sandbox_daemon_outdated')
 			continue
 		}
@@ -826,7 +836,7 @@ export async function routeExecute(input: {
 			grantVersion: row.grant_version,
 			apiUrl: input.apiUrl,
 			...(lease.sharedRun ? { sharedRun: true } : {}),
-			...(sandboxHostCommands ? { sandboxHostCommands: true } : {}),
+			...(sandbox === 'required' ? { sandboxHostCommands: true } : {}),
 		}
 		const stub = sessionStub(input.env, row.id)
 		if (input.runRecord) {

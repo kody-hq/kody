@@ -881,7 +881,7 @@ export class HostCommands {
 				argv: prepared.argv,
 				cwd,
 				cwdWritable,
-				baseEnv: prepared.env,
+				baseEnv: inheritedCommandEnv(),
 				extraEnv: prepared.extraEnv,
 				...(prepared.programPaths
 					? { programPaths: prepared.programPaths }
@@ -972,7 +972,13 @@ export class HostCommands {
 			reason: 'exited' as HostCommandFinished['reason'],
 			named: prepared.named !== undefined,
 		}
-		const child = this.#spawn(prepared)
+		let child
+		try {
+			child = this.#spawn(prepared)
+		} catch (error) {
+			await sandboxed.launch?.dispose()
+			throw error
+		}
 		this.#foreground.set(child, ended)
 		child.stdout?.on('data', (chunk: Buffer) => stdout.write(chunk))
 		child.stderr?.on('data', (chunk: Buffer) => stderr.write(chunk))

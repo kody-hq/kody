@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join, normalize } from 'node:path'
@@ -181,6 +181,7 @@ export function availableSandbox(
 			const candidate = join(dir, 'bwrap')
 			try {
 				if (statSync(candidate).isFile()) {
+					accessSync(candidate, constants.X_OK)
 					return { kind: 'bubblewrap', program: candidate }
 				}
 			} catch {
@@ -468,6 +469,11 @@ export function bubblewrapArgs(
 			'A domain allowlist ("sandbox.network": [...]) is macOS only for now. On Linux use "none" or "all".',
 		)
 	}
+	if (plan.gitReadOnlyUnder.length)
+		throw new SandboxError(
+			'sandbox_unavailable',
+			'Linux cannot protect nested Git metadata in writable folders. Use a read-only working directory or explicitly allow writeGit on a trusted named command.',
+		)
 	const exists =
 		options.exists ??
 		((path: string) => {
@@ -496,10 +502,12 @@ export function bubblewrapArgs(
 		if (exists(plan.tmpRoot)) args.push('--tmpfs', plan.tmpRoot)
 	}
 	for (const path of plan.writable) args.push('--bind', path, path)
-	for (const root of plan.gitReadOnlyUnder) {
-		const git = join(root, '.git')
-		if (exists(git)) args.push('--ro-bind', git, git)
-	}
+	if (
+		isWithin(options.cwd, '/tmp', 'linux') &&
+		options.cwd !== '/tmp' &&
+		!plan.writable.some((root) => isWithin(options.cwd, root, 'linux'))
+	)
+		args.push('--ro-bind', options.cwd, options.cwd)
 	for (const path of plan.readOnly) {
 		if (
 			exists(path) &&
@@ -541,8 +549,7 @@ const keptEnv = [
 export function sandboxEnv(input: {
 	plan: SandboxPlan
 	base: NodeJS.ProcessEnv
-	/** The run's own variables (shell commands) — set after the clean base. */
-	extra?: Record<string, string>
+
 	proxyUrl?: string
 }): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {}
@@ -577,7 +584,7 @@ export function sandboxEnv(input: {
 			no_proxy: 'localhost,127.0.0.1,::1',
 		})
 	}
-	Object.assign(env, input.plan.env, input.extra ?? {})
+	Object.assign(env, input.plan.env)
 	return env
 }
 
@@ -631,7 +638,11 @@ export async function sandboxLaunch(input: {
 	let proxy: SandboxProxy | null = null
 	const cleanup = async () => {
 		await proxy?.close()
-		await rm(tmp, { recursive: true, force: true }).catch(() => {})
+		await rm(tmp, { recursive: true, force: true }).catch((error: unknown) => {
+			process.stderr.write(
+				'Kody could not remove sandbox scratch files: ' + String(error) + '\n',
+			)
+		})
 	}
 	try {
 		const plan = await planSandbox({
@@ -656,9 +667,27 @@ export async function sandboxLaunch(input: {
 		const env = sandboxEnv({
 			plan,
 			base: input.baseEnv,
-			...(input.extraEnv ? { extra: input.extraEnv } : {}),
-			...(proxy ? { proxyUrl: `http://127.0.0.1:${proxy.port}` } : {}),
+
+			...(proxy
+				? { proxyUrl: `http://kody:${proxy.password}@127.0.0.1:${proxy.port}` }
+				: {}),
 		})
+		// No run-supplied variables reach the launcher or its dynamic loader.
+		const variables = Object.entries(input.extraEnv ?? {}).map(
+			([key, value]) => {
+				if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
+					throw new SandboxError(
+						'sandbox_invalid',
+						'Invalid command environment name.',
+					)
+				return key + '=' + value
+			},
+		)
+		const target = [
+			...(variables.length ? ['/usr/bin/env', ...variables] : []),
+			input.file,
+			...input.argv,
+		]
 		const launched =
 			sandbox.kind === 'seatbelt'
 				? {
@@ -671,18 +700,12 @@ export async function sandboxLaunch(input: {
 									? { buildToolRoot: input.buildToolRoot }
 									: {}),
 							}),
-							input.file,
-							...input.argv,
+							...target,
 						],
 					}
 				: {
 						file: sandbox.program,
-						argv: [
-							...bubblewrapArgs(plan, { cwd }),
-							'--',
-							input.file,
-							...input.argv,
-						],
+						argv: [...bubblewrapArgs(plan, { cwd }), '--', ...target],
 					}
 		const activeProxy = proxy as SandboxProxy | null
 		let disposed: Promise<{ refusedHosts: Array<string> }> | undefined

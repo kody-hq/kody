@@ -615,6 +615,7 @@ async function uploadPublishBuildChunks(
  * registry when the publish runs with this build id.
  */
 export async function runLocalPublishBuild(input: {
+	signal?: AbortSignal
 	dir: string
 	ticket: PublishBuildTicket
 	apiUrl: string
@@ -657,12 +658,14 @@ export async function runLocalPublishBuild(input: {
 			? await (
 					await import('./execution-context/build-assets.js')
 				).buildContextAssets({
+					...(input.signal ? { signal: input.signal } : {}),
 					tree,
 					manifestSha256: input.plan.manifestSha256,
 					directory: input.plan.assetDirectory,
 					packageId: input.ticket.packageId,
 				})
 			: []
+	input.signal?.throwIfAborted()
 	tree.push(...generated)
 	log(`Building ${tree.length} files at ${input.ticket.commit.slice(0, 12)}…`)
 	const builder = await (input.loadBuilder?.() ??
@@ -690,6 +693,7 @@ export async function runLocalPublishBuild(input: {
 		})
 		.finally(() => builder.close())
 	const buildMs = Date.now() - started
+	input.signal?.throwIfAborted()
 	const status = await ticketFetch(fetchFn, input.ticket, '')
 	const uploaded = new Set(
 		Array.isArray(status.body.uploaded_chunks)
@@ -737,7 +741,9 @@ export async function runLocalPublishBuild(input: {
 			modules,
 		})
 	}
+	input.signal?.throwIfAborted()
 	await uploadPublishBuildChunks(fetchFn, input.ticket, pending)
+	input.signal?.throwIfAborted()
 	const sealed = await ticketFetch(fetchFn, input.ticket, '/seal', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -788,6 +794,7 @@ export function contextCloneGitEnv(token: string) {
  * from the run request (never the operator's CLI login), build, upload.
  */
 export async function runContextPublishBuild(input: {
+	signal?: AbortSignal
 	source: EcpPublishBuildSource
 	userId: string
 	apiUrl: string
@@ -821,6 +828,7 @@ export async function runContextPublishBuild(input: {
 		return await runLocalPublishBuild({
 			dir,
 			freshClone: true,
+			...(input.signal ? { signal: input.signal } : {}),
 			plan: input.source.plan,
 			apiUrl: input.apiUrl,
 			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),

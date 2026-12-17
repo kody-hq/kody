@@ -1273,6 +1273,10 @@ test('external CI uploads only the declared output for the requested commit', as
 		expiresAt: new Date(Date.now() + 60000).toISOString(),
 	}
 	const server = fakeServer()
+	await assert.rejects(
+		uploadProviderBuild({ job, dir, apiUrl: 'http://kody.test' }),
+		/use https/,
+	)
 	const upload = (patch: Record<string, unknown>) =>
 		uploadProviderBuild({
 			job: { ...job, ...patch },
@@ -1304,3 +1308,84 @@ test('external CI uploads only the declared output for the requested commit', as
 		await assert.rejects(upload({}), /regular build files/)
 	}
 })
+
+test(
+	'cancelling a context asset build stops the process group and clears scratch files',
+	{ skip: process.platform !== 'darwin', timeout: 15000 },
+	async (t) => {
+		const { buildContextAssets } =
+			await import('../src/execution-context/build-assets.js')
+		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+		const previousTmp = process.env.TMPDIR
+		const root = mkdtempSync(join(tmpdir(), 'kody-cancel-test-'))
+		process.env.TMPDIR = root
+		t.after(() => {
+			if (previousTmp === undefined) delete process.env.TMPDIR
+			else process.env.TMPDIR = previousTmp
+			rmSync(root, { recursive: true, force: true })
+		})
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'cancel-test'
+		t.after(() => {
+			if (previous === undefined)
+				delete process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+			else process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = previous
+		})
+		const manifest = JSON.stringify({
+			name: 'cancel-test',
+			version: '1.0.0',
+			scripts: { 'kody:build-assets': 'node wait.cjs' },
+			kody: { app: { assets: 'dist' } },
+		})
+		const controller = new AbortController()
+		const promise = buildContextAssets({
+			signal: controller.signal,
+			packageId: 'cancel-test',
+			directory: 'dist',
+			manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+			tree: [
+				{ path: 'package.json', bytes: Buffer.from(manifest) },
+				{
+					path: 'package-lock.json',
+					bytes: Buffer.from(
+						JSON.stringify({
+							name: 'cancel-test',
+							version: '1.0.0',
+							lockfileVersion: 3,
+							packages: { '': { name: 'cancel-test', version: '1.0.0' } },
+						}),
+					),
+				},
+				{
+					path: 'wait.cjs',
+					bytes: Buffer.from(
+						"require('node:fs').writeFileSync('ready-cancel-test',String(process.pid));setTimeout(()=>{},10000)",
+					),
+				},
+			],
+		})
+		const rejected = assert.rejects(promise, { name: 'AbortError' })
+		try {
+			for (let i = 0; i < 150; i++) {
+				for (const dir of readdirSync(tmpdir()).filter((name) =>
+					name.startsWith('kody-assets-'),
+				)) {
+					const cwd = join(tmpdir(), dir)
+					if (!readdirSync(cwd).includes('ready-cancel-test')) continue
+					const pid = Number(
+						readFileSync(join(cwd, 'ready-cancel-test'), 'utf8'),
+					)
+					controller.abort()
+					await rejected
+					assert.throws(() => readdirSync(cwd), { code: 'ENOENT' })
+					assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+					return
+				}
+				await delay(50)
+			}
+			assert.fail('Build did not reach the waiting script')
+		} finally {
+			controller.abort()
+			await rejected
+		}
+	},
+)

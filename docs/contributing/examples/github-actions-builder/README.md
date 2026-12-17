@@ -11,7 +11,8 @@ write access to the builder repository.
    the site. It needs the same commit IDs as Kody Git. The example uses npm,
    `scripts.kody:build-assets` and `dist/`. Set the repository secret
    `MIRROR_READ_TOKEN` to a token with contents read on that mirror only. Set
-   `KODY_CLI_VERSION` to a reviewed release with `package upload-build`.
+   the repository Actions variable `KODY_CLI_VERSION` to a reviewed release with
+   `package upload-build`.
 2. Generate a dedicated RSA key pair outside the checkout. Save the private PEM
    as the builder repository secret `KODY_BUILD_PRIVATE_KEY`. Put the base64
    public key in [dispatch.js](./dispatch.js). The upload job decrypts the

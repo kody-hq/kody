@@ -44,6 +44,7 @@ export async function runContextRun(input: {
 		const { runContextPublishBuild } = await import('../local-publish-build.js')
 		try {
 			const built = await runContextPublishBuild({
+				signal: input.signal,
 				source,
 				userId: input.request.requestedBy.userId,
 				apiUrl: input.apiUrl,

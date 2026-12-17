@@ -1,3 +1,4 @@
+import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
 import { z } from 'zod'
 import { requireInteractiveMcpCaller } from '../meta/require-interactive-caller.ts'
 import {
@@ -29,6 +30,7 @@ async function owner(ctx: CapabilityContext) {
 	const actor = request.actor
 	if (
 		!actor ||
+		getSecretAuthorityScope()?.currentPackageId ||
 		request.credential.profileId ||
 		request.attribution.kind !== 'user' ||
 		!isLivePersonRequest(request) ||
@@ -75,8 +77,13 @@ export const buildProviderBindCapability = defineDomainCapability(
 		readOnly: false,
 		destructive: false,
 		description:
-			'Approve a published build provider revision for one app or as the org default. Only an org owner can bind it. A builder receives a temporary upload ticket and can supply the files that go live.',
+			'Approve a published build provider revision for one app or as the org default. Only an org owner can bind it. A builder receives a temporary upload ticket and can supply both executable code and the files that go live.',
 		inputSchema: z.object({
+			approve_executable_builds: z
+				.literal(true)
+				.describe(
+					'Explicitly trust this provider and its runners to supply executable server code as well as public files for the selected apps.',
+				),
 			provider_package_id: z.string().trim().min(1),
 			target_package_id: target,
 			provider_commit: z
@@ -124,7 +131,7 @@ export const buildProviderBindCapability = defineDomainCapability(
 				statements: [
 					db
 						.prepare(`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at)
- VALUES (?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at`)
+ VALUES (?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`)
 						.bind(
 							orgId,
 							targetId,
@@ -135,7 +142,14 @@ export const buildProviderBindCapability = defineDomainCapability(
 							approvedAt,
 						),
 				],
-				event: { orgId, action: 'build_provider.bind', details: row },
+				event: {
+					orgId,
+					action: 'build_provider.bind',
+					details: {
+						...row,
+						approve_executable_builds: args.approve_executable_builds,
+					},
+				},
 			})
 			return row
 		},

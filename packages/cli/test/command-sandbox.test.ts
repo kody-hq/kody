@@ -13,6 +13,8 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+	availableSandbox,
+	sandboxLaunch,
 	bubblewrapArgs,
 	parseProxyRule,
 	parseSandboxDeclaration,
@@ -217,29 +219,50 @@ test('bubblewrap mounts the system read-only, binds the writable folders, hides 
 			: path === '/home/me/.npmrc'
 				? 'file'
 				: null
-	const args = bubblewrapArgs(plan({ kind: 'bubblewrap' }), {
-		cwd: '/work/project',
-		exists,
-	})
+	assert.throws(
+		() =>
+			bubblewrapArgs(plan({ kind: 'bubblewrap' }), {
+				cwd: '/work/project',
+				exists,
+			}),
+		/writeGit/,
+	)
+	assert.match(
+		bubblewrapArgs(plan({ kind: 'bubblewrap', gitReadOnlyUnder: [] }), {
+			cwd: '/tmp/read-only',
+			exists,
+		}).join(' '),
+		/--ro-bind \/tmp\/read-only \/tmp\/read-only/,
+	)
+	const args = bubblewrapArgs(
+		plan({ kind: 'bubblewrap', gitReadOnlyUnder: [] }),
+		{
+			cwd: '/work/project',
+			exists,
+		},
+	)
 	const joined = args.join(' ')
 	assert.match(joined, /--ro-bind \/ \/ /)
 	assert.match(
 		joined,
 		/--bind \/work\/tmp \/work\/tmp --bind \/work\/project \/work\/project/,
 	)
-	assert.match(
-		joined,
-		/--ro-bind \/work\/project\/\.git \/work\/project\/\.git/,
-	)
 	assert.match(joined, /--tmpfs \/home\/me\/\.ssh/)
 	assert.match(joined, /--ro-bind \/dev\/null \/home\/me\/\.npmrc/)
 	assert.match(joined, /--unshare-net/)
 	assert.match(joined, /--chdir \/work\/project$/)
 	assert.doesNotMatch(
-		bubblewrapArgs(plan({ kind: 'bubblewrap', network: { mode: 'all' } }), {
-			cwd: '/',
-			exists,
-		}).join(' '),
+		bubblewrapArgs(
+			plan({
+				kind: 'bubblewrap',
+				gitReadOnlyUnder: [],
+				network: { mode: 'all' },
+			}),
+			{
+				cwd: '/',
+				exists,
+			},
+		).join(' '),
 		/--unshare-net/,
 	)
 	assert.throws(
@@ -266,7 +289,7 @@ test('a sandboxed environment keeps no tokens or agent sockets from the daemon',
 			AWS_SECRET_ACCESS_KEY: 'secret',
 			KODY_CONTEXT_KEY_PASSPHRASE: 'secret',
 		},
-		extra: { FROM_RUN: 'yes' },
+
 		proxyUrl: 'http://127.0.0.1:9',
 	})
 	assert.equal(env.PATH, '/usr/bin')
@@ -279,7 +302,6 @@ test('a sandboxed environment keeps no tokens or agent sockets from the daemon',
 	assert.equal(env.KODY_SANDBOX, 'seatbelt')
 	assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9')
 	assert.equal(env.CI, '1')
-	assert.equal(env.FROM_RUN, 'yes')
 })
 
 test('the proxy allows only listed hosts and ports and never a private address', async () => {
@@ -315,10 +337,14 @@ test('the proxy allows only listed hosts and ports and never a private address',
 				: [{ address: '93.184.215.14', family: 4 }],
 	})
 	try {
-		const connectStatus = (target: string) =>
+		const auth =
+			'Basic ' + Buffer.from('kody:' + proxy.password).toString('base64')
+		const connectStatus = (target: string, authorization = auth) =>
 			new Promise<string>((resolve, reject) => {
 				const socket = connect(proxy.port, '127.0.0.1', () => {
-					socket.write(`CONNECT ${target} HTTP/1.1\r\nhost: ${target}\r\n\r\n`)
+					socket.write(
+						`CONNECT ${target} HTTP/1.1\r\nhost: ${target}\r\nProxy-Authorization: ${authorization}\r\n\r\n`,
+					)
 				})
 				let data = ''
 				socket.on('data', (chunk) => {
@@ -330,6 +356,10 @@ test('the proxy allows only listed hosts and ports and never a private address',
 				})
 				socket.on('error', reject)
 			})
+		assert.match(
+			await connectStatus('allowed.test:443', 'Basic other'),
+			/^HTTP\/1.1 407/,
+		)
 		const denied = await connectStatus('blocked.test:443')
 		assert.match(denied, /^HTTP\/1\.1 403/)
 		assert.match(denied, /not in this command's network allowlist/)
@@ -341,6 +371,7 @@ test('the proxy allows only listed hosts and ports and never a private address',
 						host: '127.0.0.1',
 						port: proxy.port,
 						path: 'http://blocked.test/x',
+						headers: { 'Proxy-Authorization': auth },
 					},
 					(res) => {
 						let body = ''
@@ -465,6 +496,7 @@ test(
 		chmodSync(fake, 0o755)
 		const project = scratch('kody-sbx-project-')
 		const definition = parseMachineCommandDefinition({
+			sandbox: { writeGit: true },
 			name: 'build',
 			exec: ['/bin/sh', '-c', 'echo "tmp=$TMPDIR sandbox=$KODY_SANDBOX"; pwd'],
 			args: [[]],
@@ -500,6 +532,13 @@ test(
 	macOnly,
 	async () => {
 		const project = scratch('kody-sbx-project-')
+		mkdirSync(join(homedir(), '.ssh'), { recursive: true })
+		const fixture = join(
+			mkdtempSync(join(homedir(), '.ssh', 'kody-probe-')),
+			'key',
+		)
+		writeFileSync(fixture, 'test')
+		assert.equal(readFileSync(fixture, 'utf8'), 'test')
 		const outside = scratch('kody-sbx-outside-')
 		const definition = parseMachineCommandDefinition({
 			name: 'probe',
@@ -510,7 +549,7 @@ test(
 					'echo ok > built.txt && echo project=ok',
 					`echo x > ${outside}/nope.txt 2>/dev/null; echo outside=$?`,
 					'echo x > "$TMPDIR/t" && echo tmp=ok',
-					`ls ${JSON.stringify(join(homedir(), '.ssh'))} >/dev/null 2>&1; echo ssh=$?`,
+					`cat ${JSON.stringify(fixture)} >/dev/null 2>&1; echo ssh=$?`,
 					'mkdir -p .git 2>/dev/null; echo x > .git/hook 2>/dev/null; echo git=$?',
 					'curl -sS -m 5 http://example.com -o /dev/null 2>/dev/null; echo curl=$?',
 					'echo token=${GITHUB_TOKEN:-none}',
@@ -612,5 +651,41 @@ test(
 			output.stderr,
 			/\[kody sandbox\] refused network access to blocked\.invalid:443/,
 		)
+	},
+)
+
+test(
+	'bubblewrap discovery skips non-executables and run variables only reach the confined program',
+	posixOnly,
+	async () => {
+		const first = scratch('bwrap-invalid-')
+		const second = scratch('bwrap-valid-')
+		for (const dir of [first, second]) writeFileSync(join(dir, 'bwrap'), '')
+		chmodSync(join(second, 'bwrap'), 0o755)
+		const sandbox = availableSandbox('linux', { PATH: first + ':' + second })
+		assert.equal(sandbox?.program, join(second, 'bwrap'))
+		assert.ok(sandbox)
+		const launch = await sandboxLaunch({
+			platform: 'linux',
+			sandbox,
+			baseEnv: { PATH: '/usr/bin' },
+			extraEnv: { LD_PRELOAD: 'untrusted', PATH: '/custom' },
+			declaration: {},
+			cwd: null,
+			file: '/bin/true',
+			argv: [],
+		})
+		try {
+			assert.equal(launch.env.LD_PRELOAD, undefined)
+			assert.equal(launch.env.PATH, '/usr/bin')
+			assert.deepEqual(launch.argv.slice(launch.argv.indexOf('--') + 1), [
+				'/usr/bin/env',
+				'LD_PRELOAD=untrusted',
+				'PATH=/custom',
+				'/bin/true',
+			])
+		} finally {
+			await launch.dispose()
+		}
 	},
 )

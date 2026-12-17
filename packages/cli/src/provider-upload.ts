@@ -1,3 +1,4 @@
+import { assertTokenSafeApiUrl } from './capability-proxy.js'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { publishBuilderVersion } from '@kody-internal/shared/execution-context-protocol/frames.ts'
@@ -19,6 +20,7 @@ export async function uploadProviderBuild(input: {
 	apiUrl: string
 	fetchFn?: typeof fetch
 }) {
+	assertTokenSafeApiUrl(input.apiUrl)
 	const {
 		commit,
 		buildId,

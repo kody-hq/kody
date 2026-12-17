@@ -355,3 +355,28 @@ test('a sealed context build adds only verified public assets to the publish sna
 	expect(files['dist/index.html']).toBe('site')
 	await expect(load([entry])).rejects.toThrow(/empty in Git/)
 })
+
+test('a generated file cannot supply a server entry point', async () => {
+	const { verifyUploadedPublishBuild } = await import('./persist-uploaded.ts')
+	state.document.assets = [
+		{
+			path: 'dist/server.js',
+			size: 1,
+			sha256: 'a'.repeat(64),
+			chunks: ['a'.repeat(64)],
+		},
+	]
+	const result = await verifyUploadedPublishBuild({
+		env: { APP_DB: {} } as never,
+		buildId: 'pb_1',
+		userId: 'user_1',
+		source: { id: 'src_1' } as never,
+		publishedCommit: commit,
+		sourceFiles: { 'dist/server.js': 'x' },
+		targets: [{ kind: 'app', bundleKind: 'app', entryPoint: 'dist/server.js' }],
+	})
+	expect(result).toMatchObject({
+		ok: false,
+		message: expect.stringContaining('tracked in the pushed commit'),
+	})
+})

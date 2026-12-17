@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import {
 	createServer,
@@ -23,6 +24,7 @@ export type SandboxProxyRule = {
 }
 
 export type SandboxProxy = {
+	password: string
 	port: number
 	/** `host:port` destinations refused so far, for the command's output. */
 	refused: Set<string>
@@ -108,6 +110,10 @@ export async function startSandboxProxy(input: {
 		input.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }))
 	const refused = new Set<string>()
 	const sockets = new Set<Socket>()
+	let closed = false
+	const password = randomBytes(32).toString('hex')
+	const auth = 'Basic ' + Buffer.from('kody:' + password).toString('base64')
+	const requests = new Set<ReturnType<typeof httpRequest>>()
 
 	/** The public address to dial, or why not. */
 	async function resolve(
@@ -144,6 +150,10 @@ export async function startSandboxProxy(input: {
 	}
 
 	const server = createServer(async (req, res) => {
+		if (req.headers['proxy-authorization'] !== auth) {
+			res.writeHead(407, { 'proxy-authenticate': 'Basic realm="Kody"' }).end()
+			return
+		}
 		let target: URL
 		try {
 			target = new URL(req.url ?? '')
@@ -158,6 +168,7 @@ export async function startSandboxProxy(input: {
 		const host = target.hostname.replace(/^\[|\]$/g, '')
 		const port = target.port ? Number(target.port) : 80
 		const resolved = await resolve(host, port)
+		if (closed || req.socket.destroyed || res.destroyed) return
 		if ('error' in resolved) {
 			res.writeHead(403, { 'content-type': 'text/plain' }).end(resolved.error)
 			return
@@ -178,6 +189,13 @@ export async function startSandboxProxy(input: {
 				response.pipe(res)
 			},
 		)
+		requests.add(upstream)
+		const cancel = () => upstream.destroy()
+		res.once('close', cancel)
+		upstream.once('close', () => {
+			requests.delete(upstream)
+			res.off('close', cancel)
+		})
 		upstream.on('error', () => {
 			if (!res.headersSent) res.writeHead(502)
 			res.end()
@@ -188,12 +206,19 @@ export async function startSandboxProxy(input: {
 	server.on(
 		'connect',
 		async (req: IncomingMessage, client: Socket, head: Buffer) => {
+			if (req.headers['proxy-authorization'] !== auth) {
+				client.end(
+					'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="Kody"\r\nConnection: close\r\n\r\n',
+				)
+				return
+			}
 			sockets.add(client)
 			client.on('close', () => sockets.delete(client))
 			client.on('error', () => {})
 			const { host: rawHost, port } = splitHostPort(req.url ?? '', 443)
 			const host = rawHost.replace(/^\[|\]$/g, '')
 			const resolved = await resolve(host, port)
+			if (closed || client.destroyed) return
 			if ('error' in resolved) {
 				const body = resolved.error
 				client.end(
@@ -232,8 +257,11 @@ export async function startSandboxProxy(input: {
 	server.unref()
 	return {
 		port,
+		password,
 		refused,
 		close: async () => {
+			closed = true
+			for (const request of requests) request.destroy()
 			for (const socket of sockets) socket.destroy()
 			await new Promise<void>((done) => server.close(() => done()))
 		},

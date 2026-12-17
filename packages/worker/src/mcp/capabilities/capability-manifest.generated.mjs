@@ -79289,7 +79289,7 @@ export const capabilityManifest = {
 				{
 					"name": "buildProviderBind",
 					"domain": "packages",
-					"description": "Approve a published build provider revision for one app or as the org default. Only an org owner can bind it. A builder receives a temporary upload ticket and can supply the files that go live.",
+					"description": "Approve a published build provider revision for one app or as the org default. Only an org owner can bind it. A builder receives a temporary upload ticket and can supply both executable code and the files that go live.",
 					"keywords": [
 						"build",
 						"provider",
@@ -79306,6 +79306,11 @@ export const capabilityManifest = {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
 						"type": "object",
 						"properties": {
+							"approve_executable_builds": {
+								"type": "boolean",
+								"const": true,
+								"description": "Explicitly trust this provider and its runners to supply executable server code as well as public files for the selected apps."
+							},
 							"provider_package_id": {
 								"type": "string",
 								"minLength": 1
@@ -79322,6 +79327,7 @@ export const capabilityManifest = {
 							}
 						},
 						"required": [
+							"approve_executable_builds",
 							"provider_package_id",
 							"provider_commit"
 						],
@@ -79360,7 +79366,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type BuildProviderBindInput = {\n\tprovider_package_id: string\n\t/** App package ID. Omit for the org default. */\n\ttarget_package_id?: string\n\t/** The exact published provider commit reviewed by the owner. */\n\tprovider_commit: string\n}",
+					"inputTypeDefinition": "type BuildProviderBindInput = {\n\t/** Explicitly trust this provider and its runners to supply executable server code as well as public files for the selected apps. */\n\tapprove_executable_builds: true\n\tprovider_package_id: string\n\t/** App package ID. Omit for the org default. */\n\ttarget_package_id?: string\n\t/** The exact published provider commit reviewed by the owner. */\n\tprovider_commit: string\n}",
 					"outputTypeDefinition": "type BuildProviderBindOutput = {\n\ttarget_package_id: string\n\tprovider_id: string\n\tprovider_package_id: string\n\tprovider_commit: string\n\tapproved_by_user_id: string\n\tapproved_at: string\n}"
 				},
 				{

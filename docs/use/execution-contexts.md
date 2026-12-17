@@ -346,8 +346,10 @@ or `"off"` when the run was one that gets the sandbox. A host the sandbox
 refused is named at the end of the command's stderr.
 
 A machine with no sandbox refuses these commands with `sandbox_unavailable`:
-Linux without bubblewrap (`apt install bubblewrap`), and Windows. Named commands
-with `"sandbox": false` still run there.
+Linux without bubblewrap (`apt install bubblewrap`), and Windows. On Linux a
+writable project needs explicit `writeGit: true`. Only macOS honors `localhost`.
+Linux isolates loopback with the network off and shares the host network with
+all access enabled. Named commands with `"sandbox": false` still run there.
 
 ### macOS app control
 

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, afterEach, expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { resolveUploadedPublishBuildForPublish } from './store.ts'
 import { dispatchProvider } from './provider-dispatch.ts'
 import { resolveBuildBinding } from './provider-binding.ts'
 
@@ -68,7 +69,7 @@ beforeEach(() => {
 		)
 	}
 	db.exec(
-		"INSERT INTO build_provider_bindings VALUES ('org','','ci','provider','approved','owner','today')",
+		"INSERT INTO build_provider_bindings VALUES ('org','','ci','provider','approved','owner','today','default')",
 	)
 	env = { APP_DB: createD1FromSqlite(db) } as Env
 	mocks.manifest.mockResolvedValue({
@@ -90,7 +91,7 @@ afterEach(() => db.close())
 
 test('an app override takes priority over the org default and cannot cross orgs', async () => {
 	db.exec(
-		"INSERT INTO build_provider_bindings VALUES ('org','app','other','other-pkg','approved','owner','today')",
+		"INSERT INTO build_provider_bindings VALUES ('org','app','other','other-pkg','approved','owner','today','override')",
 	)
 	expect(
 		(await resolveBuildBinding(env.APP_DB, 'org', 'app'))?.provider_id,
@@ -143,4 +144,36 @@ test('revoking approval during a build prevents accepting the upload', async () 
 	expect(db.prepare('SELECT status FROM publish_builds').get()?.status).toBe(
 		'rejected',
 	)
+})
+
+test('a sealed upload needs the dispatch release and the same live approval on replay', async () => {
+	const consume = (buildId: string) =>
+		resolveUploadedPublishBuildForPublish({
+			db: env.APP_DB,
+			buildId,
+			packageId: 'app',
+			sourceId: 'src-site',
+			commit: 'c'.repeat(40),
+			requesterUserId: 'person',
+			orgId: 'org',
+		})
+	mocks.invoke.mockImplementationOnce(async () => {
+		db.exec(
+			"UPDATE publish_builds SET status='sealed',document_sha256='digest'",
+		)
+		const row = db.prepare('SELECT id FROM publish_builds').get()
+		await expect(consume(String(row?.id))).rejects.toThrow(
+			/no current approval/,
+		)
+		return { kind: 'completed', result: { accepted: true } }
+	})
+	const result = await run()
+	if (!result) throw new Error('Expected provider')
+	await expect(consume(result.buildId)).resolves.toMatchObject({
+		origin: 'provider',
+	})
+	db.exec("UPDATE build_provider_bindings SET approval_id='new'")
+	await expect(consume(result.buildId)).rejects.toThrow(/no current approval/)
+	db.exec('DELETE FROM build_provider_bindings')
+	await expect(consume(result.buildId)).rejects.toThrow(/no current approval/)
 })

@@ -41,6 +41,7 @@ import {
 } from './policy.ts'
 import {
 	finishPublishBuild,
+	assertProviderRelease,
 	getPublishBuild,
 	readPublishBuildDocument,
 	publishBuildBlobKey,
@@ -264,6 +265,8 @@ async function loadSealedUpload(input: {
 			'the sealed build does not match this publish.',
 		)
 	}
+	if (row.origin === 'provider')
+		await assertProviderRelease(input.env.APP_DB, row)
 	assertSupportedBuilderVersion(document)
 	return { row, document }
 }
@@ -323,6 +326,16 @@ export async function verifyUploadedPublishBuild(input: {
 			serverFiles: input.sourceFiles,
 			claimed: document.files,
 		})
+		if (document.assets?.length) {
+			const generated = new Set(document.assets.map((asset) => asset.path))
+			for (const target of input.targets) {
+				const entry = target.entryPoint.replace(/^\.\//, '')
+				if (generated.has(entry) || !Object.hasOwn(input.sourceFiles, entry))
+					throw new PublishBuildVerificationError(
+						'Executable entry points must be tracked in the pushed commit.',
+					)
+			}
+		}
 		const matched = matchUploadedTargets({
 			expected: input.targets,
 			uploaded: document.targets,

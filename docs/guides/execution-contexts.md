@@ -486,14 +486,18 @@ its `cwd` and a temp folder writable, no network, no credentials. Widen it with
   subdomains, `"host:8443"` for a port other than 80 and 443). Host names go
   through a proxy in the daemon that never connects to private or local
   addresses. Host names are macOS only; on Linux use `"none"` or `"all"`.
-- `localhost`: listen on and connect to localhost (dev servers, prerendering).
+- `localhost`: allow local servers on macOS. Linux ignores this setting. With
+  network off it uses a private loopback. With all network access it shares host
+  loopback.
 - `write`: more folders or files to write, absolute or `~/`. Never your home
   folder, anything above it, or a credential location.
 - `read`: credential locations to read anyway (for example `~/.npmrc` for a
   private registry). Use this sparingly.
 - `env`: fixed variables. Without one, package managers cache in the command's
   temp folder, which goes away after each run.
-- `writeGit`: let it write `.git` in its folders (off by default).
+- `writeGit`: let it write `.git` in its folders (off by default). Linux refuses
+  writable project folders unless a named command explicitly allows this. Use a
+  disposable checkout there.
 - `"sandbox": false` runs the command as you, unsandboxed, for every run. Use it
   only for a script you trust with your logins.
 
@@ -504,8 +508,10 @@ script. Set `"sandbox": false` on the named command, keep git and
 `kody context sandbox exec`:
 
 ```bash
+set -euo pipefail
 cd ~/builds/site
-git fetch origin main && git reset --hard origin/main
+git fetch origin main
+git reset --hard origin/main
 kody context sandbox exec --file ~/builds/site-sandbox.json -- \
   /bin/bash -c 'pnpm install --frozen-lockfile && pnpm build'
 git add -A dist && git commit -m "Build" && git push

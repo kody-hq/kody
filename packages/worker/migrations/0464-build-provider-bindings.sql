@@ -7,5 +7,9 @@ CREATE TABLE build_provider_bindings (
  provider_commit TEXT NOT NULL,
  approved_by_user_id TEXT NOT NULL,
  approved_at TEXT NOT NULL,
+ approval_id TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
  PRIMARY KEY (org_id, target_package_id)
 );
+
+-- Set by dispatch only after the provider acknowledges and seals a build.
+ALTER TABLE publish_builds ADD COLUMN provider_release_id TEXT;

@@ -139,13 +139,21 @@ export async function dispatchProvider(input: {
 				const current = await resolveBuildBinding(db, orgId, packageId)
 				if (
 					!current ||
-					current.approved_at !== binding.approved_at ||
+					current.approval_id !== binding.approval_id ||
 					current.provider_package_id !== binding.provider_package_id ||
 					current.provider_commit !== binding.provider_commit
 				)
 					throw new McpCallerError(
 						'Build provider approval changed during the build.',
 					)
+				const release = await db
+					.prepare(
+						"UPDATE publish_builds SET provider_release_id=? WHERE id=? AND origin='provider' AND status='sealed' AND provider_release_id IS NULL",
+					)
+					.bind(binding.approval_id, buildId)
+					.run()
+				if (release.meta.changes !== 1)
+					throw new McpCallerError('Could not release this provider build.')
 				return { kind: 'provider' as const, buildId }
 			}
 			if (row?.status !== 'uploading') break

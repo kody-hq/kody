@@ -145,7 +145,7 @@ test('a routing refusal reaches the run', async () => {
 test('only opted-in publishes reach the provider and explicit context selection wins', async () => {
 	reset()
 	mockModule.provider.mockResolvedValue({ kind: 'provider', buildId: 'pb_1' })
-	mockModule.enabled.mockResolvedValueOnce(true)
+	mockModule.enabled.mockResolvedValue(true)
 	expect(await route({ requestedContext: null })).toEqual({
 		kind: 'provider',
 		buildId: 'pb_1',
@@ -156,7 +156,12 @@ test('only opted-in publishes reach the provider and explicit context selection 
 		buildId: 'local',
 		contextName: 'mac',
 	})
-	await route({ requestedContext: 'mac' })
+	expect(await route({ requestedContext: 'mac' })).toEqual({
+		kind: 'context',
+		buildId: 'local',
+		contextName: 'mac',
+	})
+	mockModule.enabled.mockResolvedValue(false)
 	await route({ requestedContext: null })
 	expect(mockModule.provider).toHaveBeenCalledOnce()
 })

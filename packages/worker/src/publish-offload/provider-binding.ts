@@ -5,6 +5,7 @@ import { loadServingPackageManifestBySourceId } from '#worker/package-registry/s
 
 export const builderExport = './buildProvider'
 export type BuildBinding = {
+	approval_id: string
 	target_package_id: string
 	provider_id: string
 	provider_package_id: string

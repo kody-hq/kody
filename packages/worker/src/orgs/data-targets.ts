@@ -61,6 +61,7 @@ export type HardPurgeSubject = 'person' | 'org'
  * anonymizes attribution on these tables instead of deleting the org.
  */
 const orgStructuralHardPurgeTargets: ReadonlyArray<UserScopedDataTarget> = [
+	{ kind: 'org_id', table: 'build_provider_bindings' },
 	{
 		kind: 'org_via_parent',
 		table: 'grant_permissions',
