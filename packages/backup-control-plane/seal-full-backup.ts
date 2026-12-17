@@ -471,7 +471,14 @@ async function readBlobVerificationCheckpoint(
 			return 0
 		}
 		return raw.verifiedCount
-	} catch {
+	} catch (error) {
+		console.warn(
+			JSON.stringify({
+				event: 'backup.seal.blob_checkpoint_invalid',
+				day,
+				error: error instanceof Error ? error.message : String(error),
+			}),
+		)
 		return 0
 	}
 }

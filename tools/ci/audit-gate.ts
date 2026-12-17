@@ -41,6 +41,7 @@ type AuditFinding = {
 	name: string
 	severity: AuditSeverity
 	advisories: Array<{ title: string; url: string }>
+	viaPackages: Array<string>
 	fixAvailable: boolean
 }
 
@@ -131,6 +132,7 @@ export function parseAuditFindings(report: unknown): Array<AuditFinding> {
 			name,
 			severity: entry.severity,
 			advisories,
+			viaPackages,
 			fixAvailable: entry.fixAvailable !== false,
 		})
 	}
@@ -177,6 +179,19 @@ function advisoryKey(advisory: { title: string; url: string }) {
 	return advisory.url || advisory.title
 }
 
+function directAdvisoryKeys(finding: AuditFinding): Array<string> {
+	if (finding.viaPackages.length > 0) {
+		return finding.advisories
+			.filter(
+				(advisory) =>
+					advisory.url !== '' ||
+					!advisory.title.startsWith('depends on vulnerable '),
+			)
+			.map(advisoryKey)
+	}
+	return finding.advisories.map(advisoryKey)
+}
+
 /**
  * Split HEAD findings into those newly introduced (or worsened in severity /
  * advisories) relative to `baseFindings`, and those already present on base.
@@ -203,11 +218,17 @@ export function partitionNewAuditFindings(
 			introduced.push(finding)
 			continue
 		}
-		const baseAdvisories = new Set(baseline.advisories.map(advisoryKey))
-		const hasNewAdvisory = finding.advisories.some(
-			(advisory) => !baseAdvisories.has(advisoryKey(advisory)),
+		const baseAdvisories = new Set(directAdvisoryKeys(baseline))
+		const hasNewAdvisory = directAdvisoryKeys(finding).some(
+			(key) => !baseAdvisories.has(key),
 		)
 		if (hasNewAdvisory) {
+			introduced.push(finding)
+			continue
+		}
+		const baseVia = new Set(baseline.viaPackages)
+		const hasNewVia = finding.viaPackages.some((pkg) => !baseVia.has(pkg))
+		if (hasNewVia) {
 			introduced.push(finding)
 			continue
 		}
@@ -282,7 +303,11 @@ function auditCommit(commit: string): Array<AuditFinding> | null {
 		}
 		const audit = runNpmAudit({ cwd: dir, packageLockOnly: true })
 		return parseAuditFindings(JSON.parse(audit.stdout || 'null'))
-	} catch {
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		console.warn(
+			`audit:prod (enforce): baseline audit of ${commit.slice(0, 12)} failed (${message}); enforcing all findings.`,
+		)
 		return null
 	} finally {
 		rmSync(dir, { recursive: true, force: true })

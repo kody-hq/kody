@@ -890,6 +890,9 @@ test('corrupt or mismatched blob verification checkpoint is ignored and missing 
 	const consoleLog = vi
 		.spyOn(console, 'log')
 		.mockImplementation(() => undefined)
+	const consoleWarn = vi
+		.spyOn(console, 'warn')
+		.mockImplementation(() => undefined)
 	const consoleError = vi
 		.spyOn(console, 'error')
 		.mockImplementation(() => undefined)
@@ -935,7 +938,13 @@ test('corrupt or mismatched blob verification checkpoint is ignored and missing 
 		day: seeded.day,
 		reason: 'blob-missing',
 	})
+	assert.equal(consoleWarn.mock.calls.length, 1)
+	assert.match(
+		String(consoleWarn.mock.calls[0]?.[0]),
+		/backup\.seal\.blob_checkpoint_invalid/,
+	)
 	consoleLog.mockRestore()
+	consoleWarn.mockRestore()
 	consoleError.mockRestore()
 	vi.restoreAllMocks()
 })

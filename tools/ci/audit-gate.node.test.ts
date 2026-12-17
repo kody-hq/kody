@@ -220,4 +220,52 @@ test('partitionNewAuditFindings separates pre-existing advisories from newly int
 			(f) => f.name,
 		),
 	).toEqual(['semver'])
+
+	// Shrinking a transitive `via` chain on a partial fix stays pre-existing,
+	// while adding a new vulnerable `via` package counts as introduced.
+	const viaBase = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'parent-pkg': {
+				name: 'parent-pkg',
+				severity: 'high',
+				via: ['dep-a', 'dep-b'],
+				fixAvailable: false,
+			},
+		},
+	})
+	const viaShrunk = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'parent-pkg': {
+				name: 'parent-pkg',
+				severity: 'high',
+				via: ['dep-b'],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(partitionNewAuditFindings(viaShrunk, viaBase).introduced).toEqual([])
+	expect(
+		partitionNewAuditFindings(viaShrunk, viaBase).preexisting.map(
+			(f) => f.name,
+		),
+	).toEqual(['parent-pkg'])
+
+	const viaExpanded = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'parent-pkg': {
+				name: 'parent-pkg',
+				severity: 'high',
+				via: ['dep-b', 'dep-c'],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(
+		partitionNewAuditFindings(viaExpanded, viaBase).introduced.map(
+			(f) => f.name,
+		),
+	).toEqual(['parent-pkg'])
 })
