@@ -21,6 +21,7 @@ export type ArtifactInventoryEntry = {
 	 * prunes the published commit's artifacts, so 0 means it never built one.
 	 */
 	hasBundle: number
+	artifactTransferId?: string | null
 }
 
 export async function listPlatformOwnerInventory(
@@ -79,6 +80,9 @@ export async function listPlatformArtifactInventory(
 		.prepare(
 			`SELECT id AS sourceId, user_id AS userId, entity_kind AS entityKind,
 				entity_id AS entityId, published_commit AS publishedCommit,
+				(SELECT p.transfer_id FROM committed_org_transfer_artifact_publications p
+					WHERE p.source_id = entity_sources.id
+					AND p.published_commit = entity_sources.published_commit) AS artifactTransferId,
 				EXISTS (
 					SELECT 1 FROM published_bundle_artifacts
 					WHERE published_bundle_artifacts.source_id = entity_sources.id

@@ -28,9 +28,9 @@ import {
 	startLocalKody,
 	type LocalKody,
 } from '../src/dev/local-kody.js'
-import { startPackageAppDev } from '../src/package-app-dev.js'
+import type { PackageAppDevServer } from '../src/package-app-dev.js'
 import { loadPackageManifest } from '../src/package-manifest.js'
-import { waitFor } from './dev-server-harness.js'
+import { startLocalKodyPackageAppDev, waitFor } from './dev-server-harness.js'
 
 const devRuntimeBuilt = existsSync(
 	join(
@@ -138,13 +138,6 @@ test(
 			'.kody/deps.json': `${JSON.stringify({ '@danj/audible-auth': '../auth' })}\n`,
 		})
 		const manifest = await loadPackageManifest(appRoot)
-		// Pick the port the way `kody dev` does. An OS-assigned ephemeral port
-		// can be taken by a local Kody child process before the app binds it.
-		const port = await reserveDevPort({
-			host: '127.0.0.1',
-			port: defaultDevPort(manifest.kodyId),
-			explicit: false,
-		})
 		const auth = await resolveDevAuth({
 			target: 'mock',
 			token: 'mock',
@@ -152,53 +145,58 @@ test(
 			resetStorage: true,
 			packageId: 'local:app',
 		})
-		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		let kody: LocalKody | undefined
+		let server: PackageAppDevServer | undefined
 		try {
-			const server = await startPackageAppDev({
+			const started = await startLocalKodyPackageAppDev({
 				manifest,
-				localKody: createLocalKodyUpstream({
-					kody,
+				createUpstream: (localKodyHandle) =>
+					createLocalKodyUpstream({
+						kody: localKodyHandle,
+						manifest,
+						fetchFn(url, init) {
+							assert.notEqual(new URL(String(url)).pathname, '/v1/packages')
+							return fetch(url, init)
+						},
+					}),
+				serverOptions: ({ localKody, port }) => ({
 					manifest,
-					fetchFn(url, init) {
-						assert.notEqual(new URL(String(url)).pathname, '/v1/packages')
-						return fetch(url, init)
-					},
+					localKody,
+					token: auth.token,
+					apiUrl: auth.apiUrl,
+					target: 'mock',
+					port,
+					debounceMs: 20,
 				}),
-				token: auth.token,
-				apiUrl: auth.apiUrl,
-				target: 'mock',
-				port,
-				debounceMs: 20,
 			})
-			try {
-				const host = new URL(server.hostedUrl).host
-				const first = await get(server.localUrl, host)
-				assert.equal(first.status, 200, first.body)
-				assert.equal(first.body, 'auth with token v1')
-				assert.deepEqual(
-					await get(
-						new URL('/_assets/client.983fd0.js', server.localUrl).href,
-						host,
-					),
-					{ status: 200, body: 'export default "fixture asset"\n' },
-				)
+			kody = started.kody
+			server = started.server
+			const host = new URL(server.hostedUrl).host
+			const first = await get(server.localUrl, host)
+			assert.equal(first.status, 200, first.body)
+			assert.equal(first.body, 'auth with token v1')
+			assert.deepEqual(
+				await get(
+					new URL('/_assets/client.983fd0.js', server.localUrl).href,
+					host,
+				),
+				{ status: 200, body: 'export default "fixture asset"\n' },
+			)
 
-				const tokenPath = join(scratch, 'token/src/index.ts')
-				await writeFile(`${tokenPath}.next`, tokenSource('v2'))
-				await rename(`${tokenPath}.next`, tokenPath)
-				await waitFor(
-					async () => {
-						const next = await get(server.localUrl, host)
-						return next.body === 'auth with token v2' ? next : undefined
-					},
-					'the edited mapped dep to reach the app',
-					60_000,
-				)
-			} finally {
-				await server.close()
-			}
+			const tokenPath = join(scratch, 'token/src/index.ts')
+			await writeFile(`${tokenPath}.next`, tokenSource('v2'))
+			await rename(`${tokenPath}.next`, tokenPath)
+			await waitFor(
+				async () => {
+					const next = await get(server!.localUrl, host)
+					return next.body === 'auth with token v2' ? next : undefined
+				},
+				'the edited mapped dep to reach the app',
+				60_000,
+			)
 		} finally {
-			await kody.close()
+			await server?.close()
+			await kody?.close()
 			await auth.closeMock?.()
 			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
 			else process.env.KODY_CACHE_DIR = previousCache
@@ -373,11 +371,6 @@ test(
 			}),
 		)
 		const manifest = await loadPackageManifest(appRoot)
-		const port = await reserveDevPort({
-			host: '127.0.0.1',
-			port: defaultDevPort(manifest.kodyId),
-			explicit: false,
-		})
 		const auth = await resolveDevAuth({
 			target: 'mock',
 			token: 'mock',
@@ -385,41 +378,44 @@ test(
 			resetStorage: true,
 			packageId: 'local:app',
 		})
-		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		let kody: LocalKody | undefined
+		let server: PackageAppDevServer | undefined
 		try {
-			const server = await startPackageAppDev({
+			const started = await startLocalKodyPackageAppDev({
 				manifest,
-				localKody: createLocalKodyUpstream({ kody, manifest }),
-				token: auth.token,
-				apiUrl: auth.apiUrl,
-				target: 'mock',
-				port,
-				debounceMs: 20,
+				serverOptions: ({ localKody, port }) => ({
+					manifest,
+					localKody,
+					token: auth.token,
+					apiUrl: auth.apiUrl,
+					target: 'mock',
+					port,
+					debounceMs: 20,
+				}),
 			})
-			try {
-				const host = new URL(server.hostedUrl).host
-				const crashed = await get(new URL('/throw', server.localUrl).href, host)
-				assert.equal(crashed.status, 500, crashed.body)
-				assert.match(crashed.body, /Error: boom from \/throw/)
-				assert.match(crashed.body, /\n\s+at explode /)
-				const lastError = server.status().lastError
-				assert.equal(lastError?.kind, 'runtime')
-				assert.equal(lastError?.message, 'Error: boom from /throw')
-				assert.match(
-					lastError?.stack ?? '',
-					/^Error: boom from \/throw\n\s+at explode /,
-				)
-				const thrownString = await get(
-					new URL('/throw-string', server.localUrl).href,
-					host,
-				)
-				assert.equal(thrownString.status, 500)
-				assert.match(thrownString.body, /plain kaboom/)
-			} finally {
-				await server.close()
-			}
+			kody = started.kody
+			server = started.server
+			const host = new URL(server.hostedUrl).host
+			const crashed = await get(new URL('/throw', server.localUrl).href, host)
+			assert.equal(crashed.status, 500, crashed.body)
+			assert.match(crashed.body, /Error: boom from \/throw/)
+			assert.match(crashed.body, /\n\s+at explode /)
+			const lastError = server.status().lastError
+			assert.equal(lastError?.kind, 'runtime')
+			assert.equal(lastError?.message, 'Error: boom from /throw')
+			assert.match(
+				lastError?.stack ?? '',
+				/^Error: boom from \/throw\n\s+at explode /,
+			)
+			const thrownString = await get(
+				new URL('/throw-string', server.localUrl).href,
+				host,
+			)
+			assert.equal(thrownString.status, 500)
+			assert.match(thrownString.body, /plain kaboom/)
 		} finally {
-			await kody.close()
+			await server?.close()
+			await kody?.close()
 			await auth.closeMock?.()
 			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
 			else process.env.KODY_CACHE_DIR = previousCache

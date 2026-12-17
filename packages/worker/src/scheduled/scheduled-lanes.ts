@@ -4,7 +4,6 @@ import { pruneExpiredGuestAccounts } from '#worker/guest/guest-account-purge.ts'
 import { checkAppDbStorageAndAlert } from '#worker/app-db-storage-alert.ts'
 import { checkD1ReplicaReadsAndAlert } from '#worker/d1-replica-read-alert.ts'
 import { checkVectorizeAccountsAndAlert } from '#worker/vectorize/vectorize-account-alert.ts'
-import { runPackageAppHostMigrationReminder } from '#worker/package-codemods/host-migration-reminder.ts'
 import { reconcileSecondAgentStandardGifts } from '#worker/entitlements/second-agent-gift-reconciliation.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -47,6 +46,7 @@ import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { reconcileArtifactsPushes } from '#worker/jobs/reconcile-artifacts-pushes.ts'
 import { cleanupRepoSessionBranches } from '#worker/repo/repo-session-cleanup.ts'
 import { expireTransferReleases } from '#worker/package-transfer/reconcile-releases.ts'
+import { sweepOrgTransferStaging } from '#worker/org-transfer/staging-janitor.ts'
 import { backfillCommunityListingsBehindPublished } from '#worker/community/listing-behind-backfill.ts'
 import { backfillStorageBucketEstimates } from '#worker/storage-buckets/estimate-backfill.ts'
 import { refreshAdminInsightsRunLogSnapshot } from '#worker/admin/insights-runlog-snapshot.ts'
@@ -107,12 +107,24 @@ export async function runScheduledLane(input: {
 				baseUrl,
 				now: input.scheduledAt,
 			})
-		case 'repo_session_cleanup':
+		case 'repo_session_cleanup': {
 			await expireTransferReleases(input.env, input.scheduledAt)
-			return cleanupRepoSessionBranches({
-				env: input.env,
-				now: input.scheduledAt,
-			})
+			const [sweep, cleanup] = await Promise.allSettled([
+				sweepOrgTransferStaging(input.env, input.scheduledAt.getTime()),
+				cleanupRepoSessionBranches({
+					env: input.env,
+					now: input.scheduledAt,
+				}),
+			])
+			if (sweep.status === 'rejected' || cleanup.status === 'rejected')
+				throw new AggregateError(
+					[sweep, cleanup].flatMap((result) =>
+						result.status === 'rejected' ? [result.reason] : [],
+					),
+					'Repository session maintenance failed.',
+				)
+			return cleanup.value
+		}
 		case 'reconcile_inbound_deliveries':
 			return sweepStaleInboundDeliveries({
 				env: input.env,
@@ -165,11 +177,6 @@ export async function runScheduledLane(input: {
 			})
 		case 'package_app_custom_hostnames_reconcile':
 			return reconcilePackageAppCustomHostnames({
-				env: input.env,
-				now: input.scheduledAt,
-			})
-		case 'package_app_host_migration_reminder':
-			return runPackageAppHostMigrationReminder({
 				env: input.env,
 				now: input.scheduledAt,
 			})

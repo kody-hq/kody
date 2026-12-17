@@ -290,6 +290,220 @@ test('transferJobsOwner refuses running or foreign jobs and moves nothing', asyn
 	).toEqual({ user_id: 'org-from' })
 })
 
+test('job rollback is replay-safe and cannot undo a newer transfer with the same context', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const updatedAt = '2026-10-05T00:00:00.000Z'
+	const move = (transferId: string, jobId: string) =>
+		service.transferJobsOwner({
+			fromUserId: 'org-from',
+			toUserId: 'org-to',
+			transferId,
+			updatedAt,
+			jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+		})
+	const rollback = (jobId: string) =>
+		service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId: 'first',
+			jobId,
+			previousContext: '{}',
+			updatedAt,
+		})
+	insertJob(sqlite, { id: 'job-a', userId: 'org-from' })
+	await move('first', 'job-a')
+	insertJob(sqlite, { id: 'job-deleted', userId: 'org-from' })
+	await move('first', 'job-deleted')
+	await service.deleteJob({ userId: 'org-to', jobId: 'job-deleted' })
+	const target = (await service.getJobById({
+		userId: 'org-to',
+		jobId: 'job-a',
+	}))!
+	await service.updateJob({
+		userId: 'org-to',
+		job: { ...target.record, enabled: false },
+		callerContextJson: '{"editedByTarget":true}',
+	})
+	await rollback('job-a')
+	await rollback('job-a')
+	expect(
+		await service.getJobById({ userId: 'org-from', jobId: 'job-a' }),
+	).not.toBeNull()
+	expect(
+		await service.getJobById({ userId: 'org-from', jobId: 'job-a' }),
+	).toMatchObject({
+		callerContextJson: '{}',
+		record: { enabled: false },
+	})
+	await move('second', 'job-a')
+	await rollback('job-a')
+	expect(
+		await service.getJobById({ userId: 'org-to', jobId: 'job-a' }),
+	).not.toBeNull()
+	await expect(rollback('job-deleted')).resolves.toBeUndefined()
+})
+
+test('an abort fence survives blocked rollback and rejects late forward writes', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const transferId = 'aborted-transfer'
+	const updatedAt = '2026-10-05T00:00:00.000Z'
+	const move = (jobId: string) =>
+		service.transferJobsOwner({
+			fromUserId: 'org-from',
+			toUserId: 'org-to',
+			transferId,
+			updatedAt,
+			jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+		})
+	const rollback = (jobId: string) =>
+		service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId,
+			jobId,
+			previousContext: '{}',
+			updatedAt,
+		})
+	insertJob(sqlite, { id: 'running', userId: 'org-from' })
+	insertJob(sqlite, { id: 'late', userId: 'org-from' })
+	await move('running')
+	sqlite.exec("UPDATE jobs SET claim_token = 'claim' WHERE id = 'running'")
+	await expect(rollback('running')).rejects.toThrow(
+		'Job changed during transfer rollback',
+	)
+	await expect(move('late')).rejects.toThrow('malformed JSON')
+	expect(
+		await service.getJobById({ userId: 'org-from', jobId: 'late' }),
+	).not.toBeNull()
+	sqlite.exec("UPDATE jobs SET claim_token = NULL WHERE id = 'running'")
+	await rollback('running')
+	await rollback('late')
+	await expect(move('running')).rejects.toThrow('malformed JSON')
+})
+
+test('rollback restores jobs tombstoned by target org deletion but not unrelated tombstones', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const transferId = 'aborted-transfer'
+	const updatedAt = '2026-10-05T00:00:00.000Z'
+	insertJob(sqlite, { id: 'moving-on', userId: 'org-from' })
+	insertJob(sqlite, { id: 'moving-off', userId: 'org-from' })
+	insertJob(sqlite, { id: 'target-only', userId: 'org-to' })
+	sqlite.exec("UPDATE jobs SET enabled = 0 WHERE id = 'moving-off'")
+	await service.transferJobsOwner({
+		fromUserId: 'org-from',
+		toUserId: 'org-to',
+		transferId,
+		updatedAt,
+		jobs: ['moving-on', 'moving-off'].map((jobId) => ({
+			jobId,
+			callerContextJson: '{"target":true}',
+		})),
+	})
+	await service.softDeleteJobsForUser({
+		userId: 'org-to',
+		deletedAt: updatedAt,
+	})
+	for (const jobId of ['moving-on', 'moving-off', 'target-only']) {
+		await service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId,
+			updatedAt,
+			jobId,
+			previousContext: '{}',
+		})
+	}
+	for (const [jobId, enabled] of [
+		['moving-on', true],
+		['moving-off', false],
+	] as const) {
+		expect(
+			await service.getJobById({ userId: 'org-from', jobId }),
+		).toMatchObject({
+			callerContextJson: '{}',
+			record: { enabled },
+		})
+	}
+	expect(
+		sqlite
+			.prepare("SELECT user_id, deleted_at FROM jobs WHERE id = 'target-only'")
+			.get(),
+	).toEqual({ user_id: 'org-to', deleted_at: updatedAt })
+})
+
+test('rollback of a tombstoned transfer job fences its expired claim but not an active claim', async () => {
+	const { sqlite, db } = createJobsDb()
+	const service = createService(db)
+	const jobId = 'claimed-job'
+	const transferId = 'aborted-transfer'
+	const movedAt = '2026-10-05T00:00:00.000Z'
+	insertJob(sqlite, { id: jobId, userId: 'org-from' })
+	await service.transferJobsOwner({
+		fromUserId: 'org-from',
+		toUserId: 'org-to',
+		transferId,
+		updatedAt: movedAt,
+		jobs: [{ jobId, callerContextJson: '{"target":true}' }],
+	})
+	const claim = { userId: 'org-to', jobId, claimToken: 'target-claim' }
+	const claimed = await service.claimJob({
+		...claim,
+		nowMs: Date.parse(movedAt),
+	})
+	expect(claimed?.lease_expires_at).toBeTruthy()
+	const expiresAt = claimed!.lease_expires_at!
+	await service.softDeleteJobsForUser({ userId: 'org-to', deletedAt: movedAt })
+	const rollback = (updatedAt: string) =>
+		service.rollbackJobOwner({
+			fromUserId: 'org-to',
+			toUserId: 'org-from',
+			transferId,
+			jobId,
+			previousContext: '{}',
+			updatedAt,
+		})
+	await expect(
+		rollback(new Date(Date.parse(expiresAt) - 1).toISOString()),
+	).rejects.toThrow('Job changed during transfer rollback')
+	expect(
+		sqlite
+			.prepare('SELECT user_id, deleted_at, claim_token FROM jobs WHERE id = ?')
+			.get(jobId),
+	).toEqual({
+		user_id: 'org-to',
+		deleted_at: movedAt,
+		claim_token: 'target-claim',
+	})
+
+	await rollback(expiresAt)
+	expect(await service.getJobById({ userId: 'org-from', jobId })).toMatchObject(
+		{
+			callerContextJson: '{}',
+			claim_token: null,
+			running_since: null,
+			lease_expires_at: null,
+			claimed_scheduled_for: null,
+		},
+	)
+	await expect(
+		service.renewClaimedJob({ ...claim, nowMs: Date.parse(expiresAt) }),
+	).resolves.toBe(false)
+	expect(
+		await service.claimJob({
+			userId: 'org-from',
+			jobId,
+			claimToken: 'source-claim',
+			nowMs: Date.parse(expiresAt),
+		}),
+	).toMatchObject({
+		claim_token: 'source-claim',
+		claimed_scheduled_for: claimed!.claimed_scheduled_for,
+	})
+})
+
 test('the jobs store saves a disabled reason only while the job is off', async () => {
 	const { sqlite, db } = createJobsDb()
 	const userId = ownerIdFromStored('org-reasons')

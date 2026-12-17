@@ -7,7 +7,7 @@ import type {
 import { locatePackage } from './0013-declare-credential-needs.ts'
 import { readPackageAppManifest } from './0017-detect-package-app-visitor-authority.ts'
 
-export const detectPackageAppHostMigrationCodemodId =
+const detectPackageAppHostMigrationCodemodId =
 	'0019-detect-package-app-host-migration'
 
 export const packageAppHostMigrationPatterns = [
@@ -30,14 +30,14 @@ export const packageAppHostMigrationPatterns = [
 	'web app manifest',
 ] as const
 
-export type PackageAppHostMigrationPattern =
+type PackageAppHostMigrationPattern =
 	(typeof packageAppHostMigrationPatterns)[number]
 
 /**
  * Fixed messages only: findings reach the fleet operator, so they never carry
  * a package name, handle, matched text, or file contents.
  */
-export const packageAppHostMigrationPatternMessages: Record<
+const packageAppHostMigrationPatternMessages: Record<
 	PackageAppHostMigrationPattern,
 	string
 > = {
@@ -75,17 +75,6 @@ export const packageAppHostMigrationPatternMessages: Record<
 		'origin check: compares or allowlists an origin or hostname and names a kody.run host. The old origin stops matching on the new host.',
 	'web app manifest':
 		'web app manifest: declares a start_url or scope, or registers a service worker with a scope. Installed apps and offline caches are tied to the old address.',
-}
-
-export function packageAppHostMigrationPatternFromMessage(
-	message: string,
-): PackageAppHostMigrationPattern | null {
-	for (const pattern of packageAppHostMigrationPatterns) {
-		if (packageAppHostMigrationPatternMessages[pattern] === message) {
-			return pattern
-		}
-	}
-	return null
 }
 
 const textFilePattern =

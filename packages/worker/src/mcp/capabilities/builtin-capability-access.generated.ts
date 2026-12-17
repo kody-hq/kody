@@ -764,15 +764,6 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
-		'adminPackageAppHostMigrationOwnerNotice',
-		{
-			domain: 'admin',
-			readOnly: false,
-			contextRuns: 'deny',
-			requiredRole: 'admin',
-		},
-	],
-	[
 		'adminPackageAppUnknownPublisherReport',
 		{
 			domain: 'admin',

@@ -1,4 +1,7 @@
 import { expect, test, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -531,6 +534,171 @@ function linkedBuildArtifact(
 		...overrides,
 	})
 }
+
+test('transfer payloads do not overwrite canonical snapshots, bundles, or template parts', async () => {
+	const { env: kvEnv, store } = fakeKvEnv()
+	using sqlite = new DatabaseSync(':memory:')
+	for (const file of [
+		'0457-org-transfer-staging.sql',
+		'0458-org-transfer-artifacts.sql',
+		'0460-org-transfer-reconciliation.sql',
+	]) {
+		sqlite.exec(
+			readFileSync(
+				new URL(`../../migrations/${file}`, import.meta.url),
+				'utf8',
+			),
+		)
+	}
+	const env = { ...kvEnv, APP_DB: createD1FromSqlite(sqlite) }
+	const source = {
+		id: 'source-app',
+		published_commit: 'commit-2',
+		manifest_path: 'package.json',
+		source_root: '/',
+		repo_id: 'repo-1',
+		entity_kind: 'package',
+		entity_id: 'pkg-1',
+	} as unknown as EntitySourceRow
+	const original = { 'package.json': '{"name":"original"}' }
+	const staged = { 'package.json': '{"name":"staged"}' }
+	const app = publishedArtifact('app')
+	const client = publishedArtifact('app-client')
+	await writePublishedSourceSnapshot({ env, source, files: original })
+	const canonicalBundle = await writePublishedBundleArtifact({
+		env,
+		artifact: app,
+	})
+	await writePublishedBundleArtifact({ env, artifact: client })
+	const canonical = new Map(store)
+	const transferId = 'transfer-1'
+	const transfer = { id: transferId, createdAt: app.createdAt }
+	const stagedApp = linkedBuildArtifact({
+		kind: 'app',
+		entryPoint: app.entryPoint,
+	})
+	const stagedClient = {
+		...client,
+		mainModule: 'staged-client.js',
+		modules: { 'staged-client.js': 'export {}' },
+	}
+	const write = async () => {
+		await writePublishedSourceSnapshot({ env, source, files: staged, transfer })
+		await writePublishedBundleArtifact({
+			env,
+			artifact: stagedClient,
+			transferId,
+		})
+		return writePublishedBundleArtifact({
+			env,
+			artifact: stagedApp,
+			transferId,
+		})
+	}
+	const stagedBundle = await write()
+	const first = new Map(store)
+	expect(await write()).toBe(stagedBundle)
+	expect(store).toEqual(first)
+	for (const [key, value] of canonical) expect(store.get(key)).toEqual(value)
+	const identity = {
+		env,
+		sourceId: source.id,
+		publishedCommit: source.published_commit!,
+	}
+	const template = {
+		...identity,
+		appEntry: app.entryPoint,
+		clientEntry: client.entryPoint,
+	}
+	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(original)
+	expect(
+		(await readPackageAppWorkerTemplate(template)).client?.mainModule,
+	).toBe(client.mainModule)
+	sqlite.exec(`
+		INSERT INTO org_transfer_staging
+			(transfer_id, source_owner_id, target_owner_id, fingerprint, storage_ids_json, expires_at_ms, state)
+			VALUES ('transfer-1', 'owner-from', 'owner-to', 'fingerprint', '[]', 1000, 'staging');
+		INSERT INTO org_transfer_artifact_publications VALUES ('source-app', 'commit-2', 'transfer-1');
+	`)
+	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(original)
+	sqlite
+		.prepare(
+			"UPDATE org_transfer_staging SET state = 'committed', committed_at_ms = ? WHERE transfer_id = 'transfer-1'",
+		)
+		.run(Date.parse('2026-11-01T00:00:00.000Z'))
+	expect((await readPublishedSourceSnapshot(identity))?.createdAt).toBe(
+		'2026-11-01T00:00:00.000Z',
+	)
+	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(staged)
+	expect(
+		(await readPublishedSourceManifestSnapshot(identity))?.manifestContent,
+	).toBe(staged['package.json'])
+	expect(
+		(await readPublishedBundleArtifact({ env, kvKey: canonicalBundle }))
+			?.modules,
+	).toEqual(app.modules)
+	expect(
+		(await readPublishedBundleArtifact({ env, kvKey: stagedBundle }))?.modules,
+	).toEqual(stagedApp.modules)
+	const parts = await readPackageAppWorkerTemplate(template)
+	expect(parts.app?.modules).toEqual(stagedApp.modules)
+	expect(parts.client?.mainModule).toBe(stagedClient.mainModule)
+	expect([...store.keys()].filter((key) => !canonical.has(key))).toHaveLength(7)
+	expect(
+		[...store.keys()]
+			.filter((key) => !canonical.has(key))
+			.every((key) => key.startsWith('org-transfer-artifacts:transfer-1:')),
+	).toBe(true)
+	const repaired = { ...staged, 'package.json': '{"repaired":true}' }
+	const refreshStarted = Date.now()
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: repaired,
+		resolvePublication: true,
+		invalidateExistingArtifacts: true,
+	})
+	const refreshed = await readPublishedSourceSnapshot(identity)
+	expect(Date.parse(refreshed!.createdAt)).toBeGreaterThanOrEqual(
+		refreshStarted,
+	)
+	expect(refreshed?.files).toEqual(repaired)
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: repaired,
+		recoveredFromArtifacts: true,
+		invalidateExistingArtifacts: true,
+	})
+	expect((await readPublishedSourceSnapshot(identity))?.files).toEqual(repaired)
+	expect(
+		(await readPublishedSourceManifestSnapshot(identity))?.manifestContent,
+	).toBe(repaired['package.json'])
+	expect((await readPackageAppWorkerTemplate(template)).app).toBeNull()
+	for (const [key, value] of canonical) expect(store.get(key)).toEqual(value)
+})
+
+test('stages and reads a bundle whose canonical key fits but its prefixed key does not', async () => {
+	const { env } = fakeKvEnv()
+	const base = linkedBuildArtifact({
+		entryPoint: 'x',
+		publishedCommit: 'commit-long-key',
+	})
+	const short = await writePublishedBundleArtifact({ env, artifact: base })
+	const artifact = { ...base, entryPoint: 'x'.repeat(501 - short.length) }
+	const canonical = await writePublishedBundleArtifact({ env, artifact })
+	expect(canonical).toHaveLength(500)
+	const staged = await writePublishedBundleArtifact({
+		env,
+		artifact,
+		transferId: 'long-bundle-test',
+	})
+	expect(new TextEncoder().encode(staged).byteLength).toBeLessThanOrEqual(512)
+	expect(staged).toMatch(/^org-transfer-artifacts:long-bundle-test:sha256:/)
+	expect(
+		(await readPublishedBundleArtifact({ env, kvKey: staged }))?.entryPoint,
+	).toBe(artifact.entryPoint)
+})
 
 test('targets of one commit that link the same dependency store its modules once and read them back', async () => {
 	const { env, store } = fakeKvEnv()

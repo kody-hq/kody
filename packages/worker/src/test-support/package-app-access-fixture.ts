@@ -63,8 +63,10 @@ export async function seedPackageAppAccessFixture() {
 	}
 	await applyD1Migrations(
 		env.APP_DB,
-		TEST_MIGRATIONS.filter(({ name }) =>
-			name.endsWith('-package-app-run-consents.sql'),
+		TEST_MIGRATIONS.filter(
+			({ name }) =>
+				name.endsWith('-package-app-run-consents.sql') ||
+				name.includes('-package-preview'),
 		),
 	)
 	await ensurePackageAppVisitTestSchema()

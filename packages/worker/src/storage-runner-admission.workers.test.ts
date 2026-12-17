@@ -134,6 +134,24 @@ test('operator drain fences existing and new StorageRunner callers before produc
 		)
 		await expectDenied(storage, (object) => object.clearStorage())
 		await expectDenied(storage, (object) => object.purgePreviewStorage())
+		const transferId = 'staged-transfer'
+		await expectDenied(storage, (object) =>
+			object.readOrgTransferPage({
+				transferId,
+				request: { kind: 'kv', cursor: null },
+			}),
+		)
+		await expectDenied(storage, (object) =>
+			object.writeOrgTransferPage({
+				transferId,
+				page: 0,
+				next: null,
+				payload: { kind: 'kv', entries: [] },
+			}),
+		)
+		await expectDenied(storage, (object) =>
+			object.finishOrgTransferHold({ transferId }),
+		)
 		const nextVersion = 'armed-destination-version'
 		for (const stub of stubs) {
 			await setEnvironment(stub, {
