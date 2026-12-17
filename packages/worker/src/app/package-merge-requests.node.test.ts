@@ -90,6 +90,7 @@ const mockModule = vi.hoisted(() => {
 		getEntitySourceById: vi.fn(async () => ({
 			id: 'source-1',
 			repo_id: 'repo-1',
+			published_commit: null as string | null,
 		})),
 		getCommunityForkByForkedPackageId: vi.fn(
 			async (): Promise<{ listingId: string | null } | null> => null,
@@ -907,6 +908,46 @@ test('finish-publishing retry preserves the stored base when main equals the mer
 
 	const resolveInput = mockModule.resolvePackageMergeRequest.mock.calls[0]?.[1]
 	expect(resolveInput).not.toHaveProperty('baseCommit')
+})
+
+test('merge reconciles instead of returning stale when main and release already serve the requested head commit', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		repo_id: 'repo-1',
+		published_commit: 'head-1',
+	})
+	mockModule.resolveArtifactDefaultBranchHead.mockResolvedValue({
+		commit: 'head-1',
+		defaultBranch: 'main',
+	})
+	mockModule.mergePackageRequest.mockResolvedValueOnce({
+		status: 'merged',
+		merged_commit: 'head-1',
+		published_commit: 'head-1',
+	})
+
+	const result = await mergePackageMergeRequest({
+		env: testEnv(),
+		packageId: 'package-1',
+		requestId: 'mr-1',
+		ownerUserId: 'owner-1',
+		mergerUserId: 'owner-1',
+		via: 'website',
+		expectedHeadCommit: 'head-1',
+		expectedBaseCommit: 'base-1',
+	})
+
+	expect(result).toMatchObject({
+		status: 'merged',
+		merged_commit: 'head-1',
+		published_commit: 'head-1',
+	})
+	expect(mockModule.mergePackageRequest).toHaveBeenCalledWith(
+		expect.objectContaining({
+			expectedHeadCommit: 'head-1',
+			expectedBaseCommit: 'base-1',
+		}),
+	)
 })
 
 test('website merge acknowledges an upstream commit contained in the merged tree', async () => {

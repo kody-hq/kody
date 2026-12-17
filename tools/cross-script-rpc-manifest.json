@@ -957,7 +957,7 @@
 				"(generation: number, version: string): Promise<{ drained: boolean; }>"
 			],
 			"exportSqlRows": [
-				"(input: { table: string; cursor: number | null; pageSize?: number; }): Promise<StorageSqlRowsPage> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlRowsPage */"
+				"(input: { table: string; cursor: StorageSqlCursor; pageSize?: number; }): Promise<StorageSqlRowsPage> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlRowsPage, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlCursor */"
 			],
 			"exportSqlSchema": [
 				"(): Promise<Array<StorageSqlSchemaObject>> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlSchemaObject */"
@@ -984,7 +984,7 @@
 				"(input: { key: string; measureTiming?: true; }): Promise<{ timing?: { enteredAt: number; doReadMs: number; } | undefined; key: string; value: {} | null; }>"
 			],
 			"hashOrgTransferPage": [
-				"(input: Parameters<StorageRunnerBase[\"readOrgTransferPage\"]>[0]): Promise<{ kind: \"kv\"; hash: string; next: string | null; tables?: undefined; } | { kind: \"sql\"; hash: string; next: number | null; tables?: undefined; } | { kind: \"schema\"; hash: string; tables: string[]; next?: undefined; }>"
+				"(input: Parameters<StorageRunnerBase[\"readOrgTransferPage\"]>[0]): Promise<{ kind: \"kv\"; hash: string; next: string | null; tables?: undefined; } | { kind: \"sql\"; hash: string; next: StorageSqlCursor; tables?: undefined; } | { kind: \"schema\"; hash: string; tables: string[]; next?: undefined; }>"
 			],
 			"holdForOrgTransfer": [
 				"(hold: OrgTransferStorageHold): Promise<OrgTransferStorageCursor | null> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
@@ -1004,7 +1004,7 @@
 			],
 			"purgePreviewStorage": ["(): Promise<{ purged: boolean; }>"],
 			"readOrgTransferPage": [
-				"(input: { transferId: string; role?: OrgTransferStorageHold[\"role\"]; request: { kind: \"kv\"; cursor: string | null; } | { kind: \"schema\"; } | { kind: \"sql\"; table: string; cursor: number | null; }; }): Promise<{ kind: \"kv\"; entries: StorageEntry[]; next: string | null; objects?: undefined; } | { kind: \"schema\"; objects: StorageSqlSchemaObject[]; entries?: undefined; next?: undefined; } | { columns: Array<string>; rows: Array<Array<DumpSqlValue>>; rowids: Array<number> | null; nextCursor: number | null; kind: \"sql\"; entries?: undefined; next?: undefined; objects?: undefined; }> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+				"(input: { transferId: string; role?: OrgTransferStorageHold[\"role\"]; request: { kind: \"kv\"; cursor: string | null; } | { kind: \"schema\"; } | { kind: \"sql\"; table: string; cursor: StorageSqlCursor; }; }): Promise<{ kind: \"kv\"; entries: StorageEntry[]; next: string | null; objects?: undefined; } | { kind: \"schema\"; objects: StorageSqlSchemaObject[]; entries?: undefined; next?: undefined; } | { columns: Array<string>; rows: Array<Array<DumpSqlValue>>; rowids: Array<number> | null; nextCursor: StorageSqlCursor; kind: \"sql\"; entries?: undefined; next?: undefined; objects?: undefined; }> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlCursor */"
 			],
 			"restoreToBookmark": [
 				"(input: { bookmark: string; }): Promise<{ undoBookmark: string; }>"
@@ -3696,8 +3696,14 @@
 		"packages/worker/src/storage-runner-object.ts:StorageWriteWithinLimitResult": [
 			"export type StorageWriteWithinLimitResult<T> = {\n    withinLimit: true;\n    result: T;\n    databaseBytes: number;\n    previousDatabaseBytes: number;\n} | {\n    withinLimit: false;\n    databaseBytes: number;\n    previousDatabaseBytes: number;\n    statementIndex?: number;\n};"
 		],
+		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlCursor": [
+			"export type StorageSqlCursor = number | {\n    key: Array<StorageSqlKeyValue>;\n} | null; /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlKeyValue */"
+		],
+		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlKeyValue": [
+			"type StorageSqlKeyValue = {\n    kind: 'null';\n} | {\n    kind: 'int64';\n    value: string;\n} | {\n    kind: 'nonfinite';\n    value: 'Infinity' | '-Infinity';\n} | {\n    kind: 'number';\n    value: number;\n} | {\n    kind: 'string';\n    value: string;\n} | {\n    kind: 'blob';\n    base64: string;\n};"
+		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlRowsPage": [
-			"export type StorageSqlRowsPage = {\n    columns: Array<string>;\n    rows: Array<Array<StorageSqlValue>>;\n    rowids: Array<number> | null;\n    nextCursor: number | null;\n}; /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue */"
+			"export type StorageSqlRowsPage = {\n    columns: Array<string>;\n    rows: Array<Array<StorageSqlValue>>;\n    rowids: Array<number> | null;\n    nextCursor: StorageSqlCursor;\n}; /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlCursor */"
 		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlSchemaObject": [
 			"export type StorageSqlSchemaObject = {\n    type: 'table' | 'index' | 'trigger' | 'view';\n    name: string;\n    tableName: string;\n    sql: string;\n    withoutRowid: boolean;\n    sequence?: number;\n};"
