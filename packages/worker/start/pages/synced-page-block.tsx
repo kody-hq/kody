@@ -26,6 +26,7 @@ export function SyncedPageBlock({
 	blockId: string
 	source?: {
 		orgSlug: string
+		connecting: boolean
 		fileId: string
 		revisionId?: string
 		onSaved: () => void
@@ -101,6 +102,7 @@ export function SyncedPageBlock({
 						ref={trigger}
 						variant="ghost"
 						size="sm"
+						disabled={source.connecting}
 						onClick={() => {
 							if (!source.revisionId) return
 							setConflict(false)

@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describeChildExit } from '../tools/apply-local-app-migrations.ts'
 import { e2ePersistPathForPort } from '../tools/check-stale-local-migrations.ts'
-import { formatCookieFile } from '../tools/control-kody/session-cookie.ts'
+import { runCls } from '../tools/app-perf/cls.ts'
+import { requestLabel } from '../tools/app-perf/run.ts'
 import {
 	describeOverBudget,
 	formatDepthTable,
@@ -19,6 +19,7 @@ const projectRoot = path.resolve(import.meta.dirname, '..')
 // 200 packages and 70 jobs, must stay within its sequential round-trip budget.
 test('every page stays within its round-trip depth budget on a large account', async ({
 	page,
+	browser,
 	baseURL,
 	seedE2eUser,
 	login,
@@ -71,54 +72,23 @@ test('every page stays within its round-trip depth budget on a large account', a
 	const over = overBudget(results)
 	expect(over, describeOverBudget(over)).toEqual([])
 
-	const cookieFile = path.join(
-		projectRoot,
-		'.tmp',
-		`app-perf-cls-${process.pid}.cookie`,
-	)
-	await mkdir(path.dirname(cookieFile), { recursive: true })
-	const cookieHeader = (await page.context().cookies(origin))
-		.map(({ name, value }) => `${name}=${value}`)
-		.join('; ')
-	await writeFile(
-		cookieFile,
-		formatCookieFile(origin, cookieHeader, user.email),
-		{ mode: 0o600 },
-	)
-	try {
-		for (const stream of [false, true]) {
-			const args = [
-				'tools/app-perf/run.ts',
-				'cls',
-				'--org',
-				user.username,
-				'--package',
-				`${user.username}/perf-pkg-000`,
-				'--routes',
-				'tools/app-perf/cls-ci-routes.txt',
-				'--max',
-				'0.01',
-				'--origin',
-				origin,
-				'--cookie-file',
-				cookieFile,
-				...(stream ? ['--stream'] : []),
-			]
-			const measurement = spawnSync(process.execPath, args, {
-				cwd: projectRoot,
-				encoding: 'utf8',
-				stdio: 'pipe',
-				timeout: 240_000,
-			})
-			console.log(
-				`${stream ? 'CLS stream' : 'CLS'}\n${measurement.stdout ?? ''}`,
-			)
-			expect(
-				measurement.status,
-				`${measurement.stdout ?? ''}\n${measurement.stderr ?? ''}`,
-			).toBe(0)
-		}
-	} finally {
-		await rm(cookieFile, { force: true })
+	const args = [
+		'--org',
+		user.username,
+		'--package',
+		`${user.username}/perf-pkg-000`,
+		'--routes',
+		path.join(projectRoot, 'tools/app-perf/cls-ci-routes.txt'),
+		'--max',
+		'0.01',
+	]
+	const probe = { origin, browser, readCookie: () => cookie, requestLabel }
+	// The stream header only delays optional page sections. Without any
+	// streamed sections the normal run would measure the same render twice.
+	const forced = await runCls([...args, '--stream'], probe)
+	expect(forced.failed, 'CLS with forced streaming').toBe(false)
+	if (forced.streamed) {
+		const normal = await runCls(args, probe)
+		expect(normal.failed, 'CLS with normal rendering').toBe(false)
 	}
 })

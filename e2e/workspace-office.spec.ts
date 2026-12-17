@@ -4,7 +4,12 @@ import { basename, join } from 'node:path'
 import type { WebSocketRoute } from '@playwright/test'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { test, expect, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 
 test('creates a workbook from Files and reopens it', async ({
 	page,
@@ -1448,12 +1453,22 @@ test('creates a workbook from Files and reopens it', async ({
 		'North3',
 	])
 	await pivot.getByRole('button', { name: 'Save pivot', exact: true }).click()
+	// Saving can return focus to the trigger. An unscoped Escape on that
+	// button would navigate back to Files instead of dismissing the menu.
+	await expect(pivot).toBeHidden()
+	await expect(saved).toBeVisible()
 	await pivotMenu.click()
-	await expect(
-		page.getByRole('menuitem', { name: 'Pivot · H1:I5', exact: true }),
-	).toBeVisible()
-	await page.keyboard.press('Escape')
-	await page.getByRole('tab', { name: 'Sheet 2', exact: true }).click()
+	const updatedPivot = page.getByRole('menuitem', {
+		name: 'Pivot · H1:I5',
+		exact: true,
+	})
+	await expect(updatedPivot).toBeVisible()
+	await updatedPivot.press('Escape')
+	await expect(page.getByRole('menu', { name: 'Pivot tables' })).toBeHidden()
+	await expect(page).toHaveURL(/\?file=/)
+	const secondSheet = page.getByRole('tab', { name: 'Sheet 2', exact: true })
+	await secondSheet.click()
+	await expect(secondSheet).toHaveAttribute('aria-selected', 'true')
 	await expect(formula).toHaveValue('42', { timeout: 20_000 })
 	await expect(formulaBar).toHaveValue(expression)
 	await address.fill('launch_total')
@@ -2746,15 +2761,24 @@ test('opens workbook cell comments from the marker and from another sheet', asyn
 		cellMenu.getByRole('menuitem', { name: 'Comment', exact: true }),
 	).toBeVisible()
 	await page.keyboard.press('Escape')
+	// Escape returns focus to the menu trigger. Opening the composer
+	// sooner can send the comment to the cell as that focus returns.
+	await expect(cellMenu).toBeHidden()
+	await expect(c2).toBeFocused()
 	await c2.press('Control+Alt+m')
 	const composer = page.getByRole('combobox', {
 		name: 'New comment',
 		exact: true,
 	})
+	await expect(composer).toBeFocused()
 	await composer.fill('Check the workbook total.')
 	await composer.press('ControlOrMeta+Enter')
-	const message = page.getByText('Check the workbook total.', { exact: true })
+	// The draft textarea also contains this text until the server responds.
+	const message = page
+		.getByRole('article', { name: /^Comment by / })
+		.getByText('Check the workbook total.', { exact: true })
 	await expect(message).toBeVisible()
+	await expect(c2).toHaveValue('10')
 	const close = page.getByRole('button', {
 		name: 'Close comments',
 		exact: true,
@@ -7638,7 +7662,15 @@ test('a copied workbook range link follows its cells after inserting a row', asy
 		.getByRole('textbox', { name: 'Workbook name' })
 		.fill('Copied sheet workbook')
 	await copy.getByRole('button', { name: 'Copy sheet', exact: true }).click()
-	await expect(page).not.toHaveURL(sourceUrl)
+	const sourceFileId = new URL(sourceUrl).searchParams.get('file')
+	await expect(page).toHaveURL(
+		(url) => {
+			const id = url.searchParams.get('file')
+			return !!id && id !== sourceFileId
+		},
+		{ timeout: 20_000 },
+	)
+	const copiedFileId = new URL(page.url()).searchParams.get('file')
 	await expect(
 		page.getByRole('tab', { name: 'Sheet 1', exact: true }),
 	).toHaveCount(0)
@@ -7681,6 +7713,13 @@ test('a copied workbook range link follows its cells after inserting a row', asy
 	await existing
 		.getByRole('button', { name: 'Copy sheet', exact: true })
 		.click()
+	// Copying appends the sheet on the server before opening its destination.
+	await expect(page).toHaveURL(
+		(url) =>
+			url.searchParams.get('file') === copiedFileId &&
+			!!url.searchParams.get('workbookSheet'),
+		{ timeout: 20_000 },
+	)
 	await expect(
 		page.getByRole('tab', { name: 'Sheet 2 2', exact: true }),
 	).toHaveAttribute('aria-selected', 'true')
@@ -7846,11 +7885,14 @@ test('Option arrows switch sheets and open cell dropdowns from the grid', async 
 		.getByRole('menuitem', { name: 'Reviewing', exact: true })
 		.click()
 	await expect(rangeDropdownCell).toHaveValue('Reviewing')
+	// Let the menu finish returning focus to B1 before selecting D1.
+	await expect(options).toBeHidden()
+	await expect(rangeDropdownCell).toBeFocused()
 	const presetCell = secondGrid.getByRole('textbox', {
 		name: 'D1',
 		exact: true,
 	})
-	await presetCell.focus()
+	await presetCell.click()
 	await expect(presetCell).toBeFocused()
 	await expect(page.getByRole('textbox', { name: 'Cell address' })).toHaveValue(
 		'D1',
@@ -8697,8 +8739,11 @@ test('organizes and reopens presentation slides', async ({
 	})
 	await composer.fill('Add a third option here.')
 	await composer.press('ControlOrMeta+Enter')
+	// Jumping from a pending draft only scrolls to its composer.
 	await expect(
-		page.getByText('Add a third option here.', { exact: true }),
+		page
+			.getByRole('article', { name: /^Comment by / })
+			.getByText('Add a third option here.', { exact: true }),
 	).toBeVisible()
 	await rail.getByRole('button', { name: /1 Title slide/ }).click()
 	await expect(current).toHaveText('1Title slide')
@@ -9236,13 +9281,21 @@ test('imports a PowerPoint with media and notes', async ({
 	const rail = page.getByRole('navigation', { name: 'Slides', exact: true })
 	await expect(rail).toContainText('Launch review')
 	await expect(rail).toContainText('Next steps')
-	const downloadButton = page.getByRole('button', {
+	// The owner's collaboration controls arrive together after access loads.
+	// Until then the same button can change from Download to Print mid-click.
+	const toolbar = page.getByRole('toolbar', { name: 'Presentation controls' })
+	await expect(
+		toolbar.getByRole('button', { name: 'Go live', exact: true }),
+	).toBeVisible()
+	const downloadButton = toolbar.getByRole('button', {
 		name: 'Download PowerPoint',
+		exact: true,
 	})
 	await expect(downloadButton).toBeEnabled()
-	const pending = page.waitForEvent('download')
-	await downloadButton.click()
-	const download = await pending
+	const [download] = await Promise.all([
+		page.waitForEvent('download', { timeout: 20_000 }),
+		downloadButton.click(),
+	])
 	const { default: JSZip } = await import('jszip')
 	const archive = await JSZip.loadAsync(await readFile(await download.path()))
 	const first = await archive.file('ppt/slides/slide1.xml')?.async('string')
@@ -9955,55 +10008,64 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	} finally {
 		await guestContext.close()
 	}
-	const original = editor.getByText('Launch on Thursday', { exact: true })
-	await original.click()
-	await original.evaluate((element) => {
-		const selection = window.getSelection()
-		const range = document.createRange()
-		range.selectNodeContents(element)
-		selection?.removeAllRanges()
-		selection?.addRange(range)
-	})
-	await page.keyboard.insertText('Launch on Thursday at noon')
-	await expect(
-		copy.getByText('Launch on Thursday at noon', { exact: true }),
-	).toBeVisible()
-	await expect(copy).toHaveURL(destinationUrl)
-	await copy.reload()
-	await waitForClientHydration(copy)
-	await expect(
-		copy.getByText('Launch on Thursday at noon', { exact: true }),
-	).toBeVisible()
-	await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
-	const edit = copy.getByRole('button', {
-		name: 'Edit synced block',
-		exact: true,
-	})
-	const dialog = copy.getByRole('dialog', { name: 'Edit synced block' })
-	const draft = dialog.getByRole('textbox', {
-		name: 'Page content',
-		exact: true,
-	})
-	const save = dialog.getByRole('button', { name: 'Save to source' })
-	const replaceText = async (
-		target: typeof draft,
-		browserPage: typeof page,
-		text: string,
-	) => {
-		await expect(target).toBeVisible()
+	// Focus the editor through a real click and select only the text block.
+	// Replacing the entire contenteditable can discard the block's identity.
+	async function replaceText(target: typeof editor, text: string) {
+		await target.click()
 		await target.evaluate((element) => {
-			element.focus()
 			const selection = window.getSelection()
 			const range = document.createRange()
 			range.selectNodeContents(element)
 			selection?.removeAllRanges()
 			selection?.addRange(range)
 		})
-		await browserPage.keyboard.insertText(text)
+		await target.page().keyboard.insertText(text)
 	}
+	await replaceText(
+		editor.getByText('Launch on Thursday', { exact: true }),
+		'Launch on Thursday at noon',
+	)
+	await expect(
+		copy.getByText('Launch on Thursday at noon', { exact: true }),
+	).toBeVisible()
+	await expect(copy).toHaveURL(destinationUrl)
+	const edit = copy.getByRole('button', {
+		name: 'Edit synced block',
+		exact: true,
+	})
+	// The live editor replaces the preview. A draft opened in that preview
+	// would be discarded when the file session connects.
+	const session = createRequestGate()
+	await copy.routeWebSocket('**/file-session/**', async (socket) => {
+		await session.promise
+		socket.connectToServer()
+	})
+	try {
+		await copy.reload()
+		await waitForClientHydration(copy)
+		await expect(
+			copy.getByText('Launch on Thursday at noon', { exact: true }),
+		).toBeVisible()
+		await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
+		await expect(edit).toBeDisabled()
+	} finally {
+		session.resolve()
+	}
+	await expect(edit).toBeEnabled()
+	await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
+	const dialog = copy.getByRole('dialog', { name: 'Edit synced block' })
+	const draft = dialog.getByRole('textbox', {
+		name: 'Page content',
+		exact: true,
+	})
+	const save = dialog.getByRole('button', { name: 'Save to source' })
 	await edit.click()
-	await expect(draft).toContainText('Launch on Thursday at noon')
-	await replaceText(draft, copy, 'Launch on Friday')
+	await replaceText(
+		draft.getByText('Launch on Thursday at noon', { exact: true }),
+		'Launch on Friday',
+	)
+	await expect(draft).toContainText('Launch on Friday')
+	await expect(save).toBeEnabled()
 	await save.click()
 	await expect(dialog).toBeHidden()
 	await expect(
@@ -10017,11 +10079,13 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	).toBeVisible()
 
 	await edit.click()
-	await expect(draft).toContainText('Launch on Friday')
-	await replaceText(draft, copy, 'Proposed mirror edit')
+	await replaceText(
+		draft.getByText('Launch on Friday', { exact: true }),
+		'Proposed mirror edit',
+	)
+	await expect(draft).toContainText('Proposed mirror edit')
 	await replaceText(
 		editor.getByText('Launch on Friday', { exact: true }),
-		page,
 		'New source edit',
 	)
 	await expect(copy.getByText('New source edit', { exact: true })).toBeVisible()

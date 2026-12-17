@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { mkdir, mkdtempDisposable } from 'node:fs/promises'
 import { availableParallelism, totalmem } from 'node:os'
 import concurrently from 'concurrently'
 import {
@@ -8,11 +9,10 @@ import {
 import { isExecutedDirectly } from './node-runtime.ts'
 import {
 	formatValidatePlan,
+	prepareValidateCommand,
 	type ValidateLeg,
 	validateConcurrency,
-	validateLegsByWeight,
-	prepareValidateCommand,
-	serialValidateCommand,
+	validatePlan,
 } from './validate-gate.ts'
 
 export type ValidatePoolResult = {
@@ -121,19 +121,17 @@ export async function runValidate(
 		log(`validate: ${prepareValidateCommand} failed`)
 		return prepareStatus
 	}
-	const grouped = validateLegsByWeight()
+	await mkdir('.tmp', { recursive: true })
+	await using bundles = await mkdtempDisposable('.tmp/validate-')
+	const plan = validatePlan(slots, bundles.path)
 	const runPool = options.runPool ?? runValidatePool
-	const [suite, build, check] = await Promise.all([
-		runPool({ legs: grouped.suite, maxProcesses: slots.suite }),
-		runPool({ legs: grouped.build, maxProcesses: slots.build }),
-		runPool({ legs: grouped.check, maxProcesses: slots.check }),
-	])
-	const failed = [...suite.failed, ...build.failed, ...check.failed]
+	const results = await Promise.all(plan.pools.map((pool) => runPool(pool)))
+	const failed = results.flatMap((result) => result.failed)
 	if (failed.length > 0) {
 		log(`validate: failed legs: ${failed.join(', ')}`)
 		return 1
 	}
-	const status = await runSerial(serialValidateCommand)
+	const status = await runSerial(plan.startupTime)
 	if (status !== 0) return status
 	// Same tree already proven green: pre-push can skip knip + test:push (#3653).
 	const treeSha = recordValidateTreeProvenance(git, undefined, treeShaBefore)

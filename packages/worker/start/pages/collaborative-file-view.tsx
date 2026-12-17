@@ -163,6 +163,7 @@ export default function CollaborativeFileView(props: {
 	files: Array<FileMetadata>
 	linkFiles?: Array<FileMetadata>
 	renderFile: RenderPageFile<ReactNode>
+	renderPreviewFile: RenderPageFile<ReactNode>
 	loadLinkTitle?: (url: string) => Promise<string | null>
 	toolbarRef: RefObject<HTMLElement | null>
 	title?: ReactNode
@@ -1543,7 +1544,9 @@ function CollaborationView({
 									}
 									files={props.files}
 									linkFiles={props.linkFiles}
-									renderFile={props.renderFile}
+									renderFile={
+										state.ready ? props.renderFile : props.renderPreviewFile
+									}
 									onSuggest={
 										access?.comment
 											? async (target, replacement) => {

@@ -182,7 +182,7 @@ function queryAppliedMigrationNames(options: CliOptions) {
 	return queryNames(options, 'SELECT name FROM d1_migrations ORDER BY name;')
 }
 
-function listMigrationNames(migrationsDir: string) {
+export function listMigrationNames(migrationsDir: string) {
 	return readdirSync(migrationsDir).filter((name) => name.endsWith('.sql'))
 }
 

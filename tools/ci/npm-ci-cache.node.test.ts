@@ -6,6 +6,17 @@ const action = readFileSync(
 	'utf8',
 )
 
+test('installed native modules are scoped to the Linux release while npm downloads can be shared', () => {
+	expect(action).toContain('platform="$RUNNER_OS-$ID-$VERSION_ID"')
+	expect(action).toContain('echo "platform=$platform" >> "$GITHUB_OUTPUT"')
+	expect(action).toContain(
+		'node-modules-${{ steps.key.outputs.platform }}-${{ runner.arch }}-',
+	)
+	expect(action).toContain(
+		'node-cache-${{ runner.os }}-${{ steps.key.outputs.arch }}-npm-',
+	)
+})
+
 test('an exact Linux cache restore must pass provenance and installed-tree checks before skipping npm ci', () => {
 	const [restoreStep] = action
 		.split('    - name: 📥 Verify restored node_modules')[1]!

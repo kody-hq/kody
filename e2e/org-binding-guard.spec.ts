@@ -1,4 +1,9 @@
-import { expect, test, waitForClientHydration } from './playwright-utils.ts'
+import {
+	clearBrowserSession,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 
 const orgSectionApis = [
 	['memories', 'memories'],
@@ -47,7 +52,7 @@ test('an org the person cannot use is a 404 on every section, never their own da
 		.click()
 	await page.getByRole('button', { name: 'Yes, create organization' }).click()
 	await expect(page).toHaveURL(new RegExp(`/@${vault}/-/overview$`))
-	await page.context().clearCookies()
+	await clearBrowserSession(page)
 
 	await login({
 		email: stranger.email,

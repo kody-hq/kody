@@ -1,20 +1,21 @@
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
 /**
- * GitHub shows at most 10 warning annotations per step, so the Static job
+ * GitHub shows at most 10 warning annotations per step, so Validate
  * writes every oxlint finding, counted by rule, to the step summary.
- * Input is `oxlint --format=unix` output.
+ * Forward oxlint's GitHub annotations unchanged and count the same findings.
  */
 function lintWarningSummary(output: string) {
 	const rules = new Map<string, { count: number; first: string }>()
 	let total = 0
 	for (const line of output.split('\n')) {
-		// Syntax errors carry no rule: `[Error]`.
-		const match = /^(.+?:\d+:\d+): .* \[(\w+)(?:\/(.+))?\]$/.exec(line.trim())
+		const match = /^::(warning|error) .*?,title=(.*?)::(.+?:\d+:\d+): /.exec(
+			line,
+		)
 		if (!match) continue
-		const [, location, severity, rule] = match
-		const key = rule ? `${severity} \`${rule}\`` : `${severity} (no rule)`
+		const [, severity, rule, location] = match
+		const key = `${severity} \`${rule}\``
 		const entry = rules.get(key) ?? { count: 0, first: location! }
 		entry.count++
 		rules.set(key, entry)
@@ -37,5 +38,8 @@ function lintWarningSummary(output: string) {
 }
 
 if (isExecutedDirectly(import.meta.url)) {
-	process.stdout.write(lintWarningSummary(readFileSync(0, 'utf8')))
+	const output = readFileSync(0, 'utf8')
+	process.stdout.write(output)
+	if (process.env.GITHUB_STEP_SUMMARY)
+		appendFileSync(process.env.GITHUB_STEP_SUMMARY, lintWarningSummary(output))
 }

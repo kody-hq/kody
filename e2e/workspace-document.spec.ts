@@ -103,16 +103,17 @@ test('block controls, splitting, shortcuts, and read-only mode keep working', as
 		.toBe('bullet')
 	const editor = page.getByRole('textbox', { name: 'Page content' })
 	await expect(editor).toBeFocused()
-	await editor
-		.getByText('Notes for the team.', { exact: true })
-		.evaluate((paragraph) => {
-			const range = document.createRange()
-			range.selectNodeContents(paragraph)
-			range.collapse(false)
-			const selection = window.getSelection()
-			selection?.removeAllRanges()
-			selection?.addRange(range)
-		})
+	// ProseMirror updates its selection on selectionchange. An immediate
+	// Enter can otherwise split the previously focused bullet.
+	await editor.getByText('Notes for the team.', { exact: true }).evaluate(
+		(paragraph) =>
+			new Promise<void>((resolve) => {
+				document.addEventListener('selectionchange', () => resolve(), {
+					once: true,
+				})
+				window.getSelection()!.collapse(paragraph, paragraph.childNodes.length)
+			}),
+	)
 	await page.keyboard.press('Enter')
 	await page.keyboard.press('/')
 	await page.getByRole('option', { name: /Quote/ }).click()
@@ -130,7 +131,10 @@ test('block controls, splitting, shortcuts, and read-only mode keep working', as
 	expect(new Set(blocks.map((block: { id: string }) => block.id)).size).toBe(
 		blocks.length,
 	)
-	expect(blocks.at(-1).kind).toBe('quote')
+	expect(blocks[2]).toMatchObject({
+		kind: 'paragraph',
+		text: 'Notes for the team.',
+	})
 	await page.getByRole('button', { name: 'Toggle readonly' }).click()
 	await expect(editor).toHaveAttribute('contenteditable', 'false')
 	await expect(

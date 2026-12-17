@@ -30,7 +30,6 @@ export default defineConfig({
 				...toolCliEntryFiles(process.cwd()),
 				// Husky hooks and Nx targets run these directly.
 				'tools/git-hook-checks.ts',
-				'tools/run-node-tests.ts',
 				'tools/run-tsc.ts',
 				'tools/run-unit-test-shards.ts',
 				'tools/run-workers-tests.ts',
@@ -45,6 +44,8 @@ export default defineConfig({
 				'e2e/**/*.ts',
 				'vitest*.ts',
 				'playwright*.config.ts',
+				// Playwright loads this reporter by path only on sharded runs.
+				'tools/e2e-shard-reporter.ts',
 			],
 			project: ['tools/**/*.{ts,js,mjs,cjs}', '*.ts', 'e2e/**/*.ts'],
 		},

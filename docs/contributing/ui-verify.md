@@ -20,9 +20,8 @@ Output, always at the same paths:
 | `.tmp/ui-verify/screenshots/`  | Every target, light and dark, desktop and mobile  |
 | `.tmp/ui-verify/test-results/` | Expected, actual and diff images for mismatches   |
 
-CI runs it as the `🖼️ UI verify` job and uploads `.tmp/ui-verify` as the
-`ui-verify-1` and `ui-verify-2` artifacts on every run, so reviewers can open
-the screenshots from both required shards.
+CI runs the full suite in one `🖼️ UI verify` job. It uploads the report and
+screenshots together as the `ui-verify` artifact even when a check fails.
 
 ## Commands
 

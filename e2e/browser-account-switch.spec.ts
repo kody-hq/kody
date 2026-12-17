@@ -20,6 +20,18 @@ async function openAccounts(page: Page) {
 	return menu
 }
 
+async function openAddAccount(page: Page) {
+	const picker = await openAccounts(page)
+	await picker.getByRole('menuitem', { name: 'Add account' }).click()
+	// A server action starts a full document navigation. Wait for that
+	// document to commit before checking its hydration marker.
+	await page.waitForURL(/\/login\?intent=add-account$/, {
+		waitUntil: 'commit',
+		timeout: 20_000,
+	})
+	await waitForClientHydration(page)
+}
+
 test('adds a password account, scopes organizations to the active account, and signs out', async ({
 	page,
 	seedE2eUser,
@@ -45,10 +57,7 @@ test('adds a password account, scopes organizations to the active account, and s
 	await page.goto('/account')
 
 	async function addSecond(testRestart = false) {
-		const accounts = await openAccounts(page)
-		await accounts.getByRole('menuitem', { name: 'Add account' }).click()
-		await expect(page).toHaveURL(/\/login\?intent=add-account$/)
-		await waitForClientHydration(page)
+		await openAddAccount(page)
 		await expect(
 			page.getByRole('button', { name: 'Sign in with another device' }),
 		).toHaveCount(0)
@@ -197,10 +206,7 @@ test('caps the picker at five accounts and switches from the mobile menu', async
 	await login({ email: first.email, password: first.password, mode: 'login' })
 	await page.goto('/account')
 	for (const user of others) {
-		const picker = await openAccounts(page)
-		await picker.getByRole('menuitem', { name: 'Add account' }).click()
-		await expect(page).toHaveURL(/\/login\?intent=add-account$/)
-		await waitForClientHydration(page)
+		await openAddAccount(page)
 		await page.locator('input[name=email]').fill(user.email)
 		await page.locator('input[name=password]').fill(user.password)
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
@@ -248,10 +254,7 @@ test('continues as a background account after the active session disappears', as
 		mode: 'login',
 	})
 	await page.goto('/account')
-	const picker = await openAccounts(page)
-	await picker.getByRole('menuitem', { name: 'Add account' }).click()
-	await expect(page).toHaveURL(/\/login\?intent=add-account$/)
-	await waitForClientHydration(page)
+	await openAddAccount(page)
 	await page.locator('input[name=email]').fill(active.email)
 	await page.locator('input[name=password]').fill(active.password)
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click()

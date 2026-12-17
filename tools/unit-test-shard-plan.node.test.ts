@@ -1,8 +1,6 @@
 import { expect, test } from 'vitest'
-import {
-	allocateUnitTestShards,
-	unitTestShardWeight,
-} from './unit-test-shard-plan.ts'
+import { allocateTestShards } from './ci-shard.ts'
+import { unitTestShardWeight } from './unit-test-shard-plan.ts'
 
 test('shards include every discovered file once, accounting for unequal capacity', () => {
 	const files = [
@@ -13,10 +11,10 @@ test('shards include every discovered file once, accounting for unequal capacity
 			weight: unitTestShardWeight('workers-unit', undefined),
 		})),
 	].map((file) => ({ ...file, value: file.key }))
-	const bins = allocateUnitTestShards(files, [2, 1])
+	const bins = allocateTestShards(files, [2, 1])
 	expect(bins[0]).toContain('heavy')
 	expect(bins.flat().sort()).toEqual(files.map((file) => file.key).sort())
-	expect(allocateUnitTestShards(files.toReversed(), [2, 1])).toEqual(bins)
+	expect(allocateTestShards(files.toReversed(), [2, 1])).toEqual(bins)
 	expect(unitTestShardWeight('workers-unit-runtime', undefined)).toBeLessThan(
 		unitTestShardWeight('workers-unit', undefined),
 	)

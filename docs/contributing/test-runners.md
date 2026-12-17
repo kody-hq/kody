@@ -69,8 +69,10 @@ other packages that share the root projects, for example
 
 - Run the CLI integrations backed by real local Workers with
   `npm run build -w @kodycodes/dev-runtime` followed by
-  `npm run test:cli-runtime`. CI runs this command in the built dev-runtime
-  lane; it fails rather than skipping if the runtime is missing.
+  `npm run test:cli-runtime`. The Linux CLI job builds and tests the runtime
+  before these integrations when the change affects it. Each test file starts
+  its own Workers and bundler, so at most two files run together to limit memory
+  use. A missing runtime fails the suite.
 
 - Run full server/unit suites with `npm test`. The runner splits the available
   CPU worker slots between Node and Workers Vitest processes and merges their

@@ -21,13 +21,16 @@ concurrency:
 
 jobs:
   watch:
-    # Attempts this job starts itself are watched by the same job.
-    if:
-      github.event.workflow_run.conclusion == 'failure' &&
+    # A bot retry can also end in cancellation if its runner never starts.
+    if: >-
       github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.triggering_actor.login != 'github-actions[bot]'
+      ((github.event.workflow_run.conclusion == 'failure' &&
+        github.event.workflow_run.triggering_actor.login != 'github-actions[bot]') ||
+       (github.event.workflow_run.triggering_actor.login == 'github-actions[bot]' &&
+        github.event.workflow_run.run_attempt > 1 &&
+        contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion)))
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -35,5 +38,6 @@ jobs:
       - name: Re-run build legs no runner picked up
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
+          WATCHED_RUN_ID: ${{ github.event.workflow_run.id }}
+          WATCHED_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: node packages/desktop/scripts/release-runner-watch.cjs
