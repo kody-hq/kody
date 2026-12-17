@@ -937,9 +937,15 @@ manifest declaration could satisfy it.
   slot keyed by the provider id still counts. Saved-credential uses
   (`credential(key)`, `{{secret:NAME}}`) never resolve through a secret-provider
   need.
-- **Access.** The binding check, per-package per-ref grants, item websites as
-  hosts, `https:` only, and redaction all still apply. Mappings, call maps,
-  candidates, and creation links skip secret-provider needs.
+- **Access.** The binding check, per-package per-ref grants, and item websites
+  as hosts still apply
+  ([provider service tests](../../../packages/worker/src/secrets/secret-providers/service.node.test.ts)),
+  as do `https:` only
+  ([gateway provider-placeholder test](../../../packages/worker/src/mcp/fetch-gateway.node.test.ts))
+  and echo redaction of every substituted value
+  ([`fetch-gateway.ts`](../../../packages/worker/src/mcp/fetch-gateway.ts)).
+  Mappings, call maps, candidates, and creation links skip secret-provider
+  needs.
 
 ### Amendment 2026-10-27: widening placement and changing inject are website-only
 
