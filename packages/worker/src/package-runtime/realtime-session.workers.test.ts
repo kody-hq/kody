@@ -1,7 +1,11 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
+import { sessionBroadcastCapability } from '#mcp/capabilities/apps/session-broadcast.ts'
+import { sessionEmitCapability } from '#mcp/capabilities/apps/session-emit.ts'
+import { sessionListCapability } from '#mcp/capabilities/apps/session-list.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { planGrantUpsert } from '#worker/orgs/access-writes.ts'
 import { runWithCurrentSecretAuthority } from '#worker/secrets/secret-authority.ts'
 import {
 	grantPackageAppProfile,
@@ -57,6 +61,19 @@ async function seedRealtimePackage() {
 	})
 	await ensurePackageSubscriptionTestSchema(db)
 	await ensureSecretBucketsTestSchema(db)
+	return {
+		db,
+		personId,
+		email,
+		...(await insertRealtimePackage(db, personId, id)),
+	}
+}
+
+async function insertRealtimePackage(
+	db: D1Database,
+	orgId: string,
+	id = crypto.randomUUID(),
+) {
 	const packageId = `package-${id}`
 	const packageName = `@realtime/${packageId}`
 	const now = new Date().toISOString()
@@ -65,9 +82,9 @@ async function seedRealtimePackage() {
 			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, 'Realtime test', ?, 1, ?, ?)`,
 		)
-		.bind(packageId, personId, packageName, packageId, `source-${id}`, now, now)
+		.bind(packageId, orgId, packageName, packageId, `source-${id}`, now, now)
 		.run()
-	return { db, personId, email, packageId, packageName }
+	return { packageId, packageName }
 }
 
 test.each(['inherited', 'executor', 'secret-provider', 'empty', 'missing'])(
@@ -236,6 +253,131 @@ test('package run realtime honors app grants and credential scopes', async () =>
 	await expect(withProfile(write)).rejects.toThrow(
 		/verified package app context/,
 	)
+})
+
+test('session capabilities honor app-specific profile and member grants', async () => {
+	const db = env.APP_DB
+	const { appOwnerId, appSlug, ownerId, username, packageId } =
+		await setupServedPackageApp({
+			teamOrg: true,
+			appSource: 'export default {}',
+		})
+	const { packageId: otherPackageId } = await insertRealtimePackage(
+		db,
+		appOwnerId,
+	)
+	const profileInput = {
+		db,
+		orgId: appOwnerId,
+		packageId,
+		publisherId: ownerId,
+	}
+	const { profileId } = await seedPackageAppPublisherProfile(profileInput)
+	const permissions = ['app:read', 'app:execute'] as const
+	await grantPackageAppProfile({
+		...profileInput,
+		grants: [{ resourceType: 'app', resourceId: packageId, permissions }],
+	})
+
+	const memberUsername = `member-${appSlug}`
+	const memberEmail = `${memberUsername}@example.com`
+	const memberId = testStableUserIdFromEmail(memberEmail)
+	await seedAccount({
+		db,
+		username: memberUsername,
+		email: memberEmail,
+		stableUserId: memberId,
+	})
+	await db
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+		)
+		.bind(appOwnerId, memberId, new Date().toISOString())
+		.run()
+	const { statements } = await planGrantUpsert({
+		db,
+		orgId: appOwnerId,
+		resourceType: 'app',
+		resourceId: packageId,
+		subject: { type: 'user', id: memberId },
+		preset: null,
+		permissions,
+		createdByUserId: ownerId,
+	})
+	await db.batch(statements)
+
+	const org = { id: ownerIdFromStored(appOwnerId), slug: appSlug }
+	const baseUrl = 'https://example.com'
+	const appCaller = createMcpCallerContext({
+		baseUrl,
+		user: {
+			userId: personIdFromStored(ownerId),
+			email: `${username}@example.com`,
+			displayName: username,
+		},
+		source: { kind: 'package-app' },
+		orgBinding: { org, role: 'owner' },
+		profileId,
+		storageContext: { appId: packageId, packageId },
+	})
+	const memberCaller = createMcpCallerContext({
+		baseUrl,
+		user: {
+			userId: personIdFromStored(memberId),
+			email: memberEmail,
+			displayName: memberUsername,
+		},
+		source: { kind: 'session' },
+		orgBinding: { org, role: 'member' },
+	})
+	const operations = [
+		[
+			sessionListCapability,
+			{},
+			'app:read',
+			{ package_id: packageId, sessions: [] },
+		],
+		[
+			sessionBroadcastCapability,
+			{ data: 'hello' },
+			'app:execute',
+			{ delivered_count: 0, session_ids: [] },
+		],
+		[
+			sessionEmitCapability,
+			{ data: 'hello', session_id: 'missing' },
+			'app:execute',
+			{ delivered: false, reason: 'session_not_connected' },
+		],
+	] as const
+
+	for (const [capability, args, permission, expected] of operations) {
+		const target = { package_id: otherPackageId, ...args }
+		await expect(
+			capability.handler(target, { env, callerContext: appCaller }),
+		).rejects.toMatchObject({
+			code: 'profile_grant',
+			permission,
+			resource: { type: 'app', id: otherPackageId, orgId: appOwnerId },
+		})
+		await expect(
+			capability.handler(target, { env, callerContext: memberCaller }),
+		).rejects.toMatchObject({
+			code: 'missing_permission',
+			permission,
+			resource: { type: 'app', id: otherPackageId, orgId: appOwnerId },
+		})
+		await expect(
+			capability.handler(args, { env, callerContext: appCaller }),
+		).resolves.toMatchObject(expected)
+		await expect(
+			capability.handler(
+				{ package_id: packageId, ...args },
+				{ env, callerContext: memberCaller },
+			),
+		).resolves.toMatchObject(expected)
+	}
 })
 
 test('EC package job and workflow export can broadcast only as their verified entry package', async () => {
