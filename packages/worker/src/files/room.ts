@@ -120,7 +120,7 @@ type LiveRoom = {
  * and the account write lease are reused for these windows; the alarm's full
  * pass still rechecks every socket at least every five seconds.
  */
-const liveRoomTiming = {
+export const liveRoomTiming = {
 	accessMs: 10_000,
 	leaseMs: 10_000,
 	commitMs: 250,

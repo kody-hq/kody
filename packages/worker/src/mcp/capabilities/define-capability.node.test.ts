@@ -43,6 +43,7 @@ test('Zod capability validation failures identify the capability, fields, and re
 
 	expect(inputError).toBeInstanceOf(McpCallerError)
 	expect(inputError).toMatchObject({
+		code: 'invalid_request',
 		cause: expect.any(z.ZodError),
 	})
 	expect(inputHandler).not.toHaveBeenCalled()

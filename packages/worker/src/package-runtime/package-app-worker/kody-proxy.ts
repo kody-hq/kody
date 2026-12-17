@@ -125,7 +125,7 @@ export function createKodyProxy(
 					await runtimeBridge.callCapability({
 						name: `mcp:${serverName}:${toolName}`,
 						args,
-						visitTicket: currentVisitTicket(),
+						visitTicket: await currentVisitTicket(),
 					}),
 		),
 	)
@@ -153,7 +153,7 @@ export function createKodyProxy(
 				return async () => await runtimeBridge.appPublisherGet()
 			}
 			return async (args: unknown = {}) => {
-				const visitTicket = currentVisitTicket()
+				const visitTicket = await currentVisitTicket()
 				const identityAnswer = ticketNamesVisitor(visitTicket)
 					? null
 					: identityOnlyAnswer(identity, property)

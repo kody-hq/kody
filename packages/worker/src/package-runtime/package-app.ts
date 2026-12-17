@@ -34,6 +34,7 @@ import {
 	type PublishedBundleArtifact,
 	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
+import { readTransferArtifactPublication } from './transfer-artifact-publications.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { packageAppCookieNameDroppedLabel } from '@kody-internal/shared/package-app-cookie-name.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -141,8 +142,10 @@ import {
 	packageAppSyntheticHeaderValue,
 } from './package-app-synthetic.ts'
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
+import { runStartedByFromRequest } from '#worker/run-records/run-started-by.ts'
 import {
 	createPackageAppRequestVisit,
+	emptyPackageAppRequestVisit,
 	endPackageAppVisit,
 	packageAppAnonymousVisitTicketPrefix,
 	packageAppVisitTicketHeaderName,
@@ -1008,20 +1011,33 @@ export function prefetchPackageAppBuild(input: {
 		}),
 	}
 	if (!hasPublishedRuntimeArtifacts(input.env)) return buildRead
-	const rawAppInput = {
-		env: input.env,
+	const templateIdentity = {
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.publishedCommit,
 	}
-	const coloTemplate = input.coloArtifacts?.read('template', (value) =>
-		isRawPackageAppTemplateFor(value, rawAppInput) ? value : null,
+	const publication = readTransferArtifactPublication(
+		input.env.APP_DB,
+		templateIdentity,
 	)
+	const rawAppInput = { env: input.env, ...templateIdentity, publication }
+	const coloArtifacts = input.coloArtifacts
+	const coloTemplate = coloArtifacts
+		? publication.then((transferId) =>
+				transferId === undefined
+					? coloArtifacts.read('template', (value) =>
+							isRawPackageAppTemplateFor(value, templateIdentity)
+								? value
+								: null,
+						)
+					: undefined,
+			)
+		: undefined
 	const rawApp = coloTemplate
 		? coloTemplate.then((cached) =>
-				cached.value ? null : readRawPackageAppWorkerTemplate(rawAppInput),
+				cached?.value ? null : readRawPackageAppWorkerTemplate(rawAppInput),
 			)
 		: readRawPackageAppWorkerTemplate(rawAppInput)
-	rawApp?.catch(() => {}) // Observed by the indexed template reader.
+	rawApp.catch(() => {}) // Observed by the indexed template reader.
 	const indexRead = input.sourceRead?.then((source) => {
 		if (!isPinnedSource(source)) return
 		return prefetchPublishedPackageAppTemplateIndex({
@@ -1050,6 +1066,7 @@ export function prefetchPackageAppBuild(input: {
 				},
 				coloTemplate,
 				rawApp,
+				publication,
 				prefetchedIndex: await indexRead,
 				diagnostics: {
 					warn: (...args: Array<unknown>) =>
@@ -1106,8 +1123,8 @@ async function buildPackageAppWorkerOptionsUncached(
 	 * null for a one-off load.
 	 */
 	bindingCacheKey: string | null,
+	publicContext: PackageAppWorkerPublicInput['publicContext'],
 ): Promise<PackageAppWorkerTemplate> {
-	const publicContext = await buildPackageAppPublicContext(input)
 	const manifest = resolvePackageAppManifest({
 		manifest: input.preview?.manifest ?? input.manifest,
 		source: input.source,
@@ -1470,8 +1487,13 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	userId: OwnerId
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
-	rawApp?: Promise<unknown>
-	coloTemplate?: ReturnType<PackageAppColoArtifacts['read']>
+	rawApp?: Promise<Awaited<
+		ReturnType<typeof readRawPackageAppWorkerTemplate>
+	> | null>
+	coloTemplate?: Promise<
+		Awaited<ReturnType<PackageAppColoArtifacts['read']>> | undefined
+	>
+	publication?: Promise<string | undefined>
 	prefetchedIndex?: ReturnType<typeof prefetchPublishedPackageAppTemplateIndex>
 	diagnostics?: Pick<Console, 'warn' | 'info'>
 }): Promise<{
@@ -1490,6 +1512,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 		appEntry,
 		clientEntry: getPackageAppClientEntryPath(input.manifest),
 		...(input.rawApp && { rawApp: input.rawApp }),
+		publication: input.publication,
 		prefetchedIndex: input.prefetchedIndex,
 		diagnostics: input.diagnostics,
 	}
@@ -1497,7 +1520,12 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	const fromCache = cached?.value
 		? await loadPublishedPackageAppWorkerTemplate({
 				...templateInput,
-				rawApp: Promise.resolve(cached.value),
+				rawApp: Promise.resolve({
+					stored: cached.value,
+					sourceId: templateInput.sourceId,
+					publishedCommit,
+					transferId: undefined,
+				}),
 				requireDigest: true,
 			}).catch((error: unknown) => {
 				console.warn('package-app-cached-template-read-failed', error)
@@ -1516,8 +1544,13 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 				...templateInput,
 				...(cached && { rawApp: Promise.resolve(raw) }),
 			})
-	if (cached && parts.app && isRawPackageAppTemplateFor(raw, templateInput))
-		cached.remember(raw)
+	if (
+		cached &&
+		parts.app &&
+		raw &&
+		isRawPackageAppTemplateFor(raw.stored, templateInput)
+	)
+		cached.remember(raw.stored)
 	const app =
 		parts.app &&
 		!(await isUnrepairablePreBindingArtifact(parts.app, input.diagnostics))
@@ -1569,6 +1602,40 @@ function visitHostOf(hostedUrl: string, baseUrl: string) {
 	}
 }
 
+type PackageAppWorkerPublicInput = {
+	publicContext: Awaited<ReturnType<typeof buildPackageAppPublicContext>>
+	visitorGrant: Awaited<ReturnType<typeof findLivePackageAppOauthGrant>>
+}
+
+export async function resolvePackageAppWorkerPublicInput(
+	input: Parameters<typeof buildPackageAppWorker>[0],
+): Promise<PackageAppWorkerPublicInput> {
+	const publicContext = await pushServerTiming(
+		input.serverTiming,
+		'appLoaderContext',
+		() => buildPackageAppPublicContext(input),
+	)
+	const { orgSlug, visitor } = packageAppVisitorOf(
+		input.runtime.callerContext,
+		input.runtime.servingUsername,
+	)
+	const visitorGrant =
+		!input.preview && visitor && orgSlug
+			? await pushServerTiming(input.serverTiming, 'visitorGrant', () =>
+					findLivePackageAppOauthGrant({
+						db: input.env.APP_DB,
+						personId: visitor.userId,
+						orgUsername: orgSlug.toLowerCase(),
+						kodyId: input.savedPackage.kodyId,
+					}).catch((error: unknown) => {
+						console.warn('package-app-visitor-grant-lookup-failed', error)
+						return null
+					}),
+				)
+			: null
+	return { publicContext, visitorGrant }
+}
+
 export async function buildPackageAppWorker(input: {
 	env: Env
 	baseUrl: string
@@ -1589,6 +1656,8 @@ export async function buildPackageAppWorker(input: {
 	pinnedCommit?: string | null
 	usageRead?: PackageAppUsageRead
 	buildRead?: PackageAppBuildRead
+	publicInput?: () => Promise<PackageAppWorkerPublicInput>
+	deferVisit?: boolean
 	preview?: SealedPackageAppPreview
 	anonymousPreviewShare?: boolean
 	runtime: {
@@ -1659,58 +1728,45 @@ export async function buildPackageAppWorker(input: {
 			})
 		})
 	return await pushServerTiming(input.serverTiming, 'appLoader', async () => {
-		const publicContext = await pushServerTiming(
-			input.serverTiming,
-			'appLoaderContext',
-			() => buildPackageAppPublicContext(input),
-		)
+		const { publicContext, visitorGrant } = await (input.publicInput?.() ??
+			resolvePackageAppWorkerPublicInput(input))
 		const { orgSlug, visitor } = packageAppVisitorOf(
 			input.runtime.callerContext,
 			input.runtime.servingUsername,
 		)
-		const visitorGrant =
-			!input.preview && visitor && orgSlug
-				? await pushServerTiming(input.serverTiming, 'visitorGrant', () =>
-						findLivePackageAppOauthGrant({
-							db: input.env.APP_DB,
-							personId: visitor.userId,
-							orgUsername: orgSlug.toLowerCase(),
-							kodyId: input.savedPackage.kodyId,
-						}).catch((error: unknown) => {
-							console.warn('package-app-visitor-grant-lookup-failed', error)
-							return null
-						}),
-					)
-				: null
 		const waitUntil = input.waitUntil ?? scheduleWorkerWaitUntil
-		if (visitorGrant) {
-			waitUntil(
-				notePackageAppOauthGrantUse({
-					db: input.env.APP_DB,
-					grant: visitorGrant,
-				}).catch((error: unknown) => {
-					console.warn('package-app-grant-last-used-failed', error)
-				}),
-			)
+		const visitOwner = {
+			userId: input.userId,
+			orgSlug:
+				input.preview?.target === 'prod'
+					? identityOnlyOrgSlugOf(input)
+					: orgSlug,
+			email: input.runtime.callerContext.user?.email ?? '',
+			displayName:
+				input.runtime.callerContext.user?.displayName ??
+				`package:${input.savedPackage.id}`,
 		}
-		const visitPending = pushServerTiming(
-			input.serverTiming,
-			'appLoaderVisit',
-			() =>
+		const visitVisitor = input.preview && !input.preview.target ? null : visitor
+		const requireAnonymousTicket =
+			Boolean(input.preview) ||
+			input.runtime.needsAnonymousCredentialVisit === true ||
+			(input.runtime.openedCredentialClientCount ?? 0) > 0
+		const createVisit = () => {
+			if (visitorGrant) {
+				waitUntil(
+					notePackageAppOauthGrantUse({
+						db: input.env.APP_DB,
+						grant: visitorGrant,
+					}).catch((error: unknown) => {
+						console.warn('package-app-grant-last-used-failed', error)
+					}),
+				)
+			}
+			return pushServerTiming(input.serverTiming, 'appLoaderVisit', () =>
 				createPackageAppRequestVisit({
 					env: input.env,
-					visitor: input.preview && !input.preview.target ? null : visitor,
-					owner: {
-						userId: input.userId,
-						orgSlug:
-							input.preview?.target === 'prod'
-								? identityOnlyOrgSlugOf(input)
-								: orgSlug,
-						email: input.runtime.callerContext.user?.email ?? '',
-						displayName:
-							input.runtime.callerContext.user?.displayName ??
-							`package:${input.savedPackage.id}`,
-					},
+					visitor: visitVisitor,
+					owner: visitOwner,
 					audience: {
 						host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
 						packageId: packageAppVisitRuntimeId(input),
@@ -1729,14 +1785,22 @@ export async function buildPackageAppWorker(input: {
 					executorVisitor: input.preview
 						? null
 						: (input.runtime.executorVisit?.visitor ?? null),
-					requireAnonymousTicket:
-						Boolean(input.preview) ||
-						input.runtime.needsAnonymousCredentialVisit === true ||
-						(input.runtime.openedCredentialClientCount ?? 0) > 0,
+					requireAnonymousTicket,
 					deferAnonymousTicket:
 						!input.preview && input.runtime.deferAnonymousTicket,
 				}),
-		)
+			)
+		}
+		const deferredVisit =
+			input.deferVisit &&
+			(visitVisitor || requireAnonymousTicket || input.runtime.executorVisit)
+				? createVisit
+				: null
+		const realtimeStartedBy =
+			input.deferVisit && visitVisitor ? runStartedByFromRequest(request) : null
+		const visitPending = input.deferVisit
+			? Promise.resolve(emptyPackageAppRequestVisit(visitOwner))
+			: createVisit()
 		const buildWithVisit = async <Build>(build: Promise<Build>) => {
 			try {
 				return await Promise.all([build, visitPending])
@@ -1768,7 +1832,7 @@ export async function buildPackageAppWorker(input: {
 		const surface = input.surface ?? 'app_fetch'
 		if (!cacheKey) {
 			const [template, requestVisit] = await buildWithVisit(
-				buildPackageAppWorkerOptionsUncached(input, null),
+				buildPackageAppWorkerOptionsUncached(input, null, publicContext),
 			)
 			return {
 				stub: input.env.APP_LOADER.load(
@@ -1776,6 +1840,8 @@ export async function buildPackageAppWorker(input: {
 				),
 				entrypointName: packageAppEntrypointName,
 				visit: requestVisit,
+				deferredVisit,
+				realtimeStartedBy,
 			}
 		}
 		let builtHere = false
@@ -1788,6 +1854,7 @@ export async function buildPackageAppWorker(input: {
 						const template = await buildPackageAppWorkerOptionsUncached(
 							input,
 							cacheKey,
+							publicContext,
 						)
 						const workerId = await createPackageAppWorkerId({
 							cacheKey,
@@ -1940,6 +2007,8 @@ export async function buildPackageAppWorker(input: {
 			stub,
 			entrypointName: packageAppEntrypointName,
 			visit: requestVisit,
+			deferredVisit,
+			realtimeStartedBy,
 			loaderCallback,
 		}
 	})

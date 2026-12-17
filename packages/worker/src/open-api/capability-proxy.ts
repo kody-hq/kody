@@ -35,6 +35,7 @@ import {
 	type ApiInvocationContext,
 } from './context.ts'
 import { ApiError, invalidRequest, notFound, toApiError } from './errors.ts'
+import { serializeMcpCallerError } from '#worker/errors/caller-error.ts'
 import { maxApiRequestBodyBytes } from './request-params.ts'
 import { runCapabilityProxyAuthenticatedFetch } from './capability-proxy-authenticated-fetch.ts'
 import {
@@ -630,7 +631,13 @@ export async function runCapabilityProxyCall(input: {
 			(apiError.status === 503 && apiError.code === 'internal_error') ||
 			apiError.code === 'authorization_unavailable'
 		) {
-			throwRedacted(apiError, redactor)
+			const caller =
+				apiError.status < 500 ? serializeMcpCallerError(cause) : undefined
+			throwRedacted(
+				apiError,
+				redactor,
+				caller && { name: caller.name, code: caller.code },
+			)
 		}
 		if (fromCapability) {
 			throw new ApiError({
@@ -651,15 +658,18 @@ export async function runCapabilityProxyCall(input: {
 function throwRedacted(
 	apiError: ApiError,
 	redactor: ExecutionSecretRedactor,
+	caller = apiError.caller,
 ): never {
 	const message = redactor.redactErrorMessage(apiError.message)
-	if (message === apiError.message) throw apiError
+	if (message === apiError.message && caller === apiError.caller) throw apiError
 	throw new ApiError({
 		status: apiError.status,
 		code: apiError.code,
 		message,
 		details: redactor.redactUnknown(apiError.details),
+		caller,
 		headers: apiError.headers,
+		meteringUserId: apiError.meteringUserId,
 		cause: apiError,
 	})
 }

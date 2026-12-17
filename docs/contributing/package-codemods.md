@@ -236,9 +236,7 @@ Admin-only (`requiredRole: 'admin'`,
   `adminPackageCodemodApply`, `adminPackageCodemodRevert`
 - `adminCodemodStaleRunList` and `adminCodemodStaleRunRecover`
   ([stale run recovery](#stale-run-recovery))
-- `adminPackageCodemodOwnerNotice` ([owner notice](#owner-notice)) and
-  `adminPackageAppHostMigrationOwnerNotice`
-  ([host notice](#package-app-host-migration-notice))
+- `adminPackageCodemodOwnerNotice` ([owner notice](#owner-notice))
 - `adminPackageAppCapabilityMigrationReport` (a
   [`0018`](./package-codemod-catalog.md#0018-declare-package-app-capabilities)
   run's counts)
@@ -326,50 +324,6 @@ scan can be previewed, not sent). Pass `runId`, a stable `noticeId` (for example
   `howToFix`.
 - **Paging:** owners in id order, `limit` 20 (max 50), pass `nextCursor` until
   `null`. Scans over 10,000 items are refused; filter first.
-
-### Package app host migration notice
-
-`adminPackageAppHostMigrationOwnerNotice` announces the move from
-`{user}.kody.run/{app}` to `{app}--{user}.kody.run` from a
-`0019-detect-package-app-host-migration` scan, with the same recipients, claims
-and paging. Approved wording lives in `host-migration-owner-notice.ts` and
-`host-migration-agent-prompt.ts`. Use a separate `noticeId` for each kind. An
-optional `usernames` filter limits previews and sends to those current owner
-handles. Filtered results report handles missing from the scan.
-
-For `final-reminder`, supply both `usernames` and `appsByUsername`: an exact
-list of app name leaves with recent old-address traffic for each selected owner.
-The apps must be in the scan under their current owners and have valid new
-hosts. This selection does not depend on finding categories. The notice is
-refused if a selected owner's profile app serves the old host instead of the
-redirects. The dry run shows a preview for each selected owner with pending
-recipients.
-
-The original `announce` and `reminder` use finding categories:
-
-- **Emailed:** owners with an app storing browser data (localStorage, IndexedDB,
-  Cache Storage, service worker) or tied to the old address (mount path, build
-  base, cookie Path or Domain, origin check, manifest), listing old and new
-  addresses.
-- **Outside requests** (List-Unsubscribe, OAuth callback, webhook receiver not
-  covered by `kody.webhooks`) get an extra paragraph; owners with only those are
-  not emailed (`totals.outsideOnly`).
-- **Dry run** (default) returns whole-run `totals`, this page's owners and a
-  preview; `totals.recipients.apps` equals the sum of emailed owners' `apps`.
-- One prompt copy per email; `{app}` is filled for one app, else the owner
-  substitutes per app.
-
-### Scheduled host migration reminder
-
-Lane `package_app_host_migration_reminder` (requires
-`PACKAGE_APP_HOST_MIGRATION_REMINDER_ENABLED=true`) starts a fresh scan on
-December 3, 2026 at 00:00 UTC, sends from 15:00 UTC once complete, and stops
-December 10 at 00:00 UTC. The
-[runner](../../packages/worker/src/package-codemods/host-migration-reminder.ts)
-uses kind `reminder`, ID `host-migration-reminder`, and KV progress
-`package-app-host-migration-reminder:v1` (set `done: true` before the scan to
-cancel). Send failures retry on a later tick; a failed claim write ends the run
-([tests](../../packages/worker/src/package-codemods/host-migration-reminder.node.test.ts)).
 
 ## Revert
 

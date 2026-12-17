@@ -21,7 +21,7 @@ const packageOwnerNoticeKvKeyPrefix = 'package-owner-notice:v1'
 const packageOwnerNoticeClaimTtlSeconds = 180 * 24 * 60 * 60
 export const packageOwnerNoticeDefaultLimit = 20
 export const packageOwnerNoticeMaxLimit = 50
-export const packageOwnerNoticeIdPattern = /^[a-z0-9][a-z0-9-]{2,79}$/
+const packageOwnerNoticeIdPattern = /^[a-z0-9][a-z0-9-]{2,79}$/
 /** Ledger rows read per notice step; a fleet scan is far below this. */
 const maxRunItemsRead = 10_000
 const runItemsPageSize = 200

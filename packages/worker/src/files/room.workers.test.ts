@@ -23,7 +23,7 @@ import { fileObjectReader, storageEndpoint } from './object-storage.ts'
 import { fileBlobKey } from './object-keys.ts'
 import * as Y from 'yjs'
 import { fileRoomRpc } from './room-client.ts'
-import type { FileRoom } from './room.ts'
+import { liveRoomTiming, type FileRoom } from './room.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -1504,9 +1504,11 @@ test('live socket edits relay without per-keystroke D1 or RPC round trips and su
 		Y.applyUpdate(reader.doc, decodeCollaborationBytes(relayed.update))
 		return { operationId, update, ack }
 	}
+	const warmupAt = Date.now()
 	await type(' ')
 	const counts = { d1: 0, rpc: 0 }
 	const restore: Array<() => void> = []
+	const startedAt = Date.now()
 	await runInDurableObject(f.stub, async (instance: FileRoom) => {
 		const bindings = (instance as unknown as { env: Env }).env
 		const prepare = bindings.APP_DB.prepare.bind(bindings.APP_DB)
@@ -1533,11 +1535,20 @@ test('live socket edits relay without per-keystroke D1 or RPC round trips and su
 	let last: Awaited<ReturnType<typeof type>> | undefined
 	for (let i = 0; i < keystrokes; i++) last = await type('x')
 	for (const undo of restore) undo()
+	const endedAt = Date.now()
+	const elapsedMs = endedAt - startedAt
+	const sinceWarmupMs = endedAt - warmupAt
 	// The exact path made 15 D1 queries and 10 RPCs per keystroke. The live
-	// path reuses access and the write lease; only the debounced commit and
-	// lease renewal touch D1 or other objects.
-	expect(counts.d1).toBeLessThan(keystrokes / 4)
-	expect(counts.rpc).toBeLessThan(keystrokes / 4)
+	// path reuses access and the write lease; only the debounced commit,
+	// lease renewal, and access refresh touch D1 or other objects on
+	// wall-clock timers, so scale the allowance with elapsed time.
+	const maxCommits = Math.floor(elapsedMs / liveRoomTiming.commitMs) + 2
+	const maxLeaseRenewals = Math.floor(sinceWarmupMs / liveRoomTiming.leaseMs)
+	const maxAccessRefreshes = Math.floor(sinceWarmupMs / liveRoomTiming.accessMs)
+	const maxD1 = maxCommits * 4 + maxLeaseRenewals * 4 + maxAccessRefreshes * 20
+	const maxRpc = maxCommits * 3 + maxLeaseRenewals * 2 + maxAccessRefreshes * 4
+	expect(counts.d1).toBeLessThanOrEqual(maxD1)
+	expect(counts.rpc).toBeLessThanOrEqual(maxRpc)
 	const expected = 'Hello team ' + 'x'.repeat(keystrokes)
 	expect(reader.doc.getText('content').toString()).toBe(expected)
 

@@ -251,7 +251,9 @@ async function resolveSelfRecipients(input: {
 		const address = normalizeEmailAddress(value)
 		if (!address) {
 			// Caller-supplied address that does not parse — keep it off Sentry.
-			throw new McpCallerError(`Invalid recipient email address: ${value}`)
+			throw new McpCallerError(`Invalid recipient email address: ${value}`, {
+				code: 'email_recipient_invalid',
+			})
 		}
 		return address
 	})
@@ -267,6 +269,7 @@ async function resolveSelfRecipients(input: {
 		// — keep it off Sentry.
 		throw new McpCallerError(
 			`emailSend only delivers to your verified email destinations. Not on the list: ${disallowed.join(', ')}. Add and verify addresses on the email inbox page, or use emailReply to answer stored inbound messages.`,
+			{ code: 'email_destination_unverified' },
 		)
 	}
 	return unique
@@ -287,6 +290,7 @@ function resolveRequestedSender(input: {
 		// correction, not a platform defect; keep it off Sentry.
 		throw new McpCallerError(
 			`Cannot send from ${input.requested}. Email can only be sent from your platform address ${input.sender.from} or a plus alias of it such as ${input.sender.username}+tag@${input.sender.domain} (tag: letters, digits, ".", "_", "-").`,
+			{ code: 'email_sender_not_owned' },
 		)
 	}
 	return owned
@@ -476,6 +480,7 @@ function prepareOutboundAttachments(
 	if (attachments.length > maxOutboundEmailAttachments) {
 		throw new McpCallerError(
 			`Outbound email supports at most ${maxOutboundEmailAttachments} attachments.`,
+			{ code: 'email_attachment_count_limit' },
 		)
 	}
 	// Base64 encodes 3 bytes per 4 characters, so the string length bounds
@@ -488,20 +493,26 @@ function prepareOutboundAttachments(
 	if (estimatedTotalBytes > maxOutboundEmailAttachmentTotalBytes) {
 		throw new McpCallerError(
 			`Outbound email attachments exceed the ${Math.floor(maxOutboundEmailAttachmentTotalBytes / (1024 * 1024))} MiB combined limit.`,
+			{ code: 'email_attachment_size_limit' },
 		)
 	}
 	return attachments.map((attachment) => {
 		const filename = attachment.filename.trim()
-		if (!filename) throw new McpCallerError('Attachment filename is required.')
+		if (!filename)
+			throw new McpCallerError('Attachment filename is required.', {
+				code: 'email_attachment_filename_required',
+			})
 		if (isUnsafeOutboundAttachmentFilename(filename)) {
 			throw new McpCallerError(
 				`Attachment filename is not allowed: ${filename}`,
+				{ code: 'email_attachment_filename_invalid' },
 			)
 		}
 		const contentType = attachment.contentType.trim()
 		if (!contentType) {
 			throw new McpCallerError(
 				`Attachment content type is required: ${filename}`,
+				{ code: 'email_attachment_content_type_required' },
 			)
 		}
 		const contentBase64 = attachment.contentBase64.trim()
@@ -511,10 +522,13 @@ function prepareOutboundAttachments(
 		} catch {
 			throw new McpCallerError(
 				`Attachment content must be valid base64: ${filename}`,
+				{ code: 'email_attachment_content_invalid' },
 			)
 		}
 		if (bytes.byteLength === 0) {
-			throw new McpCallerError(`Attachment content is empty: ${filename}`)
+			throw new McpCallerError(`Attachment content is empty: ${filename}`, {
+				code: 'email_attachment_content_required',
+			})
 		}
 		return { filename, contentType, bytes, contentBase64 }
 	})
@@ -740,7 +754,9 @@ export async function sendOutboundEmail(
 			stableUserId: actorPersonId,
 		})
 		if (!accountEmailVerified) {
-			throw new McpCallerError(emailVerificationRequiredMessage)
+			throw new McpCallerError(emailVerificationRequiredMessage, {
+				code: 'email_verification_required',
+			})
 		}
 		// Abuse gates: a suspended account cannot send at all, and an
 		// account paused by the delivery-event abuse monitor (spam
@@ -752,10 +768,14 @@ export async function sendOutboundEmail(
 			stableUserId: actorPersonId,
 		})
 		if (restrictions?.suspendedAt) {
-			throw new McpCallerError(accountSuspendedMessage)
+			throw new McpCallerError(accountSuspendedMessage, {
+				code: 'email_account_suspended',
+			})
 		}
 		if (restrictions?.emailOutboundPausedAt) {
-			throw new McpCallerError(emailOutboundPausedMessage)
+			throw new McpCallerError(emailOutboundPausedMessage, {
+				code: 'email_outbound_paused',
+			})
 		}
 		// Delivery-event pauses (abuse + consecutive-failure) are written to
 		// the mailbox owner org (`message.userId`). Gate on that owner —
@@ -773,10 +793,14 @@ export async function sendOutboundEmail(
 				email_outbound_delivery_paused_at: string | null
 			}>()
 		if (mailboxPauses?.email_outbound_paused_at) {
-			throw new McpCallerError(emailOutboundPausedMessage)
+			throw new McpCallerError(emailOutboundPausedMessage, {
+				code: 'email_outbound_paused',
+			})
 		}
 		if (mailboxPauses?.email_outbound_delivery_paused_at) {
-			throw new McpCallerError(emailOutboundDeliveryPausedMessage)
+			throw new McpCallerError(emailOutboundDeliveryPausedMessage, {
+				code: 'email_outbound_delivery_paused',
+			})
 		}
 		// Sends reference the platform-provisioned sender identity. It is
 		// normally created alongside the default inbox at signup; ensuring it
@@ -886,11 +910,16 @@ export async function sendOutboundEmail(
 				? from
 				: null
 		const subject = input.subject.trim()
-		if (!subject) throw new McpCallerError('Email subject is required.')
+		if (!subject)
+			throw new McpCallerError('Email subject is required.', {
+				code: 'email_subject_required',
+			})
 		const text = input.text?.trim() || null
 		const html = input.html?.trim() || null
 		if (!text && !html)
-			throw new McpCallerError('Email text or HTML body is required.')
+			throw new McpCallerError('Email text or HTML body is required.', {
+				code: 'email_body_required',
+			})
 		const attachments = prepareOutboundAttachments(input.attachments)
 		const attachmentBytesTotal = attachments.reduce(
 			(total, attachment) => total + attachment.bytes.byteLength,

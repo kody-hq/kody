@@ -594,6 +594,14 @@ function buildDocumentBody(registry: BuiltCapabilityRegistry) {
 						code: { type: 'string', enum: [...apiErrorCodes] },
 						message: { type: 'string' },
 						details: {},
+						caller: {
+							type: 'object',
+							required: ['name'],
+							properties: {
+								name: { type: 'string' },
+								code: { type: 'string' },
+							},
+						},
 					},
 				},
 			},

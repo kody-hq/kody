@@ -237,3 +237,97 @@ test('main reuses matching stamps with full-suite fallback and deploy checks the
 		'github.event.pull_request.head.repo.full_name == github.repository',
 	)
 })
+
+function permissionRank(level: string | undefined): number {
+	if (level === 'write') return 2
+	if (level === 'read') return 1
+	return 0
+}
+
+function parsePermissionsBlock(
+	source: string,
+	indent: number,
+): Record<string, string> {
+	const prefix = ' '.repeat(indent)
+	const childPrefix = ' '.repeat(indent + 2)
+	const regex = new RegExp(
+		`(?:^|\\n)${prefix}permissions:\\n((?:${childPrefix}[a-z-]+: (?:read|write|none)\\n?)+)`,
+	)
+	const body = source.match(regex)?.[1]
+	if (!body) return {}
+	const result: Record<string, string> = {}
+	for (const line of body.trim().split('\n')) {
+		const [scope, level] = line.trim().split(': ')
+		if (scope && level) result[scope] = level
+	}
+	return result
+}
+
+function collectAllRequestedPermissions(
+	source: string,
+): Record<string, string> {
+	const merged: Record<string, string> = {}
+	const blocks = [
+		...source.matchAll(
+			/(?:^|\n)( *)permissions:\n((?:\1  [a-z-]+: (?:read|write|none)\n?)+)/g,
+		),
+	]
+	for (const block of blocks) {
+		const body = block[2]
+		if (!body) continue
+		for (const line of body.trim().split('\n')) {
+			const [scope, level] = line.trim().split(': ')
+			if (!scope || !level) continue
+			if (permissionRank(level) > permissionRank(merged[scope])) {
+				merged[scope] = level
+			}
+		}
+	}
+	return merged
+}
+
+test('Nightly Validate grants every permission requested by its reusable workflows', () => {
+	const nightly = readFileSync(
+		new URL('../../.github/workflows/nightly-validate.yml', import.meta.url),
+		'utf8',
+	)
+	const arm = readFileSync(
+		new URL('../../.github/workflows/windows-arm-main.yml', import.meta.url),
+		'utf8',
+	)
+
+	const nightlyDefault = parsePermissionsBlock(nightly, 0)
+	expect(nightlyDefault).toEqual({ contents: 'read' })
+
+	const suiteBlock = nightly.slice(
+		nightly.indexOf('\n  suite:'),
+		nightly.indexOf('\n  windows_arm:'),
+	)
+	const suiteGrants = parsePermissionsBlock(suiteBlock, 4)
+	const validateNeeds = collectAllRequestedPermissions(workflow)
+	expect(Object.keys(validateNeeds).length).toBeGreaterThan(0)
+	for (const [scope, required] of Object.entries(validateNeeds)) {
+		expect(
+			permissionRank(suiteGrants[scope]),
+			`suite job must grant ${scope}: ${required} for validate.yml`,
+		).toBeGreaterThanOrEqual(permissionRank(required))
+	}
+
+	const windowsArmBlock = nightly.slice(
+		nightly.indexOf('\n  windows_arm:'),
+		nightly.indexOf('\n  freeze:'),
+	)
+	const windowsArmJobGrants = parsePermissionsBlock(windowsArmBlock, 4)
+	const windowsArmGrants =
+		Object.keys(windowsArmJobGrants).length > 0
+			? windowsArmJobGrants
+			: nightlyDefault
+	const armNeeds = collectAllRequestedPermissions(arm)
+	expect(Object.keys(armNeeds).length).toBeGreaterThan(0)
+	for (const [scope, required] of Object.entries(armNeeds)) {
+		expect(
+			permissionRank(windowsArmGrants[scope]),
+			`windows_arm job must grant ${scope}: ${required} for windows-arm-main.yml`,
+		).toBeGreaterThanOrEqual(permissionRank(required))
+	}
+})

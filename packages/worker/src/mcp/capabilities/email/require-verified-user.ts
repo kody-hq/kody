@@ -24,7 +24,9 @@ export async function requireVerifiedEmailAccountUser(ctx: CapabilityContext) {
 		stableUserId: user.userId,
 	})
 	if (!verified) {
-		throw new McpCallerError(emailVerificationRequiredMessage)
+		throw new McpCallerError(emailVerificationRequiredMessage, {
+			code: 'email_verification_required',
+		})
 	}
 	return user
 }

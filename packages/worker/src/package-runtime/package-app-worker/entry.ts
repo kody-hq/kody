@@ -135,7 +135,8 @@ function resolveRealtimeHandler(userModule: UserModule, facetName: unknown) {
 }
 
 type RealtimePayload = {
-	__kodyVisitTicket?: unknown
+	__kodyMintVisit?: () => Promise<string | null>
+	__kodyRunStartedBy?: unknown
 	facet?: unknown
 	topic?: unknown
 	sessionId?: unknown
@@ -451,25 +452,54 @@ class PackageAppWorker extends WorkerEntrypoint<PackageAppWorkerEnv> {
 	async handleRealtimeEvent(payload: RealtimePayload | null | undefined) {
 		const runtimeBridge = settledBridge(this.env[packageAppRuntimeBindingName])
 		const runBridge = runBridgeFor(runtimeBridge)
-		const visitTicket =
-			payload && typeof payload.__kodyVisitTicket === 'string'
-				? payload.__kodyVisitTicket
-				: null
-		const { __kodyVisitTicket: _visitTicket, ...userPayload } = payload ?? {}
+		const {
+			__kodyMintVisit: requestVisit,
+			__kodyRunStartedBy: startedBy,
+			...userPayload
+		} = payload ?? {}
+		let visitPending: Promise<string | null> | undefined
+		const mintVisit = requestVisit
+			? () => (visitPending ??= requestVisit())
+			: undefined
 		const identityOnly = config.preview
 			? identityOnlyVisitor(userPayload.visitor)
 			: null
-		const runtimeRun = startRuntimeRun(runBridge, {
+		const run = {
 			surface: 'app_realtime',
 			name: buildFacetName(payload?.facet),
-			visitTicket,
 			sessionId: payload?.sessionId,
+			startedBy,
 			metadata: {
 				facet: payload?.facet,
 				topic: payload?.topic,
 			},
-		})
+		}
+		const realtimeMessage = !config.preview && payload?.event === 'message'
+		const runtimeRun = realtimeMessage ? null : startRuntimeRun(runBridge, run)
+		const startedAt = timingNow()
 		const consoleCapture = createConsoleLogCapture()
+		const finishRun = (
+			status: 'success' | 'error',
+			error?: ReturnType<typeof serializeRuntimeError>,
+		) => {
+			if (runtimeRun) {
+				finishRuntimeRun(runBridge, this.ctx, {
+					run: runtimeRun,
+					status,
+					error,
+					logs: consoleCapture.logs,
+				})
+			} else {
+				this.ctx.waitUntil(
+					runBridge.packageRuntimeRunFinish({
+						realtime: { ...run, startedAt },
+						status,
+						error,
+						logs: consoleCapture.logs,
+					}),
+				)
+			}
+		}
 		const runtime = createRuntime(
 			runtimeBridge,
 			this.env.__kodyPackageContext ?? null,
@@ -481,12 +511,18 @@ class PackageAppWorker extends WorkerEntrypoint<PackageAppWorkerEnv> {
 			| ReturnType<typeof trackVisitWork<typeof this.ctx>>
 			| undefined
 		try {
-			const work = trackVisitWork(runtimeBridge, this.ctx, visitTicket)
+			const work = trackVisitWork(
+				runtimeBridge,
+				this.ctx,
+				null,
+				null,
+				mintVisit,
+			)
 			visitWork = work
 			consoleCapture.install()
 			const dispatch = () =>
 				visitStorage.run(
-					{ ticket: visitTicket, waitUntil: work.waitUntil },
+					{ ticket: null, mintVisit, waitUntil: work.waitUntil },
 					async () =>
 						await runtimeStorage.run(
 							runtime,
@@ -551,11 +587,7 @@ class PackageAppWorker extends WorkerEntrypoint<PackageAppWorkerEnv> {
 			const result = await (config.preview
 				? consoleCapture.run(dispatch)
 				: dispatch())
-			finishRuntimeRun(runBridge, this.ctx, {
-				run: runtimeRun,
-				status: 'success',
-				logs: consoleCapture.logs,
-			})
+			finishRun('success')
 			return result
 		} catch (error) {
 			const enrichedError = enrichUnboundPackagesInvokeError(error)
@@ -564,12 +596,7 @@ class PackageAppWorker extends WorkerEntrypoint<PackageAppWorkerEnv> {
 				'package-app-runtime-threw',
 				serializedError.name + ': ' + serializedError.message,
 			)
-			finishRuntimeRun(runBridge, this.ctx, {
-				run: runtimeRun,
-				status: 'error',
-				error: serializedError,
-				logs: consoleCapture.logs,
-			})
+			finishRun('error', serializedError)
 			throw enrichedError
 		} finally {
 			await visitWork?.finish()
@@ -634,7 +661,7 @@ class PreviewDispatchPackageAppWorker extends PackageAppWorker {
 			const serialized = serializeRuntimeError(error)
 			capture.recordError(serialized.name + ': ' + serialized.message)
 		} finally {
-			void visitWork?.finish()
+			await visitWork?.finish()
 		}
 		const status = result === undefined ? 'error' : 'success'
 		await runBridge.packageRuntimeRunFinish({

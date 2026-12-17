@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -19,6 +20,17 @@ import type { CommunityListingStatus } from './types.ts'
 
 async function createListingsDb() {
 	const sqlite = new DatabaseSync(':memory:')
+	for (const migration of [
+		'0457-org-transfer-staging.sql',
+		'0458-org-transfer-artifacts.sql',
+	]) {
+		sqlite.exec(
+			readFileSync(
+				new URL(`../../migrations/${migration}`, import.meta.url),
+				'utf8',
+			),
+		)
+	}
 	await ensureCommunityFlowSchema(createD1FromSqlite(sqlite))
 	await ensureOrgsTestSchema(createD1FromSqlite(sqlite))
 	const queries: Array<string> = []
@@ -168,6 +180,7 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 		'listing-a',
 	])
 
+	queries.length = 0
 	expect(
 		await getCommunityListingWithAggregates({
 			env: { APP_DB: db } as Env,
@@ -175,4 +188,8 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 			includeDelisted: false,
 		}),
 	).toEqual(listingB)
+	expect(queries).toHaveLength(3)
+	expect(queries[0]).toContain(
+		'LEFT JOIN committed_org_transfer_artifact_publications',
+	)
 })

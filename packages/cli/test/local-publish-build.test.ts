@@ -855,15 +855,23 @@ test('dev check with offline and local build typechecks ESM callables with the f
 	assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('a builder that fails to start leaves no temp folder', async () => {
+test('a builder that fails to start leaves no temp folder', async (t) => {
 	const { dir } = repo({ 'index.ts': 'export default 1' })
-	const leftovers = () =>
-		readdirSync(tmpdir()).filter((name) =>
-			name.startsWith('kody-publish-builder-'),
-		).length
-	const before = leftovers()
-	const previous = process.env.KODY_PUBLISH_BUILDER_DIR
+	const privateTmp = mkdtempSync(join(tmpdir(), 'kody-publish-builder-tmp-'))
+	t.after(() => {
+		for (const path of [dir, privateTmp])
+			rmSync(path, { recursive: true, force: true })
+	})
+	const previous = {
+		KODY_PUBLISH_BUILDER_DIR: process.env.KODY_PUBLISH_BUILDER_DIR,
+		TMPDIR: process.env.TMPDIR,
+		TEMP: process.env.TEMP,
+		TMP: process.env.TMP,
+	}
 	process.env.KODY_PUBLISH_BUILDER_DIR = join(dir, 'no-builder-here')
+	process.env.TMPDIR = privateTmp
+	process.env.TEMP = privateTmp
+	process.env.TMP = privateTmp
 	try {
 		await assert.rejects(
 			buildWorkingTreeLocally({
@@ -874,10 +882,15 @@ test('a builder that fails to start leaves no temp folder', async () => {
 			}),
 		)
 	} finally {
-		if (previous === undefined) delete process.env.KODY_PUBLISH_BUILDER_DIR
-		else process.env.KODY_PUBLISH_BUILDER_DIR = previous
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[key]
+			else process.env[key] = value
+		}
 	}
-	assert.equal(leftovers(), before)
+	const leftovers = readdirSync(privateTmp).filter((name) =>
+		name.startsWith('kody-publish-builder-'),
+	)
+	assert.deepEqual(leftovers, [])
 })
 
 test('--context asks Kody to build on that context and is refused with --build local', async () => {

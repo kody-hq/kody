@@ -63,6 +63,32 @@ permissions. Reply requires `email:read` and `email:send`.
 | Manage rules                 | `emailSenderRuleList`, `emailSenderRuleSet`, `emailSenderRuleDelete`. See [Spam controls](#spam-controls).                                                                                              |
 | Check delivery or quotas     | `emailDeliveryEventList` and `usageGet`. `processing_status: "sent"` means accepted by the send path, not delivered.                                                                                    |
 
+### Send refusals in package code
+
+When a `kody.*` caller error crosses into a runtime, it keeps its message,
+`name`, and any `code`. Narrow a caught value to `Error` and check its code
+instead of matching message text.
+
+For `kody.emailSend`, these codes mean the request was refused before calling
+the mail provider:
+
+- `email_recipient_invalid` or `email_destination_unverified`: correct the
+  address or verify the destination before retrying.
+- `email_sender_not_owned`, `email_sender_account_required`,
+  `email_sender_username_required`, or `email_sender_reserved`: correct the
+  sender or account.
+- `email_verification_required`, `email_account_suspended`,
+  `email_outbound_paused`, or `email_outbound_delivery_paused`: resolve the
+  account or mailbox restriction first.
+- `invalid_request`, `email_subject_required`, `email_body_required`, or an
+  `email_attachment_*` refusal: correct the request before retrying.
+
+An uncoded error does not establish that no email was sent. In particular, the
+mail provider may have accepted the message even if recording the delivery state
+failed.
+
+### Destination management
+
 Manage destinations in `/@<slug>/-/email`. `emailDestinationAdd` saves a pending
 address and sends verification from your platform address. Prior unused links
 last until expiry or verification. Accounts must be 24h old; verification

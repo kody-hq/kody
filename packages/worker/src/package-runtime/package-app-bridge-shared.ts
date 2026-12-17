@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { restoreMcpCallerError } from '#worker/errors/caller-error.ts'
+import type { RuntimeCallError } from '@kody-internal/shared/runtime-call-error.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import type { PackageAppVisitorNeed } from '#worker/package-registry/types.ts'
@@ -161,12 +163,20 @@ const remoteProfileDenials = new WeakSet<Error>()
 export function unwrapPackageAppCapabilityResult<T>(
 	result:
 		| { ok: true; value: T }
-		| { ok: false; error: unknown; profileDenied: boolean },
+		| {
+				ok: false
+				error: unknown
+				profileDenied: boolean
+				callerError?: RuntimeCallError
+		  },
 ): T {
 	if (result.ok) return result.value
-	if (result.profileDenied && result.error instanceof Error)
-		remoteProfileDenials.add(result.error)
-	throw result.error
+	const error = result.callerError
+		? restoreMcpCallerError(result.callerError)
+		: result.error
+	if (result.profileDenied && error instanceof Error)
+		remoteProfileDenials.add(error)
+	throw error
 }
 
 /** A credential client result refused because the app's profile lacks it. */

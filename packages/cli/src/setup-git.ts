@@ -1,6 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { cliName, defaultApiUrl, defaultMcpUrl } from './defaults.js'
+import {
+	cliName,
+	defaultApiUrl,
+	defaultMcpUrl,
+	expectedPairedApiOrigin,
+} from './defaults.js'
 import {
 	resolveCliTokenLifetime,
 	type ResolvedCliTokenLifetime,
@@ -313,7 +318,7 @@ const gitCredentialHelperPinFallbackVersion = '1.18.0'
 
 const requireFromSetupGit = createRequire(import.meta.url)
 
-function readCliPackageVersion(): string {
+export function readCliPackageVersion(): string {
 	try {
 		const pkg = requireFromSetupGit('../package.json') as { version?: string }
 		return typeof pkg.version === 'string'
@@ -448,16 +453,22 @@ export function gitCredentialHelperCommand(input?: {
 	which?: typeof whichOnPath
 	packageVersion?: string
 	readKodyVersion?: KodyVersionReader
+	mcpUrl?: string
+	apiUrl?: string
 }): string {
 	const env = input?.env ?? process.env
 	const whichFn = input?.which ?? whichOnPath
 	const entryPath = input?.entryPath ?? process.argv[1]
 	const readVersion = input?.readKodyVersion ?? defaultReadGlobalKodyVersion
+	const destinationFlags = gitCredentialDestinationFlags({
+		mcpUrl: input?.mcpUrl,
+		apiUrl: input?.apiUrl,
+	})
 	const globalKody = whichFn('kody', env)
 	if (globalKody && !isEphemeralNpxEntryPath(globalKody)) {
 		const globalVersion = readVersion(globalKody)
 		if (globalVersion && cliVersionSupportsGitCredential(globalVersion)) {
-			return `!${shellQuote(globalKody)} git-credential`
+			return `!${shellQuote(globalKody)} git-credential${destinationFlags}`
 		}
 	}
 	if (
@@ -466,17 +477,136 @@ export function gitCredentialHelperCommand(input?: {
 		!isEphemeralNpxEntryPath(entryPath)
 	) {
 		const execPath = input?.execPath ?? process.execPath
-		return `!${shellQuote(execPath)} ${shellQuote(entryPath)} git-credential`
+		return `!${shellQuote(execPath)} ${shellQuote(entryPath)} git-credential${destinationFlags}`
 	}
 	const exact = cliExactVersionForNpx(
 		input?.packageVersion ?? readCliPackageVersion(),
 	)
-	return `!npx -y ${cliName}@${exact} git-credential`
+	return `!npx -y ${cliName}@${exact} git-credential${destinationFlags}`
+}
+
+function isDefaultUrl(value: string | undefined, fallback: string): boolean {
+	if (!value) return true
+	return value.trim().replace(/\/+$/, '') === fallback.replace(/\/+$/, '')
+}
+
+function resolveSetupGitApiUrl(mcpUrl: string, apiUrl?: string): string {
+	if (apiUrl) return apiUrl
+	const paired = expectedPairedApiOrigin(mcpUrl)
+	return paired.startsWith('https://') ? paired : defaultApiUrl
+}
+
+function gitCredentialDestinationFlags(input?: {
+	mcpUrl?: string
+	apiUrl?: string
+}): string {
+	const mcpUrl = input?.mcpUrl?.trim()
+	const apiUrl = input?.apiUrl?.trim()
+	if (
+		isDefaultUrl(mcpUrl, defaultMcpUrl) &&
+		isDefaultUrl(apiUrl, defaultApiUrl)
+	) {
+		return ''
+	}
+	const resolvedMcpUrl = mcpUrl || defaultMcpUrl
+	const resolvedApiUrl = resolveSetupGitApiUrl(resolvedMcpUrl, apiUrl)
+	return ` --mcp-url ${shellQuote(resolvedMcpUrl)} --api-url ${shellQuote(resolvedApiUrl)}`
+}
+
+function splitShellArgs(command: string): Array<string> {
+	const args: Array<string> = []
+	let current = ''
+	let inSingle = false
+	let inDouble = false
+	let escaped = false
+	let hasToken = false
+
+	for (let i = 0; i < command.length; i += 1) {
+		const ch = command[i]!
+		if (escaped) {
+			current += ch
+			escaped = false
+			hasToken = true
+			continue
+		}
+		if (inSingle) {
+			if (ch === "'") {
+				inSingle = false
+			} else {
+				current += ch
+			}
+			hasToken = true
+			continue
+		}
+		if (inDouble) {
+			if (ch === '"') {
+				inDouble = false
+			} else if (ch === '\\') {
+				escaped = true
+			} else {
+				current += ch
+			}
+			hasToken = true
+			continue
+		}
+		if (ch === '\\') {
+			escaped = true
+			hasToken = true
+			continue
+		}
+		if (ch === "'") {
+			inSingle = true
+			hasToken = true
+			continue
+		}
+		if (ch === '"') {
+			inDouble = true
+			hasToken = true
+			continue
+		}
+		if (/\s/.test(ch)) {
+			if (hasToken) {
+				args.push(current)
+				current = ''
+				hasToken = false
+			}
+			continue
+		}
+		current += ch
+		hasToken = true
+	}
+	if (hasToken) args.push(current)
+	return args
 }
 
 function shellQuote(value: string): string {
 	if (/^[A-Za-z0-9_./:@+=,-]+$/.test(value)) return value
 	return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+function parseHelperDestinationFlags(helper: string): {
+	mcpUrl?: string
+	apiUrl?: string
+} {
+	const raw = helper.trim().replace(/^!/, '')
+	const parts = splitShellArgs(raw)
+	const subcommandIndex = parts.indexOf('git-credential')
+	if (subcommandIndex < 0) return {}
+	let mcpUrl: string | undefined
+	let apiUrl: string | undefined
+	for (let i = subcommandIndex + 1; i < parts.length; i += 1) {
+		const token = parts[i]!
+		if (token === '--mcp-url' && i + 1 < parts.length) {
+			mcpUrl = parts[++i]
+		} else if (token.startsWith('--mcp-url=')) {
+			mcpUrl = token.slice('--mcp-url='.length)
+		} else if (token === '--api-url' && i + 1 < parts.length) {
+			apiUrl = parts[++i]
+		} else if (token.startsWith('--api-url=')) {
+			apiUrl = token.slice('--api-url='.length)
+		}
+	}
+	return { mcpUrl, apiUrl }
 }
 
 /** Detect major-only npx pins (`@1`, `@2`) that can resolve to a stale cache. */
@@ -527,12 +657,13 @@ export function gitCredentialHelperNeedsRepair(input: {
 		return false
 	}
 
-	// `!/path/to/kody git-credential` or `!node /path/to/bin.js git-credential`
+	// `!/path/to/kody git-credential [flags]` or `!node /path/to/bin.js git-credential [flags]`
 	const readVersion = input.readKodyVersion ?? defaultReadGlobalKodyVersion
 	const bang = helper.startsWith('!') ? helper.slice(1).trim() : helper.trim()
-	const parts = bang.split(/\s+/).filter(Boolean)
-	if (parts.length >= 2 && parts[parts.length - 1] === 'git-credential') {
-		const invocation = parts.slice(0, -1)
+	const parts = splitShellArgs(bang)
+	const subcommandIndex = parts.indexOf('git-credential')
+	if (subcommandIndex >= 1) {
+		const invocation = parts.slice(0, subcommandIndex)
 		if (invocation.length === 1) {
 			const version = readVersion(invocation[0]!)
 			if (version && !cliVersionSupportsGitCredential(version)) return true
@@ -580,6 +711,7 @@ function defaultGitConfigGetRunner(args: ReadonlyArray<string>): {
  */
 export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	mcpUrl?: string
+	apiUrl?: string
 	global?: boolean
 	packageVersion?: string
 	helperCommand?: string
@@ -598,9 +730,8 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	const scope = input?.global === false ? '--local' : '--global'
 	const runGet = input?.runGitGet ?? defaultGitConfigGetRunner
 	const helperKey = `credential.https://${host}.helper`
-	const kodyHelpers = readGitConfigValues(runGet, scope, helperKey).filter(
-		isKodyGitCredentialHelperValue,
-	)
+	const allHelpers = readGitConfigValues(runGet, scope, helperKey)
+	const kodyHelpers = allHelpers.filter(isKodyGitCredentialHelperValue)
 	if (kodyHelpers.length === 0) return false
 
 	const packageVersion = input?.packageVersion ?? readCliPackageVersion()
@@ -614,6 +745,26 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 	)
 	if (!needsRepair) return false
 
+	const lastResetIndex = allHelpers.lastIndexOf('')
+	const activeKodyHelpers = (
+		lastResetIndex >= 0 ? allHelpers.slice(lastResetIndex + 1) : allHelpers
+	).filter(isKodyGitCredentialHelperValue)
+	let existingMcpUrl: string | undefined
+	let existingApiUrl: string | undefined
+	for (const helper of activeKodyHelpers) {
+		const parsed = parseHelperDestinationFlags(helper)
+		if (parsed.mcpUrl || parsed.apiUrl) {
+			existingMcpUrl = parsed.mcpUrl
+			existingApiUrl = parsed.apiUrl
+			break
+		}
+	}
+	const effectiveMcpUrl = input?.mcpUrl || existingMcpUrl || defaultMcpUrl
+	const effectiveApiUrl = resolveSetupGitApiUrl(
+		effectiveMcpUrl,
+		input?.apiUrl || existingApiUrl,
+	)
+
 	const helperCommand =
 		input?.helperCommand ??
 		gitCredentialHelperCommand({
@@ -623,6 +774,8 @@ export function refreshGitCredentialHelperPinIfNeeded(input?: {
 			entryPath: input?.entryPath,
 			env: input?.env,
 			readKodyVersion: input?.readKodyVersion,
+			mcpUrl: effectiveMcpUrl,
+			apiUrl: effectiveApiUrl,
 		})
 	if (kodyHelpers.every((helper) => helper === helperCommand)) return false
 
@@ -696,8 +849,8 @@ export async function authSetupGit(input: {
 	/** Test seam: resolve the saved credential's bearer. */
 	resolveToken?: () => Promise<string | null>
 }): Promise<AuthSetupGitResult> {
-	const apiUrl = input.apiUrl || defaultApiUrl
 	const mcpUrl = input.mcpUrl || defaultMcpUrl
+	const apiUrl = resolveSetupGitApiUrl(mcpUrl, input.apiUrl)
 	const host = gitCredentialHostFromMcpUrl(mcpUrl)
 	if (input.token) {
 		throw new Error(
@@ -755,7 +908,8 @@ export async function authSetupGit(input: {
 		)
 	}
 
-	const helperCommand = input.helperCommand ?? gitCredentialHelperCommand()
+	const helperCommand =
+		input.helperCommand ?? gitCredentialHelperCommand({ mcpUrl, apiUrl })
 	installGitCredentialConfig({
 		host,
 		helperCommand,
