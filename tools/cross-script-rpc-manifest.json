@@ -3283,7 +3283,7 @@
 			"export type IsolatedCheckPhaseRequest = {\n    phase: 'bundle-chunk';\n    stagingKey: string;\n    baseUrl: string;\n    userId: string;\n    bundleTargets: Array<PackageBundleTarget>;\n} | {\n    phase: 'typecheck';\n    stagingKey: string;\n    userId: string;\n    typecheckTargets: Array<PackageTypecheckTarget>;\n}; /* resolves: packages/worker/src/repo/checks.ts:PackageBundleTarget, packages/worker/src/repo/checks.ts:PackageTypecheckTarget */"
 		],
 		"packages/worker/src/repo/isolated-runner-limit-message.ts:RepoCheckStep": [
-			"export type RepoCheckStep = 'clone' | 'staging' | 'source-walk' | 'credentials' | 'package-checks' | 'lint' | 'bundle' | 'typecheck' | 'app-profile-scan' | 'app-profile-grants' | 'source-snapshot' | 'finalize' | 'rebuild';"
+			"export type RepoCheckStep = 'clone' | 'staging' | 'source-walk' | 'credentials' | 'notices' | 'package-checks' | 'lint' | 'bundle' | 'typecheck' | 'app-profile-scan' | 'app-profile-grants' | 'source-snapshot' | 'finalize' | 'rebuild';"
 		],
 		"packages/worker/src/repo/package-check-upload.ts:PackageCheckPrepareRequest": [
 			"export type PackageCheckPrepareRequest = {\n    userId: OwnerId;\n    uploadId: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"

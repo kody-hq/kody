@@ -689,7 +689,7 @@ test('publishSession on a large package runs every heavy step on its own throwaw
 	expectStagingCleared(kv)
 })
 
-test('a publish step over the CPU limit names the compute limit, and the retry succeeds', async () => {
+test('a reset before the first marker leaves the prior commit live and a later publish succeeds', async () => {
 	consoleWarn.mockImplementation(() => {})
 	setCommonSessionFixtures()
 	const files = largePackageFiles()
@@ -710,10 +710,12 @@ test('a publish step over the CPU limit names the compute limit, and the retry s
 		.catch((caught: unknown) => caught as Error)
 	expect(error).toBeInstanceOf(Error)
 	expect((error as Error).message).toContain('exceeded a Kody compute limit')
+	// The injected reset happens before the isolate records or loads anything.
 	expect((error as Error).message).toContain(
-		'storing the declared credential stamp',
+		'could not confirm the publish step',
 	)
-	expect((error as Error).message).toContain('Retry the publish')
+	expect((error as Error).message).not.toContain('credential stamp')
+	expect(mockModule.moveEntitySourcePublishedCommit).not.toHaveBeenCalled()
 	expectStagingCleared(kv)
 
 	// The coordinating Durable Object survived; each step gets a fresh isolate

@@ -1,13 +1,21 @@
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
+import {
+	annotateStaticDependentsWithSecretMounts,
+	loadSecretMountCompatNotice,
+} from '#worker/package-runtime/secret-mount-compat.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { getStaticPackageDependentsSummary } from '#worker/package-runtime/static-package-dependents.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 import {
+	buildPublishedSourceManifestSnapshotKvKey,
+	buildPublishedSourceSnapshotKvKey,
 	readPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { EntitySourceRow } from './types.ts'
+import { createInlinePublishHeavyWork } from './publish-work.ts'
 
 test('large published source snapshots stream to KV and retain exact file contents', async () => {
 	const source = {
@@ -265,4 +273,178 @@ test('static dependent summary runs JSON dependency queries against D1', async (
 			bundled_dependency_commit: null,
 		}),
 	)
+})
+
+async function mountFixture() {
+	await ensurePublishedBundleArtifactDependencySchema()
+	const sourceId = crypto.randomUUID()
+	const userId = crypto.randomUUID()
+	const transferId = crypto.randomUUID()
+	const identity = { sourceId, publishedCommit: 'previous' }
+	const source = {
+		id: sourceId,
+		user_id: userId,
+		published_commit: identity.publishedCommit,
+		manifest_path: 'app/package.json',
+		source_root: 'app',
+		entity_kind: 'package',
+	} as EntitySourceRow
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: { 'app/package.json': '{}' },
+	})
+	const publishedFiles = {
+		'app/package.json': JSON.stringify({
+			kody: { secretMounts: { alerts: {}, billing: {} } },
+		}),
+		'app/asset.bin': '\0'.repeat(800_000),
+	}
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		transfer: { id: transferId, createdAt: new Date().toISOString() },
+		files: publishedFiles,
+	})
+	await runSql(
+		`INSERT INTO org_transfer_staging
+		(transfer_id, source_owner_id, target_owner_id, fingerprint, storage_ids_json, expires_at_ms, state, committed_at_ms)
+		VALUES (?, 'from', ?, 'fingerprint', '[]', 1000, 'committed', 1)`,
+		transferId,
+		userId,
+	)
+	await runSql(
+		'INSERT INTO org_transfer_artifact_publications VALUES (?, ?, ?)',
+		sourceId,
+		identity.publishedCommit,
+		transferId,
+	)
+	const manifestKey = transferArtifactKey(
+		buildPublishedSourceManifestSnapshotKvKey(identity),
+		transferId,
+	)
+	const snapshotKey = transferArtifactKey(
+		buildPublishedSourceSnapshotKvKey(identity),
+		transferId,
+	)
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	const reads: Array<string> = []
+	const input = {
+		env: {
+			APP_DB: env.APP_DB,
+			BUNDLE_ARTIFACTS_KV: {
+				get(key: string, type: 'json') {
+					reads.push(key)
+					return kv.get(key, type)
+				},
+			},
+		} as unknown as Env,
+		userId,
+		sourceId,
+		previousCommit: identity.publishedCommit,
+		nextCommit: 'next',
+	}
+	const notice = () =>
+		loadSecretMountCompatNotice({
+			...input,
+			nextFiles: { 'package.json': '{}' },
+		})
+	const summary = async (checkedMountAliases: Array<string> = []) =>
+		annotateStaticDependentsWithSecretMounts({
+			...input,
+			checkedMountAliases,
+			summary: await getStaticPackageDependentsSummary({
+				db: env.APP_DB,
+				userId,
+				sourceId,
+				currentDependencyCommit: input.nextCommit,
+			}),
+		})
+	return {
+		kv,
+		reads,
+		notice,
+		summary,
+		source,
+		input,
+		manifestKey,
+		snapshotKey,
+		publishedFiles,
+	}
+}
+
+test('publish notices and checked summaries skip both snapshots without mounts or stale dependents', async () => {
+	const { notice, summary, reads, snapshotKey } = await mountFixture()
+	await expect(notice()).resolves.toBeNull()
+	expect((await summary()).stale).toBe(0)
+	expect(reads).toEqual([])
+	// Kept declarations still produce guidance without a stale reader.
+	const kept = await summary(['alerts', 'billing'])
+	expect(kept.recommended_next_action).toContain(
+		'kody.secretMounts kept only for stale static dependents: alerts, billing',
+	)
+	expect(reads).toEqual([snapshotKey])
+})
+
+test('a stale or damaged manifest cannot hide a mount removal before a same-commit retry', async () => {
+	const { kv, notice, summary, reads, input, manifestKey, snapshotKey } =
+		await mountFixture()
+	const { userId, sourceId } = input
+	const dependent = {
+		userId,
+		sourceId: crypto.randomUUID(),
+		publishedCommit: 'live',
+	}
+	await insertPackage({
+		...dependent,
+		packageId: crypto.randomUUID(),
+		kodyId: 'reader',
+		name: '@test/reader',
+	})
+	await insertArtifact({
+		...dependent,
+		artifactName: 'main',
+		entryPoint: 'index.ts',
+		dependencies: [{ sourceId, packageName: '@test/app', kodyId: 'app' }],
+	})
+	const mini = await kv.get<Record<string, unknown>>(manifestKey, 'json')
+	for (const value of [
+		JSON.stringify({ ...mini, manifestContent: '{}' }),
+		JSON.stringify({ ...mini, manifestContent: '{' }),
+		JSON.stringify({ ...mini, manifestContent: '[]' }),
+		JSON.stringify({ ...mini, version: -1 }),
+		JSON.stringify({ ...mini, publishedCommit: 'other' }),
+		'{',
+		null,
+	]) {
+		if (value == null) await kv.delete(manifestKey)
+		else await kv.put(manifestKey, value)
+		reads.length = 0
+		const warning = await notice()
+		expect(warning).toContain('removes secret mount alerts, billing')
+		expect(warning).toContain('@test/reader')
+		expect((await summary()).recommended_next_action).toContain(warning!)
+		expect(reads).toEqual([snapshotKey, snapshotKey])
+	}
+})
+
+test('an unreadable manifest record does not block a matching same-commit retry', async () => {
+	const { input, source, publishedFiles, kv, manifestKey, snapshotKey, reads } =
+		await mountFixture()
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: publishedFiles,
+		resolvePublication: true,
+		invalidateExistingArtifacts: true,
+	})
+	await kv.put(manifestKey, '{')
+	const work = createInlinePublishHeavyWork({ env: input.env, publishedFiles })
+	await expect(
+		work.refreshAlreadyPublishedSnapshot({
+			source,
+			publishedCommit: input.previousCommit,
+		}),
+	).resolves.toEqual({ forceArtifactRebuild: false })
+	expect(reads).toEqual([snapshotKey])
 })
