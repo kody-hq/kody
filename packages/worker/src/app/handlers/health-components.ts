@@ -11,8 +11,7 @@ import { PromiseLruCache } from '#worker/package-registry/published-package-cach
  * public cards; `audit_db` is on this endpoint for operators and is not a
  * public status card. `executeEvidence` is a cheap timestamp-only read of the
  * fleet last-success heartbeat; this handler never runs MCP execute. Results
- * are memoized briefly so public traffic cannot amplify load on the
- * underlying bindings.
+ * are memoized briefly to reduce repeat probes of the underlying bindings.
  */
 
 const componentCheckTimeoutMs = 5_000

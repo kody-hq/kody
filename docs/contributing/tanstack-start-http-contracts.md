@@ -66,6 +66,10 @@ protocol contract without sending website mutations through its HTTP adapter.
 | GET    | `/auth/:provider/callback`                                    | External OAuth redirect                                                 |
 | GET    | `/session`                                                    | CLI and preview authentication tooling                                  |
 
+For `/health/components`, the
+[handler](../../packages/worker/src/app/handlers/health-components.ts) reuses
+in-worker reports for up to ten seconds when bindings and build match.
+
 HTML and Markdown negotiation share native document routes. Permanent legacy
 Guides and organization Connections redirects remain for bookmarks and search
 engines. Signed email links, OAuth consent, and the Stripe checkout return

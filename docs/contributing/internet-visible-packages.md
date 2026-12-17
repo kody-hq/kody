@@ -82,6 +82,13 @@ checks a review fingerprint that includes the held commit. If the credential
 delta is unavailable or the reviewed version changes, reload the page and review
 the current changes before approving.
 
+When the current capability set is already approved and no review is pending,
+**Package capabilities** offers **Copy prompt for your agent**. The
+[prompt](../../packages/worker/client/routes/account-package-approve-capabilities-copy.ts)
+summarizes credentials and their approved hosts, storage, anonymous realtime,
+app access, unbound credential needs, and declared manifest fields as
+applicable.
+
 Every runtime reader (members, the owner, jobs, module calls, and anonymous
 visitors) runs `serving_commit`, so members and the public never run different
 commits. A publish moves `published_commit` before its build finishes, so
