@@ -253,10 +253,9 @@ test('cross-origin and non-JSON redemption fail before consuming a grant', async
 	db.close()
 })
 
-async function issuePackageGrant() {
+async function issuePackageGrant(issuedAt = Date.now() - 15 * 86_400_000) {
 	const personId = 'a'.repeat(64)
 	const sid = 'a'.repeat(32)
-	const issuedAt = Date.now() - 15 * 86_400_000
 	setAuthSessionSecret(state.env.COOKIE_SECRET)
 	const source = await createAuthCookie(
 		{
@@ -271,6 +270,7 @@ async function issuePackageGrant() {
 	const body = {
 		kind: 'package-app-grant',
 		challenge: await desktopAuthHash(verifier),
+		accountId: personId,
 	}
 	state.browserUser.mockResolvedValue({ sessionUserId: personId })
 	const response = await redeem(body, { Cookie: source.split(';')[0]! })
@@ -326,6 +326,35 @@ test('sign-out of the source session invalidates an unredeemed helper grant', as
 			.status,
 	).toBe(400)
 	db.close()
+})
+
+test('package-app grants require the account the host verified', async () => {
+	const grant = await issuePackageGrant()
+	const response = await redeem(
+		{ ...grant.body, accountId: 'b'.repeat(64) },
+		{ Cookie: grant.source.split(';')[0]! },
+	)
+	expect(response.status).toBe(400)
+	db.close()
+})
+
+test('package-app redemption rejects a source session with less than one second left', async () => {
+	const now = Date.now()
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+	try {
+		const grant = await issuePackageGrant(now - 30 * 86_400_000 + 1500)
+		clock.mockReturnValue(now + 1000)
+		const response = await redeem({
+			kind: 'package-app-session',
+			code: grant.code,
+			verifier,
+		})
+		expect(response.status).toBe(400)
+		expect(response.headers.has('Set-Cookie')).toBe(false)
+	} finally {
+		clock.mockRestore()
+		db.close()
+	}
 })
 
 test('the login response waits for its audit write', async () => {

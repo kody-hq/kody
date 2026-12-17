@@ -20,6 +20,7 @@ export async function desktopPackageAppSession(
 	data: {
 		kind?: unknown
 		challenge?: unknown
+		accountId?: unknown
 		code?: unknown
 		verifier?: unknown
 	},
@@ -37,6 +38,7 @@ export async function desktopPackageAppSession(
 		const parsed = await readParsedAuthSession(request, now)
 		if (!parsed?.issuedAt || !parsed.sessionId || parsed.desktopPackageApp)
 			return reject()
+		if (data.accountId !== parsed.session.stableUserId) return reject()
 		const expiry = getAuthSessionExpiresAtMs({
 			issuedAt: parsed.issuedAt,
 			rememberMe: parsed.session.rememberMe,
@@ -105,17 +107,20 @@ export async function desktopPackageAppSession(
 		})
 	)
 		return reject()
+	const source = {
+		stableUserId: grant.person_id,
+		email: user.email,
+		rememberMe: grant.source_remember_me === 1,
+		issuedAt: grant.source_issued_at,
+		sid: grant.source_session_id,
+		desktopPackageApp: true as const,
+	}
+	const restoreAt = Date.now()
+	if (getAuthSessionExpiresAtMs(source) - restoreAt < 1000) return reject()
 	const cookie = await restoreAuthCookie(
-		{
-			stableUserId: grant.person_id,
-			email: user.email,
-			rememberMe: grant.source_remember_me === 1,
-			issuedAt: grant.source_issued_at,
-			sid: grant.source_session_id,
-			desktopPackageApp: true,
-		},
+		source,
 		isSecureRequest(request),
-		now,
+		restoreAt,
 	)
 	return new Response(null, {
 		status: 204,

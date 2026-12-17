@@ -35,6 +35,7 @@ export async function desktopSessionHttp({ request }: { request: Request }) {
 		adding?: unknown
 		kind?: unknown
 		challenge?: unknown
+		accountId?: unknown
 	}
 	try {
 		data = await request.json()
