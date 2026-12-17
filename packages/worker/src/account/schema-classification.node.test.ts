@@ -19,6 +19,8 @@ const appTablesWithSeparateLifecycles = [
 	'follow_push_pending',
 	'grant_permissions',
 	'package_app_capability_allowances',
+	// Source deletion and the asset retention sweep remove the rows and blobs.
+	'package_app_asset_versions',
 	'package_preview_revisions',
 	'package_preview_runs',
 	'package_preview_shares',
