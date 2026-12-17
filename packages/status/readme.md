@@ -90,6 +90,56 @@ and optional `VAPID_SUBJECT`.
   in a given hour are deduplicated by level. Keep any existing triage
   integration separate from this paging integration.
 
+## Review 90 completed UTC days
+
+Use the [offline review](../../tools/status-window.ts) with a public
+[status snapshot](https://status.kody.build/status.json). The date argument is
+the exclusive UTC end. Omit it to use the snapshot's generation date.
+
+```sh
+node -e "fetch('https://status.kody.build/status.json').then(r => r.text()).then(t => process.stdout.write(t))" | node tools/status-window.ts
+node tools/status-window.ts "$UTC_END" "$PRIVATE_DAILY_AGGREGATES" < "$PUBLIC_SNAPSHOT"
+```
+
+The live feed includes today's partial slot. One snapshot therefore has at most
+89 earlier dates. Zero samples and absent rows contribute no successes. The
+cadence counts compare recorded probes to 1,440 per UTC day. Even a matching
+count cannot prove every minute was observed. Declared outage minutes are
+separate from probe counts. Compare components side by side. Never sum their
+minutes into user downtime. Follow-through counts cover listed probe incidents
+starting inside the window, after excluding corrections marked for removal. The
+lists are bounded and retrospective presence is measured at snapshot time.
+
+For the optional second input, use only approved daily aggregates outside the
+checkout. Supply arrays named `deploys` and `workloads` with rows like these.
+
+```json
+{
+	"deploys": [{ "day": "2026-06-01", "count": 2 }],
+	"workloads": [
+		{
+			"day": "2026-06-01",
+			"surface": "package",
+			"attempts": 50,
+			"failures": 1,
+			"retries": 2,
+			"limited": 1,
+			"latencyMs": { "samples": 40, "p50": 60, "p95": 250, "p99": 600 }
+		}
+	]
+}
+```
+
+Keep `scheduled`, `package`, `publish` and `interactive` attempts separate.
+Count retries as attempts and limited attempts as the ones hitting resource
+limits. Omit unmeasured fields. Each counter has its own measured days and
+denominator. Daily percentiles retain their sample counts. Do not average them
+into a window percentile. Use a consistent deployment source and day definition,
+such as successful production workflow runs by UTC creation day. A workflow can
+skip a publish. Compare incident dates with adjacent dates and verify actual
+rollout times before attributing a symptom. Missing workload metrics, unobserved
+dates and incomplete follow-through stay open for operator evidence.
+
 ## Manual incidents
 
 Site admins can call `adminStatusIncident` to list, create, update, or resolve

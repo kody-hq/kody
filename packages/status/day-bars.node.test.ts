@@ -57,3 +57,19 @@ test('day bars follow opened incidents and keep isolated probe failures green', 
 		'partial',
 	)
 })
+
+test('overlapping, nested and open incidents contribute their union within a UTC day', () => {
+	const day = '2026-08-12'
+	const minute = (n: number) => Date.parse(day + 'T00:00:00Z') + n * 60_000
+	const spans = [
+		{ startedAt: minute(6), resolvedAt: null },
+		{ startedAt: minute(-3), resolvedAt: minute(8) },
+		{ startedAt: minute(2), resolvedAt: minute(4) },
+		{ startedAt: minute(2), resolvedAt: minute(4) },
+		{ startedAt: minute(15), resolvedAt: minute(15) },
+	]
+	expect(incidentMinutesForDay(day, spans, minute(15))).toBe(15)
+	expect(incidentMinutesForDay('2026-08-11', spans, minute(15))).toBe(3)
+	expect(incidentMinutesForDay(day, spans, minute(1500))).toBe(1440)
+	expect(spans[0]?.resolvedAt).toBeNull()
+})
