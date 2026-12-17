@@ -222,6 +222,7 @@ export type IsolatedArtifactRebuildRunner = {
 	/** The staged targets publish would copy instead of building. */
 	reuseScan(
 		request: IsolatedArtifactReuseScanRequest,
+		refreshStaging: () => Promise<void>,
 	): Promise<IsolatedArtifactReuseScanOutcome>
 	discard(stagingKey: string): Promise<void>
 }
@@ -342,10 +343,11 @@ export function createIsolatedArtifactRebuildRunner(
 				),
 			)
 		},
-		async reuseScan(request) {
+		async reuseScan(request, refreshStaging) {
 			// Compare individual artifacts, including aliases of the same build.
 			// Serial halves keep each wave slot at one RPC and cost at most
 			// 2n - 1 calls per n-target chunk. Carry original indexes through splits.
+			let split = false
 			const indexed = request.targets.map((target, index) => ({
 				target,
 				index,
@@ -378,7 +380,9 @@ export function createIsolatedArtifactRebuildRunner(
 						}
 					}
 					const reusableIndexes: Array<number> = []
+					split = true
 					for (const half of chunkArray(chunk, Math.ceil(chunk.length / 2))) {
+						await refreshStaging()
 						const result = await scan(half)
 						if (!result.ok) return result
 						reusableIndexes.push(...result.reusableIndexes)
@@ -407,6 +411,9 @@ export function createIsolatedArtifactRebuildRunner(
 					if (!result.value.ok) return result.value
 					reusableIndexes.push(...result.value.reusableIndexes)
 				}
+				// A slow retry must leave the staged files available for the next
+				// wave or the first build. Healthy scans never touch staging.
+				if (split) await refreshStaging()
 			}
 			return { ok: true, reusableIndexes }
 		},
