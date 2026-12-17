@@ -365,5 +365,13 @@ if (values['write-fixture']) {
 	const cookie = process.env.REALTIME_BENCH_COOKIE
 	if (!cookie)
 		throw new Error('Set REALTIME_BENCH_COOKIE to the app visit Cookie header')
+	if (
+		url.protocol === 'ws:' &&
+		!['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname)
+	) {
+		throw new Error(
+			'Use wss:// when sending a visit cookie to a non-loopback host',
+		)
+	}
 	for (const mode of selectedModes) await benchmark(url, mode, cookie)
 }
