@@ -7,6 +7,7 @@ import {
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	stageStorageSqlRows,
+	type StorageSqlCursor,
 	type StorageSqlExec,
 	type StorageSqlStagedTable,
 	type StorageSqlValue,
@@ -40,7 +41,7 @@ function copyAll(
 		if (object.type !== 'table') continue
 		const stagingTable = `kody_staged_${tables.length}`
 		let staged: StorageSqlStagedTable | undefined
-		let cursor: number | null = null
+		let cursor: StorageSqlCursor = null
 		do {
 			const page = readStorageSqlRowsPage(source, {
 				table: object.name,
@@ -436,4 +437,108 @@ test('ignores sqlite_sequence rows for tables without AUTOINCREMENT', () => {
 			({ name }) => name === 'plain',
 		),
 	).not.toHaveProperty('sequence')
+})
+
+test('pages WITHOUT ROWID tables with composite, DESC, and BLOB primary keys by keyset cursor without OFFSET', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE TABLE kv_asc (
+			ns TEXT,
+			seq INTEGER,
+			raw BLOB,
+			val TEXT,
+			PRIMARY KEY (ns, seq, raw)
+		) WITHOUT ROWID;
+		CREATE TABLE kv_mixed (
+			ns TEXT,
+			rank INTEGER,
+			code TEXT COLLATE NOCASE,
+			val TEXT,
+			PRIMARY KEY (ns ASC, rank DESC, code ASC)
+		) WITHOUT ROWID;
+	`)
+	const insertAsc = sourceDb.prepare(
+		'INSERT INTO kv_asc (ns, seq, raw, val) VALUES (?, ?, ?, ?)',
+	)
+	for (const ns of ['a', 'b']) {
+		for (const seq of [1, 2]) {
+			for (const b of [1, 2]) {
+				insertAsc.run(ns, seq, new Uint8Array([b, seq]), `${ns}-${seq}-${b}`)
+			}
+		}
+	}
+	const insertMixed = sourceDb.prepare(
+		'INSERT INTO kv_mixed (ns, rank, code, val) VALUES (?, ?, ?, ?)',
+	)
+	for (const [ns, rank, code, val] of [
+		['a', 10, 'alpha', '1'],
+		['a', 10, 'Beta', '2'],
+		['a', 5, 'gamma', '3'],
+		['b', 20, 'delta', '4'],
+		['b', 1, 'epsilon', '5'],
+	] as const) {
+		insertMixed.run(ns, rank, code, val)
+	}
+
+	const queries: Array<string> = []
+	const baseExec = createExec(sourceDb)
+	const trackedExec: StorageSqlExec = (query, ...params) => {
+		if (/^SELECT/i.test(query) && /FROM "(kv_asc|kv_mixed)"/.test(query)) {
+			queries.push(query)
+		}
+		return baseExec(query, ...params)
+	}
+
+	for (const table of ['kv_asc', 'kv_mixed']) {
+		let cursor: StorageSqlCursor = null
+		const seen: Array<Array<StorageSqlValue>> = []
+		let pages = 0
+		do {
+			const page = readStorageSqlRowsPage(trackedExec, {
+				table,
+				cursor,
+				pageSize: 2,
+			})
+			seen.push(...page.rows)
+			pages += 1
+			// Round-trip the continuation cursor through JSON like stage-storage does.
+			cursor =
+				page.nextCursor === null
+					? null
+					: (JSON.parse(JSON.stringify(page.nextCursor)) as StorageSqlCursor)
+		} while (cursor !== null)
+		expect(pages).toBeGreaterThan(2)
+		expect(seen).toHaveLength(table === 'kv_asc' ? 8 : 5)
+	}
+
+	expect(queries.length).toBeGreaterThan(4)
+	for (const query of queries) {
+		expect(query).not.toMatch(/\bOFFSET\b/i)
+	}
+
+	// Verify full copy produces identical rows on the target.
+	copyAll(createExec(sourceDb), targetDb, 2)
+	expect(
+		targetDb
+			.prepare('SELECT ns, seq, raw, val FROM kv_asc ORDER BY ns, seq, raw')
+			.all(),
+	).toEqual(
+		sourceDb
+			.prepare('SELECT ns, seq, raw, val FROM kv_asc ORDER BY ns, seq, raw')
+			.all(),
+	)
+	expect(
+		targetDb
+			.prepare(
+				'SELECT ns, rank, code, val FROM kv_mixed ORDER BY ns ASC, rank DESC, code COLLATE NOCASE ASC',
+			)
+			.all(),
+	).toEqual(
+		sourceDb
+			.prepare(
+				'SELECT ns, rank, code, val FROM kv_mixed ORDER BY ns ASC, rank DESC, code COLLATE NOCASE ASC',
+			)
+			.all(),
+	)
 })

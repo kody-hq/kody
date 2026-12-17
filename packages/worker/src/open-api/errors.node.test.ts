@@ -29,6 +29,10 @@ import {
 import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { RemoteRefNotConfirmedError } from '#worker/repo/remote-ref-not-confirmed-error.ts'
 import {
+	RepoChecksFailedError,
+	RepoChecksPlatformError,
+} from '#worker/repo/repo-checks-failed-error.ts'
+import {
 	ApiError,
 	apiErrorResponse,
 	computeLimitExceededMessage,
@@ -677,5 +681,44 @@ test('toApiError keeps a trigger refusal reason in details', () => {
 				'Subscription "email.message.received" runs only for a sender you approve.',
 			details: { code: 'email_approval_required' },
 		},
+	})
+})
+
+test('toApiError maps RepoChecksFailedError (live and RPC shapes) to 400 invalid_request while keeping RepoChecksPlatformError 500', () => {
+	const live = toApiError(
+		new RepoChecksFailedError('README.md is missing an Intent section.'),
+	)
+	expect(live).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: 'README.md is missing an Intent section.',
+	})
+
+	const rpcFlattened = toApiError(
+		new Error('RepoChecksFailedError: publish:bundle: unresolved import'),
+	)
+	expect(rpcFlattened).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: 'publish:bundle: unresolved import',
+	})
+
+	const wrapped = toApiError(
+		new Error('stub sync failed', {
+			cause: new RepoChecksFailedError('package.json invalid'),
+		}),
+	)
+	expect(wrapped).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: 'package.json invalid',
+	})
+
+	const platform = toApiError(
+		new RepoChecksPlatformError('Publish checks could not finish.'),
+	)
+	expect(platform).toMatchObject({
+		status: 500,
+		code: 'internal_error',
 	})
 })

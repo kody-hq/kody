@@ -31,6 +31,7 @@ import {
 } from '#worker/storage-estimate-error.ts'
 import { reportInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import type {
+	StorageSqlCursor,
 	StorageSqlRowsPage,
 	StorageSqlSchemaObject,
 	StorageSqlStagedTable,
@@ -239,7 +240,7 @@ export type StorageRunnerTransferStub = Pick<
 	exportSqlSchema: () => Promise<Array<StorageSqlSchemaObject>>
 	exportSqlRows: (payload: {
 		table: string
-		cursor: number | null
+		cursor: StorageSqlCursor
 		pageSize?: number
 	}) => Promise<StorageSqlRowsPage>
 	stageSqlRows: (

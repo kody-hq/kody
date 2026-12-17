@@ -72,7 +72,8 @@ export async function deletePackageSourceBranch(input: {
 	sourceId: string
 	ownerUserId: string
 	branch: string
-}) {
+	expectedOid?: string
+}): Promise<{ keptNewerCommits: boolean }> {
 	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (!source || source.user_id !== input.ownerUserId) {
 		throw new McpCallerError('Package merge source was not found.')
@@ -108,7 +109,12 @@ export async function deletePackageSourceBranch(input: {
 		token,
 		prefix: remoteRef,
 	})
-	if (!refs.some((entry) => entry.ref === remoteRef)) return
+	const existing = refs.find((entry) => entry.ref === remoteRef)
+	if (!existing) return { keptNewerCommits: false }
+	if (input.expectedOid && existing.oid !== input.expectedOid) {
+		return { keptNewerCommits: true }
+	}
+	let keptNewerCommits = false
 	await withDeadline(
 		{ label: 'git.clone', timeoutMs: outboundTimeoutMs.git },
 		() =>
@@ -136,11 +142,21 @@ export async function deletePackageSourceBranch(input: {
 				ref: info.defaultBranch || 'main',
 				remoteRef,
 				delete: true,
+				...(input.expectedOid
+					? {
+							onPrePush({ remoteRef: liveRef }) {
+								if (liveRef.oid === input.expectedOid) return true
+								keptNewerCommits = liveRef.oid !== '0'.repeat(40)
+								return false
+							},
+						}
+					: {}),
 				onAuth() {
 					return auth
 				},
 			}),
 	)
+	return { keptNewerCommits }
 }
 
 type Publish = (input: {
@@ -236,6 +252,70 @@ export async function runPackageMergeEngine(input: {
 		token,
 		ref: topicRef,
 	})
+
+	// Reconcile when a prior merge attempt already landed the requested commit
+	// on the default branch and published it, so retries do not republish or
+	// time out again.
+	if (
+		currentBaseCommit !== null &&
+		source.published_commit === currentBaseCommit &&
+		(currentBaseCommit === candidateCommit ||
+			currentBaseCommit === request.expectedHeadCommit)
+	) {
+		const requestResolved = await resolvePackageMergeRequest(input.env.APP_DB, {
+			id: request.requestId,
+			packageId: request.packageId,
+			ownerUserId: request.ownerUserId,
+			status: 'merged',
+			resolvedByUserId: request.mergerUserId,
+			mergedCommit: currentBaseCommit,
+			...(request.expectedBaseCommit !== currentBaseCommit
+				? { baseCommit: request.expectedBaseCommit }
+				: {}),
+		})
+		if (!requestResolved) {
+			throw new Error(
+				'Merge request could not be resolved after publishing; its topic branch was kept.',
+			)
+		}
+		let branchKeptNewerCommits =
+			currentBranchCommit !== null &&
+			currentBranchCommit !== request.expectedHeadCommit
+		if (currentBranchCommit === request.expectedHeadCommit) {
+			try {
+				const cleanup = await deletePackageSourceBranch({
+					env: input.env,
+					sourceId: request.sourceId,
+					ownerUserId: request.ownerUserId,
+					branch: request.branch,
+					expectedOid: request.expectedHeadCommit,
+				})
+				branchKeptNewerCommits = cleanup.keptNewerCommits
+			} catch (error) {
+				reportHandledError('merge-request-branch-cleanup', error)
+			}
+		}
+		if (candidateCommit) {
+			try {
+				await deletePackageSourceBranch({
+					env: input.env,
+					sourceId: request.sourceId,
+					ownerUserId: request.ownerUserId,
+					branch: hiddenBranch,
+				})
+			} catch (error) {
+				reportHandledError('merge-request-candidate-cleanup', error)
+			}
+		}
+		return {
+			status: 'merged',
+			merged_commit: currentBaseCommit,
+			published_commit: currentBaseCommit,
+			...(branchKeptNewerCommits
+				? { branch_kept_newer_commits: true as const }
+				: {}),
+		}
+	}
 
 	if (
 		!candidateCommit &&

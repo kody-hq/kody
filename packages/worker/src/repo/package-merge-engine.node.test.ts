@@ -728,3 +728,78 @@ test('a locked retry that fails checks after main took the candidate keeps the r
 	expect(result.status).toBe('checks_failed')
 	expect(mockModule.refs.get('refs/heads/kody/merge/mr-1')).toBe('merge-1')
 })
+
+test('reconciles without republishing when default branch and release already serve the requested head commit', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'head-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'head-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'head-1',
+		},
+		publish,
+	})
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'head-1',
+		published_commit: 'head-1',
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			id: 'mr-1',
+			status: 'merged',
+			mergedCommit: 'head-1',
+		}),
+	)
+	expect(mockModule.refs.has('refs/heads/agent/change')).toBe(false)
+})
+
+test('reconciles without republishing when default branch and release already serve the merge candidate and keeps newer topic commits', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish,
+	})
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+		branch_kept_newer_commits: true,
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			id: 'mr-1',
+			status: 'merged',
+			mergedCommit: 'merge-1',
+			baseCommit: 'base-1',
+		}),
+	)
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
+	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+})

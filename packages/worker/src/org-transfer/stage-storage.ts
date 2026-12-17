@@ -10,7 +10,10 @@ import {
 	type StorageCopyResult,
 } from './storage-copy.ts'
 import type { OrgTransferJobUndo } from './staging-journal.ts'
-import { orgTransferSqlRowsPerPage } from '#worker/storage-runner-sql-dump.ts'
+import {
+	orgTransferSqlRowsPerPage,
+	type StorageSqlCursor,
+} from '#worker/storage-runner-sql-dump.ts'
 
 export type OrgTransferStorageManifest = {
 	from: OwnerId
@@ -166,7 +169,7 @@ export async function verifyStagedOrgTransferStorage(
 			kvCursor = page.next
 		} while (kvCursor !== null)
 		for (const table of schema.tables) {
-			let cursor: number | null = null
+			let cursor: StorageSqlCursor = null
 			do {
 				const page = await checkPage({ kind: 'sql', table, cursor })
 				if (page.kind !== 'sql')
@@ -186,7 +189,7 @@ export async function verifyStagedOrgTransferStorage(
 type PageRequest =
 	| { phase: 'kv'; cursor: string | null }
 	| { phase: 'tables' }
-	| { phase: 'sql'; tableIndex: number; cursor: number | null }
+	| { phase: 'sql'; tableIndex: number; cursor: StorageSqlCursor }
 	| { phase: 'finish' }
 
 function bucketStubs(bucket: Bucket) {
