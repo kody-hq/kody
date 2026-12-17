@@ -18,7 +18,11 @@ import {
 	parsePacedD1NightManifest,
 	parsePacedD1ProgressCursor,
 } from '@kody-internal/shared/backup-d1-paced.ts'
-import { sha256HexOfText } from '@kody-internal/shared/backup-d1-paced-encode.ts'
+import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
+import {
+	parsePacedD1DataLine,
+	sha256HexOfText,
+} from '@kody-internal/shared/backup-d1-paced-encode.ts'
 import type { DrBackupS3Client } from '#worker/dr/backup-s3.ts'
 import {
 	d1PacedBackupPartMaxBytes,
@@ -629,6 +633,96 @@ test('delta night reuses previous staging manifest and index', async () => {
 			(manifest.tables.items?.deletes ?? 0),
 	).toBeGreaterThan(0)
 })
+
+test.each(['rowid', 'primary'] as const)(
+	'delta resumes through gap and trailing deletes with a %s cursor',
+	async (kind) => {
+		const { client } = createMemoryS3()
+		const sqlite = new DatabaseSync(':memory:')
+		sqlite.exec(
+			`CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL)${kind === 'primary' ? ' WITHOUT ROWID' : ''}`,
+		)
+		sqlite.exec(`WITH RECURSIVE ids(id) AS (
+		SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 180
+	) INSERT INTO items SELECT id, 'body' FROM ids`)
+		const env = createEnv({ APP_DB: createAppD1(sqlite) })
+		const baseDay = '2026-10-23'
+		const deltaDay = '2026-10-24'
+		const run = (date: string, time: string, partMaxBytes?: number) =>
+			runD1PacedBackupTick({
+				env,
+				now: new Date(`${date}T${time}:00.000Z`),
+				s3: client,
+				partMaxBytes,
+				walkerOpts: fastWalker,
+			})
+		expect((await run(baseDay, '01:00')).manifestsWritten).toBe(1)
+		sqlite.exec(
+			"DELETE FROM items WHERE id <> 70; UPDATE items SET body = 'changed'",
+		)
+
+		const partMaxBytes = 128
+		const progressKey = pacedD1StagingProgressKey(deltaDay, 'kody')
+		const originalPut = client.put.bind(client)
+		let crashAt: 'gap' | 'tail' | null = 'gap'
+		client.put = async (key, body, options) => {
+			const result = await originalPut(key, body, options)
+			if (key === progressKey && typeof body === 'string' && crashAt) {
+				const progress = parsePacedD1ProgressCursor(JSON.parse(body))
+				const deletes = progress.partialDeletes
+				if (
+					progress.currentTable === 'items' &&
+					(crashAt === 'gap'
+						? deletes > 0 && deletes < 69
+						: deletes > 69 && deletes < 179)
+				) {
+					throw new Error('simulated crash after delete checkpoint')
+				}
+			}
+			return result
+		}
+		await expect(run(deltaDay, '01:00', partMaxBytes)).rejects.toThrow(
+			'paced D1 walk failed',
+		)
+		crashAt = 'tail'
+		await expect(run(deltaDay, '01:05', partMaxBytes)).rejects.toThrow(
+			'paced D1 walk failed',
+		)
+		crashAt = null
+		expect((await run(deltaDay, '01:10', partMaxBytes)).manifestsWritten).toBe(
+			1,
+		)
+
+		const read = async (key: string) => (await client.getText(key))!.text
+		const manifest = parsePacedD1NightManifest(
+			JSON.parse(await read(pacedD1StagingManifestKey(deltaDay, 'kody'))),
+		)
+		expect(manifest.tables.items).toMatchObject({
+			mode: 'delta',
+			count: 1,
+			upserts: 1,
+			deletes: 179,
+		})
+		const pointer = parsePacedD1PartsPointer(
+			await read(pacedD1StagingDataKey(deltaDay, 'kody', 'items')),
+		)!
+		expect(pointer.partCount).toBeGreaterThan(2)
+		const rows = []
+		for (let part = 0; part < pointer.partCount; part++) {
+			const data = await read(
+				pacedD1StagingDataPartKey(deltaDay, 'kody', 'items', part),
+			)
+			const index = await read(
+				pacedD1StagingIndexPartKey(deltaDay, 'kody', 'items', part),
+			)
+			expect(encode(data + index).byteLength).toBeLessThan(partMaxBytes + 128)
+			rows.push(...data.split('\n').filter(Boolean).map(parsePacedD1DataLine))
+		}
+		expect(rows.map(({ kind, k }) => [kind, k])).toEqual(
+			Array.from({ length: 180 }, (_, i) => [i === 69 ? 'U' : 'D', [i + 1]]),
+		)
+	},
+)
 
 test('delta resume seeks the previous index part instead of rereading from part 0', async () => {
 	const { client, objects } = createMemoryS3()
