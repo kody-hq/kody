@@ -3700,7 +3700,7 @@
 			"export type StorageSqlCursor = number | {\n    key: Array<StorageSqlKeyValue>;\n} | null; /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlKeyValue */"
 		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlKeyValue": [
-			"export type StorageSqlKeyValue = {\n    kind: 'null';\n} | {\n    kind: 'int64';\n    value: string;\n} | {\n    kind: 'nonfinite';\n    value: 'Infinity' | '-Infinity';\n} | {\n    kind: 'number';\n    value: number;\n} | {\n    kind: 'string';\n    value: string;\n} | {\n    kind: 'blob';\n    base64: string;\n};"
+			"type StorageSqlKeyValue = {\n    kind: 'null';\n} | {\n    kind: 'int64';\n    value: string;\n} | {\n    kind: 'nonfinite';\n    value: 'Infinity' | '-Infinity';\n} | {\n    kind: 'number';\n    value: number;\n} | {\n    kind: 'string';\n    value: string;\n} | {\n    kind: 'blob';\n    base64: string;\n};"
 		],
 		"packages/worker/src/storage-runner-sql-dump.ts:StorageSqlRowsPage": [
 			"export type StorageSqlRowsPage = {\n    columns: Array<string>;\n    rows: Array<Array<StorageSqlValue>>;\n    rowids: Array<number> | null;\n    nextCursor: StorageSqlCursor;\n}; /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlCursor */"
