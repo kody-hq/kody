@@ -7,10 +7,14 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 	const host = new URL(origin).hostname
 	const name = '__Host-kody_session'
 	let account
+	let verified = false
+	let revision = 0
 	let queue = Promise.resolve()
 	function refresh(cookieChanged) {
+		revision++
 		queue = queue
 			.then(async () => {
+				verified = false
 				let next
 				try {
 					const cookies = await session.cookies.get({ url: origin, name })
@@ -23,6 +27,7 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 				}
 				if (cookieChanged && account !== next) await changed()
 				account = next
+				verified = true
 			})
 			.catch(failed)
 		return queue
@@ -55,7 +60,19 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 		)
 			void refresh(true)
 	})
-	return refresh(false)
+	return {
+		ready: refresh(false),
+		async withVerifiedAccount(issue) {
+			const expectedRevision = revision
+			await queue
+			if (expectedRevision !== revision || !verified || !account)
+				throw new Error('Could not verify the active Kody account.')
+			const grant = await issue(account)
+			if (expectedRevision !== revision)
+				throw new Error('The Kody session changed during package app sign-in.')
+			return grant
+		},
+	}
 }
 
 function post(data, options = {}) {
@@ -70,12 +87,15 @@ function post(data, options = {}) {
 	}
 }
 
-async function requestPackageAppGrant(session, origin, challenge) {
+async function requestPackageAppGrant(session, origin, challenge, accountId) {
 	if (typeof challenge !== 'string' || !secretPattern.test(challenge))
 		throw new Error('Invalid package app sign-in challenge.')
 	const response = await session.fetch(
 		`${origin}/desktop/session`,
-		post({ kind: 'package-app-grant', challenge }, { credentials: 'include' }),
+		post(
+			{ kind: 'package-app-grant', challenge, accountId },
+			{ credentials: 'include' },
+		),
 	)
 	if (!response.ok) throw new Error('Sign in to Kody to open this app.')
 	const result = await response.json()
@@ -84,17 +104,30 @@ async function requestPackageAppGrant(session, origin, challenge) {
 	return result.code
 }
 
-async function signInPackageApp({ origin, requestGrant, session, fetch }) {
+async function signInPackageApp({
+	origin,
+	requestGrant,
+	session,
+	fetch,
+	signal,
+}) {
 	const verifier = randomBytes(32).toString('base64url')
 	const challenge = createHash('sha256').update(verifier).digest('base64url')
-	const code = await requestGrant(challenge)
+	signal?.throwIfAborted()
+	const code = await requestGrant(challenge, signal)
+	signal?.throwIfAborted()
 	if (typeof code !== 'string' || !secretPattern.test(code))
 		throw new Error('Invalid package app sign-in code.')
 	const response = await fetch(
 		`${origin}/desktop/session`,
 		post(
 			{ kind: 'package-app-session', code, verifier },
-			{ credentials: 'omit' },
+			{
+				credentials: 'omit',
+				...(signal && {
+					signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+				}),
+			},
 		),
 	)
 	if (response.status !== 204)
@@ -105,6 +138,7 @@ async function signInPackageApp({ origin, requestGrant, session, fetch }) {
 	)
 	if (!cookie.maxAge || cookie.maxAge <= 0)
 		throw new Error('The package app sign-in expired.')
+	signal?.throwIfAborted()
 	await session.cookies.set({
 		url: origin,
 		name: cookie.name,

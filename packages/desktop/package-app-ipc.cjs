@@ -114,7 +114,7 @@ async function startPackageAppBroker({ userData, fs, accept }) {
 			peer.handle(() => {
 				throw new Error('Package app is connecting.')
 			})
-			return accept(input.identity, peer)
+			return accept(input.identity, peer, input.launchToken)
 		})
 	})
 	const discovery = rendezvous(userData)
@@ -147,7 +147,13 @@ async function startPackageAppBroker({ userData, fs, accept }) {
 		})())
 }
 
-async function connectPackageAppBroker({ userData, fs, identity, handle }) {
+async function connectPackageAppBroker({
+	userData,
+	fs,
+	identity,
+	handle,
+	launchToken,
+}) {
 	const discovery = rendezvous(userData)
 	const info = await fs.lstat(discovery)
 	if (!info.isFile() || (info.mode & 0o077) !== 0)
@@ -163,7 +169,11 @@ async function connectPackageAppBroker({ userData, fs, identity, handle }) {
 	const peer = channel(createConnection(data.address))
 	peer.handle(handle)
 	try {
-		const value = await peer.request('connect', { key: data.key, identity })
+		const value = await peer.request('connect', {
+			key: data.key,
+			identity,
+			launchToken,
+		})
 		return { peer, value }
 	} catch (error) {
 		peer.close()
@@ -171,4 +181,4 @@ async function connectPackageAppBroker({ userData, fs, identity, handle }) {
 	}
 }
 
-module.exports = { connectPackageAppBroker, startPackageAppBroker }
+module.exports = { connectPackageAppBroker, maxMessage, startPackageAppBroker }

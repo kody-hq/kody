@@ -19,7 +19,8 @@ test('the helper supplies only a challenge over IPC and sets only the redeemed s
 			assert.equal(request.credentials, 'include')
 			const body = JSON.parse(request.body)
 			assert.equal(body.kind, 'package-app-grant')
-			assert.deepEqual(Object.keys(body), ['kind', 'challenge'])
+			assert.deepEqual(Object.keys(body), ['kind', 'challenge', 'accountId'])
+			assert.equal(body.accountId, 'account-a')
 			issuedChallenge = body.challenge
 			return Response.json({ code })
 		},
@@ -27,7 +28,7 @@ test('the helper supplies only a challenge over IPC and sets only the redeemed s
 	await signInPackageApp({
 		origin,
 		requestGrant: (challenge) =>
-			requestPackageAppGrant(hostSession, origin, challenge),
+			requestPackageAppGrant(hostSession, origin, challenge, 'account-a'),
 		session: {
 			cookies: {
 				set: (cookie) => {
@@ -86,7 +87,7 @@ test('cookie renewal keeps helpers open, but account switch and sign-out stop th
 		origin,
 		() => stops++,
 		(error) => failed.push(error),
-	)
+	).ready
 
 	const changed = async (cause, removed) => {
 		cookies.emit('changed', null, cookie, cause, removed)
@@ -120,7 +121,7 @@ test('a cookie change stops helpers when the account lookup fails or is ambiguou
 		'https://example.test',
 		() => stops++,
 		(error) => failed.push(error),
-	)
+	).ready
 
 	const replaceCookie = async () => {
 		cookies.emit('changed', null, cookie, 'overwrite', true)
@@ -147,4 +148,49 @@ test('a cookie change stops helpers when the account lookup fails or is ambiguou
 	await replaceCookie()
 	assert.equal(stops, failedLookups.length)
 	assert.equal(failed.length, failedLookups.length)
+})
+
+test('grants wait for account verification and are discarded when the cookie changes during issuance', async () => {
+	const cookie = { name: '__Host-kody_session', domain: 'example.test' }
+	const cookies = new EventEmitter()
+	cookies.get = async () => [cookie]
+	let account = Promise.resolve('account-a')
+	let stops = 0
+	const watcher = watchPackageAppAccount(
+		{
+			cookies,
+			fetch: async () =>
+				Response.json({ ok: true, activeAccountId: await account }),
+		},
+		'https://example.test',
+		() => stops++,
+		assert.fail,
+	)
+	await watcher.ready
+	const lookup = Promise.withResolvers()
+	account = lookup.promise
+	cookies.emit('changed', null, cookie, 'explicit', false)
+	let issued = false
+	const next = watcher.withVerifiedAccount((id) => {
+		issued = true
+		assert.equal(stops, 1)
+		return id
+	})
+	await new Promise(setImmediate)
+	assert.equal(issued, false)
+	lookup.resolve('account-b')
+	assert.equal(await next, 'account-b')
+	const pending = Promise.withResolvers()
+	const issuing = Promise.withResolvers()
+	const stale = watcher.withVerifiedAccount((id) => {
+		assert.equal(id, 'account-b')
+		issuing.resolve()
+		return pending.promise
+	})
+	await issuing.promise
+	cookies.emit('changed', null, cookie, 'explicit', false)
+	pending.resolve('stale grant')
+	await assert.rejects(stale, /session changed/)
+	assert.equal(await watcher.withVerifiedAccount((id) => id), 'account-b')
+	assert.equal(stops, 1)
 })

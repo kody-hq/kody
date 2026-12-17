@@ -1,11 +1,9 @@
+const { addAbortListener } = require('node:events')
 const { dirname, join } = require('node:path')
 const { openInBrowser } = require('./app-links.cjs')
 const { appOrigin } = require('./navigation.cjs')
 const { preflightMacHelper } = require('./package-app-mac.cjs')
-const {
-	packageAppKey,
-	parsePackageAppLink,
-} = require('./package-app-links.cjs')
+const { parsePackageAppLink } = require('./package-app-links.cjs')
 const {
 	brokerLaunchArgument,
 	connectNativeHelper,
@@ -64,7 +62,8 @@ async function startPackageAppHelper({
 	let stopping = false
 	let open = Promise.resolve()
 	let ready = false
-	let focusRequested = !process.argv.includes(brokerLaunchArgument)
+	const brokerArg = process.argv.indexOf(brokerLaunchArgument)
+	let focusRequested = brokerArg < 0
 	let finishStarting
 	const started = new Promise((resolve) => {
 		finishStarting = resolve
@@ -114,8 +113,41 @@ async function startPackageAppHelper({
 	await app.whenReady()
 	const appSession = session.fromPartition('persist:kody')
 	const clearAuth = () => appSession.clearStorageData({ storages: ['cookies'] })
+	const signIn = new AbortController()
 	let signingIn
+	let shuttingDown
+	function shutdown() {
+		stopping = true
+		signIn.abort()
+		return (shuttingDown ??= (async () => {
+			try {
+				await signingIn
+				await clearAuth()
+			} finally {
+				setImmediate(() => app.quit())
+			}
+		})())
+	}
+	function launch(launch) {
+		const { install, ...options } = launch
+		if (install) {
+			record = { ...record, ...install }
+			app.setName(record.name)
+		}
+		return apps.openNativeApp(record, options)
+	}
 	const request = (method, input) => peer.request(method, input)
+	async function requestGrant(challenge, signal) {
+		let abort
+		const canceled = new Promise((_, reject) => {
+			abort = addAbortListener(signal, () => reject(signal.reason))
+		})
+		try {
+			return await Promise.race([request('grant', challenge), canceled])
+		} finally {
+			abort[Symbol.dispose]()
+		}
+	}
 	const send = (method, input) =>
 		void request(method, input).catch((error) =>
 			console.warn(`Package app settings could not be saved: ${error.message}`),
@@ -210,7 +242,15 @@ async function startPackageAppHelper({
 		async remoteRename(name) {
 			const renamed = await request('rename', name)
 			if (renamed) {
-				record = renamed
+				const { name, nameFromWebManifest, launcherVersion, launcherFileName } =
+					renamed
+				record = {
+					...record,
+					name,
+					nameFromWebManifest,
+					launcherVersion,
+					launcherFileName,
+				}
 				app.setName(renamed.name)
 			}
 			updateMenu()
@@ -241,27 +281,18 @@ async function startPackageAppHelper({
 		userData,
 		app: installed,
 		host: marker.host,
+		launchToken:
+			brokerArg < 0 ? undefined : (process.argv[brokerArg + 1] ?? ''),
 		async handle(method, input) {
-			if (method === 'stop') {
-				stopping = true
-				await signingIn
-				await clearAuth()
-				setImmediate(() => app.quit())
-				return
-			}
-			if (
-				method !== 'open' ||
-				packageAppKey(input.app.owner, input.app.packageName) !==
-					packageAppKey(link.owner, link.packageName)
-			)
+			if (method === 'stop') return shutdown()
+			if (method !== 'open' || stopping)
 				throw new Error('Invalid package app request.')
 			open = open
 				.catch(() => {})
 				.then(async () => {
 					await started
-					if (stopping) return
-					record = input.app
-					await apps.openNativeApp(record, input.launch)
+					if (stopping) throw new Error('The package app is stopping.')
+					await launch(input)
 				})
 			return open
 		},
@@ -270,34 +301,40 @@ async function startPackageAppHelper({
 	record = connected.value
 	app.setName(record.name)
 	peer.onClose(() => {
-		stopping = true
-		void Promise.resolve(signingIn)
-			.then(clearAuth)
-			.finally(() => app.quit())
-			.catch(() => {})
+		void shutdown().catch((error) => console.warn(error.message))
 	})
 	app.on('will-quit', () => peer.close())
-	await clearAuth()
-	signingIn = signInPackageApp({
-		origin: appOrigin,
-		requestGrant: (challenge) => request('grant', challenge),
-		session: appSession,
-		fetch: globalThis.fetch,
-	}).catch(() => {
-		// Public apps still work signed out. Private apps show the normal retry UI.
-	})
-	await signingIn
-	if (stopping) return
-	const launches = await request('launches')
 	try {
+		await clearAuth()
+		if (stopping) return
+		signingIn = signInPackageApp({
+			origin: appOrigin,
+			requestGrant,
+			session: appSession,
+			fetch: globalThis.fetch,
+			signal: signIn.signal,
+		}).catch(() => {
+			// Public apps still work signed out. Private apps show the normal retry UI.
+		})
+		await signingIn
+		if (stopping) return
+		const launches = []
+		for (
+			let next = await request('launches');
+			next && !stopping;
+			next = await request('launches', true)
+		)
+			launches.push(next)
 		if (stopping) return
 		await apps.openNativeApp(record, {
 			path: '/',
 			hidden: true,
 			background: true,
 		})
-		for (const launch of launches.length ? launches : [{ path: '/' }])
-			await apps.openNativeApp(record, launch)
+		for (const next of launches.length ? launches : [{ path: '/' }]) {
+			if (stopping) return
+			await launch(next)
+		}
 		ready = true
 		if (
 			!stopping &&

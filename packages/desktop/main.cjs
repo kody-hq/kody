@@ -198,18 +198,29 @@ function installedApps() {
 			store,
 			prepare: ({ owner, packageName }) =>
 				packageApps.prepareNativeLauncher(owner, packageName),
-			grant: async (challenge) => {
-				await accountReady
-				return requestPackageAppGrant(kodySession, appOrigin, challenge)
-			},
+			grant: (challenge, connected) =>
+				accountWatcher.withVerifiedAccount(async (accountId) => {
+					if (!connected()) throw new Error('This package app is not running.')
+					return requestPackageAppGrant(
+						kodySession,
+						appOrigin,
+						challenge,
+						accountId,
+					)
+				}),
 			rename: ({ owner, packageName }, name) =>
 				packageApps.renameNativeLauncher(owner, packageName, name),
 			uninstall: (record) => packageApps.uninstall(record),
+			uninstallFailed: (record, error) =>
+				dialog.showErrorBox(
+					`Could not uninstall ${record.name}`,
+					error.message,
+				),
 			loginChanged: () => packageApps.updateStartAtLogin(),
 			failed: (error) =>
 				console.warn(`Kody could not route a package app: ${error.message}`),
 		})
-		const accountReady = watchPackageAppAccount(
+		const accountWatcher = watchPackageAppAccount(
 			kodySession,
 			appOrigin,
 			() => nativeHost.stopAll(),
@@ -1159,7 +1170,11 @@ else {
 		event.preventDefault()
 		quitting = true
 		updates?.stop()
-		void Promise.resolve(nativeHost?.close())
+		void Promise.resolve()
+			.then(() => nativeHost?.close())
+			.catch((error) =>
+				console.warn(`Could not stop package apps: ${error.message}`),
+			)
 			.then(() =>
 				finishQuit({ runner, updates, app, restart: restartForUpdate }),
 			)
@@ -1201,7 +1216,13 @@ else {
 			configurePermissions(appSession)
 			loadState()
 			installedApps()
-			if (nativeHost) await nativeHost.start()
+			void nativeHost
+				?.start()
+				.catch((error) =>
+					console.warn(
+						`Could not start the package app broker: ${error.message}`,
+					),
+				)
 			void packageApps.migrateLaunchers()
 			presence.start()
 			updateMenu()
