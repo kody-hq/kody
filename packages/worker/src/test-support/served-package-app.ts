@@ -113,6 +113,7 @@ async function ensureSchema() {
 
 export async function setupServedPackageApp(input: {
 	appSource: string
+	moduleExports?: Record<string, string>
 	prewarm?: boolean
 	kodyId?: string
 	capabilities?: Array<string>
@@ -220,7 +221,12 @@ export async function setupServedPackageApp(input: {
 	const sourceFiles = {
 		'package.json': JSON.stringify({
 			name: savedPackage.name,
-			exports: {},
+			exports: Object.fromEntries(
+				Object.keys(input.moduleExports ?? {}).map((name) => [
+					'./' + name,
+					'./src/' + name + '.ts',
+				]),
+			),
 			kody: {
 				id: savedPackage.kodyId,
 				description: 'Visitor app',
@@ -234,6 +240,12 @@ export async function setupServedPackageApp(input: {
 			},
 		}),
 		'src/app.ts': input.appSource,
+		...Object.fromEntries(
+			Object.entries(input.moduleExports ?? {}).map(([name, source]) => [
+				'src/' + name + '.ts',
+				source,
+			]),
+		),
 	}
 	await persistPublishedSourceSnapshot({
 		env,
@@ -323,6 +335,8 @@ export async function setupServedPackageApp(input: {
 		appSlug,
 		packageId: savedPackage.id,
 		savedPackage,
+		source,
+		sourceFiles,
 		fetchApp,
 		serve,
 	}
