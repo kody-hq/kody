@@ -278,11 +278,9 @@ test.each([
 	['test-node', 'NODE_TEST_SHARD'],
 	['test-workers', 'WORKERS_TEST_SHARD'],
 	['test-e2e', 'E2E_SHARD'],
-])(
-	'%s hashes its shard separately from local unsharded runs',
-	async (target, env) => {
-		expect(includesEnvInput(await getWorkerDeclaredInputs(target), env)).toBe(
-			true,
-		)
-	},
-)
+	['test-e2e', 'VITE_KODY_PERF_PROBE'],
+])('%s includes %s in its cache key', async (target, env) => {
+	expect(includesEnvInput(await getWorkerDeclaredInputs(target), env)).toBe(
+		true,
+	)
+})

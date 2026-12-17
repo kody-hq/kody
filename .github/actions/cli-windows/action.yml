@@ -20,6 +20,14 @@ runs:
       shell: bash
       run: npm run test:windows -w @kodycodes/cli
 
+    # test:windows already covers keyring and the host process manager.
+    - name: 🧪 Host commands through a real daemon and workerd
+      shell: bash
+      working-directory: packages/cli
+      run: >-
+        ../../node_modules/.bin/tsx --test --test-name-pattern="commands on runs
+        a real" test/execution-context.test.ts
+
     - name: Desktop Windows tests
       shell: bash
       run: npm run test:windows -w @kodycodes/desktop

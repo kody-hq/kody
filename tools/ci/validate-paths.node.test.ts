@@ -23,8 +23,8 @@ test.each([
 	['patches/vite+1.0.0.patch', true, true],
 	['package-lock.json', true, true],
 ] as const)(
-	'selects Windows and dev-runtime lanes for %s',
-	(path, windows, dev_runtime) => {
-		expect(prPlatformLanes([path])).toEqual({ windows, dev_runtime })
+	'selects native host and dev-runtime lanes for %s',
+	(path, native, dev_runtime) => {
+		expect(prPlatformLanes([path])).toEqual({ native, dev_runtime })
 	},
 )

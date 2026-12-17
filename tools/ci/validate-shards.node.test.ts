@@ -1,333 +1,546 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { expect, test } from 'vitest'
+import { parse } from 'yaml'
+import { unitJobResult } from './run-unit-job.ts'
+import { classifyValidateNeeds, type Needs } from './validate-gate-verdict.ts'
 
-const workflow = readFileSync(
-	new URL('../../.github/workflows/validate.yml', import.meta.url),
-	'utf8',
+type Step = {
+	name?: string
+	id?: string
+	run?: string
+	uses?: string
+	if?: string
+	env?: Record<string, string>
+	with?: Record<string, unknown>
+}
+type Job = {
+	needs?: string | Array<string>
+	if?: string
+	uses?: string
+	permissions?: Record<string, string>
+	env?: Record<string, string>
+	outputs?: Record<string, string>
+	steps: Array<Step>
+	strategy?: {
+		'fail-fast': boolean
+		matrix: { shard: Array<number> | string }
+	}
+	'runs-on': string
+}
+
+function unitShards(job: Job) {
+	const shards = job.strategy?.matrix.shard
+	if (!Array.isArray(shards)) throw new Error('Expected a static unit matrix')
+	return shards
+}
+
+function workflow(name: string) {
+	const source = readFileSync(
+		new URL(`../../.github/workflows/${name}.yml`, import.meta.url),
+		'utf8',
+	)
+	return parse(source) as {
+		jobs: Record<string, Job>
+		on: Record<string, unknown>
+		permissions: Record<string, string>
+	}
+}
+
+const { jobs } = workflow('validate')
+
+// Evaluate the checked-in conditions with GitHub's expression engine.
+// These scenarios all describe a live, non-cancelled run.
+function evaluate(source: string, context: Record<string, unknown>) {
+	const functions = ['always', 'cancelled', 'failure'].map((name) => ({
+		name,
+		minArgs: 0,
+		maxArgs: 0,
+		call: () => new data.BooleanData(name === 'always'),
+	}))
+	const expression = source.replace(/^\$\{\{|\}\}$/g, '')
+	const { tokens } = new Lexer(expression).lex()
+	const tree = new Parser(tokens, Object.keys(context), functions).parse()
+	const result = new Evaluator(
+		tree,
+		JSON.parse(JSON.stringify(context), data.reviver),
+		new Map(functions.map((f) => [f.name, f])),
+	).evaluate()
+	return JSON.parse(JSON.stringify(result, data.replacer)) as unknown
+}
+
+test.each([
+	['pass', 'pass', []],
+	['timeout', 'pass', [1]],
+	['pass', 'timeout', [2]],
+	['timeout', 'timeout', [1, 2]],
+	['fail', 'timeout', []],
+] as const)(
+	'Workers results %s and %s request only the necessary retry runners',
+	(outcome_1, outcome_2, expected) => {
+		const result = outcome_1 === 'fail' ? 'failure' : 'success'
+		const context = {
+			needs: { workers: { result, outputs: { outcome_1, outcome_2 } } },
+		}
+		const retry = jobs.workers_retry!
+		const matrix = retry.strategy!.matrix.shard
+		const shards = evaluate(retry.if!, context)
+			? evaluate(String(matrix), context)
+			: []
+		expect(shards).toEqual(expected)
+	},
+)
+
+test('switching a PR to draft cancels stale runs, and marking it ready restarts them', () => {
+	for (const name of ['validate', 'desktop-binaries']) {
+		expect(workflow(name).on.pull_request).toMatchObject({
+			types: expect.arrayContaining(['converted_to_draft', 'ready_for_review']),
+		})
+	}
+	const { plan, build } = workflow('desktop-binaries').jobs
+	for (const draft of [true, false]) {
+		const github = {
+			event_name: 'pull_request',
+			event: { pull_request: { draft } },
+		}
+		expect(evaluate(plan!.if!, { github })).toBe(!draft)
+	}
+	for (const unchanged of [undefined, 'false', 'true']) {
+		const needs = { plan: { outputs: { unchanged } } }
+		expect(evaluate(build!.if!, { needs })).toBe(unchanged !== 'true')
+	}
+})
+
+test.each(['desktop-binaries-watch', 'desktop-release-watch'])(
+	'%s handles each failed retry on its own completion event',
+	(name) => {
+		const { watch } = workflow(name).jobs
+		const bot = 'github-actions[bot]'
+		const release = name === 'desktop-release-watch'
+		function selected(
+			conclusion: string,
+			run_attempt: number,
+			login = bot,
+			head_branch = 'main',
+		) {
+			const workflow_run = {
+				conclusion,
+				run_attempt,
+				head_branch,
+				triggering_actor: { login },
+			}
+			return evaluate(watch!.if!, { github: { event: { workflow_run } } })
+		}
+		expect(selected('failure', 1, 'author')).toBe(true)
+		expect(selected('failure', 1)).toBe(false)
+		expect(selected('failure', 2)).toBe(true)
+		expect(selected('cancelled', 3)).toBe(true)
+		expect(selected('failure', 4)).toBe(true)
+		expect(selected('success', 2)).toBe(false)
+		expect(selected('failure', 2, bot, 'feature')).toBe(!release)
+		expect(selected('cancelled', 1, 'author')).toBe(!release)
+		const step = watch!.steps.find((s) =>
+			s.run?.endsWith('/release-runner-watch.cjs'),
+		)
+		expect(step?.env).toMatchObject({
+			WATCHED_RUN_ID: '${{ github.event.workflow_run.id }}',
+			WATCHED_ATTEMPT: '${{ github.event.workflow_run.run_attempt }}',
+		})
+	},
+)
+
+const linux = ['static', 'checks', 'node', 'workers', 'e2e', 'ui_verify', 'cli']
+const full = [...linux, 'host_commands_macos', 'cli_windows']
+test.each([
+	['pull_request', true, {}, []],
+	['pull_request', false, { native: 'false' }, linux],
+	['pull_request', false, {}, full],
+	['pull_request', false, { native: 'true' }, full],
+	['schedule', false, {}, full],
+	['push', false, { skip: 'true' }, []],
+	['push', false, { skip: 'false' }, [...linux, 'cli_windows']],
+] as const)(
+	'selects runners for %s with draft=%s and outputs %j',
+	(event, draft, outputs, expected) => {
+		const github = {
+			event_name: event,
+			ref: event === 'pull_request' ? 'refs/pull/1/merge' : 'refs/heads/main',
+			event: { pull_request: { draft } },
+		}
+		const lookup = evaluate(jobs.tested_tree!.if!, { github })
+		expect(lookup).toBe(!draft && event !== 'schedule')
+		const inputs = { nightly: event === 'schedule' }
+		const needs = {
+			tested_tree: { result: lookup ? 'success' : 'skipped', outputs },
+		}
+		const requested = Object.entries(jobs)
+			.filter(
+				([, job]) =>
+					job.needs === 'tested_tree' &&
+					evaluate(job.if!, { github, inputs, needs }),
+			)
+			.map(([id]) => id)
+		expect(requested.sort()).toEqual(expected.toSorted())
+	},
 )
 
 test('PR skew and migration checks use the base of the checked-out merge tree', () => {
-	const resolveBase = workflow.match(
-		/      - &resolve-validation-base\n[\s\S]*?        run: \|\n((?: {10}[^\n]*\n)+)/,
-	)?.[1]
-	expect(resolveBase).toBeDefined()
-	const script = resolveBase
-		?.replace(/^ {10}/gm, '')
-		.replace('>> "$GITHUB_ENV"', '')
-	const result = spawnSync('bash', ['-c', script ?? 'exit 1'], {
-		encoding: 'utf8',
-		env: {
-			...process.env,
-			EVENT_BASE: 'stale-event-base',
-			GITHUB_EVENT_NAME: 'pull_request',
-		},
-	})
-	expect(result.status).toBe(0)
-	const parent = spawnSync('git', ['rev-parse', 'HEAD^1'], {
-		encoding: 'utf8',
-	})
-	expect(result.stdout.trim()).toBe(
-		`MIGRATION_VALIDATION_BASE=${parent.stdout.trim()}`,
-	)
-	expect(workflow).toContain('- *resolve-validation-base')
-	expect(workflow).toContain('base="${MIGRATION_VALIDATION_BASE:-}"')
-})
-
-test('CI matrices hash shards, retain crash retry and aggregate every shard at the gate', () => {
-	const node = workflow.slice(
-		workflow.indexOf('\n  node:'),
-		workflow.indexOf('\n  workers:'),
-	)
-	const e2e = workflow.slice(
-		workflow.indexOf('\n  e2e:'),
-		workflow.indexOf('\n  ui_verify:'),
-	)
-	const workers = workflow.slice(
-		workflow.indexOf('\n  workers:'),
-		workflow.indexOf('\n  mcp:'),
-	)
-	expect(node).toContain('shard: [1, 2, 3]')
-	expect(node).toContain('NODE_TEST_SHARD: ${{ matrix.shard }}/3')
-	expect(node).toContain('fail-fast: false')
-	expect(node).toContain('enforce-unit-job-budget.ts --leg node')
-	expect(workers).toContain('shard: [1, 2, 3]')
-	expect(workers).toContain('WORKERS_TEST_SHARD: ${{ matrix.shard }}/3')
-	expect(workers).toContain('fail-fast: false')
-	expect(workers).toContain('enforce-unit-job-budget.ts --leg workers')
-	expect(workers).toContain('run: bash tools/ci/workers-unit-attempt.sh')
-	expect(workers).toContain('outcome_1: ${{ steps.attempt.outputs.outcome_1 }}')
-	expect(workers).toContain('outcome_2: ${{ steps.attempt.outputs.outcome_2 }}')
-	expect(workers).toContain('outcome_3: ${{ steps.attempt.outputs.outcome_3 }}')
-	const workersRetry = workflow.slice(
-		workflow.indexOf('\n  workers_retry:'),
-		workflow.indexOf('\n  mcp:'),
-	)
-	expect(workersRetry).toContain('shard: [1, 2, 3]')
-	expect(workersRetry).toContain("WORKERS_ATTEMPT: '2'")
-	expect(workersRetry).toContain('run: bash tools/ci/workers-unit-attempt.sh')
-	expect(workersRetry.replace(/\s+/g, ' ')).toContain(
-		"needs.workers.outputs.outcome_1 == 'timeout' || needs.workers.outputs.outcome_2 == 'timeout' || needs.workers.outputs.outcome_3 == 'timeout'",
-	)
-	const retryStepsBody = workersRetry.slice(
-		workersRetry.indexOf('\n    steps:'),
-	)
-	const retrySteps = retryStepsBody.split(/\n      - /).slice(1)
-	expect(retrySteps.length).toBeGreaterThan(0)
-	for (const step of retrySteps) {
-		const ifExpression = step.match(/(?:^|\n)\s*if:\s*(.+)/)?.[1]?.trim()
-		expect(ifExpression).toBeTruthy()
-		// Require the true comparison and reject OR bypasses such as
-		// `always() || env.RETRY == 'true'` (current steps only AND the gate).
-		expect(ifExpression).not.toMatch(/\|\|/)
-		expect(ifExpression).toMatch(/\benv\.RETRY\s*==\s*'true'/)
-	}
-	expect(e2e).toContain('shard: [1, 2, 3, 4]')
-	expect(e2e).toContain('E2E_SHARD: ${{ matrix.shard }}/4')
-	expect(e2e).toContain('fail-fast: false')
-	expect(e2e).not.toContain('--skipNxCache')
-	expect(e2e).not.toContain('--shard=')
-	expect(e2e.match(/node tools\/run-nx.ts run worker:test-e2e/g)).toHaveLength(
-		2,
-	)
-	expect(e2e).toContain('retry-classifiers.ts e2e e2e-attempt-1.log')
-	const gate = workflow.slice(workflow.indexOf('\n  validate:'))
-	expect(gate).not.toContain('      - e2e_report\n')
-	const uiVerify = workflow.slice(
-		workflow.indexOf('\n  ui_verify:'),
-		workflow.indexOf('\n  e2e_report:'),
-	)
-	expect(uiVerify).toContain('shard: [1, 2]')
-	expect(uiVerify).toContain('fail-fast: false')
-	expect(uiVerify).toContain('UI_VERIFY_SHARD: ${{ matrix.shard }}/2')
-	expect(
-		uiVerify.match(/--fully-parallel --shard="\$UI_VERIFY_SHARD"/g),
-	).toHaveLength(2)
-	expect(uiVerify).not.toContain('--update')
-	expect(uiVerify).toContain('name: ui-verify-${{ matrix.shard }}')
-	for (const job of [
-		'node',
-		'workers',
-		'e2e',
-		'ui_verify',
-		'workers_retry',
-		'host_commands',
-		'host_commands_macos',
-		'host_commands_macos_fallback',
-	]) {
-		expect(gate).toContain(`      - ${job}\n`)
-	}
-	expect(gate).toContain('NEEDS: ${{ toJSON(needs) }}')
-	expect(gate).toContain('run: node tools/ci/validate-gate-verdict.ts')
-})
-
-test('macOS host commands fall back to the Intel pool only when never assigned', () => {
-	const hostCommands = workflow.slice(
-		workflow.indexOf('\n  host_commands:'),
-		workflow.indexOf('\n  host_commands_macos:'),
-	)
-	const macos = workflow.slice(
-		workflow.indexOf('\n  host_commands_macos:'),
-		workflow.indexOf('\n  host_commands_macos_fallback:'),
-	)
-	const fallback = workflow.slice(
-		workflow.indexOf('\n  host_commands_macos_fallback:'),
-		workflow.indexOf('\n  cli:'),
-	)
-	expect(hostCommands).toContain('["ubuntu-24.04","windows-latest"]')
-	expect(hostCommands).toContain("needs.tested_tree.outputs.windows == 'false'")
-	expect(macos).toContain('runs-on: macos-15\n')
-	expect(fallback).toContain('runs-on: macos-15-intel')
-	expect(fallback.replace(/\s+/g, ' ')).toContain(
-		"needs.host_commands_macos.result == 'abandoned'",
-	)
-	for (const body of [macos, fallback]) {
-		expect(body.replace(/\s+/g, ' ')).toContain(
-			"github.ref != 'refs/heads/main'",
+	for (const id of ['static', 'node']) {
+		const base = jobs[id]!.steps.find(
+			(step) => step.name === 'Resolve validation base',
+		)
+		const result = spawnSync(
+			'bash',
+			['-c', base!.run!.replace('>> "$GITHUB_ENV"', '')],
+			{
+				encoding: 'utf8',
+				env: {
+					...process.env,
+					EVENT_BASE: 'stale-event-base',
+					GITHUB_EVENT_NAME: 'pull_request',
+				},
+			},
+		)
+		const parent = spawnSync('git', ['rev-parse', 'HEAD^1'], {
+			encoding: 'utf8',
+		})
+		expect(result.status).toBe(0)
+		expect(result.stdout.trim()).toBe(
+			`MIGRATION_VALIDATION_BASE=${parent.stdout.trim()}`,
 		)
 	}
-	expect(hostCommands).not.toContain("github.ref != 'refs/heads/main'")
-	for (const body of [hostCommands, macos, fallback]) {
-		expect(body).toContain('uses: ./.github/actions/host-commands')
-	}
-})
-
-test('Windows on Arm runs in Nightly Validate, not on PRs or main pushes', () => {
-	const arm = readFileSync(
-		new URL('../../.github/workflows/windows-arm-main.yml', import.meta.url),
-		'utf8',
-	)
-	const triggers = arm.slice(
-		arm.indexOf('\non:'),
-		arm.indexOf('\npermissions:'),
-	)
-	expect(triggers).toContain('workflow_call:')
-	expect(triggers).toContain('workflow_dispatch:')
-	expect(triggers).not.toContain('push:')
-	expect(triggers).not.toContain('pull_request')
-	expect(arm).toContain('name: 🖥️ Host commands (windows-11-arm)')
-	expect(arm).toContain('uses: ./.github/actions/host-commands')
-	expect(arm).toContain('name: 🪟 CLI (windows-11-arm)')
-	expect(arm).toContain('uses: ./.github/actions/cli-windows')
-	expect(arm.match(/runs-on: windows-11-arm\n/g)).toHaveLength(2)
-	expect(workflow).not.toContain('windows-11-arm')
-	expect(workflow).toContain('uses: ./.github/actions/cli-windows')
-	const nightly = readFileSync(
-		new URL('../../.github/workflows/nightly-validate.yml', import.meta.url),
-		'utf8',
-	)
-	expect(nightly).toContain('schedule:')
-	expect(nightly).toContain('nightly: true')
-	expect(nightly).toContain('uses: ./.github/workflows/windows-arm-main.yml')
-	expect(nightly.replace(/\s+/g, ' ')).toContain(
-		"needs.suite.outputs.gate_outcome != 'success' || needs.windows_arm.result == 'failure'",
-	)
-	expect(nightly).not.toContain('needs.suite.result')
-	expect(workflow).toContain('gate_outcome: ${{ steps.passed.outcome }}')
-	expect(workflow).toContain('value: ${{ jobs.validate.outputs.gate_outcome }}')
-	expect(nightly).toContain('node tools/ci/production-merge-freeze.ts set')
-})
-
-test('main reuses matching stamps with full-suite fallback and deploy checks the freeze ref', () => {
-	const jobs = workflow.slice(workflow.indexOf('\njobs:'))
-	const gate = jobs.slice(jobs.indexOf('\n  validate:'))
-	const deploy = readFileSync(
-		new URL('../../.github/workflows/deploy.yml', import.meta.url),
-		'utf8',
-	)
-	const verificationJobs = [
-		'static',
-		'node',
-		'workers',
-		'mcp',
-		'e2e',
-		'ui_verify',
-		'host_commands',
-		'host_commands_macos',
-		'host_commands_macos_fallback',
-		'workers_retry',
-		'cli',
-		'cli_windows',
-		'dev_runtime',
-	]
-	for (const job of verificationJobs) {
-		const start = jobs.indexOf(`\n  ${job}:`)
-		const body = jobs.slice(start, jobs.indexOf('\n    steps:', start))
-		expect(`${job}: ${body}`).toMatch(/needs: (tested_tree|\[tested_tree,)/)
-		expect(`${job}: ${body}`).toContain(
-			"needs.tested_tree.outputs.skip != 'true'",
-		)
-	}
-	expect(gate).toContain('- tested_tree')
-	expect(gate).toContain('node tools/ci/tested-tree.ts stamp')
-	expect(gate).toContain('node tools/ci/tested-tree.ts stamp-queue')
-	expect(gate).toContain('node tools/ci/production-merge-freeze.ts check')
-	expect(deploy).toContain('node tools/ci/production-merge-freeze.ts check')
-	expect(deploy).toMatch(
-		/wait-for-release: 'true'\s+- name: [^\n]+\n\s+if: steps\.sha_guard\.outputs\.deploy_main == 'true'\n\s+run: node tools\/ci\/production-merge-freeze\.ts check\s+- name: Resolve tested Worker bundle/,
-	)
 	expect(
-		gate.slice(gate.indexOf('    needs:'), gate.indexOf('    permissions:')),
-	).not.toMatch(/e2e_report|queue_shadow/)
-	expect(jobs).toContain('node tools/ci/tested-tree.ts lookup')
-	expect(jobs).toContain('node tools/ci/tested-tree.ts lookup-pr')
-	expect(jobs).not.toContain('lookup-queue')
-	expect(jobs).not.toContain('queue_shadow')
-	expect(gate.replace(/\s+/g, ' ')).toContain(
-		'github.event.pull_request.head.repo.full_name == github.repository',
+		jobs.static!.steps.find((step) => step.id === 'worker_skew')!.run,
+	).toContain('base="${MIGRATION_VALIDATION_BASE:-}"')
+	// The released sign-in client must come from origin/main, so the
+	// compatibility check must run in a checkout with that history.
+	const checkout = jobs.static!.steps.find((s) =>
+		s.uses?.startsWith('actions/checkout@'),
+	)
+	expect(checkout?.with?.['fetch-depth']).toBe(0)
+	const contract = jobs.static!.steps.find(
+		(s) => s.uses === './.github/actions/desktop-signin-contract',
+	)
+	for (const event_name of ['pull_request', 'merge_group'])
+		expect(evaluate(contract!.if!, { github: { event_name } })).toBe(true)
+})
+
+test('every verification job reaches the required gate and a failed job blocks it', () => {
+	const gate = jobs.validate!
+	const dependencies = Object.keys(jobs).filter(
+		(id) => id !== 'validate' && id !== 'e2e_report',
+	)
+	expect(gate.needs).toEqual(expect.arrayContaining(dependencies))
+	expect(gate.needs).not.toContain('e2e_report')
+	expect(jobs.e2e_report!.if).toContain("needs.e2e.result == 'failure'")
+	expect(gate.steps.find((step) => step.id === 'passed')!.run).toBe(
+		'node tools/ci/validate-gate-verdict.ts',
+	)
+	const needs: Needs = Object.fromEntries(
+		dependencies.map((id) => [id, { result: 'success' }]),
+	)
+	needs.static!.outputs = { deploy_rehearsal_required: 'true' }
+	needs.cli!.outputs = { dev_runtime: 'success' }
+	needs.workers!.outputs = Object.fromEntries(
+		unitShards(jobs.workers!).map((shard) => [`outcome_${shard}`, 'pass']),
+	)
+	needs.workers_retry = { result: 'skipped' }
+	needs.host_commands_macos_fallback = { result: 'skipped' }
+	const pr = { event: 'pull_request' }
+	expect(classifyValidateNeeds(needs, pr).verdict).toBe('pass')
+	for (const job of dependencies) {
+		const failed = { ...needs, [job]: { ...needs[job], result: 'failure' } }
+		expect(classifyValidateNeeds(failed, pr).verdict).toBe('fail')
+	}
+})
+
+test('the unit matrices cover all shards, including an explicit outcome per Workers shard', () => {
+	for (const [id, variable] of [
+		['node', 'NODE_TEST_SHARD'],
+		['workers', 'WORKERS_TEST_SHARD'],
+	] as const) {
+		const job = jobs[id]!
+		const shards = unitShards(job)
+		expect(shards).toEqual(
+			Array.from({ length: shards.length }, (_, i) => i + 1),
+		)
+		expect(job.strategy!['fail-fast']).toBe(false)
+		expect(
+			job.env![variable]!.replace(
+				'${{ strategy.job-total }}',
+				String(shards.length),
+			),
+		).toBe(`\${{ matrix.shard }}/${shards.length}`)
+		expect(
+			job.steps.some(
+				(step) => step.run === `node tools/ci/run-unit-job.ts ${id}`,
+			),
+		).toBe(true)
+	}
+	for (const job of [jobs.workers!, jobs.workers_retry!]) {
+		expect(job.steps.find((step) => step.id === 'attempt')!.run).toBe(
+			'node tools/ci/run-unit-job.ts workers',
+		)
+		for (const shard of unitShards(jobs.workers!)) {
+			expect(job.outputs![`outcome_${shard}`]).toBe(
+				`\${{ steps.attempt.outputs.outcome_${shard} }}`,
+			)
+		}
+	}
+	expect(jobs.workers_retry!.env!.WORKERS_TEST_SHARD).toBe(
+		jobs.workers!.env!.WORKERS_TEST_SHARD,
 	)
 })
 
-function permissionRank(level: string | undefined): number {
-	if (level === 'write') return 2
-	if (level === 'read') return 1
-	return 0
-}
+test.each([
+	[0, 1, false, 'pass', 0],
+	[1, 1, false, 'fail', 1],
+	[124, 1, false, 'fail', 124],
+	[137, 749, false, 'fail', 137],
+	[137, 750, false, 'timeout', 0],
+	[124, 750, false, 'timeout', 0],
+	[124, 750, true, 'timeout', 124],
+	[137, 810, true, 'timeout', 137],
+	['SIGKILL', 749, false, 'fail', 137],
+	['SIGKILL', 810, false, 'timeout', 0],
+	['SIGKILL', 810, true, 'timeout', 137],
+	['SIGTERM', 810, false, 'fail', 1],
+] as const)(
+	'Workers exit %s after %is on retry=%s reports %s',
+	(status, seconds, retry, outcome, exitCode) => {
+		const result = unitJobResult({
+			suite: 'workers',
+			status: typeof status === 'number' ? status : null,
+			signal: typeof status === 'string' ? status : null,
+			elapsed: seconds + 30,
+			attemptSeconds: seconds,
+			timeoutSeconds: 750,
+			retry,
+			event: 'pull_request',
+		})
+		expect(result).toMatchObject({ outcome, exitCode })
+	},
+)
 
-function parsePermissionsBlock(
-	source: string,
-	indent: number,
-): Record<string, string> {
-	const prefix = ' '.repeat(indent)
-	const childPrefix = ' '.repeat(indent + 2)
-	const regex = new RegExp(
-		`(?:^|\\n)${prefix}permissions:\\n((?:${childPrefix}[a-z-]+: (?:read|write|none)\\n?)+)`,
-	)
-	const body = source.match(regex)?.[1]
-	if (!body) return {}
-	const result: Record<string, string> = {}
-	for (const line of body.trim().split('\n')) {
-		const [scope, level] = line.trim().split(': ')
-		if (scope && level) result[scope] = level
-	}
-	return result
-}
+test.each([
+	['node', 700, 840],
+	['workers', 620, 780],
+] as const)(
+	'%s enforces the hard limit only on PRs and merge groups',
+	(suite, watch, limit) => {
+		const check = (elapsed: number, event = 'pull_request') =>
+			unitJobResult({
+				suite,
+				status: 0,
+				elapsed,
+				attemptSeconds: elapsed - 30,
+				timeoutSeconds: limit - 30,
+				retry: false,
+				event,
+			})
+		expect(check(watch).message).toBe('')
+		expect(check(watch + 1).message).toContain('watch')
+		expect(check(limit).exitCode).toBe(0)
+		expect(check(limit + 1).exitCode).toBe(1)
+		expect(check(limit + 1, 'merge_group').exitCode).toBe(1)
+		expect(check(limit + 1, 'push').exitCode).toBe(0)
+	},
+)
 
-function collectAllRequestedPermissions(
-	source: string,
-): Record<string, string> {
-	const merged: Record<string, string> = {}
-	const blocks = [
-		...source.matchAll(
-			/(?:^|\n)( *)permissions:\n((?:\1  [a-z-]+: (?:read|write|none)\n?)+)/g,
-		),
-	]
-	for (const block of blocks) {
-		const body = block[2]
-		if (!body) continue
-		for (const line of body.trim().split('\n')) {
-			const [scope, level] = line.trim().split(': ')
-			if (!scope || !level) continue
-			if (permissionRank(level) > permissionRank(merged[scope])) {
-				merged[scope] = level
+test('Nightly can start every nested job even when its condition will be false', () => {
+	const nightly = workflow('nightly-validate')
+	expect(nightly.permissions).toEqual({ contents: 'read' })
+	for (const id of ['suite', 'windows_arm']) {
+		const caller = nightly.jobs[id]!
+		const allowed = caller.permissions ?? nightly.permissions
+		const file = caller.uses!.match(/^\.\/\.github\/workflows\/(.+)\.yml$/)
+		const called = workflow(file![1]!)
+		expect(called.permissions).toEqual({ contents: 'read' })
+		for (const [job, nested] of Object.entries(called.jobs)) {
+			const required = nested.permissions ?? called.permissions
+			for (const [scope, level] of Object.entries(required)) {
+				if (level === 'none') continue
+				expect(
+					allowed[scope],
+					`${id} must allow ${job} to request ${scope}: ${level}`,
+				).toBeOneOf([level, 'write'])
 			}
 		}
 	}
-	return merged
-}
+})
 
-test('Nightly Validate grants every permission requested by its reusable workflows', () => {
-	const nightly = readFileSync(
-		new URL('../../.github/workflows/nightly-validate.yml', import.meta.url),
-		'utf8',
-	)
-	const arm = readFileSync(
-		new URL('../../.github/workflows/windows-arm-main.yml', import.meta.url),
-		'utf8',
-	)
-
-	const nightlyDefault = parsePermissionsBlock(nightly, 0)
-	expect(nightlyDefault).toEqual({ contents: 'read' })
-
-	const suiteBlock = nightly.slice(
-		nightly.indexOf('\n  suite:'),
-		nightly.indexOf('\n  windows_arm:'),
-	)
-	const suiteGrants = parsePermissionsBlock(suiteBlock, 4)
-	const validateNeeds = collectAllRequestedPermissions(workflow)
-	expect(Object.keys(validateNeeds).length).toBeGreaterThan(0)
-	for (const [scope, required] of Object.entries(validateNeeds)) {
-		expect(
-			permissionRank(suiteGrants[scope]),
-			`suite job must grant ${scope}: ${required} for validate.yml`,
-		).toBeGreaterThanOrEqual(permissionRank(required))
+test('only a trusted PR can use the rehearsal write permission', () => {
+	const repository = 'kody-hq/kody'
+	const rehearsal = jobs.deploy_rehearsal!
+	expect(workflow('validate').permissions.contents).toBe('read')
+	expect(rehearsal.permissions?.contents).toBe('write')
+	const needs = {
+		tested_tree: { result: 'success', outputs: { skip: 'false' } },
+		static: {
+			result: 'success',
+			outputs: { deploy_rehearsal_required: 'true' },
+		},
 	}
+	function selected(event: string, fork = false) {
+		const github = {
+			repository,
+			event_name: event,
+			event: {
+				pull_request: {
+					draft: false,
+					head: { repo: { full_name: repository, fork }, ref: 'feature' },
+				},
+			},
+		}
+		return evaluate(rehearsal.if!, { github, needs })
+	}
+	expect(selected('pull_request')).toBe(true)
+	expect(selected('pull_request', true)).toBe(false)
+	expect(selected('schedule')).toBe(false)
+	expect(selected('workflow_dispatch')).toBe(false)
+})
 
-	const windowsArmBlock = nightly.slice(
-		nightly.indexOf('\n  windows_arm:'),
-		nightly.indexOf('\n  freeze:'),
+test('native coverage uses the CLI install on Linux and Windows and an alternate macOS pool only on abandonment', () => {
+	expect(
+		jobs.cli!.steps.some((step) => step.run === 'npm run cli:validate'),
+	).toBe(true)
+	const mac = jobs.host_commands_macos!
+	const fallback = jobs.host_commands_macos_fallback!
+	expect(fallback.if).toContain(
+		"needs.host_commands_macos.result == 'abandoned'",
 	)
-	const windowsArmJobGrants = parsePermissionsBlock(windowsArmBlock, 4)
-	const windowsArmGrants =
-		Object.keys(windowsArmJobGrants).length > 0
-			? windowsArmJobGrants
-			: nightlyDefault
-	const armNeeds = collectAllRequestedPermissions(arm)
-	expect(Object.keys(armNeeds).length).toBeGreaterThan(0)
-	for (const [scope, required] of Object.entries(armNeeds)) {
+	expect(fallback['runs-on']).not.toEqual(mac['runs-on'])
+	expect(
+		mac.steps.some((step) => step.uses === './.github/actions/host-commands'),
+	).toBe(true)
+	expect(fallback.steps).toEqual(mac.steps)
+	const arm = workflow('windows-arm-main')
+	expect(Object.keys(arm.on).sort()).toEqual([
+		'workflow_call',
+		'workflow_dispatch',
+	])
+	for (const job of [jobs.cli_windows!, arm.jobs.cli!]) {
 		expect(
-			permissionRank(windowsArmGrants[scope]),
-			`windows_arm job must grant ${scope}: ${required} for windows-arm-main.yml`,
-		).toBeGreaterThanOrEqual(permissionRank(required))
+			job.steps.some((step) => step.uses === './.github/actions/cli-windows'),
+		).toBe(true)
+	}
+	const win = readFileSync(
+		new URL('../../.github/actions/cli-windows/action.yml', import.meta.url),
+		'utf8',
+	)
+	expect(win).toContain('test/execution-context.test.ts')
+})
+
+test('Nightly freezes on a failed gate or Windows Arm suite', () => {
+	const nightly = workflow('nightly-validate')
+	expect(nightly.on.schedule).toBeDefined()
+	expect(nightly.jobs.suite!.uses).toBe('./.github/workflows/validate.yml')
+	expect(nightly.jobs.windows_arm!.uses).toBe(
+		'./.github/workflows/windows-arm-main.yml',
+	)
+	expect(jobs.validate!.outputs?.gate_outcome).toBe(
+		'${{ steps.passed.outcome }}',
+	)
+	expect(workflow('validate').on.workflow_call).toMatchObject({
+		outputs: {
+			gate_outcome: { value: '${{ jobs.validate.outputs.gate_outcome }}' },
+		},
+	})
+	const github = { repository: 'kody-hq/kody', ref: 'refs/heads/main' }
+	for (const [gate_outcome, result, freeze] of [
+		['success', 'success', false],
+		['failure', 'success', true],
+		['', 'success', true],
+		['success', 'failure', true],
+	] as const) {
+		const needs = {
+			suite: { outputs: { gate_outcome } },
+			windows_arm: { result },
+		}
+		expect(evaluate(nightly.jobs.freeze!.if!, { github, needs })).toBe(freeze)
+	}
+	expect(
+		nightly.jobs.freeze!.steps.some(
+			(step) => step.run === 'node tools/ci/production-merge-freeze.ts set',
+		),
+	).toBe(true)
+})
+
+test('only same-repo PRs can stamp a tree and deploy rechecks the freeze before the release', () => {
+	const steps = jobs.validate!.steps
+	expect(
+		steps.find((step) => step.run === 'node tools/ci/tested-tree.ts stamp')!.if,
+	).toContain(
+		'github.event.pull_request.head.repo.full_name == github.repository',
+	)
+	expect(
+		steps.find(
+			(step) => step.run === 'node tools/ci/tested-tree.ts stamp-queue',
+		),
+	).toBeDefined()
+	expect(
+		steps.find(
+			(step) => step.run === 'node tools/ci/production-merge-freeze.ts check',
+		),
+	).toBeDefined()
+	const deploy = workflow('deploy').jobs.deploy!.steps
+	const wait = deploy.findIndex(
+		(step) => step.with?.['wait-for-release'] === 'true',
+	)
+	expect(wait).toBeGreaterThan(-1)
+	expect(deploy[wait + 1]).toMatchObject({
+		if: "steps.sha_guard.outputs.deploy_main == 'true'",
+		run: 'node tools/ci/production-merge-freeze.ts check',
+	})
+	expect(deploy[wait + 2]?.name).toBe('Resolve tested Worker bundle')
+})
+
+test('browser jobs run the full CI checks and keep their diagnostics', () => {
+	for (const [job, script] of [
+		[jobs.e2e!, 'test:e2e:run'],
+		[jobs.ui_verify!, 'ui:verify'],
+	] as const) {
+		expect(
+			job.steps.some(
+				(step) =>
+					step.run === `bash tools/ci/run-browser-tests.sh npm run ${script}`,
+			),
+		).toBe(true)
+		expect(
+			job.steps.some(
+				(step) =>
+					step.uses?.startsWith('actions/upload-artifact@') &&
+					step.if === '${{ !cancelled() }}',
+			),
+		).toBe(true)
 	}
 })
+
+test.each([
+	['assertion failed', 7, 1],
+	['E2eWebServerDeadError', 7, 2],
+	['Process from config.webServer was not able to start', 7, 2],
+	['E2eWebServerDeadError', 0, 1],
+] as const)(
+	'browser suite reporting %s with exit %i runs %i time(s)',
+	(message, status, attempts) => {
+		const result = spawnSync(
+			'bash',
+			[
+				'tools/ci/run-browser-tests.sh',
+				'bash',
+				'-c',
+				'echo "$1" >&2; exit "$2"',
+				'suite',
+				message,
+				String(status),
+			],
+			{ encoding: 'utf8' },
+		)
+		expect(result.status).toBe(status)
+		expect((result.stdout + result.stderr).split(message)).toHaveLength(
+			attempts + 1,
+		)
+	},
+)

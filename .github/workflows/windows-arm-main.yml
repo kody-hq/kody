@@ -17,25 +17,6 @@ env:
   CI: '1'
 
 jobs:
-  host_commands:
-    runs-on: windows-11-arm
-    defaults:
-      run:
-        shell: bash
-    name: 🖥️ Host commands (windows-11-arm)
-    timeout-minutes: 20
-    env:
-      KODY_SKIP_SKILL_REFRESH: '1'
-      KODY_SKIP_GIT_HELPER_REFRESH: '1'
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: 🖥️ Host commands
-        uses: ./.github/actions/host-commands
-
   cli:
     # x64 workerd under emulation on Windows on Arm.
     runs-on: windows-11-arm

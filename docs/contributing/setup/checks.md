@@ -90,20 +90,22 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   after that phase so the CPU budget measures the bundle, not contention from
   e2e and Worker builds (#2475, #2759). The unit-test and Playwright legs set
   `CI=1` so timeouts, worker limits, and Nx cache hashes match GitHub Actions.
-  CI runs the same checks as separate jobs (🧹 Static, two 🧪 Node shards, ☁️
-  Workers, 🔌 MCP, two 🎭 E2E shards, aggregated by ✅ Validate). Two E2E shards
-  split the pruned 30-test suite's ~420s serial load into roughly 245s including
-  ~35s setup per runner, without six copies of setup. Node remains sharded: its
-  pruned full suite still took ~379s locally (versus ~479s before pruning).
-  These are local estimates, not new CI percentiles. Heavy Validate jobs use
-  `runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}` (set repo variable
-  `CI_RUNNER` to another runner label to move them in one place); the final ✅
-  Validate gate always runs on GitHub-hosted `ubuntu-latest`. If
-  `npm run validate` passes locally, CI will pass. Trusted writers (Cloud Agent
-  environments, and same-repo validate) set `NX_SELF_HOSTED_REMOTE_CACHE_SERVER`
-  and the write token so Nx uploads task artifacts to
-  `https://nx-cache.kody.codes`. Fork `pull_request` validate uses the read
-  token and can only GET (see
+- GitHub Actions requires one `✅ Validate` verdict. To limit demand on free
+  runners, lint, typecheck and MCP share a job, and the Linux CLI job covers
+  desktop, host commands and any required dev-runtime tests. Windows CLI and
+  macOS host tests run on PRs touching native or shared inputs. A failed path
+  lookup runs both platforms. Nightly Validate also exercises Windows Arm and
+  Apple Silicon. Deploy rehearsal runs after Static for same-repo PRs that touch
+  deployment paths.
+- The browser suite runs on four [balanced shards](../end-to-end-testing.md) and
+  [UI verify](../ui-verify.md) runs in one job. Heavy Linux jobs default to
+  `ubuntu-latest` via `CI_RUNNER`. A main push can reuse the tested Worker
+  bundle only when the tree, base and CI inputs match a trusted, passing run.
+  Otherwise it runs the full main suite.
+- Trusted writers (Cloud Agent environments, and same-repo validate) set
+  `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and the write token so Nx uploads task
+  artifacts to `https://nx-cache.kody.codes`. Fork `pull_request` validate uses
+  the read token and can only GET (see
   [decision 0019](../decisions/0019-self-hosted-nx-remote-cache.md),
   [decision 0038](../decisions/0038-no-nx-cloud-read-write-cache-tokens.md),
   [decision 0040](../decisions/0040-same-repo-writers-may-put-nx-cache.md), and
@@ -162,7 +164,8 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   history and bindings in both Wrangler configs, requires exact allowlisting for
   class deletion, and rejects destructive Cloudflare CLI operations in
   automatically triggered GitHub Actions jobs.
-- `npm run workflows:check` (`tools/check-workflow-refs.ts`) rejects
+- `npm run workflows:check` (`tools/check-workflow-refs.ts`) parses workflow
+  YAML, resolves shared steps and conditions in each job, and rejects
   `steps.<id>.outputs` and `needs.<id>` references in `.github/workflows/*.yml`
   that do not name an existing step or job id. GitHub resolves those
   misspellings to empty strings instead of failing the run, so a typo in
@@ -192,7 +195,7 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   Other machines still run `playwright install` (`--with-deps` is local-only).
   CI caches `~/.cache/ms-playwright` and runs `test:e2e:ensure`, so a
   lockfile-matching cache hit skips the download and never runs `apt-get`
-  (`apt-get update` can hang the E2E job past the 15-minute timeout).
+  (`apt-get update` can exhaust the job timeout).
 - `npm run test:e2e:run` runs the Playwright suite through Nx and depends on an
   uncached `worker:prepare-e2e-env` target for `.env` bootstrap plus an uncached
   `worker:prepare-playwright` target that checks the local Chromium install.

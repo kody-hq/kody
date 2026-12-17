@@ -12,27 +12,17 @@ on:
       - reopened
       - synchronize
       - ready_for_review
+      - converted_to_draft
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
     inputs:
-      runner:
-        description: >
-          Runner label for every heavy Validate job on this manual run. Leave as
-          "(repo default)" to use vars.CI_RUNNER (else ubuntu-latest), matching
-          push/PR. The final ✅ Validate gate always runs on ubuntu-latest.
-        type: choice
-        options:
-          - (repo default)
-          - ubuntu-latest
-        default: (repo default)
       no_cache:
         description: >
           Skip every Validate cache layer (Nx remote token unbound,
           NX_SKIP_NX_CACHE, setup-node npm cache, Playwright actions/cache) and
-          run a fresh npm ci. Use for apples-to-apples runner timing baselines.
-          Default true on manual dispatch; push/PR runs ignore this and keep
-          normal caching.
+          run a fresh npm ci. Default true on manual dispatch; push/PR runs
+          ignore this and keep normal caching.
         type: boolean
         default: true
   workflow_call:
@@ -45,21 +35,6 @@ on:
         description: Run the scheduled full suite instead of the main handoff.
         type: boolean
         default: false
-      runner:
-        description: Runner label (e.g. ubuntu-latest)
-        type: string
-        required: false
-        default: ubuntu-latest
-      no_cache:
-        description: Disable every Validate cache layer and use a fresh npm ci
-        type: boolean
-        required: false
-        default: false
-      iteration:
-        description: Bench iteration number (artifacts + concurrency isolation)
-        type: number
-        required: false
-        default: 1
 
 permissions:
   contents: read
@@ -75,18 +50,12 @@ permissions:
 # probes before setting the server URL. Cached npm scripts then run
 # through tools/run-nx.ts so a rejected token or a mid-run /v1/cache
 # transport flake cannot fail the job after tasks already succeeded.
-# no_cache (dispatch or workflow_call): leave the remote-cache token empty
+# no_cache (manual dispatch): leave the remote-cache token empty
 # and set NX_SKIP_NX_CACHE so neither remote nor local Nx cache is used.
 env:
   CI: '1'
   VALIDATE_NO_CACHE: ${{ inputs.no_cache == true && 'true' || 'false' }}
-  # Same expression as heavy-job runs-on. Push/PR leave inputs.runner empty and
-  # use vars.CI_RUNNER (else ubuntu-latest); workflow_call always sets it (default
-  # ubuntu-latest). The final gate job ignores this and stays on ubuntu-latest.
-  VALIDATE_RUNNER:
-    ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-    inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-  VALIDATE_ITERATION: ${{ inputs.iteration || 0 }}
+  VALIDATE_RUNNER: &linux ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
   NX_SKIP_NX_CACHE: ${{ inputs.no_cache == true && 'true' || '' }}
   NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: >-
     ${{ inputs.no_cache != true && ( github.event_name == 'merge_group' &&
@@ -98,46 +67,25 @@ env:
     'pull_request' && github.event_name != 'merge_group' &&
     secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN || '') || '' }}
 
-# PR, merge-group, and manual runs cancel superseded runs. `main` pushes queue instead: a
-# busy `main` cancelled every run and starved production deploys (#3380). One
-# run stays in progress and GitHub replaces the pending one with the newest
-# push; deploy.yml's sha-guard can deploy any completed run that is ahead of
-# production, though its own queue may replace an older pending deploy.
-# Runner / no_cache / iteration keep bench matrix cells and per-runner
-# dispatches from cancelling each other. The runner segment is the label
-# jobs actually use (inputs.runner, or vars.CI_RUNNER / ubuntu-latest when
-# that input is absent).
-# Manual / validate-bench runs (caller event is workflow_dispatch; reusable
-# workflows inherit that name, not workflow_call) also key on run_id so two
-# overlapping uncached benches on the same runner do not cancel matching
-# iterations while cancel-in-progress stays true for PR runs.
+# Supersede stale PRs. Keep the current main run and the latest pending
+# push so a busy main cannot starve Deploy. Manual runs are independent.
 concurrency:
   group: >-
     validate-${{ github.event_name }}-${{ github.event.pull_request.number ||
-    github.ref }}-${{ (inputs.runner != '' && inputs.runner != '(repo default)'
-    && inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}-nocache-${{
-    inputs.no_cache || false }}-iter-${{ inputs.iteration || 0 }}${{
-    github.event_name == 'workflow_dispatch' && format('-run-{0}',
-    github.run_id) || '' }}
+    (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
-# Same checks as `npm run validate`, split across runners so CPU-heavy suites
-# (node/workers unit, Playwright E2E, MCP E2E, typecheck) do not contend on one
-# machine. Local `npm run validate` remains the authoritative single-command
-# gate.
 jobs:
-  # Main pushes skip every verification job below when the pushed tree, its
-  # base tree, and the CI inputs outside the tree already passed a same-repo PR
-  # Validate run (or, during queue retirement, a passing merge_group run). A
-  # miss or any lookup error runs the full suite. Deploy runs on any green
-  # Validate on main.
+  # Only a trusted matching tree, base and CI inputs can skip the suite.
+  # A lookup miss runs everything. Drafts wait for ready_for_review.
   tested_tree:
     runs-on: ubuntu-latest
     name: 🌳 Tested tree lookup
     timeout-minutes: 3
     if: >-
-      github.event_name == 'merge_group' || github.event_name == 'pull_request'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.event_name == 'merge_group' || (github.event_name == 'pull_request'
+      && github.event.pull_request.draft == false) || (github.event_name ==
+      'push' && github.ref == 'refs/heads/main')
     permissions:
       actions: read
       contents: read
@@ -152,7 +100,7 @@ jobs:
       stamp_run_url:
         ${{ steps.main_lookup.outputs.stamp_run_url ||
         steps.lookup.outputs.stamp_run_url }}
-      windows: ${{ steps.paths.outputs.windows }}
+      native: ${{ steps.paths.outputs.native }}
       dev_runtime: ${{ steps.paths.outputs.dev_runtime }}
     steps:
       - name: 📦 Checkout
@@ -212,9 +160,7 @@ jobs:
         run: npm run audit:prod
 
   static:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *linux
     name: 🧹 Static
     timeout-minutes: 15
     permissions:
@@ -224,19 +170,14 @@ jobs:
     outputs:
       deploy_rehearsal_required:
         ${{ steps.deploy_rehearsal_filter.outputs.required }}
-      deploy_rehearsal_reason:
-        ${{ steps.deploy_rehearsal_filter.outputs.reason }}
       release_tree: ${{ steps.worker_bundles.outputs.tree }}
       skew_checked_base: ${{ steps.worker_skew.outputs.checked_base }}
-    if: >-
+    if: &verify >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
       'skipped') && (github.event_name != 'pull_request' ||
       github.event.pull_request.draft == false)
     steps:
-      - name: ⏱️ Mark job start
-        run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
@@ -245,7 +186,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: 🧰 Setup
+      - &setup
+        name: 🧰 Setup
         uses: ./.github/actions/setup-validate
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
@@ -279,26 +221,18 @@ jobs:
             | node tools/ci/pr-deploy-rehearsal-filter.ts \
             | tee -a "$GITHUB_OUTPUT"
 
-      # Keep running sibling static checks after a failure (same as local
-      # `npm run validate`), unless the job was cancelled.
-      - name: ✨ Format
-        if: ${{ !cancelled() }}
-        run: npm run format:check
-
-      - name: 🔍 Lint
-        if: ${{ !cancelled() }}
-        run: npm run lint
-
-      # GitHub caps warning annotations at 10 per step; list every finding.
-      - name: 🧾 Lint summary
-        if: ${{ !cancelled() }}
-        run: |
-          npx oxlint . --format=unix \
-            | node tools/ci/lint-warning-summary.ts >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 🧠 Typecheck
-        if: ${{ !cancelled() }}
-        run: npm run typecheck
+      # This checkout already has the history to verify the published
+      # desktop client is from origin/main.
+      - name: Desktop sign-in contract
+        if:
+          github.event_name == 'pull_request' || github.event_name ==
+          'merge_group'
+        uses: ./.github/actions/desktop-signin-contract
+        with:
+          github-token: ${{ github.token }}
+          intent-base:
+            ${{ github.event.pull_request.base.sha ||
+            github.event.merge_group.base_sha }}
 
       - name: 🧾 Generated worker types
         if: ${{ !cancelled() }}
@@ -434,6 +368,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: worker-release-${{ steps.worker_bundles.outputs.tree }}
+          compression-level: 0
           path: .tmp/worker-release.tar.gz
           include-hidden-files: true
           if-no-files-found: error
@@ -460,10 +395,6 @@ jobs:
       - name: 🧽 Slop ratchet
         if: ${{ !cancelled() }}
         run: npm run slop-ratchet:check
-
-      - name: 🪓 Knip
-        if: ${{ !cancelled() }}
-        run: npm run knip
 
       - name: 🗺️ Primitives
         if: ${{ !cancelled() }}
@@ -534,68 +465,79 @@ jobs:
             github.event.merge_group.base_sha || '' }}
         run: npm run audit:prod
 
-      - name: ⏱️ Job wall-clock
-        if: always() && !cancelled()
-        run: |
-          end=$(date +%s)
-          start="${VALIDATE_JOB_START_EPOCH:-$end}"
-          dur=$((end - start))
-          {
-            echo "### Job wall-clock"
-            echo "- job: static"
-            echo "- runner: \`${RUNNER_NAME:-unknown}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- duration_seconds: **${dur}**"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  node:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧪 Node (${{ matrix.shard }}/3)
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    env:
-      NODE_TEST_SHARD: ${{ matrix.shard }}/3
+  checks:
+    runs-on: *linux
+    name: 🔍 Lint, types and MCP
     timeout-minutes: 15
     needs: tested_tree
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
+    if: *verify
     steps:
-      # Self-driving test-time budget (tools/ci/enforce-unit-job-budget.ts):
-      # warn at watch 700s (~Node p95 + headroom); hard-fail at 840s on PRs
-      # and merge groups (under this job's 15m timeout). Cache hit or miss does not change
-      # either threshold. Setup + tests both count; do not delete tests to
-      # stay under.
-      - name: ⏱️ Mark job start
-        run: |
-          epoch=$(date +%s)
-          echo "UNIT_JOB_START_EPOCH=$epoch" >> "$GITHUB_ENV"
-          echo "VALIDATE_JOB_START_EPOCH=$epoch" >> "$GITHUB_ENV"
-
-      - name: 📦 Checkout
+      - &checkout
+        name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
-          # Node coverage includes migration immutability helpers that need a
-          # trusted pre-change Git base (same as migrations:check).
-          fetch-depth: 0
           persist-credentials: false
 
-      - name: 🧰 Setup
+      - &worker-setup
+        name: 🧰 Setup
         uses: ./.github/actions/setup-validate
         with:
           worker-env: 'true'
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
+      # Report independent failures together. Pipefail keeps lint blocking.
+      - name: ✨ Format
+        run: npm run format:check
+
+      - name: 🔍 Lint
+        if: ${{ !cancelled() }}
+        shell: bash
+        run:
+          npm run lint -- --format=github | node
+          tools/ci/lint-warning-summary.ts
+
+      - name: 🧠 Typecheck
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+      - name: 🪓 Knip
+        if: ${{ !cancelled() }}
+        run: npm run knip
+
+      - name: 🔌 MCP E2E
+        if: ${{ !cancelled() }}
+        run: npm run test:mcp
+
+  node:
+    runs-on: *linux
+    name: 🧪 Node (${{ matrix.shard }}/${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      NODE_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+    timeout-minutes: 15
+    needs: tested_tree
+    if: *verify
+    steps:
+      - &unit-start
+        name: ⏱️ Mark unit job start
+        run: echo "UNIT_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: 📦 Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          # The checked-out PR merge commit's first parent is the trusted
+          # migration base. Other events can reference an older commit.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '0' }}
+          persist-credentials: false
+
+      - *worker-setup
       - *resolve-validation-base
 
       - name: 🧪 Node unit tests
-        run: npm run test:node
+        run: node tools/ci/run-unit-job.ts node
         env:
           KODY_TEST_MODULE_MAP_OUT:
             ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
@@ -608,192 +550,39 @@ jobs:
         with:
           name: test-module-map-node-unit-${{ matrix.shard }}
           path: ${{ github.workspace }}/.tmp/test-module-map/node-unit.json
+          overwrite: true
           retention-days: 7
           if-no-files-found: ignore
-
-      - name: ⏱️ Unit shard budget (watch 700s / hard 840s)
-        if: success()
-        # Watch warns always; hard fail on pull requests and merge groups. Advisory
-        # (warning only) on push to main and manual dispatches so a slow
-        # cold run cannot block deploy.
-        run: >-
-          node tools/ci/enforce-unit-job-budget.ts --leg node --start-epoch
-          "$UNIT_JOB_START_EPOCH" ${{ github.event_name != 'pull_request' &&
-          github.event_name != 'merge_group' && '--advisory' || '' }}
-
-      - name: ⏱️ Job wall-clock
-        if: always() && !cancelled()
-        run: |
-          end=$(date +%s)
-          start="${VALIDATE_JOB_START_EPOCH:-$end}"
-          dur=$((end - start))
-          {
-            echo "### Job wall-clock"
-            echo "- job: node-${{ matrix.shard }}/3"
-            echo "- runner: \`${RUNNER_NAME:-unknown}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- duration_seconds: **${dur}**"
-          } >> "$GITHUB_STEP_SUMMARY"
 
   workers:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers (${{ matrix.shard }}/3)
+    runs-on: *linux
+    name: ☁️ Workers (${{ matrix.shard }}/2)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
-    # Room for one ≤780s attempt + setup. A budget timeout retries on a fresh
-    # runner in workers_retry, with its own budget (#3763).
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
     timeout-minutes: 20
-    # One output per shard: matrix legs merge distinct output names. The gate
-    # reads all three and fails closed when one is missing.
-    outputs:
+    outputs: &worker-outcomes
       outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
       outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
-      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
     needs: tested_tree
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
-    steps:
-      # Self-driving attempt budget (tools/ci/enforce-unit-job-budget.ts):
-      # each Workers suite attempt soft-caps at the hard ceiling (780s);
-      # post-suite watch is 620s (~Workers p95 + headroom). Cache hit or miss
-      # does not change either. Do not delete tests to stay under. A mid-suite
-      # soft-cap hit retries once on a fresh runner (workers_retry); assertion
-      # failures do not retry.
-      - name: ⏱️ Mark job start
-        run: |
-          epoch=$(date +%s)
-          echo "UNIT_JOB_START_EPOCH=$epoch" >> "$GITHUB_ENV"
-          echo "VALIDATE_JOB_START_EPOCH=$epoch" >> "$GITHUB_ENV"
-
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: 🧰 Setup
-        uses: ./.github/actions/setup-validate
-        with:
-          worker-env: 'true'
-          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+    if: *verify
+    steps: &worker-steps
+      - *unit-start
+      - *checkout
+      - *worker-setup
 
       - name: ☁️ Workers unit tests
         id: attempt
-        run: bash tools/ci/workers-unit-attempt.sh
+        run: node tools/ci/run-unit-job.ts workers
         env:
           KODY_TEST_MODULE_MAP_OUT:
             ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
 
       - name: 🗺️ Upload test module map
-        if: success()
-        uses: actions/upload-artifact@v6
-        with:
-          name: test-module-map-workers-unit-${{ matrix.shard }}
-          path: ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: ⏱️ Unit shard budget (watch 620s / hard 780s)
-        if: success()
-        # Watch warns always; hard fail on pull requests and merge groups. Advisory
-        # (warning only) on push to main and manual dispatches so a slow
-        # cold run cannot block deploy.
-        run: >-
-          node tools/ci/enforce-unit-job-budget.ts --leg workers --start-epoch
-          "$UNIT_JOB_START_EPOCH" ${{ github.event_name != 'pull_request' &&
-          github.event_name != 'merge_group' && '--advisory' || '' }}
-
-      - name: ⏱️ Job wall-clock
-        if: always() && !cancelled()
-        run: |
-          end=$(date +%s)
-          start="${VALIDATE_JOB_START_EPOCH:-$end}"
-          dur=$((end - start))
-          {
-            echo "### Job wall-clock"
-            echo "- job: workers-${{ matrix.shard }}/3"
-            echo "- runner: \`${RUNNER_NAME:-unknown}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- duration_seconds: **${dur}**"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  workers_retry:
-    # Fresh runner for a shard whose first attempt hit the ≤780s budget on a
-    # slow machine (#3763). Same suite and budget; legs whose shard did not
-    # time out finish without running anything.
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: ☁️ Workers retry (${{ matrix.shard }}/3)
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    env:
-      WORKERS_TEST_SHARD: ${{ matrix.shard }}/3
-      WORKERS_ATTEMPT: '2'
-      RETRY:
-        ${{ needs.workers.outputs[format('outcome_{0}', matrix.shard)] ==
-        'timeout' }}
-    timeout-minutes: 20
-    outputs:
-      outcome_1: ${{ steps.attempt.outputs.outcome_1 }}
-      outcome_2: ${{ steps.attempt.outputs.outcome_2 }}
-      outcome_3: ${{ steps.attempt.outputs.outcome_3 }}
-    needs: [tested_tree, workers]
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false) &&
-      (needs.workers.outputs.outcome_1 == 'timeout' ||
-      needs.workers.outputs.outcome_2 == 'timeout' ||
-      needs.workers.outputs.outcome_3 == 'timeout')
-    steps:
-      # Self-driving attempt budget (tools/ci/enforce-unit-job-budget.ts):
-      # each Workers suite attempt soft-caps at the hard ceiling (780s);
-      # post-suite watch is 620s (~Workers p95 + headroom). Cache hit or miss
-      # does not change either. Do not delete tests to stay under. A mid-suite
-      # soft-cap hit retries once on a fresh runner (workers_retry); assertion
-      # failures do not retry.
-      - name: ⏱️ Mark job start
-        if: env.RETRY == 'true'
-        run: |
-          epoch=$(date +%s)
-          echo "UNIT_JOB_START_EPOCH=$epoch" >> "$GITHUB_ENV"
-          echo "VALIDATE_JOB_START_EPOCH=$epoch" >> "$GITHUB_ENV"
-
-      - name: 📦 Checkout
-        if: env.RETRY == 'true'
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: 🧰 Setup
-        if: env.RETRY == 'true'
-        uses: ./.github/actions/setup-validate
-        with:
-          worker-env: 'true'
-          no_cache: ${{ env.VALIDATE_NO_CACHE }}
-
-      - name: ☁️ Workers unit tests
-        if: env.RETRY == 'true'
-        id: attempt
-        run: bash tools/ci/workers-unit-attempt.sh
-        env:
-          KODY_TEST_MODULE_MAP_OUT:
-            ${{ github.workspace }}/.tmp/test-module-map/workers-unit.json
-
-      - name: 🗺️ Upload test module map
-        if: success() && env.RETRY == 'true'
+        if: steps.attempt.outputs[format('outcome_{0}', matrix.shard)] == 'pass'
         uses: actions/upload-artifact@v6
         with:
           name: test-module-map-workers-unit-${{ matrix.shard }}
@@ -802,105 +591,47 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-      - name: ⏱️ Unit shard budget (watch 620s / hard 780s)
-        if: success() && env.RETRY == 'true'
-        # Watch warns always; hard fail on pull requests and merge groups. Advisory
-        # (warning only) on push to main and manual dispatches so a slow
-        # cold run cannot block deploy.
-        run: >-
-          node tools/ci/enforce-unit-job-budget.ts --leg workers --start-epoch
-          "$UNIT_JOB_START_EPOCH" ${{ github.event_name != 'pull_request' &&
-          github.event_name != 'merge_group' && '--advisory' || '' }}
-
-      - name: ⏱️ Job wall-clock
-        if: always() && !cancelled() && env.RETRY == 'true'
-        run: |
-          end=$(date +%s)
-          start="${VALIDATE_JOB_START_EPOCH:-$end}"
-          dur=$((end - start))
-          {
-            echo "### Job wall-clock"
-            echo "- job: workers-retry-${{ matrix.shard }}/3"
-            echo "- runner: \`${RUNNER_NAME:-unknown}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- duration_seconds: **${dur}**"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  mcp:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🔌 MCP
-    timeout-minutes: 10
-    needs: tested_tree
+  workers_retry:
+    # Request a fresh runner only for a timed-out shard. The gate requires
+    # an explicit pass for each shard, including on a partial retry.
+    runs-on: *linux
+    name: ☁️ Workers retry (${{ matrix.shard }}/2)
+    needs: workers
     if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
-    steps:
-      - name: ⏱️ Mark job start
-        run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: 🧰 Setup
-        uses: ./.github/actions/setup-validate
-        with:
-          worker-env: 'true'
-          no_cache: ${{ env.VALIDATE_NO_CACHE }}
-
-      - name: 🔌 MCP E2E
-        run: npm run test:mcp
-
-      - name: ⏱️ Job wall-clock
-        if: always() && !cancelled()
-        run: |
-          end=$(date +%s)
-          start="${VALIDATE_JOB_START_EPOCH:-$end}"
-          dur=$((end - start))
-          {
-            echo "### Job wall-clock"
-            echo "- job: mcp"
-            echo "- runner: \`${RUNNER_NAME:-unknown}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- duration_seconds: **${dur}**"
-          } >> "$GITHUB_STEP_SUMMARY"
+      !cancelled() && needs.workers.result == 'success' &&
+      (needs.workers.outputs.outcome_1 == 'timeout' ||
+      needs.workers.outputs.outcome_2 == 'timeout')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: >-
+          ${{ fromJSON(needs.workers.outputs.outcome_1 != 'timeout' && '[2]' ||
+          needs.workers.outputs.outcome_2 != 'timeout' && '[1]' || '[1,2]') }}
+    env:
+      WORKERS_TEST_SHARD: ${{ matrix.shard }}/2
+      WORKERS_ATTEMPT: '2'
+    timeout-minutes: 20
+    outputs: *worker-outcomes
+    steps: *worker-steps
 
   e2e:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🎭 E2E (${{ matrix.shard }}/4)
+    runs-on: *linux
+    name: 🎭 E2E (${{ matrix.shard }}/${{ strategy.job-total }})
     # Each shard owns its own runner (and D1 file), so shards never share
     # SQLITE_BUSY. Keep workers: 1 inside a shard (playwright.config.ts).
-    # The Playwright reporter assigns whole specs using measured runtimes.
+    # Playwright assigns tests by measured runtime (tools/e2e-shard-reporter.ts).
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      E2E_SHARD: ${{ matrix.shard }}/4
-    # Room for one shard plus one permitted workerd-crash
-    # retry.
+      E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+    # Allow one fresh server after a recognized runtime crash.
     timeout-minutes: 25
     needs: tested_tree
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
+    if: *verify
     steps:
-      - name: ⏱️ Mark job start
-        run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: 🧰 Setup
         uses: ./.github/actions/setup-validate
@@ -909,48 +640,16 @@ jobs:
           worker-env: 'true'
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
-      - name: 🗄️ E2E D1 state
+      - &browser-state
+        name: 🗄️ E2E D1 state
         uses: ./.github/actions/e2e-d1-state
         with:
           no_cache: ${{ env.VALIDATE_NO_CACHE }}
 
-      # Wrangler's local workerd occasionally crashes mid-suite ("Broken
-      # pipe" → "Network connection lost"), which kills the Playwright
-      # webServer and fails every remaining test with ECONNREFUSED /
-      # E2eWebServerDeadError (see e2e/web-server-liveness.ts). Vite +
-      # @cloudflare/vite-plugin can also die on first start with
-      # `ReferenceError: __LOAD__ is not defined` during live export-type
-      # inspection (Validate #36669175020), or restart workerd after
-      # "The Workers runtime crashed unexpectedly" while the webServer
-      # process stays up (Validate #38206666510). Retry the whole shard
-      # once with a fresh server, but only when the failure matches that
-      # crash signature — genuine test failures never retry.
-      # E2E_SHARD is an Nx env input; cached shards restore blob-report.
       - name: 🎭 Playwright E2E
         env:
           VITE_KODY_PERF_PROBE: '1'
-        run: |
-          # No pipefail: the runner's implicit `bash -e` would abort on the
-          # failing pipeline before the flake check; PIPESTATUS captures the
-          # suite's exit code instead.
-          set -u
-          shard="$E2E_SHARD"
-          node tools/run-nx.ts run worker:test-e2e 2>&1 | tee e2e-attempt-1.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -eq 0 ]; then
-            exit 0
-          fi
-          if ! node tools/ci/retry-classifiers.ts e2e e2e-attempt-1.log; then
-            exit "$status"
-          fi
-          echo "::warning::Playwright webServer died on start or mid-suite; retrying shard ${shard} once with a fresh server."
-          node tools/run-nx.ts run worker:test-e2e
-
-      # Bundles the desktop execution UI with its server fixtures and drives it
-      # in Chromium; nothing else catches fixture drift (#4915).
-      - name: 🖥️ Desktop execution UI smoke
-        if: matrix.shard == 1
-        run: npm run test:execution-ui --workspace @kodycodes/desktop
+        run: bash tools/ci/run-browser-tests.sh npm run test:e2e:run
 
       # Diagnostic only: GitHub's FinalizeArtifact can return an HTML error
       # page after the zip already uploaded (Validate #42065690831: 26 tests
@@ -979,75 +678,20 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: ⏱️ Job wall-clock
-        if: always() && !cancelled()
-        run: |
-          end=$(date +%s)
-          start="${VALIDATE_JOB_START_EPOCH:-$end}"
-          dur=$((end - start))
-          {
-            echo "### Job wall-clock"
-            echo "- job: e2e-${{ matrix.shard }}/4"
-            echo "- runner: \`${RUNNER_NAME:-unknown}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- duration_seconds: **${dur}**"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # `npm run ui:verify`: component gallery and key pages in light and dark,
-  # desktop and mobile; axe, keyboard focus sweep, and visual diffs against
-  # e2e/ui-verify/baselines. The report and screenshots upload on every run
-  # so reviewers can see the rendering (docs/contributing/ui-verify.md).
   ui_verify:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🖼️ UI verify (${{ matrix.shard }}/2)
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+    runs-on: *linux
+    name: 🖼️ UI verify
     timeout-minutes: 25
     needs: tested_tree
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
+    if: *verify
     steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
+      - *checkout
+      # UI verification connects to the pinned Docker browser.
+      - *worker-setup
+      - *browser-state
 
-      - name: 🧰 Setup
-        uses: ./.github/actions/setup-validate
-        with:
-          playwright: 'true'
-          worker-env: 'true'
-          no_cache: ${{ env.VALIDATE_NO_CACHE }}
-
-      - name: 🗄️ E2E D1 state
-        uses: ./.github/actions/e2e-d1-state
-        with:
-          no_cache: ${{ env.VALIDATE_NO_CACHE }}
-
-      # Same workerd / Vite webServer crash retry as the E2E shards; real
-      # check failures never retry.
       - name: 🖼️ npm run ui:verify
-        env:
-          UI_VERIFY_SHARD: ${{ matrix.shard }}/2
-        run: |
-          set -u
-          npm run ui:verify -- --fully-parallel --shard="$UI_VERIFY_SHARD" 2>&1 | tee ui-verify-attempt-1.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -eq 0 ]; then
-            exit 0
-          fi
-          if ! node tools/ci/retry-classifiers.ts e2e ui-verify-attempt-1.log; then
-            exit "$status"
-          fi
-          echo "::warning::Playwright webServer died on start or mid-run; retrying ui:verify once with a fresh server."
-          npm run ui:verify -- --fully-parallel --shard="$UI_VERIFY_SHARD"
+        run: bash tools/ci/run-browser-tests.sh npm run ui:verify
 
       - name: 📝 Report summary
         if: ${{ !cancelled() }}
@@ -1062,7 +706,7 @@ jobs:
         timeout-minutes: 3
         uses: actions/upload-artifact@v6
         with:
-          name: ui-verify-${{ matrix.shard }}
+          name: ui-verify
           path: .tmp/ui-verify
           if-no-files-found: ignore
           retention-days: 14
@@ -1074,21 +718,14 @@ jobs:
     timeout-minutes: 10
     needs:
       - e2e
-    # Merge shard blob reports even when some shards failed so the HTML
-    # artifact stays readable. Skip when the matrix was skipped (draft PR)
-    # or the whole run was cancelled.
-    if: >-
-      always() && !cancelled() && needs.e2e.result != 'skipped' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
+    # Keep per-shard blobs on every run. Only failures need a runner to
+    # assemble the HTML report for debugging.
+    if: failure() && !cancelled() && needs.e2e.result == 'failure'
     permissions:
       contents: read
       actions: read
     steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: 🟢 Setup Node
         uses: actions/setup-node@v6
@@ -1148,117 +785,55 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  host_commands:
-    # ADR 0093: real daemon, workerd, and host processes on every OS.
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          ${{ fromJSON(needs.tested_tree.outputs.windows == 'false' &&
-          '["ubuntu-24.04"]' || '["ubuntu-24.04","windows-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    name: 🖥️ Host commands (${{ matrix.os }})
-    timeout-minutes: 20
-    needs: tested_tree
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
-    env:
-      KODY_SKIP_SKILL_REFRESH: '1'
-      KODY_SKIP_GIT_HELPER_REFRESH: '1'
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: 🖥️ Host commands
-        uses: ./.github/actions/host-commands
-
   host_commands_macos:
-    # Own job (not a host_commands leg) so a macos-15 job GitHub never assigns
-    # a runner to (result `abandoned`) is visible on its own and can fall back.
-    runs-on: macos-15
-    defaults:
-      run:
-        shell: bash
-    name: 🖥️ Host commands (macos-15)
+    # The Intel pool has been acquiring runners reliably for PRs. Nightly
+    # still exercises Apple Silicon. Use the other pool only on abandonment.
+    runs-on:
+      ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15'
+      }}
+    name: 🖥️ Host commands (macOS)
     timeout-minutes: 20
     needs: tested_tree
     if: >-
       !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
       'skipped') && (github.ref != 'refs/heads/main' || inputs.nightly) &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false)
-    env:
+      (github.event_name != 'pull_request' || (github.event.pull_request.draft
+      == false && needs.tested_tree.outputs.native != 'false'))
+    env: &host-env
       KODY_SKIP_SKILL_REFRESH: '1'
       KODY_SKIP_GIT_HELPER_REFRESH: '1'
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
+    steps: &macos-steps
+      - *checkout
       - name: 🖥️ Host commands
         uses: ./.github/actions/host-commands
 
   host_commands_macos_fallback:
-    # macos-15 arm64 hosted capacity sometimes never assigns a runner ("not
-    # acquired by Runner of type hosted even after multiple attempts"). Run the
-    # same macOS coverage on the separate Intel pool instead of dropping it.
-    runs-on: macos-15-intel
-    defaults:
-      run:
-        shell: bash
-    name: 🖥️ Host commands (macos-15-intel fallback)
+    runs-on:
+      ${{ github.event_name == 'pull_request' && 'macos-15' || 'macos-15-intel'
+      }}
+    name: 🖥️ Host commands (macOS fallback)
     timeout-minutes: 20
-    needs: [tested_tree, host_commands_macos]
+    needs: host_commands_macos
     if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.ref != 'refs/heads/main' || inputs.nightly) &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft ==
-      false) && needs.host_commands_macos.result == 'abandoned'
-    env:
-      KODY_SKIP_SKILL_REFRESH: '1'
-      KODY_SKIP_GIT_HELPER_REFRESH: '1'
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: 🖥️ Host commands
-        uses: ./.github/actions/host-commands
+      !cancelled() && needs.host_commands_macos.result == 'abandoned'
+    env: *host-env
+    steps: *macos-steps
 
   cli:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧰 CLI
+    runs-on: *linux
+    name: 🧰 CLI, desktop and dev runtime
+    outputs:
+      dev_runtime: ${{ steps.dev_runtime.outcome }}
     timeout-minutes: 20
-    permissions:
-      contents: read
-      pull-requests: read
     needs: tested_tree
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      github.event.pull_request.draft == false)
+    if: *verify
     steps:
-      - name: ⏱️ Mark job start
-        run: echo "VALIDATE_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-
       - name: 📦 Checkout
         uses: actions/checkout@v6.0.2
         with:
+          # Nightly also replays historical desktop release decisions.
+          fetch-depth: ${{ inputs.nightly && '0' || '1' }}
           persist-credentials: false
 
       - name: 🧰 Setup
@@ -1271,82 +846,23 @@ jobs:
       - name: State machine reference check
         run: npm run state-machines:check
 
+      # Includes keyring, host-commands and real execution-context tests on Linux.
       - name: 🧪 CLI validate
         run: npm run cli:validate
 
       - name: Desktop validate
         run: npm run desktop:validate
 
-      - name: Fetch main history for the desktop sign-in contract
-        if:
-          github.event_name == 'pull_request' || github.event_name ==
-          'merge_group'
+      - name: 🖥️ Desktop execution UI smoke
+        run: npm run test:execution-ui --workspace @kodycodes/desktop
+
+      - name: 🧪 Build and test local Kody and exercise the CLI against it
+        id: dev_runtime
+        if: needs.tested_tree.outputs.dev_runtime != 'false'
         run: |
-          refs=(+refs/heads/main:refs/remotes/origin/main)
-          if [[ "$GITHUB_EVENT_NAME" == 'merge_group' ]]; then
-            refs+=("$GITHUB_SHA")
-          fi
-          git fetch --unshallow --no-tags origin "${refs[@]}"
-
-      - name: Desktop sign-in contract
-        if:
-          github.event_name == 'pull_request' || github.event_name ==
-          'merge_group'
-        uses: ./.github/actions/desktop-signin-contract
-        with:
-          github-token: ${{ github.token }}
-          intent-base:
-            ${{ github.event.pull_request.base.sha ||
-            github.event.merge_group.base_sha }}
-
-      - name: ⏱️ Job wall-clock
-        if: always() && !cancelled()
-        run: |
-          end=$(date +%s)
-          start="${VALIDATE_JOB_START_EPOCH:-$end}"
-          dur=$((end - start))
-          {
-            echo "### Job wall-clock"
-            echo "- job: cli"
-            echo "- runner: \`${RUNNER_NAME:-unknown}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- duration_seconds: **${dur}**"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  dev_runtime:
-    runs-on:
-      ${{ (inputs.runner != '' && inputs.runner != '(repo default)' &&
-      inputs.runner) || vars.CI_RUNNER || 'ubuntu-latest' }}
-    name: 🧪 kody dev runtime
-    timeout-minutes: 25
-    needs: tested_tree
-    if: >-
-      !cancelled() && needs.tested_tree.outputs.skip != 'true' &&
-      (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
-      'skipped') && (github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
-      needs.tested_tree.outputs.dev_runtime != 'false'))
-    steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: 🧰 Setup
-        uses: ./.github/actions/setup-validate
-        with:
-          no_cache: ${{ env.VALIDATE_NO_CACHE }}
-
-      # The local half of the packageStorage() contract runs on the built
-      # local Kody (real workers, local Durable Objects).
-      - name: 🏗️ Build @kodycodes/dev-runtime
-        run: npm run build -w @kodycodes/dev-runtime
-
-      - name: 🧪 Local contract suite
-        run: npm test -w @kodycodes/dev-runtime
-
-      - name: 🧪 CLI integration tests on built local Kody
-        run: npm run test:cli-runtime
+          npm run build -w @kodycodes/dev-runtime
+          npm test -w @kodycodes/dev-runtime
+          npm run test:cli-runtime
 
   cli_windows:
     # Windows paths, shells, keyring, and installers (kody daemon, host
@@ -1360,7 +876,7 @@ jobs:
       (needs.tested_tree.result == 'success' || needs.tested_tree.result ==
       'skipped') && (github.event_name != 'pull_request' ||
       (github.event.pull_request.draft == false &&
-      needs.tested_tree.outputs.windows != 'false'))
+      needs.tested_tree.outputs.native != 'false'))
     defaults:
       run:
         shell: bash
@@ -1373,16 +889,13 @@ jobs:
       # inline; spec only prints details after every file finishes.
       NODE_OPTIONS: --test-reporter=tap
     steps:
-      - name: 📦 Checkout
-        uses: actions/checkout@v6.0.2
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: 🪟 CLI Windows tests
         uses: ./.github/actions/cli-windows
 
   deploy_rehearsal:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: *linux
     name: 🚀 Deploy rehearsal
     timeout-minutes: 30
     needs:
@@ -1413,10 +926,7 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: 🧰 Setup
-        uses: ./.github/actions/setup-validate
-        with:
-          no_cache: ${{ env.VALIDATE_NO_CACHE }}
+      - *setup
 
       - name: Resolve PR rehearsal tree
         id: tree
@@ -1484,13 +994,11 @@ jobs:
       - static
       - node
       - workers
-      - mcp
+      - checks
       - e2e
       - ui_verify
       - cli
       - cli_windows
-      - dev_runtime
-      - host_commands
       - workers_retry
       - host_commands_macos
       - host_commands_macos_fallback
@@ -1507,258 +1015,6 @@ jobs:
       always() && !cancelled() && (github.event_name != 'pull_request' ||
       github.event.pull_request.draft == false)
     steps:
-      - name: ⏱️ Run wall-clock summary
-        if: always() && !cancelled()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -u
-          mkdir -p validate-timings
-          {
-            echo "## Validate wall-clock"
-            echo "- event: \`${{ github.event_name }}\`"
-            echo "- no_cache: \`${VALIDATE_NO_CACHE}\`"
-            echo "- runner: \`${VALIDATE_RUNNER}\`"
-            echo "- iteration: \`${VALIDATE_ITERATION}\`"
-            echo "- run: [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
-            echo "- sha: \`${{ github.sha }}\`"
-            echo
-            echo "| Job | Conclusion | Duration |"
-            echo "| --- | --- | --- |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          # Prefer Actions API timings (started_at/completed_at) so the gate
-          # job can total siblings without artifacts.
-          # Paginate: a 5-iteration bench with sharded E2E exceeds the default
-          # 30-job page, and later iterations would otherwise steal earlier
-          # timings. `--jq '.jobs[]'` + `jq -s` rebuilds one object because
-          # raw `--paginate` concatenates page objects and breaks json.loads.
-          JOBS_JSON=$(gh api --paginate \
-            "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" \
-            --jq '.jobs[]' | jq -s '{jobs: .}')
-          export JOBS_JSON
-          export VALIDATE_NO_CACHE VALIDATE_RUNNER VALIDATE_ITERATION
-          export GITHUB_SHA='${{ github.sha }}'
-          export GITHUB_RUN_ID='${{ github.run_id }}'
-          export GITHUB_RUN_URL='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
-          # Heredoc body must share the run-script indent so YAML dedent leaves
-          # valid top-level Python (no leading spaces inside the script).
-          python3 <<'PY'
-          import csv, json, os
-          from datetime import datetime, timezone
-
-          def parse(ts):
-              if not ts:
-                  return None
-              return datetime.fromisoformat(ts.replace("Z", "+00:00"))
-
-          def main():
-              payload = json.loads(os.environ["JOBS_JSON"])
-              jobs = payload.get("jobs", [])
-              # Sharded E2E jobs are named "🎭 E2E (1/6)" … "🎭 E2E (6/6)" (or
-              # nested under validate-bench). Match any job whose leaf starts
-              # with "🎭 E2E (" so timings stay accurate after the split.
-              e2e_prefix = "🎭 E2E ("
-
-              def find_job(leaf):
-                  # Direct Validate runs use the bare job name. Reusable calls
-                  # from validate-bench nest as "{caller} / {leaf}". When
-                  # several iterations share a run, prefer the most recently
-                  # started match.
-                  exact = [j for j in jobs if j.get("name") == leaf]
-                  if exact:
-                      return exact[0]
-                  nested = [
-                      j
-                      for j in jobs
-                      if (j.get("name") or "").endswith(f" / {leaf}")
-                  ]
-                  if not nested:
-                      return None
-                  nested.sort(
-                      key=lambda j: j.get("started_at") or "", reverse=True
-                  )
-                  return nested[0]
-
-              # Prefer the caller prefix from a non-E2E leaf so multi-iteration
-              # validate-bench runs only count this invocation's shards.
-              caller_prefix = None
-              for probe in ("🧹 Static", "🧪 Node", "☁️ Workers", "🔌 MCP", "🧰 CLI"):
-                  probed = find_job(probe)
-                  if not probed:
-                      continue
-                  name = probed.get("name") or ""
-                  if " / " in name:
-                      caller_prefix = name.rsplit(" / ", 1)[0]
-                      break
-
-              def find_sharded_jobs(prefix):
-                  matched = []
-                  for job in jobs:
-                      name = job.get("name") or ""
-                      if caller_prefix is not None:
-                          if not name.startswith(f"{caller_prefix} / "):
-                              continue
-                          leaf = name[len(caller_prefix) + 3 :]
-                      else:
-                          if " / " in name:
-                              continue
-                          leaf = name
-                      if leaf.startswith(prefix):
-                          matched.append(job)
-                  matched.sort(key=lambda j: j.get("name") or "")
-                  return matched
-
-              rows = []
-              total = 0
-              earliest = None
-              latest = None
-              summary_lines = []
-
-              def append_job_row(name, job):
-                  nonlocal total, earliest, latest
-                  if not job:
-                      summary_lines.append(f"| {name} | missing | — |")
-                      rows.append(
-                          {
-                              "job": name,
-                              "conclusion": "missing",
-                              "duration_seconds": None,
-                              "runner_name": None,
-                              "labels": [],
-                          }
-                      )
-                      return
-                  start = parse(job.get("started_at"))
-                  end = parse(job.get("completed_at"))
-                  conclusion = job.get("conclusion") or job.get("status") or "?"
-                  labels = job.get("labels") or []
-                  runner_name = job.get("runner_name") or None
-                  if start and end:
-                      dur = int((end - start).total_seconds())
-                      total += dur
-                      earliest = (
-                          start if earliest is None or start < earliest else earliest
-                      )
-                      latest = end if latest is None or end > latest else latest
-                      summary_lines.append(f"| {name} | {conclusion} | {dur}s |")
-                  else:
-                      dur = None
-                      summary_lines.append(f"| {name} | {conclusion} | — |")
-                  rows.append(
-                      {
-                          "job": name,
-                          "conclusion": conclusion,
-                          "duration_seconds": dur,
-                          "runner_name": runner_name,
-                          "labels": labels,
-                          "started_at": job.get("started_at"),
-                          "completed_at": job.get("completed_at"),
-                      }
-                  )
-
-              for name in ("🧹 Static", "🔌 MCP"):
-                  append_job_row(name, find_job(name))
-              node_jobs = find_sharded_jobs("🧪 Node (")
-              if node_jobs:
-                  for job in node_jobs:
-                      append_job_row((job.get("name") or "").split(" / ")[-1], job)
-              else:
-                  append_job_row("🧪 Node", find_job("🧪 Node"))
-              workers_jobs = find_sharded_jobs("☁️ Workers (")
-              if workers_jobs:
-                  for job in workers_jobs:
-                      append_job_row((job.get("name") or "").split(" / ")[-1], job)
-              else:
-                  append_job_row("☁️ Workers", find_job("☁️ Workers"))
-              e2e_jobs = find_sharded_jobs(e2e_prefix)
-              if e2e_jobs:
-                  for job in e2e_jobs:
-                      leaf = (job.get("name") or "").split(" / ")[-1]
-                      append_job_row(leaf, job)
-              else:
-                  append_job_row("🎭 E2E", None)
-              for job in find_sharded_jobs("🖼️ UI verify ("):
-                  append_job_row((job.get("name") or "").split(" / ")[-1], job)
-              append_job_row("🧰 CLI", find_job("🧰 CLI"))
-              rehearsal_job = find_job("🚀 Deploy rehearsal")
-              if rehearsal_job:
-                  append_job_row("🚀 Deploy rehearsal", rehearsal_job)
-              wall = (
-                  int((latest - earliest).total_seconds())
-                  if earliest and latest
-                  else total
-              )
-              summary_lines.extend(
-                  [
-                      "",
-                      f"- **sum of job durations:** {total}s",
-                      f"- **wall-clock (earliest start → latest end):** {wall}s",
-                  ]
-              )
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
-                  fh.write("\n".join(summary_lines) + "\n")
-
-              report = {
-                  "schema": "kody.validate-timings.v1",
-                  "recorded_at": datetime.now(timezone.utc).isoformat(),
-                  "run_id": os.environ.get("GITHUB_RUN_ID"),
-                  "run_url": os.environ.get("GITHUB_RUN_URL"),
-                  "sha": os.environ.get("GITHUB_SHA"),
-                  "no_cache": os.environ.get("VALIDATE_NO_CACHE") == "true",
-                  "runner": os.environ.get("VALIDATE_RUNNER"),
-                  "iteration": int(float(os.environ.get("VALIDATE_ITERATION") or "0")),
-                  "sum_job_duration_seconds": total,
-                  "wall_clock_seconds": wall,
-                  "jobs": rows,
-              }
-              out_dir = "validate-timings"
-              json_path = os.path.join(out_dir, "timings.json")
-              csv_path = os.path.join(out_dir, "timings.csv")
-              with open(json_path, "w", encoding="utf-8") as fh:
-                  json.dump(report, fh, indent=2)
-                  fh.write("\n")
-              with open(csv_path, "w", encoding="utf-8", newline="") as fh:
-                  writer = csv.DictWriter(
-                      fh,
-                      fieldnames=[
-                          "job",
-                          "conclusion",
-                          "duration_seconds",
-                          "runner_name",
-                          "labels",
-                          "started_at",
-                          "completed_at",
-                      ],
-                  )
-                  writer.writeheader()
-                  for row in rows:
-                      writer.writerow(
-                          {
-                              **row,
-                              "labels": ",".join(row.get("labels") or []),
-                          }
-                      )
-              print(json.dumps({"sum": total, "wall": wall, "jobs": len(rows)}))
-
-          main()
-
-          PY
-
-      - name: 📤 Upload timing artifact
-        # Bench / no_cache dispatches only — keep normal push/PR runs quiet.
-        if: always() && !cancelled() && env.VALIDATE_NO_CACHE == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: >-
-            validate-timings-${{ env.VALIDATE_RUNNER }}-nocache-${{
-            env.VALIDATE_NO_CACHE }}-iter-${{ env.VALIDATE_ITERATION }}-run-${{
-            github.run_id }}
-          path: validate-timings/
-          if-no-files-found: warn
-          overwrite: true
-          retention-days: 30
-
       - name: 🌳 Reused exact-tree verification
         if: needs.tested_tree.outputs.skip == 'true'
         env:
@@ -1821,6 +1077,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: worker-release-${{ steps.reused_tree.outputs.hash }}
+          compression-level: 0
           path: .tmp/reused-worker-release/worker-release.tar.gz
           include-hidden-files: true
           if-no-files-found: error
@@ -1844,8 +1101,8 @@ jobs:
           package-manager-cache: false
 
       # tools/ci/validate-gate-verdict.ts: success only when every job passed (a
-      # Workers shard may pass on its fresh-runner retry, macOS on its Intel
-      # fallback). A job GitHub never assigned a runner is reported as CI
+      # Workers shard may pass on its fresh-runner retry, macOS on its
+      # fallback pool). A job GitHub never assigned a runner is reported as CI
       # infrastructure, not a code failure, and still fails the gate so an
       # unverified tree is never stamped or deployed.
       - name: ✅ All checks passed

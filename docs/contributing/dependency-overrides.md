@@ -38,6 +38,14 @@ audit fix):
 
 ## Production overrides
 
+### `semver` via `electron-updater`
+
+Electron Updater requires `~7.7.3`, which excludes the patched 7.8.6 release.
+Use the patched 7.x line for its range checks. Remove this override once the
+updater accepts 7.8.6 or later.
+
+- [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+
 ### `image-size` via `pptxgenjs`
 
 PowerPoint export uses PptxGenJS to write editable text boxes. Its locked

@@ -118,6 +118,9 @@
 				},
 				{
 					"env": "E2E_SHARD"
+				},
+				{
+					"env": "VITE_KODY_PERF_PROBE"
 				}
 			]
 		},

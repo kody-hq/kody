@@ -1,14 +1,10 @@
 /**
  * ✅ Validate gate verdict from `toJSON(needs)`.
  *
- * Every job must succeed, except two recoveries that keep coverage:
- * - a Workers shard whose first attempt hit the attempt budget passes when its
- *   fresh-runner retry (`workers_retry`) passes;
- * - `host_commands_macos` that GitHub never assigned a runner (`abandoned`)
- *   passes when `host_commands_macos_fallback` (macos-15-intel) passes.
- *
- * Non-nightly manual main runs do not require macOS; PRs, full queue runs,
- * and nightly verification do.
+ * Require a positive result for every check, including the CLI job's
+ * conditional runtime step and both Workers shards. Only a budget timeout
+ * can defer a shard to a fresh runner. Only an unassigned macOS job can
+ * defer to the other runner pool.
  *
  * A job that never got a runner is `infra`, not a code failure: it gets its own
  * annotation, and the gate still fails so an unverified tree is never stamped.
@@ -30,15 +26,8 @@ export const deployRehearsalNotRequiredDetail =
 export const deployRehearsalForkPrDetail =
 	'skipped on fork PR (rehearsal secrets are restricted to same-repo PRs)'
 const deployRehearsalBlockedByStaticDetail = 'skipped (static did not succeed)'
-const workersShards = [1, 2, 3]
-const recoveryJobs = new Set([
-	'tested_tree',
-	'workers',
-	'workers_retry',
-	'host_commands_macos',
-	'host_commands_macos_fallback',
-	'deploy_rehearsal',
-])
+const workersShards = [1, 2]
+const unaffected = 'not affected by PR paths'
 
 function plain(job: string, need: Need | undefined): JobVerdict {
 	const result = need?.result ?? 'missing'
@@ -94,7 +83,14 @@ function workersShard(needs: Needs, shard: number): JobVerdict {
 export function classifyMacosNeeds(needs: Needs): JobVerdict {
 	const job = 'host_commands_macos'
 	const primary = needs.host_commands_macos?.result ?? 'missing'
-	if (primary === 'success') return { job, verdict: 'pass', detail: 'success' }
+	if (primary === 'success') {
+		if (needs.host_commands_macos_fallback?.result !== 'skipped')
+			return plain(
+				'host_commands_macos_fallback',
+				needs.host_commands_macos_fallback,
+			)
+		return plain(job, needs.host_commands_macos)
+	}
 	if (primary !== neverAssigned)
 		return { job, verdict: 'fail', detail: primary }
 	const fallback = needs.host_commands_macos_fallback?.result ?? 'missing'
@@ -102,7 +98,8 @@ export function classifyMacosNeeds(needs: Needs): JobVerdict {
 		return {
 			job,
 			verdict: 'pass',
-			detail: 'macos-15 never assigned a runner; passed on macos-15-intel',
+			detail:
+				'primary pool never assigned a runner; passed on the other macOS pool',
 		}
 	}
 	if (fallback === neverAssigned) {
@@ -115,48 +112,32 @@ export function classifyMacosNeeds(needs: Needs): JobVerdict {
 	return {
 		job,
 		verdict: 'fail',
-		detail: `macos-15 never assigned a runner; macos-15-intel fallback ${fallback}`,
+		detail: `primary pool never assigned a runner; macOS fallback ${fallback}`,
 	}
 }
 
-function macos(
-	needs: Needs,
-	options: { event?: string; ref?: string; nightly?: boolean },
+function optional(
+	job: string,
+	need: Need | undefined,
+	skipReason?: string,
 ): JobVerdict {
-	const skippedOnMain =
-		!options.nightly &&
-		(options.event === 'push' || options.ref === 'refs/heads/main') &&
-		needs.host_commands_macos?.result === 'skipped' &&
-		needs.host_commands_macos_fallback?.result === 'skipped'
-	if (skippedOnMain) {
-		return {
-			job: 'host_commands_macos',
-			verdict: 'pass',
-			detail: macosOnMainDetail,
-		}
-	}
-	return classifyMacosNeeds(needs)
+	if (skipReason && need?.result === 'skipped')
+		return { job, verdict: 'pass', detail: skipReason }
+	return plain(job, need)
 }
 
 function deployRehearsal(
 	needs: Needs,
 	options: { event?: string; ref?: string; isForkPr?: boolean },
-): JobVerdict | null {
-	const required = needs.static?.outputs?.deploy_rehearsal_required === 'true'
+): JobVerdict {
+	const required = needs.static?.outputs?.deploy_rehearsal_required
 	const job = 'deploy_rehearsal'
 	const need = needs.deploy_rehearsal
-	if (!need && !required) return null
 	const result = need?.result ?? 'missing'
-	if (!required) {
-		if (result === 'skipped') {
-			return {
-				job,
-				verdict: 'pass',
-				detail: deployRehearsalNotRequiredDetail,
-			}
-		}
-		return plain(job, need)
-	}
+	if (required === 'false')
+		return optional(job, need, deployRehearsalNotRequiredDetail)
+	if (needs.static?.result === 'success' && required !== 'true')
+		return { job, verdict: 'fail', detail: 'missing deploy rehearsal decision' }
 	if (options.isForkPr && result === 'skipped') {
 		return {
 			job,
@@ -183,31 +164,60 @@ export function classifyValidateNeeds(
 		isForkPr?: boolean
 	} = {},
 ) {
-	const rehearsal = deployRehearsal(needs, options)
+	const pr = options.event === 'pull_request'
+	const paths =
+		pr && needs.tested_tree?.result === 'success'
+			? needs.tested_tree.outputs
+			: undefined
+	const skipNative = paths?.native === 'false' ? unaffected : undefined
+	const main =
+		!options.nightly &&
+		(options.event === 'push' ||
+			(options.event === 'workflow_dispatch' &&
+				options.ref === 'refs/heads/main'))
+	const noLookup =
+		options.event === 'workflow_dispatch' || options.event === 'schedule'
+	const macSkipped =
+		needs.host_commands_macos?.result === 'skipped' &&
+		needs.host_commands_macos_fallback?.result === 'skipped'
+	const retry = workersShards.some(
+		(shard) => needs.workers?.outputs?.[`outcome_${shard}`] === 'timeout',
+	)
 	const jobs: Array<JobVerdict> = [
-		...Object.keys(needs)
-			.filter((job) => !recoveryJobs.has(job))
-			.map((job) => {
-				const pathLane =
-					job === 'cli_windows' ? 'windows' : job === 'dev_runtime' ? job : null
-				if (
-					options.event === 'pull_request' &&
-					pathLane &&
-					needs[job]?.result === 'skipped' &&
-					needs.tested_tree?.result === 'success' &&
-					needs.tested_tree.outputs?.[pathLane] === 'false'
+		optional(
+			'tested_tree',
+			needs.tested_tree,
+			noLookup ? 'full suite' : undefined,
+		),
+		...['static', 'checks', 'node', 'e2e', 'ui_verify', 'cli', 'workers'].map(
+			(job) => plain(job, needs[job]),
+		),
+		optional(
+			'dev_runtime',
+			{ result: needs.cli?.outputs?.dev_runtime ?? 'missing' },
+			paths?.dev_runtime === 'false' ? unaffected : undefined,
+		),
+		optional('cli_windows', needs.cli_windows, skipNative),
+		macSkipped
+			? optional(
+					'host_commands_macos',
+					needs.host_commands_macos,
+					main ? macosOnMainDetail : skipNative,
 				)
-					return {
-						job,
-						verdict: 'pass' as const,
-						detail: 'not affected by PR paths',
-					}
-				return plain(job, needs[job])
-			}),
+			: classifyMacosNeeds(needs),
 		...workersShards.map((shard) => workersShard(needs, shard)),
-		macos(needs, options),
-		...(rehearsal ? [rehearsal] : []),
+		deployRehearsal(needs, options),
 	]
+	if (retry || needs.workers_retry?.result !== 'skipped')
+		jobs.push(plain('workers_retry', needs.workers_retry))
+	// A new workflow dependency is required by default, even before it
+	// gets a special case here.
+	for (const job of Object.keys(needs)) {
+		if (job === 'workers_retry' || job === 'host_commands_macos_fallback')
+			continue
+		if (!jobs.some((entry) => entry.job === job))
+			jobs.push(plain(job, needs[job]))
+	}
 	const verdict: Verdict = jobs.some((job) => job.verdict === 'fail')
 		? 'fail'
 		: jobs.some((job) => job.verdict === 'infra')
@@ -236,7 +246,9 @@ export function renderVerdict(
 		}
 		if (
 			job.detail === deployRehearsalNotRequiredDetail ||
-			job.detail === deployRehearsalBlockedByStaticDetail
+			job.detail === deployRehearsalBlockedByStaticDetail ||
+			job.detail === unaffected ||
+			job.detail === 'full suite'
 		) {
 			return []
 		}

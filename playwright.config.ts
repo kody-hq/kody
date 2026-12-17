@@ -6,7 +6,6 @@ import {
 } from '@playwright/test'
 import { e2ePersistPathForPort } from './tools/check-stale-local-migrations.ts'
 import { parseCiShard } from './tools/ci-shard.ts'
-import { balancedE2eShardCount } from './tools/e2e-shard-reporter.ts'
 
 const hasExplicitBaseUrl = Boolean(process.env.PLAYWRIGHT_BASE_URL)
 const defaultPlaywrightPort = process.env.PLAYWRIGHT_PORT ?? '3847'
@@ -17,7 +16,7 @@ const shard = parseCiShard(process.env.E2E_SHARD)
 const reporters: Array<ReporterDescription> = process.env.CI
 	? [['blob', { outputDir: 'blob-report' }], ['github']]
 	: [['list']]
-if (shard?.total === balancedE2eShardCount) {
+if (shard) {
 	reporters.push(['./tools/e2e-shard-reporter.ts'])
 }
 
@@ -31,16 +30,15 @@ export default defineConfig({
 	shard,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
-	// CI runs `validate`, which executes unit, MCP, and Playwright suites
-	// concurrently on one runner. The default 30s per-test budget flakes under
-	// that resource contention (page.goto alone has been observed taking >30s).
+	// Local validate runs Playwright alongside other suites with CI=1.
+	// Under contention page.goto alone can take more than 30 seconds.
 	timeout: process.env.CI ? 60_000 : 30_000,
 	// Every worker hits the same local D1 file (`.wrangler/state/e2e`, or
 	// `.wrangler/state/e2e-<PLAYWRIGHT_PORT>` on another port) through
-	// Wrangler and the `d1 execute` helpers. Parallel workers cause SQLITE_BUSY
+	// Wrangler and the fixture helpers. Parallel workers cause SQLITE_BUSY
 	// and transient 500s during auth/admin flows.
 	workers: 1,
-	// CI shards upload blob reports; the Validate merge job runs
+	// CI shards upload blob reports; on failure the Validate merge job runs
 	// `playwright merge-reports` into one HTML artifact. Keep `github` for
 	// per-shard annotations on the Actions UI.
 	reporter: reporters,

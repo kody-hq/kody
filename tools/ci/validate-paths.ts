@@ -16,14 +16,14 @@ function changedPaths(base: string, head: string) {
 
 const sharedInputs =
 	/^(?:\.github\/|\.husky\/|patches\/|tools\/|packages\/(?:cli|dev-runtime|shared)\/|[^/]+$)/
-const windowsInputs = /^packages\/desktop\//
+const nativeInputs = /^packages\/desktop\//
 const runtimeInputs =
 	/^(?:packages\/(?:worker|platform-worker|runtime-worker|jobs-worker|highlight-worker|mock-servers\/cloudflare)\/|docs\/guides\/|e2e\/.*(?:storage|kody-dev))/
 
 export function prPlatformLanes(paths: Array<string>) {
 	const shared = paths.some((path) => sharedInputs.test(path))
 	return {
-		windows: shared || paths.some((path) => windowsInputs.test(path)),
+		native: shared || paths.some((path) => nativeInputs.test(path)),
 		dev_runtime: shared || paths.some((path) => runtimeInputs.test(path)),
 	}
 }
@@ -34,6 +34,6 @@ if (isExecutedDirectly(import.meta.url)) {
 	const lanes = prPlatformLanes(changedPaths('HEAD^1', 'HEAD'))
 	appendFileSync(
 		output,
-		`windows=${lanes.windows}\ndev_runtime=${lanes.dev_runtime}\n`,
+		`native=${lanes.native}\ndev_runtime=${lanes.dev_runtime}\n`,
 	)
 }

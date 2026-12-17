@@ -23,7 +23,6 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       nightly: true
-      runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     secrets: inherit
 
   windows_arm:
