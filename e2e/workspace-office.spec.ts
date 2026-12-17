@@ -7662,7 +7662,15 @@ test('a copied workbook range link follows its cells after inserting a row', asy
 		.getByRole('textbox', { name: 'Workbook name' })
 		.fill('Copied sheet workbook')
 	await copy.getByRole('button', { name: 'Copy sheet', exact: true }).click()
-	await expect(page).not.toHaveURL(sourceUrl)
+	const sourceFileId = new URL(sourceUrl).searchParams.get('file')
+	await expect(page).toHaveURL(
+		(url) => {
+			const id = url.searchParams.get('file')
+			return !!id && id !== sourceFileId
+		},
+		{ timeout: 20_000 },
+	)
+	const copiedFileId = new URL(page.url()).searchParams.get('file')
 	await expect(
 		page.getByRole('tab', { name: 'Sheet 1', exact: true }),
 	).toHaveCount(0)
@@ -7705,6 +7713,13 @@ test('a copied workbook range link follows its cells after inserting a row', asy
 	await existing
 		.getByRole('button', { name: 'Copy sheet', exact: true })
 		.click()
+	// Copying appends the sheet on the server before opening its destination.
+	await expect(page).toHaveURL(
+		(url) =>
+			url.searchParams.get('file') === copiedFileId &&
+			!!url.searchParams.get('workbookSheet'),
+		{ timeout: 20_000 },
+	)
 	await expect(
 		page.getByRole('tab', { name: 'Sheet 2 2', exact: true }),
 	).toHaveAttribute('aria-selected', 'true')
