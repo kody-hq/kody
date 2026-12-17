@@ -36,6 +36,7 @@ export async function settleFailedPublishRebuild(input: {
 	clearSealOnlyAfterRestore?: boolean
 	expectedServingCommit?: string
 	expectedPublishedAttempt?: number
+	expectedAssetManifest?: string
 }): Promise<
 	| { status: 'restored'; commit: string }
 	| { status: 'superseded' | 'unchanged' }
@@ -55,6 +56,7 @@ export async function settleFailedPublishRebuild(input: {
 			failedCommit: input.failedCommit,
 			expectedServingCommit: input.expectedServingCommit,
 			expectedPublishedAttempt: input.expectedPublishedAttempt,
+			expectedAssetManifest: input.expectedAssetManifest,
 		},
 	)
 	if (restoredCommit && input.clearSealOnlyAfterRestore) await clearSeal()

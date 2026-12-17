@@ -36,7 +36,7 @@ export type PublishBuildRow = {
 	requester_user_id: string
 	org_id: string
 	commit_sha: string
-	origin: PublishBuildOrigin
+	origin: PublishBuildOrigin | 'assets'
 	context_id: string | null
 	context_name: string | null
 	ticket_sha256: string
@@ -92,7 +92,7 @@ export async function createPublishBuild(input: {
 	requesterUserId: string
 	orgId: string
 	commit: string
-	origin: Exclude<PublishBuildOrigin, 'cloud'>
+	origin: Exclude<PublishBuildOrigin, 'cloud'> | 'assets'
 	contextId?: string | null
 	contextName?: string | null
 	now?: number
@@ -307,7 +307,7 @@ async function deletePublishBuildChunks(db: D1Database, buildId: string) {
 
 /** The content address of a sealed document; the same document seals to the same sha. */
 export async function publishBuildDocumentSha256(
-	document: PublishBuildDocument,
+	document: PublishBuildDocument | { assetManifest: string },
 ) {
 	return await sha256Hex(JSON.stringify(document))
 }
@@ -316,7 +316,7 @@ export async function sealPublishBuild(input: {
 	db: D1Database
 	bucket: R2Bucket
 	buildId: string
-	document: PublishBuildDocument
+	document: PublishBuildDocument | { assetManifest: string }
 	clock?: DeadlineClock
 }) {
 	const body = JSON.stringify(input.document)
@@ -606,6 +606,7 @@ async function checkUploadedPublishBuild(input: {
 	const row = await getPublishBuild(input.db, input.buildId)
 	if (
 		!row ||
+		row.origin === 'assets' ||
 		row.package_id !== input.packageId ||
 		row.source_id !== input.sourceId ||
 		row.requester_user_id !== input.requesterUserId

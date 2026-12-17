@@ -220,6 +220,10 @@ async function loadSealedUpload(input: {
 	publishedCommit: string
 }) {
 	const row = await getPublishBuild(input.env.APP_DB, input.buildId)
+	if (row?.origin === 'assets')
+		throw new PublishBuildVerificationError(
+			'an asset upload is not a bundle build.',
+		)
 	const stored = row
 		? await readPublishBuildDocument({
 				bucket: input.env.REPO_SESSION_BLOBS,
@@ -253,7 +257,7 @@ async function loadSealedUpload(input: {
 		)
 	}
 	assertSupportedBuilderVersion(document)
-	return { row, document }
+	return { row, origin: row.origin, document }
 }
 
 /** Wall time per step, logged as it goes: a CPU limit reset loses anything held. */
@@ -367,7 +371,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 	| RejectedUpload
 > {
 	try {
-		const { row, document } = await loadSealedUpload(input)
+		const { row, origin, document } = await loadSealedUpload(input)
 		const matched = selectUploadedTargets({
 			expected: input.targets,
 			uploaded: document.targets,
@@ -496,7 +500,7 @@ export async function persistUploadedPublishBuildTargets(input: {
 					source: { ...input.source, published_commit: input.publishedCommit },
 					savedPackage: input.savedPackage,
 					targets: input.targets,
-					builtIn: { origin: row.origin, contextName: row.context_name },
+					builtIn: { origin, contextName: row.context_name },
 					...createUploadedTargetBuilders(prepared),
 				}),
 		)

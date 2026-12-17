@@ -9,10 +9,9 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { usesUploadedPackageAppAssets } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
-	missingUploadedAppAssetsMessage,
-	prepareUploadedPackageAppAssets,
+	readPackageAssetManifest,
+	readPackageAssetReleases,
 } from '#worker/package-runtime/package-app-asset-store.ts'
 import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
@@ -94,8 +93,6 @@ import {
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
 import {
-	getPackageAppAssetsDeclaration,
-	getPackageAppClientEntryPath,
 	normalizePackageWorkspacePath,
 	parseAuthoredPackageJson,
 	credentialSupplierAliasPublishNotice,
@@ -369,6 +366,7 @@ type RepoExternalRefPublishInput = {
 	publisherRequest?: RequestContext | null
 	deferBundleCheckToRebuild?: boolean
 	uploadedBuildId?: string
+	assetManifest?: string
 	resumeFinalize?: boolean
 	refuseCredentialNeedsApproval?: boolean
 	beforeFinalize?: () => Promise<void>
@@ -5151,32 +5149,6 @@ class RepoSessionBase extends DurableObject<Env> {
 			manifestPath: source.manifest_path,
 			expectedPackageScope: input.expectedPackageScope,
 		})
-		if (
-			input.promotePublished !== false &&
-			usesUploadedPackageAppAssets(sessionManifest.kody.app?.assets)
-		) {
-			const declaration = getPackageAppAssetsDeclaration(sessionManifest)
-			if (
-				!declaration ||
-				!(await prepareUploadedPackageAppAssets({
-					env: this.env,
-					sourceId: source.id,
-					publish: { commit: sessionHeadCommit ?? sessionRow.base_commit },
-					directory: declaration.directory,
-					clientDeclared:
-						getPackageAppClientEntryPath(sessionManifest) !== null,
-					immutablePrefixes: declaration.immutablePrefixes,
-				}))
-			) {
-				throw createRepoChecksError([
-					{
-						kind: 'bundle',
-						ok: false,
-						message: missingUploadedAppAssetsMessage,
-					},
-				])
-			}
-		}
 		const oidc =
 			input.promotePublished === false
 				? null
@@ -5572,6 +5544,21 @@ class RepoSessionBase extends DurableObject<Env> {
 			previousCommit: null,
 		})
 		try {
+			const releases = readPackageAssetReleases(source)
+			const release = [
+				releases.published,
+				releases.serving,
+				...(releases.history ?? []),
+			].find((value) => value?.commit === input.commit)
+			const uploadedPaths = release
+				? (
+						await readPackageAssetManifest(
+							this.env,
+							source.entity_id,
+							release.hash,
+						)
+					)?.files.map((file) => file.path)
+				: undefined
 			const checks = await bindPublishHeavyWork({
 				runner,
 				stagingKey: cloned.stagingKey,
@@ -5582,7 +5569,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				sourceRoot: source.source_root || '/',
 				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
-				uploadedAppAssetsPublish: { commit: input.commit },
+				...(uploadedPaths ? { uploadedAppAssetsPublish: uploadedPaths } : {}),
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
 					: {}),
@@ -5775,6 +5762,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				...(input.uploadedBuildId
 					? { uploadedBuildId: input.uploadedBuildId }
 					: {}),
+				...(input.assetManifest ? { assetManifest: input.assetManifest } : {}),
 				...(input.resumeFinalize ? { resumeFinalize: true } : {}),
 				...(input.beforeFinalize
 					? { beforeFinalize: input.beforeFinalize }

@@ -13,6 +13,7 @@ export type PackageServingUpdate = {
 	| {
 			kind: 'advance'
 			commit: string
+			expectedAssetManifest?: string
 			actor?: ServingAdvanceActor
 			reviewedFingerprint?: string
 	  }

@@ -2,12 +2,17 @@ import { createInterface } from 'node:readline/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
 	publishBuildUploadUrl,
+	gitText,
 	pushHeadForPublish,
 	runLocalPublishBuild,
 	type PublishBuilder,
 	type PublishPushRemote,
 } from './local-publish-build.js'
 import { PublishBuilderNotFoundError } from './publish-builder-artifact.js'
+import {
+	planPackagePublishAssets,
+	transferPackagePublishAssets,
+} from './package-publish-assets.js'
 import { executionContextPublishDocsUrl } from './publish-limit-advice.js'
 
 /** Same page the worker links from resource-limit errors. */
@@ -87,8 +92,9 @@ async function buildThenPublish(input: {
 			: null
 	const createBuild = async () =>
 		(await input.call('packagePublishBuildCreate', {
-			...input.target,
+			...packageRef(input.target),
 			origin: input.origin,
+			...(input.target.context ? { context: input.target.context } : {}),
 			...(pushed ? { expected_commit: pushed.head } : {}),
 		})) as {
 			build_id: string
@@ -176,6 +182,7 @@ async function buildThenPublish(input: {
  */
 export async function runPublishWithBuild(input: {
 	build: string | null
+	dryRun?: boolean
 	/** `--context`: build on this execution context (or `cloud`), no fallback. */
 	context?: string | null
 	target: Record<string, unknown>
@@ -199,6 +206,48 @@ export async function runPublishWithBuild(input: {
 		throw new Error(
 			'--context names an execution context, so it cannot be combined with --build local.',
 		)
+	}
+	const plan = await planPackagePublishAssets(input.cwd)
+	if (plan) {
+		const commit = await gitText(input.cwd, ['rev-parse', 'HEAD'])
+		if (input.build === 'local' && !input.dryRun) {
+			await pushHeadForPublish(
+				input.cwd,
+				async () =>
+					(await input.call('packageGetGitRemote', {
+						...packageRef(input.target),
+						scope: 'write',
+						ttl_seconds: publishPushRemoteTtlSeconds,
+					})) as PublishPushRemote,
+				(line) => input.writeErr(line + '\n'),
+			)
+		}
+		const upload = (await input.call('packagePublishBuildCreate', {
+			...packageRef(input.target),
+			origin: 'assets',
+			expected_commit: commit,
+		})) as Parameters<typeof transferPackagePublishAssets>[0]['upload']
+		const { buildId, ...report } = await transferPackagePublishAssets({
+			...input,
+			plan,
+			upload,
+		})
+		if (input.dryRun) return { status: 'dry_run', appAssets: report }
+		input = {
+			...input,
+			target: { ...input.target, asset_build_id: buildId },
+		}
+	} else if (input.dryRun) {
+		return {
+			status: 'dry_run',
+			appAssets: {
+				bytes: 0,
+				fileCount: 0,
+				largest: [],
+				wouldUpload: [],
+				uploadBytes: 0,
+			},
+		}
 	}
 	if (input.build) {
 		return await buildThenPublish({

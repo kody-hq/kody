@@ -649,10 +649,11 @@ async function dispatch(
 	if (
 		parsed.values['dry-run'] === true &&
 		parsed.command !== 'dev' &&
-		parsed.command !== 'preview'
+		parsed.command !== 'preview' &&
+		!(parsed.command === 'package' && parsed.positionals[0] === 'publish')
 	) {
 		throw new Error(
-			'`--dry-run` is only used with dev or preview dispatch (shows the plan without invoking).',
+			'`--dry-run` is only used with dev or preview dispatch, or package publish.',
 		)
 	}
 	if (parsed.values.desktop && parsed.command !== 'login')
@@ -2547,7 +2548,7 @@ async function dispatch(
 			}
 			if (action !== 'publish') {
 				throw new Error(
-					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}\n${packageMergeRequestUsage}`,
+					`Usage: kody package publish [<@owner/leaf|package_id>] [--dry-run] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}\n${packageMergeRequestUsage}`,
 				)
 			}
 			const params = packagePublishParams({
@@ -2632,6 +2633,7 @@ async function dispatch(
 			}
 			const result: unknown = await runPublishWithBuild({
 				build: buildMode,
+				dryRun: parsed.values['dry-run'] === true,
 				context:
 					typeof parsed.values.context === 'string'
 						? parsed.values.context
@@ -2645,6 +2647,7 @@ async function dispatch(
 			})
 			// Always print the API body (agents/scripts inspect `status`).
 			write(`${JSON.stringify(result, null, 2)}\n`)
+			if (parsed.values['dry-run'] === true) return 0
 			const unmappableNotice =
 				result && typeof result === 'object'
 					? (result as { unmappable_credentials_notice?: unknown })

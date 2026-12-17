@@ -17,6 +17,7 @@ export const entitySourceRowSchema = z.object({
 	entity_id: z.string(),
 	repo_id: z.string(),
 	published_commit: z.string().nullable(),
+	package_asset_releases: z.string().nullable().optional(),
 	publish_attempt_seq: z.number().default(0),
 	published_attempt: z.number().default(0),
 	/**

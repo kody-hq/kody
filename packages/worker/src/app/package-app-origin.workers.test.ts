@@ -38,20 +38,21 @@ import {
 	seedAccount,
 } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
-	getUploadedPackageAppAsset,
-	prepareUploadedPackageAppAssets,
-	pruneUploadedPackageAppAssets,
-	deleteUploadedPackageAppAssetsForSource,
+	advanceEntitySourceServingCommit,
+	deleteEntitySource,
+	getEntitySourceById,
+	moveEntitySourcePublishedCommit,
+	revertEntitySourcePublishedCommit,
+} from '#worker/repo/entity-sources.ts'
+import {
+	packageAssetBlobKey,
+	packageAssetManifest,
+	sealPackageAssetManifest,
 } from '#worker/package-runtime/package-app-asset-store.ts'
-import {
-	createPublishBuild,
-	publishBuildBlobKey,
-	sealPublishBuild,
-} from '#worker/publish-offload/store.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
-import { publishBuilderVersion } from '#worker/publish-offload/types.ts'
+import { handlePublishBuildRoute } from '#worker/publish-offload/http.ts'
+import { createPublishBuild } from '#worker/publish-offload/store.ts'
 import {
 	buildPackageAppWorkerTemplateKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
@@ -1370,7 +1371,7 @@ test('private uploaded assets serve only the admitted commit and retain immutabl
 	await applyD1Migrations(
 		db,
 		TEST_MIGRATIONS.filter(({ name }) =>
-			/-(package-app-served-commits|publish-builds|publish-build-documents-in-r2|package-app-asset-versions)\.sql$/.test(
+			/-(package-app-served-commits|publish-builds|publish-build-documents-in-r2|publish-build-chunks)\.sql$/.test(
 				name,
 			),
 		),
@@ -1386,73 +1387,125 @@ test('private uploaded assets serve only the admitted commit and retain immutabl
 			orgId,
 			privateApp.id,
 			'repo-private-app',
-			'unserved-commit',
+			current,
 			current,
 		)
 		.run()
 	const source = await getEntitySourceById(db, `src-${privateApp.id}`)
 	if (!source) throw new Error('Missing test source')
-	const historical = 'older-asset-commit'
-	const disposable = 'orphaned-asset-commit'
-	const identifiers = { packageId: privateApp.id, sourceId: source.id }
-	const declaration = {
-		directory: 'dist',
-		clientDeclared: false,
-		immutablePrefixes: ['chunks'],
-	}
-	const prepare = (commit: string, buildId?: string) =>
-		prepareUploadedPackageAppAssets({
-			env,
-			sourceId: source.id,
-			publish: { commit, buildId },
-			...declaration,
-		})
-	const upload = async (commit: string, path: string, contents: string) => {
-		const { buildId } = await createPublishBuild({
-			db,
-			...identifiers,
-			ownerUserId: source.user_id,
-			requesterUserId: source.user_id,
-			orgId: source.user_id,
-			commit,
-			origin: 'cli',
-		})
+	const upload = async (path: string, contents: string) => {
 		const sha256 = await sha256Hex(contents)
-		await bucket.put(publishBuildBlobKey(buildId, sha256), contents)
-		await sealPublishBuild({
-			db,
+		await bucket.put(packageAssetBlobKey(privateApp.id, sha256), contents)
+		return sealPackageAssetManifest(
 			bucket,
-			buildId,
-			document: {
-				builderVersion: publishBuilderVersion,
-				commit,
-				files: [],
-				targets: [],
-				appAssets: [{ path, sha256, size: contents.length, chunks: [sha256] }],
-			},
-		})
-		return buildId
+			privateApp.id,
+			packageAssetManifest([{ path, sha256, size: contents.length }]),
+		)
 	}
 	const file = 'chunks/main.js'
 	const oldFile = 'chunks/older.js'
-	await expect(prepare(current)).resolves.toBeNull()
-	const buildId = await upload(current, file, 'current')
-	await expect(prepare(historical, buildId)).rejects.toThrow(
-		'does not match this package and commit',
-	)
-	await expect(prepare(current, buildId)).resolves.toEqual([file])
-	const conflictingBuild = await upload(current, file, 'replacement')
-	await expect(prepare(current, conflictingBuild)).rejects.toThrow(
-		'Different assets are already sealed',
-	)
-	await prepare(historical, await upload(historical, oldFile, 'historical'))
-	await prepare(disposable, await upload(disposable, file, 'orphan'))
-	await db
-		.prepare(`INSERT INTO package_app_served_commits
-		(package_id, owner_user_id, published_commit, internet_visible, served_at)
-		VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)`)
-		.bind(privateApp.id, source.user_id, historical)
-		.run()
+	const publish = async (
+		attempt: number,
+		assetManifest: string,
+		advance = true,
+	) => {
+		await db
+			.prepare('UPDATE entity_sources SET publish_attempt_seq = ? WHERE id = ?')
+			.bind(attempt, source.id)
+			.run()
+		expect(
+			await moveEntitySourcePublishedCommit(db, {
+				id: source.id,
+				userId: source.user_id,
+				attempt,
+				expectedCommit: current,
+				publishedCommit: current,
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+				assetManifest,
+			}),
+		).toBe(true)
+		if (!advance) return
+		expect(
+			await advanceEntitySourceServingCommit(db, {
+				id: source.id,
+				userId: source.user_id,
+				commit: current,
+				expectedAssetManifest: assetManifest,
+			}),
+		).toBe(true)
+	}
+	await publish(1, await upload(oldFile, 'historical'))
+	const currentManifest = await upload(file, 'current')
+	await publish(2, currentManifest)
+	const pendingHash = await sha256Hex('pending')
+	const { buildId, ticket } = await createPublishBuild({
+		db,
+		packageId: privateApp.id,
+		sourceId: source.id,
+		ownerUserId: orgId,
+		requesterUserId: orgId,
+		orgId,
+		commit: current,
+		origin: 'assets',
+	})
+	const assetCall = (suffix: string, init: RequestInit) => {
+		const url = new URL(
+			`https://api.example.test/v1/publish-builds/${buildId}/assets/${suffix}`,
+		)
+		return handlePublishBuildRoute({
+			request: new Request(url, {
+				...init,
+				headers: { ...init.headers, authorization: `Bearer ${ticket}` },
+			}),
+			env,
+			url,
+		})
+	}
+	const document = {
+		method: 'POST',
+		body: JSON.stringify([{ path: file, size: 7, sha256: pendingHash }]),
+	}
+	expect((await assetCall('seal', document)).status).toBe(409)
+	expect(
+		(
+			await assetCall(pendingHash, {
+				method: 'PUT',
+				headers: { 'content-length': '7' },
+				body: 'pending',
+			})
+		).status,
+	).toBe(200)
+	expect(await (await assetCall('missing', document)).json()).toEqual({
+		missing: [],
+	})
+	const sealed = await assetCall('seal', document)
+	expect(sealed.status).toBe(200)
+	const { asset_manifest: pendingManifest } = await sealed.json<{
+		asset_manifest: string
+	}>()
+	await publish(3, pendingManifest, false)
+	const revision = { id: source.id, userId: source.user_id, commit: current }
+	expect(
+		await advanceEntitySourceServingCommit(db, {
+			...revision,
+			expectedAssetManifest: currentManifest,
+		}),
+	).toBe(false)
+	expect(
+		await revertEntitySourcePublishedCommit(db, {
+			...revision,
+			failedCommit: current,
+			expectedAssetManifest: currentManifest,
+		}),
+	).toBeNull()
+	expect(
+		await revertEntitySourcePublishedCommit(db, {
+			...revision,
+			failedCommit: current,
+			expectedAssetManifest: pendingManifest,
+		}),
+	).toBe(current)
 	const content = JSON.stringify({
 		name: `@${orgSlug}/${privateApp.slug}`,
 		kody: {
@@ -1461,7 +1514,6 @@ test('private uploaded assets serve only the admitted commit and retain immutabl
 				entry: './app.ts',
 				assets: {
 					directory: 'dist',
-					storage: 'uploaded',
 					immutable: ['chunks'],
 				},
 			},
@@ -1476,6 +1528,10 @@ test('private uploaded assets serve only the admitted commit and retain immutabl
 	const anonymous = await workerFetch(url + file)
 	expect(anonymous.status).toBe(403)
 	expect(anonymous.headers.get('X-Kody-Handoff')).toBe('required')
+	const outsider = await workerFetch(url + file, {
+		headers: { Cookie: await sessionCookieForFixtureOutsider() },
+	})
+	expect([302, 403, 404]).toContain(outsider.status)
 	const headers = {
 		Cookie: await packageAppSessionCookieFor('owner', privateApp.slug),
 	}
@@ -1492,6 +1548,17 @@ test('private uploaded assets serve only the admitted commit and retain immutabl
 	)
 	expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff')
 	await expect(response.text()).resolves.toBe('current')
+	const range = await workerFetch(url + file, {
+		headers: { ...headers, Range: 'bytes=1-3' },
+	})
+	expect(range.status).toBe(206)
+	expect(range.headers.get('Content-Range')).toBe('bytes 1-3/7')
+	await expect(range.text()).resolves.toBe('urr')
+	const invalidRange = await workerFetch(url + file, {
+		headers: { ...headers, Range: 'bytes=20-' },
+	})
+	expect(invalidRange.status).toBe(416)
+	expect(invalidRange.headers.get('Content-Range')).toBe('bytes */7')
 	const etag = response.headers.get('ETag')
 	expect(etag).toBeTruthy()
 	const head = await workerFetch(url + file, { method: 'HEAD', headers })
@@ -1505,50 +1572,16 @@ test('private uploaded assets serve only the admitted commit and retain immutabl
 	await expect(
 		(await workerFetch(url + oldFile, { headers })).text(),
 	).resolves.toBe('historical')
-	// Age the versions without advancing the source or its served history.
-	await db
-		.prepare(
-			'UPDATE package_app_asset_versions SET touched_at = 0 WHERE source_id = ?',
-		)
-		.bind(source.id)
-		.run()
+	await expect(
+		deleteEntitySource(
+			{ APP_DB: db, REPO_SESSION_BLOBS: bucket },
+			{ id: source.id, userId: source.user_id },
+		),
+	).resolves.toBe(true)
 	expect(
-		await pruneUploadedPackageAppAssets({
-			db,
-			bucket,
-			now: new Date(),
-			batchSize: 10,
-		}),
-	).toBe(1)
-	await expect(
-		getUploadedPackageAppAsset(
-			bucket,
-			{ ...identifiers, commit: disposable },
-			file,
-		),
-	).resolves.toBeNull()
-	await expect(
-		getUploadedPackageAppAsset(
-			bucket,
-			{ ...identifiers, commit: current },
-			file,
-		),
-	).resolves.not.toBeNull()
-	await expect(
-		getUploadedPackageAppAsset(
-			bucket,
-			{ ...identifiers, commit: historical },
-			oldFile,
-		),
-	).resolves.not.toBeNull()
-	await deleteUploadedPackageAppAssetsForSource(env, source.id)
-	await expect(
-		getUploadedPackageAppAsset(
-			bucket,
-			{ ...identifiers, commit: current },
-			file,
-		),
-	).resolves.toBeNull()
+		(await bucket.list({ prefix: `package-assets/v1/${privateApp.id}/` }))
+			.objects,
+	).toHaveLength(0)
 })
 
 test('approved internet-visible immutable assets stay public only for signed-out visitors', async () => {

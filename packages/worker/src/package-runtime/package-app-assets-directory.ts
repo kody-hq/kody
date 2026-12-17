@@ -68,7 +68,7 @@ export function validatePackageAppAssetsDirectory(input: {
 	if (assetFiles.length === 0) {
 		return {
 			ok: false,
-			message: `package.json#kody.app.assets points at "${assetsDirectory}", but no files exist under that directory. Add the static files or remove the field.`,
+			message: `package.json#kody.app.assets points at "${assetsDirectory}", but no files exist under that directory. If Git ignores it, build the assets and run \`kody package publish\` from your checkout. Otherwise add the static files or remove the field.`,
 		}
 	}
 	const reserved = findReservedRootAssetNames({

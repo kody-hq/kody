@@ -50,7 +50,7 @@ const inputSchema = z.object({
 	name: z.string().min(1).optional().describe(packageNameLookupDescription),
 	kody_id: packageKodyIdOptionalInput(),
 	origin: z
-		.enum(['cli', 'context'])
+		.enum(['cli', 'context', 'assets'])
 		.describe(
 			'`cli`: return an upload ticket so this machine builds and uploads. `context`: build on an execution context you operate; the call waits for the context to build and seal the upload.',
 		),
@@ -130,7 +130,7 @@ const outputSchema = z.toJSONSchema(
 		build_id: z.string(),
 		package_id: z.string(),
 		commit: z.string(),
-		origin: z.enum(['cli', 'context']),
+		origin: z.enum(['cli', 'context', 'assets']),
 		status: z.enum(['uploading', 'sealed']),
 		upload_ticket: z
 			.string()
@@ -205,6 +205,7 @@ async function createBuild(
 	const user = requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
 	if (
+		args.origin !== 'assets' &&
 		!(await isPublishOffloadEnabledFor(
 			ctx.env.APP_DB,
 			user.userId,
@@ -312,7 +313,7 @@ async function createBuild(
 		max_target_bytes: publishOffloadLimits.maxTargetBytes,
 		docs_url: publishLargePackagesDocsUrl,
 	}
-	if (args.origin === 'cli') {
+	if (args.origin !== 'context') {
 		return {
 			...common,
 			status: 'uploading' as const,

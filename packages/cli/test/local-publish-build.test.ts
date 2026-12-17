@@ -14,6 +14,10 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
+import {
+	planPackagePublishAssets,
+	transferPackagePublishAssets,
+} from '../src/package-publish-assets.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 import {
@@ -155,11 +159,11 @@ test('local publish build uploads content-addressed chunks and seals the manifes
 	])
 })
 
-test('local publish uploads Git-ignored binary app assets separately from the commit tree', async () => {
-	const { dir, commit } = repo({
+test('local app assets negotiate by hash and only upload changed objects', async () => {
+	const { dir } = repo({
 		'.gitignore': 'dist/\n',
 		'package.json': JSON.stringify({
-			kody: { app: { assets: { directory: './dist', storage: 'uploaded' } } },
+			kody: { app: { assets: { directory: './dist' } } },
 		}),
 		'index.ts': 'export default 1',
 	})
@@ -167,35 +171,60 @@ test('local publish uploads Git-ignored binary app assets separately from the co
 		mkdirSync(join(dir, 'dist'))
 		const bytes = Buffer.alloc(16 * 1024 * 1024 + 7, 0xfe)
 		writeFileSync(join(dir, 'dist', 'image.bin'), bytes)
-		const server = fakeServer()
-		await runLocalPublishBuild({
-			dir,
-			ticket: ticket(commit),
-			apiUrl: 'https://kody.test',
-			fetchFn: server.fetchFn,
-			loadBuilder: fakeBuilder,
-		})
-		const sealed = server.sealed() as {
-			files: Array<{ path: string }>
-			appAssets: Array<{
-				path: string
-				sha256: string
-				size: number
-				chunks: Array<string>
-			}>
+		writeFileSync(join(dir, 'dist', 'copy.bin'), bytes)
+		const stored = new Set<string>()
+		const calls: Array<string> = []
+		const fetchFn: typeof fetch = async (url, init) => {
+			const action = new URL(String(url)).pathname.split('/').at(-1)!
+			calls.push(action)
+			if (action === 'missing') {
+				const files = JSON.parse(String(init?.body)) as Array<{
+					sha256: string
+				}>
+				return Response.json({
+					missing: [...new Set(files.map((file) => file.sha256))].filter(
+						(hash) => !stored.has(hash),
+					),
+				})
+			}
+			if (action !== 'seal') {
+				const data = await new Response(
+					init?.body as ReadableStream,
+				).arrayBuffer()
+				assert.equal(
+					createHash('sha256').update(Buffer.from(data)).digest('hex'),
+					action,
+				)
+				stored.add(action)
+			}
+			return Response.json({ ok: true })
 		}
-		assert.ok(!sealed.files.some(({ path }) => path.startsWith('dist/')))
-		assert.equal(sealed.appAssets.length, 1)
-		const [asset] = sealed.appAssets
-		assert.ok(asset)
-		assert.equal(asset.path, 'image.bin')
-		assert.equal(asset.size, bytes.length)
-		assert.equal(asset.sha256, createHash('sha256').update(bytes).digest('hex'))
-		assert.equal(asset.chunks.length, 5)
-		assert.deepEqual(
-			Buffer.concat(asset.chunks.map((sha) => server.chunks.get(sha)!)),
-			bytes,
-		)
+		const transfer = async (dryRun = false) =>
+			transferPackagePublishAssets({
+				plan: (await planPackagePublishAssets(dir))!,
+				apiUrl: 'https://kody.test',
+				upload: {
+					build_id: 'build',
+					upload_path: '/build',
+					upload_ticket: 'ticket',
+					manifest_path: 'package.json',
+				},
+				dryRun,
+				fetchFn,
+			})
+		const dryRun = await transfer(true)
+		assert.equal(dryRun.uploadBytes, bytes.length)
+		assert.equal(dryRun.fileCount, 2)
+		assert.deepEqual(calls, ['missing'])
+		assert.equal((await transfer()).wouldUpload.length, 1)
+		writeFileSync(join(dir, 'dist', 'image.bin'), 'new')
+		assert.deepEqual((await transfer()).wouldUpload, [
+			{ path: 'image.bin', size: 3 },
+		])
+		execFileSync('git', ['commit', '--allow-empty', '-m', 'worker change'], {
+			cwd: dir,
+		})
+		assert.deepEqual((await transfer()).wouldUpload, [])
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
 	}

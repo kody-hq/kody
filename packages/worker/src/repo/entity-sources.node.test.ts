@@ -67,7 +67,8 @@ function entitySourcesSqlite() {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
 			publish_attempt_seq INTEGER NOT NULL DEFAULT 0,
-			published_attempt INTEGER NOT NULL DEFAULT 0
+			published_attempt INTEGER NOT NULL DEFAULT 0,
+			package_asset_releases TEXT
 		);
 	`)
 	return sqlite
@@ -271,19 +272,19 @@ test('external reconcile selects token-pending packages and the daily backstop c
 			(
 				'dormant', 'user-1', 'package', 'package-1', 'repo-1',
 				'commit-1', NULL, 'package.json', '/', NULL, NULL, NULL,
-				'2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z', 0, 0
+				'2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z', 0, 0, NULL
 			),
 			(
 				'pending', 'user-2', 'package', 'package-2', 'repo-2',
 				'commit-2', NULL, 'package.json', '/',
 				'2026-05-04T01:00:00.000Z', '2026-05-04T04:00:00.000Z', NULL,
-				'2026-05-02T00:00:00.000Z', '2026-05-02T00:00:00.000Z', 0, 0
+				'2026-05-02T00:00:00.000Z', '2026-05-02T00:00:00.000Z', 0, 0, NULL
 			),
 			(
 				'plain-repo', 'user-1', 'repo', 'repo-1', 'repo-3',
 				'commit-3', NULL, 'package.json', '/', NULL, NULL,
 				'2026-05-04T04:00:00.000Z',
-				'2026-05-03T00:00:00.000Z', '2026-05-03T00:00:00.000Z', 0, 0
+				'2026-05-03T00:00:00.000Z', '2026-05-03T00:00:00.000Z', 0, 0, NULL
 			);
 	`)
 	const db = createD1FromSqlite(sqlite)
@@ -651,7 +652,7 @@ test('listEntitySourcesByIds batches ids into IN queries and skips missing rows'
 					(?, 'user-1', 'package', ?, ?, 'commit-1', NULL,
 					'package.json', '/', NULL, NULL, NULL,
 					'2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z',
-					0, 0)`,
+					0, 0, NULL)`,
 			)
 			.run(id, `package-${id}`, `repo-${id}`)
 	}
@@ -691,7 +692,7 @@ test('listEntitySourcesByIdsForUser scopes by user_id and skips other users', as
 				('source-mine', 'user-1', 'package', 'package-mine', 'repo-mine',
 				'commit-1', NULL, 'package.json', '/', NULL, NULL, NULL,
 				'2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z',
-				0, 0)`,
+				0, 0, NULL)`,
 		)
 		.run()
 	sqlite
@@ -700,7 +701,7 @@ test('listEntitySourcesByIdsForUser scopes by user_id and skips other users', as
 				('source-theirs', 'user-2', 'package', 'package-theirs', 'repo-theirs',
 				'commit-1', NULL, 'package.json', '/', NULL, NULL, NULL,
 				'2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z',
-				0, 0)`,
+				0, 0, NULL)`,
 		)
 		.run()
 

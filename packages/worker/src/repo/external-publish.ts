@@ -38,6 +38,10 @@ import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
+import {
+	readPackageAssetManifest,
+	readPackageAssetReleases,
+} from '#worker/package-runtime/package-app-asset-store.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	recordPackageAppPublisher,
@@ -65,6 +69,7 @@ export type FinalizePublishedSourceInput = {
 	env: Env
 	source: EntitySourceRow
 	publishedCommit: string
+	assetManifest?: string | null
 	/** The published file set. Required unless `work` carries it. */
 	files?: Record<string, string>
 	/**
@@ -171,6 +176,7 @@ export async function finalizePublishedEntitySource(
 			publishedCommit: input.publishedCommit,
 			manifestPath: input.source.manifest_path,
 			sourceRoot: input.source.source_root,
+			assetManifest: input.assetManifest,
 		})
 		if (!moved) throw new PublishSupersededError()
 	} catch (pointerError) {
@@ -253,6 +259,8 @@ export async function finalizePublishedEntitySource(
 				userId: input.source.user_id,
 				attempt,
 				previousCommit: previousPublishedCommit,
+				previousAssetManifest: readPackageAssetReleases(input.source).published
+					?.hash,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,
 				externalCheckUntil: input.source.external_check_until,
@@ -475,6 +483,7 @@ export async function publishFromExternalRef(input: {
 	deferBundleCheckToRebuild?: boolean
 	/** Verified build whose typecheck ran before the upload. */
 	uploadedBuildId?: string
+	assetManifest?: string
 	/**
 	 * Finish the live tip's finalize even when it is sealed (admin repair of a
 	 * publish whose earlier attempt sealed without job attribution).
@@ -490,7 +499,17 @@ export async function publishFromExternalRef(input: {
 			'Plain repos are live-at-HEAD and do not use external publish reconciliation.',
 		)
 	}
-	const sameCommitRepublish = source.published_commit === input.newCommit
+	const releases = readPackageAssetReleases(source)
+	const previousAssetManifest = releases.published?.hash ?? null
+	const assetManifest =
+		input.assetManifest ??
+		[releases.published, releases.serving, ...(releases.history ?? [])].find(
+			(release) => release?.commit === input.newCommit,
+		)?.hash ??
+		null
+	const sameGitCommit = source.published_commit === input.newCommit
+	const sameCommitRepublish =
+		sameGitCommit && assetManifest === previousAssetManifest
 	// Publishing the live commit again reconciles an app's profile with what
 	// it needs now: a new publisher, or a credential saved since its publish.
 	// A saved app and a publishing person are enough to request reconciliation.
@@ -542,7 +561,7 @@ export async function publishFromExternalRef(input: {
 		// never sealed because an earlier finalize died after moving the
 		// pointer. Re-run checks and finish the finalize for the live tip.
 	}
-	if (source.published_commit && !sameCommitRepublish) {
+	if (source.published_commit && !sameGitCommit) {
 		const isFastForward = await input.isFastForward({
 			previousCommit: source.published_commit,
 		})
@@ -593,10 +612,16 @@ export async function publishFromExternalRef(input: {
 	// will run (unlocked, or protectedMainMerge).
 	const deferBundleCheckToRebuild =
 		input.deferBundleCheckToRebuild === true && lockedPackage == null
-	const uploadedAppAssetsPublish = {
-		commit: input.newCommit,
-		...(input.uploadedBuildId ? { buildId: input.uploadedBuildId } : {}),
-	}
+	const uploadedAssetManifest = assetManifest
+		? await readPackageAssetManifest(input.env, source.entity_id, assetManifest)
+		: null
+	if (assetManifest && !uploadedAssetManifest)
+		throw new McpCallerError(
+			'The sealed app asset manifest is unavailable. Run `kody package publish` again from the built checkout.',
+		)
+	const uploadedAppAssetsPublish = uploadedAssetManifest?.files.map(
+		(file) => file.path,
+	)
 	// Checks run before the locked answer and before any approval request, so
 	// no approval link is ever issued for a commit that cannot publish.
 	const checks = input.work
@@ -725,6 +750,7 @@ export async function publishFromExternalRef(input: {
 				actorUserId: input.requestedByUserId ?? undefined,
 				actorProfileId: input.publisherRequest?.credential.profileId ?? null,
 				resumeInterruptedFinalize: true,
+				assetManifest,
 				refreshAppProfile: appProfileStale,
 			})
 			return {
@@ -783,6 +809,7 @@ export async function publishFromExternalRef(input: {
 						...(input.uploadedBuildId
 							? { uploadedBuildId: input.uploadedBuildId }
 							: {}),
+						...(assetManifest ? { assetManifest } : {}),
 					},
 				})
 	if (approval) {
@@ -800,6 +827,7 @@ export async function publishFromExternalRef(input: {
 		env: input.env,
 		source,
 		publishedCommit: input.newCommit,
+		assetManifest,
 		work,
 		baseUrl: input.baseUrl,
 		rebuildPackageArtifacts: input.rebuildPackageArtifacts,

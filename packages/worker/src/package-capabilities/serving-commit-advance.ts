@@ -8,6 +8,7 @@ import {
 import type { EnablerCredential } from '#worker/enablements/owner-cron-enablement.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import { readPackageAssetReleases } from '#worker/package-runtime/package-app-asset-store.ts'
 import {
 	advanceEntitySourceServingCommit,
 	getEntitySourceById,
@@ -61,6 +62,7 @@ type ServingAdvanceInput = {
 	sourceId: string
 	userId: OwnerId
 	commit: string
+	expectedAssetManifest?: string
 	actor?: ServingAdvanceActor
 	reviewedFingerprint?: string
 }
@@ -104,6 +106,7 @@ async function decideAndAdvance(
 			userId: input.userId,
 			commit: input.commit,
 			fingerprint: decision.fingerprint,
+			expectedAssetManifest: input.expectedAssetManifest,
 		})
 		if (held) {
 			// One notice per held commit: a republish of the same commit holds
@@ -178,7 +181,12 @@ async function advanceToServing(
 	if (!(await checkJobsOfCommit(input))) return false
 	const advanced = await advanceEntitySourceServingCommit(
 		input.env.APP_DB,
-		{ id: input.sourceId, userId: input.userId, commit: input.commit },
+		{
+			id: input.sourceId,
+			userId: input.userId,
+			commit: input.commit,
+			expectedAssetManifest: input.expectedAssetManifest,
+		},
 		decision?.carryForward ? [decision.carryForward] : [],
 		decision
 			? [
@@ -247,6 +255,7 @@ export async function releaseHeldServingCommit(input: {
 		sourceId: source.id,
 		userId: input.userId,
 		commit: source.held_commit,
+		expectedAssetManifest: readPackageAssetReleases(source).held?.hash,
 		reviewedFingerprint: input.reviewedFingerprint,
 		...(input.actorUserId
 			? { actor: { userId: personIdFromStored(input.actorUserId) } }
@@ -267,7 +276,10 @@ async function checkJobsOfCommit(input: ServingAdvanceInput) {
 		!source ||
 		source.user_id !== input.userId ||
 		source.entity_kind !== 'package' ||
-		source.published_commit !== input.commit
+		source.published_commit !== input.commit ||
+		(input.expectedAssetManifest !== undefined &&
+			readPackageAssetReleases(source).published?.hash !==
+				input.expectedAssetManifest)
 	) {
 		return false
 	}
@@ -392,6 +404,7 @@ async function decideServingAdvance(input: {
 	sourceId: string
 	userId: OwnerId
 	commit: string
+	expectedAssetManifest?: string
 	reviewedFingerprint?: string
 }): Promise<ServingAdvanceDecision | null> {
 	const db = input.env.APP_DB
@@ -408,6 +421,12 @@ async function decideServingAdvance(input: {
 		) {
 			return null
 		}
+		if (
+			input.expectedAssetManifest !== undefined &&
+			readPackageAssetReleases(source).published?.hash !==
+				input.expectedAssetManifest
+		)
+			return null
 		alreadyHeld = source.held_commit === input.commit
 		const savedPackage = await getSavedPackageById(db, {
 			userId: input.userId,

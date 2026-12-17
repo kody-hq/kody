@@ -1,4 +1,3 @@
-import type { UploadedPackageAppAssetFile } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
 import type { PublishBuildOrigin } from './policy.ts'
 
@@ -34,7 +33,6 @@ export type PublishBuildDocument = {
 	commit: string
 	files: Array<PublishBuildFileEntry>
 	targets: Array<PublishBuildTargetEntry>
-	appAssets?: Array<UploadedPackageAppAssetFile>
 	/** Builder timing, shown to the publisher; never trusted. */
 	buildMs?: number
 }

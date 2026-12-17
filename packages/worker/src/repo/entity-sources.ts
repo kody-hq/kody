@@ -35,6 +35,10 @@ export function mapEntitySourceRow(
 		repo_id: String(row['repo_id']),
 		published_commit:
 			row['published_commit'] == null ? null : String(row['published_commit']),
+		package_asset_releases:
+			typeof row['package_asset_releases'] === 'string'
+				? row['package_asset_releases']
+				: null,
 		publish_attempt_seq: Number(row['publish_attempt_seq'] ?? 0),
 		published_attempt: Number(row['published_attempt'] ?? 0),
 		serving_commit:
@@ -351,6 +355,7 @@ export async function moveEntitySourcePublishedCommit(
 		attempt: number
 		expectedCommit: string | null
 		publishedCommit: string
+		assetManifest?: string | null
 		manifestPath: string
 		sourceRoot: string
 		externalCheckUntil?: string | null
@@ -361,6 +366,11 @@ export async function moveEntitySourcePublishedCommit(
 			.prepare(
 				`UPDATE entity_sources
 				SET published_commit = ?, manifest_path = ?, source_root = ?,
+					package_asset_releases = CASE
+						WHEN package_asset_releases IS NULL AND ? IS NULL THEN NULL
+						ELSE json_set(COALESCE(package_asset_releases, '{}'), '$.published',
+							CASE WHEN ? IS NULL THEN NULL ELSE json_object('commit', ?, 'hash', ?) END,
+							'$.serving', json_extract(package_asset_releases, '$.serving')) END,
 					external_check_until = CASE WHEN ? THEN ? ELSE external_check_until END,
 					published_attempt = ?, updated_at = ?
 				WHERE id = ? AND user_id = ? AND published_commit IS ?
@@ -370,6 +380,10 @@ export async function moveEntitySourcePublishedCommit(
 				input.publishedCommit,
 				input.manifestPath,
 				input.sourceRoot,
+				input.assetManifest ?? null,
+				input.assetManifest ?? null,
+				input.publishedCommit,
+				input.assetManifest ?? null,
 				input.externalCheckUntil !== undefined ? 1 : 0,
 				input.externalCheckUntil ?? null,
 				input.attempt,
@@ -393,6 +407,7 @@ export async function revertEntitySourcePublishedCommitTo(
 		userId: OwnerId
 		attempt: number
 		previousCommit: string | null
+		previousAssetManifest?: string | null
 		manifestPath: string
 		sourceRoot: string
 		externalCheckUntil: string | null
@@ -403,6 +418,10 @@ export async function revertEntitySourcePublishedCommitTo(
 			.prepare(
 				`UPDATE entity_sources
 			SET published_commit = ?, manifest_path = ?, source_root = ?,
+				package_asset_releases = CASE WHEN package_asset_releases IS NOT NULL
+					THEN json_set(package_asset_releases, '$.published',
+						CASE WHEN ? IS NULL THEN NULL ELSE json_object('commit', ?, 'hash', ?) END)
+					ELSE NULL END,
 				external_check_until = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND published_attempt = ?${andLiveDeletedAtSql()}`,
 			)
@@ -410,6 +429,9 @@ export async function revertEntitySourcePublishedCommitTo(
 				input.previousCommit,
 				input.manifestPath,
 				input.sourceRoot,
+				input.previousAssetManifest ?? null,
+				input.previousCommit,
+				input.previousAssetManifest ?? null,
 				input.externalCheckUntil,
 				new Date().toISOString(),
 				input.id,
@@ -432,6 +454,7 @@ export async function revertEntitySourcePublishedCommit(
 		id: string
 		userId: OwnerId
 		failedCommit: string
+		expectedAssetManifest?: string
 		expectedServingCommit?: string
 		expectedPublishedAttempt?: number
 	},
@@ -440,13 +463,21 @@ export async function revertEntitySourcePublishedCommit(
 		db
 			.prepare(
 				`UPDATE entity_sources
-			SET published_commit = COALESCE(held_commit, serving_commit), updated_at = ?
+			SET published_commit = COALESCE(held_commit, serving_commit), updated_at = ?,
+				package_asset_releases = CASE WHEN package_asset_releases IS NOT NULL
+					THEN json_set(package_asset_releases, '$.published',
+						CASE WHEN held_commit IS NOT NULL THEN json_extract(package_asset_releases, '$.held')
+						ELSE json_extract(package_asset_releases, '$.serving') END)
+					ELSE NULL END
 			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 				AND COALESCE(held_commit, serving_commit) IS NOT NULL
-				AND serving_commit IS NOT published_commit
-				AND held_commit IS NOT published_commit
+				AND (serving_commit IS NOT published_commit OR
+					json_extract(package_asset_releases, '$.serving') IS NOT json_extract(package_asset_releases, '$.published'))
+				AND (held_commit IS NOT published_commit OR
+					json_extract(package_asset_releases, '$.held') IS NOT json_extract(package_asset_releases, '$.published'))
 				AND (? IS NULL OR (serving_commit = ? AND held_commit IS NULL))
 				AND (? IS NULL OR published_attempt = ?)
+				AND (? IS NULL OR json_extract(package_asset_releases, '$.published.hash') = ?)
 			RETURNING published_commit`,
 			)
 			.bind(
@@ -458,6 +489,8 @@ export async function revertEntitySourcePublishedCommit(
 				input.expectedServingCommit ?? null,
 				input.expectedPublishedAttempt ?? null,
 				input.expectedPublishedAttempt ?? null,
+				input.expectedAssetManifest ?? null,
+				input.expectedAssetManifest ?? null,
 			)
 			.first<{ published_commit: string }>(),
 	)
@@ -478,6 +511,7 @@ export async function advanceEntitySourceServingCommit(
 		id: string
 		userId: OwnerId
 		commit: string
+		expectedAssetManifest?: string
 	},
 	alsoWrite: ReadonlyArray<D1PreparedStatement> = [],
 	thenWrite: ReadonlyArray<D1PreparedStatement> = [],
@@ -486,7 +520,23 @@ export async function advanceEntitySourceServingCommit(
 		.prepare(
 			`UPDATE entity_sources
 			SET serving_commit = ?, held_commit = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
+				, package_asset_releases = CASE WHEN package_asset_releases IS NOT NULL
+					THEN json_set(package_asset_releases,
+						'$.history', json(COALESCE((
+							SELECT json_group_array(json(value)) FROM (
+								SELECT value FROM (SELECT value, key + 1 AS ordinal FROM json_each(
+									COALESCE(json_extract(package_asset_releases, '$.history'), '[]'))
+								UNION ALL SELECT json_extract(package_asset_releases, '$.serving'), 0
+								WHERE json_type(package_asset_releases, '$.serving') = 'object'
+								)
+								WHERE value IS NOT json_extract(package_asset_releases, '$.published')
+								GROUP BY value ORDER BY MIN(ordinal) LIMIT 4
+							)), '[]')),
+						'$.serving', json_extract(package_asset_releases, '$.published'),
+						'$.held', NULL)
+					ELSE NULL END
+			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
+				AND (? IS NULL OR json_extract(package_asset_releases, '$.published.hash') = ?)`,
 		)
 		.bind(
 			input.commit,
@@ -495,6 +545,8 @@ export async function advanceEntitySourceServingCommit(
 			input.id,
 			input.userId,
 			input.commit,
+			input.expectedAssetManifest ?? null,
+			input.expectedAssetManifest ?? null,
 		)
 	if (alsoWrite.length === 0 && thenWrite.length === 0) {
 		const result = await runD1WithRetry(() => advance.run())
@@ -512,15 +564,26 @@ export async function advanceEntitySourceServingCommit(
  */
 export async function holdEntitySourceCommit(
 	db: D1Database,
-	input: { id: string; userId: OwnerId; commit: string; fingerprint?: string },
+	input: {
+		id: string
+		userId: OwnerId
+		commit: string
+		fingerprint?: string
+		expectedAssetManifest?: string
+	},
 ): Promise<boolean> {
 	const result = await runD1WithRetry(() =>
 		db
 			.prepare(
 				`UPDATE entity_sources
-				SET held_commit = ?, updated_at = ?
+				SET held_commit = ?, updated_at = ?,
+					package_asset_releases = CASE WHEN package_asset_releases IS NOT NULL
+						THEN json_set(package_asset_releases, '$.held', json_extract(package_asset_releases, '$.published'))
+						ELSE NULL END
 				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
-					AND serving_commit IS NOT published_commit
+					AND (? IS NULL OR json_extract(package_asset_releases, '$.published.hash') = ?)
+					AND (serving_commit IS NOT published_commit OR
+						json_extract(package_asset_releases, '$.serving') IS NOT json_extract(package_asset_releases, '$.published'))
 					AND EXISTS (
 						SELECT 1 FROM saved_packages AS package
 						WHERE package.source_id = entity_sources.id
@@ -541,6 +604,8 @@ export async function holdEntitySourceCommit(
 				input.id,
 				input.userId,
 				input.commit,
+				input.expectedAssetManifest ?? null,
+				input.expectedAssetManifest ?? null,
 				input.fingerprint ?? null,
 				input.fingerprint ?? null,
 			)
@@ -696,19 +761,16 @@ export async function deleteEntitySource(
 	if (hasKv || env.REPO_SESSION_BLOBS) {
 		const claimed = await env.APP_DB.prepare(
 			`UPDATE entity_sources SET deleting_at = COALESCE(deleting_at, CURRENT_TIMESTAMP)
-			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()} RETURNING entity_id, entity_kind`,
 		)
 			.bind(input.id, input.userId)
-			.run()
-		if (!claimed.meta.changes) return false
-	}
-	if (env.REPO_SESSION_BLOBS) {
-		const { deleteUploadedPackageAppAssetsForSource } =
-			await import('#worker/package-runtime/package-app-asset-store.ts')
-		await deleteUploadedPackageAppAssetsForSource(
-			{ APP_DB: env.APP_DB, REPO_SESSION_BLOBS: env.REPO_SESSION_BLOBS },
-			input.id,
-		)
+			.first<{ entity_id: string; entity_kind: EntityKind }>()
+		if (!claimed) return false
+		if (env.REPO_SESSION_BLOBS && claimed.entity_kind === 'package') {
+			const { deletePackageAssets } =
+				await import('#worker/package-runtime/package-app-asset-store.ts')
+			await deletePackageAssets(env.REPO_SESSION_BLOBS, claimed.entity_id)
+		}
 	}
 	if (hasKv) {
 		await deletePublishedSourceSnapshotsForSource(env.APP_DB, kv, input.id)

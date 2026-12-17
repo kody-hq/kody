@@ -1,6 +1,7 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
+import { resolveSealedPackageAssetBuild } from '#worker/package-runtime/package-app-asset-store.ts'
 import {
 	resolveUploadedPublishBuildForPublish,
 	type UploadedPublishBuildRef,
@@ -168,6 +169,7 @@ const inputSchema = z.object({
 	baseline_published_commit: z.string().nullable().optional(),
 	/** The Artifacts HEAD this durable run was enqueued for. */
 	expected_head: z.string().min(1).optional(),
+	asset_build_id: z.string().min(1).optional(),
 	publish_build_id: z
 		.string()
 		.min(1)
@@ -1104,6 +1106,7 @@ export type ExternalPublishSemanticInput = {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
 	publishBuildId?: string
+	assetManifest?: string
 	context?: string
 }
 
@@ -1162,6 +1165,7 @@ async function runExternalPublishAttempt(input: {
 	durableReentry?: boolean
 	/** Publish offload: persist this verified upload instead of rebuilding. */
 	uploadedBuild?: UploadedPublishBuildRef | null
+	assetManifest?: string
 	/** Durable publish cloud routing metadata (when built on Kody cloud). */
 	cloudRouting?: PublishBuildCloudRouting | null
 }): Promise<Exclude<PublishExternalPushResult, { status: 'dispatched' }>> {
@@ -1171,6 +1175,7 @@ async function runExternalPublishAttempt(input: {
 			sourceId: input.source.id,
 			userId: input.ownerUserId,
 			commit,
+			expectedAssetManifest: input.assetManifest,
 		})
 	const maxAttempts = externalPublishRetryDelaysMs.length + 1
 	let lastTransientError: unknown = null
@@ -1215,6 +1220,9 @@ async function runExternalPublishAttempt(input: {
 						requestedByUserId: input.requestedByUserId,
 						publisherRequest: input.publisherRequest ?? null,
 						deferBundleCheckToRebuild: true,
+						...(input.assetManifest
+							? { assetManifest: input.assetManifest }
+							: {}),
 						// The publish builder typechecked this exact tree (verified by hash).
 						...(input.uploadedBuild
 							? { uploadedBuildId: input.uploadedBuild.buildId }
@@ -1263,6 +1271,7 @@ async function runExternalPublishAttempt(input: {
 									await rebuildPublishedPackageArtifactsViaRepoSession({
 										env: input.env,
 										rpcSessionId: sessionId,
+										expectedAssetManifest: input.assetManifest,
 										sourceId: input.source.id,
 										userId: input.ownerUserId,
 										publishedCommit,
@@ -1287,6 +1296,7 @@ async function runExternalPublishAttempt(input: {
 										packageId: input.packageId,
 										sourceId: input.source.id,
 										failedCommit: publishedCommit,
+										expectedAssetManifest: input.assetManifest,
 										sentryScope: externalPushRestoreSentryScope,
 									})
 								}
@@ -1317,6 +1327,7 @@ async function runExternalPublishAttempt(input: {
 						packageId: input.packageId,
 						sourceId: input.source.id,
 						failedCommit: publishedCommit,
+						expectedAssetManifest: input.assetManifest,
 						sentryScope: externalPushRestoreSentryScope,
 					})
 					return {
@@ -1565,6 +1576,7 @@ async function runExternalPublishAttempt(input: {
 							await rebuildPublishedPackageArtifactsViaRepoSession({
 								env: input.env,
 								rpcSessionId: sessionId,
+								expectedAssetManifest: input.assetManifest,
 								sourceId: input.source.id,
 								userId: input.ownerUserId,
 								publishedCommit: result.published_commit,
@@ -1585,6 +1597,7 @@ async function runExternalPublishAttempt(input: {
 									packageId: input.packageId,
 									sourceId: input.source.id,
 									failedCommit: result.published_commit,
+									expectedAssetManifest: input.assetManifest,
 									sentryScope: externalPushRestoreSentryScope,
 								})
 							}
@@ -1615,6 +1628,7 @@ async function runExternalPublishAttempt(input: {
 					packageId: input.packageId,
 					sourceId: input.source.id,
 					failedCommit: result.published_commit,
+					expectedAssetManifest: input.assetManifest,
 					sentryScope: externalPushRestoreSentryScope,
 				})
 				return {
@@ -1921,6 +1935,18 @@ export const publishExternalPushCapability = defineDomainCapability(
 			// A dispatch never builds: the durable run routes its own build, so
 			// this call returns its workflow id without waiting on a context.
 			const publishBuildId = args.publish_build_id
+			const assetBuildId = args.asset_build_id
+			const assetManifest = assetBuildId
+				? await resolveSealedPackageAssetBuild({
+						env: ctx.env,
+						buildId: assetBuildId,
+						packageId,
+						sourceId: source.id,
+						commit: newCommit,
+						requesterUserId: publishRequesterPersonId(ctx.callerContext),
+						orgId: requireMcpRequest(ctx.callerContext).org.id,
+					})
+				: null
 
 			const publishInput = {
 				env: ctx.env,
@@ -1948,6 +1974,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				cloudRouting: durableReentry
 					? (args.publish_build_routing ?? null)
 					: null,
+				...(assetManifest ? { assetManifest } : {}),
 				uploadedBuild: publishBuildId
 					? await resolveUploadedPublishBuildForPublish({
 							db: ctx.env.APP_DB,
@@ -1982,6 +2009,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				allowForce: args.allow_force,
 				destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
 				...(publishBuildId ? { publishBuildId } : {}),
+				...(assetManifest ? { assetManifest } : {}),
 				...(args.context ? { context: args.context } : {}),
 			} satisfies ExternalPublishSemanticInput
 			const durableParams = {
@@ -1995,6 +2023,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 				confirm_destructive_overwrite: args.confirm_destructive_overwrite,
 				baseline_published_commit: baselinePublishedCommit,
 				...(publishBuildId ? { publish_build_id: publishBuildId } : {}),
+				...(assetBuildId ? { asset_build_id: assetBuildId } : {}),
 				...(args.context ? { context: args.context } : {}),
 			}
 			const dispatchStartedAt = Date.now()

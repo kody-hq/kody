@@ -12,7 +12,18 @@ import {
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
-import { publishBuildDocumentSchema } from './document-schema.ts'
+import { uploadedPackageAppAssetMaxFileBytes } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import {
+	deletePackageAssets,
+	missingPackageAssetBlobs,
+	packageAssetBlobKey,
+	packageAssetManifest,
+	sealPackageAssetManifest,
+} from '#worker/package-runtime/package-app-asset-store.ts'
+import {
+	appAssetUploadSchema,
+	publishBuildDocumentSchema,
+} from './document-schema.ts'
 import { sha256Hex } from './module-hashes.ts'
 import { publishOffloadLimits } from './policy.ts'
 import {
@@ -47,6 +58,9 @@ type ParsedRoute =
 	| { kind: 'status'; buildId: string }
 	| { kind: 'blob'; buildId: string; sha256: string }
 	| { kind: 'seal'; buildId: string }
+	| { kind: 'asset'; buildId: string; sha256: string }
+	| { kind: 'asset-missing'; buildId: string }
+	| { kind: 'asset-seal'; buildId: string }
 
 function parseRoute(method: string, pathname: string): ParsedRoute | null {
 	if (!pathname.startsWith(basePath)) return null
@@ -54,6 +68,14 @@ function parseRoute(method: string, pathname: string): ParsedRoute | null {
 	const buildId = parts[0] ?? ''
 	if (!buildIdPattern.test(buildId)) return null
 	if (parts.length === 1 && method === 'GET') return { kind: 'status', buildId }
+	if (parts.length === 3 && parts[1] === 'assets') {
+		if (method === 'POST' && parts[2] === 'missing')
+			return { kind: 'asset-missing', buildId }
+		if (method === 'POST' && parts[2] === 'seal')
+			return { kind: 'asset-seal', buildId }
+		if (method === 'PUT' && sha256Pattern.test(parts[2] ?? ''))
+			return { kind: 'asset', buildId, sha256: parts[2]! }
+	}
 	if (parts.length === 2 && parts[1] === 'seal' && method === 'POST') {
 		return { kind: 'seal', buildId }
 	}
@@ -201,9 +223,6 @@ async function listUploadedChunks(
 
 function referencedChunks(document: PublishBuildDocument) {
 	const chunks = new Set<string>()
-	for (const asset of document.appAssets ?? []) {
-		for (const chunk of asset.chunks) chunks.add(chunk)
-	}
 	for (const target of document.targets) {
 		for (const module of Object.values(target.modules)) {
 			for (const chunk of module.chunks) chunks.add(chunk)
@@ -268,6 +287,15 @@ async function runPublishBuildRoute(input: {
 		clock,
 	})
 	if (!row) return { kind: 'invalid_ticket' }
+	if (
+		'asset' === route.kind ||
+		'asset-missing' === route.kind ||
+		'asset-seal' === route.kind
+	) {
+		if (row.origin !== 'assets') return { kind: 'invalid_ticket' }
+		return await handleAssetRoute(input, row, route)
+	}
+	if (row.origin === 'assets') return { kind: 'invalid_ticket' }
 	const bucket = input.env.REPO_SESSION_BLOBS
 	if (route.kind === 'status') {
 		return json({
@@ -320,6 +348,150 @@ async function runPublishBuildRoute(input: {
 	if (reserved.kind !== 'reserved') return reserved
 	await putChunk(bucket, key, bytes, clock)
 	return json({ ok: true, sha256: route.sha256 })
+}
+
+async function liveAssetSource(db: D1Database, row: PublishBuildRow) {
+	return withDeadline(
+		{ label: 'package_assets.source_live', timeoutMs: outboundTimeoutMs.d1 },
+		() =>
+			db
+				.prepare(`SELECT 1 FROM entity_sources WHERE id = ? AND entity_id = ?
+		AND deleted_at IS NULL AND deleting_at IS NULL`)
+				.bind(row.source_id, row.package_id)
+				.first(),
+	)
+}
+
+async function handleAssetRoute(
+	{
+		request,
+		env,
+		clock,
+	}: { request: Request; env: Env; clock?: DeadlineClock },
+	row: PublishBuildRow,
+	route: Extract<
+		ParsedRoute,
+		{ kind: 'asset' | 'asset-missing' | 'asset-seal' }
+	>,
+): Promise<Response | PublishBuildRouteFailure> {
+	const { APP_DB: db, REPO_SESSION_BLOBS: bucket } = env
+	if (!(await liveAssetSource(db, row))) return { kind: 'invalid_ticket' }
+	if (route.kind === 'asset') {
+		if (row.status !== 'uploading')
+			return { kind: 'not_uploading', status: row.status }
+		const length = request.headers.get('Content-Length')
+		const size = Number(length)
+		if (
+			length === null ||
+			!Number.isSafeInteger(size) ||
+			size < 0 ||
+			size > uploadedPackageAppAssetMaxFileBytes
+		)
+			throw invalidRequest(
+				'An asset needs an exact Content-Length of at most 95 MiB.',
+			)
+		const key = packageAssetBlobKey(row.package_id, route.sha256)
+		const existing = await withDeadline(
+			{
+				label: 'package_assets.head_upload',
+				timeoutMs: outboundTimeoutMs.r2,
+				clock,
+			},
+			() => bucket.head(key),
+		)
+		if (existing?.size === size) return json({ ok: true })
+		const reserved = await reservePublishBuildChunk({
+			db,
+			buildId: row.id,
+			sha256: route.sha256,
+			bytes: size,
+			clock,
+		})
+		if (reserved.kind !== 'reserved') return reserved
+		if (size > 0 && !request.body) throw invalidRequest('Missing asset body.')
+		const stream = new FixedLengthStream(size)
+		await withDeadline(
+			{ label: 'package_assets.put', timeoutMs: 5 * 60_000, clock },
+			async (signal) => {
+				const abort = new AbortController()
+				const cancel = () => abort.abort(signal.reason)
+				signal.addEventListener('abort', cancel, { once: true })
+				try {
+					await Promise.all([
+						size && request.body
+							? request.body.pipeTo(stream.writable, { signal: abort.signal })
+							: undefined,
+						bucket.put(key, size ? stream.readable : new Uint8Array(), {
+							sha256: route.sha256,
+							onlyIf: { etagDoesNotMatch: '*' },
+						}),
+					])
+				} finally {
+					abort.abort()
+					signal.removeEventListener('abort', cancel)
+				}
+			},
+		)
+		if (!(await liveAssetSource(db, row))) {
+			await withDeadline(
+				{
+					label: 'package_assets.remove_deleted_upload',
+					timeoutMs: outboundTimeoutMs.r2,
+					clock,
+				},
+				() => bucket.delete(key),
+			)
+			return { kind: 'invalid_ticket' }
+		}
+		return json({ ok: true })
+	}
+	const parsed = await decodeJsonRequestBody(request, {
+		schema: appAssetUploadSchema,
+		maxBytes: 3 * 1024 * 1024,
+	})
+	if (parsed.kind !== 'ok')
+		throw invalidRequest(
+			'Invalid asset manifest. Limit: 2,000 files, 95 MiB per file.',
+		)
+	let manifest
+	try {
+		manifest = packageAssetManifest(parsed.value)
+	} catch (error) {
+		throw invalidRequest(
+			error instanceof Error ? error.message : 'Invalid asset manifest.',
+		)
+	}
+	const missing = await missingPackageAssetBlobs(
+		bucket,
+		row.package_id,
+		manifest.files,
+	)
+	if (route.kind === 'asset-missing') return json({ missing })
+	if (missing.length) return { kind: 'missing_chunks', missing }
+	if (row.status !== 'uploading' && row.status !== 'sealed')
+		return { kind: 'not_uploading', status: row.status }
+	const assetManifest = await sealPackageAssetManifest(
+		bucket,
+		row.package_id,
+		manifest,
+	)
+	if (!(await liveAssetSource(db, row))) {
+		await deletePackageAssets(bucket, row.package_id)
+		return { kind: 'invalid_ticket' }
+	}
+	const document = { assetManifest }
+	if (
+		row.status === 'sealed' &&
+		row.document_sha256 === (await publishBuildDocumentSha256(document))
+	)
+		return json({ ok: true, asset_manifest: assetManifest })
+	if (row.status !== 'uploading')
+		return { kind: 'not_uploading', status: row.status }
+	if (
+		!(await sealPublishBuild({ db, bucket, buildId: row.id, document, clock }))
+	)
+		return { kind: 'seal_lost_race' }
+	return json({ ok: true, asset_manifest: assetManifest })
 }
 
 async function putChunk(

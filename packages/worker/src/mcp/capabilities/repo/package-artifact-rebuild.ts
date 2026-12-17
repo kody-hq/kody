@@ -815,6 +815,7 @@ async function persistUploadedBuildInBatches(input: {
 	publishedCommit: string
 	baseUrl: string
 	buildId: string
+	expectedAssetManifest?: string
 	force?: boolean
 	signal?: AbortSignal
 }): Promise<RebuildPublishedPackageArtifactsResult> {
@@ -934,6 +935,7 @@ async function persistUploadedBuildInBatches(input: {
 		sourceId: input.sourceId,
 		userId: input.userId,
 		commit: input.publishedCommit,
+		expectedAssetManifest: input.expectedAssetManifest,
 	})
 	return { rebuiltTargetCount: targetsToPersist.length }
 }
@@ -952,6 +954,7 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 	/** Rebuild at most this many unbuilt targets per call (resumable). */
 	maxTargets?: number
 	deferServingAdvance?: boolean
+	expectedAssetManifest?: string
 	signal?: AbortSignal
 	/**
 	 * Publish offload: persist this verified upload (every target, checked
@@ -988,6 +991,7 @@ export async function rebuildPublishedPackageArtifactsViaRepoSession(input: {
 					sourceId: input.sourceId,
 					userId: input.userId,
 					commit: input.publishedCommit,
+					expectedAssetManifest: input.expectedAssetManifest,
 				})
 			}
 			return result

@@ -13,7 +13,6 @@ export const accountRetentionDispositions: ReadonlyArray<AccountRetentionDisposi
 		},
 		{ table: 'platform_feedback', kind: 'scheduled_policy' },
 		{ table: 'published_bundle_artifacts', kind: 'scheduled_policy' },
-		{ table: 'package_app_asset_versions', kind: 'scheduled_policy' },
 		{ table: 'usage_rollups', kind: 'scheduled_policy' },
 		{ table: 'feature_flag_exposure_rollups', kind: 'scheduled_policy' },
 		{ table: 'client_installs', kind: 'scheduled_policy' },

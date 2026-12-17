@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-	uploadedPackageAppAssetMaxBytes,
+	uploadedPackageAppAssetMaxFileBytes,
 	uploadedPackageAppAssetMaxFiles,
 } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import { publishOffloadLimits } from './policy.ts'
@@ -51,26 +51,15 @@ export const publishBuildDocumentSchema = z.object({
 	commit: z.string(),
 	files: z.array(fileEntry),
 	targets: z.array(targetEntry),
-	appAssets: z
-		.array(
-			fileEntry
-				.extend({
-					path: z.string().min(1).max(1024),
-					size: byteSize.max(uploadedPackageAppAssetMaxBytes),
-					chunks: z.array(sha256).min(1),
-				})
-				.refine(
-					(file) =>
-						file.chunks.length ===
-						Math.max(1, Math.ceil(file.size / publishOffloadLimits.chunkBytes)),
-					{
-						message: 'does not list the expected chunks for its size',
-						path: ['chunks'],
-					},
-				),
-		)
-		.min(1)
-		.max(uploadedPackageAppAssetMaxFiles)
-		.optional(),
 	buildMs: z.number().optional(),
 }) satisfies z.ZodType<PublishBuildDocument>
+
+export const appAssetUploadSchema = z
+	.array(
+		fileEntry.extend({
+			path: z.string().min(1).max(1024),
+			size: byteSize.max(uploadedPackageAppAssetMaxFileBytes),
+		}),
+	)
+	.min(1)
+	.max(uploadedPackageAppAssetMaxFiles)

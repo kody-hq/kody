@@ -1,5 +1,6 @@
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { readPackageAssetReleases } from '#worker/package-runtime/package-app-asset-store.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -222,7 +223,11 @@ export async function approveCredentialNeedsRequest(input: {
 	const { uploadedBuildId, ...overwriteOptions } = readPausedExternalPublish(
 		approval.details,
 	)
-	const commitRecorded = source.published_commit === approval.pendingCommit
+	const commitRecorded =
+		source.published_commit === approval.pendingCommit &&
+		(!overwriteOptions.assetManifest ||
+			readPackageAssetReleases(source).published?.hash ===
+				overwriteOptions.assetManifest)
 	const artifactsReady =
 		source.serving_commit === approval.pendingCommit ||
 		source.held_commit === approval.pendingCommit

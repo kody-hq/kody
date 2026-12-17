@@ -1818,6 +1818,7 @@ async function servePackageAppRequestWithId(input: {
 							publishedCommit: packageManifest.source.published_commit,
 							manifestPath: packageManifest.source.manifest_path,
 							sourceRoot: packageManifest.source.source_root,
+							assetReleases: packageManifest.source.package_asset_releases,
 						},
 						loadSourceFiles,
 						publicHistoryOnly: anonymousCommit !== null,

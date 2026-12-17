@@ -69,6 +69,7 @@ export type PausedExternalPublish = {
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
 	uploadedBuildId?: string
+	assetManifest?: string
 }
 
 export type CredentialNeedsApprovalRequired = {
@@ -480,6 +481,9 @@ export function readPausedExternalPublish(
 			options['destructiveOverwriteConfirmed'] === true,
 		...(typeof options['uploadedBuildId'] === 'string'
 			? { uploadedBuildId: options['uploadedBuildId'] }
+			: {}),
+		...(typeof options['assetManifest'] === 'string'
+			? { assetManifest: options['assetManifest'] }
 			: {}),
 	}
 }

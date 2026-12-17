@@ -214,22 +214,10 @@ export const getPackageAppDefinitionSchema = lazyInitializer(() =>
 		assets: z
 			.union([
 				z.string().trim().min(1),
-				z
-					.object({
-						directory: getPackageAppAssetsPathSchema(),
-						storage: z.literal('uploaded').optional(),
-						immutable: z
-							.array(getPackageAppAssetsPathSchema())
-							.min(1)
-							.optional(),
-					})
-					.refine(
-						(assets) =>
-							assets.storage === 'uploaded' || assets.immutable !== undefined,
-						{
-							message: 'Specify immutable prefixes or use uploaded storage.',
-						},
-					),
+				z.object({
+					directory: getPackageAppAssetsPathSchema(),
+					immutable: z.array(getPackageAppAssetsPathSchema()).min(1).optional(),
+				}),
 			])
 			.optional(),
 		/**

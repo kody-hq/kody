@@ -329,15 +329,13 @@ test('apply backs up, fast-forwards with the snapshot tree, confirms refs, then 
 
 test('apply does not mint a replacement commit for uploaded assets', async () => {
 	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.readPublishedSourceSnapshot.mockResolvedValueOnce({
-		files: {
-			...snapshotFiles,
-			'package.json': JSON.stringify({
-				name: '@scope/demo',
-				kody: { app: { assets: { directory: 'dist', storage: 'uploaded' } } },
+	mocks.getEntitySourceById.mockResolvedValue(
+		sourceRow({
+			package_asset_releases: JSON.stringify({
+				published: { commit: lostCommit, hash: 'a'.repeat(64) },
 			}),
-		},
-	})
+		}),
+	)
 	const result = await runPublishedCommitRefRepair({
 		env,
 		baseUrl: 'https://kody.test',
