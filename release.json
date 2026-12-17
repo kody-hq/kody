@@ -1,13 +1,13 @@
 {
-	"commit": "f0aa7f72366f07566ddd1c1e7846c970a0bda6c6",
+	"commit": "cd6f64dec07ceca81acebde84282efed4ebca153",
 	"versions": {
-		"platform": "70b4da0a-d987-4792-87b1-bd1adf468b3a",
-		"runtime": "f2b0136a-5aa9-44ca-9fa6-a5d041724172",
-		"origin": "171585f0-f178-4a47-bf2f-eab01c53d55b"
+		"platform": "226675c0-f0c5-4f39-8f1f-4b55bed1d450",
+		"runtime": "cd039780-2719-4f57-b52d-43762ad1d7cc",
+		"origin": "adf5c564-c0fe-4cbd-b2cf-305236ad526c"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "9cced9e1061b4494f226bf52ca40037117766ac1:0456-member-oauth-connections.sql",
-		"packages/jobs-worker/migrations": "2913d019b7449cdf63e2faa0df50d506382fa59e:0008-retire-once-job-schedules.sql",
+		"packages/worker/migrations": "cfecbb5bdeb1a2f2e7867882c680a940ffcc26b4:0462-org-transfer-published-bundle-keys.sql",
+		"packages/jobs-worker/migrations": "cf1059873e2f7db85357f17065db1111e1b85efd:0010-job-owner-transfer-aborts.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
 }
