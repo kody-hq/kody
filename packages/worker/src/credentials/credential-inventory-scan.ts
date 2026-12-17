@@ -237,11 +237,6 @@ const identifierPattern = /^[A-Za-z_$][A-Za-z0-9_$-]{0,63}$/
 const loginPathPattern =
 	/(?:^|[/_.-])(?:login|log-in|signin|sign-in|sign_in|session|sessions|createSession|refreshSession|auth|authenticate|authorize|token|tokens|oauth2?)(?:$|[/_.?-])/i
 
-/**
- * Body fields a login credential's exchange sends. Whole field names only: an
- * unanchored `pass` also matches `compass`. `refresh_token` / `client_secret`
- * stay the same names, including camelCase.
- */
 const signingOutputEncodings = new Set([
 	'hex',
 	'base64',
@@ -332,7 +327,7 @@ export function emptyPlaceholderCounts(): Record<PlaceholderMatchKind, number> {
 	}
 }
 
-/** Literal user-scope secrets filled by references, slots, or signing calls. */
+/** Names from user or unscoped secret references, secret slots, and literal signing calls. */
 export function collectLiteralUserSecretNames(
 	scan: Pick<PackageCredentialScan, 'references' | 'jwtSignSecretNames'>,
 	slots: ReadonlyArray<
@@ -355,7 +350,7 @@ export function collectLiteralUserSecretNames(
 export async function scanPackageCredentials(input: {
 	files: Record<string, string>
 	slots: Record<string, PackageCredentialSlot> | undefined
-	/** Record each reference's module path and line (publish warnings). */
+	/** Record each reference's module path and line. */
 	sites?: boolean
 }): Promise<PackageCredentialScan> {
 	const scan: PackageCredentialScan = {
@@ -398,11 +393,6 @@ export async function scanPackageCredentials(input: {
 	)
 	return scan
 }
-
-/**
- * Join the scans of disjoint module sets of one package, given in sorted
- * module order, into what one scan of all of them returns.
- */
 
 function moduleNodeLine(source: string) {
 	let lineStarts: Array<number> | undefined

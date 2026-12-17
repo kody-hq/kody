@@ -244,6 +244,12 @@ own credential: Use on its door-key secret is not Use on the vault.
 `secretList`, `integrationList`, `mcpServerList`, and `secretProviderList`
 return the ids that `accessGrant` takes.
 
+The credential detail page's
+[direct grants reader](../../../packages/worker/src/credentials/credential-direct-grants.ts)
+requires `secret:manage_access` or `integration:manage_access`, as appropriate
+for the credential. It lists active grants on the credential itself, not
+effective access from org roles or inheritance.
+
 `accessGrant` and grant invites also accept `secret` and `integration` targets
 by name. The name resolves to the credential id once, at grant time, and the
 grant is stored under `credential`; a name that matches no credential is

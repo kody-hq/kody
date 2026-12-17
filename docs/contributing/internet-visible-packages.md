@@ -35,9 +35,12 @@ floating on current `published_commit`
 The
 [capability computation](../../packages/worker/src/package-capabilities/compute-package-capability-set.ts)
 uses the app entry's static import graph for app dependencies, inherited
-credential needs, storage use, and profile grants. The approval snapshot also
-keeps declared credential needs (bound and unbound) for comparing reviews,
-separately from the capability-set fingerprint.
+credential needs, storage use, and profile grants. Credential candidate lookup
+combines a shared org-wide lookup with
+[package-bound Keys](../../packages/worker/src/credentials/credential-candidates.ts)
+looked up for each declaring package. The approval snapshot also keeps declared
+credential needs (bound and unbound) for comparing reviews, separately from the
+capability-set fingerprint.
 
 Turning internet-visible on (settings toggle or `packageUpdate`) records the
 `went_public` request right away when the capability set is not yet approved.
