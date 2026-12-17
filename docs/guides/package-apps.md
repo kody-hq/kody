@@ -81,11 +81,15 @@ conventions or a package to extend.
 A one-file fetch handler is a complete app.
 
 For an internet-visible app, set `"prewarm": true` inside `kody.app` in
-`package.json` to start its Worker after a publish becomes the serving revision.
-It is off by default. Prewarming uses the app's canonical Kody hostname and
-starts the isolate without calling the app's fetch handler. It is best effort:
-it does not keep isolates alive, warm every Cloudflare location, or warm custom
-domains.
+`package.json`. It is off by default. Kody schedules a warm-up when an approved
+publish starts serving, or when an eligible serving revision
+[goes internet-visible](../../packages/worker/src/app/account-package-went-public.node.test.ts).
+The [host handler](../../packages/worker/src/app/package-app-prewarm.ts) checks
+that the requested revision is both approved and serving on the canonical Kody
+hostname. The warm-up
+[starts the wrapper without calling the app's fetch handler](../../packages/worker/src/package-runtime/package-app-serve-prewarm.node.test.ts).
+It is best effort and targets the canonical Kody hostname, not custom domains or
+every Cloudflare location.
 
 ## Publishes held for approval
 

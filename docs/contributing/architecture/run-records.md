@@ -357,6 +357,24 @@ errors or logs. The page exposes `runLogCompleteness` (`usersAttempted`,
 supplies only `totalJobs` and `enabledJobs`; launch funnels use `users` stamp
 columns.
 
+The dashboard's
+[signals](../../../packages/worker/client/routes/admin-insights-signals.ts) flag
+incomplete RunLog data alongside reliability, cost, and plan-limit signals.
+Count trends compare the latest closed UTC bucket with the median of up to 14
+preceding buckets and require at least eight baseline observations before
+flagging unusual movement.
+
+### Admin insights Cloudflare cost
+
+The Cost tab reads a
+[checked-in Cloudflare snapshot](../../../packages/worker/src/app/admin-insights-cloudflare-snapshot.ts),
+not live billing data. It shows the last closed invoice and a current-period
+estimate as of the snapshot timestamp. The
+[metered-usage breakdown](../../../packages/worker/client/routes/admin-insights-bill.ts)
+keeps the invoice reconciliation adjustment or estimated plan fee separate from
+area shares. It groups areas each below 2% of metered usage into Other, except
+Unattributed, which stays visible.
+
 ### Admin RunLog SQL billing inspection
 
 `adminRunLogSqlBilling` (role-gated, content-free; target by `stableUserId`,

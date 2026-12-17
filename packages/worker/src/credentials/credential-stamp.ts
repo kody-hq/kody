@@ -16,7 +16,7 @@ export type CredentialStamp = {
 	stampHash: string
 }
 
-/** True for a credential-stamp.json blob stored at publish. */
+/** Checks the stored stamp's schema version and shape, not its hash. */
 export function isStoredCredentialStamp(
 	value: unknown,
 ): value is CredentialStamp {

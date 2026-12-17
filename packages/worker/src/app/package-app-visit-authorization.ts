@@ -179,12 +179,9 @@ export function packageAppVisitSessionFor(input: {
 export type PackageAppVisitSessionStatus = 'live' | 'expired' | 'revoked'
 
 /**
- * Whether `session` may still use the app, decided exactly as the next HTTP
- * request carrying it would be: refused once its cookie expires, once the
- * person is gone, suspended or changed their password, once its API token
- * is revoked, once its `app:execute` access (grants, role, profile chain)
- * or an outside visitor's "Run as me" approval is removed, or once its slug
- * names a different app.
+ * Recheck a socket's cookie and its visitor's access using the HTTP visit
+ * authorization. The socket also requires the slug to still name the app it
+ * opened and, for an outside visitor, any required "Run as me" approval.
  */
 export async function checkPackageAppVisitSession(input: {
 	env: Env

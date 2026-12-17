@@ -14,7 +14,7 @@ const deadLetterConsumerRetryDelaySeconds = 60
 const deadLetterConsumerMaxRetryDelaySeconds = 45 * 60
 
 /**
- * Exponential backoff from 60s to a 45-minute cap: the 100 attempts span about
+ * Exponential backoff from 60s to a 45-minute cap: the 100 retries span about
  * 71 hours of APP_DB outage (inside the 4-day retention) instead of ~100
  * minutes. A message that exhausts its retries is deleted (DLQ consumers have
  * no further DLQ).
