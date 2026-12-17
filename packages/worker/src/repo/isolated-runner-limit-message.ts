@@ -340,7 +340,7 @@ export function uploadedBuildPersistLimitMessage(input: {
 		`${scope} (uploaded size, before linked \`kody:@\` modules): ${formatHintList(largest)}${remaining > 0 ? `, and ${remaining} more` : ''}.`,
 		input.distinctBuilds === 1
 			? 'A smaller build or fewer large `kody:@` imports can reduce the work. If this keeps happening, report it with `feedbackSubmit` and include this message.'
-			: 'Retrying the same upload skips targets already stored. If this keeps happening, report it with `feedbackSubmit` and include this message.',
+			: 'Retrying writes every target from the verified upload. If this keeps happening, report it with `feedbackSubmit` and include this message.',
 	].join(' ')
 }
 

@@ -91,7 +91,8 @@ commit is the repo head. `--build context` builds the commit Kody sees.
   or one reached through several entry files, stays inlined.
 - Targets are stored in batches, each in its own isolate, smaller for big
   uploads, split and retried on budget or compute limits; the commit serves
-  after all are stored, and retries skip stored targets.
+  after all are stored. A retry writes every target from the verified upload,
+  even if the commit is unchanged.
 - Server Wasm is rechecked (paths, sizes, no shared memory;
   [WebAssembly](./package-apps.md#webassembly)).
 - A raw `kody:` import left in a bundle is refused, naming module and import:

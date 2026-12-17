@@ -39,7 +39,6 @@ import {
 import { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
 import { finishPublishBuild } from '#worker/publish-offload/store.ts'
-import type { UploadedPublishBuildTarget } from '#worker/publish-offload/types.ts'
 import {
 	hasPublishOutsideCloudAdvice,
 	uploadedBuildPersistLimitMessage,
@@ -739,72 +738,12 @@ function uploadedBuildTargetKey(target: PublishedPackageArtifactBuildTarget) {
 	])
 }
 
-async function filterUploadedTargetsNeedingPersist(input: {
-	env: Env
-	userId: string
-	sourceId: string
-	publishedCommit: string
-	targets: ReadonlyArray<UploadedPublishBuildTarget>
-	force?: boolean
-	signal?: AbortSignal
-}): Promise<Array<UploadedPublishBuildTarget>> {
-	input.signal?.throwIfAborted()
-	if (input.force || input.targets.length === 0) {
-		return [...input.targets]
-	}
-	if (!hasPublishedRuntimeArtifacts(input.env)) {
-		return [...input.targets]
-	}
-	const publishedSnapshot = await readPublishedSourceSnapshot({
-		env: input.env,
-		sourceId: input.sourceId,
-		publishedCommit: input.publishedCommit,
-	})
-	const entryByTarget = new Map(
-		input.targets.map((entry) => [entry.target, entry]),
-	)
-	const remaining: Array<UploadedPublishBuildTarget> = []
-	for (const targetBatch of batchUploadedBuildTargets(input.targets)) {
-		input.signal?.throwIfAborted()
-		const loadedByIdentity =
-			await loadPublishedBundleArtifactsForPackageTargets({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-				targets: targetBatch,
-			})
-		for (const target of targetBatch) {
-			input.signal?.throwIfAborted()
-			const preloaded = publishedBundleArtifactForPackageTarget({
-				sourceId: input.sourceId,
-				target,
-				loadedByIdentity,
-			})
-			const built = await isPublishedPackageArtifactBuiltForCommit({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-				publishedCommit: input.publishedCommit,
-				target,
-				publishedSnapshot,
-				preloaded,
-			})
-			if (!built) {
-				const entry = entryByTarget.get(target)
-				if (entry) remaining.push(entry)
-			}
-		}
-	}
-	return remaining
-}
-
 /**
  * Publish offload commit: verify the sealed upload once on the publish
  * session, store its targets in bounded batches, each in its own throwaway
  * isolate, then mark the build committed and advance `serving_commit`.
- * Stored targets are skipped before fan-out, so confirming an already-built
- * commit or retrying a partial failure skips already-stored targets instead
- * of fanning out across throwaway isolates.
+ * A commit alone says nothing about the builder or uploaded executable
+ * bytes. Every verified target must reach persistence, even on retries.
  */
 async function persistUploadedBuildInBatches(input: {
 	env: Env
@@ -815,7 +754,6 @@ async function persistUploadedBuildInBatches(input: {
 	publishedCommit: string
 	baseUrl: string
 	buildId: string
-	force?: boolean
 	signal?: AbortSignal
 }): Promise<RebuildPublishedPackageArtifactsResult> {
 	const runner = createIsolatedArtifactRebuildRunner(input.env)
@@ -874,17 +812,9 @@ async function persistUploadedBuildInBatches(input: {
 				),
 			refreshStaging,
 		)
-	let targetsToPersist: Array<UploadedPublishBuildTarget> = []
+	const targetsToPersist = staged.targets
 	try {
-		targetsToPersist = await filterUploadedTargetsNeedingPersist({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			targets: staged.targets,
-			force: input.force,
-			signal: input.signal,
-		})
+		input.signal?.throwIfAborted()
 		if (targetsToPersist.length > 0) {
 			await runIsolatedArtifactRebuildWaves({
 				chunks: batchUploadedBuildTargets(targetsToPersist),

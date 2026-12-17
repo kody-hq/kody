@@ -289,13 +289,62 @@ async function real(path: string) {
 	return await realpath(path).catch(() => normalize(path))
 }
 
-// Only an interpreter's script operand is code. Other fixed operands can
-// be writable data, even when they already exist from a previous run.
-function fixedPrograms(exec: ReadonlyArray<string>) {
-	const [command, ...args] = exec
-	if (!command) return []
-	const paths = [command]
-	const name = basename(command)
+// Resolve each launcher separately. A bare executable uses PATH, while a
+// script operand (including one with no slash) is relative to the cwd.
+function fixedPrograms(
+	exec: ReadonlyArray<string>,
+	cwd: string,
+	path: string | undefined,
+) {
+	const paths: Array<string> = []
+	let i = 0
+	while (i < exec.length) {
+		const command = exec[i++]!
+		const binary = command.includes('/')
+			? resolve(cwd, command)
+			: which(command, { PATH: envPath(path, cwd) })
+		if (binary) paths.push(binary)
+		const name = basename(command)
+		if (!['env', 'nice', 'nohup', 'time', 'timeout'].includes(name)) {
+			for (const script of fixedScripts(name, exec.slice(i)))
+				paths.push(resolve(cwd, script))
+			break
+		}
+		while (i < exec.length && exec[i]!.startsWith('-')) {
+			const flag = exec[i++]!
+			if (flag === '--') break
+			if (name === 'env') {
+				if (flag === '-i' || flag === '-' || flag === '--ignore-environment')
+					path = undefined
+				else if (flag === '-u' || flag === '--unset') {
+					if (exec[i++] === 'PATH') path = undefined
+				} else
+					sandboxInvalid(
+						'Use a direct command instead of unsupported env options in sandboxed exec.',
+					)
+			} else if (
+				(name === 'nice' && flag === '-n') ||
+				(name === 'time' &&
+					['-f', '-o', '--format', '--output'].includes(flag)) ||
+				(name === 'timeout' &&
+					['-k', '-s', '--kill-after', '--signal'].includes(flag))
+			)
+				i++
+		}
+		if (name === 'env') {
+			while (i < exec.length && /^[a-zA-Z_][a-zA-Z0-9_]*=/.test(exec[i]!)) {
+				const assignment = exec[i++]!
+				if (assignment.startsWith('PATH=')) path = assignment.slice(5)
+			}
+		}
+		if (name === 'timeout') i++
+	}
+	return paths
+}
+
+// Stop at the script. Later operands can be writable data files.
+function fixedScripts(name: string, args: ReadonlyArray<string>) {
+	const paths: Array<string> = []
 	if (
 		!/^(?:node(?:js)?|tsx|ts-node|deno|bun|python(?:[0-9.]+)?|ruby|perl|php|lua|bash|dash|sh|zsh|ksh|fish)$/.test(
 			name,
@@ -333,6 +382,29 @@ function fixedPrograms(exec: ReadonlyArray<string>) {
 		) {
 			const preload = args[++i]
 			if (preload) paths.push(preload)
+			continue
+		}
+		if (
+			options &&
+			((name.startsWith('python') &&
+				['-W', '-X', '--check-hash-based-pycs'].includes(arg)) ||
+				(shell &&
+					['-o', '+o', '-O', '+O', '--rcfile', '--init-file'].includes(arg)) ||
+				(node &&
+					[
+						'--conditions',
+						'-C',
+						'--env-file',
+						'--env-file-if-exists',
+						'--title',
+						'--icu-data-dir',
+						'--openssl-config',
+						'--tsconfig',
+						'--config',
+					].includes(arg)) ||
+				(['ruby', 'perl'].includes(name) && arg === '-I'))
+		) {
+			i++
 			continue
 		}
 		if (options && arg.startsWith('-')) continue
@@ -421,28 +493,11 @@ export async function planSandbox(input: {
 	const readable = await bothSpellings(
 		(input.declaration.read ?? []).map((path) => expandHome(path, home)),
 	)
-	const programs = new Set<string>()
-	for (const [index, word] of fixedPrograms(
+	const programs = fixedPrograms(
 		input.programPaths ?? [],
-	).entries()) {
-		if (isAbsolute(word)) {
-			programs.add(word)
-			continue
-		}
-		if (!input.cwd) continue
-		if (index === 0 && !word.includes('/')) {
-			const binary = which(word, {
-				PATH: envPath(
-					input.declaration.env?.PATH ?? process.env.PATH,
-					input.cwd,
-				),
-			})
-			if (binary) programs.add(binary)
-			continue
-		}
-		// Interpret a fixed relative file against the command's cwd, never the daemon's.
-		programs.add(resolve(input.cwd, word))
-	}
+		input.cwd ?? input.tmp,
+		input.declaration.env?.PATH ?? process.env.PATH,
+	)
 	const readOnly = await bothSpellings([
 		...persistencePaths(home, platform),
 		...(input.readOnlyFolders ?? []),

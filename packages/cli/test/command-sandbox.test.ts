@@ -819,7 +819,14 @@ test(
 		writeFileSync(join(bin, 'tool.sh'), script)
 		const definition = parseMachineCommandDefinition({
 			name: 'tool',
-			exec: ['/bin/sh', '-e', './bin/tool.sh'],
+			exec: [
+				'/usr/bin/env',
+				'LANG=C',
+				'/bin/sh',
+				'-o',
+				'errexit',
+				'./bin/tool.sh',
+			],
 			args: [[]],
 			cwd,
 		})
@@ -866,7 +873,7 @@ test(
 		const cwd = scratch('kody-sbx-cp-')
 		const definition = parseMachineCommandDefinition({
 			name: 'copy',
-			exec: ['/bin/cp', 'input.txt', './output.txt'],
+			exec: ['/usr/bin/env', '/bin/cp', 'input.txt', './output.txt'],
 			args: [[]],
 			cwd,
 		})
@@ -936,5 +943,43 @@ test(
 			if (previous === undefined) delete process.env.XDG_RUNTIME_DIR
 			else process.env.XDG_RUNTIME_DIR = previous
 		}
+	},
+)
+
+test(
+	'wrapped commands protect interpreter scripts but leave data operands writable',
+	posixOnly,
+	async () => {
+		const cwd = scratch('kody-sbx-wrapped-')
+		const tmp = scratch('kody-sbx-tmp-')
+		const base = {
+			cwd,
+			tmp,
+			tmpRoot: tmp,
+			kind: 'seatbelt' as const,
+			declaration: {},
+		}
+		for (const exec of [
+			['python3', '-W', 'ignore'],
+			['env', '-u', 'PYTHONPATH', 'python3', '-X', 'dev'],
+			['/usr/bin/env', '/bin/sh'],
+			['env', '--', 'NAME=value', 'nice', '-n', '5', 'sh', '-o', 'errexit'],
+			['timeout', '-k', '5', '30', 'node', '--conditions', 'production'],
+			['nohup', 'bash', '-O', 'extglob', '--'],
+		]) {
+			const { readOnly } = await planSandbox({
+				...base,
+				programPaths: [...exec, './bin/script', './result'],
+			})
+			assert.deepEqual(
+				readOnly.filter((path) => path.startsWith(cwd + '/')),
+				[join(cwd, 'bin/script')],
+				exec.join(' '),
+			)
+		}
+		await assert.rejects(
+			planSandbox({ ...base, programPaths: ['env', '-S', 'sh ./script'] }),
+			/unsupported env options/,
+		)
 	},
 )

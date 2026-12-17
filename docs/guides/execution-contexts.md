@@ -484,8 +484,10 @@ its `cwd` and a temp folder writable, no network, no credentials. Widen it with
 
 The sandbox protects the program and recognizes direct script arguments like
 `node ./tools/build.js` and `sh ./build.sh`. Other arguments can be writable
-files. Keep scripts loaded through wrappers, inline code or custom interpreters
-outside writable folders.
+files. It follows simple `env`, `nice`, `nohup`, `time` and `timeout` commands.
+For `env`, use assignments, `-i` or `-u`. Other options such as `-S` and `-C`
+are refused. Keep scripts loaded through other wrappers, inline code or custom
+interpreters outside writable folders.
 
 A read-only folder inside a writable folder stays protected even if someone
 deletes it before the run. Linux refuses the run if it cannot mount a protected

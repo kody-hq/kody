@@ -858,12 +858,11 @@ function stageManyExports() {
 	})
 }
 
-function storedResults(targets: Array<ManyExportTarget>, skipped = false) {
+function storedResults(targets: Array<ManyExportTarget>) {
 	return targets.map((target) => ({
 		ok: true,
 		message: 'stored',
-		...(skipped ? { skipped: true } : {}),
-		kvKey: skipped ? null : `kv:${target.entryPoint}`,
+		kvKey: `kv:${target.entryPoint}`,
 		target,
 	}))
 }
@@ -1041,12 +1040,11 @@ test('an upload above the batch byte budget is tried in its own isolate', async 
 	)
 })
 
-test('a failed uploaded-build batch keeps the commit off serving, and a retry resumes after the stored batches', async () => {
-	const stored = new Set<string>()
-	const storedPerCall: Array<Array<ManyExportTarget>> = []
+test('a failed uploaded-build batch keeps the commit off serving, and a replacement upload rewrites all batches', async () => {
+	const stored = new Map<string, string>()
 	let failOnCall: number | null = 3
 	const persistUploaded = vi.fn(
-		async (input: { targets: Array<ManyExportTarget> }) => {
+		async (input: { buildId: string; targets: Array<ManyExportTarget> }) => {
 			if (persistUploaded.mock.calls.length === failOnCall) {
 				const message = 'Writing uploaded artifacts failed: KV unavailable'
 				return {
@@ -1059,17 +1057,12 @@ test('a failed uploaded-build batch keeps the commit off serving, and a retry re
 					})),
 				}
 			}
-			// Mirrors the throwaway isolate: targets stored for this commit skip.
-			const pending = input.targets.filter(
-				(target) => !stored.has(JSON.stringify(target)),
-			)
-			const done = input.targets.filter((target) => !pending.includes(target))
-			for (const target of pending) stored.add(JSON.stringify(target))
-			storedPerCall.push(pending)
+			for (const target of input.targets)
+				stored.set(JSON.stringify(target), input.buildId)
 			return {
 				ok: true,
 				message: 'stored',
-				results: [...storedResults(done, true), ...storedResults(pending)],
+				results: storedResults(input.targets),
 			}
 		},
 	)
@@ -1083,29 +1076,25 @@ test('a failed uploaded-build batch keeps the commit off serving, and a retry re
 	expect(persistUploaded).toHaveBeenCalledTimes(4)
 	expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
 	expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
-	const storedBeforeRetry = new Set(stored)
-	expect(storedBeforeRetry.size).toBeGreaterThan(0)
-	expect(storedBeforeRetry.size).toBeLessThan(manyExportTargets.length)
-
+	expect(stored.size).toBeGreaterThan(0)
+	expect(stored.size).toBeLessThan(manyExportTargets.length)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
+		async ({ target }: { target: ManyExportTarget }) =>
+			stored.has(JSON.stringify(target)),
+	)
 	failOnCall = null
-	persistUploaded.mockClear()
-	storedPerCall.length = 0
-	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+	await expect(
+		rebuild({ uploadedBuild: { ...uploadedBuild, buildId: 'replacement' } }),
+	).resolves.toEqual({
 		rebuiltTargetCount: manyExportTargets.length,
 	})
 	expect(stored.size).toBe(manyExportTargets.length)
-	const storedOnRetry = storedPerCall.flat()
-	expect(storedOnRetry).toHaveLength(
-		manyExportTargets.length - storedBeforeRetry.size,
-	)
-	for (const target of storedOnRetry) {
-		expect(storedBeforeRetry.has(JSON.stringify(target))).toBe(false)
-	}
+	expect(new Set(stored.values())).toEqual(new Set(['replacement']))
 	expect(mockModule.finishPublishBuild).toHaveBeenCalledTimes(1)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
 })
 
-test('uploaded build skips already-stored targets before fanning out to throwaway isolates', async () => {
+test('uploaded builds never reuse executables by commit alone', async () => {
 	const persistUploaded = vi.fn(
 		async (input: { targets: Array<ManyExportTarget> }) => ({
 			ok: true,
@@ -1118,9 +1107,14 @@ test('uploaded build skips already-stored targets before fanning out to throwawa
 	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
 
 	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
-		rebuiltTargetCount: 0,
+		rebuiltTargetCount: manyExportTargets.length,
 	})
-	expect(persistUploaded).not.toHaveBeenCalled()
+	expect(
+		persistUploaded.mock.calls.flatMap(([input]) => input.targets),
+	).toEqual(manyExportTargets)
+	expect(
+		mockModule.isPublishedPackageArtifactBuiltForCommit,
+	).not.toHaveBeenCalled()
 	expect(discard).toHaveBeenCalledWith(stagingKey)
 	expect(mockModule.finishPublishBuild).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -1129,19 +1123,4 @@ test('uploaded build skips already-stored targets before fanning out to throwawa
 		}),
 	)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
-
-	// Partial: only unbuilt targets are persisted in throwaway isolates.
-	persistUploaded.mockClear()
-	const missingTarget = manyExportTargets[0]!
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
-		async ({ target }: { target: ManyExportTarget }) =>
-			target.entryPoint !== missingTarget.entryPoint ||
-			target.bundleKind !== missingTarget.bundleKind,
-	)
-
-	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
-		rebuiltTargetCount: 1,
-	})
-	expect(persistUploaded).toHaveBeenCalledTimes(1)
-	expect(persistUploaded.mock.calls[0]?.[0]?.targets).toEqual([missingTarget])
 })
