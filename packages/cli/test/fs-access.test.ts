@@ -673,4 +673,25 @@ test('renaming or removing an ancestor of a nested read-only mount is refused wi
 		path: join(parent, 'rw-moved.txt'),
 	})
 	assert.equal(existsSync(join(parent, 'rw-moved.txt')), false)
+
+	// A nested rw mount under an ro ancestor stays writable.
+	const nestedRw = dir('home/a/ro/nested-rw')
+	const nestedEffective = await effectiveFs(
+		[
+			{ path: roDir, mode: 'ro' },
+			{ path: nestedRw, mode: 'rw' },
+		],
+		[
+			{ path: roDir, mode: 'ro' },
+			{ path: nestedRw, mode: 'rw' },
+		],
+		[],
+	)
+	const nestedFile = join(nestedRw, 'ok.txt')
+	await handleHostFsRequest(nestedEffective, {
+		op: 'writeFile',
+		path: nestedFile,
+		data: Buffer.from('nested').toString('base64'),
+	})
+	assert.equal(readFileSync(nestedFile, 'utf8'), 'nested')
 })

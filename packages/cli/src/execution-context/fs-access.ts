@@ -157,11 +157,12 @@ function isInsideReadOnlyMount(
 	platform: NodeJS.Platform = process.platform,
 ) {
 	const caseInsensitive = isDenyCaseInsensitive(platform)
-	return mounts.find(
-		(candidate) =>
-			candidate.mode === 'ro' &&
+	const deepest = mounts
+		.filter((candidate) =>
 			isWithin(path, candidate.path, platform, caseInsensitive),
-	)
+		)
+		.sort((a, b) => b.path.length - a.path.length)[0]
+	return deepest?.mode === 'ro' ? deepest : undefined
 }
 
 function containsReadOnlyMount(
