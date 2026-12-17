@@ -46,7 +46,8 @@ test.each([
 				return resolveRepoWorkspacePath(path, '/session')
 			} catch (error) {
 				if (!(error instanceof Error)) throw error
-				throw Object.assign(new Error(error.message), { name: error.name })
+				// Workers RPC drops the McpCallerError subclass and name.
+				throw new Error(error.message)
 			}
 		})
 		Object.assign(api.env, {
