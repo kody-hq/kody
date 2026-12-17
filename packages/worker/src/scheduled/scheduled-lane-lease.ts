@@ -12,8 +12,6 @@ export const scheduledLaneLeaseMs: Partial<Record<ScheduledLaneName, number>> =
 		reconcile_artifacts_pushes: 3 * 60_000,
 		data_backfills: 4 * 60_000,
 		package_preview_purge: 60_000,
-		// One tick at a time: 40s budget plus one slow scan or mail page.
-		package_app_host_migration_reminder: 4 * 60_000,
 	}
 
 export async function acquireScheduledLaneLease(
