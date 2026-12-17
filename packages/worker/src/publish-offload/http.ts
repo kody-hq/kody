@@ -1,4 +1,4 @@
-import { assetUpload, acceptsPrivateBuildAssets } from './asset-upload.ts'
+import { assetUpload } from './asset-upload.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
 import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
 import {
@@ -211,8 +211,7 @@ async function listUploadedChunks(
 
 function referencedChunks(document: PublishBuildDocument) {
 	const chunks = new Set<string>()
-	for (const asset of document.assets ?? [])
-		for (const chunk of asset.chunks) chunks.add(chunk)
+
 	for (const target of document.targets) {
 		for (const module of Object.values(target.modules)) {
 			for (const chunk of module.chunks) chunks.add(chunk)
@@ -287,10 +286,6 @@ async function runPublishBuildRoute(input: {
 			status: row.status,
 			message: row.message,
 			expires_at: row.expires_at,
-			...(input.url.searchParams.get('generated') === '1' &&
-			(await acceptsPrivateBuildAssets(input.env, row))
-				? { private_assets: true }
-				: {}),
 			uploaded_chunks: await listUploadedChunks(bucket, row.id, clock),
 		})
 	}

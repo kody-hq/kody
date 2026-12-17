@@ -32,7 +32,6 @@ export type PublishBuildDocument = {
 	builderVersion: number
 	commit: string
 	files: Array<PublishBuildFileEntry>
-	assets?: Array<PublishBuildModuleEntry & { path: string }>
 	targets: Array<PublishBuildTargetEntry>
 	/** Builder timing, shown to the publisher; never trusted. */
 	buildMs?: number

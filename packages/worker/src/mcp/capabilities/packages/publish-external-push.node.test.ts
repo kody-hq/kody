@@ -1127,6 +1127,7 @@ test('durable re-entry finalizes an uploaded build without the upload bucket bin
 		if (sql.includes('FROM publish_builds')) {
 			row = {
 				id: 'pb_demo',
+				org_id: 'user-1',
 				package_id: 'package-1',
 				source_id: 'source-1',
 				requester_user_id: 'user-1',

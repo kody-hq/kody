@@ -1,4 +1,9 @@
-import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import {
+	isGeneratedAssetPath,
+	maxGeneratedAssets,
+	maxGeneratedAssetBytes,
+	maxGeneratedAssetFileBytes,
+} from '@kody-internal/shared/publish-assets.ts'
 import { buildProvidersEnabled } from './flag.ts'
 import {
 	withDeadline,
@@ -7,10 +12,7 @@ import {
 import { z } from 'zod'
 import { invalidRequest } from '#worker/open-api/errors.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
-import {
-	inferPackageAppAssetContentType,
-	resolvePackageAppAssetSourcePath,
-} from '#worker/package-runtime/package-app-assets-directory.ts'
+import { inferPackageAppAssetContentType } from '#worker/package-runtime/package-app-assets-directory.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
@@ -26,15 +28,11 @@ const assetSchema = z.object({
 			z.object({
 				path: z.string().min(1).max(512),
 				sha256: z.string().regex(/^[a-f0-9]{64}$/),
-				bytes: z
-					.number()
-					.int()
-					.min(0)
-					.max(95 * 1024 * 1024),
+				bytes: z.number().int().min(0).max(maxGeneratedAssetFileBytes),
 			}),
 		)
 		.min(1)
-		.max(2000),
+		.max(maxGeneratedAssets),
 })
 
 export function canonicalAssets(value: unknown) {
@@ -49,10 +47,7 @@ export function canonicalAssets(value: unknown) {
 	let bytes = 0
 	const entries = files.map((file) => {
 		if (
-			!resolvePackageAppAssetSourcePath({
-				assetsDirectory: directory,
-				relativePath: file.path,
-			}) ||
+			!isGeneratedAssetPath(file.path) ||
 			file.path === packageAppVersionAssetName ||
 			packageAppClientModuleNamePattern.test(file.path) ||
 			paths.has(file.path)
@@ -67,7 +62,7 @@ export function canonicalAssets(value: unknown) {
 		bytes += file.bytes
 		return { ...file, type: inferPackageAppAssetContentType(file.path) }
 	})
-	if (bytes > 512 * 1024 * 1024)
+	if (bytes > maxGeneratedAssetBytes)
 		throw invalidRequest('Assets exceed 512 MiB. Compress or remove files.')
 	return {
 		directory,
@@ -119,26 +114,6 @@ async function missingAssets(
 	return [...missing]
 }
 
-export async function acceptsPrivateBuildAssets(
-	env: Env,
-	row: PublishBuildRow,
-) {
-	if (
-		(row.origin !== 'context' && row.origin !== 'provider') ||
-		!(await buildProvidersEnabled(
-			env.APP_DB,
-			row.requester_user_id,
-			row.org_id,
-		))
-	)
-		return false
-	const app = await getSavedPackageById(env.APP_DB, {
-		userId: row.owner_user_id,
-		packageId: row.package_id,
-	})
-	return app?.isInternetVisible === false
-}
-
 export async function assetUpload(
 	env: Env,
 	row: PublishBuildRow,
@@ -150,9 +125,13 @@ export async function assetUpload(
 		row.status !== 'uploading' ||
 		row.assets_sealed ||
 		(row.origin !== 'cli' &&
-			(action === 'prepare'
-				? !(await acceptsPrivateBuildAssets(env, row))
-				: !row.assets_digest))
+			((row.origin !== 'context' && row.origin !== 'provider') ||
+				(action === 'prepare' &&
+					!(await buildProvidersEnabled(
+						env.APP_DB,
+						row.requester_user_id,
+						row.org_id,
+					)))))
 	)
 		throw invalidRequest('This ticket cannot upload assets.')
 	if (action === 'prepare') {

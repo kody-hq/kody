@@ -1278,7 +1278,7 @@ test('runRepoChecks refuses a declared credential without a description', async 
 	)
 })
 
-test('a verified build has a separate generated asset budget and keeps the per-file cap', async () => {
+test('a provider cannot bypass Git source size limits with a generated directory', async () => {
 	const site = manifest(
 		'built-site',
 		{ app: { entry: './src/app.ts', assets: './dist' } },
@@ -1295,14 +1295,7 @@ test('a verified build has a separate generated asset budget and keeps the per-f
 		deferBundleCheckToRebuild: true,
 	}
 	const { result } = await runChecks(files, options)
-	expect(result.results.filter((check) => !check.ok)).toEqual([])
-	const ordinary = await runChecks(files)
-	expect(findCheck(ordinary.result, 'bundle')?.message).toContain(
-		'publish check limit',
-	)
-	files.set('dist/c.txt', 'x')
-	const over = await runChecks(files, options)
-	expect(findCheck(over.result, 'bundle')?.message).toContain('16 MiB')
+	expect(findCheck(result, 'bundle')?.message).toContain('publish check limit')
 	files.delete('dist/a.txt')
 	files.set('dist/b.txt', 'a'.repeat(maxRepoSourceFileBytes + 1))
 	const large = await runChecks(files, options)

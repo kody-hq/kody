@@ -19,7 +19,15 @@ test('unsafe, reserved and oversized files cannot be sealed', () => {
 			})),
 		}),
 	).toThrow(/Conflicting lengths/)
-	for (const path of ['../image', '.env', 'a//b', '__version.json', 'a\\b'])
+	for (const path of [
+		'../image',
+		'node_modules/key',
+		'a\nb',
+		'.env',
+		'a//b',
+		'__version.json',
+		'a\\b',
+	])
 		expect(() =>
 			canonicalAssets({
 				directory: 'dist',
@@ -36,16 +44,13 @@ test('unsafe, reserved and oversized files cannot be sealed', () => {
 	).toThrow(/95 MiB/)
 })
 
-const policy = vi.hoisted(() => ({ visible: false, enabled: true }))
-vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageById: async () => ({ isInternetVisible: policy.visible }),
-}))
+const policy = vi.hoisted(() => ({ enabled: true }))
 vi.mock('./flag.ts', () => ({
 	buildProvidersEnabled: async () => policy.enabled,
 }))
 
 test.each(['cli', 'context', 'provider'] as const)(
-	'%s requires complete uploads and serves verified private ranges',
+	'%s requires complete uploads and serves verified asset ranges',
 	async (origin) => {
 		const db = new DatabaseSync(':memory:')
 		db.exec(
@@ -99,11 +104,6 @@ test.each(['cli', 'context', 'provider'] as const)(
 				headers: { 'Content-Length': String(body.length) },
 			})
 		if (origin !== 'cli') {
-			policy.visible = true
-			await expect(
-				assetUpload(env, row, request(''), 'prepare'),
-			).rejects.toThrow(/cannot upload/)
-			policy.visible = false
 			policy.enabled = false
 			await expect(
 				assetUpload(env, row, request(''), 'prepare'),
@@ -128,9 +128,33 @@ test.each(['cli', 'context', 'provider'] as const)(
 		}>()
 		expect(missing).toEqual([sha256])
 		row.assets_digest = digest
+		await expect(
+			assetUpload(
+				env,
+				row,
+				request(
+					JSON.stringify({
+						directory: 'dist',
+						immutable: [],
+						files: [{ path: 'changed.mp3', sha256, bytes: 5 }],
+					}),
+				),
+				'prepare',
+			),
+		).rejects.toThrow(/output changed/)
+		await expect(assetUpload(env, row, request('hi'), sha256)).rejects.toThrow(
+			/size differs/,
+		)
+		await expect(
+			assetUpload(env, row, request('hello'), '0'.repeat(64)),
+		).rejects.toThrow(/size differs/)
 		expect((await assetUpload(env, row, request(''), 'seal')).status).toBe(409)
 		await assetUpload(env, row, request('hello'), sha256)
 		expect((await assetUpload(env, row, request(''), 'seal')).status).toBe(200)
+		row.assets_sealed = 1
+		await expect(
+			assetUpload(env, row, request('hello'), sha256),
+		).rejects.toThrow(/cannot upload/)
 		const serve = (headers: Record<string, string>) =>
 			serveExternalAsset({
 				env,
@@ -182,11 +206,26 @@ test('history migration preserves legacy rows and distinguishes two releases at 
 			'n'
 		]
 	expect(count()).toBe(2)
+	apply('0468-public-asset-releases')
+	db.exec(
+		"UPDATE saved_packages SET is_internet_visible=1; UPDATE entity_sources SET assets_manifest_digest='unapproved'; INSERT INTO package_capability_approvals VALUES('p','o','head'); UPDATE entity_sources SET assets_manifest_digest='public'",
+	)
+	expect(
+		db
+			.prepare(
+				'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE was_public=1',
+			)
+			.all(),
+	).toEqual([{ assets_manifest_digest: 'public' }])
+	db.exec(
+		"UPDATE saved_packages SET is_internet_visible=0; UPDATE entity_sources SET assets_manifest_digest='private'",
+	)
+	expect(count()).toBe(5)
 	expect(
 		db.prepare('SELECT count(*) AS n FROM package_app_served_commits').get()?.[
 			'n'
 		],
-	).toBe(1)
+	).toBe(2)
 	db.exec("UPDATE saved_packages SET user_id='new'")
 	expect(count()).toBe(0)
 	db.close()

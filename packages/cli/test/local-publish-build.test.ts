@@ -96,6 +96,8 @@ const fakeBuilder = async () => ({
 })
 
 function fakeServer(alreadyUploaded: Array<string> = []) {
+	const assetFiles = new Map<string, Buffer>()
+	let assetManifest: unknown
 	const puts: Array<string> = []
 	const chunks = new Map<string, Buffer>()
 	let sealed: Record<string, unknown> | null = null
@@ -104,6 +106,21 @@ function fakeServer(alreadyUploaded: Array<string> = []) {
 			new Headers(init?.headers).get('authorization'),
 			'Bearer kpb_ticket',
 		)
+		if (url.includes('/assets/')) {
+			if (url.endsWith('/prepare')) {
+				const manifest = JSON.parse(String(init?.body))
+				assetManifest = manifest
+				return Response.json({
+					missing: manifest.files.map((f: { sha256: string }) => f.sha256),
+				})
+			}
+			if (init?.method === 'PUT')
+				assetFiles.set(
+					url.split('/').at(-1)!,
+					Buffer.from(await new Response(init.body).arrayBuffer()),
+				)
+			return Response.json({ digest: 'e'.repeat(64) })
+		}
 		if (!init?.method) {
 			return Response.json({ uploaded_chunks: alreadyUploaded })
 		}
@@ -116,7 +133,14 @@ function fakeServer(alreadyUploaded: Array<string> = []) {
 		sealed = JSON.parse(String(init.body))
 		return Response.json({ ok: true, status: 'sealed' })
 	}) as typeof fetch
-	return { fetchFn, puts, chunks, sealed: () => sealed }
+	return {
+		fetchFn,
+		puts,
+		chunks,
+		assetFiles,
+		assetManifest: () => assetManifest,
+		sealed: () => sealed,
+	}
 }
 
 const ticket = (commit: string) => ({
@@ -1194,7 +1218,8 @@ test(
 			'build.cjs': `const fs=require('node:fs')
  if(process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID || process.env.KODY_SANDBOX!=='seatbelt') throw Error('unsafe environment')
  fs.mkdirSync('dist')
- fs.writeFileSync('dist/index.html','hello')`,
+ fs.writeFileSync('dist/index.html','hello')
+ fs.writeFileSync('dist/large.bin',Buffer.alloc(17*1024*1024,7))`,
 		})
 		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
 		t.after(() => {
@@ -1252,16 +1277,24 @@ test(
 		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'pkg-1'
 		await build()
 		const sha = createHash('sha256').update('hello').digest('hex')
-		assert.deepEqual(server.sealed()?.assets, [
-			{ path: 'dist/index.html', sha256: sha, size: 5, chunks: [sha] },
-		])
-		assert.equal(server.chunks.get(sha)?.toString(), 'hello')
+		assert.equal(server.sealed()?.assets, undefined)
+		assert.equal(server.assetFiles.get(sha)?.toString(), 'hello')
+		assert.equal(
+			[...server.assetFiles.values()].some(
+				(file) => file.length === 17 * 1024 * 1024,
+			),
+			true,
+		)
 		// Run the separate CI upload step against the same Git tree and public output.
 		const { mkdirSync } = await import('node:fs')
 		const { uploadProviderBuild } = await import('../src/provider-upload.js')
 		const ci = fakeServer()
 		mkdirSync(join(dir, 'dist'))
 		writeFileSync(join(dir, 'dist/index.html'), 'hello')
+		writeFileSync(
+			join(dir, 'dist/large.bin'),
+			Buffer.alloc(17 * 1024 * 1024, 7),
+		)
 		await uploadProviderBuild({
 			dir,
 			apiUrl: 'https://kody.test',
@@ -1280,7 +1313,8 @@ test(
 					? new Response(null, { status: 404 })
 					: ci.fetchFn(url, init),
 		})
-		for (const key of ['files', 'assets', 'targets'])
+		assert.deepEqual(ci.assetManifest(), server.assetManifest())
+		for (const key of ['files', 'targets'])
 			assert.deepEqual(ci.sealed()?.[key], server.sealed()?.[key])
 		rmSync(join(dir, 'dist'), { recursive: true })
 		assert.equal(git(dir, 'status', '--porcelain'), '')
@@ -1354,54 +1388,15 @@ test('external CI uploads only the declared output for the requested commit', as
 	assert.equal(server.sealed(), null)
 	await upload({})
 	assert.equal(server.sealed()?.commit, commit)
-	assert.deepEqual(server.sealed()?.assets, [
-		{
-			path: 'dist/index.html',
-			size: 5,
-			sha256: createHash('sha256').update('hello').digest('hex'),
-			chunks: [createHash('sha256').update('hello').digest('hex')],
-		},
-	])
-	const privateServer = fakeServer()
 	const hash = createHash('sha256').update('hello').digest('hex')
-	const sent: Array<string> = []
-	await uploadProviderBuild({
-		job,
-		dir,
-		apiUrl: 'https://kody.test',
-		fetchFn: async (url, init) => {
-			if (url instanceof URL) return new Response(null, { status: 404 })
-			const endpoint = String(url)
-			if (endpoint.endsWith('?generated=1'))
-				return Response.json({ private_assets: true, uploaded_chunks: [] })
-			if (endpoint.includes('/assets/')) {
-				const action = endpoint.split('/').at(-1)!
-				sent.push(action)
-				assert.equal(
-					new Headers(init?.headers).get('authorization'),
-					'Bearer kpb_ticket',
-				)
-				if (action === 'prepare') {
-					assert.deepEqual(JSON.parse(String(init?.body)), {
-						directory: 'dist',
-						immutable: [],
-						files: [{ path: 'index.html', bytes: 5, sha256: hash }],
-					})
-					return Response.json({ missing: [hash] })
-				}
-				if (action === hash)
-					assert.equal(await new Response(init?.body).text(), 'hello')
-				return Response.json({ digest: 'e'.repeat(64) })
-			}
-			return privateServer.fetchFn(url, init)
-		},
+	assert.deepEqual(server.assetManifest(), {
+		directory: 'dist',
+		immutable: [],
+		files: [{ path: 'index.html', bytes: 5, sha256: hash }],
 	})
-	assert.deepEqual(sent, ['prepare', hash, 'seal'])
-	assert.equal(privateServer.sealed()?.assets, undefined)
-	assert.doesNotMatch(
-		JSON.stringify(privateServer.sealed()?.files),
-		/dist\/index/,
-	)
+	assert.equal(server.assetFiles.get(hash)?.toString(), 'hello')
+	assert.equal(server.sealed()?.assets, undefined)
+	assert.doesNotMatch(JSON.stringify(server.sealed()?.files), /dist\/index/)
 	if (process.platform !== 'win32') {
 		symlinkSync('../package.json', join(dir, 'dist/link'))
 		await assert.rejects(upload({}), /regular build files/)
@@ -1437,6 +1432,7 @@ test(
 		})
 		const controller = new AbortController()
 		const promise = buildContextAssets({
+			upload: async () => assert.fail('Cancelled output must not upload'),
 			signal: controller.signal,
 			packageId: 'cancel-test',
 			directory: 'dist',
@@ -1538,4 +1534,51 @@ test('a provider can upload a regular app from a clean checkout with no assets',
 				: server.fetchFn(url, init),
 	})
 	assert.equal(server.sealed()?.commit, commit)
+})
+
+test('sandbox output is bounded and cannot select a host destination', async (t) => {
+	const { receiveBuildAssets } =
+		await import('../src/execution-context/build-assets.js')
+	const { existsSync } = await import('node:fs')
+	const root = mkdtempSync(join(tmpdir(), 'kody-receive-'))
+	t.after(() => rmSync(root, { recursive: true, force: true }))
+	const header = (path: string, size: number) =>
+		Buffer.from(JSON.stringify([path, size]) + '\n')
+	const receive = (...chunks: Array<Buffer>) =>
+		receiveBuildAssets(
+			(async function* () {
+				yield* chunks
+			})(),
+			root,
+			'dist',
+		)
+	for (const path of [
+		'dist/../outside',
+		'dist/.env',
+		'dist/node_modules/a',
+		'/tmp/other',
+		'dist/a\\b',
+	]) {
+		await assert.rejects(receive(header(path, 0)), /public files/)
+	}
+	assert.equal(existsSync(join(root, 'outside')), false)
+	await assert.rejects(
+		receive(header('dist/large', 96 * 1024 * 1024)),
+		/oversized/,
+	)
+	await assert.rejects(
+		receive(header('dist/short', 4), Buffer.from('ab')),
+		/Truncated/,
+	)
+	await assert.rejects(receive(Buffer.alloc(8193, 65)), /header/)
+	const data = Buffer.concat([
+		header('dist/empty', 0),
+		header('dist/nested/file', 3),
+		Buffer.from('abc'),
+	])
+	await receive(data.subarray(0, 2), data.subarray(2, -1), data.subarray(-1))
+	await assert.rejects(receive(header('dist/nested/file', 0)), {
+		code: 'EEXIST',
+	})
+	assert.equal(readFileSync(join(root, 'dist/nested/file'), 'utf8'), 'abc')
 })

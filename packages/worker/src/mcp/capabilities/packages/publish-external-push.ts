@@ -158,9 +158,7 @@ const inputSchema = z.object({
 		.string()
 		.regex(/^[a-f0-9]{64}$/)
 		.optional()
-		.describe(
-			'Restore a previously served private asset manifest for this package.',
-		),
+		.describe('Restore a previously served asset manifest for this package.'),
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
 	name: z.string().min(1).optional().describe(packageNameLookupDescription),
 	kody_id: packageKodyIdOptionalInput(),
@@ -1860,7 +1858,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'package:write',
 		description:
-			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Private apps reuse existing external assets. For new generated files run kody package publish on the machine with the ignored directory. Pass assets_manifest_digest to restore a retained release. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
+			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Apps reuse published assets. For new generated files run kody package publish on the machine with the ignored directory. Pass assets_manifest_digest to restore a retained release. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
 		keywords: ['package', 'publish', 'git', 'artifacts', 'external', 'push'],
 		readOnly: false,
 		idempotent: true,
@@ -1969,7 +1967,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 			let assetsDigest = args.assets_manifest_digest
 			if (args.assets_build_id) {
 				const sealed = await ctx.env.APP_DB.prepare(
-					"SELECT assets_digest FROM publish_builds WHERE id=? AND package_id=? AND owner_user_id=? AND requester_user_id=? AND commit_sha=? AND origin='cli' AND assets_sealed=1 AND expires_at>?",
+					"SELECT assets_digest FROM publish_builds WHERE id=? AND package_id=? AND owner_user_id=? AND requester_user_id=? AND commit_sha=? AND source_id=? AND org_id=? AND origin='cli' AND status='uploading' AND assets_sealed=1 AND expires_at>?",
 				)
 					.bind(
 						args.assets_build_id,
@@ -1977,6 +1975,8 @@ export const publishExternalPushCapability = defineDomainCapability(
 						userId,
 						publishRequesterPersonId(ctx.callerContext),
 						newCommit,
+						source.id,
+						requireMcpRequest(ctx.callerContext).org.id,
 						new Date().toISOString(),
 					)
 					.first<{ assets_digest: string }>()
@@ -1988,7 +1988,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 			} else if (assetsDigest) {
 				if (
 					!(await ctx.env.APP_DB.prepare(
-						'SELECT 1 FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL) AND assets_manifest_digest=?',
+						'SELECT 1 FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND assets_manifest_digest=?',
 					)
 						.bind(packageId, userId, assetsDigest)
 						.first())
@@ -1999,7 +1999,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 			} else if (newCommit !== source.published_commit) {
 				assetsDigest = (
 					await ctx.env.APP_DB.prepare(
-						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
+						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
 					)
 						.bind(packageId, userId, newCommit)
 						.first<{ assets_manifest_digest: string }>()
@@ -2091,18 +2091,22 @@ export const publishExternalPushCapability = defineDomainCapability(
 					}
 				}
 				if (upload?.assetsDigest) {
+					if (args.assets_build_id || args.assets_manifest_digest)
+						throw new McpCallerError(
+							'The selected builder generates assets. Remove the separate asset ticket or digest and publish again.',
+						)
 					if (
 						!publishInput.build?.assetDirectory ||
 						publishInput.build.buildId !== upload.buildId
 					)
 						throw new McpCallerError(
-							'Private build assets require a matching generated asset plan.',
+							'Build assets require a matching generated asset plan.',
 						)
 					publishInput.assetsDigest = upload.assetsDigest
-				} else if (publishInput.build?.assetDirectory) {
-					// A retained private digest must never shadow generated snapshot files.
-					publishInput.assetsDigest = ''
-				}
+				} else if (publishInput.build?.assetDirectory)
+					throw new McpCallerError(
+						'The selected builder did not seal the requested assets.',
+					)
 				return withUnmappableNotice(
 					await runExternalPublishAttempt(publishInput),
 				)

@@ -1,14 +1,6 @@
 import { checkBuildRequest } from '@kody-internal/shared/build-contract.ts'
 import { assertTokenSafeApiUrl } from './capability-proxy.js'
-import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
 import { publishBuilderVersion } from '@kody-internal/shared/execution-context-protocol/frames.ts'
-import {
-	assertGeneratedAssetPath,
-	maxGeneratedAssetBytes,
-	maxRepoSourceFileBytes,
-	maxGeneratedAssets,
-} from '@kody-internal/shared/publish-assets.ts'
 import {
 	publishBuildUploadUrl,
 	runLocalPublishBuild,
@@ -76,39 +68,4 @@ export async function uploadProviderBuild(input: {
 			),
 		},
 	})
-}
-
-export async function collectPrebuiltFiles(dir: string, directory: string) {
-	const root = await realpath(dir)
-	const output = join(root, directory)
-	if (
-		(await realpath(output)) !== output ||
-		!(await lstat(output)).isDirectory()
-	)
-		throw new Error('Expected a regular build directory.')
-	const files: Array<{ path: string; bytes: Buffer }> = []
-	let total = 0
-	async function visit(folder: string) {
-		for (const name of await readdir(join(root, folder))) {
-			const path = folder + '/' + name
-			assertGeneratedAssetPath(directory, path)
-			const file = join(root, path)
-			const stat = await lstat(file)
-			if (stat.isDirectory()) {
-				await visit(path)
-				continue
-			}
-			if (!stat.isFile() || stat.nlink !== 1)
-				throw new Error('Only regular build files are supported.')
-			if (stat.size > maxRepoSourceFileBytes)
-				throw new Error('A generated file exceeds 10 MiB.')
-			total += stat.size
-			if (total > maxGeneratedAssetBytes || files.length >= maxGeneratedAssets)
-				throw new Error('Static output exceeds 16 MiB or 1,024 files.')
-			files.push({ path, bytes: await readFile(file) })
-		}
-	}
-	await visit(directory)
-	if (!files.length) throw new Error('The build directory is empty.')
-	return files
 }

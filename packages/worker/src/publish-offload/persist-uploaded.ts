@@ -1,13 +1,7 @@
 import { resolveWorkspaceSourceFilePath } from '#worker/package-runtime/module-graph-paths.ts'
-import {
-	assetBuildDirectory,
-	assertGeneratedAssetPath,
-	maxGeneratedAssetBytes,
-	maxRepoSourceFileBytes,
-} from '@kody-internal/shared/publish-assets.ts'
-import { bytesToSnapshotString } from '#universal/package-file-media.ts'
+import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import { buildProvidersEnabled } from './flag.ts'
-import { sha256Hex } from './module-hashes.ts'
+
 import {
 	publishedPackageArtifactBuildKey,
 	type PublishedPackageArtifactBuildTarget,
@@ -323,23 +317,18 @@ export async function verifyUploadedPublishBuild(input: {
 		buildId: input.buildId,
 	})
 	try {
-		const { document } = await loadSealedUpload(input)
+		const { row, document } = await loadSealedUpload(input)
 		await verifySourceManifest({
 			serverFiles: input.sourceFiles,
 			claimed: document.files,
 		})
-		if (document.assets?.length) {
-			const generated = new Set(document.assets.map((asset) => asset.path))
+		if (row.assets_sealed) {
 			for (const target of input.targets) {
 				const entry = resolveWorkspaceSourceFilePath({
 					files: input.sourceFiles,
 					path: target.entryPoint,
 				})
-				if (
-					!entry ||
-					!Object.hasOwn(input.sourceFiles, entry) ||
-					generated.has(entry)
-				)
+				if (!entry || !Object.hasOwn(input.sourceFiles, entry))
 					throw new PublishBuildVerificationError(
 						'Executable entry points must be tracked in the pushed commit.',
 					)
@@ -548,9 +537,8 @@ export async function persistUploadedPublishBuildTargets(input: {
 	}
 }
 
-// Attach public output before normal publish checks and snapshot storage.
-// The later manifest check compares the builder's entire tree against this one.
-export async function addUploadedAssets(
+// A generated release must be sealed on the same ticket as the source bundle.
+export async function verifyUploadedAssets(
 	input: Parameters<typeof loadSealedUpload>[0] & {
 		files: Record<string, string>
 	},
@@ -568,7 +556,8 @@ export async function addUploadedAssets(
 			row.org_id,
 		)) ||
 		(row.status !== 'sealed' && row.status !== 'committed') ||
-		(!document.assets?.length && !(row.assets_sealed && row.assets_digest))
+		!row.assets_sealed ||
+		!row.assets_digest
 	) {
 		throw new PublishBuildVerificationError(
 			'Publish this package on a build context that supports kody:build-assets.',
@@ -583,54 +572,8 @@ export async function addUploadedAssets(
 			'The generated assets directory must be empty in Git.',
 		)
 	}
-	if (row.assets_sealed && row.assets_digest) {
-		if (document.assets?.length)
-			throw new PublishBuildVerificationError(
-				'A build cannot supply both private and snapshot assets.',
-			)
-		// The private manifest is checked against the declaration by external-publish.
-		// Only committed source belongs in the snapshot and source hash list.
-		await verifySourceManifest({
-			serverFiles: input.files,
-			claimed: document.files,
-		})
-		return
-	}
-	const generated: Record<string, string> = {}
-	let total = 0
-	for (const entry of document.assets ?? []) {
-		assertGeneratedAssetPath(directory, entry.path)
-		if (entry.size > maxRepoSourceFileBytes)
-			throw new PublishBuildVerificationError(
-				'A generated file exceeds 10 MiB.',
-			)
-		total += entry.size
-		if (
-			total > maxGeneratedAssetBytes ||
-			Object.hasOwn(generated, entry.path)
-		) {
-			throw new PublishBuildVerificationError(
-				'Generated assets exceed 16 MiB or repeat a path.',
-			)
-		}
-		const bytes = await readBlob({
-			bucket: input.env.REPO_SESSION_BLOBS,
-			buildId: input.buildId,
-			entry,
-		})
-		if (
-			bytes.length !== entry.size ||
-			(await sha256Hex(bytes)) !== entry.sha256
-		) {
-			throw new PublishBuildVerificationError(
-				'Generated asset does not match its upload.',
-			)
-		}
-		generated[entry.path] = bytesToSnapshotString(bytes, entry.path)
-	}
 	await verifySourceManifest({
-		serverFiles: { ...input.files, ...generated },
+		serverFiles: input.files,
 		claimed: document.files,
 	})
-	Object.assign(input.files, generated)
 }

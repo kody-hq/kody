@@ -33,6 +33,8 @@ export async function serveExternalAsset(input: {
 	immutable: boolean
 	appBasePath: string
 	cacheControl: string
+	publicHistoryOnly?: boolean
+	onCurrent?: () => void
 }) {
 	const { env, packageId, digest, request, path } = input
 	const bucket = env.REPO_SESSION_BLOBS
@@ -42,12 +44,13 @@ export async function serveExternalAsset(input: {
 			create: () => readAssetManifest(bucket, packageId, key),
 		})
 	let file = (await load(digest)).files.find((f) => f.path === path)
+	if (file) input.onCurrent?.()
 	if (!file && input.immutable) {
 		const history =
 			await env.APP_DB.prepare(`SELECT assets_manifest_digest FROM package_app_asset_releases
- WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL) AND assets_manifest_digest<>? AND assets_manifest_digest<>''
+ WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND (was_public=1 OR (?=0 AND is_internet_visible=0)) AND user_id=? AND deleted_at IS NULL) AND assets_manifest_digest<>? AND assets_manifest_digest<>''
  ORDER BY served_at DESC,rowid DESC LIMIT 5`)
-				.bind(packageId, input.owner, digest)
+				.bind(packageId, input.publicHistoryOnly ? 1 : 0, input.owner, digest)
 				.all<{ assets_manifest_digest: string }>()
 		for (const older of history.results) {
 			const previous = await load(older.assets_manifest_digest)

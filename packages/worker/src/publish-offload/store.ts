@@ -631,6 +631,7 @@ async function checkUploadedPublishBuild(input: {
 	if (
 		!row ||
 		row.package_id !== input.packageId ||
+		row.org_id !== input.orgId ||
 		row.source_id !== input.sourceId ||
 		row.requester_user_id !== input.requesterUserId
 	) {
@@ -649,8 +650,6 @@ async function checkUploadedPublishBuild(input: {
 	}
 	if (!row.document_sha256) return { kind: 'no_manifest' }
 	if (row.origin === 'provider') {
-		if (row.org_id !== input.orgId)
-			return { kind: 'not_found', buildId: input.buildId }
 		await assertProviderRelease(input.db, row)
 	}
 	return {

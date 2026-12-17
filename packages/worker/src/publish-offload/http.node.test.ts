@@ -626,26 +626,26 @@ test('a seal that loses the race to the same document still succeeds', async () 
 	expect((await call('POST', sealPath, sealBody([]))).status).toBe(200)
 })
 
-test('the upload cannot seal without the generated asset bytes', async () => {
+test('bundle sealing rejects inline assets', async () => {
 	const sha = await sha256Hex(chunk)
-	const response = await call(
-		'POST',
-		'/v1/publish-builds/pb_0123456789abcdef01234567/seal',
-		JSON.stringify({
-			builderVersion: publishBuilderVersion,
-			commit: row.commit_sha,
-			files: [],
-			targets: [],
-			assets: [
-				{
-					path: 'dist/index.html',
-					sha256: sha,
-					chunks: [sha],
-					size: chunk.byteLength,
-				},
-			],
-		}),
-	)
-	expect(response.status).toBe(409)
-	expect(await response.json()).toEqual({ ok: false, missing_chunks: [sha] })
+	await expect(
+		call(
+			'POST',
+			'/v1/publish-builds/pb_0123456789abcdef01234567/seal',
+			JSON.stringify({
+				builderVersion: publishBuilderVersion,
+				commit: row.commit_sha,
+				files: [],
+				targets: [],
+				assets: [
+					{
+						path: 'dist/index.html',
+						sha256: sha,
+						chunks: [sha],
+						size: chunk.byteLength,
+					},
+				],
+			}),
+		),
+	).rejects.toThrow(/malformed/)
 })

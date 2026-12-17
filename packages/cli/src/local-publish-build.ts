@@ -656,23 +656,7 @@ export async function runLocalPublishBuild(input: {
 		throw new Error(
 			'Expected an untracked assets directory matching the committed manifest.',
 		)
-	const generated = input.prebuiltDirectory
-		? await (
-				await import('./provider-upload.js')
-			).collectPrebuiltFiles(input.dir, input.prebuiltDirectory)
-		: input.freshClone && input.plan?.assetDirectory
-			? await (
-					await import('./execution-context/build-assets.js')
-				).buildContextAssets({
-					...(input.signal ? { signal: input.signal } : {}),
-					tree,
-					manifestSha256: input.plan.manifestSha256,
-					directory: input.plan.assetDirectory,
-					packageId: input.ticket.packageId,
-				})
-			: []
 	input.signal?.throwIfAborted()
-	tree.push(...generated)
 	log(`Building ${tree.length} files at ${input.ticket.commit.slice(0, 12)}…`)
 	const builder = await (input.loadBuilder?.() ??
 		loadPublishBuilder({
@@ -707,30 +691,40 @@ export async function runLocalPublishBuild(input: {
 		throw new Error(
 			'The built targets do not match the requested package. Publish again from the requested commit.',
 		)
+	const directory =
+		input.prebuiltDirectory ??
+		(input.freshClone ? input.plan?.assetDirectory : null)
+	if (directory) {
+		const manifest = tree
+			.find((file) => file.path === 'package.json')!
+			.bytes.toString()
+		const { uploadGeneratedAssets } = await import('./publish-assets.js')
+		const upload = async (root: string) => {
+			await uploadGeneratedAssets(
+				root,
+				directory,
+				manifest,
+				input.ticket,
+				fetchFn,
+				input.signal,
+			)
+		}
+		if (input.prebuiltDirectory) await upload(input.dir)
+		else
+			await (
+				await import('./execution-context/build-assets.js')
+			).buildContextAssets({
+				...(input.signal ? { signal: input.signal } : {}),
+				tree,
+				manifestSha256: input.plan!.manifestSha256,
+				directory,
+				packageId: input.ticket.packageId,
+				upload,
+			})
+	}
 	const buildMs = Date.now() - started
 	input.signal?.throwIfAborted()
-	const status = await ticketFetch(
-		fetchFn,
-		input.ticket,
-		generated.length ? '?generated=1' : '',
-	)
-	const privateAssets =
-		generated.length > 0 && status.body.private_assets === true
-	if (privateAssets) {
-		const manifestText = tree
-			.find((f) => f.path === 'package.json')!
-			.bytes.toString()
-		const directory = assetBuildDirectory(manifestText)
-		if (!directory) throw new Error('Missing generated asset directory.')
-		const { uploadGeneratedAssets } = await import('./publish-assets.js')
-		await uploadGeneratedAssets(
-			generated,
-			directory,
-			manifestText,
-			input.ticket,
-			fetchFn,
-		)
-	}
+	const status = await ticketFetch(fetchFn, input.ticket, '')
 	const uploaded = new Set(
 		Array.isArray(status.body.uploaded_chunks)
 			? (status.body.uploaded_chunks as Array<string>)
@@ -755,13 +749,6 @@ export async function runLocalPublishBuild(input: {
 			chunks,
 		}
 	}
-	const privatePaths = new Set(
-		privateAssets ? generated.map((file) => file.path) : [],
-	)
-	const assets = (privateAssets ? [] : generated).map((file) => ({
-		path: file.path,
-		...stageBlob(file.bytes),
-	}))
 	const targets = []
 	for (const entry of built) {
 		const modules: Record<
@@ -789,8 +776,7 @@ export async function runLocalPublishBuild(input: {
 		body: JSON.stringify({
 			builderVersion: builder.publishBuilderVersion,
 			commit: input.ticket.commit,
-			files: files.filter((file) => !privatePaths.has(file.path)),
-			...(assets.length ? { assets } : {}),
+			files,
 			targets,
 			buildMs,
 		}),

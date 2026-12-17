@@ -147,7 +147,12 @@ test('revoking approval during a build prevents accepting the upload', async () 
 })
 
 test('a sealed upload needs the dispatch release and the same live approval on replay', async () => {
-	const consume = (buildId: string) =>
+	const consume = (
+		buildId: string,
+		override: Partial<
+			Parameters<typeof resolveUploadedPublishBuildForPublish>[0]
+		> = {},
+	) =>
 		resolveUploadedPublishBuildForPublish({
 			db: env.APP_DB,
 			buildId,
@@ -156,6 +161,7 @@ test('a sealed upload needs the dispatch release and the same live approval on r
 			commit: 'c'.repeat(40),
 			requesterUserId: 'person',
 			orgId: 'org',
+			...override,
 		})
 	mocks.invoke.mockImplementationOnce(async () => {
 		db.exec(
@@ -176,6 +182,17 @@ test('a sealed upload needs the dispatch release and the same live approval on r
 		origin: 'provider',
 		assetsDigest: 'private-output',
 	})
+	for (const mismatch of [
+		{ packageId: 'other' },
+		{ sourceId: 'other' },
+		{ orgId: 'other' },
+		{ requesterUserId: 'other' },
+		{ commit: 'b'.repeat(40) },
+	]) {
+		await expect(consume(result.buildId, mismatch)).rejects.toThrow(
+			/Publish build rejected/,
+		)
+	}
 	db.exec("UPDATE build_provider_bindings SET approval_id='new'")
 	await expect(consume(result.buildId)).rejects.toThrow(/no current approval/)
 	db.exec('DELETE FROM build_provider_bindings')

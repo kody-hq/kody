@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { open, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import {
 	assetBuildDirectory,
 	assetBuildScript,
-	assertGeneratedAssetPath,
+	isGeneratedAssetPath,
 	maxGeneratedAssetBytes,
-	maxRepoSourceFileBytes,
+	maxGeneratedAssetFileBytes,
 	maxGeneratedAssets,
 } from '@kody-internal/shared/publish-assets.ts'
 import { sandboxLaunch, type SandboxedLaunch } from './command-sandbox.js'
@@ -19,39 +19,107 @@ import { sandboxLaunch, type SandboxedLaunch } from './command-sandbox.js'
 const runner = String.raw`
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
-const [manager, script, directory, maxFiles, maxBytes, maxFileBytes] = process.argv.slice(1)
+const [manager, script, directory] = process.argv.slice(1)
 const run = (...args) => execFileSync(manager, args, { stdio: ['ignore', 2, 2] })
 if (manager === 'pnpm') run('install', '--frozen-lockfile')
 else run('ci')
 run('run', script)
 
-const files = []
-let size = 0
-function visit(path) {
-	const stat = fs.lstatSync(path)
-	if (stat.isDirectory()) {
-		for (const name of fs.readdirSync(path)) visit(path + '/' + name)
-		return
-	}
-	if (!stat.isFile() || stat.nlink !== 1) {
-		throw Error('Only regular output files are supported.')
-	}
-	size += stat.size
-	if (stat.size > Number(maxFileBytes) || files.length >= Number(maxFiles) || size > Number(maxBytes)) {
-		throw Error('Generated assets exceed the build limits.')
-	}
-	files.push([path, fs.readFileSync(path, 'base64')])
+// Keep the raw bytes inside a bounded stream. The parent validates every
+// header independently and never follows a path in the untrusted build tree.
+const { once } = require('node:events')
+async function send(data) {
+ if (!process.stdout.write(data)) await once(process.stdout, 'drain')
 }
-if (fs.realpathSync(directory) !== process.cwd() + '/' + directory) {
-	throw Error('The output directory cannot be a link.')
+async function visit(path) {
+ const stat = fs.lstatSync(path)
+ if(stat.isDirectory()){
+  for (const name of fs.readdirSync(path)) await visit(path+'/'+name)
+  return
+ }
+ if(!stat.isFile() || stat.nlink!==1)throw Error('Only regular output files are supported.')
+ await send(JSON.stringify([path,stat.size])+'\n')
+ for await(const chunk of fs.createReadStream(path)) await send(chunk)
 }
-visit(directory)
-process.stdout.write(JSON.stringify(files))
+if(fs.realpathSync(directory)!==process.cwd()+'/'+directory)throw Error('The output directory cannot be a link.')
+visit(directory).catch(err=>{console.error(err);process.exitCode=1})
 `
+
+// The destination is a fresh, daemon-only directory outside the sandbox.
+// Only create new files, never copy links or metadata supplied by a build.
+export async function receiveBuildAssets(
+	stream: AsyncIterable<Buffer>,
+	root: string,
+	directory: string,
+) {
+	let header = Buffer.alloc(0)
+	let remaining = 0,
+		total = 0,
+		count = 0
+	let file: Awaited<ReturnType<typeof open>> | undefined
+	try {
+		for await (let chunk of stream) {
+			while (chunk.length) {
+				if (file) {
+					const bytes = chunk.subarray(0, remaining)
+					await file.writeFile(bytes)
+					remaining -= bytes.length
+					chunk = chunk.subarray(bytes.length)
+					if (!remaining) {
+						await file.close()
+						file = undefined
+					}
+					continue
+				}
+				const end = chunk.indexOf(10)
+				header = Buffer.concat([
+					header,
+					end < 0 ? chunk : chunk.subarray(0, end),
+				])
+				if (header.length > 8192)
+					throw new Error('Asset header exceeds the limit.')
+				if (end < 0) break
+				chunk = chunk.subarray(end + 1)
+				const entry: unknown = JSON.parse(header.toString())
+				header = Buffer.alloc(0)
+				if (
+					!Array.isArray(entry) ||
+					entry.length !== 2 ||
+					typeof entry[0] !== 'string' ||
+					!Number.isSafeInteger(entry[1]) ||
+					entry[1] < 0 ||
+					entry[1] > maxGeneratedAssetFileBytes ||
+					++count > maxGeneratedAssets ||
+					(total += entry[1]) > maxGeneratedAssetBytes
+				)
+					throw new Error('Invalid or oversized generated asset.')
+				if (
+					!entry[0].startsWith(directory + '/') ||
+					!isGeneratedAssetPath(entry[0])
+				)
+					throw new Error(
+						'Generated files must be public files inside kody.app.assets.',
+					)
+				const path = join(root, entry[0])
+				await mkdir(dirname(path), { recursive: true })
+				file = await open(path, 'wx', 0o600)
+				remaining = entry[1]
+				if (!remaining) {
+					await file.close()
+					file = undefined
+				}
+			}
+		}
+		if (header.length || remaining) throw new Error('Truncated asset stream.')
+	} finally {
+		await file?.close()
+	}
+}
 
 type File = { path: string; bytes: Buffer }
 export async function buildContextAssets(input: {
 	signal?: AbortSignal
+	upload: (root: string) => Promise<void>
 	manifestSha256: string
 	tree: Array<File>
 	directory: string
@@ -116,52 +184,20 @@ export async function buildContextAssets(input: {
 		const launch = await sandboxLaunch({
 			cwd,
 			file: process.execPath,
-			argv: [
-				'-e',
-				runner,
-				manager,
-				assetBuildScript,
-				input.directory,
-				String(maxGeneratedAssets),
-				String(maxGeneratedAssetBytes),
-				String(maxRepoSourceFileBytes),
-			],
+			argv: ['-e', runner, manager, assetBuildScript, input.directory],
 			baseEnv: { PATH: bin + ':/usr/bin:/bin' },
 			declaration: { network: ['registry.npmjs.org'] },
 			buildToolRoot: dirname(bin),
 		})
 		try {
-			const stdout = await runAssetBuilder(launch, input.signal)
-			const result: unknown = JSON.parse(stdout)
-			if (
-				!Array.isArray(result) ||
-				!result.length ||
-				result.length > maxGeneratedAssets
-			)
-				throw new Error('Expected 1 to 1024 generated assets.')
-			const seen = new Set<string>()
-			let size = 0
-			return result.map((entry): File => {
-				if (
-					!Array.isArray(entry) ||
-					typeof entry[0] !== 'string' ||
-					typeof entry[1] !== 'string'
-				)
-					throw new Error('Invalid build output.')
-				const path = entry[0]
-				assertGeneratedAssetPath(input.directory, path)
-				const bytes = Buffer.from(entry[1], 'base64')
-				if (
-					bytes.length > maxRepoSourceFileBytes ||
-					seen.has(path) ||
-					(size += bytes.length) > maxGeneratedAssetBytes
-				)
-					throw new Error(
-						'Generated assets exceed 10 MiB per file, 16 MiB total, or repeat a path.',
-					)
-				seen.add(path)
-				return { path, bytes }
-			})
+			const root = await realpath(await mkdtemp(join(tmpdir(), 'kody-output-')))
+			try {
+				await runAssetBuilder(launch, root, input.directory, input.signal)
+				input.signal?.throwIfAborted()
+				await input.upload(root)
+			} finally {
+				await rm(root, { recursive: true, force: true })
+			}
 		} finally {
 			await launch.dispose()
 		}
@@ -170,7 +206,12 @@ export async function buildContextAssets(input: {
 	}
 }
 
-async function runAssetBuilder(launch: SandboxedLaunch, signal?: AbortSignal) {
+async function runAssetBuilder(
+	launch: SandboxedLaunch,
+	root: string,
+	directory: string,
+	signal?: AbortSignal,
+) {
 	signal?.throwIfAborted()
 	const child = spawn(launch.file, launch.argv, {
 		cwd: launch.cwd,
@@ -194,28 +235,23 @@ async function runAssetBuilder(launch: SandboxedLaunch, signal?: AbortSignal) {
 		stop()
 	}, 480000)
 	let log = ''
-	let size = 0
-	const output: Array<Buffer> = []
-	child.stdout.on('data', (chunk: Buffer) => {
-		size += chunk.length
-		if (size > 24 * 1024 * 1024) {
-			failure = 'Asset build output is too large.'
-			stop()
-			return
-		}
-		output.push(chunk)
-	})
 	child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
 		log = (log + chunk).slice(-4096)
 	})
 	// A script can leave a background process holding the output pipes open.
 	child.once('exit', stop)
 	try {
-		const [code] = await once(child, 'close')
+		const closed = once(child, 'close')
+		const [[code]] = await Promise.all([
+			closed,
+			receiveBuildAssets(child.stdout, root, directory).catch((error) => {
+				stop()
+				throw error
+			}),
+		])
 		signal?.throwIfAborted()
 		if (failure || code !== 0)
 			throw new Error(failure || 'Asset build failed. ' + log)
-		return Buffer.concat(output).toString()
 	} finally {
 		signal?.removeEventListener('abort', stop)
 		clearTimeout(timer)

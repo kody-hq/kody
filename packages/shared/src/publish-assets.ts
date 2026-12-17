@@ -1,10 +1,11 @@
 // A package can generate public files only under its declared static root.
 // Keep the manifest, permissions and server entry points in the pushed tree.
 export const assetBuildScript = 'kody:build-assets'
-// One per-file limit for checked-in source and generated public files.
+// Generated assets are uploaded separately from the source tree.
 export const maxRepoSourceFileBytes = 10 * 1024 * 1024
-export const maxGeneratedAssetBytes = 16 * 1024 * 1024
-export const maxGeneratedAssets = 1024
+export const maxGeneratedAssetFileBytes = 95 * 1024 * 1024
+export const maxGeneratedAssetBytes = 512 * 1024 * 1024
+export const maxGeneratedAssets = 2000
 
 export function assetBuildDirectory(text: string): string | null {
 	const manifest = JSON.parse(text)
@@ -31,22 +32,17 @@ export function assetBuildDirectory(text: string): string | null {
 	return directory
 }
 
-export function assertGeneratedAssetPath(directory: string, path: string) {
-	if (
-		!path.startsWith(directory + '/') ||
-		path.includes('\\') ||
-		/\p{Cc}/u.test(path) ||
+export function isGeneratedAssetPath(path: string) {
+	return (
+		!path.includes('\\') &&
+		!/\p{Cc}/u.test(path) &&
 		path
 			.split('/')
-			.some(
+			.every(
 				(part) =>
-					!part ||
-					part === 'node_modules' ||
-					(part.startsWith('.') && part !== '.well-known'),
+					part.length > 0 &&
+					part !== 'node_modules' &&
+					(!part.startsWith('.') || part === '.well-known'),
 			)
-	) {
-		throw new Error(
-			'Generated files must be public files inside kody.app.assets.',
-		)
-	}
+	)
 }

@@ -120,7 +120,6 @@ import {
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
-	publishedSourceSnapshotFilesMatch,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
@@ -3563,27 +3562,15 @@ class RepoSessionBase extends DurableObject<Env> {
 				throw new McpCallerError(
 					'This package needs generated assets. Protected merges and preview promotion cannot generate them. Publish the commit with an approved build provider or --build context.',
 				)
-			const { addUploadedAssets } =
+			const { verifyUploadedAssets } =
 				await import('#worker/publish-offload/persist-uploaded.ts')
-			await addUploadedAssets({
+			await verifyUploadedAssets({
 				env: this.env,
 				source: request.source,
 				publishedCommit: request.commit,
 				buildId: request.uploadedBuildId,
 				files: collected.files,
 			})
-			const existing = await loadPublishedSourceSnapshot({
-				env: this.env,
-				userId: request.source.user_id,
-				source: { ...request.source, published_commit: request.commit },
-			})
-			if (
-				existing &&
-				!publishedSourceSnapshotFilesMatch(existing, collected.files)
-			)
-				throw new McpCallerError(
-					'This commit already has different published files. Push a new commit before changing the site.',
-				)
 		}
 		const tree: PublishWorkTree = {
 			files: collected.files,

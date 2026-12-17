@@ -12,9 +12,16 @@ category: platform
 
 # Publish packages too big for Kody cloud
 
-## Private app assets outside Git
+## App assets outside Git
 
-For a private app, build the browser files on your machine. Declare the output
+Public and private apps use the same upload and storage system. Publishing new
+assets for a public app requires the `build-providers` flag. Kody checks that
+the app is still public and the serving commit is approved before looking up an
+anonymous request in the shared cache. Only releases published with public
+approval can supply older files to a public app. Making an app private cannot
+recall files people already downloaded or cached in their browser.
+
+For a prebuilt app, build the browser files on your machine. Declare the output
 as `kody.app.assets` in package.json. For example, use `"./dist"` for Vite.
 Ignore the directory in Git. If it is tracked, keep the files on disk and remove
 them from the index before publishing from the package directory.
@@ -44,8 +51,10 @@ release. Compress or split larger files.
 
 For a local Worker build use `kody package publish --build local`. For an
 execution context push HEAD, then run `kody package publish --build context`
-from the machine with the generated files. Both use that machine's output.
-Contexts do not run Vite. MCP-only publishes can reuse hosted media.
+from the machine with the generated files. Both use that machine's output. If
+you declare `kody:build-assets`, Kody uses the selected builder's output and
+ignores any local output directory. Leave out the separate asset digest when
+using this script. MCP-only publishes can reuse hosted media.
 
 ## Cloud bundling limits
 
@@ -219,19 +228,18 @@ source and run `kody package publish @you/site --build context`.
 
 The daemon installs locked dependencies and runs the script in a fresh macOS
 sandbox. Only the npm registry is reachable through the proxy. The daemon keeps
-the clone and upload keys outside the sandbox. For a private app, the builder
-uses the same private asset storage as a local publish. It sends only missing
-objects and seals the asset manifest with its own build ticket. Kody checks the
-builder's approval before using that manifest. For an internet-visible app, Kody
-saves verified files with the published source snapshot. Changing those files
-requires a new source commit.
+the clone and upload keys outside the sandbox. The daemon streams the output
+into a temporary directory outside the sandbox. After the build succeeds, it
+uploads only missing files and seals the list of files with the same ticket as
+the code bundle. Kody checks the builder's approval before publishing. Only the
+source goes in Git.
 
-The build has eight minutes and can return up to 1,024 regular files totaling 16
-MiB, with at most 10 MiB per file. This output has its own allowance, separate
-from the 15 MiB source limit. Links, hidden files other than paths under
-`.well-known/`, and files outside the assets directory cannot be published by
-the script. Keep server code in Git. Builds that need localhost for prerendering
-or a separate Kody Files upload aren't supported by this step.
+The build has eight minutes. The same limits apply to local and remote builds,
+95 MiB per file, 512 MiB total and 2,000 files per release. Links, hidden files
+other than paths under `.well-known/`, and files outside the assets directory
+cannot be published by the script. Keep server code in Git. Builds that need
+localhost for prerendering or a separate Kody Files upload aren't supported by
+this step.
 
 ### Use a package as a builder
 

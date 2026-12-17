@@ -1,3 +1,10 @@
+import {
+	maxGeneratedAssetBytes,
+	maxGeneratedAssetFileBytes,
+	maxGeneratedAssets,
+	isGeneratedAssetPath,
+	assetBuildScript,
+} from '@kody-internal/shared/publish-assets.ts'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -89,6 +96,7 @@ async function openAsset(path: string, bytes: number) {
 	try {
 		const current = await handle.stat()
 		if (
+			current.nlink !== 1 ||
 			current.dev !== stat.dev ||
 			current.ino !== stat.ino ||
 			current.size !== bytes ||
@@ -107,7 +115,7 @@ export async function discoverAssets(cwd: string, sizesOnly = false) {
 	const json = JSON.parse(await readFile(pkg, 'utf8'))
 	// A provider builds this output from the requested commit. Never attach
 	// a second, potentially stale local directory to the same publish.
-	if (!sizesOnly && Object.hasOwn(json.scripts ?? {}, 'kody:build-assets'))
+	if (!sizesOnly && Object.hasOwn(json.scripts ?? {}, assetBuildScript))
 		return null
 	const declaration = json.kody?.app?.assets
 	const raw = readPackageAppAssetsDirectoryValue(declaration)
@@ -141,51 +149,9 @@ export async function discoverAssets(cwd: string, sizesOnly = false) {
 		},
 	)
 	if (!ignored && !tracked) return null
-	const files: Array<Asset> = []
-	let total = 0
-	async function walk(folder: string) {
-		await checkedPath(resolve(root, folder), true)
-		for (const entry of await readdir(join(root, folder), {
-			withFileTypes: true,
-		})) {
-			const path = folder + entry.name
-			if (entry.name.startsWith('.') && entry.name !== '.well-known') continue
-			if (entry.isDirectory()) {
-				await walk(path + '/')
-				continue
-			}
-			if (!entry.isFile())
-				throw new Error('Use regular files in the asset directory: ' + path)
-			const full = join(root, path)
-			const bytes = (await checkedPath(full, false)).size
-			total += bytes
-			const hash = createHash('sha256')
-			if (!tracked && entry.name.includes('\\'))
-				throw new Error('Invalid asset path: ' + path)
-			if (!tracked && !sizesOnly) {
-				if (bytes > 95 * mib)
-					throw new Error(
-						path +
-							' is ' +
-							bytes +
-							' bytes. Compress or split it below 95 MiB.',
-					)
-				if (total > 512 * mib || files.length >= 2000)
-					throw new Error('Reduce assets to 512 MiB and 2,000 files.')
-				const handle = await openAsset(full, bytes)
-				try {
-					for await (const chunk of handle.createReadStream({
-						autoClose: false,
-					}))
-						hash.update(chunk)
-				} finally {
-					await handle.close()
-				}
-			}
-			files.push({ path, bytes, sha256: hash.digest('hex') })
-		}
-	}
-	await walk('')
+	const { files, total } = await scanAssets(root, {
+		sizesOnly: Boolean(tracked) || sizesOnly,
+	})
 	if (tracked && !sizesOnly) {
 		if (total > 5 * mib || files.some((f) => f.bytes > mib) || ignored)
 			throw new Error(
@@ -236,78 +202,24 @@ export async function uploadAssets(
 		ticket: created.upload_ticket,
 		uploadUrl: publishBuildUploadUrl(apiUrl, created.upload_path),
 	}
-	return uploadAssetManifest(
-		assets.manifest,
-		ticket,
-		fetchFn,
-		async (file, upload) => {
-			const handle = await openAsset(join(assets.root, file.path), file.bytes)
-			try {
-				const init: RequestInit & { duplex: 'half' } = {
-					method: 'PUT',
-					duplex: 'half',
-					headers: { 'content-length': String(file.bytes) },
-					body: file.bytes
-						? (handle.readableWebStream() as ReadableStream<Uint8Array>)
-						: null,
-				}
-				await upload(init)
-			} finally {
-				await handle.close()
-			}
-		},
-	)
+	return uploadAssetDirectory(assets, ticket, fetchFn)
 }
-
-export async function uploadGeneratedAssets(
-	files: Array<{ path: string; bytes: Buffer }>,
-	directory: string,
-	manifestText: string,
+type AssetDirectory = Pick<
+	NonNullable<Awaited<ReturnType<typeof discoverAssets>>>,
+	'manifest' | 'root'
+>
+async function uploadAssetDirectory(
+	assets: AssetDirectory,
 	ticket: { ticket: string; uploadUrl: string },
 	fetchFn: typeof fetch,
+	signal?: AbortSignal,
 ) {
-	const declaration = JSON.parse(manifestText).kody.app.assets
-	const immutable = (declaration.immutable ?? []).map(
-		normalizePackageAppAssetsPath,
-	)
-	const byPath = new Map(
-		files.map((file) => [file.path.slice(directory.length + 1), file.bytes]),
-	)
-	const manifest = {
-		directory,
-		immutable,
-		files: [...byPath].map(([path, bytes]) => ({
-			path,
-			bytes: bytes.length,
-			sha256: createHash('sha256').update(bytes).digest('hex'),
-		})),
-	}
-	return uploadAssetManifest(
-		manifest,
-		ticket,
-		fetchFn,
-		async (file, upload) => {
-			const bytes = byPath.get(file.path)!
-			await upload({
-				method: 'PUT',
-				headers: { 'content-length': String(file.bytes) },
-				body: new Uint8Array(bytes),
-			})
-		},
-	)
-}
-
-async function uploadAssetManifest(
-	manifest: NonNullable<Awaited<ReturnType<typeof discoverAssets>>>['manifest'],
-	ticket: { ticket: string; uploadUrl: string },
-	fetchFn: typeof fetch,
-	put: (
-		file: Asset,
-		upload: (init: RequestInit) => Promise<unknown>,
-	) => Promise<void>,
-) {
+	const { manifest } = assets
 	const call = (path: string, init: RequestInit) =>
-		ticketFetch(fetchFn, ticket, '/assets/' + path, init)
+		ticketFetch(fetchFn, ticket, '/assets/' + path, {
+			...init,
+			...(signal ? { signal } : {}),
+		})
 	const prepared = await call('prepare', {
 		method: 'POST',
 		body: JSON.stringify(manifest),
@@ -319,9 +231,24 @@ async function uploadAssetManifest(
 		if (!missing.delete(file.sha256)) continue
 		for (let attempt = 0; ; attempt++) {
 			try {
-				await put(file, (init) => call(file.sha256, init))
+				const handle = await openAsset(join(assets.root, file.path), file.bytes)
+				try {
+					const init: RequestInit & { duplex: 'half' } = {
+						method: 'PUT',
+						duplex: 'half',
+						headers: { 'content-length': String(file.bytes) },
+						body: file.bytes
+							? (handle.readableWebStream() as ReadableStream<Uint8Array>)
+							: null,
+					}
+					await call(file.sha256, init)
+				} finally {
+					await handle.close()
+				}
+
 				break
 			} catch (error) {
+				signal?.throwIfAborted()
 				if (attempt >= 2) throw error
 				process.stderr.write('Retrying asset upload: ' + file.path + '\n')
 			}
@@ -330,4 +257,99 @@ async function uploadAssetManifest(
 	}
 	const sealed = await call('seal', { method: 'POST' })
 	return { uploaded, digest: sealed.body.digest }
+}
+
+async function scanAssets(
+	root: string,
+	{
+		sizesOnly,
+		strict,
+		signal,
+	}: { sizesOnly?: boolean; strict?: boolean; signal?: AbortSignal },
+) {
+	const files: Array<Asset> = []
+	let total = 0
+	async function walk(folder: string) {
+		await checkedPath(resolve(root, folder), true)
+		for (const entry of await readdir(join(root, folder), {
+			withFileTypes: true,
+		})) {
+			signal?.throwIfAborted()
+			const path = folder + entry.name
+			if (strict && !isGeneratedAssetPath(path))
+				throw new Error(
+					'Generated files must be public files inside kody.app.assets.',
+				)
+			if (entry.name.startsWith('.') && entry.name !== '.well-known') continue
+			if (entry.isDirectory()) {
+				await walk(path + '/')
+				continue
+			}
+			if (!entry.isFile())
+				throw new Error(
+					'Use regular build files in the asset directory: ' + path,
+				)
+			const full = join(root, path)
+			const stat = await checkedPath(full, false)
+			if (strict && stat.nlink !== 1)
+				throw new Error('Use regular build files without links.')
+			const bytes = stat.size
+			total += bytes
+			const hash = createHash('sha256')
+			if (!sizesOnly && entry.name.includes('\\'))
+				throw new Error('Invalid asset path: ' + path)
+			if (!sizesOnly) {
+				if (bytes > maxGeneratedAssetFileBytes)
+					throw new Error(
+						path +
+							' is ' +
+							bytes +
+							' bytes. Compress or split it below 95 MiB.',
+					)
+				if (
+					total > maxGeneratedAssetBytes ||
+					files.length >= maxGeneratedAssets
+				)
+					throw new Error('Reduce assets to 512 MiB and 2,000 files.')
+				const handle = await openAsset(full, bytes)
+				try {
+					for await (const chunk of handle.createReadStream({
+						autoClose: false,
+						...(signal ? { signal } : {}),
+					}))
+						hash.update(chunk)
+				} finally {
+					await handle.close()
+				}
+			}
+			files.push({ path, bytes, sha256: hash.digest('hex') })
+		}
+	}
+	await walk('')
+	return { files, total }
+}
+
+export async function uploadGeneratedAssets(
+	cwd: string,
+	directory: string,
+	manifestText: string,
+	ticket: { ticket: string; uploadUrl: string },
+	fetchFn: typeof fetch,
+	signal?: AbortSignal,
+) {
+	const root = join(await realpath(cwd), directory)
+	const { files } = await scanAssets(root, {
+		strict: true,
+		...(signal ? { signal } : {}),
+	})
+	if (!files.length) throw new Error('Expected generated assets.')
+	const immutable = (
+		JSON.parse(manifestText).kody.app.assets.immutable ?? []
+	).map(normalizePackageAppAssetsPath)
+	return uploadAssetDirectory(
+		{ root, manifest: { directory, immutable, files } },
+		ticket,
+		fetchFn,
+		signal,
+	)
 }
