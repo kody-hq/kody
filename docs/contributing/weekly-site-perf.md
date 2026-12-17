@@ -104,8 +104,11 @@ stays `no-store` on HTML. Auth, OAuth, and account pages never use the short CDN
 cache.
 
 Landing layout CSS lives in `packages/worker/public/styles.css` (`.landing-*`).
-Hero and below-fold art ship `srcset` variants. Login, signup, and verify load
-the Turnstile widget immediately.
+Hero and below-fold art ship `srcset` variants. Login, signup, and verify start
+loading Turnstile when the widget container mounts and a site key is configured.
+The [login renderer](../../packages/worker/client/public-form-protection.ts)
+reports a slow challenge separately from a script or widget error; the sign-in
+form offers a retry for either.
 
 ## Budget
 

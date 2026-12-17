@@ -64,7 +64,7 @@ function flickVelocityPxPerMs(samples: ReadonlyArray<FlickSample>) {
  * Recent samples estimate release speed. A coalesced down/up pair, or a
  * jump after an early move, can sit farther apart than the window. Pair
  * the last prior sample with the release so velocity is that final hop.
- * A pause then release has last.x near end.x, so velocity stays zero.
+ * A pause then release has little or no displacement, so release speed stays low.
  */
 function samplesForFlickVelocity(
 	samples: ReadonlyArray<FlickSample>,
@@ -168,9 +168,8 @@ export function wrapPagerIndex(index: number, count: number) {
 }
 
 /**
- * Hover pause is desktop-only. Coarse pointers and window-resize leave
- * `:hover` stuck on the strip, which freezes the lane. Keyboard `focus`
- * still pauses on every pointer class.
+ * Apply CSS hover and focus-within signals for fine pointers that support
+ * hover. Explicit keyboard focus pauses independently of pointer class.
  */
 function canPauseOnHover(
 	query: (query: string) => { matches: boolean } = (mediaQuery) =>

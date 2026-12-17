@@ -371,9 +371,11 @@ chain. Member sockets close with `1008`:
   last verified at an older org `access_epoch` is rechecked (one check per visit
   session, epoch read cached for one second), so a
   [removed member gets no broadcast or emit](../../packages/worker/src/package-runtime/realtime-session-member-access.workers.test.ts)
-  on apps and previews alike. The one-minute alarm uses
+  on apps and previews alike. For hosted apps, the one-minute alarm uses
   [`checkPackageAppVisitSession`](../../packages/worker/src/app/package-app-visit-authorization.ts),
-  the same `authorizePackageAppVisitorForOrg` as HTTP.
+  the same `authorizePackageAppVisitorForOrg` as HTTP. Within one alarm it
+  shares the app authorization for matching person, app, and credential, while
+  checking each visit's cookie timestamps separately.
   [A throwing check](../../packages/worker/src/package-runtime/realtime-session.ts)
   logs and retries later instead of closing.
 
