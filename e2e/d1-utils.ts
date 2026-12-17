@@ -5,7 +5,7 @@ import {
 	e2ePersistPathForPort,
 	isDisposableLocalPersistPath,
 } from '../tools/check-stale-local-migrations.ts'
-import { localDurableObjectFileName } from '../tools/local-d1-persist.ts'
+import { e2eD1File } from '../tools/local-d1-persist.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import {
 	buildDeleteUserAndPersonalOrgSql,
@@ -16,8 +16,7 @@ import {
 const projectRoot = path.resolve(import.meta.dirname, '..')
 
 // Only fixture writes bypass the Wrangler CLI. Migrations and the app still
-// use the real local D1 binding. Without a database_id, Miniflare uses the
-// binding name for its Durable Object. Never create a second, empty database.
+// use the real local D1 binding. Never create a second, empty database.
 export function executeE2eD1Command(
 	sql: string,
 	persistTo = e2ePersistPathForPort(),
@@ -25,14 +24,7 @@ export function executeE2eD1Command(
 	const root = path.resolve(projectRoot, persistTo)
 	if (!isDisposableLocalPersistPath(root))
 		throw new Error(`Refusing to seed non-E2E state: ${root}`)
-	const namespace = 'miniflare-D1DatabaseObject'
-	const file = path.join(
-		root,
-		'v3',
-		'd1',
-		namespace,
-		localDurableObjectFileName(namespace, 'APP_DB'),
-	)
+	const file = e2eD1File(root, 'APP_DB')
 	if (!existsSync(file))
 		throw new Error(`Missing E2E APP_DB at ${file}. Run E2E migrations first.`)
 

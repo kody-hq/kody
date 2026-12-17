@@ -84,3 +84,15 @@ export function localDurableObjectFileName(uniqueKey: string, name: string) {
 	const mac = createHmac('sha256', key).update(base).digest().subarray(0, 16)
 	return `${Buffer.concat([base, mac]).toString('hex')}.sqlite`
 }
+
+/** Test bindings omit database_id, so Miniflare uses the binding name. */
+export function e2eD1File(persistTo: string, binding: string) {
+	const namespace = 'miniflare-D1DatabaseObject'
+	return path.join(
+		persistTo,
+		'v3',
+		'd1',
+		namespace,
+		localDurableObjectFileName(namespace, binding),
+	)
+}

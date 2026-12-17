@@ -1,10 +1,16 @@
 import { spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
+import {
+	isDisposableLocalPersistPath,
+	listMigrationNames,
+} from './check-stale-local-migrations.ts'
 import {
 	ensureWorkerEnvFile,
 	workerEnvExampleRelativePath,
 	workerEnvRelativePath,
 } from './ensure-dev.ts'
 import {
+	e2eD1File,
 	localPersistEnv,
 	resolveLocalD1PersistPath,
 } from './local-d1-persist.ts'
@@ -67,6 +73,31 @@ const localMigrationTargets = [
 		configArguments: ['--config', jobsWorkerWranglerConfigPath],
 	},
 ] as const
+
+// A restored browser database has already gone through Wrangler. Check all
+// three ledgers by filename, just as Wrangler does. Any discrepancy goes
+// through the normal stale-name checks, bookkeeping and migration commands.
+export function hasCurrentE2eMigrations(persistTo: string) {
+	if (!isDisposableLocalPersistPath(persistTo)) return false
+	try {
+		return localMigrationTargets.every(({ binding, migrationsDir }) => {
+			using db = new DatabaseSync(e2eD1File(persistTo, binding), {
+				readOnly: true,
+			})
+			const files = listMigrationNames(migrationsDir).sort()
+			const rows = db
+				.prepare('SELECT name FROM d1_migrations ORDER BY name')
+				.all()
+			return (
+				files.length > 0 &&
+				rows.length === files.length &&
+				rows.every(({ name }, i) => name === files[i])
+			)
+		})
+	} catch {
+		return false
+	}
+}
 
 function staleCheckCommand(
 	target: (typeof localMigrationTargets)[number],

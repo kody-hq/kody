@@ -65,6 +65,10 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   API mock + Vite with `CLOUDFLARE_ENV=test`) and waits on `/health`. The test
   env keeps jobs and highlight as Vite auxiliary workers; platform/runtime
   auxiliary workers are skipped.
+- The E2E server checks the migration names in all three local D1 databases
+  against their SQL directories. A complete match avoids starting Wrangler again
+  on a restored database. Missing, renamed or unreadable records go through the
+  normal migration and reset checks, as do manual no-cache runs.
 - `tools/e2e-web-server.ts` starts `packages/mock-servers/cloudflare` and points
   the origin worker's `CLOUDFLARE_API_BASE_URL` / `CLOUDFLARE_API_TOKEN` /
   `CLOUDFLARE_ACCOUNT_ID` at it so signup and other transactional mail go
