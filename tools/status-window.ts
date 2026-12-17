@@ -11,7 +11,7 @@ const daily = z
 		day: date,
 		total: count.nullish(),
 		failed: count.nullish(),
-		incidentMinutes: count.max(1440).nullish(),
+		incidentMinutes: count.nullish(),
 		declaredOutageMinutes: count.max(1440).optional(),
 	})
 	.refine(
@@ -120,15 +120,18 @@ export function reviewWindow(
 			const row = day < generated ? rows.get(day) : undefined
 			const declared = row?.declaredOutageMinutes ?? 0
 			const probes = row?.total == null ? 0 : row.total - declared
-			if (
-				row?.incidentMinutes != null &&
-				(probes > 0 || row.incidentMinutes > 0)
-			)
+			// Older snapshots added overlapping declared and probe intervals.
+			// Keep independent probe counts but never clamp an impossible duration.
+			const minutes =
+				row?.incidentMinutes != null && row.incidentMinutes <= 1440
+					? row.incidentMinutes
+					: null
+			if (minutes !== null && (probes > 0 || minutes > 0))
 				incidentDaysMeasured++
 			if (row && ((row.incidentMinutes ?? 0) > 0 || declared > 0))
 				incidents.push({
 					day,
-					minutes: row.incidentMinutes ?? null,
+					minutes,
 					declared,
 					deploys: deployCount(day),
 				})

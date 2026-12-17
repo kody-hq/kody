@@ -68,6 +68,31 @@ test('the completed UTC window distinguishes observations, declared minutes and 
 	expect(reviewWindow(snapshot, {}, '2024-03-01').through).toBe('2024-02-29')
 })
 
+test('retains probes and other dates when legacy minutes double count an overlap', () => {
+	const historical = {
+		day: '2026-12-15',
+		total: 1500,
+		failed: 1460,
+		incidentMinutes: 1460,
+		declaredOutageMinutes: 60,
+	}
+	const result = reviewWindow({
+		...snapshot,
+		components: [{ id: 'jobs', days: [historical, sample] }],
+	})
+	expect(result.observations.find((r) => r.id === 'jobs')).toMatchObject({
+		observedDays: 2,
+		samples: 1450,
+		failureSamples: 1450,
+		incidentFailures: 1401,
+		incidentDaysMeasured: 1,
+		incidents: [
+			{ day: historical.day, minutes: null, declared: 60, deploys: null },
+			{ day, minutes: 7, declared: 7, deploys: null },
+		],
+	})
+})
+
 test('keeps daily request percentiles and deploy context local to measured surfaces', () => {
 	const latencyMs = { samples: 4, p50: 1, p95: 7, p99: 12 }
 	const publish = {

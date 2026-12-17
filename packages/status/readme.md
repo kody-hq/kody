@@ -105,10 +105,14 @@ The live feed includes today's partial slot. One snapshot therefore has at most
 89 earlier dates. Zero samples and absent rows contribute no successes. The
 cadence counts compare recorded probes to 1,440 per UTC day. Even a matching
 count cannot prove every minute was observed. Declared outage minutes are
-separate from probe counts. Compare components side by side. Never sum their
-minutes into user downtime. Follow-through counts cover listed probe incidents
-starting inside the window, after excluding corrections marked for removal. The
-lists are bounded and retrospective presence is measured at snapshot time.
+separate from probe counts. Older snapshots can double count overlapping
+intervals. Totals above 1,440 minutes remain visible as incidents with unknown
+duration and do not count towards `incidentDaysMeasured`. The probe counts
+remain usable. Smaller overlaps cannot be recovered from daily totals alone.
+Compare components side by side. Never sum their minutes into user downtime.
+Follow-through counts cover listed probe incidents starting inside the window,
+after excluding corrections marked for removal. The lists are bounded and
+retrospective presence is measured at snapshot time.
 
 For the optional second input, use only approved daily aggregates outside the
 checkout. Supply arrays named `deploys` and `workloads` with rows like these.
