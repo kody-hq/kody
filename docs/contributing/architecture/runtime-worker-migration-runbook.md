@@ -1,8 +1,8 @@
 # Runtime worker migration runbook
 
-Production owns the package-runtime Durable Object classes and package-app zone
-routes on `kody-runtime`. `transferred_classes` is a one-shot cutover; do not
-invent a second transfer or add `deleted_classes` for those names.
+Production owns the package-runtime Durable Object classes on `kody-runtime`.
+`transferred_classes` is a one-shot cutover. Do not invent a second transfer or
+add `deleted_classes` for those names.
 
 This page records current ownership and the invariants later deploys must keep.
 
@@ -13,20 +13,21 @@ How the package runtime lane lives on the `kody-runtime` Worker
 
 ## Ownership
 
-| Concern                                                             | Owner                                                                       |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Package-app origin (`PACKAGE_APP_BASE_URL`, `kody.run`) zone routes | `kody-runtime`                                                              |
-| Inline package-app serving (`/apps/...` on the app origin)          | `kody-runtime` (forwarded by main via the `RUNTIME_WORKER` service binding) |
-| Package invocation API                                              | `kody-runtime` (forwarded by main)                                          |
-| `DynamicCallableWorkflow` (Cloudflare Workflow)                     | `kody-runtime` (main binds it cross-script)                                 |
-| `StorageRunner`, `RunLog`, `PackageRealtimeSession`                 | `kody-runtime` (main binds them cross-script)                               |
-| Remaining platform Durable Objects (`UserMeter`, `MCP`, …)          | `kody-platform` (runtime binds them cross-script)                           |
-| `APP_DB` / `AUDIT_DB` / KV / R2 / queues / Vectorize / AI           | Shared resources; each worker binds directly (no RPC proxying)              |
+| Concern                                                    | Owner                                                                          |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Package-app zone routes                                    | Apex on `kody-runtime`, wildcard on `kody-runtime` or `kody-package-app-front` |
+| Inline package-app serving (`/apps/...` on the app origin) | `kody-runtime` (forwarded by main via the `RUNTIME_WORKER` service binding)    |
+| Package invocation API                                     | `kody-runtime` (forwarded by main)                                             |
+| `DynamicCallableWorkflow` (Cloudflare Workflow)            | `kody-runtime` (main binds it cross-script)                                    |
+| `StorageRunner`, `RunLog`, `PackageRealtimeSession`        | `kody-runtime` (main binds them cross-script)                                  |
+| Remaining platform Durable Objects (`UserMeter`, `MCP`, …) | `kody-platform` (runtime binds them cross-script)                              |
+| `APP_DB` / `AUDIT_DB` / KV / R2 / queues / Vectorize / AI  | Shared resources; each worker binds directly (no RPC proxying)                 |
 
-Production serves `kody.run` via **zone routes** on the runtime Worker (apex +
-`*.kody.run/*`), never a Workers custom domain in that zone. Leave those routes
-on `kody-runtime`. Do not detach them from the main worker "so the first runtime
-deploy can publish" — that first publish already happened.
+Production serves `kody.run` via **zone routes**. The
+[package-app fleet](./index.md#package-app-fleet-target-topology) can move the
+wildcard separately from class ownership. The deploy workflow reads the live
+owner with `tools/ci/package-app-wildcard-route.ts read`. Stop on a missing,
+ambiguous or unexpected route. Do not detach it to publish a Worker.
 
 ## Invariants
 
@@ -54,6 +55,70 @@ deploy can publish" — that first publish already happened.
   future class move: the source script must still exist and still contain the
   migration history that created the class; the destination must export the `to`
   names; existing ids, storage, and alarms move with the class.
+
+## Check a replacement runtime in isolation
+
+Use one synthetic package. Its `./increment` and `./nightly` exports import the
+same helper and update an owner-scoped counter. Schedule `./nightly` once.
+Record the package, commit, owner, counter and scheduled slot in the fixture.
+Rebuild in an empty test namespace with ingress disabled.
+
+The [storage map](./data-storage/runtime.md) and
+[restore procedure](../disaster-recovery/restore.md) describe the current fleet.
+The tests below are acceptance criteria for a candidate. A provider move would
+need a separate decision and migration plan.
+
+1. **Artifacts, KV and D1.** The signed day indexes published source snapshots
+   for restore to `BUNDLE_ARTIFACTS_KV`. Check the digest and coverage for this
+   commit first. Git history and unpublished sessions need an independent copy.
+   Rebuild both targets from the same pinned source. Fail the second build and
+   confirm readers still get the previous build. Delay an older write and
+   confirm it cannot move `serving_commit` after the newer commit wins the
+   guarded D1 update.
+2. **Workers, dynamic loading and service bindings.** Supply the host
+   `.__kody_virtual__/runtime.js` at load time. A saved module cannot recreate
+   the bindings or grant authority. Run concurrent calls with different owners,
+   revoke one grant and check that only the authorized call reaches the test
+   service, including on a warm instance.
+3. **SQLite Durable Objects.** Restore an inventoried StorageRunner dump into
+   its matching identity and verify the counter and owner isolation. Preserve
+   serialized claims per RunLog owner. Race two identical keyed calls and
+   require one effect. Whole-object point-in-time recovery needs a surviving
+   object. The seal excludes invocation claims and responses. Hold uncertain
+   deliveries for reconciliation.
+4. **Paced D1, R2 and Mailbox.** Replay the signed chains for APP_DB, AUDIT_DB
+   and JOBS_DB. Verify schema, counts and checksums. Restore indexed email and
+   community blobs. Import Mailbox graphs separately with ingress still closed.
+   Remove a referenced test blob and require verification to fail before
+   enabling reads or writes.
+5. **Alarms, cron and queues.** JOBS_DB holds the job definition. The
+   [jobs worker](./jobs-worker-migration-runbook.md) owns the JobManager alarm
+   that calls `HOST.runDueJobsForUser`. Exercise the scheduled slot with a
+   superseded claim and verify the old runner cannot finalize it. Test
+   five-minute cron and queue redelivery separately. Reconcile pending work
+   before rearming alarms. The database cannot reconstruct live timers or
+   messages in flight.
+6. **Workflows.** Run the export as a workflow step. Interrupt it with a
+   retryable reset, then test a terminal error that must run only once. Source
+   can recreate the definition. Running instances, step checkpoints and RunLog
+   projections have no sealed import path. Reconcile effects before restarting a
+   lost run.
+
+Run these local examples from the repository root after setup.
+
+```sh
+npx vitest run --maxWorkers=1 --project 'node-unit*' \
+  runtime-isolation.node.test.ts package-workflows.node.test.ts \
+  packages/jobs-worker/src/scheduled.node.test.ts dr-restore.node.test.ts \
+  published-bundle-artifacts-serving.node.test.ts run-due-jobs-claim-fence.node.test.ts \
+  tools/ci/package-app-wildcard-route.node.test.ts
+npx vitest run --project 'workers-unit*' --maxWorkers=1 \
+  package-storage.workers.test.ts invocation-ledger.workers.test.ts
+```
+
+These fixtures exercise separate boundaries on Kody's implementation. A
+candidate still needs the end-to-end rehearsal above, including real queue
+redelivery, consistency delays, loader limits and alarm recovery.
 
 ## Later deploys
 
