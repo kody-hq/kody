@@ -11,7 +11,13 @@ import {
 	useState,
 	type ReactNode,
 } from 'react'
-import { HotkeysProvider, useHotkey, useHotkeys } from '@tanstack/react-hotkeys'
+import {
+	HotkeysProvider,
+	useAppHotkeys,
+	useFormatForAria,
+	useHotkey,
+	useHotkeys,
+} from '@tanstack/react-hotkeys'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { useShellData } from '../routes/__root.tsx'
 import { appHotkeys, navigationHotkeys } from './hotkeys.ts'
@@ -231,6 +237,12 @@ function CommandController({ children }: { children: ReactNode }) {
 export function CommandTrigger() {
 	const context = useContext(CommandContext)
 	if (!context) return null
+	return <CommandTriggerButton onClick={context.open} />
+}
+
+function CommandTriggerButton({ onClick }: { onClick: () => void }) {
+	const shortcuts = useAppHotkeys()
+	const formatForAria = useFormatForAria()
 	return (
 		<Button
 			type="button"
@@ -238,8 +250,9 @@ export function CommandTrigger() {
 			size="sm"
 			iconOnly
 			aria-label="Search and commands"
+			aria-keyshortcuts={formatForAria(shortcuts['commands.open'].hotkey)}
 			title="Search and commands"
-			onClick={context.open}
+			onClick={onClick}
 		>
 			{renderIcon('search', { size: '18px' })}
 		</Button>

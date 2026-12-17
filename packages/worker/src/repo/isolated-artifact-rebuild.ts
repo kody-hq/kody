@@ -222,6 +222,7 @@ export type IsolatedArtifactRebuildRunner = {
 	/** The staged targets publish would copy instead of building. */
 	reuseScan(
 		request: IsolatedArtifactReuseScanRequest,
+		refreshStaging: () => Promise<void>,
 	): Promise<IsolatedArtifactReuseScanOutcome>
 	discard(stagingKey: string): Promise<void>
 }
@@ -342,54 +343,77 @@ export function createIsolatedArtifactRebuildRunner(
 				),
 			)
 		},
-		async reuseScan(request) {
-			// Each isolate loads the current artifact of every target it scans,
-			// so the artifacts are spread over isolates like the builds are.
-			const chunks = chunkArray(
-				request.targets.map((target, index) => ({ target, index })),
-				isolatedArtifactReuseScanChunkSize,
-			)
-			const reusableIndexes: Array<number> = []
-			try {
-				for (const wave of chunkArray(
-					chunks,
-					isolatedArtifactRebuildChunkConcurrency,
-				)) {
-					const outcomes = await Promise.all(
-						wave.map((chunk) =>
-							withDeadline(
-								{
-									label: 'throwaway.run_isolated_artifact_reuse_scan',
-									timeoutMs: outboundTimeoutMs.durableObject,
-								},
-								() =>
-									throwawayStub(request.userId).runIsolatedArtifactReuseScan({
-										...request,
-										targets: chunk.map((entry) => entry.target),
-									}),
-							),
-						),
+		async reuseScan(request, refreshStaging) {
+			// Compare individual artifacts, including aliases of the same build.
+			// Serial halves keep each wave slot at one RPC and cost at most
+			// 2n - 1 calls per n-target chunk. Carry original indexes through splits.
+			let split = false
+			const indexed = request.targets.map((target, index) => ({
+				target,
+				index,
+			}))
+			async function scan(
+				chunk: typeof indexed,
+			): Promise<IsolatedArtifactReuseScanOutcome> {
+				let outcome: IsolatedArtifactReuseScanOutcome
+				try {
+					outcome = await withDeadline(
+						{
+							label: 'throwaway.run_isolated_artifact_reuse_scan',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							throwawayStub(request.userId).runIsolatedArtifactReuseScan({
+								...request,
+								targets: chunk.map((entry) => entry.target),
+							}),
 					)
-					for (const [waveIndex, outcome] of outcomes.entries()) {
-						if (!outcome.ok) return outcome
-						const chunk = wave[waveIndex] ?? []
-						for (const index of outcome.reusableIndexes) {
-							const entry = chunk[index]
-							if (entry) reusableIndexes.push(entry.index)
+				} catch (error) {
+					if (!isThrowawayIsolateResourceLimitError(error)) throw error
+					if (chunk.length === 1) {
+						return {
+							ok: false,
+							message:
+								`Comparing ${chunk[0]!.target.entryPoint} with the published commit ` +
+								"exceeded the isolated runner's memory or CPU limits even on its own. " +
+								`${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`,
 						}
 					}
-				}
-			} catch (error) {
-				if (isThrowawayIsolateResourceLimitError(error)) {
-					return {
-						ok: false,
-						message:
-							`Comparing ${request.targets.length} runtime artifact(s) with ` +
-							"the published commit exceeded the isolated runner's memory " +
-							`or CPU limits. ${isolatedRunnerResourceLimitAdvice()} ${publishOutsideCloudAdvice()}`,
+					const reusableIndexes: Array<number> = []
+					split = true
+					for (const half of chunkArray(chunk, Math.ceil(chunk.length / 2))) {
+						await refreshStaging()
+						const result = await scan(half)
+						if (!result.ok) return result
+						reusableIndexes.push(...result.reusableIndexes)
 					}
+					return { ok: true, reusableIndexes }
 				}
-				throw error
+				if (!outcome.ok) return outcome
+				return {
+					ok: true,
+					reusableIndexes: outcome.reusableIndexes.flatMap((i) =>
+						chunk[i] ? [chunk[i].index] : [],
+					),
+				}
+			}
+			const reusableIndexes: Array<number> = []
+			const chunks = chunkArray(indexed, isolatedArtifactReuseScanChunkSize)
+			for (const wave of chunkArray(
+				chunks,
+				isolatedArtifactRebuildChunkConcurrency,
+			)) {
+				const outcomes = await Promise.allSettled(wave.map(scan))
+				const error = outcomes.find((result) => result.status === 'rejected')
+				if (error) throw error.reason
+				for (const result of outcomes) {
+					if (result.status !== 'fulfilled') continue
+					if (!result.value.ok) return result.value
+					reusableIndexes.push(...result.value.reusableIndexes)
+				}
+				// A slow retry must leave the staged files available for the next
+				// wave or the first build. Healthy scans never touch staging.
+				if (split) await refreshStaging()
 			}
 			return { ok: true, reusableIndexes }
 		},

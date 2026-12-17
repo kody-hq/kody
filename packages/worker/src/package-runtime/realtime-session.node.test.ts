@@ -69,8 +69,133 @@ vi.mock('./package-app.ts', () => ({
 		mockModule.buildPackageAppWorker(...args),
 }))
 
-const { resolvePackageAppWorkerBuildInput, resolvePackageAppWorkerCacheKey } =
-	await import('./realtime-session.ts')
+const {
+	PackageRealtimeSession,
+	realtimeBackpressureLimits,
+	resolvePackageAppWorkerBuildInput,
+	resolvePackageAppWorkerCacheKey,
+} = await import('./realtime-session.ts')
+
+function createBackpressureSession() {
+	const sessionId = 'receiver'
+	const socket = {
+		bufferedAmount: realtimeBackpressureLimits.coalesceHighWaterBytes + 1,
+		readyState: WebSocket.OPEN,
+		send: vi.fn(),
+		close: vi.fn(),
+	}
+	const realtime = Object.assign(
+		Object.create(PackageRealtimeSession.prototype),
+		{
+			closeRevokedMembers: async () => new Set<string>(),
+			getSocketBySessionId: () => socket,
+			pendingRealtimeMessages: new Map(),
+			schedulePendingRealtimeFlush: vi.fn(),
+			stateSnapshot: { sessions: { [sessionId]: { access: 'receive' } } },
+		},
+	) as {
+		sendToSession(id: string, message: string, key: string): Promise<unknown>
+		flushPendingRealtimeMessages(
+			id: string,
+			pending: { bytes: number },
+		): Promise<void>
+		pendingRealtimeMessages: Map<string, { bytes: number; attempts: number }>
+	}
+	return { realtime, sessionId, socket }
+}
+
+test('coalesced queue counts multibyte keys and payloads against its UTF-8 byte cap', async () => {
+	const { realtime, sessionId, socket } = createBackpressureSession()
+	const { maxOutboundBufferedBytes } = realtimeBackpressureLimits
+	const entries = 8
+	const keyPrefix = '鍵'
+	const keyBytes = Buffer.byteLength(keyPrefix + '0')
+	const payload = 'é'.repeat(
+		(maxOutboundBufferedBytes / entries - keyBytes) / 2,
+	)
+	for (let index = 0; index < entries; index++) {
+		await expect(
+			realtime.sendToSession(sessionId, payload, keyPrefix + index),
+		).resolves.toEqual({ delivered: false, reason: 'coalesced' })
+	}
+	expect(realtime.pendingRealtimeMessages.get(sessionId)?.bytes).toBe(
+		maxOutboundBufferedBytes,
+	)
+	await expect(
+		realtime.sendToSession(sessionId, payload, keyPrefix + '0'),
+	).resolves.toEqual({ delivered: false, reason: 'coalesced' })
+	await expect(
+		realtime.sendToSession(sessionId, '', keyPrefix + '8'),
+	).resolves.toEqual({
+		delivered: false,
+		reason: 'slow_consumer',
+	})
+	expect(socket.close).toHaveBeenCalledExactlyOnceWith(1008, 'slow-consumer')
+	expect(realtime.pendingRealtimeMessages.size).toBe(0)
+})
+
+test.each([false, true])(
+	'coalesced flush closes only a socket that is still backed up on the final attempt (drained: %s)',
+	async (drained) => {
+		const { realtime, sessionId, socket } = createBackpressureSession()
+		await realtime.sendToSession(sessionId, 'latest', 'pose')
+		const pending = realtime.pendingRealtimeMessages.get(sessionId)!
+		for (
+			let attempt = 1;
+			attempt < realtimeBackpressureLimits.maxCoalescedFlushAttempts;
+			attempt++
+		) {
+			await realtime.flushPendingRealtimeMessages(sessionId, pending)
+		}
+		expect(realtime.pendingRealtimeMessages.get(sessionId)).toBe(pending)
+		expect(socket.close).not.toHaveBeenCalled()
+		if (drained) socket.bufferedAmount = 0
+
+		await realtime.flushPendingRealtimeMessages(sessionId, pending)
+
+		expect(realtime.pendingRealtimeMessages.size).toBe(0)
+		if (drained) {
+			expect(socket.send).toHaveBeenCalledExactlyOnceWith('latest')
+			expect(socket.close).not.toHaveBeenCalled()
+		} else {
+			expect(socket.send).not.toHaveBeenCalled()
+			expect(socket.close).toHaveBeenCalledExactlyOnceWith(
+				1008,
+				'slow-consumer',
+			)
+		}
+	},
+)
+
+test('partial coalesced flush on the final attempt renews the retry budget', async () => {
+	const { realtime, sessionId, socket } = createBackpressureSession()
+	const { coalesceHighWaterBytes, maxCoalescedFlushAttempts } =
+		realtimeBackpressureLimits
+	await realtime.sendToSession(sessionId, 'first', 'first-key')
+	await realtime.sendToSession(sessionId, 'second', 'second-key')
+	const pending = realtime.pendingRealtimeMessages.get(sessionId)!
+	for (let attempt = 1; attempt < maxCoalescedFlushAttempts; attempt++) {
+		await realtime.flushPendingRealtimeMessages(sessionId, pending)
+	}
+	socket.bufferedAmount = coalesceHighWaterBytes
+	socket.send.mockImplementationOnce(() => {
+		socket.bufferedAmount += Buffer.byteLength('first')
+	})
+
+	await realtime.flushPendingRealtimeMessages(sessionId, pending)
+
+	expect(socket.send).toHaveBeenCalledExactlyOnceWith('first')
+	expect(socket.close).not.toHaveBeenCalled()
+	expect(realtime.pendingRealtimeMessages.get(sessionId)).toBe(pending)
+	expect(pending.attempts).toBe(0)
+
+	socket.bufferedAmount = 0
+	await realtime.flushPendingRealtimeMessages(sessionId, pending)
+
+	expect(socket.send.mock.calls).toEqual([['first'], ['second']])
+	expect(socket.close).not.toHaveBeenCalled()
+	expect(realtime.pendingRealtimeMessages.size).toBe(0)
+})
 
 beforeEach(() => {
 	mockModule.loadPackageAppRunsAs.mockResolvedValue({
@@ -160,6 +285,43 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 			null,
 		]),
 	)
+})
+
+test('concurrent app worker cache-key refreshes share a pending lookup and retry failures', async () => {
+	const resolveKey = (
+		PackageRealtimeSession.prototype as unknown as {
+			getResolvedPackageAppWorkerCacheKey: (
+				nextBinding: typeof binding,
+			) => Promise<string>
+		}
+	).getResolvedPackageAppWorkerCacheKey.bind({ env: { APP_DB: {} } })
+	const source = { user_id: binding.userId, published_commit: 'commit-2' }
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+	mockModule.isPersonalOrg.mockResolvedValue(false)
+	mockModule.getEntitySourceById.mockReset().mockResolvedValue(source)
+	try {
+		const expected = await resolveKey(binding)
+		expect(resolveKey(binding)).toBe(resolveKey(binding))
+		expect(mockModule.getEntitySourceById).toHaveBeenCalledTimes(1)
+
+		clock.mockReturnValue(5000)
+		const pending = Promise.withResolvers<typeof source>()
+		mockModule.getEntitySourceById.mockReturnValueOnce(pending.promise)
+		const refresh = resolveKey(binding)
+		clock.mockReturnValue(11_000)
+		expect(resolveKey(binding)).toBe(refresh)
+		expect(mockModule.getEntitySourceById).toHaveBeenCalledTimes(2)
+		pending.resolve(source)
+		await expect(refresh).resolves.toBe(expected)
+
+		clock.mockReturnValue(16_000)
+		mockModule.getEntitySourceById.mockRejectedValueOnce(new Error('offline'))
+		await expect(resolveKey(binding)).rejects.toThrow('offline')
+		await expect(resolveKey(binding)).resolves.toBe(expected)
+		expect(mockModule.getEntitySourceById).toHaveBeenCalledTimes(4)
+	} finally {
+		clock.mockRestore()
+	}
 })
 
 test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone runs', async () => {

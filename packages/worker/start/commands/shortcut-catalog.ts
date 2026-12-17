@@ -19,7 +19,7 @@ export type ShortcutContextId = (typeof shortcutContexts)[number]['id']
 
 export type ShortcutRow = {
 	action: string
-	keys: Array<Hotkey>
+	keys: Array<NonNullable<AppHotkey['hotkey']>>
 	/** Show the keys as first to last. */
 	range: boolean
 }

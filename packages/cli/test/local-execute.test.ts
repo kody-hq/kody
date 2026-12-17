@@ -7,6 +7,7 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	rmSync,
 	writeFileSync,
 } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -196,6 +197,32 @@ before(async () => {
 			if (path.join('.') === 'kody.explode') {
 				send(200, {
 					error: { code: 'capability_failed', message: 'explode is broken' },
+				})
+				return
+			}
+			if (
+				path.join('.') === 'kody.emailSend' &&
+				(args[0] as { to?: string })?.to === 'unverified@example.com'
+			) {
+				send(400, {
+					error: {
+						code: 'invalid_request',
+						message: 'Recipient is not a verified destination.',
+						caller: {
+							name: 'McpCallerError',
+							code: 'email_destination_unverified',
+						},
+					},
+				})
+				return
+			}
+			if (path.join('.') === 'kody.packageList') {
+				response.setHeader('Retry-After', '60')
+				send(429, {
+					error: {
+						code: 'rate_limited',
+						message: 'Too many requests. Retry after a minute.',
+					},
 				})
 				return
 			}
@@ -690,6 +717,111 @@ export default async function main(params: Params) {
 			client: null,
 			sent: { echoed: 'kody.emailSend', args: [{ to: 'kent' }] },
 		})
+	},
+)
+
+test(
+	'local workerd exposes caller error metadata on a caught refusal',
+	{ timeout: 180_000 },
+	async () => {
+		reset()
+		const result = await runLocalExecute({
+			code: `
+import { kody } from 'kody:runtime'
+export default async function main() {
+	try {
+		await kody.emailSend({ to: 'unverified@example.com', subject: 'x', text: 'x' })
+	} catch (error) {
+		return [error instanceof Error, error.name, error.code, Object.getOwnPropertyNames(error)]
+	}
+}`,
+			token: goodToken,
+			apiUrl,
+		})
+		assert.equal(result.isError, false, JSON.stringify(result.content))
+		const structured = result.structuredContent as { result: Array<unknown> }
+		const [isError, name, code, own] = structured.result
+		assert.equal(isError, true)
+		assert.equal(name, 'McpCallerError')
+		assert.equal(code, 'email_destination_unverified')
+		assert.ok((own as Array<string>).includes('name'))
+		assert.ok((own as Array<string>).includes('code'))
+	},
+)
+
+test(
+	'execute --local --json emits structured 429 refusals from --file and --invoke',
+	{ timeout: 180_000 },
+	async () => {
+		reset()
+		const root = mkdtempSync(join(tmpdir(), 'kody-coded-error-'))
+		const previous = process.cwd()
+		try {
+			process.chdir(root)
+			writeFileSync(
+				'list.js',
+				`import { kody } from 'kody:runtime'
+export default () => kody.packageList({})`,
+			)
+			for (const source of [
+				['--file', 'list.js'],
+				['--invoke', './list'],
+			]) {
+				if (source[0] === '--invoke') {
+					writeFileSync(
+						'package.json',
+						JSON.stringify({
+							name: '@example/refusal',
+							exports: { './list': './list.js' },
+						}),
+					)
+				}
+				let stdout = ''
+				let stderr = ''
+				const exitCode = await runCli(
+					[
+						'execute',
+						'--local',
+						'--json',
+						'--target',
+						'prod',
+						'--token',
+						goodToken,
+						'--api-url',
+						apiUrl,
+						...source,
+					],
+					{
+						stdout: (text) => {
+							stdout += text
+						},
+						stderr: (text) => {
+							stderr += text
+						},
+					},
+				)
+				assert.equal(exitCode, 1, stderr)
+				const result = JSON.parse(stdout)
+				assert.equal(result.isError, true)
+				assert.deepEqual(result.structuredContent.error, {
+					code: 'rate_limited',
+					message: 'Too many requests. Retry after a minute.',
+				})
+				assert.equal(
+					result.content[0].text,
+					'Error: Too many requests. Retry after a minute.',
+				)
+			}
+			assert.equal(
+				proxyRequests.filter(
+					(request) => request.url === '/v1/capability-proxy/call',
+				).length,
+				2,
+			)
+		} finally {
+			process.chdir(previous)
+			rmSync(root, { recursive: true, force: true })
+		}
 	},
 )
 

@@ -23,6 +23,7 @@ type StoredAuthSession = {
 	issuedAt?: number
 	/** Random session family id; kept across remember-me renewal. */
 	sid?: string
+	desktopPackageApp?: true
 }
 
 export type AuthSessionResult = {
@@ -122,7 +123,9 @@ export function isStoredAuthSession(
 				Number.isFinite(record.issuedAt) &&
 				record.issuedAt > 0)) &&
 		(record.sid === undefined ||
-			(typeof record.sid === 'string' && sessionIdPattern.test(record.sid)))
+			(typeof record.sid === 'string' && sessionIdPattern.test(record.sid))) &&
+		(record.desktopPackageApp === undefined ||
+			record.desktopPackageApp === true)
 	)
 }
 
@@ -266,20 +269,25 @@ export async function destroyAuthCookie(secure: boolean) {
 }
 
 export async function restoreAuthCookie(
-	session: AuthSession & { issuedAt: number; sid?: string },
+	session: AuthSession & {
+		issuedAt: number
+		sid?: string
+		desktopPackageApp?: true
+	},
 	secure: boolean,
 	now = Date.now(),
 ) {
 	const maxAge = Math.floor((getAuthSessionExpiresAtMs(session) - now) / 1000)
 	if (maxAge <= 0) return destroyAuthCookie(secure)
 	return getSessionCookie(secure).serialize(
-		JSON.stringify(
-			createStoredAuthSession(
+		JSON.stringify({
+			...createStoredAuthSession(
 				session,
 				session.issuedAt,
 				getAuthSessionId(session.issuedAt, session.sid),
 			),
-		),
+			desktopPackageApp: session.desktopPackageApp,
+		}),
 		{ secure, maxAge },
 	)
 }
@@ -290,6 +298,7 @@ export type ParsedAuthSession = {
 	/** Revocation key checked by `resolveRequestAuth`; null only without `issuedAt`. */
 	sessionId: string | null
 	setCookie: string | null
+	desktopPackageApp?: true
 }
 
 /**
@@ -319,6 +328,7 @@ export async function readParsedAuthSession(
 				: (parsed.sid ?? null)
 		const setCookie =
 			sessionId &&
+			!parsed.desktopPackageApp &&
 			!/(?:^|;\s*)(?:__Host-)?kody_add_account=/.test(cookieHeader) &&
 			shouldRenewRememberedSession(parsed, now)
 				? await createAuthCookie(
@@ -333,6 +343,7 @@ export async function readParsedAuthSession(
 			issuedAt: parsed.issuedAt,
 			sessionId,
 			setCookie,
+			...(parsed.desktopPackageApp ? { desktopPackageApp: true } : {}),
 		}
 	} catch (error) {
 		// Hot path: one log per failed parse, then the request is signed out.

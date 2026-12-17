@@ -1,5 +1,10 @@
 const { posix, win32 } = require('node:path')
 const { buildPackageAppLink } = require('./package-app-links.cjs')
+const {
+	cloneMacHelper,
+	ownsMacHelper,
+	registerMacHelper,
+} = require('./package-app-mac.cjs')
 
 const launcherFolder = 'Kody Apps'
 
@@ -60,6 +65,7 @@ function launcherPlan(input) {
 		const bundle = join(home, 'Applications', launcherFolder, `${fileName}.app`)
 		return {
 			kind: 'mac-app',
+			name,
 			id,
 			link,
 			path: bundle,
@@ -228,7 +234,8 @@ async function writeLauncher(
 	}
 }
 
-async function launcherStatus(plan, { fs, shell }) {
+async function launcherStatus(plan, io) {
+	const { fs, shell } = io
 	let stat
 	try {
 		stat = await fs.lstat(plan.path)
@@ -238,6 +245,7 @@ async function launcherStatus(plan, { fs, shell }) {
 	}
 	try {
 		if (plan.kind === 'mac-app' && stat.isDirectory()) {
+			if (io.macHost && (await ownsMacHelper(plan, io))) return 'owned'
 			const plist = await fs.readFile(
 				posix.join(plan.path, 'Contents', 'Info.plist'),
 				'utf8',
@@ -308,35 +316,43 @@ async function replaceLauncher(plan, previous, io) {
 	let preserveBackup = false
 	try {
 		const iconPath = staged(plan.iconPath)
-		if (previous && !io.icon) {
+		if (!io.macHost && previous && !io.icon) {
 			await fs.mkdir(posix.dirname(iconPath), { recursive: true })
 			await fs.copyFile(previous.iconPath, iconPath).catch((error) => {
 				if (error.code !== 'ENOENT') throw error
 			})
 		}
-		await writeLauncher(
-			{
-				...plan,
-				path: stagedPath,
-				iconPath,
-				files: plan.files.map((file) => ({ ...file, path: staged(file.path) })),
-			},
-			io,
-		)
+		const stagedPlan = {
+			...plan,
+			path: stagedPath,
+			iconPath,
+			files: plan.files.map((file) => ({ ...file, path: staged(file.path) })),
+		}
+		if (io.macHost)
+			await cloneMacHelper(stagedPlan, previous, {
+				...io,
+				tempPath: posix.join(staging, 'icon.png'),
+			})
+		else await writeLauncher(stagedPlan, io)
+		if ((await launcherStatus(plan, io)) !== status)
+			throw new Error('The launcher path changed during installation.')
 		if (status === 'owned') await fs.rename(plan.path, backup)
+		let installed = false
 		try {
 			await fs.rename(stagedPath, plan.path)
+			installed = true
+			if (io.macHost) await registerMacHelper(plan.path, io.run)
 		} catch (error) {
-			if (status === 'owned') {
-				try {
-					await fs.rename(backup, plan.path)
-				} catch (restoreError) {
-					preserveBackup = true
-					throw new AggregateError(
-						[error, restoreError],
-						`Could not replace or restore the launcher. The original is at ${backup}.`,
-					)
-				}
+			try {
+				if (installed) await fs.rename(plan.path, stagedPath)
+				if (status === 'owned') await fs.rename(backup, plan.path)
+			} catch (restoreError) {
+				if (status !== 'owned') throw restoreError
+				preserveBackup = true
+				throw new AggregateError(
+					[error, restoreError],
+					`Could not replace or restore the launcher. The original is at ${backup}.`,
+				)
 			}
 			throw error
 		}
@@ -345,7 +361,9 @@ async function replaceLauncher(plan, previous, io) {
 	}
 }
 
-async function removeLauncher(plan, { fs }) {
+async function removeLauncher(plan, { fs, macHost, run }) {
+	if (plan.kind === 'mac-app' && macHost)
+		await registerMacHelper(plan.path, run, true)
 	await fs.rm(plan.path, { recursive: true, force: true })
 	if (plan.kind !== 'mac-app') await fs.rm(plan.iconPath, { force: true })
 }

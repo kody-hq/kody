@@ -186,7 +186,7 @@ export type LocalExecuteInput = {
 
 type SandboxResponse = {
 	result?: unknown
-	error?: string
+	error?: string | { code: string; message: string }
 	logs?: Array<string>
 }
 
@@ -728,9 +728,11 @@ export function buildLocalExecuteResult(input: {
 			durationMs: input.endedAt.getTime() - input.startedAt.getTime(),
 		},
 	}
-	if (typeof sandbox.error === 'string') {
+	if (sandbox.error !== undefined) {
+		const message =
+			typeof sandbox.error === 'string' ? sandbox.error : sandbox.error.message
 		return {
-			content: [{ type: 'text', text: `Error: ${sandbox.error}` }],
+			content: [{ type: 'text', text: `Error: ${message}` }],
 			structuredContent: {
 				...base,
 				returnedBytes: 0,

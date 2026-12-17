@@ -507,6 +507,7 @@ test('sendOutboundEmail self policy: only verified destinations, one attached MI
 	// Agent mistakes (third-party `to`) must stay off Sentry as McpCallerError.
 	expect(nonSelfError).toBeInstanceOf(McpCallerError)
 	expect(nonSelfError).toMatchObject({
+		code: 'email_destination_unverified',
 		message: expect.stringContaining(
 			'emailSend only delivers to your verified email destinations',
 		),
@@ -518,8 +519,10 @@ test('sendOutboundEmail self policy: only verified destinations, one attached MI
 	)
 	expect(invalidError).toBeInstanceOf(McpCallerError)
 	expect(invalidError).toMatchObject({
+		code: 'email_recipient_invalid',
 		message: 'Invalid recipient email address: not-an-email',
 	})
+	expect(sent).toHaveLength(0)
 	// Providing the own account email explicitly is allowed.
 	const allowed = await sendAs(account, {
 		env: sendEnv,

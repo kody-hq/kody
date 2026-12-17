@@ -14,7 +14,6 @@ import * as declaredProvider from '#worker/secrets/secret-providers/declared-pro
 import { SecretProviderGrantDeniedError } from '#worker/secrets/secret-providers/errors.ts'
 import * as secretProviderService from '#worker/secrets/secret-providers/service.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
-import * as featureFlags from '#worker/feature-flags/service.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
@@ -32,6 +31,7 @@ import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { openCredentialClient } from './credential-client.ts'
 import {
 	findDeclaredNeed,
+	isPackageCredentialUseLimited,
 	isCredentialReferenceDeclared,
 	type CredentialNeedReference,
 } from './credential-need-enforcement.ts'
@@ -210,10 +210,6 @@ function need(
 	return { key, provider: key, description: 'test', multiple: false, ...extra }
 }
 
-function enforcement(enabled: boolean) {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(enabled)
-}
-
 function stamp(present: boolean) {
 	vi.spyOn(stampPresence, 'packageCarriesCredentialStamp').mockResolvedValue(
 		present,
@@ -229,28 +225,13 @@ function declare(stored: Array<CredentialNeed>, fresh = stored) {
 		.mockResolvedValue(fresh)
 }
 
-test('with the flag off a team package fills any placeholder, as today', async () => {
+test('a stamped package fills only declared slots', async () => {
 	const t = await setup()
 	await t.storeSecret(t.acmeId, 'RESEND')
 	const packageId = await t.savePackage({
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(false)
-	declare([])
-	await expect(
-		t.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:RESEND}}' }),
-	).resolves.toBe(`Bearer ${keyValue}`)
-})
-
-test('a stamped package fills only declared slots even when the flag is off', async () => {
-	const t = await setup()
-	await t.storeSecret(t.acmeId, 'RESEND')
-	const packageId = await t.savePackage({
-		ownerId: t.acmeId,
-		name: '@acme/mailer',
-	})
-	enforcement(false)
 	stamp(true)
 	declare([])
 	const error = await t
@@ -275,7 +256,6 @@ test('a stamped package owned by another org is still limited to its declaration
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(false)
 	stamp(true)
 	declare([need('RESEND')])
 	const declared = await t
@@ -333,7 +313,6 @@ test('a stamped package limits its author; an unstamped author package does not'
 		ownerId: t.personalId,
 		name: '@bea/mailer',
 	})
-	enforcement(false)
 	stamp(true)
 	declare([])
 	await expect(
@@ -354,14 +333,13 @@ test('a stamped package limits its author; an unstamped author package does not'
 	).resolves.toBe(`Bearer ${keyValue}`)
 })
 
-test('a stamped package secret read by name is limited even when the flag is off', async () => {
+test('a stamped package secret read by name is limited', async () => {
 	const t = await setup()
 	await t.storeSecret(t.acmeId, 'RESEND')
 	const packageId = await t.savePackage({
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(false)
 	stamp(true)
 	declare([])
 	const read = (name: string) =>
@@ -399,7 +377,6 @@ test('a stamped package webhook secret stays on the legacy access path', async (
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(false)
 	stamp(true)
 	declare([])
 	await expect(
@@ -414,14 +391,13 @@ test('a stamped package webhook secret stays on the legacy access path', async (
 	).resolves.toMatchObject({ found: true })
 })
 
-test('with the flag on a team package fills only what it declares', async () => {
+test('a team package fills only what it declares', async () => {
 	const t = await setup()
 	await t.storeSecret(t.acmeId, 'RESEND')
 	const packageId = await t.savePackage({
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(true)
 	declare([])
 	const error = await t
 		.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:RESEND}}' })
@@ -455,7 +431,6 @@ test('a dependency need declared after the package published counts through the 
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(true)
 	const closure = declare([], [need('RESEND')])
 	await expect(
 		t.fill({ orgId: t.acmeId, packageId, header: 'Bearer {{secret:RESEND}}' }),
@@ -470,7 +445,6 @@ test('enforcement does not run the dependency retry when the stored closure is m
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(true)
 	const retry = declare([], [need('RESEND')])
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockRejectedValue(
 		new needsClosure.PublishedCredentialNeedsMissingError(),
@@ -484,7 +458,6 @@ test('enforcement does not run the dependency retry when the stored closure is m
 test("the author's own personal package is exempt until it goes internet-visible", async () => {
 	const t = await setup()
 	await t.storeSecret(t.personalId, 'RESEND')
-	enforcement(true)
 	declare([])
 	const own = await t.savePackage({
 		ownerId: t.personalId,
@@ -533,6 +506,30 @@ test("the author's own personal package is exempt until it goes internet-visible
 	).rejects.toMatchObject({ code: 'credential_need_undeclared' })
 })
 
+test('an unstamped personal package is limited when a Use collaborator runs it', async () => {
+	const t = await setup()
+	const packageId = await t.savePackage({
+		ownerId: t.personalId,
+		name: '@bea/mailer',
+	})
+	const request = deriveRequestContext({
+		user: {
+			userId: personIdFromStored('collaborator'),
+			username: 'collaborator',
+		},
+		source: { kind: 'mcp-oauth' },
+		orgBinding: { org: { id: t.personalId, slug: 'bea' }, role: null },
+	})
+	await expect(
+		isPackageCredentialUseLimited({
+			env: t.env,
+			orgId: t.personalId,
+			packageId,
+			request,
+		}),
+	).resolves.toBe(true)
+})
+
 test('credential(key) in a team package needs the key declared', async () => {
 	const t = await setup()
 	await t.storeSecret(t.acmeId, 'resend')
@@ -540,7 +537,6 @@ test('credential(key) in a team package needs the key declared', async () => {
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(true)
 	declare([])
 	const refused = await openCredentialClient(
 		t.clientContext(t.acmeId, packageId),
@@ -574,7 +570,6 @@ test('credential(key) checks the calling package even when a sibling entry decla
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(true)
 	declare([])
 	await expect(
 		openCredentialClient(
@@ -620,7 +615,6 @@ test('credential(key) resolves a key only the fresh closure declares as declared
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(true)
 	declare([], [need('MAIL', { kind: 'secret', provider: 'resend' })])
 	await expect(
 		openCredentialClient(
@@ -651,9 +645,7 @@ test('credential.named is refused in a personal package limited to its declarati
 			name: 'RESEND',
 		})
 
-	enforcement(false)
 	stamp(false)
-	await expect(openNamed(visible)).resolves.toMatchObject({ name: 'RESEND' })
 	await expect(openNamed(own)).resolves.toMatchObject({ name: 'RESEND' })
 
 	stamp(true)
@@ -661,8 +653,6 @@ test('credential.named is refused in a personal package limited to its declarati
 		body: { code: 'credential_denied' },
 	})
 	stamp(false)
-
-	enforcement(true)
 	await expect(openNamed(visible)).rejects.toMatchObject({
 		body: { code: 'credential_denied' },
 	})
@@ -836,7 +826,6 @@ test('a limited package fills a prefix slot name and is refused outside it', asy
 		name: '@acme/mailer',
 	})
 	for (const stamped of [true, false]) {
-		enforcement(!stamped)
 		stamp(stamped)
 		declare([need('resend', { prefix: true })])
 		await expect(
@@ -887,7 +876,6 @@ test('a stamped package uses a vault provider only through a declared secret-pro
 		.run()
 	const ref = 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password'
 	const header = `Bearer {{secret/1password:${ref}}}`
-	enforcement(false)
 	stamp(true)
 
 	declare([])
@@ -953,7 +941,6 @@ test("a commit held for approval does not widen the running code's declarations"
 		ownerId: t.acmeId,
 		name: '@acme/mailer',
 	})
-	enforcement(false)
 	stamp(true)
 	heldSource(t.acmeId)
 	vi.spyOn(

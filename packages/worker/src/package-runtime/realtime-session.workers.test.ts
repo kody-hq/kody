@@ -1,7 +1,11 @@
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
+import { sessionBroadcastCapability } from '#mcp/capabilities/apps/session-broadcast.ts'
+import { sessionEmitCapability } from '#mcp/capabilities/apps/session-emit.ts'
+import { sessionListCapability } from '#mcp/capabilities/apps/session-list.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { planGrantUpsert } from '#worker/orgs/access-writes.ts'
 import { runWithCurrentSecretAuthority } from '#worker/secrets/secret-authority.ts'
 import {
 	grantPackageAppProfile,
@@ -17,6 +21,7 @@ import { setupServedPackageApp } from '#worker/test-support/served-package-app.t
 import {
 	packageRealtimeSessionRpc,
 	type PackageRealtimeSession,
+	realtimeBackpressureLimits,
 	resolvePackageAppWorkerBuildInput,
 } from './realtime-session.ts'
 import {
@@ -57,6 +62,19 @@ async function seedRealtimePackage() {
 	})
 	await ensurePackageSubscriptionTestSchema(db)
 	await ensureSecretBucketsTestSchema(db)
+	return {
+		db,
+		personId,
+		email,
+		...(await insertRealtimePackage(db, personId, id)),
+	}
+}
+
+async function insertRealtimePackage(
+	db: D1Database,
+	orgId: string,
+	id = crypto.randomUUID(),
+) {
 	const packageId = `package-${id}`
 	const packageName = `@realtime/${packageId}`
 	const now = new Date().toISOString()
@@ -65,9 +83,9 @@ async function seedRealtimePackage() {
 			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, has_app, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, 'Realtime test', ?, 1, ?, ?)`,
 		)
-		.bind(packageId, personId, packageName, packageId, `source-${id}`, now, now)
+		.bind(packageId, orgId, packageName, packageId, `source-${id}`, now, now)
 		.run()
-	return { db, personId, email, packageId, packageName }
+	return { packageId, packageName }
 }
 
 test.each(['inherited', 'executor', 'secret-provider', 'empty', 'missing'])(
@@ -236,6 +254,136 @@ test('package run realtime honors app grants and credential scopes', async () =>
 	await expect(withProfile(write)).rejects.toThrow(
 		/verified package app context/,
 	)
+})
+
+test('session capabilities honor app-specific profile and member grants', async () => {
+	const db = env.APP_DB
+	const { appOwnerId, appSlug, ownerId, username, packageId } =
+		await setupServedPackageApp({
+			teamOrg: true,
+			appSource: 'export default {}',
+		})
+	const { packageId: otherPackageId } = await insertRealtimePackage(
+		db,
+		appOwnerId,
+	)
+	const profileInput = {
+		db,
+		orgId: appOwnerId,
+		packageId,
+		publisherId: ownerId,
+	}
+	const { profileId } = await seedPackageAppPublisherProfile(profileInput)
+	const permissions = ['app:read', 'app:execute'] as const
+	await grantPackageAppProfile({
+		...profileInput,
+		grants: [{ resourceType: 'app', resourceId: packageId, permissions }],
+	})
+
+	const memberUsername = `member-${appSlug}`
+	const memberEmail = `${memberUsername}@example.com`
+	const memberId = testStableUserIdFromEmail(memberEmail)
+	await seedAccount({
+		db,
+		username: memberUsername,
+		email: memberEmail,
+		stableUserId: memberId,
+	})
+	await db
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+		)
+		.bind(appOwnerId, memberId, new Date().toISOString())
+		.run()
+	const { statements } = await planGrantUpsert({
+		db,
+		orgId: appOwnerId,
+		resourceType: 'app',
+		resourceId: packageId,
+		subject: { type: 'user', id: memberId },
+		preset: null,
+		permissions,
+		createdByUserId: ownerId,
+	})
+	await db.batch(statements)
+
+	const org = { id: ownerIdFromStored(appOwnerId), slug: appSlug }
+	const baseUrl = 'https://example.com'
+	const appCaller = createMcpCallerContext({
+		baseUrl,
+		user: {
+			userId: personIdFromStored(ownerId),
+			email: `${username}@example.com`,
+			displayName: username,
+		},
+		source: { kind: 'package-app' },
+		orgBinding: { org, role: 'owner' },
+		profileId,
+		storageContext: {
+			appId: packageId,
+			packageId,
+			sessionId: null,
+			storageId: null,
+		},
+	})
+	const memberCaller = createMcpCallerContext({
+		baseUrl,
+		user: {
+			userId: personIdFromStored(memberId),
+			email: memberEmail,
+			displayName: memberUsername,
+		},
+		source: { kind: 'session' },
+		orgBinding: { org, role: 'member' },
+	})
+	const operations = [
+		[
+			sessionListCapability,
+			{},
+			'app:read',
+			{ package_id: packageId, sessions: [] },
+		],
+		[
+			sessionBroadcastCapability,
+			{ data: 'hello' },
+			'app:execute',
+			{ delivered_count: 0, session_ids: [] },
+		],
+		[
+			sessionEmitCapability,
+			{ data: 'hello', session_id: 'missing' },
+			'app:execute',
+			{ delivered: false, reason: 'session_not_connected' },
+		],
+	] as const
+
+	for (const [capability, args, permission, expected] of operations) {
+		const target = { package_id: otherPackageId, ...args }
+		await expect(
+			capability.handler(target, { env, callerContext: appCaller }),
+		).rejects.toMatchObject({
+			code: 'profile_grant',
+			permission,
+			resource: { type: 'app', id: otherPackageId, orgId: appOwnerId },
+		})
+		await expect(
+			capability.handler(target, { env, callerContext: memberCaller }),
+		).rejects.toMatchObject({
+			code: 'missing_permission',
+			permission,
+			resource: { type: 'app', id: otherPackageId, orgId: appOwnerId },
+		})
+		await expect(
+			capability.handler(args, { env, callerContext: appCaller }),
+		).resolves.toMatchObject(expected)
+		await expect(
+			capability.handler(
+				{ package_id: packageId, ...args },
+				{ env, callerContext: memberCaller },
+			),
+		).resolves.toMatchObject(expected)
+	}
 })
 
 test('EC package job and workflow export can broadcast only as their verified entry package', async () => {
@@ -508,6 +656,76 @@ test('package realtime connect upgrades through the real durable object stub and
 	response.webSocket?.close(1000, 'test-done')
 })
 
+test('realtime message hooks mint and end a visit only when they use a visit capability', async () => {
+	const app = await setupServedPackageApp({
+		appSource: `
+			import { kody } from 'kody:runtime'
+			export default { fetch: () => new Response(null) }
+			export async function handleRealtimeEvent(payload) {
+				if ('__kodyMintVisit' in payload) throw new Error('Internal visit binding leaked')
+				if (payload.message.text === 'fail') throw new Error('hook failed')
+				if (payload.message.text === 'inspect') {
+					const users = await Promise.all([kody.metaGetCurrentUser(), kody.metaGetCurrentUser()])
+					return [{ type: 'broadcast', data: users.map(user => user.user_id) }]
+				}
+				return [{ type: 'broadcast', data: payload.message.text }]
+			}
+		`,
+	})
+	const binding = createBinding({
+		userId: app.appOwnerId,
+		packageId: app.packageId,
+		kodyId: app.savedPackage.kodyId,
+		sourceId: app.savedPackage.sourceId,
+		baseUrl: 'https://kody.dev',
+	})
+	const db = env.APP_DB
+	await db.batch([
+		db.prepare(
+			'CREATE TABLE realtime_visit_audit (nonce TEXT, deleted INTEGER)',
+		),
+		db.prepare(`CREATE TRIGGER realtime_visit_insert AFTER INSERT ON package_app_visits
+			BEGIN INSERT INTO realtime_visit_audit VALUES (NEW.nonce, 0); END`),
+		db.prepare(`CREATE TRIGGER realtime_visit_delete AFTER DELETE ON package_app_visits
+			BEGIN UPDATE realtime_visit_audit SET deleted = 1 WHERE nonce = OLD.nonce; END`),
+	])
+	const visitAudit = async () =>
+		(await db.prepare('SELECT deleted FROM realtime_visit_audit').all()).results
+	const runHook = (text: string) =>
+		runInDurableObject(getStub(binding), async (instance) => {
+			const realtime = instance as unknown as {
+				resolveRealtimeHookResult(input: object): Promise<unknown>
+			}
+			return await realtime.resolveRealtimeHookResult({
+				binding: bindingState(binding),
+				requiredCommit: null,
+				payload: {
+					event: 'message',
+					facet: 'main',
+					visitor: null,
+					message: { kind: 'text', text, json: null },
+				},
+			})
+		})
+	try {
+		await expect(runHook('movement')).resolves.toEqual([
+			{ type: 'broadcast', data: 'movement' },
+		])
+		await expect(runHook('fail')).rejects.toThrow('hook failed')
+		expect(await visitAudit()).toEqual([])
+		await expect(runHook('inspect')).resolves.toEqual([
+			{ type: 'broadcast', data: [app.ownerId, app.ownerId] },
+		])
+		await expect.poll(visitAudit).toEqual([{ deleted: 1 }])
+	} finally {
+		await db.batch([
+			db.prepare('DROP TRIGGER realtime_visit_insert'),
+			db.prepare('DROP TRIGGER realtime_visit_delete'),
+			db.prepare('DROP TABLE realtime_visit_audit'),
+		])
+	}
+})
+
 test('package realtime session broadcast and disconnect paths tolerate partial delivery and socket close errors', async () => {
 	const binding = createBinding()
 	const stub = getStub(binding)
@@ -601,6 +819,101 @@ test('package realtime session broadcast and disconnect paths tolerate partial d
 		await expect(response.json()).resolves.toEqual({ ok: true })
 	})
 })
+
+test('realtime closes a slow socket and clears queued state at the hard limit', async () => {
+	const binding = createBinding({ packageId: crypto.randomUUID() })
+	await runInDurableObject(getStub(binding), async (instance) => {
+		const { realtime, socket, sent, closed } =
+			installBackpressureSocket(instance)
+		await expect(
+			realtime.sendToSession('receiver', 'queued', 'pose'),
+		).resolves.toEqual({
+			delivered: false,
+			reason: 'coalesced',
+		})
+		socket.bufferedAmount =
+			realtimeBackpressureLimits.maxOutboundBufferedBytes + 1
+		await expect(
+			realtime.sendToSession('receiver', 'reliable'),
+		).resolves.toEqual({
+			delivered: false,
+			reason: 'slow_consumer',
+		})
+		expect(closed).toEqual([[1008, 'slow-consumer']])
+		expect(sent).toEqual([])
+		expect(realtime.pendingRealtimeMessages.size).toBe(0)
+	})
+})
+
+test('realtime coalesces opt-in messages and sends reliable messages in order', async () => {
+	const binding = createBinding({ packageId: crypto.randomUUID() })
+	await runInDurableObject(getStub(binding), async (instance) => {
+		const { realtime, socket, sent } = installBackpressureSocket(instance)
+		await realtime.sendToSession('receiver', 'old pose', 'pose')
+		await realtime.sendToSession('receiver', 'reliable 1')
+		await realtime.sendToSession('receiver', 'another key', 'cursor')
+		await realtime.sendToSession('receiver', 'new pose', 'pose')
+		await realtime.sendToSession('receiver', 'reliable 2')
+		expect(sent).toEqual(['reliable 1', 'reliable 2'])
+		socket.bufferedAmount = 0
+		await expect
+			.poll(() => sent)
+			.toEqual(['reliable 1', 'reliable 2', 'another key', 'new pose'])
+		await expect.poll(() => realtime.pendingRealtimeMessages.size).toBe(0)
+	})
+})
+
+test.each(['revoked', 'expired'] as const)(
+	'realtime discards queued state if the receiver is %s before flush',
+	async (refusal) => {
+		const binding = createBinding({ packageId: crypto.randomUUID() })
+		await runInDurableObject(getStub(binding), async (instance) => {
+			const { realtime, socket, sent, closed, session } =
+				installBackpressureSocket(instance)
+			await realtime.sendToSession('receiver', 'queued', 'pose')
+			let checked = false
+			realtime.closeRevokedMembers = async (ids) => {
+				checked = true
+				return new Set(refusal === 'revoked' ? ids : [])
+			}
+			if (refusal === 'expired') session.visitSession.expiresAt = Date.now() - 1
+			socket.bufferedAmount = 0
+			await expect.poll(() => realtime.pendingRealtimeMessages.size).toBe(0)
+			expect(sent).toEqual([])
+			expect(checked).toBe(refusal === 'revoked')
+			if (refusal === 'expired')
+				expect(closed).toEqual([[1008, 'session-expired']])
+		})
+	},
+)
+
+function installBackpressureSocket(instance: PackageRealtimeSession) {
+	const sent: Array<string> = []
+	const closed: Array<[number, string]> = []
+	const socket = {
+		bufferedAmount: realtimeBackpressureLimits.coalesceHighWaterBytes + 1,
+		readyState: Number(WebSocket.OPEN),
+		send: (data: string) => sent.push(data),
+		close(code: number, reason: string) {
+			this.readyState = WebSocket.CLOSED
+			closed.push([code, reason])
+		},
+	}
+	const session = {
+		id: 'receiver',
+		visitSession: { ...memberConnect.visitSession },
+	}
+	const realtime = instance as unknown as {
+		sendToSession: (id: string, data: string, key?: string) => Promise<unknown>
+		pendingRealtimeMessages: Map<string, unknown>
+		getSocketBySessionId: (id: string) => typeof socket | null
+		stateSnapshot: { sessions: Record<string, typeof session> }
+		closeRevokedMembers: (ids: ReadonlyArray<string>) => Promise<Set<string>>
+	}
+	realtime.getSocketBySessionId = (id) => (id === session.id ? socket : null)
+	realtime.stateSnapshot.sessions[session.id] = session
+	return { realtime, session, socket, sent, closed }
+}
 
 test('package realtime session closes open sockets without running hooks once the owner is suspended', async () => {
 	await ensureUsersTestSchema({

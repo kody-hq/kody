@@ -1,5 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { shouldStoreArtifactBlobAsLatin1 } from '#universal/package-file-media.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
@@ -82,6 +83,8 @@ type PublishWorkStagingManifest = {
 	version: 'publish-files-v1'
 	chunkCount: number
 	kodyIgnoredDeclarationFiles: Array<string>
+	/** Optional locator for a single unambiguous, unsplit package.json. */
+	packageJson?: { path: string; chunk: number; sha256: string }
 }
 
 function publishWorkChunkKey(stagingKey: string, index: number) {
@@ -155,7 +158,12 @@ export async function stagePublishWorkFiles(input: {
 		batch = []
 		batchBytes = 2
 	}
-	for (const path of Object.keys(input.tree.files)) {
+	const paths = Object.keys(input.tree.files)
+	const manifests = paths.filter((path) =>
+		/(^|\/)package\.json$/.test(normalizeRepoWorkspacePath(path)),
+	)
+	let located: { path: string; chunk: number; entry: string } | undefined
+	for (const path of paths) {
 		const content = input.tree.files[path]!
 		for (
 			let start = 0;
@@ -172,17 +180,36 @@ export async function stagePublishWorkFiles(input: {
 			if (batchBytes + entryBytes > stagedBatchMaxBytes && batch.length) {
 				await flush()
 			}
+			if (
+				manifests.length === 1 &&
+				manifests[0] === path &&
+				start === 0 &&
+				end >= content.length
+			) {
+				located = { path, chunk: chunkCount, entry }
+			}
 			batch.push(entry)
 			batchBytes += entryBytes
 		}
 	}
 	if (batch.length) await flush()
+	// Index the existing entry after flushing. No additional KV writes or
+	// copies of the manifest body, and older readers see the original tree.
+	const packageJson =
+		located && chunkCount > 1
+			? {
+					path: located.path,
+					chunk: located.chunk,
+					sha256: await sha256Hex(located.entry),
+				}
+			: undefined
 	await input.kv.put(
 		stagingKey,
 		JSON.stringify({
 			version: 'publish-files-v1',
 			chunkCount,
 			kodyIgnoredDeclarationFiles: input.tree.kodyIgnoredDeclarationFiles,
+			packageJson,
 		} satisfies PublishWorkStagingManifest),
 		options,
 	)
@@ -192,20 +219,49 @@ export async function stagePublishWorkFiles(input: {
 export async function loadStagedPublishWorkFiles(input: {
 	kv: KVNamespace
 	stagingKey: string
+	/** Only for steps that consume the declared manifest and no source files. */
+	onlyManifestPath?: string
 }): Promise<PublishWorkTree | null> {
 	const manifest = await readPublishWorkStagingManifest(
 		input.kv,
 		input.stagingKey,
 	)
 	if (!manifest) return null
+	const located =
+		input.onlyManifestPath &&
+		manifest.packageJson?.path === input.onlyManifestPath
+			? manifest.packageJson
+			: undefined
 	const files: Record<string, string> = Object.create(null)
 	let parts: Array<string> = []
 	for (let index = 0; index < manifest.chunkCount; index++) {
+		const key = publishWorkChunkKey(input.stagingKey, index)
+		if (located && index !== located.chunk) {
+			// Staging chunks can expire before the manifest. Keep the presence
+			// check, but don't JSON-decode or reassemble unrelated assets.
+			const stream = await input.kv.get(key, 'stream')
+			if (!stream) return null
+			await stream.cancel()
+			continue
+		}
 		const chunk = await input.kv.get<Array<[string, string, boolean]>>(
-			publishWorkChunkKey(input.stagingKey, index),
+			key,
 			'json',
 		)
 		if (!chunk) return null
+		if (located) {
+			const matches = chunk.filter(([path]) => path === located.path)
+			const entry = matches[0]
+			if (
+				matches.length !== 1 ||
+				!entry ||
+				!entry[2] ||
+				(await sha256Hex(JSON.stringify(entry))) !== located.sha256
+			)
+				return null
+			files[located.path] = entry[1]
+			continue
+		}
 		for (const [path, part, last] of chunk) {
 			parts.push(part)
 			if (last) {
@@ -214,7 +270,7 @@ export async function loadStagedPublishWorkFiles(input: {
 			}
 		}
 	}
-	return parts.length
+	return parts.length || (located && !Object.hasOwn(files, located.path))
 		? null
 		: {
 				files,
@@ -717,7 +773,7 @@ export function createInlinePublishHeavyWork(input: {
  */
 const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 	checks: null,
-	notices: 'credentials',
+	notices: 'notices',
 	approval: 'package-checks',
 	'check-approval': 'package-checks',
 	'write-snapshot': 'source-snapshot',
@@ -822,9 +878,16 @@ export async function runStagedPublishWorkStep(input: {
 		)
 	}
 	await input.onStep?.('staging')
+	// Notices inspect declared slots and mount aliases. The stamp also
+	// resolves dependency pins. Credential needs and approvals still scan
+	// source, and must always get the entire staged tree.
+	const { request } = input
 	const tree = await loadStagedPublishWorkFiles({
 		kv: input.env.BUNDLE_ARTIFACTS_KV,
-		stagingKey: input.request.stagingKey,
+		stagingKey: request.stagingKey,
+		...(request.op === 'notices' || request.op === 'store-credential-stamp'
+			? { onlyManifestPath: request.input.source.manifest_path }
+			: {}),
 	})
 	if (!tree) {
 		throw new Error(
@@ -959,16 +1022,20 @@ export function createIsolatedPublishWorkRunner(
 				)) as PublishWorkResult<typeof request.op>
 			} catch (error) {
 				if (!isResourceLimitReset(error)) throw error
-				// Nothing recorded: the reset came before the step's own first
-				// marker (loading the staged tree, for checks).
 				// A reset stub stays broken; a new stub for the same id reaches the
-				// restarted instance and the step it recorded.
+				// restarted instance. A missing marker cannot prove that staging
+				// finished. Older isolates used 'credentials' for notices too.
+				const recorded = await readLastCheckStep(stubFor(stubId))
 				const step =
-					(await readLastCheckStep(stubFor(stubId))) ??
-					publishWorkOpSteps[request.op] ??
-					'staging'
+					recorded === 'credentials' && request.op === 'notices'
+						? 'notices'
+						: recorded
 				const sizeHints =
-					step === 'staging' || step === 'source-snapshot'
+					!step ||
+					step === 'staging' ||
+					step === 'source-snapshot' ||
+					step === 'notices' ||
+					step === 'credentials'
 						? null
 						: await stagedPublishSizeHints({ kv, request })
 				if (request.op === 'checks') {

@@ -33,8 +33,6 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminCredentialNeedsRolloutDisable',
 	'adminCredentialNeedsRolloutStatus',
 	'adminCredentialPathSegmentImpact',
-	'adminCredentialStampBackfill',
-	'adminCredentialStampMigrate',
 	'adminCredentialTransfer',
 	'adminCreditEligibilitySet',
 	'adminCreditGrant',

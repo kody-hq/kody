@@ -175,8 +175,8 @@ public themselves when `evaluateSelfPublish`
   capability fingerprint;
 - the caller has `package:publish` on the package.
 
-It does not wait on the `credential-need-enforcement` flag. See the credential
-guard below for what happens before the owner reviews a change.
+See the credential guard below for what happens before the owner reviews a
+change.
 
 It is evaluated in three places, all through `attemptSelfPublish`: when
 `packageUpdate` sets `internet_visible: true` (again on every re-toggle), when

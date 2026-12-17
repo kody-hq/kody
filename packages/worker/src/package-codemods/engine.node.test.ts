@@ -913,43 +913,20 @@ test('omitted continuation filters keep a canary fleet apply on the stored packa
 	expect(continued.nextCursor).toBeNull()
 })
 
-test('credential-need enforcement scope keeps a fleet run off unshared personal packages', async () => {
+test('a run with a retired fleet scope cannot resume on a wider package set', async () => {
 	setupMocks()
 	const { env } = createEnv()
+	mocks.listSavedPackagesPage.mockResolvedValue([])
+	const fleetStep = { initiatedByUserId: 'admin-1', scope: fleetScope }
+	const first = await step(env, fleetStep)
 	await env.APP_DB.prepare(
-		`INSERT INTO users (username, email, password_hash, stable_user_id)
-		VALUES ('solo', 'solo@example.com', 'hash', 'solo')`,
-	).run()
-	const fleet = [
-		savedPackage('pkg-a-solo', { userId: 'solo' }),
-		{
-			...savedPackage('pkg-b-public', { userId: 'solo' }),
-			isInternetVisible: true,
-		},
-		savedPackage('pkg-c-team', { userId: 'team-org' }),
-	]
-	mocks.listSavedPackagesPage.mockImplementation(
-		async (_db: D1Database, input: { afterId: string | null }) =>
-			fleet.filter(
-				(pkg) =>
-					input.afterId == null || pkg.id.localeCompare(input.afterId) > 0,
-			),
+		'UPDATE package_codemod_runs SET filters_json = ? WHERE id = ?',
 	)
-	mockSourcesByIdWith(cleanFiles)
-
-	const result = await step(env, {
-		initiatedByUserId: 'admin-1',
-		scope: fleetScope,
-		filters: { scope: 'credential-need-enforcement' },
-	})
-	expect(result.items.map((item) => item.packageId)).toEqual([
-		'pkg-b-public',
-		'pkg-c-team',
-	])
-	const run = await getPackageCodemodRunById(env.APP_DB, result.runId)
-	expect(JSON.parse(run!.filtersJson)).toEqual({
-		scope: 'credential-need-enforcement',
-	})
+		.bind(JSON.stringify({ scope: 'retired-scope' }), first.runId)
+		.run()
+	await expect(step(env, { ...fleetStep, runId: first.runId })).rejects.toThrow(
+		'This run uses a retired fleet filter.',
+	)
 })
 
 test('package codemod revert page ceiling and user-scoped SQL filter for sparse ownership', async () => {

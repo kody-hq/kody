@@ -12644,11 +12644,6 @@ export const capabilityManifest = {
 											"type": "string",
 											"minLength": 1
 										}
-									},
-									"scope": {
-										"description": "Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages.",
-										"type": "string",
-										"const": "credential-need-enforcement"
 									}
 								},
 								"additionalProperties": false,
@@ -12894,7 +12889,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageCodemodScanInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
+					"inputTypeDefinition": "type AdminPackageCodemodScanInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n}\n}",
 					"outputTypeDefinition": "type AdminPackageCodemodScanOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
@@ -12978,11 +12973,6 @@ export const capabilityManifest = {
 											"type": "string",
 											"minLength": 1
 										}
-									},
-									"scope": {
-										"description": "Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages.",
-										"type": "string",
-										"const": "credential-need-enforcement"
 									}
 								},
 								"additionalProperties": false,
@@ -13228,7 +13218,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageCodemodDryRunInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
+					"inputTypeDefinition": "type AdminPackageCodemodDryRunInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n}\n}",
 					"outputTypeDefinition": "type AdminPackageCodemodDryRunOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
@@ -13312,11 +13302,6 @@ export const capabilityManifest = {
 											"type": "string",
 											"minLength": 1
 										}
-									},
-									"scope": {
-										"description": "Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages.",
-										"type": "string",
-										"const": "credential-need-enforcement"
 									}
 								},
 								"additionalProperties": false,
@@ -13562,7 +13547,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageCodemodApplyInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
+					"inputTypeDefinition": "type AdminPackageCodemodApplyInput = {\n\t/** Registered package codemod id. */\n\tcodemodId: string\n\t/** Optional saved package ids to limit the run (same as filters.packageIds). A continuation inherits the run's ids; different ids are rejected, so omit runId and cursor to start a new run for other packages. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages to process in this step. Scan: default 20, max 50. Dry-run, apply, and revert are check-heavy: default 5, max 10 (higher values are clamped). One apply/dry-run/revert page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n}\n}",
 					"outputTypeDefinition": "type AdminPackageCodemodApplyOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
@@ -13638,11 +13623,6 @@ export const capabilityManifest = {
 											"type": "string",
 											"minLength": 1
 										}
-									},
-									"scope": {
-										"description": "Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages.",
-										"type": "string",
-										"const": "credential-need-enforcement"
 									}
 								},
 								"additionalProperties": false,
@@ -13888,7 +13868,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminPackageCodemodRevertInput = {\n\t/** Prior apply run id whose applied items should be reverted. */\n\trevertOfRunId: string\n\t/** Existing revert run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max items to revert in this step (default 5, max 10). Reverts republish packages: one page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n\t/** Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages. */\n\tscope?: \"credential-need-enforcement\"\n}\n}",
+					"inputTypeDefinition": "type AdminPackageCodemodRevertInput = {\n\t/** Prior apply run id whose applied items should be reverted. */\n\trevertOfRunId: string\n\t/** Existing revert run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max items to revert in this step (default 5, max 10). Reverts republish packages: one page per execute or workflow sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\t/** Optional user ids to canary or limit a fleet run. */\n\tuserIds?: Array<string>\n\t/** Optional saved package ids to limit a fleet run. */\n\tpackageIds?: Array<string>\n\t/** Optional saved package ids to record as needs_manual (operator excluded) instead of processing. */\n\texcludePackageIds?: Array<string>\n}\n}",
 					"outputTypeDefinition": "type AdminPackageCodemodRevertOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
@@ -20774,795 +20754,6 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminCredentialBackfillInput = {\n\t/** A complete adminCredentialInventoryScan run. */\n\trunId: string\n\t/** When true (default), count the writes without making them. */\n\tdryRun?: boolean\n\t/** Package ids the run failed to scan that you accept may use credentials the run never saw. An apply with failed packages proceeds only when this lists exactly those packages (see the scan report failures). */\n\tacknowledgedFailedPackageIds?: Array<string>\n}",
 					"outputTypeDefinition": "type AdminCredentialBackfillOutput = {\n\trunId: string\n\tdryRun: boolean\n\tcounts: {\n\t/** Packages the run could not scan. An apply refuses while any remain unless acknowledgedFailedPackageIds lists exactly those packages. */\n\tfailedPackages: number\n\t/** Credential ids the run attributed usage to. */\n\tcredentials: number\n\tmissingRows: number\n\tprovider: {\n\twrite: number\n\talreadySet: number\n\tnone: number\n\tconflicting: number\n\tinvalid: number\n}\n\tinject: {\n\twrite: number\n\theader: number\n\tquery: number\n\talreadySet: number\n\tdefault: number\n\tmixed: number\n\tunsupported: number\n\tunused: number\n}\n}\n\twrittenRows: number\n}"
-				},
-				{
-					"name": "adminCredentialStampBackfill",
-					"domain": "admin",
-					"description": "Scan published packages for missing credential stamps (#3836 phase 2). dryRun defaults true; false restamps seal-ready packages in place without content changes. One page per execute/sandbox. Resume with the returned nextCursor until null — a filtered scan can return empty outcomes with a non-null nextCursor after exhausting the underlying page budget, so keep paging until nextCursor is null. dryRun default is true (scan only); set dryRun false to restamp seal-ready packages at the current published commit with no content change. Packages that need safe conversion first: run adminCredentialStampMigrate (codemod 0015-convert-credential-stamps) dryRun→apply, then this backfill. Packages that only need descriptions: adminPackageCodemodApply with codemodId 0014-seal-credential-stamps. Packages still reported unconvertible stay on the publish gate (long-term); do not email owners. Packages reported deferred_scan_budget hit the known Durable Object CPU blowup on large prebuilt client assets (e.g. world-builder public/client/main.js) — retry after the publish-seal CPU fix is live; do not treat them as unconvertible. Continue even on empty pages. needs_manifest: run adminPackageCodemodApply with 0014-seal-credential-stamps for missing descriptions. Convert eligible packages with adminCredentialStampMigrate (0015-convert-credential-stamps), dry run then apply, before backfilling. Unconvertible stays gated: convert with an agent and notify the maintainer, not owners. deferred_scan_budget indicates the publish-seal CPU issue on large assets; retry after the fix, not as unconvertible.",
-					"keywords": [
-						"admin",
-						"credential",
-						"stamp",
-						"credentials",
-						"backfill",
-						"fleet",
-						"published",
-						"3836",
-						"rescan",
-						"restamp"
-					],
-					"readOnly": false,
-					"idempotent": false,
-					"destructive": true,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"description": "When true (default), report stamp presence and seal readiness without writing. Set false to store stamps for seal-ready packages missing a KV stamp at the current published commit.",
-								"type": "boolean"
-							},
-							"cursor": {
-								"description": "Resume after this saved_packages.id from a prior nextCursor. Omit to start from the beginning.",
-								"type": "string",
-								"minLength": 1
-							},
-							"limit": {
-								"description": "Packages to inspect this step. dryRun default 50 (max 200); apply default 5 (max 10).",
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 200
-							},
-							"packageIds": {
-								"description": "Optional canary: only these saved package ids.",
-								"minItems": 1,
-								"maxItems": 90,
-								"type": "array",
-								"items": {
-									"type": "string",
-									"minLength": 1
-								}
-							},
-							"ownerUserIds": {
-								"description": "Optional canary: only these package owner org/user ids.",
-								"minItems": 1,
-								"maxItems": 90,
-								"type": "array",
-								"items": {
-									"type": "string",
-									"minLength": 1
-								}
-							},
-							"sourceIds": {
-								"description": "Optional canary: only these entity_sources ids.",
-								"minItems": 1,
-								"maxItems": 90,
-								"type": "array",
-								"items": {
-									"type": "string",
-									"minLength": 1
-								}
-							}
-						},
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"type": "boolean"
-							},
-							"scannedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"publishedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"stampedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"missingStampPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"needsManifestPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"unconvertiblePackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"deferredScanBudgetPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991,
-								"description": "Packages that hit Durable Object CPU / isolate-reset while scanning (known large-asset seal bug). Not unconvertible; do not stop-and-notify."
-							},
-							"restampedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"failedPackages": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"skippedUnpublished": {
-								"type": "integer",
-								"minimum": 0,
-								"maximum": 9007199254740991
-							},
-							"nextCursor": {
-								"description": "Resume cursor (saved_packages.id). May be non-null even when outcomes is empty if filters skipped a full underlying scan budget; keep paging until null.",
-								"type": [
-									"string",
-									"null"
-								]
-							},
-							"outcomes": {
-								"type": "array",
-								"items": {
-									"oneOf": [
-										{
-											"type": "object",
-											"properties": {
-												"packageId": {
-													"type": "string"
-												},
-												"ownerUserId": {
-													"type": "string"
-												},
-												"packageName": {
-													"type": "string"
-												},
-												"kodyId": {
-													"type": "string"
-												},
-												"sourceId": {
-													"type": "string"
-												},
-												"publishedCommit": {
-													"type": "string"
-												},
-												"stampKeyCount": {
-													"type": "integer",
-													"minimum": 0,
-													"maximum": 9007199254740991
-												},
-												"outcome": {
-													"type": "string",
-													"enum": [
-														"stamped",
-														"would_restamp",
-														"restamped",
-														"needs_manifest"
-													]
-												}
-											},
-											"required": [
-												"packageId",
-												"ownerUserId",
-												"packageName",
-												"kodyId",
-												"sourceId",
-												"publishedCommit",
-												"stampKeyCount",
-												"outcome"
-											],
-											"additionalProperties": false
-										},
-										{
-											"type": "object",
-											"properties": {
-												"packageId": {
-													"type": "string"
-												},
-												"ownerUserId": {
-													"type": "string"
-												},
-												"packageName": {
-													"type": "string"
-												},
-												"kodyId": {
-													"type": "string"
-												},
-												"sourceId": {
-													"type": "string"
-												},
-												"publishedCommit": {
-													"type": "string"
-												},
-												"stampKeyCount": {
-													"type": "integer",
-													"minimum": 0,
-													"maximum": 9007199254740991
-												},
-												"outcome": {
-													"type": "string",
-													"const": "unconvertible"
-												},
-												"blockingFailureCodes": {
-													"type": "array",
-													"items": {
-														"type": "string",
-														"enum": [
-															"non_literal",
-															"unstampable_pattern",
-															"server_eval",
-															"missing_description",
-															"invalid_key",
-															"credential_named"
-														]
-													}
-												},
-												"blockingFailures": {
-													"type": "array",
-													"items": {
-														"type": "object",
-														"properties": {
-															"code": {
-																"type": "string",
-																"enum": [
-																	"non_literal",
-																	"unstampable_pattern",
-																	"server_eval",
-																	"missing_description",
-																	"invalid_key",
-																	"credential_named"
-																]
-															},
-															"message": {
-																"type": "string"
-															},
-															"path": {
-																"type": "string"
-															}
-														},
-														"required": [
-															"code",
-															"message"
-														],
-														"additionalProperties": false
-													},
-													"description": "Up to 3 sampled blocking stamp-gate failures (one per distinct code first, messages truncated) for false-positive sampling before stop-and-notify. Full codes are in blockingFailureCodes."
-												}
-											},
-											"required": [
-												"packageId",
-												"ownerUserId",
-												"packageName",
-												"kodyId",
-												"sourceId",
-												"publishedCommit",
-												"stampKeyCount",
-												"outcome",
-												"blockingFailureCodes",
-												"blockingFailures"
-											],
-											"additionalProperties": false
-										},
-										{
-											"type": "object",
-											"properties": {
-												"packageId": {
-													"type": "string"
-												},
-												"ownerUserId": {
-													"type": "string"
-												},
-												"packageName": {
-													"type": "string"
-												},
-												"kodyId": {
-													"type": "string"
-												},
-												"sourceId": {
-													"type": "string"
-												},
-												"publishedCommit": {
-													"type": "null"
-												},
-												"stampKeyCount": {
-													"type": "integer",
-													"minimum": 0,
-													"maximum": 9007199254740991
-												},
-												"outcome": {
-													"type": "string",
-													"const": "skipped_unpublished"
-												}
-											},
-											"required": [
-												"packageId",
-												"ownerUserId",
-												"packageName",
-												"kodyId",
-												"sourceId",
-												"publishedCommit",
-												"stampKeyCount",
-												"outcome"
-											],
-											"additionalProperties": false
-										},
-										{
-											"type": "object",
-											"properties": {
-												"packageId": {
-													"type": "string"
-												},
-												"ownerUserId": {
-													"type": "string"
-												},
-												"packageName": {
-													"type": "string"
-												},
-												"kodyId": {
-													"type": "string"
-												},
-												"sourceId": {
-													"type": "string"
-												},
-												"publishedCommit": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"stampKeyCount": {
-													"type": "integer",
-													"minimum": 0,
-													"maximum": 9007199254740991
-												},
-												"outcome": {
-													"type": "string",
-													"const": "deferred_scan_budget"
-												},
-												"error": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"packageId",
-												"ownerUserId",
-												"packageName",
-												"kodyId",
-												"sourceId",
-												"publishedCommit",
-												"stampKeyCount",
-												"outcome",
-												"error"
-											],
-											"additionalProperties": false
-										},
-										{
-											"type": "object",
-											"properties": {
-												"packageId": {
-													"type": "string"
-												},
-												"ownerUserId": {
-													"type": "string"
-												},
-												"packageName": {
-													"type": "string"
-												},
-												"kodyId": {
-													"type": "string"
-												},
-												"sourceId": {
-													"type": "string"
-												},
-												"publishedCommit": {
-													"type": [
-														"string",
-														"null"
-													]
-												},
-												"stampKeyCount": {
-													"type": "integer",
-													"minimum": 0,
-													"maximum": 9007199254740991
-												},
-												"outcome": {
-													"type": "string",
-													"const": "failed"
-												},
-												"error": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"packageId",
-												"ownerUserId",
-												"packageName",
-												"kodyId",
-												"sourceId",
-												"publishedCommit",
-												"stampKeyCount",
-												"outcome",
-												"error"
-											],
-											"additionalProperties": false
-										}
-									]
-								}
-							},
-							"unconvertibleFailureCodes": {
-								"type": "array",
-								"items": {
-									"type": "string",
-									"enum": [
-										"non_literal",
-										"unstampable_pattern",
-										"server_eval",
-										"missing_description",
-										"invalid_key",
-										"credential_named"
-									]
-								},
-								"description": "Distinct blocking stamp-gate failure codes seen on unconvertible packages this page (issue #3836 phase 2 stop-and-notify input)."
-							}
-						},
-						"required": [
-							"dryRun",
-							"scannedPackages",
-							"publishedPackages",
-							"stampedPackages",
-							"missingStampPackages",
-							"needsManifestPackages",
-							"unconvertiblePackages",
-							"deferredScanBudgetPackages",
-							"restampedPackages",
-							"failedPackages",
-							"skippedUnpublished",
-							"nextCursor",
-							"outcomes",
-							"unconvertibleFailureCodes"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminCredentialStampBackfillInput = {\n\t/** When true (default), report stamp presence and seal readiness without writing. Set false to store stamps for seal-ready packages missing a KV stamp at the current published commit. */\n\tdryRun?: boolean\n\t/** Resume after this saved_packages.id from a prior nextCursor. Omit to start from the beginning. */\n\tcursor?: string\n\t/** Packages to inspect this step. dryRun default 50 (max 200); apply default 5 (max 10). */\n\tlimit?: number\n\t/** Optional canary: only these saved package ids. */\n\tpackageIds?: Array<string>\n\t/** Optional canary: only these package owner org/user ids. */\n\townerUserIds?: Array<string>\n\t/** Optional canary: only these entity_sources ids. */\n\tsourceIds?: Array<string>\n}",
-					"outputTypeDefinition": "type AdminCredentialStampBackfillOutput = {\n\tdryRun: boolean\n\tscannedPackages: number\n\tpublishedPackages: number\n\tstampedPackages: number\n\tmissingStampPackages: number\n\tneedsManifestPackages: number\n\tunconvertiblePackages: number\n\t/** Packages that hit Durable Object CPU / isolate-reset while scanning (known large-asset seal bug). Not unconvertible; do not stop-and-notify. */\n\tdeferredScanBudgetPackages: number\n\trestampedPackages: number\n\tfailedPackages: number\n\tskippedUnpublished: number\n\t/** Resume cursor (saved_packages.id). May be non-null even when outcomes is empty if filters skipped a full underlying scan budget; keep paging until null. */\n\tnextCursor: string | null\n\toutcomes: Array<{\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: string\n\tstampKeyCount: number\n\toutcome: \"stamped\" | \"would_restamp\" | \"restamped\" | \"needs_manifest\"\n} | {\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: string\n\tstampKeyCount: number\n\toutcome: \"unconvertible\"\n\tblockingFailureCodes: Array<\"non_literal\" | \"unstampable_pattern\" | \"server_eval\" | \"missing_description\" | \"invalid_key\" | \"credential_named\">\n\t/** Up to 3 sampled blocking stamp-gate failures (one per distinct code first, messages truncated) for false-positive sampling before stop-and-notify. Full codes are in blockingFailureCodes. */\n\tblockingFailures: Array<{\n\tcode: \"non_literal\" | \"unstampable_pattern\" | \"server_eval\" | \"missing_description\" | \"invalid_key\" | \"credential_named\"\n\tmessage: string\n\tpath?: string\n}>\n} | {\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: null\n\tstampKeyCount: number\n\toutcome: \"skipped_unpublished\"\n} | {\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: string | null\n\tstampKeyCount: number\n\toutcome: \"deferred_scan_budget\"\n\terror: string\n} | {\n\tpackageId: string\n\townerUserId: string\n\tpackageName: string\n\tkodyId: string\n\tsourceId: string\n\tpublishedCommit: string | null\n\tstampKeyCount: number\n\toutcome: \"failed\"\n\terror: string\n}>\n\t/** Distinct blocking stamp-gate failure codes seen on unconvertible packages this page (issue #3836 phase 2 stop-and-notify input). */\n\tunconvertibleFailureCodes: Array<\"non_literal\" | \"unstampable_pattern\" | \"server_eval\" | \"missing_description\" | \"invalid_key\" | \"credential_named\">\n}"
-				},
-				{
-					"name": "adminCredentialStampMigrate",
-					"domain": "admin",
-					"description": "Run 0015-convert-credential-stamps (#3836) to add allowlisted bare dependencies and seal inferred kody.credentials. dryRun defaults true (transform/check); false republishes. Leaves |scope= placeholders and runtime enforcement unchanged. Skips maintainer holdouts and unconvertible packages. No owner notifications or credential values; preserves job/trigger enablements. One page per execute/sandbox. Resume with the returned runId and nextCursor until null. dryRun default is true (transform + publish checks only); set dryRun false to republish converted trees. Codemod 0015-convert-credential-stamps skips Kent holdouts (`@kentcdodds/raycast`, `@kentcdodds/oauth-integration-health`) and anything still unconvertible; it never emails or notifies package owners, never creates credential values, and preserves job/trigger enablements via the existing republish path. After apply pages complete, run adminCredentialStampBackfill dryRun→false to stamp seal-ready packages. Paged: one page per execute or workflow sandbox (default limit 5). When nextCursor is set, start a new execute or workflows.create with that runId and cursor — do not loop pages in the same sandbox. With nextCursor, use a new execute or workflows.create with runId and cursor; do not loop in one sandbox. After apply, use adminCredentialStampBackfill with dryRun false.",
-					"keywords": [
-						"admin",
-						"credential",
-						"stamp",
-						"credentials",
-						"migrate",
-						"conversion",
-						"fleet",
-						"3836",
-						"codemod",
-						"0015"
-					],
-					"readOnly": false,
-					"idempotent": false,
-					"destructive": true,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"dryRun": {
-								"description": "When true (default), dry-run the conversion codemod without writing. Set false to apply: republish converted published trees that stay seal-ready after transform + checks.",
-								"type": "boolean"
-							},
-							"packageIds": {
-								"description": "Optional canary: only these saved package ids.",
-								"minItems": 1,
-								"maxItems": 90,
-								"type": "array",
-								"items": {
-									"type": "string",
-									"minLength": 1
-								}
-							},
-							"runId": {
-								"description": "Existing run id to continue; required with cursor when paging.",
-								"type": "string",
-								"minLength": 1
-							},
-							"cursor": {
-								"description": "Opaque pagination cursor from a previous nextCursor value.",
-								"type": "string",
-								"minLength": 1
-							},
-							"limit": {
-								"description": "Max packages this step (default 5, max 10). One page per execute/sandbox.",
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 10
-							},
-							"filters": {
-								"description": "Optional fleet filters for canary or partial runs.",
-								"type": "object",
-								"properties": {
-									"userIds": {
-										"minItems": 1,
-										"maxItems": 90,
-										"type": "array",
-										"items": {
-											"type": "string",
-											"minLength": 1
-										}
-									},
-									"packageIds": {
-										"minItems": 1,
-										"maxItems": 90,
-										"type": "array",
-										"items": {
-											"type": "string",
-											"minLength": 1
-										}
-									}
-								},
-								"additionalProperties": false
-							}
-						},
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"runId": {
-								"type": "string",
-								"description": "Codemod run id; pass back when paging."
-							},
-							"codemodId": {
-								"type": "string"
-							},
-							"mode": {
-								"type": "string",
-								"enum": [
-									"scan",
-									"dry-run",
-									"apply",
-									"revert"
-								]
-							},
-							"items": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"itemId": {
-											"type": "string"
-										},
-										"userId": {
-											"type": "string"
-										},
-										"packageId": {
-											"type": "string"
-										},
-										"kodyId": {
-											"type": "string"
-										},
-										"status": {
-											"type": "string",
-											"enum": [
-												"detected",
-												"clean",
-												"dry_run_ok",
-												"dry_run_new_failures",
-												"needs_manual",
-												"skipped_drift",
-												"skipped_unpublished",
-												"skipped_opted_out",
-												"applied",
-												"proposed",
-												"declined",
-												"reverted",
-												"failed"
-											]
-										},
-										"changedPaths": {
-											"type": "array",
-											"items": {
-												"type": "string"
-											}
-										},
-										"findings": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"properties": {
-													"path": {
-														"type": [
-															"string",
-															"null"
-														]
-													},
-													"message": {
-														"type": "string"
-													}
-												},
-												"required": [
-													"path",
-													"message"
-												],
-												"additionalProperties": false
-											}
-										},
-										"beforeCommit": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"afterCommit": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"proposedCommit": {
-											"type": [
-												"string",
-												"null"
-											]
-										},
-										"checkSummary": {
-											"anyOf": [
-												{
-													"type": "object",
-													"properties": {
-														"ok": {
-															"type": "boolean"
-														},
-														"newFailures": {
-															"type": "array",
-															"items": {
-																"type": "string"
-															}
-														}
-													},
-													"required": [
-														"ok",
-														"newFailures"
-													],
-													"additionalProperties": false
-												},
-												{
-													"type": "null"
-												}
-											]
-										},
-										"error": {
-											"type": [
-												"string",
-												"null"
-											]
-										}
-									},
-									"required": [
-										"itemId",
-										"userId",
-										"packageId",
-										"kodyId",
-										"status",
-										"changedPaths",
-										"findings",
-										"beforeCommit",
-										"afterCommit",
-										"checkSummary",
-										"error"
-									],
-									"additionalProperties": false
-								}
-							},
-							"nextCursor": {
-								"description": "Opaque cursor for the next page, or null when this is the last page.",
-								"type": [
-									"string",
-									"null"
-								]
-							},
-							"summary": {
-								"type": "object",
-								"propertyNames": {
-									"type": "string",
-									"enum": [
-										"detected",
-										"clean",
-										"dry_run_ok",
-										"dry_run_new_failures",
-										"needs_manual",
-										"skipped_drift",
-										"skipped_unpublished",
-										"skipped_opted_out",
-										"applied",
-										"proposed",
-										"declined",
-										"reverted",
-										"failed"
-									]
-								},
-								"additionalProperties": {
-									"type": "integer",
-									"minimum": 0,
-									"maximum": 9007199254740991
-								}
-							},
-							"limit": {
-								"type": "integer",
-								"exclusiveMinimum": 0,
-								"maximum": 9007199254740991,
-								"description": "Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished."
-							},
-							"runSummary": {
-								"type": "object",
-								"propertyNames": {
-									"type": "string",
-									"enum": [
-										"detected",
-										"clean",
-										"dry_run_ok",
-										"dry_run_new_failures",
-										"needs_manual",
-										"skipped_drift",
-										"skipped_unpublished",
-										"skipped_opted_out",
-										"applied",
-										"proposed",
-										"declined",
-										"reverted",
-										"failed"
-									]
-								},
-								"additionalProperties": {
-									"type": "integer",
-									"minimum": 0,
-									"maximum": 9007199254740991
-								},
-								"description": "Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried."
-							},
-							"nextStep": {
-								"type": "string",
-								"description": "What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox."
-							}
-						},
-						"required": [
-							"runId",
-							"codemodId",
-							"mode",
-							"items",
-							"nextCursor",
-							"summary",
-							"limit",
-							"runSummary",
-							"nextStep"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminCredentialStampMigrateInput = {\n\t/** When true (default), dry-run the conversion codemod without writing. Set false to apply: republish converted published trees that stay seal-ready after transform + checks. */\n\tdryRun?: boolean\n\t/** Optional canary: only these saved package ids. */\n\tpackageIds?: Array<string>\n\t/** Existing run id to continue; required with cursor when paging. */\n\trunId?: string\n\t/** Opaque pagination cursor from a previous nextCursor value. */\n\tcursor?: string\n\t/** Max packages this step (default 5, max 10). One page per execute/sandbox. */\n\tlimit?: number\n\t/** Optional fleet filters for canary or partial runs. */\n\tfilters?: {\n\tuserIds?: Array<string>\n\tpackageIds?: Array<string>\n}\n}",
-					"outputTypeDefinition": "type AdminCredentialStampMigrateOutput = {\n\t/** Codemod run id; pass back when paging. */\n\trunId: string\n\tcodemodId: string\n\tmode: \"scan\" | \"dry-run\" | \"apply\" | \"revert\"\n\titems: Array<{\n\titemId: string\n\tuserId: string\n\tpackageId: string\n\tkodyId: string\n\tstatus: \"detected\" | \"clean\" | \"dry_run_ok\" | \"dry_run_new_failures\" | \"needs_manual\" | \"skipped_drift\" | \"skipped_unpublished\" | \"skipped_opted_out\" | \"applied\" | \"proposed\" | \"declined\" | \"reverted\" | \"failed\"\n\tchangedPaths: Array<string>\n\tfindings: Array<{\n\tpath: string | null\n\tmessage: string\n}>\n\tbeforeCommit: string | null\n\tafterCommit: string | null\n\tproposedCommit?: string | null\n\tcheckSummary: {\n\tok: boolean\n\tnewFailures: Array<string>\n} | null\n\terror: string | null\n}>\n\t/** Opaque cursor for the next page, or null when this is the last page. */\n\tnextCursor: string | null\n\tsummary: Record<string, number>\n\t/** Page size this step used. After a step on this run ran out of CPU or memory, the next step halves it, then each finished step doubles it back toward the requested limit. A scan, dry-run, or apply step also stops early at its time or source-size budget and returns nextCursor at the last package it finished. */\n\tlimit: number\n\t/** Item counts by status for the whole run so far. On the page with nextCursor null this is the exact run total, even when some pages were retried. */\n\trunSummary: Record<string, number>\n\t/** What to do with nextCursor. Dry-run, apply, and revert continue in a new execute or workflow sandbox. */\n\tnextStep: string\n}"
 				},
 				{
 					"name": "adminJobOwnerEnablementBackfill",
@@ -74771,6 +73962,25 @@ export const capabilityManifest = {
 																		"properties": {
 																			"kind": {
 																				"type": "string",
+																				"const": "path"
+																			},
+																			"credentialId": {
+																				"type": "string",
+																				"minLength": 1,
+																				"maxLength": 100
+																			}
+																		},
+																		"required": [
+																			"kind",
+																			"credentialId"
+																		],
+																		"additionalProperties": false
+																	},
+																	{
+																		"type": "object",
+																		"properties": {
+																			"kind": {
+																				"type": "string",
 																				"const": "body"
 																			},
 																			"credentialId": {
@@ -75488,7 +74698,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type PackageGetInput = {\n\tpackage_id: string\n}",
-					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Upstream commit this fork last absorbed. Starts as the fork-time snapshot and moves on publish with absorbed_upstream_commit, or when the owner merges the resulting merge request for a locked package. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward. */\n\tkody_commit?: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n\t/** The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet. */\n\tserving_commit: string | null\n\t/** A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package. */\n\theld_commit: string | null\n\t/** Owner page that approves held_commit. Null when held_commit is null. */\n\tapproval_url: string | null\n\t/** Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as. */\n\tapp_runs_as_warning?: string\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Legacy publisher alias, returned only for stored credential needs that still use it. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n\t/** Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values. */\n\tnearMisses: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string | null\n\treason: \"no_provider\" | \"provider_mismatch\" | \"kind_mismatch\"\n\t/** Why it did not match and the exact fix. */\n\thint: string\n}>\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Deprecated compatibility field. Always true; credential supplier behavior is enabled for all packages. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
+					"outputTypeDefinition": "type PackageGetOutput = {\n\tpackage_id: string\n\t/** Package name leaf (same value as `slug`). Kept as a compatibility alias; prefer `slug` or `name`. */\n\tkody_id: string\n\t/** Package name leaf (the path segment after the scope). Same value as `kody_id`. */\n\tslug: string\n\tname: string\n\tdescription: string\n\ttags: Array<string>\n\thas_app: boolean\n\thidden: boolean\n\t/** Repo visibility / forkable. Public means default-branch HEAD is world-readable and forkable and the package appears on /community. Private is owner-only. Independent of internet_visible. */\n\tvisibility: \"public\" | \"private\"\n\t/** When true, the hosted package app may be served on the public internet after capability approval. Independent of visibility/forkable. Defaults false. */\n\tinternet_visible: boolean\n\t/** Owner opt-in for app packages: when true, browser visitors to the package page (/@owner/leaf) are sent to the hosted app with a temporary redirect. People who can manage the package still see the page, and ?stay shows it to anyone allowed to see it. For a private package whose app is internet-visible, logged-out visitors are redirected to the app without seeing package details. Agents and API, MCP, and CLI reads are unaffected. Requires an app (package.json kody.app). Defaults false. */\n\tredirect_page_to_app: boolean\n\t/** When set, the default branch is protected. Push a topic branch and open a merge request for the owner to merge on the website. Agents need package:publish to lock via packageUpdate (`changes.locked: true`). Unlocking is website-only. Do not abbreviate commit values. */\n\tlocked_at: string | null\n\tsource_id: string\n\tcreated_at: string\n\tupdated_at: string\n\t/** Catalog entry id this package was forked from, or null for a self-authored package. */\n\tsource_listing_id: string | null\n\t/** Whether the source catalog entry currently resolves to an active public package, or null for a self-authored package. */\n\tlisting_current: boolean | null\n\t/** Original public package name leaf recorded when this package was forked, or null for a self-authored package. */\n\tlisting_kody_id: string | null\n\t/** Current source listing package name when the listing is active, or null when this package is self-authored or the listing is gone. */\n\tlisting_name: string | null\n\t/** Upstream commit this fork last absorbed. Starts as the fork-time snapshot and moves on publish with absorbed_upstream_commit, or when the owner merges the resulting merge request for a locked package. */\n\torigin_commit: string | null\n\t/** Current pinned commit of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_pinned_commit: string | null\n\t/** Last community publish time of the source listing, or null when this package is self-authored or the listing is gone. */\n\tlisting_published_at: string | null\n\t/** True only when this community fork is outdated: the listing pin is not an ancestor of the fork tip. Null for a self-authored package. Otherwise false. */\n\tlisting_ahead: boolean | null\n\t/** Where the published version was built: Kody cloud, the publisher's CLI (--build local), or one of their execution contexts (--build context). */\n\tbuild_origin?: {\n\torigin: \"cloud\" | \"cli\" | \"context\"\n\tcontext_name: string | null\n}\n\t/** Informational record of the stored artifacts of the published commit: where each was built (Kody cloud, the publisher's CLI, or one of their execution contexts) and a SHA-256 of its modules. Null fields mean the artifact was stored before this was recorded. Kody does not check that an uploaded build was compiled from the pushed source, and nothing uses this record to allow or refuse a publish or a listing. */\n\tprovenance?: {\n\tcommit: string\n\tartifacts: Array<{\n\tkind: string\n\tname: string | null\n\tentry_point: string\n\tbuilt_in: \"cloud\" | \"cli\" | \"context\" | null\n\tcontext_name: string | null\n\tbundle_sha256: string | null\n}>\n}\n\t/** Latest commit whose publish completed and was not held for approval. Never the held commit: while a publish is held this is the serving commit. Null when nothing has been published yet. */\n\tpublished_commit: string | null\n\t/** Set when Kody, not the owner, wrote the published commit (a platform codemod). A clone made before then does not have it, so fetch and merge it before the next push or the push is not a fast-forward. */\n\tkody_commit?: {\n\tcommit: string\n\tcodemod_id: string\n\twritten_at: string\n\tmessage: string\n} | null\n\t/** The commit that is live: what apps, exports, jobs, and subscriptions run right now. It trails published_commit only while a new publish is still building. Null when nothing serves yet. */\n\tserving_commit: string | null\n\t/** A commit that is built but held for capability approval. It serves nobody until the owner approves it at approval_url. Null when nothing is held, and for callers who cannot edit this package. */\n\theld_commit: string | null\n\t/** Owner page that approves held_commit. Null when held_commit is null. */\n\tapproval_url: string | null\n\t/** Present when the package has an app that has no one to run as: its server-side Kody calls that act as the publisher fail until it is published again by the person the app should act as. */\n\tapp_runs_as_warning?: string\n\texports: Array<{\n\t/** Package export subpath from package.json exports. */\n\tsubpath: string\n\t/** Ready-to-use kody: import specifier for this export. */\n\timport_specifier: string\n\t/** Package-relative runtime source path for this export. */\n\truntime_target: string | null\n\t/** Package-relative types source path for this export, when declared. */\n\ttypes_path: string | null\n\t/** Export description parsed from JSDoc when available. */\n\tdescription: string | null\n\t/** Primary export type signature parsed from source when available. Null when the export has more than one callable function; use `functions` in that case. */\n\ttype_definition: string | null\n\t/** Callable functions extracted from this export. Namespace modules that export several helpers list each one here. */\n\tfunctions: Array<{\n\t/** Exported function name. Default exports use the name \"default\". */\n\tname: string\n\t/** Function JSDoc description when available. */\n\tdescription: string | null\n\t/** Function type signature parsed from source when available. */\n\ttype_definition: string | null\n}>\n\t/** Type, interface, enum, and `typeof` const definitions referenced by this export's callable functions. */\n\treferenced_types: Array<{\n\tname: string\n\tkind: \"type\" | \"interface\" | \"enum\" | \"const\"\n\t/** Source text of the referenced type, interface, or enum. For a `const` reached through `typeof`, the resolved schema input fields when the initializer is a schema builder, otherwise its declaration. */\n\tdefinition: string\n}>\n}>\n\t/** FYI metadata for package-scoped secrets owned by this package, including package_id. Never plaintext values. These are not execute-usable via search; using them still requires package context. */\n\tpackage_secrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"path\"\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n\t/** Credential needs (ADR 0068): the published `kody.credentials` closure, including needs inherited from statically imported packages (`from`), each with how it resolves for you. Options list only credentials you can Use; never values. */\n\tcredentials: {\n\tneeds: Array<{\n\tkey: string\n\t/** When set, only credentials of this kind match. When omitted, any fetch-capable credential (secret, oauth, login) for the provider matches. */\n\tkind?: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string\n\tdescription: string\n\tmultiple: boolean\n\t/** Who supplies the credential: publisher (the org mapping, usable by app visitors through the app) or executor (each person who uses the package picks their own). Omitted for needs with no supplier, which keep the default package behavior. */\n\tsupplier?: \"publisher\" | \"executor\"\n\t/** Executor needs only: true when a visitor must connect a credential before the app serves (the default); false for an optional need. */\n\trequired?: boolean\n\t/** Legacy publisher alias, returned only for stored credential needs that still use it. */\n\townerCredentialForVisitors?: true\n\t/** The imported package that declares this need, when inherited. */\n\tfrom?: string\n\t/** executor_supplied: a `supplier: \"executor\"` need; each app visitor or runner picks their own credential (on Sign in with Kody consent for apps), so your credentials and default mappings never fill it. ready: a stored default mapping (yours, then the org default) names a credential you can Use, or auto-resolve finds one (exactly one of your credentials matches the need kind filter and provider, or one Key stored for this package, package scope, is named exactly like the need key; a Key only locked to the package does not count); it resolves with no call map entry. ambiguous: several match, no default mapping applies, and no package-bound Key matches the need key by name; pick one with a call map or propose a default with credentialMappingPropose. unbound: none match, or a default maps the need to no credential on purpose; nearMisses names same-named credentials that did not match and how to fix each. expired: the resolved Key is bound but past expires_at (not missing; refresh or wait for the package to rewrite it). */\n\tstatus: \"ready\" | \"ambiguous\" | \"unbound\" | \"expired\" | \"executor_supplied\"\n\t/** The credential name used when no call map entry is given. For a mapping of several credentials, the first one. */\n\tautoPick: string | null\n\t/** Where status and autoPick come from: visitor (an executor need; each visitor picks), mine (your own default mapping), org (the org default mapping), or auto (matched by kind and provider). A trigger run may use its own trigger mapping instead. */\n\tsource: \"mine\" | \"org\" | \"auto\" | \"visitor\"\n\t/** Credentials you can Use whose kind and provider match the need. For an executor need these are the credentials you would pick when you use the package yourself. */\n\tyourOptions: Array<{\n\tname: string\n\tscope: \"org\" | \"personal\"\n\torg?: string\n\thosts: Array<string>\n}>\n\t/** Matching-kind credentials you can Use that have no provider set. A call map may still pick one by name; set its provider to list and auto-resolve it. */\n\tpossibleMatchCount: number\n\t/** Unbound needs only (source auto): credentials you can Use named exactly like the need key that still did not fill it, each with the reason and the fix (set its provider with credentialUpdate, map it with credentialMappingPropose, or store a credential of the right kind). A name alone never fills a need unless the Key is stored for this package. Never carries values. */\n\tnearMisses: Array<{\n\tid: string\n\tname: string\n\tscope: \"org\" | \"personal\"\n\tkind: \"secret\" | \"oauth\" | \"mcp\" | \"url\" | \"login\" | \"signing\"\n\tprovider: string | null\n\treason: \"no_provider\" | \"provider_mismatch\" | \"kind_mismatch\"\n\t/** Why it did not match and the exact fix. */\n\thint: string\n}>\n}>\n\t/** Published `kody.credentials` slots that fail the current slot schema, with the validation message. They are left out of `needs`, so nothing fills them. Fix each slot in package.json and republish. */\n\tinvalidSlots: Array<{\n\tkey: string\n\tmessage: string\n}>\n\t/** Deprecated compatibility field. Always true; credential supplier behavior is enabled for all packages. */\n\tsuppliersEnabled: boolean\n}\n\t/** Machine access the package declares in `kody.machine`: named commands, local network destinations and host folders its code uses on an execution context. Only its own declarations; a package it imports does not pass access on. Declaring grants nothing: the machine defines each entry and its operator approves the package. */\n\tmachine: {\n\tneeds: Array<{\n\t/** The name the machine gives the entry. */\n\tname: string\n\tkind: \"command\" | \"lan\" | \"fs\"\n\tdescription: string\n\thosts?: Array<string>\n\tports?: Array<number>\n\tmode?: \"ro\" | \"rw\"\n}>\n}\n}"
 				},
 				{
 					"name": "packageGetGitRemote",
@@ -88760,6 +87970,25 @@ export const capabilityManifest = {
 																		"properties": {
 																			"kind": {
 																				"type": "string",
+																				"const": "path"
+																			},
+																			"credentialId": {
+																				"type": "string",
+																				"minLength": 1,
+																				"maxLength": 100
+																			}
+																		},
+																		"required": [
+																			"kind",
+																			"credentialId"
+																		],
+																		"additionalProperties": false
+																	},
+																	{
+																		"type": "object",
+																		"properties": {
+																			"kind": {
+																				"type": "string",
 																				"const": "body"
 																			},
 																			"credentialId": {
@@ -89170,7 +88399,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type SecretListInput = {\n\t/** Hosts to include in the owner review link. This does not grant access or change allowed_hosts. */\n\trequested_hosts?: Array<string>\n\t/** Optional scope filter. When omitted, list all accessible scopes. Package-scoped metadata is included for caller-owned secrets (with package_id) even without a package runtime; session secrets stay session-bound. Using a package secret still requires package context. */\n\tscope?: \"session\" | \"package\" | \"user\"\n}",
-					"outputTypeDefinition": "type SecretListOutput = {\n\tsecrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n\t/** Stable credential id. accessGrant uses it as resource_id. */\n\tcredential_id: string\n\t/** Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval. */\n\thost_approval_url?: string\n\t/** Why Kody could not build a host-approval link and what the agent can do next. */\n\thost_approval_hint?: string\n}>\n}"
+					"outputTypeDefinition": "type SecretListOutput = {\n\tsecrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"path\"\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n\t/** Stable credential id. accessGrant uses it as resource_id. */\n\tcredential_id: string\n\t/** Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval. */\n\thost_approval_url?: string\n\t/** Why Kody could not build a host-approval link and what the agent can do next. */\n\thost_approval_hint?: string\n}>\n}"
 				},
 				{
 					"name": "secretSet",
@@ -89879,6 +89108,25 @@ export const capabilityManifest = {
 															"required": [
 																"kind",
 																"param",
+																"credentialId"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"kind": {
+																	"type": "string",
+																	"const": "path"
+																},
+																"credentialId": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																}
+															},
+															"required": [
+																"kind",
 																"credentialId"
 															],
 															"additionalProperties": false
@@ -90812,6 +90060,25 @@ export const capabilityManifest = {
 															"properties": {
 																"kind": {
 																	"type": "string",
+																	"const": "path"
+																},
+																"credentialId": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																}
+															},
+															"required": [
+																"kind",
+																"credentialId"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"kind": {
+																	"type": "string",
 																	"const": "body"
 																},
 																"credentialId": {
@@ -91209,8 +90476,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the sealed access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package. */\n\tpackage_id?: string\n\t/** Hosts to include in the owner review link. This does not grant access or change allowed_hosts. */\n\trequested_hosts?: Array<string>\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used through `credential(key).fetch`. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n\tsingleRequest?: {\n\tlogoutUrl: string\n\theaders?: Array<{\n\tname: string\n\tfield: string\n}>\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
-					"outputTypeDefinition": "type SecretSetOutput = {\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n\t/** Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval. */\n\thost_approval_url?: string\n\t/** Why Kody could not build a host-approval link and what the agent can do next. */\n\thost_approval_hint?: string\n}"
+					"inputTypeDefinition": "type SecretSetInput = {\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required when creating a secret. Optional on updates that only change description or expires_at. Write-only and must never be returned to the caller. A sealed token (kody-sealed.…) is refused here; pass it as sealed_token. */\n\tvalue?: string\n\t/** A sealed token this run received, e.g. the sealed access_token a token exchange returned. Kody opens it and saves the real token as this user-scope Key, which code never sees. The Key goes only to the hosts the token was minted for (the token endpoint host plus the filling credentials' exact approved hosts), in a header or the body. Use instead of value; scope must be \"user\". With login_exchange, a sealed refresh_token is saved as a login credential instead, refreshed by Kody across runs. Not available to package code. Refuses a token from another run, an expired one, and a signed JWT. */\n\tsealed_token?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret: 'user' (owner-level Key of this org), 'package' (bound to one package), or 'session'. A 'user' or 'package' Key reads scope 'org' in credentialList and credential(key).scope; 'personal' there means a personal credential granted to the org. */\n\tscope: \"session\" | \"package\" | \"user\"\n\t/** With scope 'package': the saved package (id from packageList or search, in this org) that owns the secret, so only that package can use it. Needs the same secret create/write permission as the website. Package code may only name its own package; omit it there to use the running package. */\n\tpackage_id?: string\n\t/** Hosts to include in the owner review link. This does not grant access or change allowed_hosts. */\n\trequested_hosts?: Array<string>\n\t/** Optional credential kind (ADR 0068), set together with a value. \"secret\" (default) is a Key used through `credential(key).fetch`. \"url\", \"login\", and \"signing\" are opt-in kinds a package reads through a scoped credential client, never as raw text; they need `hosts`. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\t/** Hosts an opt-in kind may be sent to: exact hosts or one wildcard level such as *.example.com. Set together with a value. Keys keep using host approvals instead. */\n\thosts?: Array<string>\n\t/** For kind \"login\": how the login fields are exchanged for a session token. Its url must be on one of `hosts`. */\n\tlogin_exchange?: {\n\turl: string\n\tmethod?: \"POST\" | \"PUT\"\n\tbodyFormat: \"json\" | \"form\"\n\tbody: Record<string, string>\n\ttokenPath: string\n\texpiresInPath?: string\n\tttlSeconds?: number\n\trefreshToken?: {\n\tpath: string\n\tfield: string\n}\n\tsingleRequest?: {\n\tlogoutUrl: string\n\theaders?: Array<{\n\tname: string\n\tfield: string\n}>\n}\n}\n\t/** Optional provider slug (for example \"github\") a scoped credential client matches package needs against. Null clears it. Keys used by placeholders ignore it. */\n\tprovider?: string | null\n\t/** Optional inject for a scoped credential client: a header with a \"{value}\" format, basic auth, or a query parameter. Defaults to `Authorization: Bearer {value}`. Placeholders ignore it. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"path\"\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Optional fill placement for placeholders (secret, secret-basic, and related forms): which request parts may receive the credential: headers (optionally named), query, path, and/or body. Null (legacy) means headers plus parts the owner opted into. New credentials default to headers-only when omitted. Distinct from inject, which only steers the scoped credential() client. The gateway enforces it; query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
+					"outputTypeDefinition": "type SecretSetOutput = {\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"path\"\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n\t/** Kody-built link to review host approval for this secret in its owning org and storage scope. Give it to the user and wait for approval. */\n\thost_approval_url?: string\n\t/** Why Kody could not build a host-approval link and what the agent can do next. */\n\thost_approval_hint?: string\n}"
 				},
 				{
 					"name": "secretSetMany",
@@ -91875,6 +91142,25 @@ export const capabilityManifest = {
 																		"properties": {
 																			"kind": {
 																				"type": "string",
+																				"const": "path"
+																			},
+																			"credentialId": {
+																				"type": "string",
+																				"minLength": 1,
+																				"maxLength": 100
+																			}
+																		},
+																		"required": [
+																			"kind",
+																			"credentialId"
+																		],
+																		"additionalProperties": false
+																	},
+																	{
+																		"type": "object",
+																		"properties": {
+																			"kind": {
+																				"type": "string",
 																				"const": "body"
 																			},
 																			"credentialId": {
@@ -92274,7 +91560,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type SecretSetManyInput = {\n\t/** Secrets to assert and optionally persist. Order is preserved. Do not include OAuth access or refresh tokens — those persist on the connection. */\n\tsecrets: Array<{\n\t/** Secret name to create or update. */\n\tname: string\n\t/** Secret value to persist. Required unless assertOnly is true. Write-only and must never be returned to the caller. */\n\tvalue?: string\n\t/** Optional human-readable description of the secret. */\n\tdescription?: string\n\t/** Optional UTC ISO expiry (or YYYY-MM-DD). Null or empty clears expiry. Omit on update to leave the existing expiry unchanged. */\n\texpires_at?: string | null\n\t/** Storage scope that owns the secret. */\n\tscope: \"session\" | \"package\" | \"user\"\n}>\n\t/** When true, only authorize the writes (no values required) and do not persist. Use before a multi-write that must not partially succeed. */\n\tassertOnly?: boolean\n}",
-					"outputTypeDefinition": "type SecretSetManyOutput = {\n\tok: true\n\tassertOnly: boolean\n\tsecrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n}"
+					"outputTypeDefinition": "type SecretSetManyOutput = {\n\tok: true\n\tassertOnly: boolean\n\tsecrets: Array<{\n\tname: string\n\tscope: \"session\" | \"package\" | \"user\"\n\tdescription: string\n\tpackage_id: string | null\n\tallowed_hosts: Array<string>\n\tallowed_packages: Array<string>\n\tcreated_at: string\n\tupdated_at: string\n\texpires_at: string | null\n\tttl_ms: number | null\n\t/** Credential kind, returned when this call set opt-in fields. */\n\tkind?: \"secret\" | \"url\" | \"login\" | \"signing\"\n\tprovider?: string | null\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"path\"\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders may be filled: headers (optionally named), query, path, and/or body. Null means not set (legacy): the gateway fills headers plus the parts it was seen used in before enforcement. New credentials default to headers-only. Distinct from inject. The gateway enforces it: query, path, and body also need an owner opt-in on the credential page, because the host may store the value. */\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** How fill placement was chosen: manifest (package declaration), default_unread (manifest could not be read), default_undeclared (package has no placement on this need), owner (credential page editor), explicit (secretSet / credentialUpdate placement input). Null on legacy rows. Query, path, and body take effect only after the owner opts in on the credential page. */\n\tplacement_origin: \"manifest\" | \"default_unread\" | \"default_undeclared\" | \"owner\" | \"explicit\" | null\n\t/** True when Disconnect cleared the value but kept the credential row (placement, hosts, grants). Reconnect with secretSet to restore the value. Distinct from Delete, which removes the row. */\n\tdisconnected: boolean\n}>\n}"
 				},
 				{
 					"name": "resourceLock",
@@ -93930,6 +93216,25 @@ export const capabilityManifest = {
 															"properties": {
 																"kind": {
 																	"type": "string",
+																	"const": "path"
+																},
+																"credentialId": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																}
+															},
+															"required": [
+																"kind",
+																"credentialId"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"kind": {
+																	"type": "string",
 																	"const": "body"
 																},
 																"credentialId": {
@@ -94802,6 +94107,25 @@ export const capabilityManifest = {
 															"properties": {
 																"kind": {
 																	"type": "string",
+																	"const": "path"
+																},
+																"credentialId": {
+																	"type": "string",
+																	"minLength": 1,
+																	"maxLength": 100
+																}
+															},
+															"required": [
+																"kind",
+																"credentialId"
+															],
+															"additionalProperties": false
+														},
+														{
+															"type": "object",
+															"properties": {
+																"kind": {
+																	"type": "string",
 																	"const": "body"
 																},
 																"credentialId": {
@@ -95207,8 +94531,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references (legacy placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
-					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
+					"inputTypeDefinition": "type CredentialUpdateInput = {\n\t/** Credential id from secretList, the integrations list, or packageGet credential options. */\n\tcredential_id: string\n\t/** New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references (legacy placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement. */\n\tname?: string\n\t/** Provider slug (for example \"github\") package credential needs match against. Null clears it. */\n\tprovider?: string | null\n\t/** How a scoped credential client places a secret's value: a header with a \"{value}\" format, basic auth, or a query parameter. OAuth connections and MCP servers always use Authorization: Bearer. Changing it is website-only from execute, package, and app code. */\n\tinject?: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"path\"\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\t/** Where placeholders for this credential may be filled: headers (optionally named), query, path, and/or body. Null means anywhere. New credentials default to headers-only. Distinct from inject. Applies to secrets, OAuth integration tokens, and vault bindings. From execute, package, and app code only narrowing works; widening is website-only. */\n\tplacement?: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n}",
+					"outputTypeDefinition": "type CredentialUpdateOutput = {\n\tcredential_id: string\n\tcredential_kind: \"secret\" | \"integration\" | \"mcp-server\" | \"vault\"\n\tname: string\n\tprovider: string | null\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"basic\"\n\tvalueAs: \"username\" | \"password\"\n\tother?: string\n} | {\n\tkind: \"query\"\n\tparam: string\n} | {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n} | {\n\tkind: \"path\"\n\tpackageId: string\n\torigin: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tsegments: Array<string | {\n\tparameter: \"slug\" | \"integer\" | \"uuid\"\n} | {\n\tcredential: true\n}>\n} | {\n\tkind: \"composition\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"GET\" | \"HEAD\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tentryCredentialId: string\n\tpublicBody?: \"application/json\"\n\tsites: Array<{\n\tkind: \"header\"\n\tname: string\n\tparts: Array<string | {\n\tcredentialId: string\n}>\n} | {\n\tkind: \"basic\"\n\tusernameId: string\n\tpasswordId: string\n} | {\n\tkind: \"query\"\n\tparam: string\n\tcredentialId: string\n} | {\n\tkind: \"path\"\n\tcredentialId: string\n} | {\n\tkind: \"body\"\n\tcredentialId: string\n\tplacement: {\n\tkind: \"body\"\n\tpackageId: string\n\tendpoint: string\n\tmethod: \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\"\n\tmediaType: \"application/json\"\n\tfields: Array<Array<string | number>>\n\tselectors?: Array<{\n\tpath: Array<string | number>\n\tvalue: string | boolean | number\n}>\n\tgraphql?: {\n\tdocument: string\n\toperationName: string\n}\n\toutput?: {\n\tformat: \"plaintext\"\n} | {\n\tformat: \"sealed-box-base64\"\n\trecipientPublicKey: string\n\trecipientKeyId: string\n\tkeyIdField: Array<string | number>\n}\n}\n} | {\n\tkind: \"connection\"\n\tconnection: \"login\" | \"oauth\"\n\tcredentialId: string\n\tinject: {\n\tkind: \"header\"\n\tname: string\n\tformat: string\n} | {\n\tkind: \"query\"\n\tparam: string\n}\n}>\n}\n\tplacement: {\n\theaders?: true | Array<string>\n\tquery?: true\n\tpath?: true\n\tbody?: true\n} | null\n\t/** Present when the call renamed a credential: stored settings that still use the previous name, and what else to update. */\n\trename?: {\n\tprevious_name: string\n\tknown_references: Array<{\n\tkind: \"secret-provider-door\"\n\tid: string\n\tpackage_id: string\n\tlabel: string\n}>\n\tnote: string\n}\n}"
 				},
 				{
 					"name": "credentialPlacementApprovalLink",

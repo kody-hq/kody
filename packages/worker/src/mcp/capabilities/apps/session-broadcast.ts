@@ -24,6 +24,7 @@ export const sessionBroadcastCapability = defineDomainCapability(
 			const realtime = await requirePackageRealtimeContext({
 				env: ctx.env,
 				callerContext: ctx.callerContext,
+				permission: 'app:execute',
 				explicitPackageId: args.package_id,
 			})
 			const result = await realtime.realtime.broadcast({

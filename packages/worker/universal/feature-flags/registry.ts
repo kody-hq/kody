@@ -214,17 +214,6 @@ export const featureFlagDefinitions = [
 		// a product experiment.
 	},
 	{
-		key: 'credential-need-enforcement',
-		removeWhen:
-			'Enforcement is on for everyone with no new credential_need_undeclared regressions; delete the flag and gate sites.',
-		reviewBy: '2027-01-15',
-		defaultEnabled: false,
-		description:
-			'Global switch (audience and rollout are ignored) for packages that have no credential stamp. When on, a package run by anyone but its author (a team-org package, a Use collaborator, an unadopted community fork, or any internet-visible package) may fill {{secret:…}}, {{integration-token:…}}, and vault placeholders and call credential(key) only for credentials its kody.credentials closure declares; anything else fails with credential_need_undeclared. Packages that stored a credential stamp are limited to those slots whether or not this flag is on (issue #3836). Do not flip this flag to enforce stamped packages: it would also change unstamped packages. Self-publish auto-approval also waits for this flag.',
-		// Intentionally no successMetric: a security boundary, not a product
-		// metric; the readout is the codemod rescan and credential_need_undeclared errors.
-	},
-	{
 		key: 'desktop-install-package-apps',
 		removeWhen:
 			'Installing package apps as desktop apps is on for everyone, or we drop it; delete the flag and every gate site.',
@@ -267,9 +256,6 @@ export const executionContextsFlagKey =
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
-
-export const credentialNeedEnforcementFlagKey =
-	'credential-need-enforcement' satisfies FeatureFlagKey
 
 export const featureFlagKeys: ReadonlyArray<FeatureFlagKey> =
 	featureFlagDefinitions.map((definition) => definition.key)

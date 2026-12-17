@@ -702,6 +702,45 @@ test('macOS migration preserves owned icon and grants and leaves colliding apps 
 	assert.equal(fs.existsSync(foreign.path), true)
 })
 
+test('native launch removes withdrawn publisher menu bars but preserves app-created items', async () => {
+	for (const declared of [true, false]) {
+		const origin = 'https://weather.example'
+		let current = {
+			owner: 'example',
+			packageName: 'weather',
+			appOrigin: origin,
+			permissions: { [origin]: { menuBar: 'granted' } },
+			menuBar: { origin, appOrigin: origin, path: '/tray', declared },
+		}
+		let destroyed = 0
+		const apps = createPackageAppWindows({
+			store: {
+				get: () => current,
+				put: (record) => {
+					current = record
+				},
+			},
+			launcherContext: {},
+			installAllowed: async () => true,
+			trayIcon: () => ({}),
+			Tray: class {
+				on() {}
+				setToolTip() {}
+				destroy() {
+					destroyed++
+				}
+			},
+		})
+		await apps.openNativeApp(current, { background: true })
+		await apps.openNativeApp(current, {
+			background: true,
+			declaredMenuBar: null,
+		})
+		assert.equal(destroyed, Number(declared))
+		assert.equal(current.menuBar === null, declared)
+	}
+})
+
 test('web manifest display names come only from a bounded same-origin request', async () => {
 	const origin = 'https://trash-game--example.kody.run'
 	const calls = []

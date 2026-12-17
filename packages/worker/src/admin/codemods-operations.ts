@@ -1,4 +1,3 @@
-import { credentialNeedEnforcementScope } from '#worker/credentials/credential-need-enforcement-scope.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
@@ -255,11 +254,10 @@ function parseFilters(body: object):
 		return { ok: false, error: 'filters must be an object.' }
 	}
 	const filtersRecord = filtersValue as Record<string, unknown>
-	const scope = filtersRecord.scope
-	if (scope !== undefined && scope !== credentialNeedEnforcementScope) {
+	if (Object.hasOwn(filtersRecord, 'scope')) {
 		return {
 			ok: false,
-			error: 'filters.scope must be "credential-need-enforcement".',
+			error: 'filters.scope is no longer supported.',
 		}
 	}
 	const userIds = parseOptionalStringArray(filtersRecord, 'userIds')
@@ -287,13 +285,12 @@ function parseFilters(body: object):
 				'filters.packageIds was supplied but contained no usable ids. Omit the key, or provide at least one non-empty id.',
 		}
 	}
-	if (!userIds && !packageIds && scope === undefined) {
+	if (!userIds && !packageIds) {
 		return { ok: true }
 	}
 	return {
 		ok: true,
 		filters: {
-			...(scope ? { scope } : {}),
 			...(userIds ? { userIds } : {}),
 			...(packageIds ? { packageIds } : {}),
 		},

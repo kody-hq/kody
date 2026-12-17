@@ -1,4 +1,5 @@
 import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
+import type { RuntimeCallError } from '@kody-internal/shared/runtime-call-error.ts'
 
 /**
  * A failure the caller can clear from the message alone: a missing or
@@ -9,6 +10,7 @@ import { getErrorCauseChain } from '@kody-internal/shared/error-message.ts'
  * and trip triage automation.
  */
 export class McpCallerError extends Error {
+	declare readonly code?: string
 	/**
 	 * Set when the refusal is a retryable conflict (another request holds the
 	 * same work), so the Open API answers 409 with `Retry-After` instead of 400.
@@ -16,15 +18,38 @@ export class McpCallerError extends Error {
 	readonly retryAfterSeconds: number | undefined
 	constructor(
 		message: string,
-		options?: ErrorOptions & { retryAfterSeconds?: number },
+		options?: ErrorOptions & { retryAfterSeconds?: number; code?: string },
 	) {
 		super(message, options)
 		this.name = mcpCallerErrorName
 		this.retryAfterSeconds = options?.retryAfterSeconds
+		if (options?.code !== undefined) {
+			this.code = options.code
+		}
 	}
 }
 
 const mcpCallerErrorName = 'McpCallerError'
+
+export function restoreMcpCallerError(wire: RuntimeCallError): McpCallerError {
+	const error = new McpCallerError(wire.message, { code: wire.code })
+	error.name = wire.name
+	return error
+}
+
+export function serializeMcpCallerError(
+	error: unknown,
+): RuntimeCallError | undefined {
+	if (
+		!(error instanceof Error) ||
+		(!(error instanceof McpCallerError) && error.name !== mcpCallerErrorName)
+	) {
+		return undefined
+	}
+	const code =
+		'code' in error && typeof error.code === 'string' ? error.code : undefined
+	return { name: error.name, message: error.message, ...(code ? { code } : {}) }
+}
 
 /**
  * Durable Object and service-binding RPC rebuilds a thrown McpCallerError as a

@@ -142,8 +142,10 @@ import {
 	packageAppSyntheticHeaderValue,
 } from './package-app-synthetic.ts'
 import { packageAppVisitorHeaderName } from './package-app-visitor-header.ts'
+import { runStartedByFromRequest } from '#worker/run-records/run-started-by.ts'
 import {
 	createPackageAppRequestVisit,
+	emptyPackageAppRequestVisit,
 	endPackageAppVisit,
 	packageAppAnonymousVisitTicketPrefix,
 	packageAppVisitTicketHeaderName,
@@ -1121,8 +1123,8 @@ async function buildPackageAppWorkerOptionsUncached(
 	 * null for a one-off load.
 	 */
 	bindingCacheKey: string | null,
+	publicContext: PackageAppWorkerPublicInput['publicContext'],
 ): Promise<PackageAppWorkerTemplate> {
-	const publicContext = await buildPackageAppPublicContext(input)
 	const manifest = resolvePackageAppManifest({
 		manifest: input.preview?.manifest ?? input.manifest,
 		source: input.source,
@@ -1600,6 +1602,40 @@ function visitHostOf(hostedUrl: string, baseUrl: string) {
 	}
 }
 
+type PackageAppWorkerPublicInput = {
+	publicContext: Awaited<ReturnType<typeof buildPackageAppPublicContext>>
+	visitorGrant: Awaited<ReturnType<typeof findLivePackageAppOauthGrant>>
+}
+
+export async function resolvePackageAppWorkerPublicInput(
+	input: Parameters<typeof buildPackageAppWorker>[0],
+): Promise<PackageAppWorkerPublicInput> {
+	const publicContext = await pushServerTiming(
+		input.serverTiming,
+		'appLoaderContext',
+		() => buildPackageAppPublicContext(input),
+	)
+	const { orgSlug, visitor } = packageAppVisitorOf(
+		input.runtime.callerContext,
+		input.runtime.servingUsername,
+	)
+	const visitorGrant =
+		!input.preview && visitor && orgSlug
+			? await pushServerTiming(input.serverTiming, 'visitorGrant', () =>
+					findLivePackageAppOauthGrant({
+						db: input.env.APP_DB,
+						personId: visitor.userId,
+						orgUsername: orgSlug.toLowerCase(),
+						kodyId: input.savedPackage.kodyId,
+					}).catch((error: unknown) => {
+						console.warn('package-app-visitor-grant-lookup-failed', error)
+						return null
+					}),
+				)
+			: null
+	return { publicContext, visitorGrant }
+}
+
 export async function buildPackageAppWorker(input: {
 	env: Env
 	baseUrl: string
@@ -1620,6 +1656,8 @@ export async function buildPackageAppWorker(input: {
 	pinnedCommit?: string | null
 	usageRead?: PackageAppUsageRead
 	buildRead?: PackageAppBuildRead
+	publicInput?: () => Promise<PackageAppWorkerPublicInput>
+	deferVisit?: boolean
 	preview?: SealedPackageAppPreview
 	anonymousPreviewShare?: boolean
 	runtime: {
@@ -1690,58 +1728,45 @@ export async function buildPackageAppWorker(input: {
 			})
 		})
 	return await pushServerTiming(input.serverTiming, 'appLoader', async () => {
-		const publicContext = await pushServerTiming(
-			input.serverTiming,
-			'appLoaderContext',
-			() => buildPackageAppPublicContext(input),
-		)
+		const { publicContext, visitorGrant } = await (input.publicInput?.() ??
+			resolvePackageAppWorkerPublicInput(input))
 		const { orgSlug, visitor } = packageAppVisitorOf(
 			input.runtime.callerContext,
 			input.runtime.servingUsername,
 		)
-		const visitorGrant =
-			!input.preview && visitor && orgSlug
-				? await pushServerTiming(input.serverTiming, 'visitorGrant', () =>
-						findLivePackageAppOauthGrant({
-							db: input.env.APP_DB,
-							personId: visitor.userId,
-							orgUsername: orgSlug.toLowerCase(),
-							kodyId: input.savedPackage.kodyId,
-						}).catch((error: unknown) => {
-							console.warn('package-app-visitor-grant-lookup-failed', error)
-							return null
-						}),
-					)
-				: null
 		const waitUntil = input.waitUntil ?? scheduleWorkerWaitUntil
-		if (visitorGrant) {
-			waitUntil(
-				notePackageAppOauthGrantUse({
-					db: input.env.APP_DB,
-					grant: visitorGrant,
-				}).catch((error: unknown) => {
-					console.warn('package-app-grant-last-used-failed', error)
-				}),
-			)
+		const visitOwner = {
+			userId: input.userId,
+			orgSlug:
+				input.preview?.target === 'prod'
+					? identityOnlyOrgSlugOf(input)
+					: orgSlug,
+			email: input.runtime.callerContext.user?.email ?? '',
+			displayName:
+				input.runtime.callerContext.user?.displayName ??
+				`package:${input.savedPackage.id}`,
 		}
-		const visitPending = pushServerTiming(
-			input.serverTiming,
-			'appLoaderVisit',
-			() =>
+		const visitVisitor = input.preview && !input.preview.target ? null : visitor
+		const requireAnonymousTicket =
+			Boolean(input.preview) ||
+			input.runtime.needsAnonymousCredentialVisit === true ||
+			(input.runtime.openedCredentialClientCount ?? 0) > 0
+		const createVisit = () => {
+			if (visitorGrant) {
+				waitUntil(
+					notePackageAppOauthGrantUse({
+						db: input.env.APP_DB,
+						grant: visitorGrant,
+					}).catch((error: unknown) => {
+						console.warn('package-app-grant-last-used-failed', error)
+					}),
+				)
+			}
+			return pushServerTiming(input.serverTiming, 'appLoaderVisit', () =>
 				createPackageAppRequestVisit({
 					env: input.env,
-					visitor: input.preview && !input.preview.target ? null : visitor,
-					owner: {
-						userId: input.userId,
-						orgSlug:
-							input.preview?.target === 'prod'
-								? identityOnlyOrgSlugOf(input)
-								: orgSlug,
-						email: input.runtime.callerContext.user?.email ?? '',
-						displayName:
-							input.runtime.callerContext.user?.displayName ??
-							`package:${input.savedPackage.id}`,
-					},
+					visitor: visitVisitor,
+					owner: visitOwner,
 					audience: {
 						host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
 						packageId: packageAppVisitRuntimeId(input),
@@ -1760,14 +1785,22 @@ export async function buildPackageAppWorker(input: {
 					executorVisitor: input.preview
 						? null
 						: (input.runtime.executorVisit?.visitor ?? null),
-					requireAnonymousTicket:
-						Boolean(input.preview) ||
-						input.runtime.needsAnonymousCredentialVisit === true ||
-						(input.runtime.openedCredentialClientCount ?? 0) > 0,
+					requireAnonymousTicket,
 					deferAnonymousTicket:
 						!input.preview && input.runtime.deferAnonymousTicket,
 				}),
-		)
+			)
+		}
+		const deferredVisit =
+			input.deferVisit &&
+			(visitVisitor || requireAnonymousTicket || input.runtime.executorVisit)
+				? createVisit
+				: null
+		const realtimeStartedBy =
+			input.deferVisit && visitVisitor ? runStartedByFromRequest(request) : null
+		const visitPending = input.deferVisit
+			? Promise.resolve(emptyPackageAppRequestVisit(visitOwner))
+			: createVisit()
 		const buildWithVisit = async <Build>(build: Promise<Build>) => {
 			try {
 				return await Promise.all([build, visitPending])
@@ -1799,7 +1832,7 @@ export async function buildPackageAppWorker(input: {
 		const surface = input.surface ?? 'app_fetch'
 		if (!cacheKey) {
 			const [template, requestVisit] = await buildWithVisit(
-				buildPackageAppWorkerOptionsUncached(input, null),
+				buildPackageAppWorkerOptionsUncached(input, null, publicContext),
 			)
 			return {
 				stub: input.env.APP_LOADER.load(
@@ -1807,6 +1840,8 @@ export async function buildPackageAppWorker(input: {
 				),
 				entrypointName: packageAppEntrypointName,
 				visit: requestVisit,
+				deferredVisit,
+				realtimeStartedBy,
 			}
 		}
 		let builtHere = false
@@ -1819,6 +1854,7 @@ export async function buildPackageAppWorker(input: {
 						const template = await buildPackageAppWorkerOptionsUncached(
 							input,
 							cacheKey,
+							publicContext,
 						)
 						const workerId = await createPackageAppWorkerId({
 							cacheKey,
@@ -1971,6 +2007,8 @@ export async function buildPackageAppWorker(input: {
 			stub,
 			entrypointName: packageAppEntrypointName,
 			visit: requestVisit,
+			deferredVisit,
+			realtimeStartedBy,
 			loaderCallback,
 		}
 	})
