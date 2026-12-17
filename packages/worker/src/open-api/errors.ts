@@ -171,6 +171,7 @@ export type ApiErrorBody = {
 		code: ApiErrorCode
 		message: string
 		details?: unknown
+		caller?: { name: string; code?: string }
 	}
 }
 
@@ -178,6 +179,7 @@ export class ApiError extends Error {
 	readonly status: number
 	readonly code: ApiErrorCode
 	readonly details: unknown
+	readonly caller?: ApiErrorBody['error']['caller']
 	readonly headers: Record<string, string>
 	/**
 	 * Owning user for observe-only metering when auth fails before
@@ -190,6 +192,7 @@ export class ApiError extends Error {
 		code: ApiErrorCode
 		message: string
 		details?: unknown
+		caller?: ApiErrorBody['error']['caller']
 		headers?: Record<string, string>
 		meteringUserId?: OwnerId
 		cause?: unknown
@@ -202,6 +205,7 @@ export class ApiError extends Error {
 		this.status = input.status
 		this.code = input.code
 		this.details = input.details
+		this.caller = input.caller
 		this.headers = input.headers ?? {}
 		this.meteringUserId = input.meteringUserId
 	}
@@ -211,6 +215,7 @@ export class ApiError extends Error {
 			error: {
 				code: this.code,
 				message: redactKodyCredentials(this.message),
+				...(this.caller === undefined ? {} : { caller: this.caller }),
 				...(this.details === undefined
 					? {}
 					: { details: redactKodyCredentialsDeep(this.details) }),

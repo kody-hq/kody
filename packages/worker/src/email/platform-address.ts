@@ -1,4 +1,5 @@
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { normalizeEmailAddress, splitEmailLocalPart } from './address.ts'
 import { isPermanentlyReservedUsername } from '#worker/identity/reserved-usernames.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -229,14 +230,22 @@ export async function resolveUserPlatformSender(input: {
 	}
 	const account = await findUserAccount(input)
 	if (!account) {
-		throw new Error('A signed-in account email is required to send email.')
+		throw new McpCallerError(
+			'A signed-in account email is required to send email.',
+			{
+				code: 'email_sender_account_required',
+			},
+		)
 	}
 	if (!account.username) {
-		throw new Error('No account username found for outbound email.')
+		throw new McpCallerError('No account username found for outbound email.', {
+			code: 'email_sender_username_required',
+		})
 	}
 	if (isPermanentlyReservedUsername(account.username)) {
-		throw new Error(
+		throw new McpCallerError(
 			'Reserved usernames cannot send email; they are limited to system mail.',
+			{ code: 'email_sender_reserved' },
 		)
 	}
 	return {

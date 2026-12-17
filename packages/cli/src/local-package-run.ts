@@ -98,7 +98,7 @@ export type LocalPackageRunInput = {
 
 type SandboxResponse = {
 	result?: unknown
-	error?: string
+	error?: string | { code: string; message: string }
 	logs?: Array<string>
 }
 
@@ -145,9 +145,13 @@ export async function runLocalPackageModule(
 			},
 			target: input.target,
 		}
-		if (typeof sandbox.error === 'string') {
+		if (sandbox.error !== undefined) {
+			const message =
+				typeof sandbox.error === 'string'
+					? sandbox.error
+					: sandbox.error.message
 			return {
-				content: [{ type: 'text', text: `Error: ${sandbox.error}` }],
+				content: [{ type: 'text', text: `Error: ${message}` }],
 				structuredContent: {
 					...base,
 					returnedBytes: 0,

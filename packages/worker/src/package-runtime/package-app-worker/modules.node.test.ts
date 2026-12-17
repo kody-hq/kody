@@ -40,6 +40,34 @@ test('settled bridge exposes exactly the allowlisted methods and rethrows refusa
 	])
 })
 
+test('the sandbox reconstructs caller error metadata from a settled capability call', async () => {
+	const bridge = settledBridge({
+		async settle() {
+			return {
+				ok: false,
+				error: new Error('Not delivered.'),
+				callerError: {
+					name: 'McpCallerError',
+					code: 'email_destination_unverified',
+					message: 'Not delivered.',
+				},
+			}
+		},
+	})
+	const error = await bridge
+		.callCapability({ name: 'emailSend' })
+		.catch((error: unknown) => error)
+	expect(error).toBeInstanceOf(Error)
+	expect(error).toMatchObject({
+		name: 'McpCallerError',
+		code: 'email_destination_unverified',
+		message: 'Not delivered.',
+	})
+	expect(Object.getOwnPropertyNames(error)).toEqual(
+		expect.arrayContaining(['name', 'code']),
+	)
+})
+
 test('wrapper rewrites a null packages.invoke error when the app can hit it', async () => {
 	expect(
 		await modulesContainUnboundPackagesInvokeAccess({

@@ -429,6 +429,7 @@ export type CapabilityProxyClientInput = {
 export class CapabilityProxyError extends Error {
 	readonly status: number | null
 	readonly code: string | null
+	readonly caller?: { name: string; code?: string }
 	/**
 	 * Set when the hop failed before an HTTP response. `false` = connect
 	 * phase (nothing sent); `"unknown"` = body may have reached the server.
@@ -440,6 +441,7 @@ export class CapabilityProxyError extends Error {
 		options: {
 			status?: number | null
 			code?: string | null
+			caller?: CapabilityProxyError['caller']
 			sent?: RequestSentStatus
 		} = {},
 	) {
@@ -447,6 +449,7 @@ export class CapabilityProxyError extends Error {
 		this.name = 'CapabilityProxyError'
 		this.status = options.status ?? null
 		this.code = options.code ?? null
+		this.caller = options.caller
 		if (options.sent !== undefined) this.sent = options.sent
 	}
 }
@@ -533,6 +536,7 @@ export async function callCapabilityProxy(
 		throw new CapabilityProxyError(failure.message, {
 			status: response.status,
 			code: failure.code,
+			caller: failure.caller,
 		})
 	}
 	return isRecord(body) ? body.result : undefined
@@ -862,9 +866,11 @@ async function readJson(response: Response): Promise<unknown> {
 	}
 }
 
-function readErrorBody(
-	body: unknown,
-): { code: string | null; message: string } | null {
+function readErrorBody(body: unknown): {
+	code: string | null
+	message: string
+	caller?: CapabilityProxyError['caller']
+} | null {
 	if (!isRecord(body) || body.error == null) return null
 	const { error } = body
 	if (typeof error === 'string') return { code: null, message: error }
@@ -874,7 +880,16 @@ function readErrorBody(
 			typeof error.message === 'string'
 				? error.message
 				: (code ?? JSON.stringify(error))
-		return { code, message }
+		const caller =
+			isRecord(error.caller) && typeof error.caller.name === 'string'
+				? {
+						name: error.caller.name,
+						...(typeof error.caller.code === 'string'
+							? { code: error.caller.code }
+							: {}),
+					}
+				: undefined
+		return { code, message, caller }
 	}
 	return { code: null, message: String(error) }
 }
@@ -888,25 +903,26 @@ function describeFailure(
 ): CapabilityProxyError {
 	const failure = readErrorBody(body)
 	const code = failure?.code ?? null
+	const options = { status, code, caller: failure?.caller }
 	const detail = failure?.message ? ` Server said: ${failure.message}` : ''
 	if (code === 'execution_context_lease_invalid') {
 		return new CapabilityProxyError(
 			failure?.message ??
 				`Execution context hop lease was rejected with HTTP ${status} (${url.pathname}).`,
-			{ status, code },
+			options,
 		)
 	}
 	if (status === 401) {
 		const message = isScopedApiToken(token)
 			? rejectedApiTokenMessage(detail)
 			: `${rejectedOauthBearerMessage()}${detail}`
-		return new CapabilityProxyError(message, { status, code })
+		return new CapabilityProxyError(message, options)
 	}
 	if (code === 'feature_disabled') {
-		return new CapabilityProxyError(`${featureDisabledMessage()}${detail}`, {
-			status,
-			code,
-		})
+		return new CapabilityProxyError(
+			`${featureDisabledMessage()}${detail}`,
+			options,
+		)
 	}
 	const profileDenial = profileDenialMessage({
 		code,
@@ -914,7 +930,7 @@ function describeFailure(
 		serverMessage: failure?.message,
 	})
 	if (profileDenial) {
-		return new CapabilityProxyError(profileDenial, { status, code })
+		return new CapabilityProxyError(profileDenial, options)
 	}
 	if (code === 'insufficient_scope') {
 		return new CapabilityProxyError(
@@ -923,7 +939,7 @@ function describeFailure(
 				currentLifetime: currentStoredTokenLifetimeAlias(url.origin),
 				localExecute: true,
 			})}${detail}`,
-			{ status, code },
+			options,
 		)
 	}
 	if (status === 403 && stage === 'session') {
@@ -932,19 +948,19 @@ function describeFailure(
 				code,
 				serverMessage: failure?.message,
 			}),
-			{ status, code },
+			options,
 		)
 	}
 	if (status === 404 && stage === 'session') {
 		return new CapabilityProxyError(
 			`CapabilityProxy was not found at ${url.href}. Local execute may not be deployed on this Kody API yet; check --api-url / KODY_API_URL.`,
-			{ status, code },
+			options,
 		)
 	}
 	return new CapabilityProxyError(
 		failure?.message ??
 			`Kody API request failed with HTTP ${status} (${url.pathname}).`,
-		{ status, code },
+		options,
 	)
 }
 
