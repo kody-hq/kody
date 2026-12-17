@@ -218,9 +218,11 @@ test('gaps, expiry, ownership, incomplete pages and a sealed index cannot certif
 	expect(check()).toMatchObject({ coverage: 'unknown', stop: true })
 })
 
-async function rehearsal(day: string = pacedTestTipDay) {
+async function rehearsal(day: string = pacedTestTipDay, emptyBaseDay?: string) {
 	const { id, name } = pacedTestSource
-	const { reader, objects } = await buildSealedPacedChain()
+	const { reader, objects } = await buildSealedPacedChain(
+		emptyBaseDay ? { emptyBaseDay } : undefined,
+	)
 	const plan = await planPacedTargetRestore({
 		reader,
 		source: pacedTestSource,
@@ -354,7 +356,12 @@ async function rehearsal(day: string = pacedTestTipDay) {
 	const input = {
 		day,
 		manifest: { schemaVersion: 3, payload, signature },
-		nights: { [id]: raw },
+		nights: {
+			[id]: raw,
+			...Object.fromEntries(
+				chain.slice(0, -1).map(({ key }) => [key, objects.get(key)!]),
+			),
+		},
 		summary: {
 			schemaVersion: backupStagingSchemaVersion,
 			day,
@@ -403,88 +410,96 @@ async function rehearsal(day: string = pacedTestTipDay) {
 
 test('ties signed paced tips to complete table results and checks the separate store receipts', async () => {
 	const { input, table, assess } = await rehearsal()
-	expect(assess()).toMatchObject({
+	expect(await assess()).toMatchObject({
 		stop: false,
 		d1Verified: true,
 		withinRpo: true,
 		elapsedMs: 295 * 60000,
 		keyedVerified: true,
 	})
-	expect(assess(input, now + 15 * 3600000)).toMatchObject({
+	expect(await assess(input, now + 15 * 3600000)).toMatchObject({
 		stop: true,
 		withinRpo: false,
 	})
-	expect(assess({ ...input, mailbox: undefined })).toMatchObject({
+	expect(await assess({ ...input, mailbox: undefined })).toMatchObject({
 		d1Verified: true,
 		stop: true,
 	})
-	expect(assess({ ...input, keyed: [] })).toMatchObject({
+	expect(await assess({ ...input, keyed: [] })).toMatchObject({
 		d1Verified: true,
 		keyedVerified: false,
 		stop: true,
 	})
-	expect(assess({ ...input, expectedOwners: ['owner-b'] })).toMatchObject({
-		keyedVerified: false,
-		stop: true,
-	})
-	expect(assess({ ...input, unresolvedEffects: 1 }).stop).toBe(true)
-	expect(assess({ ...input, verifiedAt: undefined }).stop).toBe(true)
-	expect(assess({ ...input, nights: {} })).toMatchObject({
+	expect(await assess({ ...input, expectedOwners: ['owner-b'] })).toMatchObject(
+		{
+			keyedVerified: false,
+			stop: true,
+		},
+	)
+	expect((await assess({ ...input, unresolvedEffects: 1 })).stop).toBe(true)
+	expect((await assess({ ...input, verifiedAt: undefined })).stop).toBe(true)
+	expect(await assess({ ...input, nights: {} })).toMatchObject({
 		d1Verified: false,
 		stop: true,
 	})
-	expect(assess({ ...input, checks: {} }).stop).toBe(true)
+	expect((await assess({ ...input, checks: {} })).stop).toBe(true)
 	expect(
-		assess({
-			...input,
-			keyed: [...input.keyed, ...input.keyed],
-			expectedOwners: ['owner-a', 'owner-a'],
-		}).keyedVerified,
+		(
+			await assess({
+				...input,
+				keyed: [...input.keyed, ...input.keyed],
+				expectedOwners: ['owner-a', 'owner-a'],
+			})
+		).keyedVerified,
 	).toBe(false)
 	const source = input.drill.sources[0]!
 	const units = source.unitsTotal
 	// The two delta upserts cannot supply all four rows without a base unit.
 	for (const incomplete of [2, 3]) {
 		source.unitsDone = source.unitsTotal = incomplete
-		expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+		expect(await assess()).toMatchObject({
+			databases: [{ manifestChainVerified: true, minimumUnits: 4 }],
+			d1Verified: false,
+			stop: true,
+		})
 	}
 	source.unitsTotal = units
-	expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+	expect(await assess()).toMatchObject({ d1Verified: false, stop: true })
 	source.unitsDone = units
 	const target = source.targetDatabaseId
 	source.targetDatabaseId = source.databaseId
-	expect(assess().d1Verified).toBe(false)
+	expect((await assess()).d1Verified).toBe(false)
 	source.targetDatabaseId = target
 	source.chainDays = [input.day]
-	expect(assess().d1Verified).toBe(false)
+	expect((await assess()).d1Verified).toBe(false)
 	source.chainDays = [pacedTestBaseDay, input.day]
 	input.mailbox.progress.ownersPassed = 0
-	expect(assess().stop).toBe(true)
+	expect((await assess()).stop).toBe(true)
 	input.mailbox.progress.ownersPassed = 1
-	expect(assess().stop).toBe(false)
+	expect((await assess()).stop).toBe(false)
 	input.checks['artifactsIndex']!.verified = 0
 	expect(
-		assess().stores.find((s) => s.name === 'artifactsIndex')?.matched,
+		(await assess()).stores.find((s) => s.name === 'artifactsIndex')?.matched,
 	).toBe(false)
 	input.summary.warnings.push('storage dump failed')
-	expect(assess().stores.every((s) => !s.matched)).toBe(true)
+	expect((await assess()).stores.every((s) => !s.matched)).toBe(true)
 	table.targetChecksum = '0'.repeat(16)
-	expect(assess().d1Verified).toBe(false)
+	expect((await assess()).d1Verified).toBe(false)
 	table.targetChecksum = table.manifestChecksum
 	input.drill.sources[0]!.tables = []
-	expect(assess().d1Verified).toBe(false)
+	expect((await assess()).d1Verified).toBe(false)
 	input.manifest.payload.day = '2026-11-15'
-	expect(() => assess()).toThrow('Invalid seal')
-	expect(() => assess({ ...input, manifest: { schemaVersion: 2 } })).toThrow(
-		/REST-era/,
-	)
+	await expect(assess()).rejects.toThrow('Invalid seal')
+	await expect(
+		assess({ ...input, manifest: { schemaVersion: 2 } }),
+	).rejects.toThrow(/REST-era/)
 })
 
 test('an out-of-order drill has no elapsed time even when verification follows the last update', async () => {
 	const { input, assess } = await rehearsal()
 	input.drill.updatedAt = clock(360)
 	for (const verifiedAt of [clock(360), clock(5)]) {
-		expect(assess({ ...input, verifiedAt })).toMatchObject({
+		expect(await assess({ ...input, verifiedAt })).toMatchObject({
 			stop: true,
 			d1Verified: false,
 			elapsedMs: null,
@@ -496,12 +511,12 @@ test('an independently counted empty ledger still needs both complete frozen inv
 	const { input, assess } = await rehearsal()
 	const owner = input.keyed[0]!
 	owner.expectedKeys = 0
-	expect(assess().stop).toBe(true)
+	expect((await assess()).stop).toBe(true)
 	for (const file of [owner.before, owner.after]) {
 		file.durableObjects.runRecords.packageInvocations = []
 		file.manifest.sections.run_records.count = 0
 	}
-	expect(assess()).toMatchObject({
+	expect(await assess()).toMatchObject({
 		keyedVerified: true,
 		keyed: [{ coverage: 'full', expectedKeys: 0, covered: 0 }],
 		stop: false,
@@ -515,14 +530,14 @@ test('an independently counted empty ledger still needs both complete frozen inv
 		{ stoppedAt: clock(40) },
 	]) {
 		expect(
-			assess({ ...input, keyed: [{ ...owner, ...invalid }] }),
+			await assess({ ...input, keyed: [{ ...owner, ...invalid }] }),
 		).toMatchObject({
 			keyedVerified: false,
 			stop: true,
 		})
 	}
 	owner.before.durableObjects.runRecords.truncated = true
-	expect(assess()).toMatchObject({ keyedVerified: false, stop: true })
+	expect(await assess()).toMatchObject({ keyedVerified: false, stop: true })
 })
 
 test('an inconsistent drill import count or target blocks rehearsal even with matching final checksums', async () => {
@@ -530,30 +545,87 @@ test('an inconsistent drill import count or target blocks rehearsal even with ma
 	expect(table.importedRows).toBe(4)
 	for (const rows of [0, 3, 5, 6]) {
 		table.importedRows = rows
-		expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+		expect(await assess()).toMatchObject({ d1Verified: false, stop: true })
 	}
 	table.importedRows = 4
 	const source = input.drill.sources[0]!
 	for (const target of ['   ', ' ' + source.databaseId.toUpperCase() + ' ']) {
 		source.targetDatabaseId = target
-		expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+		expect(await assess()).toMatchObject({ d1Verified: false, stop: true })
 	}
 })
 
 test('a full base ends the verified chain and needs a unit for its populated table', async () => {
 	const { input, assess } = await rehearsal(pacedTestBaseDay)
 	// The older base is intact but does not satisfy the service RPO.
-	expect(assess()).toMatchObject({
+	expect(await assess()).toMatchObject({
 		d1Verified: true,
 		withinRpo: false,
 		stop: true,
 	})
 	const source = input.drill.sources[0]!
 	source.chainDays.unshift('2026-11-14')
-	expect(assess().d1Verified).toBe(false)
+	expect((await assess()).d1Verified).toBe(false)
 	source.chainDays.shift()
 	source.unitsDone = source.unitsTotal = 3
-	expect(assess().d1Verified).toBe(false)
+	expect((await assess()).d1Verified).toBe(false)
+})
+
+test('an invented earlier drill day cannot reduce the minimum for a populated base', async () => {
+	const { input, assess } = await rehearsal()
+	const source = input.drill.sources[0]!
+	source.chainDays.unshift('2026-11-14')
+	for (const units of [3, 4]) {
+		source.unitsDone = source.unitsTotal = units
+		expect(await assess()).toMatchObject({ d1Verified: false, stop: true })
+	}
+})
+
+test('a real three-night chain can import every row from deltas with no base unit', async () => {
+	const { input, assess, table } = await rehearsal(
+		pacedTestTipDay,
+		'2026-11-14',
+	)
+	const source = input.drill.sources[0]!
+	expect(source.chainDays).toEqual([
+		'2026-11-14',
+		pacedTestBaseDay,
+		pacedTestTipDay,
+	])
+	expect(source.unitsTotal).toBe(3)
+	expect(table.importedRows).toBe(4)
+	expect(await assess()).toMatchObject({
+		databases: [{ manifestChainVerified: true, minimumUnits: 3 }],
+		d1Verified: true,
+		stop: false,
+	})
+	for (const [key, raw] of Object.entries(input.nights)) {
+		if (key === pacedTestSource.id) continue
+		const nights = { ...input.nights }
+		delete nights[key]
+		expect(await assess({ ...input, nights })).toMatchObject({
+			databases: [{ manifestChainVerified: false, minimumUnits: null }],
+			d1Verified: false,
+			stop: true,
+		})
+		nights[key] = raw + ' '
+		expect(await assess({ ...input, nights })).toMatchObject({
+			d1Verified: false,
+			stop: true,
+		})
+	}
+	source.chainDays.shift()
+	expect(await assess()).toMatchObject({ d1Verified: false, stop: true })
+})
+
+test('a successful scoped Mailbox import cannot verify the full receipt', async () => {
+	const { input, assess } = await rehearsal()
+	const receipt = input.checks['mailboxIndex']!
+	receipt.expected = receipt.verified = 2
+	expect(await assess()).toMatchObject({ d1Verified: true, stop: true })
+	const progress = input.mailbox.progress
+	progress.ownerIndex = progress.ownersPassed = progress.totalOwners = 2
+	expect((await assess()).stop).toBe(false)
 })
 
 test('only the post-recovery inventory must fall inside this rehearsal', async () => {
@@ -568,7 +640,7 @@ test('only the post-recovery inventory must fall inside this rehearsal', async (
 		coverage: 'full',
 		stop: false,
 	})
-	expect(assess(input)).toMatchObject({
+	expect(await assess(input)).toMatchObject({
 		d1Verified: true,
 		keyedVerified: false,
 		keyed: [{ coverage: 'unknown', reason: 'outside_rehearsal' }],
@@ -576,21 +648,30 @@ test('only the post-recovery inventory must fall inside this rehearsal', async (
 	})
 	owner.after.manifest.generatedAt = input.startedAt
 	owner.after.receivedAt = input.verifiedAt
-	expect(assess(input)).toMatchObject({ keyedVerified: true, stop: false })
+	expect(await assess(input)).toMatchObject({
+		keyedVerified: true,
+		stop: false,
+	})
 	owner.after.manifest.generatedAt = input.verifiedAt
-	expect(assess(input)).toMatchObject({ keyedVerified: true, stop: false })
+	expect(await assess(input)).toMatchObject({
+		keyedVerified: true,
+		stop: false,
+	})
 	owner.after.manifest.generatedAt = clock(4)
 	owner.after.receivedAt = clock(4)
-	expect(assess(input)).toMatchObject({ keyedVerified: false, stop: true })
+	expect(await assess(input)).toMatchObject({
+		keyedVerified: false,
+		stop: true,
+	})
 })
 
 test('full-file capture must finish before verification, independently of its start', async () => {
 	const { input, assess } = await rehearsal()
 	const owner = input.keyed[0]!
 	owner.after.receivedAt = input.verifiedAt
-	expect(assess()).toMatchObject({ stop: false, keyedVerified: true })
+	expect(await assess()).toMatchObject({ stop: false, keyedVerified: true })
 	owner.after.receivedAt = clock(4)
-	expect(assess()).toMatchObject({
+	expect(await assess()).toMatchObject({
 		stop: true,
 		keyedVerified: false,
 		keyed: [{ coverage: 'unknown', reason: 'outside_rehearsal' }],
@@ -609,9 +690,41 @@ test('full-file capture must finish before verification, independently of its st
 			coverage: 'unknown',
 			stop: true,
 		})
-		expect(assess({ ...input, keyed: [inventory] })).toMatchObject({
+		expect(await assess({ ...input, keyed: [inventory] })).toMatchObject({
 			stop: true,
 			keyedVerified: false,
+		})
+	}
+})
+
+test('no rehearsal boundary rounds a late timestamp down to the same millisecond', async () => {
+	const { input, assess } = await rehearsal()
+	const owner = input.keyed[0]!
+	const late = (bound: string) => bound.replace('.000Z', '.000001Z')
+	const seconds = input.verifiedAt.replace('.000Z', '')
+	for (const suffix of ['Z', '.000Z', '.000000Z']) {
+		owner.after.receivedAt = seconds + suffix
+		expect((await assess()).stop).toBe(false)
+	}
+	owner.after.receivedAt = late(input.verifiedAt)
+	expect(await assess()).toMatchObject({ keyedVerified: false, stop: true })
+	expect(checkInvocationContinuity(owner, now)).toMatchObject({
+		coverage: 'unknown',
+		stop: true,
+	})
+	owner.after.receivedAt = clock(9)
+	owner.after.manifest.generatedAt = late(owner.after.receivedAt)
+	expect(await assess()).toMatchObject({ keyedVerified: false, stop: true })
+	owner.after.manifest.generatedAt = owner.after.receivedAt
+	expect((await assess()).stop).toBe(false)
+	for (const change of [
+		{ drill: { ...input.drill, updatedAt: late(input.verifiedAt) } },
+		{ verifiedAt: late(clock(0)) },
+		{ startedAt: late(input.startedAt) },
+	]) {
+		expect(await assess({ ...input, ...change })).toMatchObject({
+			stop: true,
+			elapsedMs: null,
 		})
 	}
 })
@@ -625,14 +738,14 @@ test('a drill from another backup day or with an invalid run ID supplies no dura
 		{ ...input.drill, runId: other },
 		{ ...input.drill, runId: runId.replace('paced-drill-', '') },
 	]) {
-		expect(assess({ ...input, drill })).toMatchObject({
+		expect(await assess({ ...input, drill })).toMatchObject({
 			d1Verified: false,
 			elapsedMs: null,
 			stop: true,
 		})
 	}
 	table.targetCount++
-	expect(assess()).toMatchObject({
+	expect(await assess()).toMatchObject({
 		d1Verified: false,
 		elapsedMs: 295 * 60_000,
 		stop: true,
@@ -647,7 +760,7 @@ test('only an explicitly verified empty owner scope can clear without inventorie
 		keyed: [],
 		verifiedEmptyKeyedScope: true,
 	}
-	expect(assess(empty)).toMatchObject({
+	expect(await assess(empty)).toMatchObject({
 		keyedVerified: true,
 		keyed: [],
 		stop: false,
@@ -661,11 +774,11 @@ test('only an explicitly verified empty owner scope can clear without inventorie
 		{ verifiedEmptyKeyedScope: false },
 		{ verifiedEmptyKeyedScope: undefined },
 	]) {
-		expect(assess({ ...empty, ...invalid })).toMatchObject({
+		expect(await assess({ ...empty, ...invalid })).toMatchObject({
 			keyedVerified: false,
 			stop: true,
 		})
 	}
-	expect(assess({ ...empty, unresolvedEffects: 1 }).stop).toBe(true)
-	expect(assess({ ...empty, mailbox: undefined }).stop).toBe(true)
+	expect((await assess({ ...empty, unresolvedEffects: 1 })).stop).toBe(true)
+	expect((await assess({ ...empty, mailbox: undefined })).stop).toBe(true)
 })

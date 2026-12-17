@@ -189,13 +189,20 @@ completion from a run, a success counter or a successful D1 drill.
 
 For a service rehearsal supply these fields together.
 
-- `day`, signed full `manifest`, staging `summary`, isolated paced `drill`
-  progress JSON and `nights` keyed by configured database ID with each exact
-  UTF-8 tip manifest as a string. Keep whitespace for digest verification. Use
-  the drill's materialized row count for `importedRows`. The importer skips
-  superseded base rows. Each table must match the signed count both at import
-  and on the final target scan. The tip gives a minimum unit count. Keep the
-  drill's full chain and part verification evidence.
+- `day`, signed full `manifest`, staging `summary` and isolated paced `drill`
+  progress JSON. Use the drill's materialized row count for `importedRows`. The
+  importer skips superseded base rows. Each table must match the signed count
+  both at import and on the final target scan.
+- `nights` with each exact UTF-8 tip manifest string keyed by configured
+  database ID. For each tip with deltas, follow `prevDay` back to the first
+  all-full night. Include each predecessor string in the same object under its
+  [sealed manifest key](../../../packages/shared/src/backup-d1-paced.ts).
+  Preserve whitespace. The checker verifies the signed tip digest, predecessor
+  hashes and reported chain days. Each database reports `manifestChainVerified`
+  and `minimumUnits`. The minimum includes one base unit for each populated
+  table base. A missing or broken chain leaves the minimum unknown. Keep the
+  drill's independent part verification and restore plan because manifest counts
+  alone cannot establish exact part counts.
 - `checks` keyed by `storageIndex`, `artifactsIndex`, `mailboxIndex`,
   `runLogIndex`, `email-blobs` and `community-assets`. Supply
   `{ "indexSha256": "...", "expected": 1, "verified": 1 }` per lane from
@@ -221,9 +228,12 @@ omit the flag. Store checks and effect reconciliation still apply.
 The frozen `before` inventory may predate the rehearsal. Its receipt must
 precede the start of `after`. Capture `after` from the recovered object during
 this rehearsal. For either format, require
-`startedAt <= generatedAt <= receivedAt <= verifiedAt`. Missing or out-of-order
-times leave keyed coverage unknown. A pair of older exports cannot verify this
-recovery. The report gives no elapsed time for an unrelated drill day or run ID.
+`startedAt <= generatedAt <= receivedAt <= verifiedAt`. Use UTC timestamps
+representable exactly in milliseconds. Keep whole seconds or milliseconds as
+recorded. Never round a later receipt down to the verification boundary. Missing
+or out-of-order times leave keyed coverage unknown. A pair of older exports
+cannot verify this recovery. The report gives no elapsed time for an unrelated
+drill day or run ID.
 
 Exit 1 or `stop: true` blocks automatic resumption of affected work. The report
 uses each D1 walk start and the conservative common staging start for other
@@ -348,9 +358,19 @@ Returned cursors are authenticated and bound to the day, owner selection,
 conflict policy, and drill flag; repeat the same request with `cursor` until
 `done`.
 
-Keep ingress disabled and complete the signed D1 plus R2 restore first. Select
-specific stable owner ids with an array, or explicitly select every index owner
-with `"all-from-index"`:
+Keep ingress disabled and complete the signed D1 plus R2 restore first. Choose
+the scope before starting the import.
+
+- For the [service preflight](#offline-recovery-preflight), select
+  `"all-from-index"` on an empty target. Supply one final verified result
+  covering every owner in the full Mailbox receipt.
+- For a scoped restore, pass an array of stable owner IDs. Verify that selection
+  separately and keep the whole-service check on hold. Preserve the full index
+  count and any Mailboxes already restored. Do not restart the full import over
+  them or use replacement to clear the check. Use a fresh isolated target for a
+  complete rehearsal.
+
+For a full import, keep the selection and conflict policy fixed across ticks.
 
 ```sh
 set -euo pipefail

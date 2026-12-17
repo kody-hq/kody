@@ -9,14 +9,17 @@ import {
 import {
 	pacedD1RetentionTierForDay,
 	pacedD1SealedManifestKey,
-	parsePacedD1NightManifest,
 } from '@kody-internal/shared/backup-d1-paced.ts'
+import { loadVerifiedPacedD1NightChain } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
 	parseStagingSummary,
 	sealedFullPrefix,
 	stagingPrefix,
 } from '@kody-internal/shared/backup-staging.ts'
-import { checkInvocationContinuity } from '../../packages/worker/src/run-records/invocation-recovery.ts'
+import {
+	checkInvocationContinuity,
+	recoveryTimestamp as time,
+} from '../../packages/worker/src/run-records/invocation-recovery.ts'
 import { parseJsonc } from '../ci/resource-utils.ts'
 import { base64Pattern } from './readiness-validation.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
@@ -27,7 +30,6 @@ import {
 
 const dayMs = 86_400_000
 const count = z.int().nonnegative()
-const time = z.iso.datetime().transform((s) => Date.parse(s))
 const check = z.object({
 	expected: count,
 	verified: count,
@@ -87,8 +89,9 @@ const inputSchema = z.object({
 	nights: z.record(z.string(), z.string()).default({}),
 	checks: z.record(z.string(), z.unknown()).default({}),
 	mailbox: z.unknown().optional(),
-	startedAt: time.optional(),
-	verifiedAt: time.optional(),
+	// A missing or imprecise bound leaves elapsed time and coverage unknown.
+	startedAt: time.optional().catch(undefined),
+	verifiedAt: time.optional().catch(undefined),
 	unresolvedEffects: count.optional(),
 	keyed: z.array(z.unknown()).max(100).optional(),
 	expectedOwners: z.array(z.string().min(1)).max(100).optional(),
@@ -96,13 +99,14 @@ const inputSchema = z.object({
 })
 type Source = { id: string; name: string }
 
-function verifyNight(
+async function verifyNight(
 	ref: BackupFullD1Source,
 	day: string,
-	raw: string | undefined,
+	nights: Record<string, string>,
 	source: z.infer<typeof sourceResult> | undefined,
 	sealed: number,
 ) {
+	const raw = nights[ref.databaseId]
 	const tier = pacedD1RetentionTierForDay(day)
 	if (
 		!raw ||
@@ -110,43 +114,58 @@ function verifyNight(
 		createHash('sha256').update(raw).digest('hex') !== ref.manifestSha256
 	)
 		return null
-	const night = parsePacedD1NightManifest(JSON.parse(raw))
-	const start = time.parse(night.startedAt)
-	const end = time.parse(night.finishedAt)
-	if (
-		night.day !== day ||
-		night.retentionTier !== tier ||
-		night.databaseId !== ref.databaseId ||
-		night.databaseName !== ref.databaseName ||
-		start > end ||
-		end > sealed ||
-		!night.schemaStableDuringWalk
-	)
-		return null
-	const tables = Object.entries(night.tables)
-	const needsBase = tables.some(([, t]) => t.mode === 'delta')
-	// Schema and finish surround one delta unit per table. In a two-night
-	// chain, surviving rows beyond the tip upserts or a deletion prove the
-	// base was populated. In longer chains earlier deltas can supply them.
-	// The tip does not give us the number of parts in each base.
+	// Follow the signed tip's links using the drill's manifest reader. No
+	// bucket access or row data. An incomplete chain cannot verify this store.
+	const chain = await loadVerifiedPacedD1NightChain({
+		source: { id: ref.databaseId, name: ref.databaseName },
+		day,
+		reader: {
+			async getText(key) {
+				const text = key === ref.manifestKey ? raw : nights[key]
+				return text ? { text } : null
+			},
+			async getBytes() {
+				return null
+			},
+		},
+	}).catch(() => null)
+	const tip = chain?.at(-1)?.manifest
+	if (!chain || !tip || tip.day !== day) return null
+
+	// The most recent full night for each table supplies its base. A later
+	// delta can populate a previously empty table without any base units.
+	const bases = new Map<string, number>()
+	for (const [i, { manifest, key }] of chain.entries()) {
+		const tier = pacedD1RetentionTierForDay(manifest.day)
+		const start = time.parse(manifest.startedAt)
+		const end = time.parse(manifest.finishedAt)
+		if (
+			manifest.databaseId !== ref.databaseId ||
+			manifest.databaseName !== ref.databaseName ||
+			manifest.retentionTier !== tier ||
+			key !== pacedD1SealedManifestKey(tier, ref.databaseId, manifest.day) ||
+			(i > 0 && manifest.day <= chain[i - 1]!.manifest.day) ||
+			!manifest.schemaStableDuringWalk ||
+			start > end ||
+			end > sealed
+		)
+			return null
+		for (const [name, table] of Object.entries(manifest.tables)) {
+			if (table.mode === 'full') bases.set(name, table.count)
+		}
+	}
+	const tables = Object.entries(tip.tables)
+	// Schema, finish, one delta unit per table and at least one unit per
+	// populated base. Exact part counts still require the actual restore plan.
 	const minUnits =
 		2 +
 		tables.length +
-		tables.filter(([, t]) =>
-			t.mode === 'full'
-				? t.count > 0
-				: source?.chainDays.length === 2 &&
-					(t.count > t.upserts || t.deletes > 0),
-		).length
+		tables.filter(([name]) => (bases.get(name) ?? 0) > 0).length
 	const results = new Map(source?.tables.map((t) => [t.table, t]))
 	const matched =
 		source?.databaseName === ref.databaseName &&
-		source.chainDays.at(-1) === day &&
-		source.chainDays.every((d, i) => !i || d > source.chainDays[i - 1]!) &&
-		(needsBase
-			? night.prevManifestSha256 !== null &&
-				source.chainDays.at(-2) === night.prevDay
-			: source.chainDays.length === 1) &&
+		source.chainDays.length === chain.length &&
+		source.chainDays.every((d, i) => d === chain[i]!.manifest.day) &&
 		source.unitsTotal >= minUnits &&
 		source.unitsDone === source.unitsTotal &&
 		tables.length === source.tables.length &&
@@ -161,12 +180,17 @@ function verifyNight(
 				row.targetChecksum === t.checksum
 			)
 		})
-	return { start, end, matched }
+	return {
+		start: time.parse(tip.startedAt),
+		end: time.parse(tip.finishedAt),
+		minUnits,
+		matched,
+	}
 }
 
 // A rehearsal consistency check. The seal authenticates its file references.
 // Drill results and independent inventory counts still require operator trust.
-export function assessRecovery(
+export async function assessRecovery(
 	value: unknown,
 	now: number,
 	keys: TrustedManifestPublicKeyRegistry,
@@ -207,25 +231,29 @@ export function assessRecovery(
 		drill.sources.length === sources.length &&
 		targets.size === sources.length &&
 		!sources.some((s) => targets.has(s.id.toLowerCase()))
-	const databases = sources.map(({ id, name }) => {
-		const ref = payload.d1Paced.find(
-			(r) => r.databaseId === id && r.databaseName === name,
-		)
-		const night =
-			ref &&
-			verifyNight(
-				ref,
-				day,
-				input.nights[id],
-				drill?.sources.find((s) => s.databaseId === id),
-				sealed,
+	const databases = await Promise.all(
+		sources.map(async ({ id, name }) => {
+			const ref = payload.d1Paced.find(
+				(r) => r.databaseId === id && r.databaseName === name,
 			)
-		return {
-			name,
-			ageMs: night ? now - night.start : null,
-			matched: !!(drillMatches && night?.matched && drillStart >= night.end),
-		}
-	})
+			const night =
+				ref &&
+				(await verifyNight(
+					ref,
+					day,
+					input.nights,
+					drill?.sources.find((s) => s.databaseId === id),
+					sealed,
+				))
+			return {
+				name,
+				manifestChainVerified: !!night,
+				minimumUnits: night?.minUnits ?? null,
+				ageMs: night ? now - night.start : null,
+				matched: !!(drillMatches && night?.matched && drillStart >= night.end),
+			}
+		}),
+	)
 	const d1Verified =
 		databases.length > 0 &&
 		databases.length === payload.d1Paced.length &&
@@ -362,7 +390,7 @@ if (isExecutedDirectly(import.meta.url)) {
 		const result =
 			process.argv[2] === 'keyed'
 				? checkInvocationContinuity(value)
-				: assessRecovery(
+				: await assessRecovery(
 						value,
 						Date.now(),
 						parseTrustedManifestPublicKeyRegistry(

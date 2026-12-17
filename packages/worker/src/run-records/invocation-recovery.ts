@@ -10,7 +10,12 @@ const identifier = z
 	.string()
 	.min(1)
 	.refine((value) => value.trim().length > 0)
-const timestamp = z.iso.datetime().transform((value) => Date.parse(value))
+// Date.parse truncates fractional milliseconds. Extra trailing zeroes are
+// exact, but a late receipt must never round down to a verification boundary.
+export const recoveryTimestamp = z.iso
+	.datetime()
+	.refine((s) => !s.includes('.') || /\.\d{1,3}0*Z$/.test(s))
+	.transform((s) => Date.parse(s))
 
 // Accept a bounded projection of existing export evidence. Never
 // print input or validation errors: even the tuple contains sensitive data.
@@ -23,13 +28,13 @@ const row = z.object({
 	requestHash: identifier,
 	status: z.enum(['completed', 'failed', 'in_progress']),
 	responseJson: z.string().nullable(),
-	createdAt: timestamp,
-	updatedAt: timestamp,
+	createdAt: recoveryTimestamp,
+	updatedAt: recoveryTimestamp,
 })
 const manifest = z.object({
 	schemaVersion: z.literal(1),
 	user: z.object({ userId: identifier }),
-	generatedAt: timestamp,
+	generatedAt: recoveryTimestamp,
 	sections: z.object({
 		run_records: z.object({
 			count: z.int().nonnegative(),
@@ -43,7 +48,7 @@ const manifest = z.object({
 const fileSnapshot = z
 	.object({
 		manifest,
-		receivedAt: timestamp,
+		receivedAt: recoveryTimestamp,
 		page: z.never().optional(),
 		durableObjects: z.object({
 			runRecords: z.object({
@@ -110,7 +115,7 @@ const personalSnapshot = z
 			next_start_after: z.null(),
 			warnings: z.array(z.string()).length(0),
 		}),
-		receivedAt: timestamp,
+		receivedAt: recoveryTimestamp,
 		durableObjects: z.never().optional(),
 	})
 	.transform(({ manifest, receivedAt, page }) => ({
@@ -179,7 +184,7 @@ function validResult(value: string | null) {
 
 const evidence = z.object({
 	ownerId: identifier,
-	stoppedAt: timestamp,
+	stoppedAt: recoveryTimestamp,
 	expectedKeys: z.int().nonnegative().max(runRecordMaxPageSize),
 	before: snapshot,
 	after: snapshot,
