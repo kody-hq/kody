@@ -450,10 +450,11 @@
 	font-size: clamp(2.6rem, 7vw, 6.4rem);
 	line-height: 0.98;
 	letter-spacing: -0.045em;
+	text-wrap: balance;
 }
 
-.it-hero .it-lede {
-	margin: 0 auto;
+.it-hero h1 .it-accent {
+	display: block;
 }
 
 .it-hero .it-actions {
@@ -2377,7 +2378,8 @@
 	}
 
 	.it-hero h1 {
-		font-size: clamp(2.3rem, 11vw, 3.2rem);
+		/* Size so the sentence breaks as "A thousand internal" / "tools are coming." */
+		font-size: clamp(1.9rem, 9.2vw, 2.45rem);
 	}
 
 	.it-hero .it-actions {
