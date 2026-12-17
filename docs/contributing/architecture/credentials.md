@@ -509,9 +509,8 @@ explicit product exclusion for every valid use. Package migrations and deletion
 are separate from this compatibility change.
 
 A request that uses one secret as a URL path segment and a separate Key as an
-`Authorization: Bearer` token has no placeholder-free replacement. It remains in
-scope for the deletion gate: it needs a credential path or an explicit product
-exclusion before placeholders can be removed.
+`Authorization: Bearer` token uses a composition profile with a `path` site and
+an `Authorization` header site. This covers both legacy fills in one request.
 
 ### Amendment 2026-10-12
 
