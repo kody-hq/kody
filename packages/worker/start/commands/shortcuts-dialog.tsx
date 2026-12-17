@@ -197,9 +197,12 @@ const spokenKeys: Record<string, string> = {
 function Combo({ hotkey }: { hotkey: ShortcutRow['keys'][number] }) {
 	const formatForDisplay = useFormatForDisplay()
 	const parts = formatForDisplay(hotkey, { parts: true })
-	const steps = parts.every((part) => typeof part === 'string')
+	if (typeof parts === 'string' || parts.length === 0) return null
+	const steps: Array<Array<string>> = parts.every(
+		(part) => typeof part === 'string',
+	)
 		? [parts]
-		: parts.filter(Array.isArray)
+		: parts.filter((part) => typeof part !== 'string')
 	const spoken = formatForDisplay(hotkey, {
 		useSymbols: false,
 		separatorToken: ' ',
