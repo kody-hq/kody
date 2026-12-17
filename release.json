@@ -1,12 +1,12 @@
 {
-	"commit": "1dbc97b176f7b3c3229cd32162fa103526d4d23a",
+	"commit": "28a0b146f1be1764f6628bf201b9b3b935ffcc15",
 	"versions": {
-		"platform": "528d4883-ba63-4ec3-b45a-efab5914c566",
-		"runtime": "e40b68c4-127e-42f0-a903-a9e79b655210",
-		"origin": "219c15e7-8ce6-4eec-a3a3-0f32ab0749b1"
+		"platform": "fcb95550-cd53-413b-9aaf-844bc7376154",
+		"runtime": "23612972-bfb0-4723-a2a3-ff38e78b5303",
+		"origin": "b01a1e8c-3d61-4b6c-88d3-768cbe8020c4"
 	},
 	"migrationHead": {
-		"packages/worker/migrations": "4d534477c710ea931b47dbe5d8cc87ef32208b4d:0463-desktop-package-app-grants.sql",
+		"packages/worker/migrations": "c3d8e31ab24126564621b147e2b75cdfaf6f1109:0466-package-app-assets.sql",
 		"packages/jobs-worker/migrations": "cf1059873e2f7db85357f17065db1111e1b85efd:0010-job-owner-transfer-aborts.sql",
 		"packages/worker/audit-migrations": "97982b2104f12b77d2ae406d15b79f2b38423d8a:0004-legacy-credential-fill-usage.sql"
 	}
