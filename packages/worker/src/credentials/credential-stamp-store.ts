@@ -26,7 +26,7 @@ import {
 import { packageSourceFiles } from './credential-needs-closure.ts'
 
 /** Resolve live pins for the package's declared dependencies. */
-async function resolvePublishedCredentialDepStamps(input: {
+export async function resolvePublishedCredentialDepStamps(input: {
 	env: Env
 	userId: string
 	manifest: AuthoredPackageJson

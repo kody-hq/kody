@@ -1892,6 +1892,9 @@
 			"runIsolatedUploadedBuildPersist": [
 				"(input: IsolatedUploadedBuildPersistRequest): Promise<IsolatedArtifactRebuildOutcome> /* resolves: packages/worker/src/repo/isolated-artifact-rebuild.ts:IsolatedArtifactRebuildOutcome, packages/worker/src/repo/isolated-artifact-rebuild.ts:IsolatedUploadedBuildPersistRequest */"
 			],
+			"scanIsolatedCredentialStampFleetPackage": [
+				"(input: IsolatedCredentialStampFleetPackageRequest): Promise<IsolatedCredentialStampFleetPackageResult> /* resolves: packages/worker/src/credentials/credential-stamp-fleet.ts:IsolatedCredentialStampFleetPackageResult, packages/worker/src/credentials/credential-stamp-fleet.ts:IsolatedCredentialStampFleetPackageRequest */"
+			],
 			"search": [
 				"(input: { sessionId: string; userId: OwnerId; pattern: string; mode?: RepoSearchMode; glob?: string | null; path?: string | null; caseSensitive?: boolean; before?: number; after?: number; limit?: number; outputMode?: RepoSearchOutputMode; }): Promise<RepoSessionSearchResult> /* resolves: packages/worker/src/repo/types.ts:RepoSessionSearchResult, packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/types.ts:RepoSearchMode, packages/worker/src/repo/types.ts:RepoSearchOutputMode */"
 			],
@@ -2498,6 +2501,21 @@
 		],
 		"packages/worker/src/credentials/credential-needs.ts:CredentialNeed": [
 			"export type CredentialNeed = z.infer<typeof credentialNeedSchema>; /* resolves: typeof packages/worker/src/credentials/credential-needs.ts:credentialNeedSchema */"
+		],
+		"packages/worker/src/credentials/credential-stamp-fleet.ts:CredentialStampFleetOutcome": [
+			"type CredentialStampFleetOutcome = {\n    packageId: string;\n    ownerUserId: OwnerId;\n    packageName: string;\n    kodyId: string;\n    sourceId: string;\n    publishedCommit: string;\n    stampKeyCount: number;\n    outcome: 'stamped' | 'would_restamp' | 'restamped' | 'needs_manifest';\n} | {\n    packageId: string;\n    ownerUserId: OwnerId;\n    packageName: string;\n    kodyId: string;\n    sourceId: string;\n    publishedCommit: string;\n    stampKeyCount: number;\n    outcome: 'unconvertible';\n    blockingFailureCodes: Array<CredentialStampGateFailure['code']>;\n    blockingFailures: Array<CredentialStampGateFailure>;\n} | {\n    packageId: string;\n    ownerUserId: OwnerId;\n    packageName: string;\n    kodyId: string;\n    sourceId: string;\n    publishedCommit: null;\n    stampKeyCount: number;\n    outcome: 'skipped_unpublished';\n} | {\n    packageId: string;\n    ownerUserId: OwnerId;\n    packageName: string;\n    kodyId: string;\n    sourceId: string;\n    publishedCommit: string | null;\n    stampKeyCount: number;\n    outcome: 'deferred_scan_budget';\n    error: string;\n} | {\n    packageId: string;\n    ownerUserId: OwnerId;\n    packageName: string;\n    kodyId: string;\n    sourceId: string;\n    publishedCommit: string | null;\n    stampKeyCount: number;\n    outcome: 'failed';\n    error: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/credentials/legacy-credential-stamp-scan.ts:CredentialStampGateFailure, packages/worker/src/credentials/legacy-credential-stamp-scan.ts:CredentialStampGateFailure, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:OwnerId */"
+		],
+		"packages/worker/src/credentials/credential-stamp-fleet.ts:CredentialStampFleetPackageIdentity": [
+			"type CredentialStampFleetPackageIdentity = {\n    packageId: string;\n    ownerUserId: OwnerId;\n    packageName: string;\n    kodyId: string;\n    sourceId: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+		],
+		"packages/worker/src/credentials/credential-stamp-fleet.ts:IsolatedCredentialStampFleetPackageRequest": [
+			"export type IsolatedCredentialStampFleetPackageRequest = CredentialStampFleetPackageIdentity & {\n    baseUrl: string;\n    publishedCommit: string;\n    dryRun: boolean;\n}; /* resolves: packages/worker/src/credentials/credential-stamp-fleet.ts:CredentialStampFleetPackageIdentity */"
+		],
+		"packages/worker/src/credentials/credential-stamp-fleet.ts:IsolatedCredentialStampFleetPackageResult": [
+			"export type IsolatedCredentialStampFleetPackageResult = {\n    outcome: CredentialStampFleetOutcome;\n    missingStamp: boolean;\n}; /* resolves: packages/worker/src/credentials/credential-stamp-fleet.ts:CredentialStampFleetOutcome */"
+		],
+		"packages/worker/src/credentials/legacy-credential-stamp-scan.ts:CredentialStampGateFailure": [
+			"export type CredentialStampGateFailure = {\n    code: 'non_literal' | 'unstampable_pattern' | 'server_eval' | 'missing_description' | 'invalid_key' | 'credential_named';\n    path?: string;\n    message: string;\n};"
 		],
 		"packages/worker/src/credentials/package-stamp.ts:PackageStamp": [
 			"export type PackageStamp = {\n    kind: 'attested';\n    packageId: string;\n} | {\n    kind: 'claimed';\n    packageId: string;\n};"

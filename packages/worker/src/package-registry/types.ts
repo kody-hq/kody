@@ -84,7 +84,7 @@ const getPackageAppClientDefinitionSchema = lazyInitializer(() =>
  * placeholder name characters. `@` and `/` stay out: `@me/NAME` and
  * `{{secret/provider:ref}}` are reference grammar, not names.
  */
-const packageCredentialSlotNamePattern = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
+export const packageCredentialSlotNamePattern = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
 
 /** A built-in Kody capability name, e.g. `secretList`. */
 const packageAppCapabilityNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
@@ -391,7 +391,7 @@ const credentialSlotPrefixValueMessage =
 	'kody.credentials prefix takes only true: the slot then also covers names that are its key, a hyphen, then a purpose (such as "google-work" for the slot "google"). Leave it out for an exact key.'
 
 /** Slot kinds a `prefix` slot may declare: the ones a name-based use fills. */
-const credentialSlotPrefixKindValues = [
+export const credentialSlotPrefixKindValues = [
 	'secret',
 	'oauth',
 ] as const satisfies ReadonlyArray<PackageCredentialSlotKind>

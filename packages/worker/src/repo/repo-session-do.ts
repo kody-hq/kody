@@ -1,3 +1,7 @@
+import type {
+	IsolatedCredentialStampFleetPackageRequest,
+	IsolatedCredentialStampFleetPackageResult,
+} from '#worker/credentials/credential-stamp-fleet.ts'
 import { storePublishedCredentialStamp } from '#worker/credentials/credential-stamp-store.ts'
 import {
 	StagedCredentialEvidenceReadError,
@@ -4273,6 +4277,14 @@ class RepoSessionBase extends DurableObject<Env> {
 		input: IsolatedModuleArtifactRebuildRequest,
 	): Promise<IsolatedModuleArtifactRebuildOutcome> {
 		return await runIsolatedModuleArtifactRebuild(this.env, input)
+	}
+
+	async scanIsolatedCredentialStampFleetPackage(
+		input: IsolatedCredentialStampFleetPackageRequest,
+	): Promise<IsolatedCredentialStampFleetPackageResult> {
+		const { runIsolatedCredentialStampFleetPackage } =
+			await import('#worker/credentials/credential-stamp-fleet.ts')
+		return await runIsolatedCredentialStampFleetPackage(this.env, input)
 	}
 
 	/**

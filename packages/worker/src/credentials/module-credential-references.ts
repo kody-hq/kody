@@ -9,6 +9,7 @@ import {
 	type NameKind,
 	resolveStringExpression,
 	templateElementText,
+	unwrapExpression,
 	walkAst,
 } from '#worker/credentials/module-placeholder-scan.ts'
 /**
@@ -185,6 +186,23 @@ function isCompositeString(node: AstNode) {
 	return node.type === 'BinaryExpression' && node.operator === '+'
 }
 
+function isConcatenatedIdentifier(
+	node: AstNode,
+	ancestors: ReadonlyArray<AstNode>,
+) {
+	for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+		const parent = ancestors[index]!
+		if (unwrapExpression(parent) === node) continue
+		return (
+			parent.type === 'BinaryExpression' &&
+			parent.operator === '+' &&
+			(unwrapExpression(parent.left) === node ||
+				unwrapExpression(parent.right) === node)
+		)
+	}
+	return false
+}
+
 function detectInParsedModule(parsed: AstNode, scan: Scan) {
 	const resolvedPieces = new WeakSet<AstNode>()
 	walkAst(parsed, (node, ancestors) => {
@@ -201,6 +219,15 @@ function detectInParsedModule(parsed: AstNode, scan: Scan) {
 			}
 		}
 		switch (node.type) {
+			case 'Identifier': {
+				if (!isConcatenatedIdentifier(node, ancestors)) return
+				const value = resolveStringExpression(
+					node,
+					constantsWithoutShadows(scan.constants, ancestors),
+				)
+				if (value != null) classifyStringPiece(value, scan)
+				return
+			}
 			case 'StringLiteral': {
 				const value = getNodeName(node)
 				if (value == null) return

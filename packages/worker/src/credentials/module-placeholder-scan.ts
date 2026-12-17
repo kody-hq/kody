@@ -194,7 +194,7 @@ export type AstNode = ModuleAstNode & {
 	program?: { body?: Array<AstNode> }
 }
 
-const transparentExpressionTypes = new Set([
+export const transparentExpressionTypes = new Set([
 	'ParenthesizedExpression',
 	'TSAsExpression',
 	'TSSatisfiesExpression',
@@ -884,7 +884,8 @@ function indexStillMatches(
  * the constants from one parse per module, keeping only a small summary of
  * each, never the ASTs: a package with megabytes of source would otherwise
  * hold every AST at once and exceed the isolate memory limit. The result is
- * reused for the same unchanged file map.
+ * reused for the same unchanged file map, so the several credential scans of
+ * one publish check parse each module for constants only once.
  */
 async function scannableModuleIndex(
 	files: Record<string, string>,
@@ -907,22 +908,167 @@ async function scannableModuleIndex(
 	return index
 }
 
+export async function scannableModuleWalk(files: Record<string, string>) {
+	const index = await scannableModuleIndex(files)
+	return new Set(index.modulePaths)
+}
+
 type ModuleVisit = (
 	path: string,
 	parsed: AstNode | null,
 	constants: ReadonlyMap<string, string>,
 ) => void | Promise<void>
 
-/** Visit each module with its AST and resolved constants, one AST at a time. */
+type SharedModulePassWaiter = {
+	visit: ModuleVisit
+	/** Set when this visitor threw; it sees no more modules. */
+	failure: { error: unknown } | null
+	resolve: () => void
+	reject: (error: unknown) => void
+}
+
+type SharedModulePass = {
+	/** Scans that are running, not parked on a walk and not finished. */
+	active: number
+	waiters: Array<SharedModulePassWaiter>
+}
+
+const sharedModulePasses = new WeakMap<
+	Record<string, string>,
+	SharedModulePass
+>()
+
+/** Parks the error on the waiter; the pass rejects its scan with it. */
+function recordWaiterError(waiter: SharedModulePassWaiter, error: unknown) {
+	waiter.failure ??= { error }
+}
+
+async function visitModulesOnce(
+	files: Record<string, string>,
+	paths: ReadonlyArray<string>,
+	readConstants: (path: string) => ReadonlyMap<string, string>,
+	waiters: ReadonlyArray<SharedModulePassWaiter>,
+) {
+	for (const path of paths) {
+		const parsed = await parseModule(files[path]!, path)
+		const constants = readConstants(path)
+		for (const waiter of waiters) {
+			if (waiter.failure) continue
+			try {
+				await waiter.visit(path, parsed, constants)
+			} catch (error) {
+				recordWaiterError(waiter, error)
+			}
+		}
+	}
+}
+
+async function runSharedModulePass(
+	files: Record<string, string>,
+	pass: SharedModulePass,
+) {
+	while (pass.active === 0 && pass.waiters.length > 0) {
+		const waiters = pass.waiters
+		pass.waiters = []
+		// Hold the pass open while it walks, so nothing starts a second walk.
+		pass.active = 1
+		try {
+			const index = await scannableModuleIndex(files)
+			await visitModulesOnce(
+				files,
+				[...index.modulePaths].sort(),
+				index.readConstants,
+				waiters,
+			)
+		} catch (error) {
+			for (const waiter of waiters) recordWaiterError(waiter, error)
+		}
+		// Every parked scan resumes only now, so none can finish mid-walk.
+		pass.active = waiters.length
+		for (const waiter of waiters) {
+			if (waiter.failure) waiter.reject(waiter.failure.error)
+			else waiter.resolve()
+		}
+	}
+}
+
+/**
+ * Run several scans of the same `files` map so their
+ * {@link forEachScannableModule} walks share one parse of each module. Each
+ * scan parks at its walk; once every scan is parked or done, the modules are
+ * parsed once each, in sorted path order, and every parked visitor sees each
+ * AST in turn. Without this, ten scans cost ten parses of every module, which
+ * ran publish out of CPU time on packages that commit their build output.
+ *
+ * Scans must not depend on each other's results, and a scan walks the
+ * modules one walk at a time. A scan may itself call `shareModulePasses` for
+ * the same map; its scans join the running pass. Results come back in
+ * `scans` order.
+ */
+export async function shareModulePasses<
+	const Scans extends ReadonlyArray<() => unknown>,
+>(
+	files: Record<string, string>,
+	scans: Scans,
+): Promise<{ [Index in keyof Scans]: Awaited<ReturnType<Scans[Index]>> }> {
+	const joined = sharedModulePasses.get(files)
+	const pass = joined ?? { active: 0, waiters: [] }
+	if (!joined) sharedModulePasses.set(files, pass)
+	// A joining scan is blocked on its own scans until they all finish.
+	pass.active += scans.length - (joined ? 1 : 0)
+	const settled = await Promise.allSettled(
+		scans.map(async (scan) => {
+			try {
+				return await scan()
+			} finally {
+				pass.active -= 1
+				// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
+				void runSharedModulePass(files, pass)
+			}
+		}),
+	)
+	if (joined) pass.active += 1
+	else sharedModulePasses.delete(files)
+	const results: Array<unknown> = []
+	for (const result of settled) {
+		if (result.status === 'rejected') throw result.reason
+		results.push(result.value)
+	}
+	return results as {
+		[Index in keyof Scans]: Awaited<ReturnType<Scans[Index]>>
+	}
+}
+
+/**
+ * Visit every scannable module (in {@link listScannableModulePaths} order, or
+ * sorted) with its AST, or null when it does not parse, and its resolved
+ * module constants. Only one AST is alive at a time; keep only small results
+ * from each visit, never the AST. Inside {@link shareModulePasses} the walk
+ * is shared with the other scans of the same map and always sorted.
+ */
 export async function forEachScannableModule(
 	files: Record<string, string>,
 	visit: ModuleVisit,
 	options: { sorted?: boolean } = {},
 ) {
+	const pass = sharedModulePasses.get(files)
+	if (pass) {
+		await new Promise<void>((resolve, reject) => {
+			pass.waiters.push({
+				visit,
+				failure: null,
+				resolve,
+				reject,
+			})
+			pass.active -= 1
+			// oxlint-disable-next-line kody-custom/no-floating-promise -- runSharedModulePass catches every failure and settles each waiter, which callers await.
+			void runSharedModulePass(files, pass)
+		})
+		return
+	}
 	const index = await scannableModuleIndex(files)
-	const paths = options.sorted
-		? [...index.modulePaths].sort()
-		: index.modulePaths
+	const visited = index.modulePaths
+	const paths = options.sorted ? [...visited].sort() : visited
 	for (const path of paths) {
 		await visit(
 			path,
@@ -1007,19 +1153,33 @@ export function getCalleeObjectName(callee: AstNode | undefined) {
 	return null
 }
 
-async function parseModuleResult(source: string, filePath?: string) {
+async function parseModuleResult(
+	source: string,
+	filePath?: string,
+): Promise<
+	{ kind: 'parsed'; ast: AstNode } | { kind: 'unparseable'; message: string }
+> {
 	try {
 		const ast = (await parseModuleSourceAllowingTypeAssertions(
 			source,
 			filePath,
 		)) as unknown as AstNode
-		return { kind: 'parsed', ast } as const
-	} catch {
-		return { kind: 'unparseable' } as const
+		return { kind: 'parsed', ast }
+	} catch (error) {
+		return {
+			kind: 'unparseable',
+			message: error instanceof Error ? error.message : String(error),
+		}
 	}
 }
 
 export async function parseModule(source: string, filePath?: string) {
 	const result = await parseModuleResult(source, filePath)
 	return result.kind === 'parsed' ? result.ast : null
+}
+
+/** The parser's message for a module {@link parseModule} returns null for. */
+export async function readModuleParseError(source: string, filePath?: string) {
+	const result = await parseModuleResult(source, filePath)
+	return result.kind === 'unparseable' ? result.message : null
 }
