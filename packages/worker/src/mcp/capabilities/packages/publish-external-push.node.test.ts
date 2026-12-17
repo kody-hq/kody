@@ -1385,7 +1385,8 @@ test('publishExternalPush recovers from transient Durable Object resets', async 
 		expect(error).toBeInstanceOf(McpCallerError)
 		const message = (error as Error).message
 		expect(message).toContain('during storing the declared credential stamp')
-		expect(message).toContain('kody dev check')
+		expect(message).toContain('during publish')
+		expect(message).not.toContain('kody dev check')
 		return true
 	})
 

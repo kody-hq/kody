@@ -3340,7 +3340,7 @@
 			"export type IsolatedCheckPhaseRequest = CurrentCheckPhaseRequest | LegacyCredentialPhaseRequest; /* resolves: packages/worker/src/repo/isolated-check-phases.ts:CurrentCheckPhaseRequest, packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseRequest */"
 		],
 		"packages/worker/src/repo/isolated-runner-limit-message.ts:RepoCheckStep": [
-			"export type RepoCheckStep = 'clone' | 'staging' | 'source-walk' | 'credentials' | 'package-checks' | 'lint' | 'bundle' | 'typecheck' | 'app-profile-scan' | 'app-profile-grants' | 'source-snapshot' | 'finalize' | 'rebuild';"
+			"export type RepoCheckStep = 'clone' | 'staging' | 'source-walk' | 'credentials' | 'notices' | 'package-checks' | 'lint' | 'bundle' | 'typecheck' | 'app-profile-scan' | 'app-profile-grants' | 'source-snapshot' | 'finalize' | 'rebuild';"
 		],
 		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunk": [
 			"type CredentialTreeChunk = {\n    stamp: CredentialStampPasses | null;\n    full: {\n        inventory: PackageCredentialScan;\n        legacyFindings: Array<PackageCodemodFinding>;\n    } | null;\n    fetchBodyHits: Array<{\n        path: string;\n        line: number;\n    }>;\n}; /* resolves: packages/worker/src/credentials/credential-stamp.ts:CredentialStampPasses, packages/worker/src/credentials/credential-inventory-scan.ts:PackageCredentialScan, packages/worker/src/package-codemods/types.ts:PackageCodemodFinding */"
