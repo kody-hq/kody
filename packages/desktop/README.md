@@ -89,6 +89,16 @@ expire after 30 days. macOS builds are unsigned; Windows uses a disposable
 signer. The workflow checks the packaged CLI and keyring binding without reading
 or writing stored credentials.
 
+When only shared code triggers Desktop binaries, the plan compares the desktop
+and bundled CLI inputs with the previous tree. It skips installer jobs only when
+those inputs match and no packaging or tooling files changed. Manual runs always
+build all six targets.
+
+If GitHub cancels a build because it never acquired a runner, the binaries and
+release watchers request one retry of the failed jobs and exit. Each completion
+triggers a fresh decision, up to four total attempts. A newer run or a real
+build failure stops the retries.
+
 ```sh
 npm run build --workspace @kodycodes/cli
 npm run dist --workspace @kodycodes/desktop

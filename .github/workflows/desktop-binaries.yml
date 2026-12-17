@@ -3,7 +3,7 @@ name: Desktop binaries
 on:
   push:
     branches: [main]
-    paths:
+    paths: &binary-paths
       - 'packages/desktop/**'
       - 'packages/cli/**'
       - 'packages/shared/**'
@@ -13,15 +13,8 @@ on:
       - '.github/workflows/desktop-release.yml'
       - '.github/actions/apt-install/**'
   pull_request:
-    paths:
-      - 'packages/desktop/**'
-      - 'packages/cli/**'
-      - 'packages/shared/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/desktop-binaries.yml'
-      - '.github/workflows/desktop-release.yml'
-      - '.github/actions/apt-install/**'
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+    paths: *binary-paths
   workflow_dispatch:
 
 permissions:
@@ -37,21 +30,30 @@ jobs:
   # build every target (packages/desktop/scripts/binaries-plan.cjs).
   plan:
     name: Plan
+    # A draft event supersedes the previous run without allocating the matrix.
+    if:
+      github.event_name != 'pull_request' || github.event.pull_request.draft ==
+      false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      unchanged: ${{ steps.plan.outputs.unchanged }}
     steps:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
-          sparse-checkout: packages/desktop/scripts
+          # The desktop release fingerprint reads both Git trees.
+          fetch-depth: 2
       - id: plan
+        env:
+          PUSH_BASE: ${{ github.event.before }}
         run: node packages/desktop/scripts/binaries-plan.cjs
 
   build:
     name: ${{ matrix.platform }} ${{ matrix.arch }}
     needs: plan
+    if: needs.plan.outputs.unchanged != 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -126,7 +128,6 @@ jobs:
       - name: Electron smoke (menus, register, Start/Stop/Start runner)
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get install -y xvfb
             xvfb-run -a npm run test:smoke --workspace @kodycodes/desktop
           else
             npm run test:smoke --workspace @kodycodes/desktop
