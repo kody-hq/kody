@@ -150,6 +150,41 @@ test('a cookie change stops helpers when the account lookup fails or is ambiguou
 	assert.equal(failed.length, failedLookups.length)
 })
 
+test('a grant request retries failed startup account verification without a cookie change', async () => {
+	const cookie = { name: '__Host-kody_session', domain: 'example.test' }
+	const cookies = new EventEmitter()
+	cookies.get = async () => [cookie]
+	const offline = new Error('Connection failed')
+	const failures = []
+	let reads = 0
+	const watcher = watchPackageAppAccount(
+		{
+			cookies,
+			async fetch() {
+				reads++
+				if (reads === 1) throw offline
+				if (reads === 2) return Response.json({ ok: true })
+				return Response.json({ ok: true, activeAccountId: 'account-a' })
+			},
+		},
+		'https://example.test',
+		assert.fail,
+		(error) => failures.push(error),
+	)
+	await watcher.ready
+	assert.deepEqual(failures, [offline])
+	await assert.rejects(
+		watcher.withVerifiedAccount(() => assert.fail('Account is ambiguous')),
+		/Could not verify the active Kody account/,
+	)
+	const getGrant = () => watcher.withVerifiedAccount((account) => account)
+	assert.deepEqual(await Promise.all([getGrant(), getGrant()]), [
+		'account-a',
+		'account-a',
+	])
+	assert.equal(reads, 3)
+})
+
 test('grants wait for account verification and are discarded when the cookie changes during issuance', async () => {
 	const cookie = { name: '__Host-kody_session', domain: 'example.test' }
 	const cookies = new EventEmitter()

@@ -11,7 +11,6 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 	let revision = 0
 	let queue = Promise.resolve()
 	function refresh(cookieChanged) {
-		revision++
 		queue = queue
 			.then(async () => {
 				verified = false
@@ -57,14 +56,21 @@ function watchPackageAppAccount(session, origin, changed, failed) {
 			cookie.name === name &&
 			cookie.domain === host &&
 			!(removed && cause === 'overwrite')
-		)
+		) {
+			revision++
 			void refresh(true)
+		}
 	})
 	return {
 		ready: refresh(false),
 		async withVerifiedAccount(issue) {
 			const expectedRevision = revision
-			await queue
+			const pending = queue
+			await pending
+			if (expectedRevision === revision && !verified) {
+				if (queue === pending) refresh(account !== undefined)
+				await queue
+			}
 			if (expectedRevision !== revision || !verified || !account)
 				throw new Error('Could not verify the active Kody account.')
 			const grant = await issue(account)
