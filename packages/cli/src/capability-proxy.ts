@@ -518,14 +518,22 @@ export async function callCapabilityProxy(
 	if (input.conversationId !== undefined)
 		payload.conversationId = input.conversationId
 	if (input.credentials !== undefined) payload.credentials = input.credentials
+	const requestBody = JSON.stringify(payload)
 	const response = await send(input, url, {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify(payload),
+		body: requestBody,
 		[capabilityProxyOperationPath]: input.path,
 	})
 	const body = await readJson(response)
 	if (!response.ok) {
+		const failure = readErrorBody(body)
+		if (response.status === 413 && failure?.code === 'payload_too_large') {
+			throw new CapabilityProxyError(
+				`${input.path.join('.')} sent a ${Buffer.byteLength(requestBody)}-byte request. ${failure.message}`,
+				{ status: response.status, code: failure.code },
+			)
+		}
 		throw describeFailure(response.status, body, url, 'call', input.token)
 	}
 	const failure = readErrorBody(body)
