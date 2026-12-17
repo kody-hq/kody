@@ -99,7 +99,7 @@ function createBackpressureSession() {
 			id: string,
 			pending: { bytes: number },
 		): Promise<void>
-		pendingRealtimeMessages: Map<string, { bytes: number }>
+		pendingRealtimeMessages: Map<string, { bytes: number; attempts: number }>
 	}
 	return { realtime, sessionId, socket }
 }
@@ -166,6 +166,36 @@ test.each([false, true])(
 		}
 	},
 )
+
+test('partial coalesced flush on the final attempt renews the retry budget', async () => {
+	const { realtime, sessionId, socket } = createBackpressureSession()
+	const { coalesceHighWaterBytes, maxCoalescedFlushAttempts } =
+		realtimeBackpressureLimits
+	await realtime.sendToSession(sessionId, 'first', 'first-key')
+	await realtime.sendToSession(sessionId, 'second', 'second-key')
+	const pending = realtime.pendingRealtimeMessages.get(sessionId)!
+	for (let attempt = 1; attempt < maxCoalescedFlushAttempts; attempt++) {
+		await realtime.flushPendingRealtimeMessages(sessionId, pending)
+	}
+	socket.bufferedAmount = coalesceHighWaterBytes
+	socket.send.mockImplementationOnce(() => {
+		socket.bufferedAmount += Buffer.byteLength('first')
+	})
+
+	await realtime.flushPendingRealtimeMessages(sessionId, pending)
+
+	expect(socket.send).toHaveBeenCalledExactlyOnceWith('first')
+	expect(socket.close).not.toHaveBeenCalled()
+	expect(realtime.pendingRealtimeMessages.get(sessionId)).toBe(pending)
+	expect(pending.attempts).toBe(0)
+
+	socket.bufferedAmount = 0
+	await realtime.flushPendingRealtimeMessages(sessionId, pending)
+
+	expect(socket.send.mock.calls).toEqual([['first'], ['second']])
+	expect(socket.close).not.toHaveBeenCalled()
+	expect(realtime.pendingRealtimeMessages.size).toBe(0)
+})
 
 beforeEach(() => {
 	mockModule.loadPackageAppRunsAs.mockResolvedValue({

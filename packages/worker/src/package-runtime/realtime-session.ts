@@ -1363,6 +1363,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				if (message === undefined) continue
 				this.removePendingRealtimeMessage(pending, key)
 				if (!(await this.sendToSession(sessionId, message)).delivered) break
+				pending.attempts = 0
 			}
 		}
 		if (this.pendingRealtimeMessages.get(sessionId) !== pending) return
