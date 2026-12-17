@@ -129,12 +129,17 @@ async function deniedRoots(paths: ReadonlyArray<string>) {
 	return [...roots].sort()
 }
 
+function isDenyCaseInsensitive(platform: NodeJS.Platform) {
+	return platform === 'win32' || platform === 'darwin'
+}
+
 export function isDeniedPath(
 	path: string,
 	denied: ReadonlyArray<string>,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return denied.some((root) => isWithin(path, root, platform))
+	const caseInsensitive = isDenyCaseInsensitive(platform)
+	return denied.some((root) => isWithin(path, root, platform, caseInsensitive))
 }
 
 function containsDeniedPath(
@@ -142,7 +147,8 @@ function containsDeniedPath(
 	denied: ReadonlyArray<string>,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return denied.some((root) => isWithin(root, path, platform))
+	const caseInsensitive = isDenyCaseInsensitive(platform)
+	return denied.some((root) => isWithin(root, path, platform, caseInsensitive))
 }
 
 function containsReadOnlyMount(
@@ -150,11 +156,12 @@ function containsReadOnlyMount(
 	mounts: ReadonlyArray<FsMount>,
 	platform: NodeJS.Platform = process.platform,
 ) {
+	const caseInsensitive = isDenyCaseInsensitive(platform)
 	return mounts.find(
 		(candidate) =>
 			candidate.mode === 'ro' &&
-			!samePath(candidate.path, path, platform) &&
-			isWithin(candidate.path, path, platform),
+			!samePath(candidate.path, path, platform, caseInsensitive) &&
+			isWithin(candidate.path, path, platform, caseInsensitive),
 	)
 }
 
@@ -212,27 +219,23 @@ export function isAbsolute(
 	return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/?.]/.test(path)
 }
 
-function isCaseInsensitivePlatform(platform: NodeJS.Platform) {
-	return platform === 'win32' || platform === 'darwin'
-}
-
-/** Windows and default macOS file systems compare names case-insensitively. */
+/** Windows file systems compare names case-insensitively. */
 export function samePath(
 	a: string,
 	b: string,
 	platform: NodeJS.Platform = process.platform,
+	caseInsensitive: boolean = platform === 'win32',
 ) {
-	return isCaseInsensitivePlatform(platform)
-		? a.toLowerCase() === b.toLowerCase()
-		: a === b
+	return caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
 export function isWithin(
 	child: string,
 	parent: string,
 	platform: NodeJS.Platform = process.platform,
+	caseInsensitive: boolean = platform === 'win32',
 ) {
-	if (isCaseInsensitivePlatform(platform)) {
+	if (caseInsensitive) {
 		child = child.toLowerCase()
 		parent = parent.toLowerCase()
 	}
@@ -757,13 +760,15 @@ export async function resolveHostPath(
 	) {
 		throw new FsAccessError('EACCES', containsDeniedMessage(path))
 	}
+	const denyCaseInsensitive = isDenyCaseInsensitive(process.platform)
 	await effective.authorize?.(mount)
 	if (access === 'write') {
 		// Moving or removing a folder also takes every allowed folder inside it.
 		for (const inner of effective.mounts) {
 			if (
 				inner !== mount &&
-				(isWithin(inner.path, lexical) || isWithin(inner.path, real))
+				(isWithin(inner.path, lexical, process.platform, denyCaseInsensitive) ||
+					isWithin(inner.path, real, process.platform, denyCaseInsensitive))
 			) {
 				await effective.authorize?.(inner)
 			}
@@ -789,7 +794,7 @@ export async function resolveHostPath(
 	if (
 		access === 'write' &&
 		!options.allowMountRoot &&
-		samePath(real, mount.path)
+		samePath(real, mount.path, process.platform, denyCaseInsensitive)
 	) {
 		throw new FsAccessError(
 			'EACCES',

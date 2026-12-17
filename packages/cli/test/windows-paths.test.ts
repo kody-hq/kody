@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
 	examplePath,
 	isAbsolute,
+	isDeniedPath,
 	isWithin,
 	plainPath,
 	samePath,
@@ -46,10 +47,27 @@ test('Windows containment is case-insensitive and separator-bounded', () => {
 	assert.equal(samePath('C:\\A', 'c:\\a', 'win32'), true)
 	assert.equal(
 		samePath('/Users/Me/.Config', '/users/me/.config', 'darwin'),
+		false,
+	)
+	assert.equal(isWithin('/Users/Me/WORK/x', '/Users/Me/work', 'darwin'), false)
+	assert.equal(
+		isDeniedPath(
+			'/Users/Me/.CONFIG/gh/hosts.yml',
+			['/Users/Me/.config/gh'],
+			'darwin',
+		),
 		true,
 	)
 	assert.equal(
-		isWithin('/Users/Me/.config/gh', '/users/me/.CONFIG', 'darwin'),
+		isDeniedPath('/Users/Me/.SSH', ['/Users/Me/.ssh'], 'linux'),
+		false,
+	)
+	assert.equal(
+		samePath('/Users/Me/.Config', '/users/me/.config', 'darwin', true),
+		true,
+	)
+	assert.equal(
+		isWithin('/Users/Me/.config/gh', '/users/me/.CONFIG', 'darwin', true),
 		true,
 	)
 	assert.equal(samePath('/A', '/a', 'linux'), false)
