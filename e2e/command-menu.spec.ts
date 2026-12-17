@@ -183,8 +183,11 @@ test('Community packages follow workspace results and can be hidden across reloa
 	await trigger.click()
 	await expect(toggle).toHaveAttribute('aria-pressed', 'true')
 	await search.fill(`repo: ${term}`)
-	const result = group.getByRole('option')
-	await expect(result).toContainText(`@${publisher.username}/${listing}`)
+	// Community search also finds public packages from earlier tests and runs.
+	const result = group.getByRole('option', {
+		name: `@${publisher.username}/${listing}`,
+	})
+	await expect(result).toBeVisible()
 	await expect(
 		result.getByText(`@${publisher.username}`, { exact: true }),
 	).toBeVisible()

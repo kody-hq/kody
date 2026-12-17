@@ -1,6 +1,11 @@
-import { e2ePersistPathForPort } from '../tools/check-stale-local-migrations.ts'
-import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import {
+	e2ePersistPathForPort,
+	isDisposableLocalPersistPath,
+} from '../tools/check-stale-local-migrations.ts'
+import { localDurableObjectFileName } from '../tools/local-d1-persist.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import {
 	buildDeleteUserAndPersonalOrgSql,
@@ -10,53 +15,33 @@ import {
 
 const projectRoot = path.resolve(import.meta.dirname, '..')
 
-function sleepSync(ms: number) {
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
+// Only fixture writes bypass the Wrangler CLI. Migrations and the app still
+// use the real local D1 binding. Without a database_id, Miniflare uses the
+// binding name for its Durable Object. Never create a second, empty database.
+export function executeE2eD1Command(
+	sql: string,
+	persistTo = e2ePersistPathForPort(),
+) {
+	const root = path.resolve(projectRoot, persistTo)
+	if (!isDisposableLocalPersistPath(root))
+		throw new Error(`Refusing to seed non-E2E state: ${root}`)
+	const namespace = 'miniflare-D1DatabaseObject'
+	const file = path.join(
+		root,
+		'v3',
+		'd1',
+		namespace,
+		localDurableObjectFileName(namespace, 'APP_DB'),
+	)
+	if (!existsSync(file))
+		throw new Error(`Missing E2E APP_DB at ${file}. Run E2E migrations first.`)
 
-// Parallel Playwright workers and the test web server share one local D1
-// SQLite file, so concurrent `d1 execute` calls can hit transient
-// SQLITE_BUSY lock contention. Retry those with backoff.
-export function executeE2eD1Command(sql: string) {
-	const maxAttempts = 6
-	let lastFailure = ''
-	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		const result = spawnSync(
-			process.execPath,
-			[
-				'--env-file=packages/worker/.env',
-				'./wrangler-env.ts',
-				'd1',
-				'execute',
-				'APP_DB',
-				'--local',
-				'--persist-to',
-				e2ePersistPathForPort(),
-				'--command',
-				sql,
-			],
-			{
-				cwd: projectRoot,
-				encoding: 'utf8',
-				stdio: 'pipe',
-				env: {
-					...process.env,
-					CLOUDFLARE_ENV: 'test',
-				},
-			},
-		)
-
-		if (result.status === 0) return
-
-		lastFailure = `${result.stdout}\n${result.stderr}`
-		const isLockContention =
-			lastFailure.includes('SQLITE_BUSY') ||
-			lastFailure.includes('database is locked')
-		if (!isLockContention || attempt === maxAttempts) break
-		sleepSync(150 * 2 ** (attempt - 1))
-	}
-
-	throw new Error(`Failed to execute E2E D1 command:\n${lastFailure}`)
+	// Wait for the writer lock before touching rows. Closing an uncommitted
+	// transaction rolls back the entire fixture, including multi-statement seeds.
+	using db = new DatabaseSync(file, { timeout: 5_000 })
+	db.exec('BEGIN IMMEDIATE')
+	db.exec(sql)
+	db.exec('COMMIT')
 }
 
 export async function seedUserInE2eDatabase(input: {

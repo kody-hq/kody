@@ -89,6 +89,11 @@ npm run app-perf -- cls --org <slug> --package <org>/<name> --max 0.01 --stream
 reports max session-window CLS, moved elements and post-load `_serverFn` reads;
 `--stream` sends the perf-probe header so slow sections stay pending.
 
+CI and local `npm run validate` check the routes in
+`tools/app-perf/cls-ci-routes.txt` with forced streaming first. If any response
+reports a streamed section in `Server-Timing`, they also measure normal
+rendering. Pages without optional sections render the same way in both modes.
+
 ## Measure
 
 ```bash

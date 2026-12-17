@@ -23,8 +23,7 @@ export * from '@playwright/test'
 // Cold Vite compile of a lazy route area (account-area, admin-area) happens
 // after `page-init.js` marks `html.js.is-settled`. A first `/account/jobs`
 // load on this VM reached `data-hydrated` ~6s after `goto` returned (~16s
-// from navigation start); a colder first attempt exceeded 15s. CI shares
-// the runner with unit + MCP, so keep the larger budget there.
+// from navigation start); a colder first attempt exceeded 15s.
 const hydrationTimeoutMs = process.env.CI ? 30_000 : 20_000
 
 /**
@@ -38,12 +37,13 @@ const hydrationTimeoutMs = process.env.CI ? 30_000 : 20_000
  * loaded, not that the client finished hydrating.
  */
 export async function waitForClientHydration(page: Page) {
-	await expect(
-		page.locator('html'),
-		'Start boot sets html[data-hydrated=true] after client hydration',
-	).toHaveAttribute('data-hydrated', 'true', {
-		timeout: hydrationTimeoutMs,
-	})
+	// Check the same marker in the browser on each frame. A web assertion's
+	// polling backoff can add half a second to every navigation.
+	await page.waitForFunction(
+		() => document.documentElement?.dataset.hydrated === 'true',
+		undefined,
+		{ timeout: hydrationTimeoutMs },
+	)
 }
 
 /**

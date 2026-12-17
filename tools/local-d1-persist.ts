@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -74,4 +75,12 @@ function unquoteEnvValue(raw: string) {
 	}
 	const comment = trimmed.search(/\s+#/)
 	return comment === -1 ? trimmed : trimmed.slice(0, comment)
+}
+
+/** Miniflare names a Durable Object's SQLite file after `idFromName`. */
+export function localDurableObjectFileName(uniqueKey: string, name: string) {
+	const key = createHash('sha256').update(uniqueKey).digest()
+	const base = createHmac('sha256', key).update(name).digest().subarray(0, 16)
+	const mac = createHmac('sha256', key).update(base).digest().subarray(0, 16)
+	return `${Buffer.concat([base, mac]).toString('hex')}.sqlite`
 }
