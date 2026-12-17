@@ -25,6 +25,16 @@ const mockModule = vi.hoisted(() => {
 			lockedAt: null as string | null,
 		})),
 		resolvePackageMergeRequest: vi.fn(async (..._args: Array<unknown>) => true),
+		publishedPublishChecksAreCurrent: vi.fn(async () => true),
+		checkSourceRepoCommitAncestry: vi.fn(
+			async (input: { ancestor: string; descendant: string }) => ({
+				ancestor: input.ancestor,
+				descendant: input.descendant,
+				result: 'ancestor' as const,
+				isAncestor: true as boolean | null,
+				unknownCommits: [] as Array<string>,
+			}),
+		),
 		pushPackageRef: vi.fn(
 			async (input: {
 				ref: string
@@ -113,6 +123,10 @@ vi.mock('#worker/package-capabilities/merge-requests-repo.ts', () => ({
 	resolvePackageMergeRequest: (...args: Array<unknown>) =>
 		callMock(mockModule.resolvePackageMergeRequest, args),
 }))
+vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
+	publishedPublishChecksAreCurrent: (...args: Array<unknown>) =>
+		callMock(mockModule.publishedPublishChecksAreCurrent, args),
+}))
 vi.mock('./artifacts.ts', () => ({
 	buildArtifactsGitAuth: (...args: Array<unknown>) =>
 		callMock(mockModule.buildArtifactsGitAuth, args),
@@ -134,6 +148,10 @@ vi.mock('#worker/isomorphic-git-load.ts', () => ({
 vi.mock('./package-merge-git.ts', () => ({
 	createPackageMergeCandidate: (...args: Array<unknown>) =>
 		callMock(mockModule.createPackageMergeCandidate, args),
+}))
+vi.mock('./commit-ancestry.ts', () => ({
+	checkSourceRepoCommitAncestry: (...args: Array<unknown>) =>
+		callMock(mockModule.checkSourceRepoCommitAncestry, args),
 }))
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
@@ -727,4 +745,323 @@ test('a locked retry that fails checks after main took the candidate keeps the r
 	})
 	expect(result.status).toBe('checks_failed')
 	expect(mockModule.refs.get('refs/heads/kody/merge/mr-1')).toBe('merge-1')
+})
+
+test('reconciles without republishing when default branch and release already serve the requested head commit', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'head-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'head-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'head-1',
+		},
+		publish,
+	})
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'head-1',
+		published_commit: 'head-1',
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			id: 'mr-1',
+			status: 'merged',
+			mergedCommit: 'head-1',
+		}),
+	)
+	expect(mockModule.refs.has('refs/heads/agent/change')).toBe(false)
+})
+
+test('reconciles without republishing when default branch and release already serve the merge candidate and keeps newer topic commits', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish,
+	})
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+		branch_kept_newer_commits: true,
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(mockModule.resolvePackageMergeRequest).toHaveBeenCalledWith(
+		expect.anything(),
+		expect.objectContaining({
+			id: 'mr-1',
+			status: 'merged',
+			mergedCommit: 'merge-1',
+			baseCommit: 'base-1',
+		}),
+	)
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
+	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+})
+
+test('deletePackageSourceBranch reports keptNewerCommits when topic ref advances before pre-push', async () => {
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	mockModule.pushPackageRef.mockImplementationOnce(
+		async (input: {
+			ref: string
+			remoteRef?: string
+			delete?: boolean
+			onPrePush?: (input: {
+				remoteRef: { ref: string; oid: string }
+			}) => boolean | Promise<boolean>
+		}) => {
+			mockModule.refs.set('refs/heads/agent/change', 'head-2')
+			const ref = input.remoteRef ?? `refs/heads/${input.ref}`
+			const oid = mockModule.refs.get(ref) ?? '0'.repeat(40)
+			if (
+				input.onPrePush &&
+				!(await input.onPrePush({ remoteRef: { ref, oid } }))
+			) {
+				throw new Error('Push canceled by pre-push callback.')
+			}
+			mockModule.refs.delete(ref)
+		},
+	)
+	const result = await deletePackageSourceBranch({
+		env: { APP_DB: {} } as Env,
+		sourceId: 'source-1',
+		ownerUserId: 'org-1',
+		branch: 'agent/change',
+		expectedOid: 'head-1',
+	})
+	expect(result).toEqual({ keptNewerCommits: true })
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
+})
+
+test('does not skip publish reconciliation when finalization checks are not sealed', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.publishedPublishChecksAreCurrent.mockResolvedValueOnce(false)
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	const publish = vi.fn(async ({ beforeFinalize, commit }) => {
+		await beforeFinalize()
+		return {
+			status: 'published' as const,
+			previous_commit: 'base-1',
+			published_commit: commit,
+			manifest: {} as never,
+			checks: [],
+		} as never
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish,
+	})
+	expect(publish).toHaveBeenCalledTimes(1)
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+	})
+})
+
+test('refreshed merge with newer topic head on top of landed candidate rebuilds instead of reconciling old candidate', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	mockModule.candidate = 'merge-2'
+	mockModule.checkSourceRepoCommitAncestry.mockResolvedValueOnce({
+		ancestor: 'head-2',
+		descendant: 'merge-1',
+		result: 'not_ancestor' as never,
+		isAncestor: false,
+		unknownCommits: [],
+	})
+	const publish = vi.fn(async ({ beforeFinalize, commit }) => {
+		await beforeFinalize()
+		return {
+			status: 'published' as const,
+			previous_commit: 'merge-1',
+			published_commit: commit,
+			manifest: {} as never,
+			checks: [],
+		} as never
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'merge-1',
+			expectedHeadCommit: 'head-2',
+		},
+		publish,
+	})
+	expect(publish).toHaveBeenCalledTimes(1)
+	expect(result).toMatchObject({ status: 'merged', merged_commit: 'merge-2' })
+})
+
+test('reconcile branch cleanup error re-reads topic ref and reports kept newer commits', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'head-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'head-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	mockModule.pushPackageRef.mockImplementationOnce(async () => {
+		mockModule.refs.set('refs/heads/agent/change', 'head-2')
+		throw new Error('transient network failure')
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish: vi.fn(),
+	})
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'head-1',
+		published_commit: 'head-1',
+		branch_kept_newer_commits: true,
+	})
+})
+
+test('retry with refreshed base equal to landed candidate reconciles when candidate contains original head even if topic branch was deleted', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.delete('refs/heads/agent/change')
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'merge-1',
+			expectedHeadCommit: 'head-1',
+		},
+		publish,
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+	})
+	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
+})
+
+test('retry with original expectedBaseCommit returns stale when landed candidate does not contain expectedHeadCommit', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	mockModule.checkSourceRepoCommitAncestry.mockResolvedValueOnce({
+		ancestor: 'head-2',
+		descendant: 'merge-1',
+		result: 'not_ancestor' as never,
+		isAncestor: false,
+		unknownCommits: [],
+	})
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'base-1',
+			expectedHeadCommit: 'head-2',
+		},
+		publish,
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(result).toEqual({
+		status: 'stale',
+		current_branch_commit: 'head-2',
+		current_base_commit: 'merge-1',
+	})
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
+})
+
+test('unsealed fast-forward landed candidate resumes publish instead of returning stale', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'base-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'head-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'head-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	const publish = vi.fn(async ({ beforeFinalize, commit }) => {
+		await beforeFinalize()
+		return {
+			status: 'published' as const,
+			previous_commit: 'base-1',
+			published_commit: commit,
+			manifest: {} as never,
+			checks: [],
+		} as never
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish,
+	})
+	expect(publish).toHaveBeenCalledTimes(1)
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'head-1',
+		published_commit: 'head-1',
+	})
 })
