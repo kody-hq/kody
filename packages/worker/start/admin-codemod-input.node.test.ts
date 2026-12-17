@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest'
 import { adminCodemodRunInputSchema } from '#universal/admin-codemod-input.ts'
 
-test('website codemod input preserves the enforcement scope alongside explicit filters', () => {
+test('website codemod input preserves explicit package filters', () => {
 	const input = {
 		codemodId: 'example',
 		mode: 'apply',
 		scope: 'fleet',
-		filters: { scope: 'credential-need-enforcement', packageIds: ['pkg-1'] },
+		filters: { packageIds: ['pkg-1'] },
 	}
 	expect(adminCodemodRunInputSchema.parse(input)).toEqual(input)
 })

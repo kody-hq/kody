@@ -26,7 +26,7 @@ import {
 import { packageSourceFiles } from './credential-needs-closure.ts'
 
 /** Resolve live pins for the package's declared dependencies. */
-export async function resolvePublishedCredentialDepStamps(input: {
+async function resolvePublishedCredentialDepStamps(input: {
 	env: Env
 	userId: string
 	manifest: AuthoredPackageJson
@@ -71,8 +71,7 @@ export async function resolvePublishedCredentialDepStamps(input: {
 			})
 			if (!isStoredCredentialStamp(stored)) {
 				// Pre-stamp dependency: pin an empty stamp hash so the root
-				// still records the published commit. Phase 2 republish fills
-				// real hashes; phase 3 refuses drift.
+				// still records the published commit.
 				const empty = await sealCredentialStamp({ keys: [] })
 				return {
 					packageId: resolution.row.id,

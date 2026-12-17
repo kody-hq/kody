@@ -215,15 +215,14 @@ signing works with either a Key or a signing credential. A signing slot can
 satisfy the declaration check for `secretJwtSign` and legacy secret references,
 but both look up a stored Key (`kind: "secret"`), not a signing credential.
 Literal `kody.mcp.SERVER` calls and `integrationTokenRefresh` may use only a
-declared server or integration name. Slots its imports declare count too.
-`credential.named()` is refused. This does not depend on the
-`credential-need-enforcement` flag.
+declared server or integration name. Slots its imports declare count too. A
+limited package cannot use `credential.named()`.
 
-A package with no stamp uses the unstamped path. Your own unstamped package
-needs no declarations: a package in your personal org that is not an unadopted
-Community fork and is not internet-visible. When the
-`credential-need-enforcement` flag is on, a package anyone else runs may use
-only the credentials it declares. The flag is off by default. Design record:
+An unstamped package is limited to declared needs too, except when its author
+runs it in their personal org and it is neither an unadopted Community fork nor
+internet-visible. Team-org packages, Use collaborators' runs, unadopted
+Community forks, and internet-visible packages are limited even without a stamp.
+Design record:
 [ADR 0068](../contributing/decisions/0068-credentials-own-placement-scoped-clients.md).
 
 #### Credential clients
@@ -304,25 +303,6 @@ Use `supplier: "publisher"` in authored manifests. Stored versions with the
 legacy `ownerCredentialForVisitors: true` still work; publish accepts it with a
 deprecation warning. Existing `kody.app.visitorNeeds` entries and their consent
 scopes are still supported.
-
-To list credential references that match the detect-only scan, run
-`repoRunChecks`. Its `credentials` result lists each file with the codemod 0010
-pattern labels it matches (for example `- src/index.ts: literal secret`),
-without credential names. `repoPublishSession` and `packageSave` repeat that
-list in their output, and `packagePublishExternalPush` includes the result in
-`checks`. It never fails a check or blocks a publish. The labels are described
-in
-[package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns).
-When the list is shown, it may end with optional credential types that fit
-legacy placeholders the list did not already cover with a declared slot: a Key
-with an inject for header or query placeholders; an OAuth connection's
-`credential(key)` for an integration token sent as `Authorization: Bearer`; a
-`url` credential for path or whole-URL placeholders; a `login` credential for a
-password, refresh token, or client secret field on a login or token exchange;
-and a `signing` credential for migrating legacy signing code to the credential
-client. They are suggestions only, without credential names; nothing is
-suggested for a placement no type fits, including basic auth that names two
-secrets.
 
 ### Machine access (`kody.machine`)
 

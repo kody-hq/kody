@@ -11,8 +11,8 @@ export const adminCodemodRunInputSchema = z.object({
 		.object({
 			userIds: z.array(z.string().trim().min(1)).min(1).optional(),
 			packageIds: z.array(z.string().trim().min(1)).min(1).optional(),
-			scope: z.literal('credential-need-enforcement').optional(),
 		})
+		.strict()
 		.optional(),
 	runId: z.string().trim().min(1).optional(),
 	cursor: z.string().nullable().optional(),

@@ -249,10 +249,7 @@ Admin-only (`requiredRole: 'admin'`,
   [community packages](./community-packages.md))
 
 `filters`: `userIds`, `packageIds`, `excludePackageIds` (recorded `needs_manual`
-with a fixed "excluded by the operator" finding) and `scope`
-(`'credential-need-enforcement'` keeps runs to packages non-authors may run;
-[`0013`](./package-codemod-catalog.md#0013-declare-credential-needs)). Reverts
-ignore `scope`.
+with a fixed "excluded by the operator" finding).
 
 ### Stale run recovery
 

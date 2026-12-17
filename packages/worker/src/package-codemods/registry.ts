@@ -3,12 +3,8 @@ import { staticFirstInvocationCodemod } from './codemods/0002-static-first-invoc
 import { invokeObjectToSpecifierCodemod } from './codemods/0006-invoke-object-to-specifier.ts'
 import { prefixPackagesInvokeSpecifiersCodemod } from './codemods/0007-prefix-packages-invoke-specifiers.ts'
 import { packagesInvokeToStaticImportCodemod } from './codemods/0008-packages-invoke-to-static-import.ts'
-import { detectLegacyCredentialPatternsCodemod } from './codemods/0010-detect-legacy-credential-patterns.ts'
 import { ownerScopeFollowsRegistryCodemod } from './codemods/0011-owner-scope-follows-registry.ts'
 import { explicitWebhookUrlSecretVerificationCodemod } from './codemods/0012-explicit-webhook-url-secret-verification.ts'
-import { declareCredentialNeedsCodemod } from './codemods/0013-declare-credential-needs.ts'
-import { sealCredentialStampsCodemod } from './codemods/0014-seal-credential-stamps.ts'
-import { convertCredentialStampsCodemod } from './codemods/0015-convert-credential-stamps.ts'
 import { shortPackageAppSubdomainPathCodemod } from './codemods/0016-short-package-app-subdomain-path.ts'
 import { detectPackageAppVisitorAuthorityCodemod } from './codemods/0017-detect-package-app-visitor-authority.ts'
 import { declarePackageAppCapabilitiesCodemod } from './codemods/0018-declare-package-app-capabilities.ts'
@@ -23,12 +19,8 @@ const packageCodemods: Array<PackageCodemod> = [
 	invokeObjectToSpecifierCodemod,
 	prefixPackagesInvokeSpecifiersCodemod,
 	packagesInvokeToStaticImportCodemod,
-	detectLegacyCredentialPatternsCodemod,
 	ownerScopeFollowsRegistryCodemod,
 	explicitWebhookUrlSecretVerificationCodemod,
-	declareCredentialNeedsCodemod,
-	sealCredentialStampsCodemod,
-	convertCredentialStampsCodemod,
 	shortPackageAppSubdomainPathCodemod,
 	detectPackageAppVisitorAuthorityCodemod,
 	declarePackageAppCapabilitiesCodemod,

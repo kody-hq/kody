@@ -51,10 +51,9 @@ default** and `credential(key)`. For an executor need in an app, use
 `credential.visitor(key)` instead: the visitor picks the credential at consent.
 See the [app credential recipes](./credentials.md#app-credential-recipes).
 
-Publish and check one request on each surface that uses the migrated need. The
-`0010` codemod lists the legacy sites publish found
-([package codemods](../contributing/package-codemod-catalog.md#0010-detect-legacy-credential-patterns)).
-Publish rejects legacy placeholders in login/session/token request bodies.
+Publish and check one request on each surface that uses the migrated need.
+Publish stamps declared needs without inferring them from source. At runtime,
+undeclared uses in a stamped package fail with `credential_need_undeclared`.
 
 | Legacy use                                                                 | Replacement                                                                                                                                                                                                                                                                                                       |
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

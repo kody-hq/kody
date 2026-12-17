@@ -5,7 +5,7 @@ import type {
 	PackageCodemodFinding,
 	PackageCodemodTransformResult,
 } from '../types.ts'
-import { locatePackage } from './0013-declare-credential-needs.ts'
+import { locatePackage } from '../locate-package.ts'
 import { readPackageAppManifest } from './0017-detect-package-app-visitor-authority.ts'
 
 const packageAppHostUrlsCodemodId = '0020-package-app-host-urls'

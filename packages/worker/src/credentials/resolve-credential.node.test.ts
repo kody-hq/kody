@@ -44,6 +44,7 @@ import {
 	setSecretAllowedHosts,
 	setSecretAllowedPackages,
 } from '#worker/secrets/service.ts'
+import * as needsClosure from './credential-needs-closure.ts'
 import {
 	attestedPackageStamp,
 	claimedPackageStamp,
@@ -381,9 +382,16 @@ test('ad-hoc use without secret:use is denied and audited as denied (#3169)', as
 	})
 })
 
+function declareNeed(key: string) {
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+		{ key, provider: key, description: 'Test need', multiple: false },
+	])
+}
+
 test('no package stamp skips the person’s Use, claimed or attested (#3210)', async () => {
 	const t = await setup()
 	const member = t.personRequest(t.memberId, 'member', 'member')
+	declareNeed('orgToken')
 
 	for (const stamp of [
 		claimedPackageStamp(t.packageId),
@@ -409,6 +417,7 @@ test('no package stamp skips the person’s Use, claimed or attested (#3210)', a
 test('a removed member is denied at resolve time even with a stale request context', async () => {
 	const t = await setup()
 	const attested = attestedPackageStamp(t.packageId)
+	declareNeed('orgToken')
 	const beforeRemoval = await denial(
 		t.resolveSecretAs(
 			t.personRequest(t.memberId, 'member', 'member'),
@@ -612,6 +621,7 @@ test('a package app in a team org resolves as a person member, never as the org 
 		.first<{ id: string }>()
 	const teamOrgId = ownerIdFromStored(teamOrg!.id)
 	const teamPackageId = 'pkg-team-app'
+	declareNeed('teamToken')
 	await t.db
 		.prepare(
 			`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
@@ -1170,6 +1180,7 @@ test('a vault Use grant is keyed by the binding: it survives a door key rename, 
 				.first<{ id: string }>()
 		)?.id ?? ''
 	await insertBinding('opToken')
+	declareNeed('1password')
 	// The claimed package has no vault grant, so passing Use surfaces as the
 	// package-grant denial and failing it as an AuthorizationError.
 	const resolveVault = () =>
