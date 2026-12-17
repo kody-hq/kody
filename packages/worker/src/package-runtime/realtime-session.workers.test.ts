@@ -319,7 +319,12 @@ test('session capabilities honor app-specific profile and member grants', async 
 		source: { kind: 'package-app' },
 		orgBinding: { org, role: 'owner' },
 		profileId,
-		storageContext: { appId: packageId, packageId },
+		storageContext: {
+			appId: packageId,
+			packageId,
+			sessionId: null,
+			storageId: null,
+		},
 	})
 	const memberCaller = createMcpCallerContext({
 		baseUrl,
