@@ -9,7 +9,7 @@ import type { Node } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { useEditorState } from '@tiptap/react'
-import { useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useState, type ComponentProps, type RefObject } from 'react'
 import {
 	colors,
 	radius,
@@ -110,16 +110,21 @@ export const WorkspacePageFindExtension = Extension.create({
 
 export function WorkspacePageFind({
 	editor,
+	input,
+	expanded,
+	onToggle,
 	editable,
 	onClose,
 	onRevealBlock,
 }: {
 	editor: Editor
+	input: RefObject<HTMLInputElement | null>
+	expanded: boolean
+	onToggle: () => void
 	editable: boolean
 	onClose: () => void
 	onRevealBlock: (id: string) => void
 }) {
-	const input = useRef<HTMLInputElement>(null)
 	const [replacement, setReplacement] = useState('')
 	const result = useEditorState({
 		editor,
@@ -132,7 +137,7 @@ export function WorkspacePageFind({
 			if (!editor.isDestroyed)
 				editor.view.dispatch(editor.state.tr.setMeta(searchKey, emptySearch))
 		}
-	}, [editor])
+	}, [editor, input])
 	useResourceLifetime(() => {
 		if (!active) return () => {}
 		const position = editor.state.doc.resolve(active.from)
@@ -187,8 +192,15 @@ export function WorkspacePageFind({
 	const status = result.query
 		? active
 			? `${result.index + 1} of ${result.matches.length}`
-			: 'No matches'
+			: 'No results'
 		: ''
+
+	function toggleCase() {
+		changeSearch({ matchCase: !result.matchCase, index: 0 })
+	}
+	function toggleWords() {
+		changeSearch({ wholeWords: !result.wholeWords, index: 0 })
+	}
 
 	return (
 		<section
@@ -203,47 +215,70 @@ export function WorkspacePageFind({
 				background: colors.surface,
 			}}
 			onKeyDownCapture={(event) => {
-				if (event.key !== 'Escape') return
+				if (event.nativeEvent.isComposing) return
+				if (event.key === 'Escape') onClose()
+				else if (
+					event.altKey &&
+					!event.ctrlKey &&
+					!event.metaKey &&
+					!event.shiftKey
+				) {
+					// Option on macOS can turn the key into a special character.
+					if (event.code === 'KeyC') toggleCase()
+					else if (event.code === 'KeyW') toggleWords()
+					else return
+				} else return
 				event.preventDefault()
 				event.stopPropagation()
-				onClose()
 			}}
 		>
 			<div
 				css={{
 					display: 'grid',
-					gridTemplateColumns: 'minmax(0, 1fr) auto auto',
-					gridTemplateAreas: editable
-						? '"find tools close" "replace actions actions"'
-						: '"find tools close"',
+					gridTemplateColumns: 'auto minmax(0,1fr) auto auto',
+					gridTemplateAreas:
+						'"toggle find tools close"' +
+						(expanded ? ' " . replace actions actions"' : ''),
 					alignItems: 'center',
 					gap: spacing.xs,
-					columnGap: spacing.sm,
-					maxWidth: '44rem',
-					padding: spacing.xs,
+					rowGap: spacing.sm,
+					maxWidth: '38rem',
+					padding: spacing.sm,
 					border: `1px solid ${colors.border}`,
 					borderRadius: radius.lg,
 					background: colors.surface,
 					boxShadow: shadows.sm,
-					// Narrow: the find field keeps the full first row, the
-					// options and match navigation share the second, and
-					// replace stays one row with its actions.
-					'@container (max-width: 32rem)': {
-						gridTemplateAreas: editable
-							? '"find find close" "tools tools tools" "replace actions actions"'
-							: '"find find close" "tools tools tools"',
+					'@container (max-width: 29rem)': {
+						gridTemplateAreas:
+							'"toggle find find close" "tools tools tools tools"' +
+							(expanded ? ' "replace replace actions actions"' : ''),
 					},
 				}}
 			>
-				<InputGroup size="sm" css={{ gridArea: 'find' }}>
-					<FieldIcon>{renderIcon('search')}</FieldIcon>
+				{editable && (
+					<IconButton
+						label={expanded ? 'Hide replace' : 'Show replace'}
+						aria-expanded={expanded}
+						onClick={onToggle}
+					>
+						{renderIcon(expanded ? 'chevron-down' : 'chevron-right')}
+					</IconButton>
+				)}
+				<InputGroup
+					size="sm"
+					css={{ gridArea: 'find', height: 32, alignItems: 'stretch' }}
+				>
 					<Input
 						ref={input}
 						type="search"
 						aria-label="Find text"
 						placeholder="Find in page"
 						value={result.query}
-						css={fieldInputCss}
+						css={{
+							minWidth: 0,
+							paddingBlock: 0,
+							'&::-webkit-search-cancel-button': { display: 'none' },
+						}}
 						onChange={(event) =>
 							changeSearch({ query: event.target.value, index: 0 })
 						}
@@ -253,40 +288,25 @@ export function WorkspacePageFind({
 							changeSearch({ index: result.index + (event.shiftKey ? -1 : 1) })
 						}}
 					/>
-					<span
-						role="status"
-						css={{
-							alignSelf: 'center',
-							flex: 'none',
-							paddingInline: spacing.xs,
-							fontSize: typography.fontSize.xs,
-							fontVariantNumeric: 'tabular-nums',
-							whiteSpace: 'nowrap',
-							color: result.query && !active ? colors.danger : colors.textMuted,
-							'&:empty': { padding: 0 },
-						}}
-					>
-						{status}
-					</span>
 					{result.query && (
 						<Button
 							variant="ghost"
 							size="xs"
-							iconOnly
 							type="button"
 							aria-label="Clear search"
 							style={{ outlineOffset: '-3px' }}
 							css={{
-								alignSelf: 'center',
-								marginInlineEnd: spacing.xs,
 								color: colors.textMuted,
+								marginInlineEnd: 1,
+								alignSelf: 'center',
+								'&&': { minHeight: 28 },
 							}}
 							onClick={() => {
 								changeSearch({ query: '', index: 0 })
 								input.current?.focus()
 							}}
 						>
-							{renderIcon('close', { size: '0.875rem' })}
+							Clear
 						</Button>
 					)}
 				</InputGroup>
@@ -295,33 +315,25 @@ export function WorkspacePageFind({
 						gridArea: 'tools',
 						display: 'flex',
 						alignItems: 'center',
-						gap: spacing.xs,
-						'@container (max-width: 32rem)': {
+						'@container (max-width: 29rem)': {
 							justifyContent: 'space-between',
-							'& > [data-divider]': { display: 'none' },
 						},
 					}}
 				>
-					<div
-						role="group"
-						aria-label="Search options"
-						css={{ display: 'flex', gap: spacing.xs }}
-					>
-						<ToggleButton
+					<div css={{ display: 'flex' }}>
+						<IconButton
 							label="Match case"
-							pressed={result.matchCase}
-							onPressedChange={(matchCase) =>
-								changeSearch({ matchCase, index: 0 })
-							}
+							hint="Alt+C"
+							aria-pressed={result.matchCase}
+							onClick={toggleCase}
 						>
-							<span aria-hidden="true">Aa</span>
-						</ToggleButton>
-						<ToggleButton
+							Aa
+						</IconButton>
+						<IconButton
 							label="Whole words"
-							pressed={result.wholeWords}
-							onPressedChange={(wholeWords) =>
-								changeSearch({ wholeWords, index: 0 })
-							}
+							hint="Alt+W"
+							aria-pressed={result.wholeWords}
+							onClick={toggleWords}
 						>
 							<span
 								aria-hidden="true"
@@ -336,17 +348,30 @@ export function WorkspacePageFind({
 							>
 								ab
 							</span>
-						</ToggleButton>
+						</IconButton>
 					</div>
-					<span data-divider aria-hidden="true" css={dividerCss} />
-					<div css={{ display: 'flex', gap: spacing.xs }}>
+					<span
+						role="status"
+						css={{
+							minWidth: '5rem',
+							paddingInline: spacing.xs,
+							textAlign: 'center',
+							fontSize: typography.fontSize.xs,
+							fontVariantNumeric: 'tabular-nums',
+							whiteSpace: 'nowrap',
+							color: result.query && !active ? colors.danger : colors.textMuted,
+						}}
+					>
+						{status}
+					</span>
+					<div css={{ display: 'flex' }}>
 						<IconButton
 							label="Previous match"
 							hint="Shift+Enter"
 							disabled={!active}
 							onClick={() => changeSearch({ index: result.index - 1 })}
 						>
-							{renderIcon('chevron-up', { size: '1rem' })}
+							{renderIcon('chevron-up')}
 						</IconButton>
 						<IconButton
 							label="Next match"
@@ -354,39 +379,45 @@ export function WorkspacePageFind({
 							disabled={!active}
 							onClick={() => changeSearch({ index: result.index + 1 })}
 						>
-							{renderIcon('chevron-down', { size: '1rem' })}
+							{renderIcon('chevron-down')}
 						</IconButton>
 					</div>
 				</div>
 				<div css={{ gridArea: 'close', display: 'flex' }}>
 					<IconButton label="Close find" hint="Escape" onClick={onClose}>
-						{renderIcon('close', { size: '1rem' })}
+						{renderIcon('close')}
 					</IconButton>
 				</div>
-				{editable && (
+				{expanded && (
 					<>
-						<InputGroup size="sm" css={{ gridArea: 'replace' }}>
-							<FieldIcon>{renderIcon('redo')}</FieldIcon>
-							<Input
-								type="text"
-								aria-label="Replace with"
-								placeholder="Replace with"
-								value={replacement}
-								css={fieldInputCss}
-								onChange={(event) => setReplacement(event.target.value)}
-							/>
-						</InputGroup>
+						<Input
+							size="sm"
+							type="text"
+							aria-label="Replace with"
+							placeholder="Replace with"
+							value={replacement}
+							css={{
+								gridArea: 'replace',
+								height: 32,
+								minWidth: 0,
+								paddingBlock: 0,
+							}}
+							onChange={(event) => setReplacement(event.target.value)}
+						/>
 						<div
 							css={{
 								gridArea: 'actions',
-								alignSelf: 'stretch',
 								display: 'flex',
-								justifyContent: 'flex-end',
 								gap: spacing.xs,
+								'& button': { minHeight: 30 },
+								'@container (max-width:29rem)': {
+									gap: 0,
+									'& button': { paddingInline: spacing.xs },
+								},
 							}}
 						>
 							<Button
-								variant="secondary"
+								variant="ghost"
 								size="xs"
 								type="button"
 								disabled={!active}
@@ -395,7 +426,7 @@ export function WorkspacePageFind({
 								Replace
 							</Button>
 							<Button
-								variant="secondary"
+								variant="ghost"
 								size="xs"
 								type="button"
 								disabled={!active}
@@ -408,35 +439,6 @@ export function WorkspacePageFind({
 				)}
 			</div>
 		</section>
-	)
-}
-
-const fieldInputCss = {
-	paddingInlineStart: spacing.xs,
-	'&::-webkit-search-cancel-button': { display: 'none' },
-}
-
-const dividerCss = {
-	width: 1,
-	height: '1.25rem',
-	marginInline: spacing.xs,
-	background: colors.border,
-}
-
-function FieldIcon({ children }: { children: ReactNode }) {
-	return (
-		<span
-			aria-hidden="true"
-			css={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				flex: 'none',
-				paddingInlineStart: spacing.sm,
-				color: colors.textMuted,
-			}}
-		>
-			{children}
-		</span>
 	)
 }
 
@@ -458,6 +460,18 @@ function IconButton({
 					iconOnly
 					type="button"
 					aria-label={label}
+					css={{
+						'&&': { minHeight: 30, minWidth: 30 },
+						width: 30,
+						height: 30,
+						color: colors.textMuted,
+						fontFamily: typography.fontFamilyBody,
+						fontSize: typography.fontSize.sm,
+						'&[aria-pressed=true], &[aria-pressed=true]:hover': {
+							background: colors.primarySoft,
+							color: colors.primaryText,
+						},
+					}}
 					{...props}
 				>
 					{children}
@@ -465,47 +479,6 @@ function IconButton({
 			}
 		>
 			{hint ? `${label} (${hint})` : label}
-		</ControlTooltip>
-	)
-}
-
-function ToggleButton({
-	label,
-	pressed,
-	onPressedChange,
-	children,
-}: {
-	label: string
-	pressed: boolean
-	onPressedChange: (pressed: boolean) => void
-	children: ReactNode
-}) {
-	return (
-		<ControlTooltip
-			trigger={
-				<Button
-					variant="ghost"
-					size="xs"
-					iconOnly
-					type="button"
-					aria-label={label}
-					aria-pressed={pressed}
-					css={{
-						fontFamily: typography.fontFamilyBody,
-						fontSize: typography.fontSize.sm,
-						color: colors.textMuted,
-						'&[aria-pressed=true], &[aria-pressed=true]:hover': {
-							background: colors.primarySoft,
-							color: colors.primaryText,
-						},
-					}}
-					onClick={() => onPressedChange(!pressed)}
-				>
-					{children}
-				</Button>
-			}
-		>
-			{label}
 		</ControlTooltip>
 	)
 }
