@@ -87,6 +87,7 @@ function createBackpressureSession() {
 	const realtime = Object.assign(
 		Object.create(PackageRealtimeSession.prototype),
 		{
+			closeRevokedMembers: async () => new Set<string>(),
 			getSocketBySessionId: () => socket,
 			pendingRealtimeMessages: new Map(),
 			schedulePendingRealtimeFlush: vi.fn(),
@@ -94,6 +95,10 @@ function createBackpressureSession() {
 		},
 	) as {
 		sendToSession(id: string, message: string, key: string): Promise<unknown>
+		flushPendingRealtimeMessages(
+			id: string,
+			pending: { bytes: number },
+		): Promise<void>
 		pendingRealtimeMessages: Map<string, { bytes: number }>
 	}
 	return { realtime, sessionId, socket }
@@ -128,6 +133,39 @@ test('coalesced queue counts multibyte keys and payloads against its UTF-8 byte 
 	expect(socket.close).toHaveBeenCalledExactlyOnceWith(1008, 'slow-consumer')
 	expect(realtime.pendingRealtimeMessages.size).toBe(0)
 })
+
+test.each([false, true])(
+	'coalesced flush closes only a socket that is still backed up on the final attempt (drained: %s)',
+	async (drained) => {
+		const { realtime, sessionId, socket } = createBackpressureSession()
+		await realtime.sendToSession(sessionId, 'latest', 'pose')
+		const pending = realtime.pendingRealtimeMessages.get(sessionId)!
+		for (
+			let attempt = 1;
+			attempt < realtimeBackpressureLimits.maxCoalescedFlushAttempts;
+			attempt++
+		) {
+			await realtime.flushPendingRealtimeMessages(sessionId, pending)
+		}
+		expect(realtime.pendingRealtimeMessages.get(sessionId)).toBe(pending)
+		expect(socket.close).not.toHaveBeenCalled()
+		if (drained) socket.bufferedAmount = 0
+
+		await realtime.flushPendingRealtimeMessages(sessionId, pending)
+
+		expect(realtime.pendingRealtimeMessages.size).toBe(0)
+		if (drained) {
+			expect(socket.send).toHaveBeenCalledExactlyOnceWith('latest')
+			expect(socket.close).not.toHaveBeenCalled()
+		} else {
+			expect(socket.send).not.toHaveBeenCalled()
+			expect(socket.close).toHaveBeenCalledExactlyOnceWith(
+				1008,
+				'slow-consumer',
+			)
+		}
+	},
+)
 
 beforeEach(() => {
 	mockModule.loadPackageAppRunsAs.mockResolvedValue({

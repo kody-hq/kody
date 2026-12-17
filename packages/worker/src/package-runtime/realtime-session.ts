@@ -1366,11 +1366,16 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			}
 		}
 		if (this.pendingRealtimeMessages.get(sessionId) !== pending) return
-		if (
-			pending.messages.size === 0 ||
+		if (pending.messages.size === 0) {
+			this.clearPendingRealtimeMessages(sessionId)
+		} else if (
 			pending.attempts >= realtimeBackpressureLimits.maxCoalescedFlushAttempts
 		) {
-			this.clearPendingRealtimeMessages(sessionId)
+			if (socket.bufferedAmount > coalesceHighWaterBytes) {
+				this.closeSlowConsumer(sessionId, socket)
+			} else {
+				this.clearPendingRealtimeMessages(sessionId)
+			}
 		} else {
 			this.schedulePendingRealtimeFlush(sessionId, pending)
 		}
