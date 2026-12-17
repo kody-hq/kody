@@ -151,6 +151,19 @@ function containsDeniedPath(
 	return denied.some((root) => isWithin(root, path, platform, caseInsensitive))
 }
 
+function isInsideReadOnlyMount(
+	path: string,
+	mounts: ReadonlyArray<FsMount>,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const caseInsensitive = isDenyCaseInsensitive(platform)
+	return mounts.find(
+		(candidate) =>
+			candidate.mode === 'ro' &&
+			isWithin(path, candidate.path, platform, caseInsensitive),
+	)
+}
+
 function containsReadOnlyMount(
 	path: string,
 	mounts: ReadonlyArray<FsMount>,
@@ -160,7 +173,6 @@ function containsReadOnlyMount(
 	return mounts.find(
 		(candidate) =>
 			candidate.mode === 'ro' &&
-			!samePath(candidate.path, path, platform, caseInsensitive) &&
 			isWithin(candidate.path, path, platform, caseInsensitive),
 	)
 }
@@ -774,11 +786,17 @@ export async function resolveHostPath(
 			}
 		}
 	}
-	if (access === 'write' && mount.mode === 'ro') {
-		throw new FsAccessError(
-			'EROFS',
-			`${path} is read-only in this execution context: ${mount.path} is mounted ro (the narrower of the server grant and this machine's local policy).`,
-		)
+	if (access === 'write') {
+		const roMount =
+			(mount.mode === 'ro' ? mount : undefined) ??
+			isInsideReadOnlyMount(lexical, effective.mounts) ??
+			isInsideReadOnlyMount(real, effective.mounts)
+		if (roMount) {
+			throw new FsAccessError(
+				'EROFS',
+				`${path} is read-only in this execution context: ${roMount.path} is mounted ro (the narrower of the server grant and this machine's local policy).`,
+			)
+		}
 	}
 	if (access === 'write' && !options.allowMountRoot) {
 		const roChild =
