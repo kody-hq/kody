@@ -992,3 +992,41 @@ test('retry with refreshed base equal to landed candidate reconciles when candid
 	})
 	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
 })
+
+test('retry with original expectedBaseCommit returns stale when landed candidate does not contain expectedHeadCommit', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	mockModule.checkSourceRepoCommitAncestry.mockResolvedValueOnce({
+		ancestor: 'head-2',
+		descendant: 'merge-1',
+		result: 'not_ancestor' as never,
+		isAncestor: false,
+		unknownCommits: [],
+	})
+	const publish = vi.fn()
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'base-1',
+			expectedHeadCommit: 'head-2',
+		},
+		publish,
+	})
+	expect(publish).not.toHaveBeenCalled()
+	expect(result).toEqual({
+		status: 'stale',
+		current_branch_commit: 'head-2',
+		current_base_commit: 'merge-1',
+	})
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
+})

@@ -274,7 +274,6 @@ export async function runPackageMergeEngine(input: {
 		!headMatchesBase &&
 		currentBaseCommit !== null &&
 		currentBaseCommit === candidateCommit &&
-		source.published_commit === currentBaseCommit &&
 		(
 			await checkSourceRepoCommitAncestry({
 				env: input.env,
@@ -388,7 +387,7 @@ export async function runPackageMergeEngine(input: {
 	if (
 		candidateCommit &&
 		currentBaseCommit !== request.expectedBaseCommit &&
-		currentBaseCommit !== candidateCommit
+		(currentBaseCommit !== candidateCommit || !candidateContainsHead)
 	) {
 		return {
 			status: 'stale',
