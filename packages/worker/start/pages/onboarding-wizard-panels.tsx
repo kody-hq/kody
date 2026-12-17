@@ -45,6 +45,7 @@ import {
 } from '#client/routes/onboarding-mcp-clients.ts'
 import { CopyCard } from './onboarding-mcp-client-cards.tsx'
 import { OnboardingStep2Prompt } from './onboarding-step-2-prompt.tsx'
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { renderPlatformIntegrationCatalog } from './platform-integration-catalog.tsx'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
 import {
@@ -126,6 +127,7 @@ export function renderAccessPanel(
 		hasMcpClient: boolean
 		hasAccessWin: boolean
 		discoveryPrompt: string
+		orgSlug: string | null
 		featuredPlatformIntegrations?: ReadonlyArray<PlatformIntegrationCatalogItem>
 		selectedAgentLabel: string | null
 		connectedAgents?: ReadonlyArray<OnboardingConnectedAgentListItem>
@@ -179,7 +181,7 @@ export function renderAccessPanel(
 				{accessLede}
 			</p>
 			{props.hasMcpClient ? (
-				<OnboardingStep2Prompt />
+				<OnboardingStep2Prompt orgSlug={props.orgSlug} />
 			) : (
 				<div data-testid="onboarding-unconnected-prompt" css={promptBlockCss}>
 					<p css={unconnectedNoticeCss}>{onboardingUnconnectedNotice}</p>
@@ -217,6 +219,7 @@ export function renderAccessPanel(
 
 export function renderSecondAgentPanel(
 	props: StepNavigationProps & {
+		orgSlug: string | null
 		entrance: RefCallback<HTMLElement>
 		loggedIn: boolean
 		hasSecondMcpClient: boolean
@@ -318,7 +321,10 @@ export function renderSecondAgentPanel(
 					</p>
 					<CopyCard
 						label="Portability proof"
-						value={onboardingPortabilityProofPrompt}
+						value={orgScopedAgentPrompt(
+							onboardingPortabilityProofPrompt,
+							props.orgSlug,
+						)}
 						copyLabel={onboardingCopyPortabilityProofLabel}
 					/>
 					<p

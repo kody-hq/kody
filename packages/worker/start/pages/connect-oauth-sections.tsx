@@ -405,7 +405,10 @@ export function renderChooser(input: {
 	)
 }
 
-export function renderIncompleteConfig(provider: string) {
+export function renderIncompleteConfig(
+	provider: string,
+	orgSlug: string | null | undefined,
+) {
 	return (
 		<section css={cardCss} data-testid="connect-oauth-incomplete">
 			<p css={{ margin: 0, color: colors.text }}>
@@ -417,7 +420,7 @@ export function renderIncompleteConfig(provider: string) {
 				token URLs and send you a complete link.
 			</p>
 			<ErrorAgentPromptButton
-				prompt={buildIncompleteConnectOauthPrompt({ provider })}
+				prompt={buildIncompleteConnectOauthPrompt({ provider, orgSlug })}
 				variant="primary"
 			/>
 			<p css={descriptionCss}>
@@ -434,6 +437,7 @@ export function renderStatusCallout(input: {
 	currentStep: ConnectOauthStep
 	provider?: string | null
 	connectionName?: string | null
+	orgSlug?: string | null
 	includePrompt?: boolean
 }) {
 	if (
@@ -456,6 +460,7 @@ export function renderStatusCallout(input: {
 							statusMessage: input.statusMessage,
 							provider: input.provider,
 							connectionName: input.connectionName,
+							orgSlug: input.orgSlug,
 						})}
 					/>
 				)}

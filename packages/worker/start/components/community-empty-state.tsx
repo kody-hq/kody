@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from './button.tsx'
 import { SiteLink } from './site-link.tsx'
 /** @jsxRuntime automatic */
@@ -33,7 +34,10 @@ export function renderCommunityEmptyState(
 	installOrg?: string | null,
 ) {
 	if (query) {
-		const createPackagePrompt = buildCreatePackagePrompt(query)
+		const createPackagePrompt = orgScopedAgentPrompt(
+			buildCreatePackagePrompt(query),
+			installOrg,
+		)
 		return (
 			<div css={emptyCss} data-testid="community-listings-empty">
 				<h2 css={emptyTitleCss}>Nothing matched that search.</h2>

@@ -7,6 +7,8 @@
  * Marker attribute for the inventory guard: `data-error-agent-prompt`.
  */
 
+import { orgScopedAgentPrompt } from './org-copy.ts'
+import { orgSlugFromOrgOwnedPath } from './org-pages.ts'
 import {
 	getSquircleCss,
 	renderStaticCss,
@@ -297,7 +299,9 @@ export function buildErrorAgentPrompt(input: ErrorAgentPromptInput): string {
 		'Fix the underlying issue, then tell me what to try again on the website. Never ask me to paste secrets, tokens, or other users’ data into chat.',
 	)
 
-	return lines.join('\n')
+	const path = ids?.path?.split(/[?#]/, 1)[0]
+	const pathOrg = path ? orgSlugFromOrgOwnedPath(path) : null
+	return orgScopedAgentPrompt(lines.join('\n'), ids?.orgSlug ?? pathOrg)
 }
 
 /** Escape text for HTML text nodes (not attributes). */

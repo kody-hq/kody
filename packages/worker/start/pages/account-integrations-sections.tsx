@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import type { ReactNode } from 'react'
 import { TextLink } from '../components/text-link.tsx'
 import { Button } from '../components/button.tsx'
@@ -169,6 +170,7 @@ export function renderRecordNotFound(kind: 'connection' | 'integration') {
 
 export function renderIntegrationsSetupSections(
 	setupIntro: string,
+	orgSlug: string | null,
 	platformCatalog: ReactNode,
 ) {
 	return (
@@ -221,7 +223,10 @@ export function renderIntegrationsSetupSections(
 								</div>
 								<div>
 									<CopyTextButton
-										value={buildIntegrationSetupPrompt(provider)}
+										value={orgScopedAgentPrompt(
+											buildIntegrationSetupPrompt(provider),
+											orgSlug,
+										)}
 										idleLabel="Copy setup prompt"
 										variant="ghost"
 										size="sm"
@@ -251,7 +256,10 @@ export function renderIntegrationsSetupSections(
 							</div>
 							<div>
 								<CopyTextButton
-									value={buildCustomIntegrationSetupPrompt()}
+									value={orgScopedAgentPrompt(
+										buildCustomIntegrationSetupPrompt(),
+										orgSlug,
+									)}
 									idleLabel="Copy setup prompt"
 									variant="ghost"
 									size="sm"

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { useServerFn } from '@tanstack/react-start'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext, useParams } from '@tanstack/react-router'
@@ -61,7 +62,11 @@ function packageCredentialsAgentPrompt(input: {
 		'Help me find out why. Do not ask me to paste any credential value into chat.',
 	].join('\n')
 }
-function renderViewError(input: { pageUrl: string; error: string }) {
+function renderViewError(input: {
+	pageUrl: string
+	error: string
+	orgSlug: string
+}) {
 	return (
 		<section
 			role="alert"
@@ -77,7 +82,10 @@ function renderViewError(input: { pageUrl: string; error: string }) {
 			<h2 css={cardTitleCss}>Kody could not load these credentials</h2>
 			<p css={{ margin: 0 }}>{input.error}</p>
 			<CopyTextButton
-				value={packageCredentialsAgentPrompt(input)}
+				value={orgScopedAgentPrompt(
+					packageCredentialsAgentPrompt(input),
+					input.orgSlug,
+				)}
 				idleLabel="Copy prompt for your agent"
 			/>
 		</section>
@@ -221,6 +229,7 @@ export function PackageCredentialsRoute({
 					: null}
 				{data && !data.view
 					? renderViewError({
+							orgSlug: username,
 							pageUrl,
 							error:
 								data.viewError ??
