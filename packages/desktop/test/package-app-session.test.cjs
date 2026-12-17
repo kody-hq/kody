@@ -66,6 +66,89 @@ test('the helper supplies only a challenge over IPC and sets only the redeemed s
 	})
 })
 
+test('a timed-out grant is retried with a new challenge and only the second grant is redeemed', async () => {
+	const origin = 'https://example.test'
+	const code = 'c'.repeat(43)
+	const challenges = []
+	const hostSession = {
+		async fetch(_url, request) {
+			const { challenge, accountId } = JSON.parse(request.body)
+			assert.equal(accountId, 'account-a')
+			challenges.push(challenge)
+			if (challenges.length === 1)
+				throw new DOMException('Grant timed out', 'TimeoutError')
+			return Response.json({ code })
+		},
+	}
+	let redeemed = 0
+	await signInPackageApp({
+		origin,
+		requestGrant: (challenge) =>
+			requestPackageAppGrant(hostSession, origin, challenge, 'account-a'),
+		session: { cookies: { set: () => redeemed++ } },
+		async fetch(_url, request) {
+			const data = JSON.parse(request.body)
+			assert.equal(data.code, code)
+			assert.equal(challenges.length, 2)
+			assert.notEqual(challenges[0], challenges[1])
+			assert.equal(
+				createHash('sha256').update(data.verifier).digest('base64url'),
+				challenges[1],
+			)
+			return new Response(null, {
+				status: 204,
+				headers: {
+					'Set-Cookie':
+						'__Host-kody_session=derived; Path=/; Secure; HttpOnly; Max-Age=600',
+				},
+			})
+		},
+	})
+	assert.equal(redeemed, 1)
+})
+
+test('grant issuance retries a network failure only once and does not retry a denial', async () => {
+	const origin = 'https://example.test'
+	for (const [fetch, expectedRequests, message] of [
+		[
+			async () => {
+				throw new Error('net::ERR_INTERNET_DISCONNECTED')
+			},
+			2,
+			/The package app sign-in could not be issued/,
+		],
+		[async () => new Response(null, { status: 400 }), 1, /Sign in to Kody/],
+		[
+			async () => Response.json({ retry: true }),
+			1,
+			/The package app sign-in could not be issued/,
+		],
+	]) {
+		let requests = 0
+		await assert.rejects(
+			signInPackageApp({
+				origin,
+				requestGrant: (challenge) =>
+					requestPackageAppGrant(
+						{
+							fetch: (...args) => {
+								requests++
+								return fetch(...args)
+							},
+						},
+						origin,
+						challenge,
+						'account-a',
+					),
+				session: { cookies: { set: assert.fail } },
+				fetch: assert.fail,
+			}),
+			message,
+		)
+		assert.equal(requests, expectedRequests)
+	}
+})
+
 test('cookie renewal keeps helpers open, but account switch and sign-out stop them', async () => {
 	const origin = 'https://example.test'
 	const cookie = { name: '__Host-kody_session', domain: 'example.test' }

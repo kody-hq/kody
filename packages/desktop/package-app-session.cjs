@@ -96,15 +96,25 @@ function post(data, options = {}) {
 async function requestPackageAppGrant(session, origin, challenge, accountId) {
 	if (typeof challenge !== 'string' || !secretPattern.test(challenge))
 		throw new Error('Invalid package app sign-in challenge.')
-	const response = await session.fetch(
-		`${origin}/desktop/session`,
-		post(
-			{ kind: 'package-app-grant', challenge, accountId },
-			{ credentials: 'include' },
-		),
+	const request = post(
+		{ kind: 'package-app-grant', challenge, accountId },
+		{ credentials: 'include' },
 	)
-	if (!response.ok) throw new Error('Sign in to Kody to open this app.')
-	const result = await response.json()
+	let result
+	try {
+		const response = await session.fetch(`${origin}/desktop/session`, request)
+		if (!response.ok) throw new Error('Sign in to Kody to open this app.')
+		result = await response.json()
+	} catch (error) {
+		if (
+			error?.name === 'TimeoutError' ||
+			(request.signal.aborted && error?.name === 'AbortError') ||
+			error instanceof TypeError ||
+			/^net::ERR_/.test(error?.message)
+		)
+			return { retry: true }
+		throw error
+	}
 	if (typeof result?.code !== 'string' || !secretPattern.test(result.code))
 		throw new Error('The package app sign-in could not be issued.')
 	return result.code
@@ -117,11 +127,18 @@ async function signInPackageApp({
 	fetch,
 	signal,
 }) {
-	const verifier = randomBytes(32).toString('base64url')
-	const challenge = createHash('sha256').update(verifier).digest('base64url')
+	async function requestGrantAttempt() {
+		signal?.throwIfAborted()
+		const verifier = randomBytes(32).toString('base64url')
+		const challenge = createHash('sha256').update(verifier).digest('base64url')
+		return { grant: await requestGrant(challenge, signal), verifier }
+	}
+	const first = await requestGrantAttempt()
+	const { grant: code, verifier } =
+		first.grant?.retry === true ? await requestGrantAttempt() : first
 	signal?.throwIfAborted()
-	const code = await requestGrant(challenge, signal)
-	signal?.throwIfAborted()
+	if (code?.retry === true)
+		throw new Error('The package app sign-in could not be issued.')
 	if (typeof code !== 'string' || !secretPattern.test(code))
 		throw new Error('Invalid package app sign-in code.')
 	const response = await fetch(
