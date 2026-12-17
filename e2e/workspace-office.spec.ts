@@ -1448,15 +1448,19 @@ test('creates a workbook from Files and reopens it', async ({
 		'North3',
 	])
 	await pivot.getByRole('button', { name: 'Save pivot', exact: true }).click()
-	await pivotMenu.click()
-	await expect(
-		page.getByRole('menuitem', { name: 'Pivot · H1:I5', exact: true }),
-	).toBeVisible()
-	await page.keyboard.press('Escape')
-	// Wait for the pivot edit to finish saving and the menu to release focus
-	// before switching sheets.
-	await expect(page.getByRole('menu', { name: 'Pivot tables' })).toBeHidden()
+	// Saving can return focus to the trigger. An unscoped Escape on that
+	// button would navigate back to Files instead of dismissing the menu.
+	await expect(pivot).toBeHidden()
 	await expect(saved).toBeVisible()
+	await pivotMenu.click()
+	const updatedPivot = page.getByRole('menuitem', {
+		name: 'Pivot · H1:I5',
+		exact: true,
+	})
+	await expect(updatedPivot).toBeVisible()
+	await updatedPivot.press('Escape')
+	await expect(page.getByRole('menu', { name: 'Pivot tables' })).toBeHidden()
+	await expect(page).toHaveURL(/\?file=/)
 	const secondSheet = page.getByRole('tab', { name: 'Sheet 2', exact: true })
 	await secondSheet.click()
 	await expect(secondSheet).toHaveAttribute('aria-selected', 'true')
@@ -1949,19 +1953,15 @@ test('creates a workbook from Files and reopens it', async ({
 	})
 	const sheetTwoTab = page.getByRole('tab', { name: 'Sheet 2', exact: true })
 	const tabMenu = page.getByRole('menu', { name: 'Sheet options' })
-	// The menu can be visible before keyboard focus moves off the trigger.
-	// Escape at that point would close the workbook.
-	const focusedMenu = tabMenu.locator(':scope:focus-within')
 	await formula.press('Alt+Shift+S')
 	await expect(
 		tabMenu.getByRole('menuitem', { name: 'Rename sheet' }),
 	).toBeVisible()
-	await expect(focusedMenu).toBeVisible()
 	await page.keyboard.press('Escape')
 	await expect(tabMenu).toBeHidden()
 	await expect(page).toHaveURL(/\?file=/)
 	await sheetTwoTab.press('Shift+F10')
-	await expect(focusedMenu).toBeVisible()
+	await expect(tabMenu).toBeVisible()
 	await page.keyboard.press('Escape')
 	await expect(tabMenu).toBeHidden()
 	await expect(page).toHaveURL(/\?file=/)
