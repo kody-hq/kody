@@ -171,6 +171,7 @@ const apiTokenCreatedVia = [
 	'cli-login',
 	'agent-registration',
 	'oidc-exchange',
+	'mobile-widget',
 ] as const
 export type ApiTokenCreatedVia = (typeof apiTokenCreatedVia)[number]
 

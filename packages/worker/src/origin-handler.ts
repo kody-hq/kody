@@ -195,6 +195,7 @@ const plainDocumentPaths = new Set([
 
 const rateLimitedAuthPaths = new Set([
 	'/desktop/session',
+	'/mobile/widget-token',
 	desktopCliGrantPath,
 	'/auth',
 	...authDocumentFormPaths,

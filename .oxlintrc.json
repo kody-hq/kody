@@ -5,7 +5,10 @@
 		"./tools/oxlint/oxlint-rules.json"
 	],
 	"plugins": ["import", "jsx-a11y", "react", "typescript", "vitest"],
-	"ignorePatterns": ["packages/worker/worker-configuration.d.ts"],
+	"ignorePatterns": [
+		"packages/worker/worker-configuration.d.ts",
+		"packages/mobile/ios/App/CapApp-SPM/symlinks/**"
+	],
 	"options": {
 		"reportUnusedDisableDirectives": "error"
 	},
