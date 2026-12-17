@@ -271,17 +271,17 @@ export async function runPackageMergeEngine(input: {
 		currentBaseCommit !== null &&
 		currentBaseCommit === request.expectedHeadCommit
 	const candidateContainsHead =
-		!headMatchesBase &&
 		currentBaseCommit !== null &&
 		currentBaseCommit === candidateCommit &&
-		(
-			await checkSourceRepoCommitAncestry({
-				env: input.env,
-				repoId: source.repo_id,
-				ancestor: request.expectedHeadCommit,
-				descendant: currentBaseCommit,
-			})
-		).isAncestor === true
+		(headMatchesBase ||
+			(
+				await checkSourceRepoCommitAncestry({
+					env: input.env,
+					repoId: source.repo_id,
+					ancestor: request.expectedHeadCommit,
+					descendant: currentBaseCommit,
+				})
+			).isAncestor === true)
 	if (
 		currentBaseCommit !== null &&
 		source.published_commit === currentBaseCommit &&
