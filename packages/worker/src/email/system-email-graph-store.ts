@@ -139,8 +139,9 @@ export async function findSystemEmailThreadForInboundMessage(input: {
 				`SELECT thread.*, '${systemEmailOwnerId}' AS user_id
 				FROM system_email_threads thread
 				JOIN system_email_messages message ON message.thread_id = thread.id
-				WHERE (? IS NULL OR thread.inbox_id = ?)
+				WHERE (? IS NULL OR message.inbox_id = ? OR message.direction = 'outbound')
 					AND message.message_id_header = ?
+				ORDER BY CASE WHEN message.direction = 'outbound' THEN 0 ELSE 1 END
 				LIMIT 1`,
 			)
 			.bind(input.inboxId ?? null, input.inboxId ?? null, id)

@@ -286,6 +286,11 @@ export async function replyToSystemEmail(
 				toAddresses: result.to,
 				replyToAddresses: replyTo ? [replyTo] : [],
 				subject,
+				messageIdHeader:
+					result.providerMessageId &&
+					/^<[^<>\s@]+@[^<>\s@]+>$/u.test(result.providerMessageId)
+						? result.providerMessageId
+						: null,
 				inReplyToHeader: original.messageIdHeader,
 				references,
 				headers: Object.fromEntries(

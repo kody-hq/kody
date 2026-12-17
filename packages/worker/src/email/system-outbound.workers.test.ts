@@ -12,6 +12,7 @@ import {
 } from './system-email.ts'
 import {
 	createSystemEmailThread,
+	findSystemEmailThreadForInboundMessage,
 	insertSystemEmailMessage,
 	listSystemEmailMessages,
 } from './system-email-graph-store.ts'
@@ -589,7 +590,7 @@ test.each([
 	},
 	{
 		name: 'uses From and allows an explicit team sender without doubling Re:',
-		address: 'support@kody.example.com',
+		address: 'abuse@kody.example.com',
 		replyTo: [],
 		originalSubject: 'rE: Report',
 		subject: 'rE: Report',
@@ -601,7 +602,7 @@ test.each([
 	const db = env.APP_DB
 	const inbox = await ensureSystemEmailInbox({
 		db,
-		localPart: 'support',
+		localPart: testCase.localPart ? 'abuse' : 'support',
 		domain: 'kody.example.com',
 	})
 	const thread = await createSystemEmailThread({
@@ -625,7 +626,7 @@ test.each([
 			processingStatus: 'stored',
 		},
 	})
-	const providerMessageId = crypto.randomUUID()
+	const providerMessageId = `<${crypto.randomUUID()}@kody.example.com>`
 	const payloads: Array<unknown> = []
 	using _server = createMswWorkerServer(
 		[
@@ -695,6 +696,7 @@ test.each([
 			fromAddress: 'team@kody.example.com',
 			toAddresses: [testCase.to],
 			subject: testCase.subject,
+			messageIdHeader: providerMessageId,
 			inReplyToHeader: '<report@example.com>',
 			references: [
 				'<root@example.com>',
@@ -712,6 +714,23 @@ test.each([
 			.bind(thread.id)
 			.first('last_message_at'),
 	).toBe(now.toISOString())
+	if (testCase.localPart) {
+		const support = await ensureSystemEmailInbox({
+			db,
+			localPart: 'support',
+			domain: 'kody.example.com',
+		})
+		const findThread = (references: Array<string>) =>
+			findSystemEmailThreadForInboundMessage({
+				db,
+				inboxId: support!.inbox.id,
+				references,
+			})
+		await expect(findThread(['<report@example.com>'])).resolves.toBeNull()
+		await expect(
+			findThread(['<report@example.com>', providerMessageId]),
+		).resolves.toMatchObject({ id: thread.id, inboxId: inbox!.inbox.id })
+	}
 })
 
 test('a failed provider call refunds the daily send budget and the cap blocks further sends', async () => {
