@@ -13,13 +13,13 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { resolveDevAuth } from '../src/dev-command.js'
-import { defaultDevPort, reserveDevPort } from '../src/dev/dev-port.js'
 import {
 	createLocalKodyUpstream,
-	startLocalKody,
+	type LocalKody,
 } from '../src/dev/local-kody.js'
-import { startPackageAppDev } from '../src/package-app-dev.js'
+import type { PackageAppDevServer } from '../src/package-app-dev.js'
 import { loadPackageManifest } from '../src/package-manifest.js'
+import { startLocalKodyPackageAppDev } from './dev-server-harness.js'
 
 const devRuntimeBuilt = existsSync(
 	join(
@@ -88,11 +88,6 @@ test(
 			await writeFile(join(root, path), content)
 		}
 		const manifest = await loadPackageManifest(root)
-		const port = await reserveDevPort({
-			host: '127.0.0.1',
-			port: defaultDevPort(manifest.kodyId),
-			explicit: false,
-		})
 		const auth = await resolveDevAuth({
 			target: 'mock',
 			token: 'mock',
@@ -100,47 +95,52 @@ test(
 			resetStorage: true,
 			packageId: 'local:inbox',
 		})
-		const kody = await startLocalKody({ manifest, packageAppPort: port })
 		const warnings: Array<string> = []
+		let kody: LocalKody | undefined
+		let server: PackageAppDevServer | undefined
 		try {
-			const localKody = createLocalKodyUpstream({
-				kody,
+			const started = await startLocalKodyPackageAppDev({
 				manifest,
-				onWarning: (message) => warnings.push(message),
+				createUpstream: (localKodyHandle) =>
+					createLocalKodyUpstream({
+						kody: localKodyHandle,
+						manifest,
+						onWarning: (message) => warnings.push(message),
+					}),
+				serverOptions: ({ localKody, port }) => ({
+					manifest,
+					localKody,
+					token: auth.token,
+					apiUrl: auth.apiUrl,
+					target: 'mock',
+					port,
+					debounceMs: 20,
+				}),
 			})
-			const server = await startPackageAppDev({
-				manifest,
-				localKody,
-				token: auth.token,
-				apiUrl: auth.apiUrl,
-				target: 'mock',
-				port,
-				debounceMs: 20,
-			})
-			try {
-				const host = new URL(server.hostedUrl).host
-				const first = await get(server.localUrl, host)
-				assert.equal(first.status, 200, first.body)
-				assert.equal(first.body, 'inbox app')
-				assert.equal(warnings.length, 1, warnings.join('\n'))
-				assert.match(
-					warnings[0] ?? '',
-					/^Subscription "email\.message\.received" stays off in local Kody until you approve a sender; the app still serves\. Subscription "email\.message\.received" runs only for a sender you approve\. Approve it at http:\/\/localhost:\d+\/@danj\/inbox\/approve-credentials\?enable=subscription%3Aemail\.message\.received /,
-				)
-				const listed = (await localKody.call('enablementList', {
-					includeOff: true,
-				})) as { enablements?: Array<{ triggerName: string }> }
-				assert.deepEqual(
-					(listed.enablements ?? []).filter(
-						(row) => row.triggerName === emailTopic,
-					),
-					[],
-				)
-			} finally {
-				await server.close()
-			}
+			kody = started.kody
+			server = started.server
+			const { localKody } = started
+			const host = new URL(server.hostedUrl).host
+			const first = await get(server.localUrl, host)
+			assert.equal(first.status, 200, first.body)
+			assert.equal(first.body, 'inbox app')
+			assert.equal(warnings.length, 1, warnings.join('\n'))
+			assert.match(
+				warnings[0] ?? '',
+				/^Subscription "email\.message\.received" stays off in local Kody until you approve a sender; the app still serves\. Subscription "email\.message\.received" runs only for a sender you approve\. Approve it at http:\/\/localhost:\d+\/@danj\/inbox\/approve-credentials\?enable=subscription%3Aemail\.message\.received /,
+			)
+			const listed = (await localKody.call('enablementList', {
+				includeOff: true,
+			})) as { enablements?: Array<{ triggerName: string }> }
+			assert.deepEqual(
+				(listed.enablements ?? []).filter(
+					(row) => row.triggerName === emailTopic,
+				),
+				[],
+			)
 		} finally {
-			await kody.close()
+			await server?.close()
+			await kody?.close()
 			await auth.closeMock?.()
 			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
 			else process.env.KODY_CACHE_DIR = previousCache
