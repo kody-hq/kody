@@ -489,11 +489,20 @@ test('Nightly freezes on a failed gate or Windows Arm suite', () => {
 		}
 		expect(evaluate(nightly.jobs.freeze!.if!, { github, needs })).toBe(freeze)
 	}
-	expect(
-		nightly.jobs.freeze!.steps.some(
-			(step) => step.run === 'node tools/ci/production-merge-freeze.ts set',
-		),
-	).toBe(true)
+	expect(nightly.jobs.freeze!.needs).toEqual(['suite', 'windows_arm'])
+	expect(nightly.jobs.freeze!.permissions).toEqual({
+		actions: 'read',
+		contents: 'write',
+	})
+	expect(nightly.jobs.freeze!.steps).toContainEqual(
+		expect.objectContaining({
+			run: 'node tools/ci/production-merge-freeze.ts set-nightly',
+			env: {
+				GITHUB_TOKEN: '${{ github.token }}',
+				WINDOWS_ARM_RESULT: '${{ needs.windows_arm.result }}',
+			},
+		}),
+	)
 })
 
 test('only same-repo PRs can stamp a tree and deploy rechecks the freeze before the release', () => {
