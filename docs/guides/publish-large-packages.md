@@ -116,9 +116,9 @@ uploaded chunks; rerunning the command makes a new build.
 ## Limits
 
 If the large files are built static app assets, use
-[uploaded static assets](./package-apps.md#upload-built-static-assets) with
-`--build local`. The files stay out of Git and do not count toward the source
-limit. This does not increase bundle limits.
+[uploaded static assets](./package-apps.md#upload-built-static-assets). The CLI
+detects the Git-ignored directory without a flag. Its files do not count toward
+the source limit. This does not increase bundle limits.
 
 - Source stays capped at 32 MiB and each uploaded target at about 20 MiB. A
   single oversized target gets its own isolate but can still exceed CPU or

@@ -1519,19 +1519,18 @@ bundle too.
 
 ### Upload built static assets
 
-For a large app, commit
-`"assets": { "directory": "./dist", "storage": "uploaded" }` under `kody.app`
-and add `dist/` to Git's ignore file. Run your app's build locally, then run
-`kody package publish --build local` from the checkout. This uses the
-[publish offload experiment](./publish-large-packages.md). Kody uploads the
-already-built files separately from Git and seals them to the commit. The URLs,
-optional `immutable` prefixes, and app access rules do not change. Publish a new
-commit whenever the asset bytes change. Keep code imported by `entry` or
-`client` in Git; upload mode is for static files only.
+Commit `"assets": "./dist"` under `kody.app` and add `dist/` to Git's ignore
+file. Build the assets locally, push the source commit, then run
+`kody package publish` from the checkout. The CLI detects the ignored directory
+and uploads only content Kody does not already have. Use
+`kody package publish --dry-run` to see the total size, the five largest files,
+and what would upload without sending any asset bytes.
 
-The upload counts toward the build's 512 MiB limit. Kody retains current, held,
-and recent served versions, and prunes unreferenced versions after 30 days. Apps
-that do not opt in keep serving their committed assets.
+Each release pairs the Git commit with an asset manifest, so changing only an
+asset does not require a new commit. Limits are 95 MiB per file, 512 MiB per
+release, and 2,000 files. The app's existing access rules still apply, and
+admitted members can retrieve immutable assets from recent releases. Git-backed
+assets still work. Keep code imported by `entry` or `client` in Git.
 
 ### Install as a desktop app
 
@@ -1817,14 +1816,19 @@ is also valid.
 ### Cache headers and edge caching
 
 `assets.immutable` lists directory prefixes (not globs) whose filenames change
-with their bytes, such as Vite's `assets/`. Kody does not detect hashes. Those
-files get a one-year immutable header, public only for anonymous requests to an
-internet-visible app serving its publicly approved commit
+with their bytes, such as Vite's `assets/`. For Git-backed assets, only files
+under these prefixes get a one-year immutable header, public only for anonymous
+requests to an internet-visible app serving its publicly approved commit
 ([app server](../../packages/worker/src/package-runtime/package-app-serve.ts)),
 private otherwise. The
 [edge cache](../../packages/worker/src/package-runtime/package-app-immutable-asset-cache.ts)
 stores full anonymous GETs for the serving commit and bypasses range and
 conditional requests. Other files keep the five-minute private cache.
+
+Uploaded assets also recognize hexadecimal fingerprints in filenames. Their
+immutable cache is always private, and admitted signed-in visitors can look up
+immutable files from the five most recent uploaded releases, including the
+current one. Uploaded assets support byte ranges.
 
 ### Serving history and rollbacks
 
