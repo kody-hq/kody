@@ -12,7 +12,7 @@ const identifier = z
 	.refine((value) => value.trim().length > 0)
 const timestamp = z.iso.datetime().transform((value) => Date.parse(value))
 
-// Accept a bounded projection of existing AccountExportFile evidence. Never
+// Accept a bounded projection of existing export evidence. Never
 // print input or validation errors: even the tuple contains sensitive data.
 const row = z.object({
 	id: identifier,
@@ -26,32 +26,100 @@ const row = z.object({
 	createdAt: timestamp,
 	updatedAt: timestamp,
 })
-const snapshot = z.object({
-	manifest: z.object({
-		schemaVersion: z.literal(1),
-		user: z.object({ userId: identifier }),
-		generatedAt: timestamp,
-		sections: z.object({
-			run_records: z.object({
-				count: z.int().nonnegative(),
-				warnings: z.array(z.string()).length(0),
-			}),
-		}),
-	}),
-	durableObjects: z.object({
-		runRecords: z.object({
-			packageInvocations: z.array(row).max(runRecordMaxPageSize),
-			truncated: z.literal(false),
-			nextStartAfter: z.null(),
-			runs: z.array(z.unknown()),
-			workflowProjections: z.array(z.unknown()),
-			jobRunObservability: z.array(z.unknown()),
-			packageRunSuccesses: z.array(z.unknown()),
-			activationMilestones: z.array(z.unknown()),
-			skillReads: z.array(z.unknown()).optional(),
+const manifest = z.object({
+	schemaVersion: z.literal(1),
+	user: z.object({ userId: identifier }),
+	generatedAt: timestamp,
+	sections: z.object({
+		run_records: z.object({
+			count: z.int().nonnegative(),
+			warnings: z.array(z.string()).length(0),
 		}),
 	}),
 })
+
+// createAccountExport counts all returned RunLog phases in a full file.
+const fileSnapshot = z
+	.object({
+		manifest,
+		page: z.never().optional(),
+		durableObjects: z.object({
+			runRecords: z.object({
+				packageInvocations: z.array(row).max(runRecordMaxPageSize),
+				truncated: z.literal(false),
+				nextStartAfter: z.null(),
+				runs: z.array(z.unknown()),
+				workflowProjections: z.array(z.unknown()),
+				jobRunObservability: z.array(z.unknown()),
+				packageRunSuccesses: z.array(z.unknown()),
+				activationMilestones: z.array(z.unknown()),
+				skillReads: z.array(z.unknown()).optional(),
+			}),
+		}),
+	})
+	.transform(({ manifest, durableObjects: { runRecords: page } }) => {
+		const count =
+			page.runs.length +
+			page.packageInvocations.length +
+			page.workflowProjections.length +
+			page.jobRunObservability.length +
+			page.packageRunSuccesses.length +
+			page.activationMilestones.length +
+			(page.skillReads?.length ?? 0)
+		return {
+			manifest,
+			receivedAt: manifest.generatedAt,
+			count,
+			size: count,
+			rows: page.packageInvocations,
+		}
+	})
+
+// accountExportManifest counts run rows only. Pair it with the first and
+// only run_records page, obtained in the same frozen personal session.
+const item = z.union([
+	z.strictObject({ run: z.object({}), logs: z.array(z.unknown()) }),
+	z.strictObject({ packageInvocation: row }),
+	z.strictObject({ workflowProjection: z.object({}) }),
+	z.strictObject({ jobRunObservability: z.object({}) }),
+	z.strictObject({ packageRunSuccess: z.object({}) }),
+	z.strictObject({ activationMilestone: z.object({}) }),
+	z.strictObject({ skillRead: z.object({}) }),
+])
+const personalSnapshot = z
+	.object({
+		manifest: manifest.extend({
+			warnings: z
+				.array(z.string())
+				.refine(
+					(values) => !values.some((value) => /run records/i.test(value)),
+				),
+		}),
+		request: z.strictObject({
+			section: z.literal('run_records'),
+			page_size: z.literal(runRecordMaxPageSize),
+		}),
+		page: z.object({
+			section: z.literal('run_records'),
+			page_size: z.literal(runRecordMaxPageSize),
+			items: z.array(item).max(runRecordMaxPageSize),
+			truncated: z.literal(false),
+			next_start_after: z.null(),
+			warnings: z.array(z.string()).length(0),
+		}),
+		receivedAt: timestamp,
+		durableObjects: z.never().optional(),
+	})
+	.transform(({ manifest, receivedAt, page }) => ({
+		manifest,
+		receivedAt,
+		count: page.items.filter((entry) => 'run' in entry).length,
+		size: page.items.length,
+		rows: page.items.flatMap((entry) =>
+			'packageInvocation' in entry ? [entry.packageInvocation] : [],
+		),
+	}))
+const snapshot = z.union([fileSnapshot, personalSnapshot])
 
 type Entry = z.infer<typeof row>
 function key(r: Entry) {
@@ -68,28 +136,18 @@ function inventory(
 	ownerId: string,
 	now: number,
 ) {
-	const {
-		manifest,
-		durableObjects: { runRecords: page },
-	} = file
-	const count =
-		page.runs.length +
-		page.packageInvocations.length +
-		page.workflowProjections.length +
-		page.jobRunObservability.length +
-		page.packageRunSuccesses.length +
-		page.activationMilestones.length +
-		(page.skillReads?.length ?? 0)
+	const { manifest, rows, receivedAt, count, size } = file
 	if (
-		count > runRecordMaxPageSize ||
+		size > runRecordMaxPageSize ||
 		manifest.user.userId !== ownerId ||
-		manifest.generatedAt > now ||
+		manifest.generatedAt > receivedAt ||
+		receivedAt > now ||
 		manifest.sections.run_records.count !== count
 	)
 		return null
 	const entries = new Map<string, Entry>()
 	const ids = new Set<string>()
-	for (const r of page.packageInvocations) {
+	for (const r of rows) {
 		if (
 			entries.has(key(r)) ||
 			ids.has(r.id) ||
@@ -101,6 +159,19 @@ function inventory(
 		ids.add(r.id)
 	}
 	return entries
+}
+
+function validResult(value: string | null) {
+	// NULL is the intentional oversized-result fence. A JSON replay needs
+	// a Response status that permits a body.
+	if (value === null) return true
+	const result = parseStoredResponse(value)
+	return (
+		!!result &&
+		result.status >= 200 &&
+		result.status <= 599 &&
+		![204, 205, 304].includes(result.status)
+	)
 }
 
 const evidence = z.object({
@@ -129,7 +200,7 @@ export function checkInvocationContinuity(
 			!Number.isFinite(startedAt) ||
 			!Number.isFinite(verifiedAt) ||
 			after.manifest.generatedAt < startedAt ||
-			after.manifest.generatedAt > verifiedAt ||
+			after.receivedAt > verifiedAt ||
 			verifiedAt > now
 		)
 			return { ...unknown, reason: 'outside_rehearsal' as const }
@@ -141,7 +212,7 @@ export function checkInvocationContinuity(
 		!live ||
 		!original.size ||
 		stoppedAt > after.manifest.generatedAt ||
-		before.manifest.generatedAt >= after.manifest.generatedAt
+		before.receivedAt >= after.manifest.generatedAt
 	)
 		return unknown
 
@@ -159,8 +230,7 @@ export function checkInvocationContinuity(
 		else if (
 			prior.status !== current.status ||
 			prior.updatedAt > stoppedAt ||
-			(prior.responseJson !== null &&
-				!parseStoredResponse(prior.responseJson)) ||
+			!validResult(prior.responseJson) ||
 			prior.id !== current.id ||
 			prior.requestHash !== current.requestHash ||
 			prior.createdAt !== current.createdAt ||

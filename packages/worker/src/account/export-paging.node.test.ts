@@ -1,5 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { checkInvocationContinuity } from '#worker/run-records/invocation-recovery.ts'
 import * as packageRegistrySource from '#worker/package-registry/source.ts'
 import {
 	createAccountExport,
@@ -329,7 +330,18 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 	]
 	// Keyed package-invocation idempotency ledger row stored in the same
 	// RunLog DO; exported through the same run_records section.
-	const packageInvocation = { id: 'invocation-export-1', idempotencyKey: 'e' }
+	const packageInvocation = {
+		id: 'invocation-export-1',
+		idempotencyKey: 'e',
+		tokenId: 't',
+		packageId: 'fixture',
+		exportName: './send',
+		requestHash: 'hash',
+		status: 'completed',
+		responseJson: null,
+		createdAt: '2026-01-01T00:00:00Z',
+		updatedAt: '2026-01-01T00:00:01Z',
+	}
 	const workflowProjection = { id: 'wf-export-1', status: 'complete' }
 	const jobRunObservability = { jobId: 'job-export-1', runCount: 1 }
 	const packageRunSuccess = { packageId: 'pkg-1', successCount: 2 }
@@ -399,6 +411,74 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 		{ activationMilestone },
 		{ skillRead },
 	])
+
+	// The personal manifest counts one run. The page also has six tagged
+	// items, including the ledger. Keep the original count and MCP field names.
+	const ownerId = ownerIdFromStored('user-aaa')
+	const capture = async (generatedAt: string) => {
+		const manifest = await createAccountExportManifest({
+			env,
+			dbUserId: 1,
+			mcpUserId: ownerId,
+			generatedAt,
+		})
+		const result = await read('run_records', { pageSize: 100 })
+		expect(manifest.sections.run_records?.count).toBe(1)
+		return {
+			manifest,
+			receivedAt: generatedAt,
+			request: { section: 'run_records', page_size: 100 },
+			page: {
+				section: result.section,
+				items: result.items,
+				page_size: result.pageSize,
+				next_start_after: result.nextStartAfter,
+				truncated: result.truncated,
+				warnings: result.warnings,
+			},
+		}
+	}
+	const stoppedAt = '2026-01-01T00:05:00Z'
+	const before = await capture(stoppedAt)
+	const after = await capture('2026-01-01T00:10:00Z')
+	const frozen = { ownerId, expectedKeys: 1, stoppedAt, before, after }
+	const now = Date.parse('2026-01-01T00:15:00Z')
+	expect(checkInvocationContinuity(frozen, now)).toMatchObject({
+		coverage: 'full',
+		covered: 1,
+		stop: false,
+	})
+	for (const invalid of [
+		{ manifest: after.manifest },
+		{
+			...after,
+			request: { ...after.request, start_after: 'invocation-ledger:' },
+		},
+		{ ...after, page: { ...after.page, truncated: true } },
+		{ ...after, page: { ...after.page, items: after.page.items.slice(1) } },
+		{
+			...after,
+			page: { ...after.page, items: [...after.page.items, { unexpected: {} }] },
+		},
+		{ ...after, receivedAt: stoppedAt },
+	]) {
+		expect(
+			checkInvocationContinuity({ ...frozen, after: invalid }, now),
+		).toMatchObject({ coverage: 'unknown', stop: true })
+	}
+	expect(
+		checkInvocationContinuity({ ...frozen, ownerId: 'other-org' }, now).stop,
+	).toBe(true)
+	expect(
+		checkInvocationContinuity(
+			{
+				...frozen,
+				after: { ...after, receivedAt: new Date(now).toISOString() },
+			},
+			now,
+			{ startedAt: Date.parse(stoppedAt), verifiedAt: now - 1 },
+		),
+	).toMatchObject({ reason: 'outside_rehearsal', stop: true })
 
 	const empty = {
 		...fullPage,

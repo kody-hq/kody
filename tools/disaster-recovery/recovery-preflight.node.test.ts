@@ -13,6 +13,7 @@ import {
 	canonicalBackupFullManifestPayload,
 	type BackupFullManifestPayload,
 } from '@kody-internal/shared/backup-full-manifest.ts'
+import { planPacedTargetRestore } from '../../packages/backup-control-plane/paced-d1-target-restore.ts'
 import { assessRecovery } from './recovery-preflight.ts'
 import { checkInvocationContinuity } from '../../packages/worker/src/run-records/invocation-recovery.ts'
 const now = Date.parse('2026-11-16T11:00:00.000Z')
@@ -149,6 +150,16 @@ test('oversized completed results still fence delivery, corrupt rows and writes 
 		coverage: 'full',
 		stop: false,
 	})
+	for (const status of [0, 100, 204, 205, 304, 600]) {
+		before.responseJson = after.responseJson = JSON.stringify({
+			status,
+			body: {},
+		})
+		expect(checkInvocationContinuity(input, now)).toMatchObject({
+			changed: 1,
+			stop: true,
+		})
+	}
 	before.responseJson = after.responseJson = 'truncated'
 	expect(checkInvocationContinuity(input, now)).toMatchObject({
 		changed: 1,
@@ -199,7 +210,14 @@ test('gaps, expiry, ownership, incomplete pages and a sealed index cannot certif
 async function rehearsal() {
 	const day = pacedTestTipDay
 	const { id, name } = pacedTestSource
-	const { objects, expectedChecksum } = await buildSealedPacedChain()
+	const { reader, objects, expectedChecksum } = await buildSealedPacedChain()
+	const plan = await planPacedTargetRestore({
+		reader,
+		source: pacedTestSource,
+		day,
+		missingCode: 'missing-fixture',
+		step: { do: async <T>(_name: string, run: () => Promise<T>) => run() },
+	})
 	const manifestKey = pacedD1SealedManifestKey('daily', id, day)
 	const raw = objects.get(manifestKey)!
 	const { publicKey, privateKey } = generateKeyPairSync('ed25519')
@@ -277,9 +295,9 @@ async function rehearsal() {
 		databaseName: name,
 		targetDatabaseId: 'isolated',
 		phase: 'passed',
-		chainDays: [pacedTestBaseDay, day],
-		unitsDone: 2,
-		unitsTotal: 2,
+		chainDays: plan.chainDays,
+		unitsDone: plan.units.length,
+		unitsTotal: plan.units.length,
 		quickCheck: 'ok',
 		keptForInspection: false,
 		error: null,
@@ -376,6 +394,12 @@ test('ties signed paced tips to complete table results and checks the separate s
 		}).keyedVerified,
 	).toBe(false)
 	const source = input.drill.sources[0]!
+	const units = source.unitsTotal
+	source.unitsDone = source.unitsTotal = 2
+	expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+	source.unitsTotal = units
+	expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+	source.unitsDone = units
 	const target = source.targetDatabaseId
 	source.targetDatabaseId = source.databaseId
 	expect(assess().d1Verified).toBe(false)

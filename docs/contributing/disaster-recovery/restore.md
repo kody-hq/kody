@@ -124,16 +124,35 @@ node tools/disaster-recovery/recovery-preflight.ts keyed < "$PRIVATE_OWNER_INPUT
 node tools/disaster-recovery/recovery-preflight.ts < "$PRIVATE_REHEARSAL_INPUT"
 ```
 
-For one owner, supply `ownerId`, `stoppedAt` (UTC write freeze), an independent
-`expectedKeys` count, and `before` and `after` from existing account exports on
-either side of recovery. Only the manifest user, schema, generation time,
-run-record section and `durableObjects.runRecords` are needed. Use the exact
-RunLog owner. Each snapshot must be a complete page. A truncated export, missing
-inventory, or sealed RunLog index alone gives **unknown** coverage. The
-comparison uses the scoped token, package, export and key, and checks the same
-invocation, request hash, timestamps and terminal result within retention. It
-does no writes. Matching terminal failures also fence retries and appear in
-`failed`. Reconcile downstream effects even when the caller saw an error.
+For one owner supply `ownerId`, `stoppedAt` (UTC write freeze), an independent
+`expectedKeys` count, and `before` and `after` from either side of recovery.
+Compare the exact RunLog owner. Each snapshot must be a complete page.
+
+- **Personal owner.** Using the same authorized personal session while writes
+  are frozen, obtain `accountExportManifest` then call `accountExportSection`
+  once with `{ "section": "run_records", "page_size": 100 }` and no cursor.
+  Supply `{ "manifest": …, "request": …, "page": …, "receivedAt": … }` for each
+  snapshot. Use the manifest member, the exact section arguments, the tagged
+  section result and the UTC time its read finished. The manifest counts runs
+  only. The section contains the ledger. The browser manifest alone cannot
+  verify delivery. Confirm both calls used the same owner because the section
+  has no owner field.
+- **Existing full file.** An already authorized `AccountExportFile` from
+  `createAccountExport` includes `durableObjects.runRecords`. Its manifest
+  counts all returned RunLog phases. The checker only needs that page, the
+  manifest user, schema, generation time and run-record section. Never attach a
+  manifest-only count to a full file.
+- **Team owner.** Both account capabilities select the personal owner even in a
+  team context. There is no supported team ledger capture through those calls.
+  Keep team deliveries held for separate owner-scoped reconciliation. Never
+  substitute a member's inventory or relabel a personal export.
+
+A truncated export, missing inventory, or sealed RunLog index alone gives
+**unknown** coverage. The comparison uses the scoped token, package, export and
+key, and checks the same invocation, request hash, timestamps and terminal
+result within retention. It does no writes. Matching terminal failures also
+fence retries and appear in `failed`. Reconcile downstream effects even when the
+caller saw an error.
 
 **Full** applies only to the independently counted frozen scope. **Partial**
 includes an uncovered interval (`gapMs`), extra or changed live rows, expiry,
@@ -165,16 +184,40 @@ For a service rehearsal supply these fields together.
 
 The frozen `before` inventory may predate the rehearsal. Capture `after` from
 the recovered object during this rehearsal. Its manifest generation time must be
-on or after `startedAt` and on or before `verifiedAt`. Missing bounds or an
-inventory outside this interval give unknown keyed coverage
-(`outside_rehearsal`). A pair of older exports cannot verify this recovery.
+on or after `startedAt` and on or before `verifiedAt`. For a personal page,
+`receivedAt` must also be within the interval. Missing bounds or an inventory
+outside this interval give unknown keyed coverage (`outside_rehearsal`). A pair
+of older exports cannot verify this recovery.
 
-Exit 1 or `stop: true` blocks resumption. The report uses each D1 walk start and
-the conservative common staging start for other stores. A fresh seal cannot
-refresh old captures. Receipts, timestamps and scope require operator
-verification. The consistency check cannot authenticate the drill log, prove
-inventory completeness or authorize cutover. Continue the recovery checks above
-even on exit 0.
+Exit 1 or `stop: true` blocks automatic resumption of affected work. The report
+uses each D1 walk start and the conservative common staging start for other
+stores. A fresh seal cannot refresh old captures. Receipts, timestamps and scope
+require operator verification. The consistency check cannot authenticate the
+drill log, prove inventory completeness or authorize cutover. Continue the
+recovery checks above even on exit 0.
+
+#### When the ledger cannot be recovered
+
+A deleted object, an old freeze or an unavailable owner inventory may leave the
+report stopped indefinitely. Do not move the freeze time, omit owners or turn a
+zero unresolved count into proof of key continuity. Keep automatic redelivery
+off for that scope.
+
+1. Reconcile each operation against independent sender IDs, request identity,
+   in-flight work and destination receipts through the freeze. Use the normal
+   source controls to acknowledge confirmed deliveries without invoking them.
+   Leave ambiguous operations held. An absent receipt alone cannot establish
+   that a side effect never ran.
+2. Before a confirmed unsent operation can use its normal delivery path once,
+   rule out another completing attempt and fence queued, scheduled and sender
+   retries. Preserve the original key and matching request. Never replay the
+   backlog as a batch.
+3. The recovery lead can resume separately isolated new work after verifying its
+   stores and demonstrating that earlier or unclassified requests cannot enter
+   it. Keep that separation for the entire redelivery horizon. If this cannot be
+   enforced, keep the affected ingress paused. Record the scope, evidence,
+   decision and remaining holds privately. Reconciled effects do not change the
+   preflight's historical coverage.
 
 ### Durable Object point-in-time recovery
 

@@ -130,6 +130,8 @@ function verifyNight(
 		source.chainDays.every((d, i) => !i || d > source.chainDays[i - 1]!) &&
 		(!tables.some(([, table]) => table.mode === 'delta') ||
 			source.chainDays.at(-2) === night.prevDay) &&
+		// Even with no base chunks, schema and finish surround one delta per table.
+		source.unitsTotal >= tables.length + 2 &&
 		source.unitsDone === source.unitsTotal &&
 		tables.length === source.tables.length &&
 		tables.every(([name, t]) => {

@@ -721,8 +721,13 @@ test('a surviving ledger fences delivery after losing run history, while the sea
 	}
 	expect(await deliver()).toBe('sent')
 	const stoppedAt = new Date().toISOString()
-	const capture = async (generatedAt: string) => {
-		const runRecords = await exportRunRecords({ env, userId, pageSize: 100 })
+	const capture = async (generatedAt: string, startAfter?: string) => {
+		const runRecords = await exportRunRecords({
+			env,
+			userId,
+			pageSize: 100,
+			startAfter,
+		})
 		const count =
 			runRecords.runs.length +
 			runRecords.packageInvocations.length +
@@ -759,12 +764,15 @@ test('a surviving ledger fences delivery after losing run history, while the sea
 		expect(await deliver()).toBe('completed')
 	}
 	expect(effects).toBe(1)
-	const sealed = await exportRunRecords({
-		env,
-		userId,
-		startAfter: 'job-run-observability:',
-	})
+	const countersOnly = await capture(
+		new Date(now).toISOString(),
+		'job-run-observability:',
+	)
+	const sealed = countersOnly.durableObjects.runRecords
 	expect(sealed.packageInvocations).toEqual([])
+	expect(
+		checkInvocationContinuity({ ...input, after: countersOnly }, now),
+	).toMatchObject({ coverage: 'partial', missing: 1, stop: true })
 	expect(
 		checkInvocationContinuity({ ...input, after: sealed }, now),
 	).toMatchObject({ coverage: 'unknown', stop: true })
