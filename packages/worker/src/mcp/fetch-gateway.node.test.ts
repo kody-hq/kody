@@ -5,7 +5,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	mockPackageNeeds,
 	savedPackage,
-} from './fetch-gateway-package-fixtures.ts'
+} from './fetch-gateway-package.test-support.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
