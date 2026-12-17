@@ -18,9 +18,18 @@ for the website flow. The profile JSON describes locations, not secret values.
 - **Composition:** Attach multiple credentials to one package, method, and
   endpoint. The
   [composition schema](../../packages/worker/src/credentials/credential-composition.ts)
-  describes header, Basic auth, query, JSON body, and Login or OAuth connection
-  sites. Save the same profile on each participating Key and call the need
-  mapped to its entry Key.
+  describes header, Basic auth, query, path, JSON body, and Login or OAuth
+  connection sites. Save the same profile on each participating Key and call the
+  need mapped to its entry Key.
+
+  To fill one secret path segment alongside another credential, put a literal
+  `:credential` segment in the endpoint, for example
+  `https://api.example.com/hooks/:credential`, and add one site
+  `{ "kind": "path", "credentialId": "<path Key ID>" }`. For a Bearer token from
+  a separate Key, add a header site named `Authorization` with
+  `parts: ["Bearer ", { "credentialId": "<Bearer Key ID>" }]`. Enable path
+  placement for the path Key. Pass the exact endpoint, including the marker, to
+  `credential(key).fetch`. The gateway replaces only that segment.
 
 ## Tracking legacy fills
 

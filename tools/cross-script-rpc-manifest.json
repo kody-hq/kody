@@ -2029,13 +2029,13 @@
 				"(input: Parameters<RuntimeWorkerServiceContract[\"fetchPackagePreview\"]>[0]): ReturnType<RuntimeWorkerServiceContract[\"fetchPackagePreview\"]> /* resolves: packages/shared/src/runtime-worker.ts:RuntimeWorkerServiceContract, packages/shared/src/runtime-worker.ts:RuntimeWorkerServiceContract */"
 			],
 			"invokePackageAppCapability": [
-				"(input: AuthorizedPackageAppCapability): Promise<{ ok: true; value: { found: false; } | { found: true; value: unknown; }; error?: undefined; profileDenied?: undefined; } | { ok: false; error: unknown; profileDenied: boolean; value?: undefined; }> /* resolves: packages/worker/src/package-runtime/package-app-capability-runtime.ts:AuthorizedPackageAppCapability */"
+				"(input: AuthorizedPackageAppCapability): Promise<{ ok: true; value: { found: false; } | { found: true; value: unknown; }; error?: undefined; callerError?: undefined; profileDenied?: undefined; } | { ok: false; error: unknown; callerError: import(\"@kody-internal/shared/runtime-call-error.js\").RuntimeCallError | undefined; profileDenied: boolean; value?: undefined; }> /* resolves: packages/worker/src/package-runtime/package-app-capability-runtime.ts:AuthorizedPackageAppCapability */"
 			],
 			"readBuiltinCapabilityManifest": [
 				"(): Promise<{ capabilityManifest: { domains: ReadonlyArray<import(\"./mcp/capabilities/capability-manifest.generated.d.mts\").CapabilityManifestDomain>; }; }>"
 			],
 			"readPackageAppIntegrationConfig": [
-				"(callerContext: Parameters<typeof readPackageAppIntegrationConfig>[1], args: Record<string, unknown>): Promise<{ ok: true; value: { integration: import(\"./mcp/capabilities/integrations/integration-runtime-config.ts\").IntegrationRuntimeConfig | null; }; error?: undefined; profileDenied?: undefined; } | { ok: false; error: unknown; profileDenied: boolean; value?: undefined; }> /* resolves: typeof packages/worker/src/package-runtime/package-app-capability-runtime.ts:readPackageAppIntegrationConfig */"
+				"(callerContext: Parameters<typeof readPackageAppIntegrationConfig>[1], args: Record<string, unknown>): Promise<{ ok: true; value: { integration: import(\"./mcp/capabilities/integrations/integration-runtime-config.ts\").IntegrationRuntimeConfig | null; }; error?: undefined; callerError?: undefined; profileDenied?: undefined; } | { ok: false; error: unknown; callerError: import(\"@kody-internal/shared/runtime-call-error.js\").RuntimeCallError | undefined; profileDenied: boolean; value?: undefined; }> /* resolves: typeof packages/worker/src/package-runtime/package-app-capability-runtime.ts:readPackageAppIntegrationConfig */"
 			],
 			"servePackageApp": [
 				"(input: RuntimePackageAppServeInput): Promise<Response> /* resolves: packages/shared/src/runtime-worker.ts:RuntimePackageAppServeInput */"
@@ -2387,6 +2387,9 @@
 		],
 		"packages/shared/src/request-context.ts:RequestOrg": [
 			"export type RequestOrg = {\n    id: OwnerId;\n    slug: string | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+		],
+		"packages/shared/src/runtime-call-error.ts:RuntimeCallError": [
+			"export type RuntimeCallError = {\n    name: string;\n    message: string;\n    code?: string;\n};"
 		],
 		"packages/shared/src/runtime-worker.ts:RuntimePackageAppIdentity": [
 			"export type RuntimePackageAppIdentity = {\n    userId: PersonId;\n    username: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:PersonId */"

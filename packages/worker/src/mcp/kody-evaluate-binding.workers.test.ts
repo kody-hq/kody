@@ -5,6 +5,7 @@ import {
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import {
 	createExecuteExecutor,
 	getExecutionErrorDetails,
@@ -62,6 +63,55 @@ test('hosted execute passes pinned credential picks across the gateway RPC bound
 	)
 	expect(run.error).toBeUndefined()
 	expect(run.result).toEqual({ ran: true })
+})
+
+test('hosted kody capability refusals keep own name and code across the dispatcher RPC', async () => {
+	silenceIncidentalRuntimeWarnings()
+	const options = {
+		skipCapabilityRegistry: true,
+		additionalTools: {
+			refuse: async () => {
+				const error = new McpCallerError('Refused before sending.', {
+					code: 'test_refusal',
+				})
+				error.name = 'ExampleRefusal'
+				throw error
+			},
+		},
+	}
+	const caught = await runBundledModuleWithRegistry(
+		env,
+		createCaller(),
+		await bundle(`import { kody } from 'kody:runtime'
+export default async function main() {
+	try {
+		await kody.refuse({})
+	} catch (error) {
+		return [error instanceof Error, error.name, error.code, Object.getOwnPropertyNames(error)]
+	}
+}`),
+		undefined,
+		options,
+	)
+	expect(caught.error).toBeUndefined()
+	expect(caught.result).toEqual([
+		true,
+		'ExampleRefusal',
+		'test_refusal',
+		expect.arrayContaining(['name', 'code']),
+	])
+	const uncaught = await runBundledModuleWithRegistry(
+		env,
+		createCaller(),
+		await bundle(`import { kody } from 'kody:runtime'
+export default () => kody.refuse({})`),
+		undefined,
+		options,
+	)
+	expect(uncaught).toMatchObject({
+		error: 'Refused before sending.',
+		errorCode: 'test_refusal',
+	})
 })
 
 test(

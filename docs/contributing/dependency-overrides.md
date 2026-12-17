@@ -38,14 +38,6 @@ audit fix):
 
 ## Production overrides
 
-### `semver` via `electron-updater`
-
-Electron Updater requires `~7.7.3`, which excludes the patched 7.8.6 release.
-Use the patched 7.x line for its range checks. Remove this override once the
-updater accepts 7.8.6 or later.
-
-- [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
-
 ### `image-size` via `pptxgenjs`
 
 PowerPoint export uses PptxGenJS to write editable text boxes. Its locked
@@ -106,6 +98,14 @@ cannot be removed yet. Related: #4122.
 - [GHSA-rvq5-wwqv-78pq](https://github.com/advisories/GHSA-rvq5-wwqv-78pq):
   server bearer authentication accepted tokens issued for another service
   (`>=2.0.0, <=2.2.0`)
+
+### `semver` (under `electron-updater`) → `>=7.8.6 <8.0.0`
+
+Electron Updater declares `semver@~7.7.3`, which excludes the patched 7.8.6
+release for the range-parsing denial of service. Keep this override scoped to
+Electron Updater and within semver 7.
+
+- [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
 
 ### `esbuild` → `$esbuild`
 

@@ -1096,12 +1096,20 @@ actions in order:
 
 - `{ type: 'subscribe', topic }` or `{ type: 'unsubscribe', topic }` adds or
   removes that topic on the current socket. New sockets start with no topics.
-- `{ type: 'send', data }` sends to the current socket;
-  `{ type: 'emit', sessionId, data }` sends to a socket by ID.
-- `{ type: 'broadcast', data, topic?, facet? }` sends to sockets matching the
-  supplied filters, like `runtime.realtime.broadcast()`.
+- `{ type: 'send', data, coalesceKey? }` sends to the current socket;
+  `{ type: 'emit', sessionId, data, coalesceKey? }` sends to a socket by ID.
+- `{ type: 'broadcast', data, topic?, facet?, coalesceKey? }` sends to sockets
+  matching the supplied filters, like `runtime.realtime.broadcast()`.
 - `{ type: 'close', code?, reason? }` closes the current socket (defaults to
   `1000`, `'closed'`).
+
+Set `coalesceKey` to a string for disposable state, such as a player's latest
+position. Under backpressure, Kody keeps only the latest pending update per
+receiving socket and key. Use distinct keys for independent streams, such as
+different players. Leave the key unset for events that should not be replaced.
+Kody bounds the outbound buffer for all sends: if a socket is buffered past 256
+KiB, the next send attempt closes it with code `1008` and reason
+`slow-consumer`.
 
 The session is removed before the disconnect hook runs, so there is no need to
 unsubscribe on disconnect.

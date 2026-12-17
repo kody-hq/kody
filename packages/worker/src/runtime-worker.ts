@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
+import { serializeMcpCallerError } from '#worker/errors/caller-error.ts'
 import type {
 	RuntimePackageAppServeInput,
 	RuntimeWorkerServiceContract,
@@ -119,6 +120,7 @@ class RuntimeWorkerServiceEntrypoint
 			return {
 				ok: false as const,
 				error,
+				callerError: serializeMcpCallerError(error),
 				profileDenied: isProfileDenial(
 					error,
 					callerContext.request?.credential.profileId != null,

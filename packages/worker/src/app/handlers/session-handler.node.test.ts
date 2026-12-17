@@ -140,6 +140,7 @@ test('desktop session reports only ready background accounts and is not cacheabl
 	expect(response.headers.get('Cache-Control')).toBe('private, no-store')
 	expect(await response.json()).toMatchObject({
 		ok: true,
+		activeAccountId: rememberedSession.stableUserId,
 		backgroundAccounts: ['background-user'],
 	})
 })
