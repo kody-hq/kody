@@ -229,45 +229,70 @@ async function readMockStateFile(
 	}
 }
 
-const mockStoreLockWaitMs = 5_000
-const mockStoreStaleLockMs = 10_000
+const mockStoreLockWaitMs = 15_000
+const mockStoreStaleLockMs = 30_000
+const inProcessMockStoreLocks = new Map<string, Promise<void>>()
+
+async function withInProcessMockStoreLock<T>(
+	lockPath: string,
+	fn: () => Promise<T>,
+): Promise<T> {
+	const previous = inProcessMockStoreLocks.get(lockPath) ?? Promise.resolve()
+	let release!: () => void
+	const current = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	const tail = previous.then(() => current)
+	inProcessMockStoreLocks.set(lockPath, tail)
+	await previous
+	try {
+		return await fn()
+	} finally {
+		release()
+		if (inProcessMockStoreLocks.get(lockPath) === tail) {
+			inProcessMockStoreLocks.delete(lockPath)
+		}
+	}
+}
 
 async function withMockStoreLock<T>(
 	path: string,
 	fn: () => Promise<T>,
 ): Promise<T> {
 	const lockPath = `${path}.lock`
-	const deadline = Date.now() + mockStoreLockWaitMs
-	for (;;) {
-		try {
-			await (await open(lockPath, 'wx')).close()
-			break
-		} catch (error) {
-			// Windows answers EPERM while the last holder's lock is still deleting.
-			const code = (error as NodeJS.ErrnoException).code
-			if (code !== 'EEXIST' && !isFileBusyError(error)) throw error
-			const heldMs = await stat(lockPath).then(
-				(info) => Date.now() - info.mtimeMs,
-				() => 0,
-			)
-			// A process that died mid-write leaves its lock behind.
-			if (heldMs > mockStoreStaleLockMs) {
-				await retryWhileFileBusy(() => rm(lockPath, { force: true }))
-				continue
-			}
-			if (Date.now() > deadline) {
-				throw new MockStoreFileError(
-					`Another kody process has held the mock store lock ${lockPath} for over ${mockStoreLockWaitMs / 1000}s. If no other kody command is running, delete that file and retry.`,
+	return await withInProcessMockStoreLock(lockPath, async () => {
+		const deadline = Date.now() + mockStoreLockWaitMs
+		for (;;) {
+			try {
+				await (await open(lockPath, 'wx')).close()
+				break
+			} catch (error) {
+				// Windows answers EPERM while the last holder's lock is still deleting.
+				const code = (error as NodeJS.ErrnoException).code
+				if (code !== 'EEXIST' && !isFileBusyError(error)) throw error
+				const heldMs = await stat(lockPath).then(
+					(info) => Date.now() - info.mtimeMs,
+					() => 0,
 				)
+				// A process that died mid-write leaves its lock behind.
+				if (heldMs > mockStoreStaleLockMs) {
+					await retryWhileFileBusy(() => rm(lockPath, { force: true }))
+					continue
+				}
+				if (Date.now() > deadline) {
+					throw new MockStoreFileError(
+						`Another kody process has held the mock store lock ${lockPath} for over ${mockStoreLockWaitMs / 1000}s. If no other kody command is running, delete that file and retry.`,
+					)
+				}
+				await sleep(10)
 			}
-			await sleep(10)
 		}
-	}
-	try {
-		return await fn()
-	} finally {
-		await retryWhileFileBusy(() => rm(lockPath, { force: true }))
-	}
+		try {
+			return await fn()
+		} finally {
+			await retryWhileFileBusy(() => rm(lockPath, { force: true }))
+		}
+	})
 }
 
 /** The current mock store, read fresh so writes from other processes show. */

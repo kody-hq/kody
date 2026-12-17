@@ -21,7 +21,7 @@ import type {
 const detectLegacyCredentialPatternsCodemodId =
 	'0010-detect-legacy-credential-patterns'
 
-export const legacyCredentialPatterns = [
+const legacyCredentialPatterns = [
 	'literal secret',
 	'computed secret',
 	'computed integration',
@@ -82,7 +82,7 @@ const slotKindByNameKind: Record<NameKind, 'secret' | 'oauth'> = {
  * Where a credential reference comes from: a placeholder in a string, or the
  * `kody:runtime` helper named here.
  */
-export type CredentialReferenceVia =
+type CredentialReferenceVia =
 	| 'placeholder'
 	| 'createAuthenticatedFetch'
 	| 'packageSecrets'

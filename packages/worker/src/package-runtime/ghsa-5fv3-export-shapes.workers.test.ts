@@ -187,7 +187,14 @@ async function publishFixturePackage(input: {
 					id: input.kodyId,
 					description: `${input.kodyId} fixture`,
 					...(input.dependencies ? { dependencies: input.dependencies } : {}),
-					...(input.secretMounts ? { secretMounts: input.secretMounts } : {}),
+					...(input.secretMounts
+						? {
+								secretMounts: input.secretMounts,
+								credentials: {
+									wakeToken: { kind: 'secret', description: 'Wake token.' },
+								},
+							}
+						: {}),
 				},
 				{ exports: { '.': './src/index.ts' } },
 			),

@@ -1,4 +1,6 @@
 import { normalizeChangedIntrinsicNames } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
+import { serializeMcpCallerError } from '#worker/errors/caller-error.ts'
+import type { RuntimeCallError } from '@kody-internal/shared/runtime-call-error.ts'
 import { WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
@@ -10,6 +12,7 @@ import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import type {
 	RunRecordHandle,
 	RunRecordLogInput,
+	RunStartedBy,
 	RunTerminalStatus,
 } from '#worker/run-records/types.ts'
 import {
@@ -127,7 +130,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 				storageTiming?: PackageAppStorageTiming
 				limiterLease?: 'hit' | 'miss'
 		  }
-		| { ok: false; error: unknown }
+		| { ok: false; error: unknown; callerError?: RuntimeCallError }
 	> {
 		if (!isSandboxBridgeMethod(method)) {
 			return {
@@ -138,8 +141,12 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		try {
 			const preview = this.ctx.props.preview
 			if (preview) {
-				await this.assertPreviewActive(preview)
 				args = Array.isArray(args) ? args : []
+				const isVisitWorkSettled =
+					method === 'packageRuntimeVisitWork' && args[2] === 'settled'
+				if (!isVisitWorkSettled) {
+					await this.assertPreviewActive(preview)
+				}
 				if (
 					method === 'packageRuntimeRunStart' ||
 					method === 'packageRuntimeRunFinish'
@@ -182,7 +189,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 					}
 					return { ok: true, value: { ok: true } }
 				}
-				if (this.ctx.props.anonymousPreviewShare)
+				if (this.ctx.props.anonymousPreviewShare && !isVisitWorkSettled)
 					throw new Error(
 						'This operation is unavailable on anonymous preview shares.',
 					)
@@ -273,7 +280,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 				value: await invoke(),
 			}
 		} catch (error) {
-			return { ok: false, error }
+			return { ok: false, error, callerError: serializeMcpCallerError(error) }
 		}
 	}
 
@@ -283,6 +290,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		sessionId?: string | null
 		metadata?: Record<string, unknown> | null
 		visitTicket?: string | null
+		startedBy?: RunStartedBy | null
 	}): Promise<RunRecordHandle | null> {
 		const callerContext = await this.createCallerContext(
 			null,
@@ -300,6 +308,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 				surface: input.surface,
 				name: input.name,
 				sessionId: input.sessionId,
+				startedBy: input.startedBy,
 				metadata: input.metadata,
 			},
 			waitUntil: (promise) => {
@@ -314,6 +323,13 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		error?: unknown
 		logs?: Array<RunRecordLogInput>
 		metadata?: Record<string, unknown>
+		realtime?: {
+			name?: string | null
+			sessionId?: string | null
+			startedBy?: RunStartedBy | null
+			metadata?: Record<string, unknown>
+			startedAt: number
+		}
 	}) {
 		const logs = redactRunRecordLogs(input.logs, this.secretRedactor)
 		const error = redactRunRecordError(input.error, this.secretRedactor)
@@ -329,7 +345,26 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 							},
 						},
 					}
-				: input.run
+				: (input.run ??
+					(input.realtime &&
+						beginRunRecord({
+							env: this.env,
+							userId: this.ctx.props.userId,
+							startedAt: new Date(input.realtime.startedAt).toISOString(),
+							persistStart: false,
+							context: {
+								packageId: this.ctx.props.packageId,
+								kodyId: this.ctx.props.kodyId,
+								sourceId: this.ctx.props.sourceId,
+								publishedCommit: this.ctx.props.publishedCommit,
+								surface: 'app_realtime',
+								name: input.realtime.name,
+								sessionId: input.realtime.sessionId,
+								startedBy: input.realtime.startedBy,
+								metadata: input.realtime.metadata,
+							},
+						})) ??
+					null)
 		const finishPromise = finishRunRecord({
 			env: this.env,
 			handle,
@@ -357,6 +392,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		if (state !== 'started' && state !== 'settled') return
 		const visit = await this.requireVisit(ticket, {
 			startWork: state === 'started',
+			skipAuthorize: state === 'settled',
 		})
 		if (visit && state === 'settled') {
 			const update = settlePackageAppVisitWork(this.env.APP_DB, visit.nonce, {

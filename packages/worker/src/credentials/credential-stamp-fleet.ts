@@ -1,54 +1,28 @@
-import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
-/**
- * Fleet scan/restamp for credential stamps (issue #3836 phase 2).
- *
- * dryRun (default) reports stamp presence and seal readiness across published
- * packages. Apply writes a stamp at the current published_commit only when the
- * package source is already seal-ready (every stamp key has a description and
- * no blocking gate failures). Packages that need manifest edits go through
- * codemod `0014-seal-credential-stamps`; packages with unconvertible patterns
- * are reported as `unconvertible` for an agent attempt then Kent notify.
- * Durable Object CPU / isolate-reset failures (large prebuilt client assets)
- * are `deferred_scan_budget` — a known publish-path bug, not stop-and-notify.
- * Each package is scanned in its own throwaway `RepoSession` isolate, so a
- * package too large to scan defers itself instead of resetting the caller.
- */
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	errorCauseChainIncludes,
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
-import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
+import { isDurableObjectIsolateResetMessage } from '#worker/sentry-options.ts'
 import {
 	loadPackageSourceBySourceId,
 	loadPackageSourceRowForUser,
 } from '#worker/package-registry/source.ts'
-import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { readPublishedCredentialStamp } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
 	isStoredCredentialStamp,
-	planCredentialStampSeal,
 	type CredentialStamp,
-	type CredentialStampGateFailure,
 } from './credential-stamp.ts'
+import {
+	planCredentialStampSeal,
+	type CredentialStampGateFailure,
+} from './legacy-credential-stamp-scan.ts'
 import {
 	resolvePublishedCredentialDepStamps,
 	storePublishedCredentialStamp,
 } from './credential-stamp-store.ts'
-import {
-	outboundTimeoutMs,
-	withDeadline,
-} from '@kody-internal/shared/with-deadline.ts'
-
-const credentialStampFleetScanPageSize = 50
-export const credentialStampFleetScanLimitDefault = 50
-export const credentialStampFleetScanLimitMax = 200
-export const credentialStampFleetApplyLimitDefault = 5
-export const credentialStampFleetApplyLimitMax = 10
-
 /** Max blockingFailures samples per unconvertible outcome (response budget). */
 const credentialStampFleetFailureSampleMax = 3
 /** Truncate each sampled failure message for execute response budgets. */
@@ -107,7 +81,7 @@ type CredentialStampFleetOutcome =
 			publishedCommit: string
 			stampKeyCount: number
 			outcome: 'unconvertible'
-			/** Distinct blocking gate codes for this package (sample before stop-and-notify). */
+			/** Distinct blocking gate codes for this package before sampling. */
 			blockingFailureCodes: Array<CredentialStampGateFailure['code']>
 			/** Cap of blocking failures (path + message) for FP sampling. */
 			blockingFailures: Array<CredentialStampGateFailure>
@@ -145,25 +119,6 @@ type CredentialStampFleetOutcome =
 			error: string
 	  }
 
-export type CredentialStampFleetResult = {
-	dryRun: boolean
-	scannedPackages: number
-	publishedPackages: number
-	stampedPackages: number
-	missingStampPackages: number
-	needsManifestPackages: number
-	unconvertiblePackages: number
-	/** DO CPU / isolate-reset failures — known bug, not stop-and-notify. */
-	deferredScanBudgetPackages: number
-	restampedPackages: number
-	failedPackages: number
-	skippedUnpublished: number
-	nextCursor: string | null
-	outcomes: Array<CredentialStampFleetOutcome>
-	/** Blocking failure codes seen on unconvertible packages this page. */
-	unconvertibleFailureCodes: Array<CredentialStampGateFailure['code']>
-}
-
 /**
  * True when a single error message is a known Durable Object CPU / isolate
  * reset (or BudgetLimitError name) from large-asset stamp seal. Walk the
@@ -183,9 +138,8 @@ function isCredentialStampScanBudgetMessage(message: string): boolean {
  * True when the failure is the known Durable Object CPU blowup on large
  * prebuilt client assets (publish seal / fleet scan), not an unconvertible
  * credential pattern. Walks `error.cause` the same way load/store paths do.
- * Do not stop-and-notify Kent for these.
  */
-export function isCredentialStampScanBudgetFailure(error: unknown): boolean {
+function isCredentialStampScanBudgetFailure(error: unknown): boolean {
 	return errorCauseChainIncludes(error, isCredentialStampScanBudgetMessage)
 }
 
@@ -228,67 +182,6 @@ function stampDepPinsMatch(
 	return left.every((key, index) => key === right[index])
 }
 
-function matchesOptionalFilters(
-	savedPackage: SavedPackageRecord,
-	filters: {
-		packageIds?: ReadonlySet<string>
-		ownerUserIds?: ReadonlySet<string>
-		sourceIds?: ReadonlySet<string>
-	},
-) {
-	if (filters.packageIds && !filters.packageIds.has(savedPackage.id)) {
-		return false
-	}
-	if (filters.ownerUserIds && !filters.ownerUserIds.has(savedPackage.userId)) {
-		return false
-	}
-	if (filters.sourceIds && !filters.sourceIds.has(savedPackage.sourceId)) {
-		return false
-	}
-	return true
-}
-
-async function listCandidatePackages(input: {
-	env: Env
-	afterId: string | null
-	limit: number
-	packageIds?: ReadonlySet<string>
-	ownerUserIds?: ReadonlySet<string>
-	sourceIds?: ReadonlySet<string>
-}): Promise<{
-	packages: Array<SavedPackageRecord>
-	nextCursor: string | null
-}> {
-	const packages: Array<SavedPackageRecord> = []
-	let cursor = input.afterId
-	let pagesScanned = 0
-	const maxPages = 20
-	for (;;) {
-		pagesScanned += 1
-		const page = await listSavedPackagesPage(input.env.APP_DB, {
-			afterId: cursor,
-			limit: credentialStampFleetScanPageSize,
-		})
-		if (page.length === 0) {
-			return { packages, nextCursor: null }
-		}
-		for (const savedPackage of page) {
-			cursor = savedPackage.id
-			if (!matchesOptionalFilters(savedPackage, input)) continue
-			packages.push(savedPackage)
-			if (packages.length >= input.limit) {
-				return { packages, nextCursor: savedPackage.id }
-			}
-		}
-		if (page.length < credentialStampFleetScanPageSize) {
-			return { packages, nextCursor: null }
-		}
-		if (pagesScanned >= maxPages) {
-			return { packages, nextCursor: cursor }
-		}
-	}
-}
-
 type CredentialStampFleetPackageIdentity = {
 	packageId: string
 	ownerUserId: OwnerId
@@ -309,12 +202,6 @@ export type IsolatedCredentialStampFleetPackageResult = {
 	outcome: CredentialStampFleetOutcome
 	/** No complete stamp at the published commit, whatever happened next. */
 	missingStamp: boolean
-}
-
-type IsolatedCredentialStampFleetStub = {
-	scanIsolatedCredentialStampFleetPackage(
-		input: IsolatedCredentialStampFleetPackageRequest,
-	): Promise<IsolatedCredentialStampFleetPackageResult>
 }
 
 function failureOutcome(
@@ -339,6 +226,7 @@ function failureOutcome(
  * `RepoSession` isolate. Whole package sources and the syntax walk over them
  * reset the shared API isolate, and every other request in it, when the fleet
  * loop did this inline (2026-11-16).
+ * Remove after the previous origin can no longer call the fleet RPC.
  */
 export async function runIsolatedCredentialStampFleetPackage(
 	env: Env,
@@ -465,170 +353,5 @@ export async function runIsolatedCredentialStampFleetPackage(
 	} catch (error) {
 		// Error classes do not survive the RPC boundary; classify here.
 		return { outcome: failureOutcome(base, error), missingStamp }
-	}
-}
-
-/**
- * Fleet scan/apply for published packages missing a complete credential stamp
- * at the current published commit. dryRun (default) reports only; apply
- * restamps seal-ready packages with no content change.
- */
-export async function runCredentialStampFleet(input: {
-	env: Env
-	baseUrl: string
-	dryRun?: boolean
-	afterId?: string | null
-	limit?: number
-	packageIds?: ReadonlyArray<string>
-	ownerUserIds?: ReadonlyArray<string>
-	sourceIds?: ReadonlyArray<string>
-}): Promise<CredentialStampFleetResult> {
-	const dryRun = input.dryRun !== false
-	const limit = Math.max(
-		1,
-		Math.min(
-			input.limit ??
-				(dryRun
-					? credentialStampFleetScanLimitDefault
-					: credentialStampFleetApplyLimitDefault),
-			dryRun
-				? credentialStampFleetScanLimitMax
-				: credentialStampFleetApplyLimitMax,
-		),
-	)
-	const packageIds = input.packageIds?.length
-		? new Set(input.packageIds.map((id) => id.trim()).filter(Boolean))
-		: undefined
-	const ownerUserIds = input.ownerUserIds?.length
-		? new Set(input.ownerUserIds.map((id) => id.trim()).filter(Boolean))
-		: undefined
-	const sourceIds = input.sourceIds?.length
-		? new Set(input.sourceIds.map((id) => id.trim()).filter(Boolean))
-		: undefined
-
-	const { packages, nextCursor } = await listCandidatePackages({
-		env: input.env,
-		afterId: input.afterId ?? null,
-		limit,
-		packageIds,
-		ownerUserIds,
-		sourceIds,
-	})
-
-	const outcomes: Array<CredentialStampFleetOutcome> = []
-	const unconvertibleFailureCodes = new Set<
-		CredentialStampGateFailure['code']
-	>()
-	let publishedPackages = 0
-	let stampedPackages = 0
-	let missingStampPackages = 0
-	let needsManifestPackages = 0
-	let unconvertiblePackages = 0
-	let deferredScanBudgetPackages = 0
-	let restampedPackages = 0
-	let failedPackages = 0
-	let skippedUnpublished = 0
-
-	for (const savedPackage of packages) {
-		const identity = {
-			packageId: savedPackage.id,
-			ownerUserId: savedPackage.userId,
-			packageName: savedPackage.name,
-			kodyId: savedPackage.kodyId,
-			sourceId: savedPackage.sourceId,
-		}
-		let publishedCommit: string | null = null
-		let scanned: IsolatedCredentialStampFleetPackageResult
-		try {
-			const source = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
-			publishedCommit = source.published_commit?.trim() || null
-			if (!publishedCommit) {
-				skippedUnpublished += 1
-				outcomes.push({
-					...identity,
-					publishedCommit: null,
-					stampKeyCount: 0,
-					outcome: 'skipped_unpublished',
-				})
-				continue
-			}
-			publishedPackages += 1
-			// A fresh id per package puts its scan in its own isolate, never
-			// the calling isolate. The instance never touches its storage.
-			const stub = input.env.REPO_SESSION.get(
-				input.env.REPO_SESSION.idFromName(
-					`isolated-credential-stamp-fleet-${savedPackage.id}-${crypto.randomUUID()}`,
-				),
-			) as unknown as IsolatedCredentialStampFleetStub
-			scanned = await withDeadline(
-				{
-					label: 'stub.scan_isolated_credential_stamp_fleet_package',
-					timeoutMs: outboundTimeoutMs.durableObjectLongWork,
-				},
-				() =>
-					stub.scanIsolatedCredentialStampFleetPackage({
-						...identity,
-						baseUrl: input.baseUrl,
-						publishedCommit: publishedCommit!,
-						dryRun,
-					}),
-			)
-		} catch (error) {
-			reportHandledError('run-credential-stamp-fleet-package', error)
-			scanned = {
-				outcome: failureOutcome({ ...identity, publishedCommit }, error),
-				missingStamp: false,
-			}
-		}
-		const { outcome } = scanned
-		outcomes.push(outcome)
-		if (scanned.missingStamp) missingStampPackages += 1
-		switch (outcome.outcome) {
-			case 'stamped':
-				stampedPackages += 1
-				break
-			case 'needs_manifest':
-				needsManifestPackages += 1
-				break
-			case 'unconvertible':
-				unconvertiblePackages += 1
-				for (const code of outcome.blockingFailureCodes) {
-					unconvertibleFailureCodes.add(code)
-				}
-				break
-			case 'restamped':
-				restampedPackages += 1
-				break
-			case 'deferred_scan_budget':
-				deferredScanBudgetPackages += 1
-				break
-			case 'failed':
-				failedPackages += 1
-				break
-			case 'would_restamp':
-			case 'skipped_unpublished':
-				break
-		}
-	}
-
-	return {
-		dryRun,
-		scannedPackages: packages.length,
-		publishedPackages,
-		stampedPackages,
-		missingStampPackages,
-		needsManifestPackages,
-		unconvertiblePackages,
-		deferredScanBudgetPackages,
-		restampedPackages,
-		failedPackages,
-		skippedUnpublished,
-		nextCursor,
-		outcomes,
-		unconvertibleFailureCodes: [...unconvertibleFailureCodes].sort(),
 	}
 }

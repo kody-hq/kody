@@ -1465,6 +1465,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 		const declaredSpans = mergeIncidentWindows(
 			attachments.flatMap((entry) => entry.windows),
 		)
+		const incidentSpans = [...spans, ...declaredSpans]
 		const days: Array<ComponentDayStat> = []
 		for (let offset = uptimeWindowDays - 1; offset >= 0; offset -= 1) {
 			const day = toDay(now - offset * 24 * 60 * 60 * 1000)
@@ -1479,8 +1480,7 @@ export class StatusStore extends DurableObject<StatusWorkerEnv> {
 				day,
 				total: (stat?.total ?? 0) - excluded + declaredOutageMinutes,
 				failed: (stat?.failed ?? 0) - excluded + declaredOutageMinutes,
-				incidentMinutes:
-					incidentMinutesForDay(day, spans, now) + declaredOutageMinutes,
+				incidentMinutes: incidentMinutesForDay(day, incidentSpans, now),
 				...(declaredOutageMinutes ? { declaredOutageMinutes } : {}),
 			})
 		}

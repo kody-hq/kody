@@ -29,8 +29,10 @@ import type { BackupEnvironment } from './backup-types.ts'
 import { createR2CallBudget } from './r2-call-budget.ts'
 import {
 	readFullManifest,
+	sealBlobVerifyBatchSize,
 	sealFullBackupDay,
 	sealRecentCompleteDays,
+	stagingSealBlobVerificationKey,
 } from './seal-full-backup.ts'
 import {
 	captureFullSealBlocked,
@@ -817,5 +819,132 @@ test('the Workers subrequest limit stops the scan without retrying or dispatchin
 		[{ day: today.day, r2Calls: stopped[0]?.r2Calls }],
 	])
 	assert.equal(await today.sealedManifest(), null)
+	vi.restoreAllMocks()
+})
+
+test('resumable blob verification checkpoints batches so large days converge across scans', async () => {
+	const consoleLog = vi
+		.spyOn(console, 'log')
+		.mockImplementation(() => undefined)
+	const consoleError = vi
+		.spyOn(console, 'error')
+		.mockImplementation(() => undefined)
+	const bucket = new MemoryBucket()
+	const requestedBlobs = sealBlobVerifyBatchSize * 2 + 120
+	const expectedUniqueBlobs = new Set(
+		Array.from({ length: requestedBlobs }, (_, i) =>
+			i.toString(16).padStart(64, 'e'),
+		),
+	).size
+	const remainingAfterTwoBatches =
+		expectedUniqueBlobs - sealBlobVerifyBatchSize * 2
+	const seeded = await seedCompleteDay(bucket, '2026-07-23', {
+		blobCount: requestedBlobs,
+	})
+	const scheduledAt = new Date('2026-07-23T08:00:00.000Z')
+	const blobPrefix = backupBlobKey('a'.repeat(64)).slice(0, -64)
+	const headSpy = vi.spyOn(bucket, 'head')
+
+	// Budget allows copying staged files plus one batch of blob HEADs,
+	// so two batches + remainder requires three scans to converge.
+	const perScanBudget = sealBlobVerifyBatchSize + 80
+	await sealRecentCompleteDays(seeded.env, scheduledAt, 1, perScanBudget)
+	assert.equal(await seeded.sealedManifest(), null)
+	const checkpoint1 = await bucket.get(
+		stagingSealBlobVerificationKey(seeded.day),
+	)
+	assert.ok(checkpoint1 !== null)
+	const parsed1 = (await checkpoint1.json()) as {
+		verifiedCount: number
+		total: number
+	}
+	assert.equal(parsed1.verifiedCount, sealBlobVerifyBatchSize)
+	assert.equal(parsed1.total, expectedUniqueBlobs)
+
+	// Second scan resumes from verifiedCount and advances another batch.
+	headSpy.mockClear()
+	await sealRecentCompleteDays(seeded.env, scheduledAt, 1, perScanBudget)
+	assert.equal(await seeded.sealedManifest(), null)
+	const checkpoint2 = await bucket.get(
+		stagingSealBlobVerificationKey(seeded.day),
+	)
+	assert.ok(checkpoint2 !== null)
+	const parsed2 = (await checkpoint2.json()) as { verifiedCount: number }
+	assert.equal(parsed2.verifiedCount, sealBlobVerifyBatchSize * 2)
+
+	// Third scan verifies only the remaining blobs and seals the day.
+	headSpy.mockClear()
+	await sealRecentCompleteDays(seeded.env, scheduledAt, 1, perScanBudget)
+	assert.equal((await seeded.sealedManifest())?.payload.day, seeded.day)
+	const thirdScanBlobHeads = headSpy.mock.calls.filter(([key]) =>
+		key.startsWith(blobPrefix),
+	)
+	assert.equal(thirdScanBlobHeads.length, remainingAfterTwoBatches)
+	assert.equal(consoleError.mock.calls.length, 0)
+	consoleLog.mockRestore()
+	consoleError.mockRestore()
+	vi.restoreAllMocks()
+})
+
+test('corrupt or mismatched blob verification checkpoint is ignored and missing blobs are still detected', async () => {
+	const consoleLog = vi
+		.spyOn(console, 'log')
+		.mockImplementation(() => undefined)
+	const consoleWarn = vi
+		.spyOn(console, 'warn')
+		.mockImplementation(() => undefined)
+	const consoleError = vi
+		.spyOn(console, 'error')
+		.mockImplementation(() => undefined)
+	const bucket = new MemoryBucket()
+	const seeded = await seedCompleteDay(bucket, '2026-07-24', { blobCount: 10 })
+	const checkpointKey = stagingSealBlobVerificationKey(seeded.day)
+
+	// Remove one referenced blob, then write a mismatched checkpoint claiming all
+	// blobs were already verified.
+	await bucket.delete(backupBlobKey('0'.padStart(64, 'e')))
+	await bucket.put(
+		checkpointKey,
+		JSON.stringify({
+			schemaVersion: 1,
+			day: seeded.day,
+			hashesDigest: '0'.repeat(64),
+			total: 10,
+			verifiedCount: 10,
+		}),
+	)
+
+	const result = await sealFullBackupDay(
+		seeded.env,
+		seeded.day,
+		new Date('2026-07-24T13:00:00.000Z'),
+	)
+	assert.deepEqual(result, {
+		kind: 'incomplete',
+		day: seeded.day,
+		reason: 'blob-missing',
+	})
+	assert.equal(await seeded.sealedManifest(), null)
+
+	// Corrupt JSON checkpoint is also ignored safely.
+	await bucket.put(checkpointKey, '{not valid json')
+	const resultCorrupt = await sealFullBackupDay(
+		seeded.env,
+		seeded.day,
+		new Date('2026-07-24T13:00:00.000Z'),
+	)
+	assert.deepEqual(resultCorrupt, {
+		kind: 'incomplete',
+		day: seeded.day,
+		reason: 'blob-missing',
+	})
+	assert.equal(consoleWarn.mock.calls.length, 1)
+	assert.match(
+		String(consoleWarn.mock.calls[0]?.[0]),
+		/backup\.seal\.blob_checkpoint_invalid/,
+	)
+	consoleLog.mockRestore()
+	consoleWarn.mockRestore()
+	consoleError.mockRestore()
 	vi.restoreAllMocks()
 })

@@ -1,7 +1,3 @@
-/**
- * KODY-CS: one execution's gateway fetches read each feature flag (and the
- * org-owner lookup behind it) from D1 once; the next execution reads again.
- */
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -9,7 +5,6 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { credentialNeedEnforcementFlagKey } from '#universal/feature-flags/registry.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -110,13 +105,6 @@ async function setup() {
 		null,
 		{ stamp: false },
 	)
-	await db
-		.prepare(
-			`INSERT INTO feature_flags (key, enabled, rollout_percent, audience, note, updated_at)
-			 VALUES (?, 1, NULL, 'everyone', '', CURRENT_TIMESTAMP)`,
-		)
-		.bind(credentialNeedEnforcementFlagKey)
-		.run()
 	// Declares the token without loading a package artifact.
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockImplementation(
 		async () => {
@@ -173,19 +161,16 @@ async function setup() {
 	return { fetchInExecution, takeFlagReads }
 }
 
-test('fetches in one execution read the enforcement flag once; a new execution rereads execution-scoped flags', async () => {
+test('package fetches do not read feature flags to enforce credential declarations', async () => {
 	const t = await setup()
 	t.takeFlagReads()
 
 	await t.fetchInExecution('execution-1')
-	const firstFetch = t.takeFlagReads()
-	expect(firstFetch.map((query) => query.match(/FROM (\w+)/)?.[1])).toEqual([
-		'feature_flags',
-	])
+	expect(t.takeFlagReads()).toEqual([])
 	await t.fetchInExecution('execution-1')
 	await t.fetchInExecution('execution-1')
 	expect(t.takeFlagReads()).toEqual([])
 
 	await t.fetchInExecution('execution-2')
-	expect(t.takeFlagReads()).toEqual(firstFetch)
+	expect(t.takeFlagReads()).toEqual([])
 })

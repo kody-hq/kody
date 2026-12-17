@@ -1,27 +1,8 @@
-/**
- * Credential-need enforcement (issue #3822, ADR 0068 amendment 2026-10-15;
- * issue #3836 phase 3).
- *
- * A package that stored a credential stamp may use only the credentials its
- * `kody.credentials` closure declares, including when its author runs it. The
- * global `credential-need-enforcement` flag is not that switch.
- *
- * A package with no stamp keeps the legacy path: the flag (off by default)
- * limits a run by anyone but its author, and implicit user-secret read stays.
- * Ad hoc code (no package id) is never limited. Placement stays fill-anywhere;
- * this is about declaration only.
- * Remove when: issue #3836 phase 3 enforces credential stamps on every package.
- */
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getSecretProviderBinding } from '#worker/secrets/secret-providers/repo.ts'
 import { secretProviderIdPattern } from '#worker/secrets/secret-providers/types.ts'
 import type { SecretScope } from '#worker/secrets/types.ts'
-import { credentialNeedEnforcementFlagKey } from '#universal/feature-flags/registry.ts'
-import {
-	isFeatureGloballyEnabled,
-	isMissingFeatureFlagsTable,
-} from '#worker/feature-flags/service.ts'
 import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
@@ -97,7 +78,6 @@ const enforcementByRequest = new WeakMap<
 	RequestContext,
 	Map<string, Promise<EnforcedPackage>>
 >()
-const flagByRequest = new WeakMap<RequestContext, Promise<boolean>>()
 
 function memo<T>(load: () => Promise<T>) {
 	let promise: Promise<T> | null = null
@@ -310,8 +290,6 @@ async function loadEnforcedPackage(input: {
 			dependencyRetry: empty,
 		}
 	}
-	// Author exemption is the legacy flag path. A stamp replaces it.
-	// Remove when: no published package declares `ownerCredentialForVisitors`.
 	if (!stamped && (await isAuthorsOwnPackage({ ...input, saved }))) {
 		return { kind: 'exempt' }
 	}
@@ -364,33 +342,11 @@ function enforcedPackageFor(input: {
 	return loaded
 }
 
-function isEnforcementOn(env: Env, request: RequestContext | null) {
-	// Workers-unit D1 does not apply migrations, so a missing flag table is the
-	// registry default (off).
-	const load = () =>
-		isFeatureGloballyEnabled(
-			env.APP_DB,
-			credentialNeedEnforcementFlagKey,
-		).catch((error: unknown) => {
-			if (isMissingFeatureFlagsTable(error)) return false
-			throw error
-		})
-	if (!request) return load()
-	let enabled = flagByRequest.get(request)
-	if (!enabled) {
-		enabled = load().catch((error: unknown) => {
-			flagByRequest.delete(request)
-			throw error
-		})
-		flagByRequest.set(request, enabled)
-	}
-	return enabled
-}
-
 /**
  * Whether this package is limited to its declared credentials. A stored
- * credential stamp always limits it. Otherwise the global flag does, and the
- * author's own package stays exempt. Ad hoc code never is.
+ * credential stamp always limits it. Without a stamp, only the author's own
+ * non-internet-visible personal package is exempt, unless it is an unadopted
+ * community fork. Ad hoc code is never limited.
  */
 export async function isPackageCredentialUseLimited(input: {
 	env: Env
@@ -399,13 +355,6 @@ export async function isPackageCredentialUseLimited(input: {
 	packageId: string | null
 }) {
 	if (!input.packageId) return false
-	const stamped = await packageCarriesCredentialStamp({
-		...input,
-		packageId: input.packageId,
-	})
-	if (!stamped && !(await isEnforcementOn(input.env, input.request))) {
-		return false
-	}
 	const enforced = await enforcedPackageFor({
 		...input,
 		packageId: input.packageId,
@@ -454,7 +403,7 @@ async function withBoundProviderPackages(input: {
 }
 
 /**
- * Throws {@link CredentialNeedUndeclaredError} for the first use the stamped
+ * Throws {@link CredentialNeedUndeclaredError} for the first use a limited
  * package does not declare, and returns the declared need that fills each
  * checked use, by key (empty when the package is not limited). A use the
  * stored closure misses is checked again against a closure recomputed from the
@@ -471,13 +420,6 @@ export async function assertCredentialUsesDeclared(input: {
 }): Promise<ReadonlyMap<string, CredentialNeed>> {
 	const declared = new Map<string, CredentialNeed>()
 	if (!input.packageId || input.references.length === 0) return declared
-	const stamped = await packageCarriesCredentialStamp({
-		...input,
-		packageId: input.packageId,
-	})
-	if (!stamped && !(await isEnforcementOn(input.env, input.request))) {
-		return declared
-	}
 	const enforced = await enforcedPackageFor({
 		env: input.env,
 		request: input.request,

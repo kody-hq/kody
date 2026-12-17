@@ -508,24 +508,34 @@ test('toApiError keeps the uploaded-build limit message when its cause is a raw 
 	expect(apiError.message).toBe(message)
 })
 
-test('toApiError surfaces a publish compute-limit caller error as-is even when its cause is a raw reset', () => {
-	const message = publishComputeLimitMessage('credentials')
-	const apiError = toApiError(
-		new McpCallerError(message, {
-			cause: new Error(
-				'Durable Object exceeded its CPU time limit and was reset.',
-			),
-		}),
-	)
-	expect(apiError).toMatchObject({
-		status: 400,
-		code: 'invalid_request',
-	})
-	expect(apiError.message).toBe(message)
-	expect(apiError.message).toContain('exceeded a Kody compute limit')
-	expect(apiError.message).toContain('declared credential stamp')
-	expect(apiError.message).toContain('kody dev check')
-})
+test.each([
+	['credentials', 'declared credential stamp'],
+	['notices', 'preparing publish notices'],
+	['staging', 'staging the package files'],
+	[null, 'could not confirm the publish step'],
+	['bundle', 'bundle validation'],
+] as const)(
+	'toApiError keeps the publish limit and advice for step %s even with a raw reset cause',
+	(step, label) => {
+		const message = publishComputeLimitMessage(step)
+		const apiError = toApiError(
+			new McpCallerError(message, {
+				cause: new Error(
+					'Durable Object exceeded its CPU time limit and was reset.',
+				),
+			}),
+		)
+		expect(apiError).toMatchObject({
+			status: 400,
+			code: 'invalid_request',
+		})
+		expect(apiError.message).toBe(message)
+		expect(apiError.message).toContain('exceeded a Kody compute limit')
+		expect(apiError.message).toContain(label)
+		if (step === 'bundle') expect(apiError.message).toContain('kody dev check')
+		else expect(apiError.message).not.toContain('kody dev check')
+	},
+)
 
 test('toApiError maps an unconfirmed publish push to 409 publish_not_applied', () => {
 	const notApplied = new RemoteRefNotConfirmedError({

@@ -152,6 +152,17 @@ async function insertPackage(db: D1Database, orgId: string, id: string) {
 }
 
 async function setup() {
+	const needsClosure =
+		await import('#worker/credentials/credential-needs-closure.ts')
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+		{
+			key: 'teamToken',
+			kind: 'secret',
+			provider: 'teamToken',
+			description: '',
+			multiple: false,
+		},
+	])
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)

@@ -99,6 +99,14 @@ cannot be removed yet. Related: #4122.
   server bearer authentication accepted tokens issued for another service
   (`>=2.0.0, <=2.2.0`)
 
+### `semver` (under `electron-updater`) → `>=7.8.6 <8.0.0`
+
+Electron Updater declares `semver@~7.7.3`, which excludes the patched 7.8.6
+release for the range-parsing denial of service. Keep this override scoped to
+Electron Updater and within semver 7.
+
+- [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+
 ### `esbuild` → `$esbuild`
 
 Forces every transitive esbuild copy onto the root `esbuild@^0.28.2` resolution.

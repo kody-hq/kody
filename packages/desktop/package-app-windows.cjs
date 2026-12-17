@@ -15,6 +15,7 @@ const {
 	removeLauncher,
 	replaceLauncher,
 } = require('./package-app-launchers.cjs')
+const { macHelperCurrent } = require('./package-app-mac.cjs')
 const {
 	handoffDestination,
 	installedNavigation,
@@ -86,6 +87,9 @@ function createPackageAppWindows(deps) {
 		screen,
 		trayIcon = () => null,
 		setStartAtLogin = () => {},
+		nativeHost,
+		remoteUninstall,
+		remoteRename,
 	} = deps
 	const windows = new Map()
 	const extras = new Map()
@@ -155,15 +159,22 @@ function createPackageAppWindows(deps) {
 				`${app.owner}.${app.packageName}.png`,
 			),
 		})
-		if (moved && (await launcherStatus(owned, launcherIo)) === 'owned')
-			await fs.rm(owned.path, { recursive: true, force: true })
+		if (moved && (await launcherStatus(owned, launcherIo)) === 'owned') {
+			if (launcherIo.macHost) await removeLauncher(owned, launcherIo)
+			else await fs.rm(owned.path, { recursive: true, force: true })
+		}
 		return { launcherVersion, launcherFileName: fileName }
 	}
 
 	function migrateLaunchers() {
 		return serializeLauncher(async () => {
 			for (const app of store.list()) {
-				if (app.launcherVersion === launcherVersion) continue
+				if (
+					app.launcherVersion === launcherVersion &&
+					(!launcherIo.macHost ||
+						(await macHelperCurrent(planFor(app), launcherIo)))
+				)
+					continue
 				const needsName = packageIdentifierName(app.name, app.packageName)
 				const migrated = needsName
 					? {
@@ -190,6 +201,37 @@ function createPackageAppWindows(deps) {
 		})
 	}
 
+	function prepareNativeLauncher(owner, packageName) {
+		return serializeLauncher(async () => {
+			const current = store.get(owner, packageName)
+			if (!current) throw new Error('This package app is not installed.')
+			if (!(await macHelperCurrent(planFor(current), launcherIo)))
+				store.put({
+					owner,
+					packageName,
+					...(await reconcileLauncher(current, current)),
+				})
+			return planFor(store.get(owner, packageName)).path
+		})
+	}
+
+	function renameNativeLauncher(owner, packageName, name) {
+		return serializeLauncher(async () => {
+			const current = store.get(owner, packageName)
+			if (!current?.nameFromWebManifest) return current
+			const renamed = { ...current, name, nameFromWebManifest: false }
+			const launcher =
+				name === current.name ? {} : await reconcileLauncher(renamed, current)
+			return store.put({
+				owner,
+				packageName,
+				name,
+				nameFromWebManifest: false,
+				...launcher,
+			})
+		})
+	}
+
 	function install(request) {
 		return serializeLauncher(() => installApp(request))
 	}
@@ -211,15 +253,28 @@ function createPackageAppWindows(deps) {
 			nameFromWebManifest: app.nameFromWebManifest === true,
 			...launcher,
 		})
-		open(saved, '/')
-		if (declaredMenuBar)
-			void offerMenuBar(saved, declaredMenuBar).catch((error) => {
-				console.warn(`Kody could not add the menu-bar item: ${error.message}`)
+		if (nativeHost) {
+			if (declaredMenuBar === null && saved.menuBar?.declared) removeTray(saved)
+			nativeHost.route(store.get(saved.owner, saved.packageName), {
+				path: '/',
+				declaredMenuBar,
+				install: {
+					...app,
+					nameFromWebManifest: saved.nameFromWebManifest,
+					...launcher,
+				},
 			})
-		// null: the publisher declares no menu bar. Missing: the page could not
-		// read the manifest, so keep what is there.
-		else if (declaredMenuBar === null && saved.menuBar?.declared)
-			removeTray(saved)
+		} else {
+			open(saved, '/')
+			if (declaredMenuBar)
+				void offerMenuBar(saved, declaredMenuBar).catch((error) => {
+					console.warn(`Kody could not add the menu-bar item: ${error.message}`)
+				})
+			// null: the publisher declares no menu bar. Missing: the page could not
+			// read the manifest, so keep what is there.
+			else if (declaredMenuBar === null && saved.menuBar?.declared)
+				removeTray(saved)
+		}
 		return {
 			owner: saved.owner,
 			packageName: saved.packageName,
@@ -266,12 +321,14 @@ function createPackageAppWindows(deps) {
 	}
 
 	function uninstall(app) {
+		if (remoteUninstall) return remoteUninstall()
 		return serializeLauncher(() => uninstallApp(app))
 	}
 
 	async function uninstallApp({ owner, packageName }) {
 		const app = store.get(String(owner), String(packageName))
 		if (!app) return
+		if (nativeHost) await nativeHost.stopApp(app)
 		const key = packageAppKey(app.owner, app.packageName)
 		windows.get(key)?.destroy()
 		for (const extra of extras.get(key) ?? []) extra.destroy()
@@ -281,6 +338,7 @@ function createPackageAppWindows(deps) {
 		const plan = planFor(app)
 		if ((await launcherStatus(plan, launcherIo)) === 'owned')
 			await removeLauncher(plan, launcherIo)
+		if (nativeHost) await nativeHost.removeProfile(app)
 		store.remove(app.owner, app.packageName)
 		updateStartAtLogin()
 	}
@@ -292,10 +350,11 @@ function createPackageAppWindows(deps) {
 	}
 
 	/** Opens an installed app for `kody://app/...`; false when not installed. */
-	function openLink(link) {
+	function openLink(link, { hidden = false } = {}) {
 		const app = store.get(link.owner, link.packageName)
 		if (!app) return false
-		open(app, link.path)
+		if (nativeHost) nativeHost.route(app, { path: link.path, hidden })
+		else open(app, link.path, { hidden })
 		return true
 	}
 
@@ -334,6 +393,7 @@ function createPackageAppWindows(deps) {
 		const key = packageAppKey(app.owner, app.packageName)
 		const existing = windows.get(key)
 		if (existing && !existing.isDestroyed()) {
+			if (hidden) return existing
 			if (existing.isMinimized()) existing.restore()
 			existing.show()
 			existing.focus()
@@ -397,6 +457,10 @@ function createPackageAppWindows(deps) {
 				frameOrigin(contents.getURL()) !== origin
 			)
 				return
+			if (remoteRename) {
+				await remoteRename(name)
+				return
+			}
 			await serializeLauncher(async () => {
 				const current = store.get(app.owner, app.packageName)
 				if (
@@ -855,6 +919,16 @@ function createPackageAppWindows(deps) {
 		let opened = 0
 		for (const { app, tray, start } of wanted) {
 			if (!(await owners.get(app.owner))) continue
+			if (nativeHost) {
+				nativeHost.route(app, {
+					path: '/',
+					hidden: true,
+					background: true,
+					start,
+				})
+				opened += Number(start)
+				continue
+			}
 			if (tray) showTray(app)
 			if (start) {
 				open(app, '/', { hidden: true })
@@ -862,6 +936,17 @@ function createPackageAppWindows(deps) {
 			}
 		}
 		return opened
+	}
+
+	async function openNativeApp(
+		app,
+		{ path, hidden, background, start, declaredMenuBar },
+	) {
+		if (background && (await currentFlag(app.owner))) showTray(app)
+		if (declaredMenuBar === null && (!app.menuBar || app.menuBar.declared))
+			removeTray(app)
+		if (!background || start) open(app, path, { hidden })
+		if (declaredMenuBar) await offerMenuBar(app, declaredMenuBar)
 	}
 
 	/**
@@ -985,6 +1070,10 @@ function createPackageAppWindows(deps) {
 	return {
 		install,
 		migrateLaunchers,
+		prepareNativeLauncher,
+		renameNativeLauncher,
+		openNativeApp,
+		updateStartAtLogin,
 		installPagePath,
 		uninstall,
 		list,
