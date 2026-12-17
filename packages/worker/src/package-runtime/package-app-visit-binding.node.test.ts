@@ -271,8 +271,6 @@ test('settling preview visit work still clears work_pending when the preview is 
 		visitor: {
 			userId: memberId,
 			username: 'member',
-			email: 'member@example.com',
-			displayName: 'Member',
 			role: 'member',
 		},
 		owner: { userId: orgId, orgSlug: 'org', email: '', displayName: 'Org' },
