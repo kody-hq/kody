@@ -79,6 +79,9 @@ over; `tools/ci/package-app-wildcard-route.ts read` reports which script owns
   wrangler config declares a consumer queue that `queue-handler.ts` does not
   route.
 
+For an isolated test of the contracts behind a package, see the
+[runtime compatibility checks](./runtime-worker-migration-runbook.md#check-a-replacement-runtime-in-isolation).
+
 ## Core docs
 
 | Area                | Docs                                                                                                                                                                                                                                                                                  |
