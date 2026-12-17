@@ -27,6 +27,7 @@ test('command menu supports keyboard navigation, favorites, confirmation, and fo
 		name: 'Search and commands',
 		exact: true,
 	})
+	await expect(trigger).toHaveAttribute('aria-keyshortcuts', `${mod}+K`)
 	await trigger.click()
 	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
 	const search = dialog.getByRole('combobox', {
@@ -250,9 +251,15 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await change.press(`${mod}+k`)
 	await change.press('Enter')
 	await expect(custom.getByRole('alert')).toBeVisible()
+	await expect(custom.getByRole('alert')).toContainText('Search and commands')
 	await change.press('Escape')
 	await change.click()
-	await change.press('Control+Shift+9')
+	await change.press(`${mod}+Shift+9`)
+	await change.press('Enter')
+	await expect(custom.getByRole('alert')).toContainText('Open result 9')
+	await change.press('Escape')
+	await change.click()
+	await change.press('Control+Shift+F9')
 	await change.press('Enter')
 	await expect(
 		custom.getByRole('button', {
@@ -270,7 +277,7 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await waitForClientHydration(page)
 	await page
 		.getByRole('button', { name: 'Search and commands', exact: true })
-		.press('Control+Shift+9')
+		.press('Control+Shift+F9')
 	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/jobs$`))
 	await page.keyboard.press(`${mod}+k`)
 	await expect(
@@ -308,8 +315,27 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 		exact: true,
 	})
 	await openShortcut.click()
-	await openShortcut.press('Control+Shift+8')
+	await openShortcut.press('Control+Shift+F8')
 	await openShortcut.press('Enter')
+	const resultShortcut = custom.getByRole('button', {
+		name: 'Change Open result 1 shortcut',
+		exact: true,
+	})
+	await resultShortcut.click()
+	await resultShortcut.press('Control+Shift+F9')
+	await resultShortcut.press('Enter')
+	await expect(custom.getByRole('alert')).toContainText('Go to jobs')
+	await resultShortcut.press('Escape')
+	await resultShortcut.click()
+	await resultShortcut.press('Control+Escape')
+	await resultShortcut.press('Enter')
+	await expect(custom.getByRole('alert')).toContainText(
+		'Escape cannot be used in command result shortcuts.',
+	)
+	await resultShortcut.press('Escape')
+	await resultShortcut.click()
+	await resultShortcut.press('Control+F8')
+	await resultShortcut.press('Enter')
 	await change.click()
 	await change.press(`${mod}+k`)
 	await change.press('Enter')
@@ -335,4 +361,15 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 		.click()
 	await page.keyboard.press('Escape')
 	await expect(shortcuts).not.toBeVisible()
+	await page.keyboard.press(`${mod}+k`)
+	await dialog
+		.getByRole('combobox', { name: 'Search Kody', exact: true })
+		.fill('page: security')
+	const firstResult = dialog.getByRole('listbox').getByRole('option').first()
+	await expect(firstResult).toContainText('Security')
+	await expect(firstResult.locator('kbd')).toHaveText(
+		process.platform === 'darwin' ? '⌃ F8' : 'Ctrl+F8',
+	)
+	await page.keyboard.press('Control+F8')
+	await expect(page).toHaveURL(/\/account\/security$/)
 })
