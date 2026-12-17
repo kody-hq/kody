@@ -35,6 +35,57 @@ export function freezeProductionMerges() {
 	console.log('Set the repository merge freeze flag.')
 }
 
+export async function shouldFreezeNightly(
+	env: NodeJS.ProcessEnv,
+	request = fetch,
+) {
+	if (env.WINDOWS_ARM_RESULT === 'failure') return true
+	const {
+		GITHUB_API_URL,
+		GITHUB_REPOSITORY,
+		GITHUB_RUN_ID,
+		GITHUB_RUN_ATTEMPT,
+		GITHUB_TOKEN,
+	} = env
+	if (
+		!GITHUB_API_URL ||
+		!GITHUB_REPOSITORY ||
+		!GITHUB_RUN_ID ||
+		!GITHUB_RUN_ATTEMPT ||
+		!GITHUB_TOKEN
+	)
+		return true
+	try {
+		const url = new URL(
+			`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs`,
+		)
+		url.searchParams.set('per_page', '100')
+		const signal = AbortSignal.timeout(10_000)
+		for (let page = 1; ; page++) {
+			url.searchParams.set('page', String(page))
+			const response = await request(url.href, {
+				headers: {
+					accept: 'application/vnd.github+json',
+					authorization: `Bearer ${GITHUB_TOKEN}`,
+				},
+				signal,
+			})
+			if (!response.ok) return true
+			const { jobs } = (await response.json()) as {
+				jobs: Array<{ name: string; status: string; conclusion: string | null }>
+			}
+			const verdict = jobs.find((job) => job.name === 'suite / ✅ Validate')
+			if (verdict)
+				return (
+					verdict.status !== 'completed' || verdict.conclusion !== 'success'
+				)
+			if (!response.headers.get('link')?.includes('rel="next"')) return true
+		}
+	} catch {
+		return true
+	}
+}
+
 if (isExecutedDirectly(import.meta.url)) {
 	const operation = process.argv[2]
 	if (operation === 'check') {
@@ -43,10 +94,16 @@ if (isExecutedDirectly(import.meta.url)) {
 				'Production merges are frozen. See docs/contributing/rollback.md#production-freeze.',
 			)
 	} else if (
-		operation === 'set' &&
+		(operation === 'set' || operation === 'set-nightly') &&
 		process.env.GITHUB_ACTIONS === 'true' &&
 		process.env.GITHUB_REF === 'refs/heads/main'
-	)
-		freezeProductionMerges()
-	else throw new Error('Expected check, or set from main-branch CI.')
+	) {
+		if (operation === 'set' || (await shouldFreezeNightly(process.env)))
+			freezeProductionMerges()
+		else
+			console.log('Nightly Validate verdict passed. Production freeze not set.')
+	} else
+		throw new Error(
+			'Expected check, or set or set-nightly from main-branch CI.',
+		)
 }

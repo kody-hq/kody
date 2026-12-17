@@ -40,6 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: write
     env:
       HUSKY: '0'
@@ -50,4 +51,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
       - name: Freeze merges until a human clears the flag
-        run: node tools/ci/production-merge-freeze.ts set
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WINDOWS_ARM_RESULT: ${{ needs.windows_arm.result }}
+        run: node tools/ci/production-merge-freeze.ts set-nightly
