@@ -4,6 +4,8 @@ import {
 	desktopArchFromClientHints,
 	desktopDownloadChoice,
 	desktopDownloadHref,
+	desktopWindowsSignerCertUrl,
+	desktopWindowsSignerTrustCommand,
 	resolveDesktopArch,
 	versionFromDesktopLatestLocation,
 	versionFromDesktopReleaseTag,
@@ -23,6 +25,15 @@ const safariMac =
 	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'
 const chromeWindows =
 	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0'
+
+test('Windows signer instructions use the official certificate and Trusted People store', () => {
+	expect(desktopWindowsSignerCertUrl).toBe(
+		'https://github.com/kody-hq/kody-desktop/releases/latest/download/Kody-win-signer.cer',
+	)
+	expect(desktopWindowsSignerTrustCommand).toBe(
+		'Import-Certificate -FilePath .\\Kody-win-signer.cer -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople',
+	)
+})
 
 test('an unhinted Mac defaults to Apple Silicon; overrides and hints win', () => {
 	const mac = desktopDownloadChoice({ userAgent: safariMac })
