@@ -64,13 +64,35 @@ export function resolveWindowsExecutable(
 }
 
 const metaChars = /([()\][%!^"`<>&|;, *?])/g
+const disallowedControlChars = /[\r\n\0]/
+
+export class WindowsCommandError extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = 'WindowsCommandError'
+	}
+}
+
+function assertNoDisallowedControlChars(value: string, label: string) {
+	if (disallowedControlChars.test(value)) {
+		throw new WindowsCommandError(
+			`${label} cannot contain CR, LF or NUL characters.`,
+		)
+	}
+}
+
+export function isWindowsBatchFile(path: string) {
+	return /\.(cmd|bat)$/i.test(path)
+}
 
 function escapeCmdCommand(value: string) {
+	assertNoDisallowedControlChars(value, 'Executable path')
 	return value.replace(metaChars, '^$1')
 }
 
 /** cross-spawn's argument escaping for `cmd.exe /d /s /c "..."`. */
 export function escapeCmdArgument(value: string, doubleEscape: boolean) {
+	assertNoDisallowedControlChars(value, 'Batch command argument')
 	let arg = value.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"')
 	arg = arg.replace(/(?=(\\+?)?)\1$/, '$1$1')
 	arg = `"${arg}"`.replace(metaChars, '^$1')
@@ -136,16 +158,15 @@ export function windowsFileLaunch(
 	env: NodeJS.ProcessEnv,
 	exists: FileExists = isFile,
 ): WindowsLaunch {
+	assertNoDisallowedControlChars(file, 'Executable path')
 	const resolved = resolveWindowsExecutable(file, env, exists) ?? file
-	if (!/\.(cmd|bat)$/i.test(resolved)) {
+	assertNoDisallowedControlChars(resolved, 'Executable path')
+	if (!isWindowsBatchFile(resolved)) {
 		return { file: resolved, argv: args, verbatim: false }
 	}
-	const doubleEscape = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i.test(
-		resolved,
-	)
 	const line = [
 		escapeCmdCommand(win32.normalize(resolved)),
-		...args.map((arg) => escapeCmdArgument(arg, doubleEscape)),
+		...args.map((arg) => escapeCmdArgument(arg, true)),
 	].join(' ')
 	return {
 		file: cmdExe(env),

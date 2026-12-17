@@ -85,8 +85,67 @@ test('.cmd/.bat files run through cmd.exe with escaped args; .exe runs directly'
 		'/d',
 		'/s',
 		'/c',
-		'"C:\\Tools\\npm.cmd ^"run^" ^"a^&b^""',
+		'"C:\\Tools\\npm.cmd ^^^"run^^^" ^^^"a^^^&b^^^""',
 	])
 	assert.equal(escapeCmdArgument('say "hi"', false), '^"say^ \\^"hi\\^"^"')
 	assert.equal(escapeCmdArgument('50%', true), '^^^"50^^^%^^^"')
+})
+
+test('double-escapes arguments for global npm shims and other .cmd/.bat targets', () => {
+	const globalShim = 'C:\\Users\\dev\\AppData\\Roaming\\npm\\tool.cmd'
+	const batchFile = 'C:\\Scripts\\helper.bat'
+	const shimFiles = new Set([
+		...files,
+		globalShim.toLowerCase(),
+		batchFile.toLowerCase(),
+	])
+	const shimExists = (path: string) => shimFiles.has(path.toLowerCase())
+	const shimEnv = {
+		...env,
+		Path: `${env.Path};C:\\Users\\dev\\AppData\\Roaming\\npm;C:\\Scripts`,
+	}
+
+	const globalLaunch = windowsFileLaunch('tool', ['a"&x'], shimEnv, shimExists)
+	assert.equal(globalLaunch.file, 'C:\\Windows\\system32\\cmd.exe')
+	assert.equal(globalLaunch.verbatim, true)
+	assert.deepEqual(globalLaunch.argv, [
+		'/d',
+		'/s',
+		'/c',
+		`"${globalShim} ${escapeCmdArgument('a"&x', true)}"`,
+	])
+
+	const batLaunch = windowsFileLaunch('helper', ['50%'], shimEnv, shimExists)
+	assert.equal(batLaunch.file, 'C:\\Windows\\system32\\cmd.exe')
+	assert.equal(batLaunch.verbatim, true)
+	assert.deepEqual(batLaunch.argv, [
+		'/d',
+		'/s',
+		'/c',
+		`"${batchFile} ^^^"50^^^%^^^""`,
+	])
+
+	assert.deepEqual(windowsFileLaunch('git', ['a"&x'], shimEnv, shimExists), {
+		file: 'C:\\Tools\\git.exe',
+		argv: ['a"&x'],
+		verbatim: false,
+	})
+})
+
+test('rejects CR, LF and NUL in batch arguments and executable paths', () => {
+	for (const bad of ['a\rb', 'a\nb', 'a\0b']) {
+		assert.throws(
+			() => windowsFileLaunch('npm', [bad], env, exists),
+			/CR, LF or NUL/,
+		)
+		assert.throws(() => escapeCmdArgument(bad, true), /CR, LF or NUL/)
+		assert.throws(
+			() => windowsFileLaunch(`C:\\Tools\\tool${bad}.cmd`, [], env, exists),
+			/CR, LF or NUL/,
+		)
+		assert.throws(
+			() => windowsFileLaunch(`C:\\Tools\\tool${bad}.exe`, [], env, exists),
+			/CR, LF or NUL/,
+		)
+	}
 })

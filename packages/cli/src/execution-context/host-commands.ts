@@ -9,14 +9,19 @@ import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import {
+	WindowsCommandError,
+	isWindowsBatchFile,
 	killWindowsTree,
+	resolveWindowsExecutable,
 	windowsFileLaunch,
 	windowsShellLaunch,
+	type WindowsLaunch,
 	type WindowsShell,
 } from './windows-command.ts'
 import { credentialDenylist, isDeniedPath } from './fs-access.js'
 import {
 	MachineCapabilityError,
+	machineCommandArgsSafeForWindowsBatch,
 	resolveMachineCommand,
 	type MachineCommandDefinition,
 } from './machine-capabilities.js'
@@ -544,6 +549,7 @@ export class HostCommands {
 	async #prepareNamed(
 		spec: Record<string, unknown>,
 		background: boolean,
+		namedOnly: boolean,
 	): Promise<PreparedCommand> {
 		const name = spec.capability
 		if (typeof name !== 'string' || name.length === 0) {
@@ -604,11 +610,32 @@ export class HostCommands {
 				: hostCommandLimits.foregroundMaxTimeoutMs,
 		)
 		const env = inheritedCommandEnv()
-		const launch =
-			this.#platform !== 'win32'
-				? { file: resolved.file, argv: resolved.args, verbatim: false }
-				: windowsFileLaunch(resolved.file, resolved.args, env)
 		const callerArgs = args as Array<string>
+		let launch: WindowsLaunch
+		if (this.#platform !== 'win32') {
+			launch = { file: resolved.file, argv: resolved.args, verbatim: false }
+		} else {
+			const resolvedFile =
+				resolveWindowsExecutable(resolved.file, env) ?? resolved.file
+			if (
+				namedOnly &&
+				isWindowsBatchFile(resolvedFile) &&
+				!machineCommandArgsSafeForWindowsBatch(definition, callerArgs)
+			) {
+				throw new HostCommandError(
+					'machine_command_args_refused',
+					`Command "${name}" targets a Windows batch file (.cmd/.bat), so non-operator runs only allow pattern arguments made of letters, digits and . _ - / \\ : = @ + ,. The machine's owner should point this command's "exec" at the real executable instead of a .cmd/.bat shim.`,
+				)
+			}
+			try {
+				launch = windowsFileLaunch(resolvedFile, resolved.args, env)
+			} catch (error) {
+				if (error instanceof WindowsCommandError) {
+					throw new HostCommandError('invalid_request', error.message)
+				}
+				throw error
+			}
+		}
 		return {
 			// The name and the caller's arguments: the executable path stays here.
 			display: [name, ...callerArgs].join(' '),
@@ -639,11 +666,13 @@ export class HostCommands {
 	async #prepare(
 		input: unknown,
 		background: boolean,
+		namedOnly: boolean,
 	): Promise<PreparedCommand> {
 		if (namedCapability(input)) {
 			return await this.#prepareNamed(
 				input as Record<string, unknown>,
 				background,
+				namedOnly,
 			)
 		}
 		const raw = typeof input === 'string' ? { command: input } : input
@@ -758,20 +787,28 @@ export class HostCommands {
 			)
 		}
 		const env = { ...inheritedCommandEnv(), ...extraEnv }
-		const launch =
-			this.#platform !== 'win32'
-				? {
-						file: hasCommand ? shellFor(env) : (spec.file as string),
-						argv: hasCommand ? ['-c', spec.command as string] : args,
-						verbatim: false,
-					}
-				: hasCommand
-					? windowsShellLaunch(
-							spec.command as string,
-							spec.shell ?? 'powershell',
-							env,
-						)
-					: windowsFileLaunch(spec.file as string, args, env)
+		let launch: WindowsLaunch
+		try {
+			launch =
+				this.#platform !== 'win32'
+					? {
+							file: hasCommand ? shellFor(env) : (spec.file as string),
+							argv: hasCommand ? ['-c', spec.command as string] : args,
+							verbatim: false,
+						}
+					: hasCommand
+						? windowsShellLaunch(
+								spec.command as string,
+								spec.shell ?? 'powershell',
+								env,
+							)
+						: windowsFileLaunch(spec.file as string, args, env)
+		} catch (error) {
+			if (error instanceof WindowsCommandError) {
+				throw new HostCommandError('invalid_request', error.message)
+			}
+			throw error
+		}
 		return {
 			display,
 			cwd,
@@ -819,7 +856,7 @@ export class HostCommands {
 	}
 
 	async run(raw: unknown, run: HostCommandRunContext) {
-		const prepared = await this.#prepare(raw, false)
+		const prepared = await this.#prepare(raw, false, Boolean(run.namedOnly))
 		const commandId = newCommandId()
 		await run.authorize({
 			commandId,
@@ -916,7 +953,7 @@ export class HostCommands {
 		let commandId: string
 		let child: ChildProcess
 		try {
-			prepared = await this.#prepare(raw, true)
+			prepared = await this.#prepare(raw, true, Boolean(run.namedOnly))
 			commandId = newCommandId()
 			await run.authorize({
 				commandId,

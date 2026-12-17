@@ -44,6 +44,8 @@ const maxPatternLength = 200
 // Kody refuses a report past these, so a definition past them is refused here first.
 const maxDefinitions = 100
 const maxSummaryJsonLength = 4096
+const disallowedControlChars = /[\r\n\0]/
+const safeWindowsBatchArg = /^[A-Za-z0-9._/\\:=@+,-]+$/
 
 function commandSummary(command: MachineCommandDefinition) {
 	return {
@@ -158,7 +160,8 @@ export function parseMachineCommandDefinition(
 			(part) =>
 				typeof part === 'string' &&
 				part.length > 0 &&
-				part.length <= maxArgLength,
+				part.length <= maxArgLength &&
+				!disallowedControlChars.test(part),
 		)
 	) {
 		invalid(
@@ -374,6 +377,25 @@ function matchesShape(
 }
 
 /**
+ * Whether every pattern-matched caller argument consists only of safe batch
+ * characters (exact word rules fixed in the definition are always allowed).
+ */
+export function machineCommandArgsSafeForWindowsBatch(
+	definition: MachineCommandDefinition,
+	args: ReadonlyArray<string>,
+) {
+	return definition.args.some(
+		(shape) =>
+			matchesShape(shape, args) &&
+			shape.every(
+				(rule, index) =>
+					typeof rule === 'string' ||
+					safeWindowsBatchArg.test(args[index] as string),
+			),
+	)
+}
+
+/**
  * The `execFile` call for one use of a named command, or a refusal that lists
  * the allowed shapes. Nothing here starts a process.
  */
@@ -381,6 +403,12 @@ export function resolveMachineCommand(
 	definition: MachineCommandDefinition,
 	args: unknown,
 ) {
+	if (definition.exec.some((part) => disallowedControlChars.test(part))) {
+		throw new MachineCapabilityError(
+			'machine_capability_invalid',
+			`Command "${definition.name}" executable and fixed arguments cannot contain CR, LF or NUL characters.`,
+		)
+	}
 	if (
 		!Array.isArray(args) ||
 		!args.every((arg) => typeof arg === 'string' && arg.length <= maxArgLength)
@@ -388,6 +416,12 @@ export function resolveMachineCommand(
 		throw new MachineCapabilityError(
 			'machine_command_args_refused',
 			`Command "${definition.name}" takes a list of text arguments.`,
+		)
+	}
+	if (args.some((arg) => disallowedControlChars.test(arg))) {
+		throw new MachineCapabilityError(
+			'machine_command_args_refused',
+			`Command "${definition.name}" does not allow CR, LF or NUL characters in arguments.`,
 		)
 	}
 	if (!definition.args.some((shape) => matchesShape(shape, args))) {

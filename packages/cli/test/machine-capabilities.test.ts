@@ -141,6 +141,33 @@ test('a command that allows no arguments only runs with none', () => {
 	)
 })
 
+test('a named command refuses CR, LF and NUL in arguments and executable paths', () => {
+	const definition = parseMachineCommandDefinition({
+		name: 'anyarg',
+		exec: ['/usr/bin/echo'],
+		args: [[{ pattern: '[\\s\\S]+' }]],
+	})
+	for (const bad of ['a\rb', 'a\nb', 'a\0b']) {
+		const error = refusal(() => resolveMachineCommand(definition, [bad]))
+		assert.equal(error.code, 'machine_command_args_refused')
+		assert.match(error.message, /CR, LF or NUL/)
+		const parseError = refusal(() =>
+			parseMachineCommandDefinition({
+				name: 'badexec',
+				exec: [`/usr/bin/tool${bad}`],
+				args: [[]],
+			}),
+		)
+		assert.equal(parseError.code, 'machine_capability_invalid')
+		const directError = refusal(() =>
+			resolveMachineCommand({ ...definition, exec: [`/usr/bin/tool${bad}`] }, [
+				'ok',
+			]),
+		)
+		assert.equal(directError.code, 'machine_capability_invalid')
+	}
+})
+
 test('command definitions that could not be enforced are rejected', () => {
 	const cases: Array<[Record<string, unknown>, RegExp]> = [
 		[{ name: 'Bad Name' }, /"name"/],
