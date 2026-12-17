@@ -9,6 +9,7 @@ import {
 } from './account-deletion.ts'
 import { accountUserDataExcludedOwnerIds } from '#worker/account/data-targets.ts'
 import { jobVectorId } from '#mcp/jobs-vectorize.ts'
+import { publishedPayloadChunkPrefix } from '#worker/package-runtime/published-payload-kv.ts'
 import {
 	putStagedJson,
 	stagingChunkMaxBytes,
@@ -180,6 +181,13 @@ test('account deletion removes a codemod snapshot manifest and every chunk', asy
 test('deleteUserAccount cascades user-scoped rows for the requested user', async () => {
 	const userAaa = ownerIdFromStored('user-aaa')
 	const userBbb = 'user-bbb'
+	const supersededTransferBundle =
+		'org-transfer-artifacts:transfer-1:sha256:superseded-bundle:'
+	const supersededTransferChunk =
+		(await publishedPayloadChunkPrefix(supersededTransferBundle)) +
+		'generation:0'
+	const otherTransferBundle =
+		'org-transfer-artifacts:transfer-1:sha256:other-source-bundle:'
 	const packageJobId =
 		'package-job:b2fda105-005a-4e2b-9f22-1513b6752da2:event-runner'
 	const submitters = {
@@ -288,6 +296,22 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 				kv_key: 'bundle-artifact:v1:deleted-source:commit-1:module:.:index.ts',
 			},
 			{ id: 'pba-2', user_id: userBbb, kv_key: 'bundle-artifact:v1:src-2' },
+		],
+		committed_org_transfer_artifact_publications: [
+			{
+				source_id: 'src-1',
+				published_commit: 'abc123',
+				transfer_id: 'transfer-1',
+			},
+			{
+				source_id: 'src-2',
+				published_commit: 'def456',
+				transfer_id: 'transfer-1',
+			},
+		],
+		org_transfer_published_bundle_keys: [
+			{ source_id: 'src-1', kv_key: supersededTransferBundle },
+			{ source_id: 'src-2', kv_key: otherTransferBundle },
 		],
 		entity_sources: [
 			{
@@ -400,6 +424,12 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 
 	const deletedKvKeys: Array<string> = []
 	const kvStoreKeys = [
+		supersededTransferBundle,
+		supersededTransferChunk,
+		otherTransferBundle,
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:src-1:abc123:dep',
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:src-2:def456:dep',
+		'org-transfer-artifacts:transfer-staging:linked-artifact:v1:src-1:abc123:dep',
 		'bundle-artifact:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'source-snapshot:v1:src-1:abc123',
@@ -767,6 +797,7 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 
 	// Bundle KV keys for the deleted user were removed; the other user's keys
 	// and platform settings remain in storage.
+	expect(deletedKvKeys).not.toContain(otherTransferBundle)
 	expect(deletedKvKeys.sort()).toEqual([
 		'bundle-artifact:v1:deleted-source:commit-1:chunk:key-hash:generation:0',
 		'bundle-artifact:v1:deleted-source:commit-1:module:.:index.ts',
@@ -786,6 +817,13 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		'derived-cache:v1:identity-icon:v1:repo-src-1:old',
 		`derived-cache:v1:mcp-oauth-refresh-family:${userAaa}:grant-1`,
 		`derived-cache:v1:mcp-oauth-refresh-replay:${userAaa}:grant-1:hash-1`,
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:src-1:abc123:dep',
+		'org-transfer-artifacts:transfer-1:package-app-client:v1:src-1:abc123',
+		'org-transfer-artifacts:transfer-1:package-app-template:v1:src-1:abc123',
+		supersededTransferBundle,
+		supersededTransferChunk,
+		'org-transfer-artifacts:transfer-1:source-manifest-snapshot:v1:src-1:abc123',
+		'org-transfer-artifacts:transfer-1:source-snapshot:v1:src-1:abc123',
 		`package-codemod-revert:${userAaa}:item-1`,
 		`package-codemod-revert:${userAaa}:item-2`,
 		'source-manifest-snapshot:v1:src-1:abc123',
@@ -817,7 +855,7 @@ test('deleteUserAccount cascades user-scoped rows for the requested user', async
 		platform_feedback: 1,
 	})
 	expect(result).toMatchObject({
-		deletedKvKeys: 25,
+		deletedKvKeys: 31,
 		deletedCommunityAssets: 9,
 		deletedEmailBlobs: 2,
 		deletedVectors: 5,

@@ -48,6 +48,21 @@ export async function isOwnerStorageEmpty(input: {
 	return await isEmpty(storageRunnerTransferStub(input))
 }
 
+export async function countOwnerStorageSqlRows(input: {
+	env: StorageEnv
+	userId: OwnerId
+	storageId: string
+}) {
+	const source = storageRunnerTransferStub(input)
+	return withDeadline(
+		{
+			label: 'source.count_sql_rows',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() => source.countSqlRows(),
+	)
+}
+
 function sameCounts(
 	left: Record<string, number>,
 	right: Record<string, number>,

@@ -211,7 +211,14 @@ export function defaultOrgTransferEffects(input: {
 				},
 			}
 		},
-		afterCommit: ({ plan, cleanupOrphans, scoped }) =>
-			runOrgTransferPostCommit({ env, baseUrl, plan, cleanupOrphans, scoped }),
+		afterCommit: ({ plan, cleanupOrphans, scoped, stagedStorage }) =>
+			runOrgTransferPostCommit({
+				env,
+				baseUrl,
+				plan,
+				cleanupOrphans,
+				scoped,
+				stagedStorage,
+			}),
 	}
 }

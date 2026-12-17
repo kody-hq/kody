@@ -59,6 +59,8 @@ type PackageRow = {
 	source_id: string
 	published_commit: string
 	serving_commit: string | null
+	latest_transfer_id: string | null
+	serving_transfer_id: string | null
 }
 
 function emptyVersionCounts(): VersionCounts {
@@ -132,6 +134,7 @@ async function inspectVersion(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
+	transferId: string | null
 }) {
 	const [manifestSnapshot, rawClosure] = await Promise.all([
 		readAvailable(() => readPublishedSourceManifestSnapshot(input)),
@@ -249,10 +252,15 @@ async function scanPackageCredentialSupplierInventoryPage(
 ) {
 	const { results } = await env.APP_DB.prepare(
 		`SELECT p.id AS package_id, p.user_id AS org_id, s.id AS source_id,
-				s.published_commit, s.serving_commit
+				s.published_commit, s.serving_commit,
+				latest.transfer_id AS latest_transfer_id, serving.transfer_id AS serving_transfer_id
 			FROM saved_packages p
 			JOIN entity_sources s ON s.id = p.source_id
 				AND s.user_id = p.user_id AND s.entity_kind = 'package'
+			LEFT JOIN committed_org_transfer_artifact_publications latest
+				ON latest.source_id = s.id AND latest.published_commit = s.published_commit
+			LEFT JOIN committed_org_transfer_artifact_publications serving
+				ON serving.source_id = s.id AND serving.published_commit = s.serving_commit
 			WHERE s.published_commit IS NOT NULL${andLiveDeletedAtSql('p')}${andLiveDeletedAtSql('s')}
 			ORDER BY p.id
 			LIMIT ? OFFSET ?`,
@@ -278,10 +286,15 @@ async function scanPackageCredentialSupplierInventoryPage(
 		const latest = await inspectVersion({
 			...source,
 			publishedCommit: pkg.published_commit,
+			transferId: pkg.latest_transfer_id,
 		})
 		const differs = servingCommit !== pkg.published_commit
 		const serving = differs
-			? await inspectVersion({ ...source, publishedCommit: servingCommit })
+			? await inspectVersion({
+					...source,
+					publishedCommit: servingCommit,
+					transferId: pkg.serving_transfer_id,
+				})
 			: latest
 		counts.uniqueVersions += differs ? 2 : 1
 		counts.packagesWithServingCommitDifferentFromLatest += Number(differs)

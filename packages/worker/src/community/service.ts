@@ -91,6 +91,7 @@ import {
 	getCommunityForkByListingAndUser,
 	getActiveCommunityListingWithPublisherUsername,
 	getCommunityListingById,
+	getCommunityListingAndArtifactPublicationById,
 	getCommunityListingsByIds as getCommunityListingsByIdsFromDb,
 	getCommunityListingByOwnerAndKodyId,
 	getCommunityListingByOwnerAndPackage,
@@ -917,20 +918,28 @@ export async function getCommunityListingWithAggregates(input: {
 	listingId: string
 	includeDelisted: boolean
 }): Promise<CommunityListingWithAggregates | null> {
-	const listing = await getCommunityListingById(input.env.APP_DB, {
-		listingId: input.listingId,
-		includeDelisted: input.includeDelisted,
-	})
-	if (!listing) return null
+	const resolved = await getCommunityListingAndArtifactPublicationById(
+		input.env.APP_DB,
+		{
+			listingId: input.listingId,
+			includeDelisted: input.includeDelisted,
+		},
+	)
+	if (!resolved) return null
 	return await attachListingAggregates(
 		input.env.APP_DB,
-		await withSnapshotPackageVersion(input.env, listing),
+		await withSnapshotPackageVersion(
+			input.env,
+			resolved.listing,
+			resolved.transferId,
+		),
 	)
 }
 
 async function withSnapshotPackageVersion(
 	env: Env,
 	listing: CommunityListingRecord,
+	transferId: string | null,
 ): Promise<CommunityListingRecord> {
 	if (listing.version || !env.BUNDLE_ARTIFACTS_KV) return listing
 	try {
@@ -938,6 +947,7 @@ async function withSnapshotPackageVersion(
 			env,
 			sourceId: listing.sourceId,
 			publishedCommit: listing.pinnedCommit,
+			transferId,
 		})
 		const version = resolveListingPackageVersion({
 			stored: listing.version,

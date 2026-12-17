@@ -10,6 +10,8 @@ import jobsEnabledBeforeSoftDeleteSql from '../packages/jobs-worker/migrations/0
 import jobsDropPreservedSql from '../packages/jobs-worker/migrations/0005-drop-preserved-and-archived-artifacts.sql'
 import jobsRepairCallerContextPackageIdSql from '../packages/jobs-worker/migrations/0006-repair-job-caller-context-package-id.sql'
 import jobsDisabledReasonSql from '../packages/jobs-worker/migrations/0007-job-disabled-reason.sql'
+import jobOwnerTransferIdSql from '../packages/jobs-worker/migrations/0009-job-owner-transfer-id.sql'
+import jobOwnerTransferAbortsSql from '../packages/jobs-worker/migrations/0010-job-owner-transfer-aborts.sql'
 
 /**
  * Auxiliary worker for the workers-unit vitest pool: the main worker's test
@@ -44,6 +46,8 @@ const schemaStatements = [
 	// 0004 is assert-only. 0006 repairs missing packageId and is idempotent.
 	...migrationStatements(jobsRepairCallerContextPackageIdSql),
 	...migrationStatements(jobsDisabledReasonSql),
+	...migrationStatements(jobOwnerTransferIdSql),
+	...migrationStatements(jobOwnerTransferAbortsSql),
 ]
 
 // Runs on every call (not memoized): the pool's isolated storage can reset
@@ -95,10 +99,14 @@ const storeMethodNames = [
 	'listAllJobStorageOwners',
 	'getJobInsights',
 	'purgeUserJobsData',
+	'transferJobsOwner',
+	'rollbackJobOwner',
 ] satisfies Array<keyof JobsStore>
 
 class JobsService extends WorkerEntrypoint<StubEnv> {
-	async syncAlarm(_input: { userId: string }) {}
+	async syncAlarm({ userId }: { userId: string }) {
+		return { ok: true as const, userId, nextRunAt: null }
+	}
 
 	async purgeUser(input: { userId: string }) {
 		await ensureSchema(this.env.JOBS_DB)

@@ -31,6 +31,17 @@ import type { RepoSessionRow } from '#worker/repo/types.ts'
 function createRetentionDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	sqlite.exec('PRAGMA foreign_keys = ON')
+	for (const file of [
+		'0457-org-transfer-staging.sql',
+		'0458-org-transfer-artifacts.sql',
+	]) {
+		sqlite.exec(
+			readFileSync(
+				new URL(`../../migrations/${file}`, import.meta.url),
+				'utf8',
+			),
+		)
+	}
 	sqlite.exec(
 		readFileSync(
 			new URL('../../migrations/0381-mcp-tasks.sql', import.meta.url),
@@ -658,8 +669,16 @@ test('published bundle artifact retention deletes stale rows, KV blobs, and sour
 
 test("published bundle retention deletes a commit's linked dependency modules with its last artifact", async () => {
 	const { sqlite, db } = createRetentionDb()
+	sqlite.exec(`
+		INSERT INTO org_transfer_staging
+			(transfer_id, source_owner_id, target_owner_id, fingerprint, storage_ids_json, expires_at_ms, state)
+			VALUES ('transfer-1', 'owner-from', 'owner-to', 'fingerprint', '[]', 1000, 'committed');
+		INSERT INTO org_transfer_artifact_publications VALUES ('source-gone', 'commit-old', 'transfer-1');
+	`)
 	const stored = new Set([
 		'linked-artifact:v1:source-gone:commit-old:hash-a',
+		'org-transfer-artifacts:transfer-1:linked-artifact:v1:source-gone:commit-old:hash-a',
+		'org-transfer-artifacts:transfer-1:source-snapshot:v1:source-gone:commit-old',
 		'linked-artifact:v1:source-kept:commit-old:hash-b',
 	])
 	const env = {
@@ -689,6 +708,7 @@ test("published bundle retention deletes a commit's linked dependency modules wi
 		'kept-new',
 	])
 	expect([...stored]).toEqual([
+		'linked-artifact:v1:source-gone:commit-old:hash-a',
 		'linked-artifact:v1:source-kept:commit-old:hash-b',
 	])
 })

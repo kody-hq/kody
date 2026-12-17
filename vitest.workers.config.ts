@@ -168,6 +168,12 @@ export async function workersUnitProject(runtimeOnly: boolean) {
 				testTimeout: workersTestTimeout,
 				hookTimeout: workersTestTimeout,
 				maxWorkers: workersMaxWorkers,
+				setupFiles: [
+					resolve(
+						rootDir,
+						'packages/worker/src/test-support/transfer-publication-schema.ts',
+					),
+				],
 				globalSetup: [
 					resolve(
 						rootDir,

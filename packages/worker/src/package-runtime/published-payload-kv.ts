@@ -71,6 +71,28 @@ function chunkCount(manifest: ChunkManifest) {
 	return Math.ceil(manifest.byteLength / kvChunkMaxBytes)
 }
 
+export async function listPublishedPayloadChunkKeys(
+	kv: KVNamespace,
+	key: string,
+) {
+	const manifest = chunkManifest(
+		typeof kv.getWithMetadata === 'function'
+			? await kv
+					.getWithMetadata(key, 'stream')
+					.then(async ({ metadata, value }) => {
+						await value?.cancel()
+						return metadata
+					})
+			: await kv.get(key, 'json'),
+	)
+	if (!manifest) return []
+	const prefix = `${await publishedPayloadChunkPrefix(key)}${manifest.hash}:`
+	return Array.from(
+		{ length: chunkCount(manifest) },
+		(_, index) => prefix + index,
+	)
+}
+
 async function hasCompleteChunkGeneration(
 	kv: KVNamespace,
 	key: string,

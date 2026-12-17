@@ -965,6 +965,9 @@
 			"exportStorage": [
 				"(input: { pageSize?: number; startAfter?: string | null; maxBytes?: number; }): Promise<StorageExportResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageExportResult */"
 			],
+			"finishOrgTransferHold": [
+				"(input: { transferId: string; }): Promise<boolean>"
+			],
 			"finishSqlImport": [
 				"(input: { objects: Array<StorageSqlSchemaObject>; tables: Array<StorageSqlStagedTable>; }): Promise<{ ok: true; sequencesWritten: number; }> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlSchemaObject, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlStagedTable */"
 			],
@@ -980,17 +983,29 @@
 			"getValue": [
 				"(input: { key: string; measureTiming?: true; }): Promise<{ timing?: { enteredAt: number; doReadMs: number; } | undefined; key: string; value: {} | null; }>"
 			],
+			"hashOrgTransferPage": [
+				"(input: Parameters<StorageRunnerBase[\"readOrgTransferPage\"]>[0]): Promise<{ kind: \"kv\"; hash: string; next: string | null; tables?: undefined; } | { kind: \"sql\"; hash: string; next: number | null; tables?: undefined; } | { kind: \"schema\"; hash: string; tables: string[]; next?: undefined; }>"
+			],
+			"holdForOrgTransfer": [
+				"(hold: OrgTransferStorageHold): Promise<OrgTransferStorageCursor | null> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
 			"importStorage": [
 				"(input: { mode: \"replace\"; replacePage: \"first\" | \"continue\"; entries: Array<{ key: string; valueJson: string; }>; }): Promise<{ ok: true; written: number; cleared: boolean; }>"
 			],
 			"importStorageValues": [
 				"(input: { replacePage: \"first\" | \"continue\"; entries: Array<{ key: string; value: unknown; }>; }): Promise<{ ok: true; written: number; cleared: boolean; }>"
 			],
+			"inspectOrgTransferStorage": [
+				"(input: { transferId: string; role: OrgTransferStorageHold[\"role\"]; }): Promise<{ cursor: OrgTransferStorageCursor; kvEntries: number; sqlRows: Record<string, number>; }> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
 			"isEmptyForTransfer": ["(): Promise<boolean>"],
 			"listValues": [
 				"(input: { prefix?: string | null; pageSize?: number; startAfter?: string | null; }): Promise<StorageListResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageListResult */"
 			],
 			"purgePreviewStorage": ["(): Promise<{ purged: boolean; }>"],
+			"readOrgTransferPage": [
+				"(input: { transferId: string; role?: OrgTransferStorageHold[\"role\"]; request: { kind: \"kv\"; cursor: string | null; } | { kind: \"schema\"; } | { kind: \"sql\"; table: string; cursor: number | null; }; }): Promise<{ kind: \"kv\"; entries: StorageEntry[]; next: string | null; objects?: undefined; } | { kind: \"schema\"; objects: StorageSqlSchemaObject[]; entries?: undefined; next?: undefined; } | { columns: Array<string>; rows: Array<Array<DumpSqlValue>>; rowids: Array<number> | null; nextCursor: number | null; kind: \"sql\"; entries?: undefined; next?: undefined; objects?: undefined; }> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
 			"restoreToBookmark": [
 				"(input: { bookmark: string; }): Promise<{ undoBookmark: string; }>"
 			],
@@ -1012,7 +1027,13 @@
 			"stageSqlRows": [
 				"(input: StorageSqlStagedTable & { rows: Array<Array<DumpSqlValue>>; rowids?: Array<number> | null; }): Promise<{ ok: true; rowidsStaged: number; }> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlStagedTable, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue */"
 			],
-			"unfreezeForTransfer": ["(): Promise<{ ok: true; }>"]
+			"unfreezeForTransfer": ["(): Promise<{ ok: true; }>"],
+			"verifyOrgTransferHold": [
+				"(input: { transferId: string; role: OrgTransferStorageHold[\"role\"]; }): Promise<OrgTransferStorageCursor> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
+			"writeOrgTransferPage": [
+				"(input: { transferId: string; page: number; next: string | null; payload: OrgTransferStoragePage; }): Promise<OrgTransferStorageCursor> /* resolves: packages/worker/src/storage-runner-object.ts:OrgTransferStoragePage */"
+			]
 		},
 		"packages/worker/src/runtime-worker.ts:RunLog": {
 			"bulkUpdateRunErrorTriage": [
@@ -3108,6 +3129,9 @@
 		"packages/worker/src/oauth-purge.ts:PurgePhase": [
 			"type PurgePhase = 'grants' | 'tokens';"
 		],
+		"packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold": [
+			"export type OrgTransferStorageHold = {\n    transferId: string;\n    role: 'source' | 'target';\n    storageId: string;\n    ownerId: string;\n    expiresAt: number;\n};"
+		],
 		"packages/worker/src/package-capabilities/serving-commit-advance.ts:ServingAdvanceActor": [
 			"export type ServingAdvanceActor = {\n    userId?: PersonId;\n    credential?: EnablerCredential | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:PersonId, packages/worker/src/enablements/owner-cron-enablement.ts:EnablerCredential */"
 		],
@@ -3409,7 +3433,7 @@
 			"export type EntityKind = (typeof entityKindValues)[number]; /* resolves: typeof packages/worker/src/repo/types.ts:entityKindValues */"
 		],
 		"packages/worker/src/repo/types.ts:EntitySourceRow": [
-			"export type EntitySourceRow = Omit<z.infer<typeof entitySourceRowSchema>, 'user_id' | 'publish_attempt_seq' | 'published_attempt'> & {\n    user_id: OwnerId;\n    publish_attempt_seq?: number;\n    published_attempt?: number;\n}; /* resolves: typeof packages/worker/src/repo/types.ts:entitySourceRowSchema, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			"export type EntitySourceRow = Omit<z.infer<typeof entitySourceRowSchema>, 'user_id' | 'publish_attempt_seq' | 'published_attempt'> & {\n    user_id: OwnerId;\n    publish_attempt_seq?: number;\n    published_attempt?: number;\n    artifactPublication?: {\n        publishedCommit: string | null;\n        transferId: string | null;\n    };\n}; /* resolves: typeof packages/worker/src/repo/types.ts:entitySourceRowSchema, packages/shared/src/owner-person-ids.ts:OwnerId */"
 		],
 		"packages/worker/src/repo/types.ts:RepoExternalPublishResult": [
 			"export type RepoExternalPublishResult = {\n    status: 'already_published';\n    published_commit: string | null;\n    force_artifact_rebuild?: boolean;\n    checks_rerun?: boolean;\n    message?: string;\n    phase_timings?: PublishPhaseTimings;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n} | {\n    status: 'not_fast_forward';\n    previous_commit: string;\n    published_commit: string;\n    message: string;\n} | {\n    status: 'checks_failed';\n    failed_checks: NonNullable<RepoSessionCheckStatus['results']>;\n    manifest: AuthoredPackageJson | null;\n    run_id: string;\n} | {\n    status: 'published';\n    previous_commit: string | null;\n    published_commit: string;\n    manifest: AuthoredPackageJson;\n    checks: NonNullable<RepoSessionCheckStatus['results']>;\n    phase_timings?: PublishPhaseTimings;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n} | {\n    status: 'protected';\n    previous_commit: string | null;\n    pending_commit: string;\n    message: string;\n    packageId: string;\n    packageName: string;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n} | {\n    status: 'approval_required';\n    previous_commit: string | null;\n    pending_commit: string;\n    message: string;\n    approval: CredentialNeedsApprovalRequired;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n}; /* resolves: packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings, packages/worker/src/repo/types.ts:RepoSessionCheckStatus, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/types.ts:RepoSessionCheckStatus, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings, packages/worker/src/credentials/credential-needs-approval.ts:CredentialNeedsApprovalRequired */"
@@ -3692,6 +3716,12 @@
 		],
 		"packages/worker/src/storage-runner-object.ts:LimitedSetResult": [
 			"type LimitedSetResult = StorageWriteWithinLimitResult<StorageSetResult> & {\n    writeTiming?: {\n        enteredAt: number;\n        sqliteMs: number;\n    };\n}; /* resolves: packages/worker/src/storage-runner-object.ts:StorageWriteWithinLimitResult, packages/worker/src/storage-runner-object.ts:StorageSetResult */"
+		],
+		"packages/worker/src/storage-runner-object.ts:OrgTransferStorageCursor": [
+			"export type OrgTransferStorageCursor = {\n    page: number;\n    next: string | null;\n};"
+		],
+		"packages/worker/src/storage-runner-object.ts:OrgTransferStoragePage": [
+			"export type OrgTransferStoragePage = {\n    kind: 'kv';\n    entries: Array<StorageEntry>;\n} | {\n    kind: 'schema';\n    objects: Array<StorageSqlSchemaObject>;\n    phase: 'tables' | 'finish';\n} | {\n    kind: 'sql';\n    table: string;\n    columns: Array<string>;\n    rows: Array<Array<DumpSqlValue>>;\n    rowids: Array<number> | null;\n}; /* resolves: packages/worker/src/storage-runner-object.ts:StorageEntry, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlSchemaObject, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue */"
 		],
 		"packages/worker/src/storage-runner-object.ts:StorageClearResult": [
 			"export type StorageClearResult = {\n    ok: true;\n};"

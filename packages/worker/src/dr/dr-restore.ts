@@ -19,6 +19,8 @@ import {
 	MaintenanceFailureError,
 } from '#worker/maintenance-handler.ts'
 import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
+import { readTransferArtifactPublication } from '#worker/package-runtime/transfer-artifact-publications.ts'
 import { putPublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import {
@@ -446,10 +448,10 @@ async function restoreArtifactsPhase(input: {
 		if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
 		const entry = artifactsIndex.entries[input.cursor.artifactsIndex]!
 		const bytes = await verifyAndFetchBlob(input.s3, entry.snapshotSha256)
-		const kvKey = buildPublishedSourceSnapshotKvKey({
-			sourceId: entry.sourceId,
-			publishedCommit: entry.publishedCommit,
-		})
+		const kvKey = transferArtifactKey(
+			buildPublishedSourceSnapshotKvKey(entry),
+			await readTransferArtifactPublication(input.env.APP_DB, entry),
+		)
 		await putPublishedPayload(
 			input.env.BUNDLE_ARTIFACTS_KV,
 			kvKey,
