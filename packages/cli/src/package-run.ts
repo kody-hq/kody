@@ -1,3 +1,4 @@
+import { sourceSizes, checkSizeAdvice } from './publish-assets.js'
 /**
  * Durable package runs. `packageCheck` and `packagePublishExternalPush` both
  * answer with a dispatched workflow handle; this follows that run to its end,
@@ -201,6 +202,14 @@ export async function runDurablePackageCheck(
 	},
 ): Promise<Record<string, unknown>> {
 	const { tree, onProgress, signal, pollMs, ...client } = input
+	const sizes = sourceSizes(tree)
+	if (sizes.encoded_bytes > 24 * 1024 * 1024)
+		throw new Error(
+			'Check upload exceeds 25,165,824 encoded bytes. ' +
+				JSON.stringify(sizes) +
+				' Move generated assets to a Git-ignored kody.app.assets directory before publishing.' +
+				checkSizeAdvice(tree),
+		)
 	const upload = asRecord(
 		await openApiRequest({
 			...client,

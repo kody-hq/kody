@@ -78,7 +78,7 @@ export const externalPublishSnapshotMaxTotalBytes = 32 * 1024 * 1024
 export const externalPublishCloneMaxResponseBytes = 20 * 1024 * 1024
 /** Bytes read past the clone limit to finish listing tracked file sizes. */
 const cloneSizeScanMaxBytes = 128 * 1024 * 1024
-const largestFileHintCount = 6
+const largestFileHintCount = 5
 
 export type ExternalPublishCloneResult = {
 	workspace: RepoPublishWorkspace

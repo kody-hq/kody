@@ -18,6 +18,8 @@ const appTablesWithSeparateLifecycles = [
 	'file_transfer_attempts',
 	'follow_push_pending',
 	'grant_permissions',
+	// Release history cascades on package deletion and clears on transfer.
+	'package_app_asset_releases',
 	'package_app_capability_allowances',
 	'package_preview_revisions',
 	'package_preview_runs',

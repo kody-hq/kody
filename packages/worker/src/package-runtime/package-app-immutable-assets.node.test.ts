@@ -29,6 +29,7 @@ const snapshotKey = (commit: string) =>
 
 function fixture(
 	input: {
+		assetsDigest?: string
 		files?: Record<string, string>
 		sourceRoot?: string
 		commits?: Array<string>
@@ -108,6 +109,7 @@ function fixture(
 				manifest: manifest(),
 				savedPackage: {
 					id: 'package',
+					assetsDigest: input.assetsDigest,
 					kodyId: 'assets',
 					sourceId: 'source',
 					publishedCommit: 'current',
@@ -127,6 +129,18 @@ function fixture(
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+test('anonymous requests cannot read current or historical private assets', async () => {
+	const { serve, all, loadSourceFiles } = fixture({
+		assetsDigest: 'a'.repeat(64),
+	})
+	for (const path of ['texture.png', 'chunks/old.123.js']) {
+		const response = await serve(path, true)
+		expect(response.status).toBe(404)
+	}
+	expect(all).not.toHaveBeenCalled()
+	expect(loadSourceFiles).not.toHaveBeenCalled()
+})
 
 test('only opted-in public assets skip Cookie variation, and signed-in stays private', async () => {
 	const { serve } = fixture({

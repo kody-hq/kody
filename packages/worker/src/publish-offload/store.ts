@@ -29,6 +29,8 @@ import type {
 export type { UploadedPublishBuildRef } from './types.ts'
 
 export type PublishBuildRow = {
+	assets_digest?: string | null
+	assets_sealed?: number
 	id: string
 	package_id: string
 	source_id: string
