@@ -51,6 +51,7 @@ import {
 import { captureInfraHiccup } from '#worker/infra-hiccup-sentry.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { isPublishComputeLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
+import { isRepoDisallowedPathMessage } from '#worker/repo/repo-session-caller-error.ts'
 import {
 	isRepoChecksFailedError,
 	repoChecksFailedCallerMessage,
@@ -261,6 +262,14 @@ export function toApiError(
 	},
 ): ApiError {
 	if (error instanceof ApiError) return error
+	if (
+		error instanceof Error &&
+		error.message.startsWith('Repo path "') &&
+		isRepoDisallowedPathMessage(error.message) &&
+		isMcpCallerError(error)
+	) {
+		return invalidRequest(error.message)
+	}
 	const packageNameError = getErrorCauseChain(error).find(
 		(entry) => entry instanceof PackageNameInputError,
 	)
