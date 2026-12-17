@@ -2,6 +2,7 @@ import * as Sentry from '@sentry/cloudflare'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as integrationAuthorization from '#mcp/capabilities/integrations/authorize-integration.ts'
+import * as repoSessionAuthorization from '#mcp/capabilities/repo/authorize-repo-session-package.ts'
 import * as integrationService from '#worker/integrations/service.ts'
 import { mintCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import {
@@ -13,6 +14,7 @@ import {
 import { handleOpenApiRequest } from '#worker/open-api/http-handler.ts'
 import { recordPreviewRun } from '#worker/package-previews/repo.ts'
 import * as packageOwner from '#worker/package-registry/package-owner.ts'
+import { resolveRepoWorkspacePath } from '#worker/repo/repo-session-tree.ts'
 import {
 	createOpenApiTestHarness as createApi,
 	openApiTestAppOrigin as appOrigin,
@@ -23,6 +25,56 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 afterEach(() => {
 	vi.restoreAllMocks()
 })
+
+test.each([
+	['tree', '.git'],
+	['file', '.git/config'],
+])(
+	'GET /v1/repo-sessions/:id/%s rejects %s without reporting to Sentry',
+	async (operation, path) => {
+		const captureException = vi.spyOn(Sentry, 'captureException')
+		const api = await createApi()
+		const token = await api.mint(['package:read'])
+		vi.spyOn(
+			repoSessionAuthorization,
+			'authorizeRepoSessionPackageRead',
+		).mockResolvedValue(null)
+		const validatePath = vi.fn(async ({ path }: { path: string }) => {
+			try {
+				return resolveRepoWorkspacePath(path, '/session')
+			} catch (error) {
+				if (!(error instanceof Error)) throw error
+				throw Object.assign(new Error(error.message), { name: error.name })
+			}
+		})
+		Object.assign(api.env, {
+			REPO_SESSION: {
+				idFromName: (name: string) => name,
+				get: () => ({ tree: validatePath, readFile: validatePath }),
+			},
+		})
+
+		expect(
+			await api.call(
+				'GET',
+				`/v1/repo-sessions/session-1/${operation}?path=${encodeURIComponent(path)}`,
+				{ token },
+			),
+		).toMatchObject({
+			status: 400,
+			body: {
+				error: {
+					code: 'invalid_request',
+					message: `Repo path "${path}" is not allowed for repo session paths: paths cannot contain ".git" segments.`,
+				},
+			},
+		})
+		expect(validatePath).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ path }),
+		)
+		expect(captureException).not.toHaveBeenCalled()
+	},
+)
 
 test.each([
 	['/v1/packages/git-remote', { name: '@other-scope/demo' }],
