@@ -7,7 +7,6 @@ import {
 	getFeatureFlagEvaluationsForUser,
 	getFeatureFlagsForUser,
 	isFeatureEnabled,
-	isFeatureGloballyEnabled,
 	listFeatureFlagsForAdmin,
 	setFeatureFlagGlobalState,
 	setFeatureFlagUserOverride,
@@ -368,9 +367,6 @@ test('global on/off and percentage rollout evaluation', async () => {
 
 	await setGlobal(db, true, { note: 'fully on' })
 	expect(await enabledFor(db, [1, null])).toEqual([true, true])
-	await expect(isFeatureGloballyEnabled(db, 'demo-indicator')).resolves.toBe(
-		true,
-	)
 
 	await setGlobal(db, true, { rolloutPercent: 50 })
 	expect(
@@ -380,9 +376,6 @@ test('global on/off and percentage rollout evaluation', async () => {
 			null,
 		]),
 	).toEqual([true, false, false])
-	await expect(isFeatureGloballyEnabled(db, 'demo-indicator')).resolves.toBe(
-		true,
-	)
 
 	const invalidInputs: Array<
 		[Partial<Parameters<typeof setFeatureFlagGlobalState>[1]>, RegExp]

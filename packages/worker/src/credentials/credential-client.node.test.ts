@@ -818,9 +818,12 @@ test('a need a republish added fails only that call in a trigger run, with an or
 		orgBinding: { org: { id: t.acmeId, slug: 'acme-clients' }, role: 'owner' },
 	})
 	const open = (key: string) =>
-		openCredentialClient(t.contextFor({ request: beaTrigger, packageId }), {
-			key,
-		})
+		openCredentialClient(
+			t.contextFor({ request: { ...beaTrigger }, packageId }),
+			{
+				key,
+			},
+		)
 	mockNeeds([{ key: 'mail', provider: 'resend' }])
 	await expect(open('mail')).resolves.toMatchObject({ name: 'resend-prod' })
 
@@ -1026,10 +1029,10 @@ test('a stored mapping stops applying when the need changes or is removed, and a
 	await expect(open()).rejects.toMatchObject({
 		body: { code: 'credential_unbound' },
 	})
-	// Removed need: the leftover row is ignored and the key auto-resolves.
+	// Removing the declaration also forbids opening the key.
 	mockNeeds([])
 	await expect(open()).rejects.toMatchObject({
-		body: { code: 'credential_ambiguous' },
+		body: { code: 'credential_need_undeclared' },
 	})
 
 	expect(
@@ -1483,6 +1486,9 @@ test('ownerCredentialForVisitors on a need grants no owner authority; the caller
 			],
 		]),
 	)
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+		...(await runNeeds).values(),
+	])
 	const asOwner = {
 		...t.contextFor({ request, packageId }),
 		runNeeds: () => runNeeds,

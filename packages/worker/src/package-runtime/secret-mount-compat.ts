@@ -2,7 +2,7 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type CredentialReferenceVia,
 	scanModuleCredentialReferences,
-} from '#worker/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
+} from '#worker/credentials/module-credential-references.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { listStaticDependentBundleArtifactRows } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
@@ -106,7 +106,6 @@ export async function bundledPackageSecretMountReads(
 	const aliases = new Set<string>()
 	let computed = false
 	await scanModuleCredentialReferences(files, () => ({
-		add: () => undefined,
 		named: (name, _kind, via) => {
 			if (mountReadVias.has(via)) aliases.add(name)
 		},

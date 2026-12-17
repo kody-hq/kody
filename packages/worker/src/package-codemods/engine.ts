@@ -5,10 +5,6 @@ import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
 import {
-	credentialNeedEnforcementScope,
-	selectCredentialNeedEnforcementScope,
-} from '#worker/credentials/credential-need-enforcement-scope.ts'
-import {
 	listSavedPackagesByUserId,
 	listSavedPackagesPage,
 } from '#worker/package-registry/repo.ts'
@@ -98,11 +94,6 @@ export type PackageCodemodRunFilters = {
 	 * with a fixed finding instead of processing.
 	 */
 	excludePackageIds?: Array<string>
-	/**
-	 * Keep the run to packages the credential-need enforcement can reach.
-	 * Reverts ignore it: they only touch items an earlier run applied.
-	 */
-	scope?: typeof credentialNeedEnforcementScope
 }
 
 type PackageCodemodItemStatus =
@@ -423,7 +414,6 @@ function normalizeFiltersJson(filters?: PackageCodemodRunFilters | null) {
 	if (excludePackageIds.length > 0) {
 		normalized.excludePackageIds = excludePackageIds
 	}
-	if (filters?.scope) normalized.scope = filters.scope
 	return JSON.stringify(normalized)
 }
 
@@ -447,9 +437,6 @@ function parseStoredFiltersJson(filtersJson: string): PackageCodemodRunFilters {
 			filters.excludePackageIds = record.excludePackageIds.filter(
 				(value): value is string => typeof value === 'string',
 			)
-		}
-		if (record.scope === credentialNeedEnforcementScope) {
-			filters.scope = credentialNeedEnforcementScope
 		}
 		return filters
 	} catch {
@@ -561,6 +548,15 @@ async function ensureRun(input: {
 				`Package codemod run "${input.runId}" revertOfRunId does not match the requested value.`,
 			)
 		}
+		if (
+			existing.mode !== 'revert' &&
+			(JSON.parse(existing.filtersJson) as { scope?: unknown } | null)
+				?.scope !== undefined
+		) {
+			throw new McpCallerError(
+				'This run uses a retired fleet filter. Start a new run with explicit filters.',
+			)
+		}
 		// Continuation steps may omit filters; the stored run is the source of
 		// truth. Only an explicit mismatched value is rejected, except that an
 		// operator may widen `excludePackageIds` to step past a package that
@@ -597,15 +593,6 @@ async function ensureRun(input: {
 		status: 'running',
 		revertOfRunId: input.revertOfRunId ?? null,
 	})
-}
-
-async function applyScopeFilter(
-	env: Env,
-	packages: Array<SavedPackageRecord>,
-	filters: PackageCodemodRunFilters | undefined,
-) {
-	if (filters?.scope !== credentialNeedEnforcementScope) return packages
-	return await selectCredentialNeedEnforcementScope(env.APP_DB, packages)
 }
 
 /**
@@ -646,12 +633,8 @@ async function listCandidatePackages(input: {
 			const ordered = (
 				await dropOwnersPendingDeletion(
 					input.env,
-					await applyScopeFilter(
-						input.env,
-						all.filter((savedPackage) =>
-							matchesFilters(savedPackage, input.filters),
-						),
-						input.filters,
+					all.filter((savedPackage) =>
+						matchesFilters(savedPackage, input.filters),
 					),
 				)
 			).sort((left, right) => compareBinaryIds(left.id, right.id))
@@ -690,12 +673,8 @@ async function listCandidatePackages(input: {
 				const matching = new Set(
 					await dropOwnersPendingDeletion(
 						input.env,
-						await applyScopeFilter(
-							input.env,
-							page.filter((savedPackage) =>
-								matchesFilters(savedPackage, input.filters),
-							),
-							input.filters,
+						page.filter((savedPackage) =>
+							matchesFilters(savedPackage, input.filters),
 						),
 					),
 				)

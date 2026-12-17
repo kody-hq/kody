@@ -63,19 +63,16 @@ it (`omitOversizedClientCredentialStampModules`). Server modules are scanned at
 any size, and the full findings walk still reads every module.
 
 A stamped package fills only the keys its `kody.credentials` closure declares
-(`credential-need-enforcement.ts`, enforced whenever a stamp is stored,
-independent of the `credential-need-enforcement` flag). So a credential use in a
-skipped module cannot widen access:
+(`credential-need-enforcement.ts`). So a credential use in a skipped module
+cannot widen access:
 
 - A skipped module is client code no server entry imports, so it never runs
   where a credential fills.
 - If one did run on the server, its key was never stamped or auto-declared, so
   the fill is refused with `credential_need_undeclared` instead of succeeding.
 
-`credential-stamp.node.test.ts` covers the first half: a credential call in an
-oversized client module stays out of the stamp, and the same module imported
-from the server entry is scanned and stamped. The existing stamped package tests
-in `credential-need-enforcement.node.test.ts` cover the refusal.
+The former scan tests covered the skipped modules. The enforcement tests in
+`credential-need-enforcement.node.test.ts` cover refusal at runtime.
 
 ## Per-module hash cache
 

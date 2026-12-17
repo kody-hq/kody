@@ -2,10 +2,6 @@ import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { isThrowawayIsolateResourceLimitError } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
 import { deleteStagedValue, putStagedJson } from './chunked-kv-staging.ts'
-import type {
-	LegacyCredentialPhaseFields,
-	LegacyCredentialPhaseRequest,
-} from './legacy-credential-check-phases.ts'
 import {
 	isRepoCheckStep,
 	repoCheckStepLabel,
@@ -64,7 +60,7 @@ export const isolatedBundleChunkConcurrency = 2
 /** Typecheck targets per throwaway isolate (see runChunkedTypecheck). */
 export const isolatedTypecheckChunkSize = 20
 
-type CurrentCheckPhaseRequest =
+export type IsolatedCheckPhaseRequest =
 	| {
 			phase: 'bundle-chunk'
 			stagingKey: string
@@ -78,10 +74,6 @@ type CurrentCheckPhaseRequest =
 			userId: string
 			typecheckTargets: Array<PackageTypecheckTarget>
 	  }
-
-export type IsolatedCheckPhaseRequest =
-	| CurrentCheckPhaseRequest
-	| LegacyCredentialPhaseRequest
 
 /**
  * Staged snapshots are user-owned content, so the staging key is namespaced
@@ -106,7 +98,7 @@ export type IsolatedCheckPhaseOutcome = {
 	message: string
 	/** Staging expired or missing: a Kody failure, not an authored one. */
 	failureOrigin?: 'platform'
-} & LegacyCredentialPhaseFields
+}
 
 type IsolatedCheckPhaseStub = {
 	runIsolatedCheckPhase(
@@ -119,11 +111,11 @@ export type IsolatedCheckPhaseRunner = {
 		userId: string
 		sourceFiles: Record<string, string>
 	}): Promise<string>
-	run(request: CurrentCheckPhaseRequest): Promise<IsolatedCheckPhaseOutcome>
+	run(request: IsolatedCheckPhaseRequest): Promise<IsolatedCheckPhaseOutcome>
 	discard(stagingKey: string): Promise<void>
 }
 
-function phaseStep(request: CurrentCheckPhaseRequest): RepoCheckStep {
+function phaseStep(request: IsolatedCheckPhaseRequest): RepoCheckStep {
 	switch (request.phase) {
 		case 'bundle-chunk':
 			return 'bundle'
@@ -136,7 +128,7 @@ function phaseStep(request: CurrentCheckPhaseRequest): RepoCheckStep {
 	}
 }
 
-function phaseLabel(request: CurrentCheckPhaseRequest) {
+function phaseLabel(request: IsolatedCheckPhaseRequest) {
 	switch (request.phase) {
 		case 'bundle-chunk':
 			return `Bundle validation for ${request.bundleTargets

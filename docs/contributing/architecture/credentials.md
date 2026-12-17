@@ -54,14 +54,6 @@ These paths exist only until their stated condition holds. Remove each in the
 change that makes the condition true
 ([cleanup after migrations](../cleanup-after-migrations.md)).
 
-- **Credential stamps.** Every publish stamps the declared credential needs,
-  including an empty list. A stamped package may use only its declared needs. A
-  package with no stamp keeps the legacy path, and the global
-  `credential-need-enforcement` flag stays off. The conversion tools
-  (`adminCredentialStampMigrate`, `adminCredentialStampBackfill`, package
-  codemods `0014-seal-credential-stamps` and `0015-convert-credential-stamps`,
-  and the holdout list) stay until every published package has a stamp, because
-  they are the only conversion path.
 - **Null placement.** A secret with no stored placement fills anywhere. The
   placement-origin and fill-placement observation code stays until every secret
   row has a stored placement.
@@ -689,22 +681,23 @@ author runs.
   acting person's own. "Own" means all three: the package is in the actor's
   personal org, it is not an unadopted community fork, and it is not
   internet-visible. Team-org packages, runs by Use collaborators, unadopted
-  forks, and every internet-visible package are limited. Ad hoc code (no stamp)
-  is never limited. A stamped run with no acting person is limited.
-- **What counts as declared.** The stamped package's needs closure. A
-  `kody.secretMounts` entry does not count; codemod 0013 declares mounted names
-  that placeholders fill. `{{secret:NAME}}` and `{{secret-basic:…}}` need a slot
-  keyed `NAME` with no kind or kind `secret`. `{{integration-token:NAME}}` needs
-  a slot keyed `NAME` with no kind or kind `oauth`. A vault ref
-  `{{secret/<provider>:<ref>}}` needs a slot keyed `<provider>` with no kind or
-  kind `secret`. Package- and session-scoped placeholders are bound to the
-  package already and always count. `credential(key)` / `credentials(key)` need
-  `key` in the calling package's own closure; another entry package in the same
-  run declaring it does not count. When the stored closure misses, a closure
-  recomputed from the package's imports is checked too, so a dependency that
-  declared a need after its dependent published still counts (imports resolve
-  only within the package's org, and the dependency's new need passed its own
-  owner's approval pause). `credential.named` is refused in a limited package.
+  forks, and every internet-visible package are limited. Ad hoc code (no package
+  ID) is never limited. A package run with no acting person is limited. A stored
+  credential stamp removes the author exemption too.
+- **What counts as declared.** The package's needs closure. A
+  `kody.secretMounts` entry does not declare a credential need.
+  `{{secret:NAME}}` and `{{secret-basic:…}}` need a slot keyed `NAME` with no
+  kind or kind `secret`. `{{integration-token:NAME}}` needs a slot keyed `NAME`
+  with no kind or kind `oauth`. A vault ref `{{secret/<provider>:<ref>}}` needs
+  a slot keyed `<provider>` with no kind or kind `secret`. Package- and
+  session-scoped placeholders are bound to the package already and always count.
+  `credential(key)` / `credentials(key)` need `key` in the calling package's own
+  closure; another entry package in the same run declaring it does not count.
+  When the stored closure misses, a closure recomputed from the package's
+  imports is checked too, so a dependency that declared a need after its
+  dependent published still counts (imports resolve only within the package's
+  org, and the dependency's new need passed its own owner's approval pause).
+  `credential.named` is refused in a limited package.
 - **Failure.** An undeclared use fails that fetch or call with
   `credential_need_undeclared`, naming the package by its registry name and the
   key to add. The undeclared credential is never resolved. As with a missing
@@ -715,11 +708,6 @@ author runs.
   publish pause are unchanged. Helpers that resolve a name outside the fetch
   gateway (`secretJwtSign`, `integrationTokenRefresh`, `kody.mcp`, and a webhook
   `secretName`) are not limited yet.
-- **Rollout.** The check sits behind the global `credential-need-enforcement`
-  flag, off by default. Codemod `0013-declare-credential-needs` declares what
-  published packages already use. The flag turns on only after a rescan with
-  `scope: 'credential-need-enforcement'` is clean. A package the codemod cannot
-  convert is reported instead of being enforced.
 - **Self-publish.** An agent's `packageUpdate` (`internet_visible: true`) or the
   settings toggle goes public without the owner's click when the resolved
   capability set is empty (nothing to approve), the package and its whole
@@ -727,8 +715,8 @@ author runs.
   security audit with verdict `pass` is recorded for that version. It is
   recorded as the `package.went_public.self_publish` org audit event. The
   credential door then refuses every credential to that package, by any helper,
-  until the owner approves going public again — so this does not wait on the
-  enforcement flag. Agents cannot self-approve a non-empty capability set. See
+  until the owner approves going public again. Agents cannot self-approve a
+  non-empty capability set. See
   [internet-visible packages](../internet-visible-packages.md#self-publish).
 
 ### Amendment 2026-10-16: owner credentials for app visitors
@@ -778,18 +766,15 @@ that reads a shared database or sends email for every visitor had no way to.
 
 ### Amendment 2026-10-16: stamped packages fail closed
 
-Kent approved this on 2026-10-16
-([#3836](https://github.com/kentcdodds/kody/issues/3836)). Phase 2 left
-published packages that cannot be sealed. Those packages keep running. Turning
-on the global `credential-need-enforcement` flag would limit them too, so the
-flag stays off.
+Every publish records a credential stamp from the manifest, including when
+`kody.credentials` is empty. Publish does not scan source to infer needs.
 
 - **Who is limited.** A package whose current published commit has a stored
   credential stamp (`credential-stamp.json` next to the published artifact). The
   limit applies to every run of that package, including its author's. Ad hoc
   code and packages with no stamp are not limited by this rule. A stored blob
   that is not a valid stamp fail-closes (treated as stamped). A missing blob
-  stays on the legacy path.
+  does not remove the unstamped author exemption.
 - **What counts as declared.** The same needs closure as the 2026-10-15
   amendment: the package's `kody.credentials` slots, including needs its imports
   declare. A use the stored closure misses is checked again against a closure
@@ -804,12 +789,12 @@ flag stays off.
   picks (including webhook 401 refresh), and id-based credential-client uses
   that already passed the key check, stay on the legacy access path so live
   webhooks and declared client uses keep working.
-- **Unstamped packages.** Unchanged: implicit user-secret read, author
-  exemption, and the global flag (off). Owners convert by republishing through
-  the publish gate. There is no forced migration and no owner email.
-- **Flag.** Do not flip `credential-need-enforcement` to mean "phase 3 is on".
-  Stamped packages are enforced because a stamp is stored, not because the flag
-  changed.
+- **Unstamped packages.** The declaration check applies to team-org packages,
+  Use collaborators' runs, unadopted community forks, and internet-visible
+  packages. Only the author's own non-internet-visible personal-org package
+  stays exempt, and only if it is not an unadopted fork. Its implicit
+  user-secret read is unchanged. The check is always on for limited packages.
+  Older packages get a stamp on their next publish.
 
 ### Amendment 2026-10-17: per-credential fill placement
 
@@ -1256,23 +1241,13 @@ A sealed refresh token saved that way goes only to the sealed token's save
 hosts, like a sealed token saved as a Key (2026-10-28), and package code still
 cannot save one.
 
-### Amendment 2026-11-27: prefix needs for the enforcement rollout
-
-A `prefix: true` credential need covers account names such as `google-work`
-without listing each one. Codemod `0013` adds prefixes it can trace to literals
-and reports names it cannot bound.
-
-Kent decided on 2026-11-27 to get `credential-need-enforcement` ready without
-breaking packages, migrating them for their owners where possible. A scan found
-249 packages the flag would break, most of them wrappers that take an account
-name at run time under the `<provider>` / `<provider>-<purpose>` convention
-(`google`, `google-work`). An exact key list cannot cover those.
+### Amendment 2026-11-27: prefix credential needs
 
 A need may set `prefix: true`. It then also covers a name that is its key, one
 hyphen, then a non-empty purpose, where the whole name is a valid slot name. It
 applies to uses that name a credential: fetch-gateway placeholders,
 `createAuthenticatedFetch`, `integrationTokenRefresh`, and the resolved name of
-a secret mount, for stamped packages and under the flag alike. Among slots whose
+a secret mount, for stamped and unstamped packages alike. Among slots whose
 `kind` can fill the use,
 [an exact key wins, then the longest matching prefix](../../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts).
 `prefix: true` is valid with no `kind`, or with `secret` or `oauth`. The
@@ -1283,13 +1258,4 @@ trigger that gate.
 
 [`credential(key)` and vault providers do not match by prefix](../../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts):
 `credential(key)` uses the need's own mapping, and vault providers use the
-provider's exact ID or bound package. The
-[stamp check](../../../packages/worker/src/credentials/credential-stamp.node.test.ts)
-still rejects non-literal names in stamp-checked calls such as
-`createAuthenticatedFetch`.
-
-Codemod `0013` declares prefix slots and literal defaults it can trace in a
-package's source, and no longer reports `typeof credential` in a type. It still
-reports a package when some value the name can take is not bounded by those
-slots, such as an override nothing checks. The flag stays off; it is turned on
-only after a scoped rescan comes back clean.
+provider's exact ID or bound package.

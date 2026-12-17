@@ -12,6 +12,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { mockNeeds } from '#worker/test-support/credential-client-fixtures.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -60,6 +61,7 @@ function userSecret(
 }
 
 test('local CapabilityProxy package stamp does not skip secret:use / integration:use', async () => {
+	mockNeeds([{ key: 'orgEcho' }, { key: 'orgGoogle', kind: 'oauth' }])
 	const db = await createOrgDb()
 	const ownerStableId = testStableUserIdFromEmail('owner-a@example.com')
 	const ownerId = ownerIdFromStored(ownerStableId)
