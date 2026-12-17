@@ -482,11 +482,15 @@ its `cwd` and a temp folder writable, no network, no credentials. Widen it with
 }
 ```
 
-The sandbox protects the program and fixed script paths in `exec`, including
-relative paths like `./tools/build.js`. A read-only folder inside a writable
-folder stays protected even if someone deletes it before the run. Linux refuses
-the run if it cannot mount a protected path read-only. It also hides host
-runtime sockets under `/run`, `/var/run` and `XDG_RUNTIME_DIR`.
+The sandbox protects the program and recognizes direct script arguments like
+`node ./tools/build.js` and `sh ./build.sh`. Other arguments can be writable
+files. Keep scripts loaded through wrappers, inline code or custom interpreters
+outside writable folders.
+
+A read-only folder inside a writable folder stays protected even if someone
+deletes it before the run. Linux refuses the run if it cannot mount a protected
+path read-only. It also hides host runtime sockets under `/run`, `/var/run` and
+`XDG_RUNTIME_DIR`.
 
 - `network`: `"none"` (default), `"all"`, or host names (`"*.example.com"` for
   subdomains, `"host:8443"` for a port other than 80 and 443). Host names go

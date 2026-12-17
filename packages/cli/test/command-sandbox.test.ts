@@ -815,11 +815,11 @@ test(
 		const bin = join(cwd, 'bin')
 		mkdirSync(bin)
 		const script =
-			'echo changed > bin/tool.sh 2>/dev/null; echo write=$?; mv bin moved 2>/dev/null; echo rename=$?; echo ok > sibling'
+			'set +e; echo changed > bin/tool.sh 2>/dev/null; echo write=$?; mv bin moved 2>/dev/null; echo rename=$?; echo ok > sibling'
 		writeFileSync(join(bin, 'tool.sh'), script)
 		const definition = parseMachineCommandDefinition({
 			name: 'tool',
-			exec: ['/bin/sh', './bin/tool.sh'],
+			exec: ['/bin/sh', '-e', './bin/tool.sh'],
 			args: [[]],
 			cwd,
 		})
@@ -855,6 +855,86 @@ test(
 				sandboxedRun({ hostMounts: () => fs.mounts }).run,
 			)
 			assert.match(result.stdout, /create=[1-9]/)
+		}
+	},
+)
+
+test(
+	'fixed data operands stay writable on repeated runs',
+	macOnly,
+	async () => {
+		const cwd = scratch('kody-sbx-cp-')
+		const definition = parseMachineCommandDefinition({
+			name: 'copy',
+			exec: ['/bin/cp', 'input.txt', './output.txt'],
+			args: [[]],
+			cwd,
+		})
+		const { commands } = commandsWith([definition])
+		for (const data of ['first', 'second']) {
+			writeFileSync(join(cwd, 'input.txt'), data)
+			await commands.run({ capability: 'copy' }, sandboxedRun().run)
+			assert.equal(readFileSync(join(cwd, 'output.txt'), 'utf8'), data)
+		}
+	},
+)
+
+test(
+	'stale read-only restrictions below a file preserve unrelated mounts',
+	posixOnly,
+	async () => {
+		const { effectiveFs } =
+			await import('../src/execution-context/fs-access.js')
+		const cwd = scratch('kody-sbx-stale-')
+		writeFileSync(join(cwd, 'file'), '')
+		const roots = [cwd, scratch('kody-sbx-valid-')].map((path) => ({
+			path,
+			mode: 'rw' as const,
+		}))
+		const stale = { path: join(cwd, 'file', 'child'), mode: 'ro' as const }
+		for (const [grant, policy] of [
+			[roots, [...roots, stale]],
+			[[...roots, stale], roots],
+		] as const) {
+			const { mounts } = await effectiveFs(grant, policy)
+			assert.deepEqual(
+				mounts
+					.map(({ path, mode }) => ({ path, mode }))
+					.sort((a, b) => a.path.localeCompare(b.path)),
+				[...roots, stale].sort((a, b) => a.path.localeCompare(b.path)),
+			)
+		}
+	},
+)
+
+test(
+	'Linux restores only the resolver file after hiding runtime sockets',
+	posixOnly,
+	() => {
+		const runtime = scratch('kody-sbx-runtime-')
+		const resolverPath = join(runtime, 'resolv.conf')
+		writeFileSync(resolverPath, 'nameserver 127.0.0.53')
+		const previous = process.env.XDG_RUNTIME_DIR
+		try {
+			process.env.XDG_RUNTIME_DIR = runtime
+			const args = bubblewrapArgs(
+				plan({
+					kind: 'bubblewrap',
+					network: { mode: 'all' },
+					gitReadOnlyUnder: [],
+				}),
+				{ cwd: '/work/project', resolverPath },
+			)
+			const command = args.join(' ')
+			assert.ok(command.includes('--tmpfs ' + runtime))
+			assert.ok(
+				command.indexOf('--ro-bind ' + resolverPath + ' ' + resolverPath) >
+					command.indexOf('--tmpfs ' + runtime),
+			)
+			assert.ok(!command.includes('--ro-bind ' + runtime + ' '))
+		} finally {
+			if (previous === undefined) delete process.env.XDG_RUNTIME_DIR
+			else process.env.XDG_RUNTIME_DIR = previous
 		}
 	},
 )

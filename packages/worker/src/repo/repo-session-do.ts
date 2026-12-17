@@ -3973,7 +3973,11 @@ class RepoSessionBase extends DurableObject<Env> {
 		await putStagedJson({
 			kv: this.env.BUNDLE_ARTIFACTS_KV,
 			key: stagingKey,
-			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			value: {
+				sourceFiles,
+				buildId: input.buildId,
+				publishedCommit: input.publishedCommit,
+			},
 			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
 		})
 		return { ok: true, stagingKey, targets: verified.targets }
@@ -3982,9 +3986,9 @@ class RepoSessionBase extends DurableObject<Env> {
 	/**
 	 * Pure-compute entrypoint for one batch of an uploaded build's commit,
 	 * invoked on a throwaway Durable Object id like
-	 * `runIsolatedArtifactRebuild`. Targets already stored for this commit
-	 * (an earlier attempt of the same publish) are skipped, so a retry
-	 * resumes instead of starting over.
+	 * `runIsolatedArtifactRebuild`.
+	 * A retry may use a different approved builder for the same Git commit.
+	 * Write every target from this verified upload, even after a partial publish.
 	 */
 	async runIsolatedUploadedBuildPersist(
 		input: IsolatedUploadedBuildPersistRequest,
@@ -4014,15 +4018,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				results: failTargets(input.targets, message),
 			}
 		}
-		const { results, remaining } = await this.skipTargetsBuiltForCommit(input)
-		if (remaining.length === 0) {
-			return {
-				ok: true,
-				message: 'Uploaded build targets already stored for this commit.',
-				results,
-			}
-		}
+		const results: Array<IsolatedArtifactRebuildTargetResult> = []
 		const staged = await getStagedJson<{
+			buildId?: string
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
 		}>({
@@ -4031,11 +4029,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		})
 		if (
 			!staged?.sourceFiles ||
+			staged.buildId !== input.buildId ||
 			staged.publishedCommit !== input.publishedCommit
 		) {
 			const message =
-				'Uploaded build staging data expired or is missing; publish again to store the build.'
-			results.push(...failTargets(remaining, message))
+				'Uploaded build staging data is missing or belongs to another build. Publish again.'
+			results.push(...failTargets(input.targets, message))
 			return { ok: false, message, results }
 		}
 		const source = await this.resolvePublishSource({
@@ -4070,7 +4069,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			savedPackage,
 			publishedCommit: input.publishedCommit,
 			sourceFiles: staged.sourceFiles,
-			targets: remaining,
+			targets: input.targets,
 		})
 		if (!persisted.ok) {
 			if ('retrySmallerBatch' in persisted) {
@@ -4081,7 +4080,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					retrySmallerBatch: true,
 				}
 			}
-			results.push(...failTargets(remaining, persisted.message, true))
+			results.push(...failTargets(input.targets, persisted.message, true))
 			return { ok: false, message: persisted.message, results }
 		}
 		for (const outcome of persisted.results) {

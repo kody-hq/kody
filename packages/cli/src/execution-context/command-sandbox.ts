@@ -8,6 +8,7 @@ import {
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import {
+	basename,
 	delimiter,
 	dirname,
 	isAbsolute,
@@ -288,6 +289,61 @@ async function real(path: string) {
 	return await realpath(path).catch(() => normalize(path))
 }
 
+// Only an interpreter's script operand is code. Other fixed operands can
+// be writable data, even when they already exist from a previous run.
+function fixedPrograms(exec: ReadonlyArray<string>) {
+	const [command, ...args] = exec
+	if (!command) return []
+	const paths = [command]
+	const name = basename(command)
+	if (
+		!/^(?:node(?:js)?|tsx|ts-node|deno|bun|python(?:[0-9.]+)?|ruby|perl|php|lua|bash|dash|sh|zsh|ksh|fish)$/.test(
+			name,
+		)
+	)
+		return paths
+	const shell = /^(?:bash|dash|sh|zsh|ksh|fish)$/.test(name)
+	const node = /^(?:node(?:js)?|tsx|ts-node|bun|deno)$/.test(name)
+	let options = true
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i]!
+		if (options && arg === '--') {
+			options = false
+			continue
+		}
+		if (
+			options &&
+			(arg === '-' ||
+				(shell && /^-[a-zA-Z]*c/.test(arg)) ||
+				(name.startsWith('python') && (arg === '-c' || arg === '-m')) ||
+				(node && ['-e', '-p', '--eval', '--print'].includes(arg)) ||
+				(!shell && arg === '-e'))
+		)
+			break
+		if (
+			options &&
+			node &&
+			[
+				'-r',
+				'--require',
+				'--loader',
+				'--import',
+				'--experimental-loader',
+			].includes(arg)
+		) {
+			const preload = args[++i]
+			if (preload) paths.push(preload)
+			continue
+		}
+		if (options && arg.startsWith('-')) continue
+		if (options && (name === 'deno' || name === 'bun') && arg === 'run')
+			continue
+		paths.push(arg)
+		break
+	}
+	return paths
+}
+
 function envPath(path: string | undefined, cwd: string) {
 	return (path ?? '/usr/bin:/bin')
 		.split(delimiter)
@@ -366,7 +422,9 @@ export async function planSandbox(input: {
 		(input.declaration.read ?? []).map((path) => expandHome(path, home)),
 	)
 	const programs = new Set<string>()
-	for (const [index, word] of (input.programPaths ?? []).entries()) {
+	for (const [index, word] of fixedPrograms(
+		input.programPaths ?? [],
+	).entries()) {
 		if (isAbsolute(word)) {
 			programs.add(word)
 			continue
@@ -383,14 +441,7 @@ export async function planSandbox(input: {
 			continue
 		}
 		// Interpret a fixed relative file against the command's cwd, never the daemon's.
-		const candidate = resolve(input.cwd, word)
-		if (
-			index === 0 ||
-			word.startsWith('./') ||
-			word.startsWith('../') ||
-			statSync(candidate, { throwIfNoEntry: false })?.isFile()
-		)
-			programs.add(candidate)
+		programs.add(resolve(input.cwd, word))
 	}
 	const readOnly = await bothSpellings([
 		...persistencePaths(home, platform),
@@ -532,7 +583,11 @@ function protectedParents(plan: SandboxPlan) {
 /** bubblewrap arguments up to (not including) `--` and the program. */
 export function bubblewrapArgs(
 	plan: SandboxPlan,
-	options: { cwd: string; exists?: (path: string) => 'dir' | 'file' | null },
+	options: {
+		cwd: string
+		resolverPath?: string
+		exists?: (path: string) => 'dir' | 'file' | null
+	},
 ) {
 	if (plan.network.mode === 'allowlist') {
 		throw new SandboxError(
@@ -628,6 +683,19 @@ export function bubblewrapArgs(
 		if (!isWithin(runtime, '/run', 'linux')) runtimeDirs.add(runtime)
 	}
 	for (const dir of runtimeDirs) args.push('--tmpfs', dir)
+	// systemd-resolved often keeps resolv.conf under /run. Restore only
+	// the regular file, never the directory containing its control sockets.
+	if (plan.network.mode === 'all') {
+		const resolver = options.resolverPath ?? '/etc/resolv.conf'
+		if (existsSync(resolver)) {
+			const target = realpathSync(resolver)
+			if (
+				statSync(target).isFile() &&
+				[...runtimeDirs].some((dir) => isWithin(target, dir, 'linux'))
+			)
+				args.push('--ro-bind', target, target)
+		}
+	}
 	// A new network namespace has its own loopback.
 	if (plan.network.mode === 'none') args.push('--unshare-net')
 	args.push('--chdir', options.cwd)
