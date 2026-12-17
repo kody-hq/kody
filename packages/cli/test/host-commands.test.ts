@@ -476,7 +476,7 @@ test(
 		)
 		writeFileSync(
 			join(dir, 'kody-tool.cmd'),
-			'@echo off\r\necho [%~1] [%~2]\r\n',
+			`@echo off\r\n"${process.execPath}" -e "console.log(process.argv.slice(1).map((a) => '[' + a + ']').join(' '))" %*\r\n`,
 		)
 		const { commands } = enabledCommands()
 		const { run } = runContext()

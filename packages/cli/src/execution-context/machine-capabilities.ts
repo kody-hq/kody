@@ -47,9 +47,15 @@ const maxSummaryJsonLength = 4096
 const disallowedControlChars = /[\r\n\0]/
 const safeWindowsBatchArg = /^[A-Za-z0-9._/\\:=@+,-]+$/
 
+function isUsableShape(shape: ReadonlyArray<MachineArgRule>) {
+	return shape.every(
+		(rule) => typeof rule !== 'string' || !disallowedControlChars.test(rule),
+	)
+}
+
 function commandSummary(command: MachineCommandDefinition) {
 	return {
-		args: command.args,
+		args: command.args.filter(isUsableShape),
 		background: command.background,
 		timeoutMs: command.timeoutMs,
 	}
@@ -160,8 +166,7 @@ export function parseMachineCommandDefinition(
 			(part) =>
 				typeof part === 'string' &&
 				part.length > 0 &&
-				part.length <= maxArgLength &&
-				!disallowedControlChars.test(part),
+				part.length <= maxArgLength,
 		)
 	) {
 		invalid(

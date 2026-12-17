@@ -145,25 +145,29 @@ test('a named command refuses CR, LF and NUL in arguments and executable paths',
 	const definition = parseMachineCommandDefinition({
 		name: 'anyarg',
 		exec: ['/usr/bin/echo'],
-		args: [[{ pattern: '[\\s\\S]+' }]],
+		args: [[{ pattern: '[\\s\\S]+' }], ['ok'], ['bad\nword']],
 	})
+	// Unusable exact-word shapes with control chars are omitted from advertised summaries.
+	const [advertised] = advertisedMachineCapabilities({
+		commands: [definition],
+		lan: [],
+	})
+	assert.deepEqual(advertised?.summary.args, [
+		[{ pattern: '[\\s\\S]+' }],
+		['ok'],
+	])
 	for (const bad of ['a\rb', 'a\nb', 'a\0b']) {
 		const error = refusal(() => resolveMachineCommand(definition, [bad]))
 		assert.equal(error.code, 'machine_command_args_refused')
 		assert.match(error.message, /CR, LF or NUL/)
-		const parseError = refusal(() =>
-			parseMachineCommandDefinition({
-				name: 'badexec',
-				exec: [`/usr/bin/tool${bad}`],
-				args: [[]],
-			}),
-		)
-		assert.equal(parseError.code, 'machine_capability_invalid')
-		const directError = refusal(() =>
-			resolveMachineCommand({ ...definition, exec: [`/usr/bin/tool${bad}`] }, [
-				'ok',
-			]),
-		)
+		// Existing policy definitions still parse so unrelated commands stay usable,
+		// while resolveMachineCommand refuses running them.
+		const parsed = parseMachineCommandDefinition({
+			name: 'badexec',
+			exec: [`/usr/bin/tool${bad}`],
+			args: [[]],
+		})
+		const directError = refusal(() => resolveMachineCommand(parsed, []))
 		assert.equal(directError.code, 'machine_capability_invalid')
 	}
 })
