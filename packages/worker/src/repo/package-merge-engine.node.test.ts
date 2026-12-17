@@ -803,3 +803,37 @@ test('reconciles without republishing when default branch and release already se
 	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
 	expect(mockModule.refs.has('refs/heads/kody/merge/mr-1')).toBe(false)
 })
+
+test('deletePackageSourceBranch reports keptNewerCommits when topic ref advances before pre-push', async () => {
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	mockModule.pushPackageRef.mockImplementationOnce(
+		async (input: {
+			ref: string
+			remoteRef?: string
+			delete?: boolean
+			onPrePush?: (input: {
+				remoteRef: { ref: string; oid: string }
+			}) => boolean | Promise<boolean>
+		}) => {
+			mockModule.refs.set('refs/heads/agent/change', 'head-2')
+			const ref = input.remoteRef ?? `refs/heads/${input.ref}`
+			const oid = mockModule.refs.get(ref) ?? '0'.repeat(40)
+			if (
+				input.onPrePush &&
+				!(await input.onPrePush({ remoteRef: { ref, oid } }))
+			) {
+				throw new Error('Push canceled by pre-push callback.')
+			}
+			mockModule.refs.delete(ref)
+		},
+	)
+	const result = await deletePackageSourceBranch({
+		env: { APP_DB: {} } as Env,
+		sourceId: 'source-1',
+		ownerUserId: 'org-1',
+		branch: 'agent/change',
+		expectedOid: 'head-1',
+	})
+	expect(result).toEqual({ keptNewerCommits: true })
+	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
+})

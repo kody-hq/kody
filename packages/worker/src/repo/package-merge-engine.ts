@@ -114,6 +114,7 @@ export async function deletePackageSourceBranch(input: {
 	if (input.expectedOid && existing.oid !== input.expectedOid) {
 		return { keptNewerCommits: true }
 	}
+	let deletionSkipped = false
 	let keptNewerCommits = false
 	await withDeadline(
 		{ label: 'git.clone', timeoutMs: outboundTimeoutMs.git },
@@ -131,31 +132,36 @@ export async function deletePackageSourceBranch(input: {
 				},
 			}),
 	)
-	await withDeadline(
-		{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
-		() =>
-			git.push({
-				fs,
-				http,
-				dir: workspace.dir,
-				remote: 'origin',
-				ref: info.defaultBranch || 'main',
-				remoteRef,
-				delete: true,
-				...(input.expectedOid
-					? {
-							onPrePush({ remoteRef: liveRef }) {
-								if (liveRef.oid === input.expectedOid) return true
-								keptNewerCommits = liveRef.oid !== '0'.repeat(40)
-								return false
-							},
-						}
-					: {}),
-				onAuth() {
-					return auth
-				},
-			}),
-	)
+	try {
+		await withDeadline(
+			{ label: 'git.push', timeoutMs: outboundTimeoutMs.git },
+			() =>
+				git.push({
+					fs,
+					http,
+					dir: workspace.dir,
+					remote: 'origin',
+					ref: info.defaultBranch || 'main',
+					remoteRef,
+					delete: true,
+					...(input.expectedOid
+						? {
+								onPrePush({ remoteRef: liveRef }) {
+									if (liveRef.oid === input.expectedOid) return true
+									deletionSkipped = true
+									keptNewerCommits = liveRef.oid !== '0'.repeat(40)
+									return false
+								},
+							}
+						: {}),
+					onAuth() {
+						return auth
+					},
+				}),
+		)
+	} catch (error) {
+		if (!deletionSkipped) throw error
+	}
 	return { keptNewerCommits }
 }
 
