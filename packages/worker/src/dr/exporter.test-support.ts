@@ -103,12 +103,15 @@ export function createMemoryS3() {
 			const bytes = objects.get(key)?.bytes
 			return bytes ? new Blob([new Uint8Array(bytes)]).stream() : null
 		},
-		async putStream(key, body, _length, _sha256, options) {
-			await client.put(
-				key,
-				new Uint8Array(await new Response(body()).arrayBuffer()),
-				options,
-			)
+		async putStream(key, body, length, sha256, options) {
+			const bytes = new Uint8Array(await new Response(body()).arrayBuffer())
+			if (bytes.byteLength !== length) {
+				throw new Error(`Streamed length mismatch for ${key}`)
+			}
+			if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+				throw new Error(`Streamed SHA-256 mismatch for ${key}`)
+			}
+			await client.put(key, bytes, options)
 		},
 		async put(key, body, options: DrBackupS3PutOptions = {}) {
 			const existing = objects.get(key)

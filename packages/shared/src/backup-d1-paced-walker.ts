@@ -37,6 +37,7 @@ import {
 import { isRetryableD1StorageUnavailabilityError } from './d1-retry.ts'
 import { maxD1BoundParameters } from './chunk.ts'
 import { quoteSqlIdentifier } from './sql-literals.ts'
+import { utf8ByteLength } from './backup-restore-safety.ts'
 
 export type PacedD1QueryMeta = {
 	duration?: number
@@ -526,7 +527,7 @@ export async function walkPacedD1Table(
 		const line = formatPacedD1DeleteLine(k)
 		await input.writer.appendData(line)
 		deletes++
-		bytesOut += line.length
+		bytesOut += utf8ByteLength(line)
 		// The deleted key precedes the next live row in both input streams.
 		advanceCursor(k)
 		await checkpoint('delete')
