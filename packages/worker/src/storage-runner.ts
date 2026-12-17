@@ -213,7 +213,16 @@ async function withStorageEstimateReadTimeout<T>(
 	}
 }
 
-export type StorageRunnerTransferStub = {
+export type StorageRunnerTransferStub = Pick<
+	StorageRunner,
+	| 'holdForOrgTransfer'
+	| 'verifyOrgTransferHold'
+	| 'inspectOrgTransferStorage'
+	| 'readOrgTransferPage'
+	| 'hashOrgTransferPage'
+	| 'writeOrgTransferPage'
+	| 'finishOrgTransferHold'
+> & {
 	purgePreviewStorage: () => Promise<{ purged: boolean }>
 	isEmptyForTransfer: () => Promise<boolean>
 	countKvEntriesForTransfer: () => Promise<number>

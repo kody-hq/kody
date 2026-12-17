@@ -153,7 +153,9 @@ async function getRemote(
 ) {
 	const result = await getGitRemoteCapability.handler(args, {
 		env: {
-			APP_DB: {},
+			APP_DB: {
+				prepare: () => ({ bind: () => ({ first: async () => null }) }),
+			},
 			COOKIE_SECRET: 'cookie-secret-for-package-git-remote-tests',
 			BUNDLE_ARTIFACTS_KV: {
 				async get(_key: string, type?: 'text' | 'json') {

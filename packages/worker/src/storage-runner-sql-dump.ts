@@ -1,3 +1,5 @@
+export const orgTransferSqlRowsPerPage = 4
+
 /**
  * Copy a StorageRunner's SQL tables (package `packageStorage().sql(...)`
  * data) between Durable Objects. KV entries already move through
@@ -55,6 +57,34 @@ const schemaObjectOrder: Record<StorageSqlSchemaObject['type'], number> = {
 
 const maxRowsPageSize = 500
 const promotionBatchSize = 8
+const sqlTextEncoder = new TextEncoder()
+
+function boundRows(
+	records: Array<Record<string, StorageSqlValue>>,
+	pageSize: number,
+	maxBytes: number | undefined,
+) {
+	const page = records.slice(0, pageSize)
+	if (maxBytes === undefined) return page
+	let totalBytes = 0
+	for (const [index, record] of page.entries()) {
+		const bytes = Object.values(record).reduce<number>(
+			(sum, value) =>
+				sum +
+				(typeof value === 'string'
+					? sqlTextEncoder.encode(value).byteLength
+					: value instanceof ArrayBuffer
+						? value.byteLength
+						: 8),
+			0,
+		)
+		if (totalBytes + bytes > maxBytes) {
+			return page.slice(0, Math.max(1, index))
+		}
+		totalBytes += bytes
+	}
+	return page
+}
 
 function quoteIdentifier(name: string) {
 	return `"${name.replaceAll('"', '""')}"`
@@ -253,7 +283,12 @@ export function exportStorageSqlSchema(
  */
 export function readStorageSqlRowsPage(
 	exec: StorageSqlExec,
-	input: { table: string; cursor: number | null; pageSize?: number },
+	input: {
+		table: string
+		cursor: number | null
+		pageSize?: number
+		maxBytes?: number
+	},
 ): StorageSqlRowsPage {
 	const plan = requireTablePlan(exec, input.table)
 	const pageSize = Math.min(
@@ -270,14 +305,14 @@ export function readStorageSqlRowsPage(
 			pageSize + 1,
 			offset,
 		).toArray()
-		const page = records.slice(0, pageSize)
+		const page = boundRows(records, pageSize, input.maxBytes)
 		return {
 			columns,
 			rows: page.map((record) =>
 				columns.map((column) => record[column] ?? null),
 			),
 			rowids: null,
-			nextCursor: records.length > pageSize ? offset + pageSize : null,
+			nextCursor: records.length > page.length ? offset + page.length : null,
 		}
 	}
 	const rowid = plan.rowidName
@@ -290,14 +325,15 @@ export function readStorageSqlRowsPage(
 					input.cursor,
 					pageSize + 1,
 				).toArray()
-	const page = records.slice(0, pageSize)
+	const page = boundRows(records, pageSize, input.maxBytes)
 	const rowids = page.map((record) => Number(record[plan.rowidAlias]))
 	const last = rowids.at(-1)
 	return {
 		columns,
 		rows: page.map((record) => columns.map((column) => record[column] ?? null)),
 		rowids,
-		nextCursor: records.length > pageSize && last !== undefined ? last : null,
+		nextCursor:
+			records.length > page.length && last !== undefined ? last : null,
 	}
 }
 

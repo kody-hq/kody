@@ -804,6 +804,7 @@ type PackageTransferInput = {
 	applyGate?: () => Promise<Array<OrgTransferFinding>>
 	beforeCommit?: OrgTransferScope['beforeCommit']
 	addCutoverStatements?: (now: string) => Array<D1PreparedStatement>
+	storageApply?: Parameters<typeof runOrgResourceTransfer>[0]['storageApply']
 	/** The package_transfers record id; the apply workflow passes its instance id. */
 	transferId?: string
 	background?: {
@@ -872,6 +873,7 @@ async function runPackageTransferPlan(
 		planningSignal: signal,
 		timings,
 		deferStorageCheck: input.deferStorageCheck,
+		storageApply: input.storageApply,
 		scope: packageTransferScope({
 			env: input.env,
 			baseUrl: input.baseUrl,

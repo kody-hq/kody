@@ -6,6 +6,10 @@ import { sharedNpmModulePrefix } from './shared-npm-modules.ts'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import {
+	transferArtifactKey,
+	transferIdFromArtifactKey,
+} from './transfer-artifact-keys.ts'
+import {
 	putPublishedPayload,
 	readPublishedPayloadJson,
 } from './published-payload-kv.ts'
@@ -42,11 +46,18 @@ export function linkedArtifactSourceKvPrefix(sourceId: string) {
 	return `${linkedArtifactStorePrefix}:v${linkedArtifactStoreVersion}:${sourceId}:`
 }
 
-export function linkedArtifactCommitKvPrefix(input: {
-	sourceId: string
-	publishedCommit: string
-}) {
-	return `${linkedArtifactSourceKvPrefix(input.sourceId)}${input.publishedCommit}:`
+export function linkedArtifactCommitKvPrefix(
+	input: {
+		sourceId: string
+		publishedCommit: string
+	},
+	transferId?: string | null,
+) {
+	return transferArtifactKey(
+		`${linkedArtifactSourceKvPrefix(input.sourceId)}${input.publishedCommit}:`,
+		transferId,
+		64,
+	)
 }
 
 /**
@@ -149,6 +160,10 @@ export async function storeLinkedArtifactGroups(input: {
 	sourceId: string
 	publishedCommit: string
 	modules: StoredModules
+	transferId?: string
+	stage?: {
+		write?: (key: string, value: string) => Promise<void>
+	}
 }): Promise<{
 	modules: StoredModules
 	linkedArtifacts: Array<StoredLinkedArtifactReference>
@@ -168,7 +183,7 @@ export async function storeLinkedArtifactGroups(input: {
 	}
 	if (groups.size === 0)
 		return { modules: own, linkedArtifacts: [], linkedCharacters: 0 }
-	const keyPrefix = linkedArtifactCommitKvPrefix(input)
+	const keyPrefix = linkedArtifactCommitKvPrefix(input, input.transferId)
 	const storedGroups = await Promise.all(
 		[...groups].map(async ([prefix, entries]) => {
 			entries.sort(([left], [right]) =>
@@ -176,7 +191,9 @@ export async function storeLinkedArtifactGroups(input: {
 			)
 			const serialized = JSON.stringify(Object.fromEntries(entries))
 			const { sha256, chunked } = await linkedGroupIdentity(serialized)
-			await putOnce(input.kv, `${keyPrefix}${sha256}`, serialized, chunked)
+			const key = `${keyPrefix}${sha256}`
+			if (input.stage) await input.stage.write?.(key, serialized)
+			else await putOnce(input.kv, key, serialized, chunked)
 			return { reference: { prefix, sha256 }, characters: serialized.length }
 		}),
 	)
@@ -215,6 +232,8 @@ export async function restoreLinkedArtifactGroups(input: {
 	kv: KVNamespace
 	stored: unknown
 	diagnostics?: Pick<Console, 'warn' | 'info'>
+	transferId?: string
+	kvKey?: string
 }): Promise<unknown> {
 	const { stored } = input
 	if (!stored || typeof stored !== 'object') return stored
@@ -231,7 +250,10 @@ export async function restoreLinkedArtifactGroups(input: {
 	) {
 		return null
 	}
-	const keyPrefix = linkedArtifactCommitKvPrefix({ sourceId, publishedCommit })
+	const keyPrefix = linkedArtifactCommitKvPrefix(
+		{ sourceId, publishedCommit },
+		input.transferId ?? transferIdFromArtifactKey(input.kvKey),
+	)
 	const groups = await Promise.all(
 		references.map((reference) =>
 			readPublishedPayloadJson(input.kv, `${keyPrefix}${reference.sha256}`),

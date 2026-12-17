@@ -11,9 +11,11 @@ import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { persistPublishedBundleArtifact } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import {
 	buildPackageAppClientPointerKvKey,
+	buildPackageAppWorkerTemplateKvKey,
 	buildPublishedBundleArtifactKvKey,
 	buildPublishedSourceManifestSnapshotKvKey,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -770,6 +772,57 @@ test('evidence reports the app template runtime serves even without an identity 
 	expect(t.loader.get).not.toHaveBeenCalled()
 	expect(t.loader.load).not.toHaveBeenCalled()
 	expect(mocks.rebuild).not.toHaveBeenCalled()
+})
+
+test('evidence uses the committed transfer keys for the serving app and client pointer', async () => {
+	const t = createTest()
+	await seedOldPublish(t)
+	const transferId = 'artifact-evidence-transfer'
+	const identity = { sourceId, publishedCommit: oldCommit }
+	const canonicalTemplate = buildPackageAppWorkerTemplateKvKey(identity)
+	const templateKey = transferArtifactKey(canonicalTemplate, transferId)
+	const clientKey = transferArtifactKey(
+		buildPackageAppClientPointerKvKey(identity),
+		transferId,
+	)
+	await t.kv.put(templateKey, (await t.kv.get(canonicalTemplate))!)
+	await t.kv.delete(canonicalTemplate)
+	await t.kv.put(
+		transferArtifactKey(t.manifestSnapshotKey, transferId),
+		(await t.kv.get(t.manifestSnapshotKey))!,
+	)
+	await t.kv.put(
+		clientKey,
+		JSON.stringify({
+			version: 1,
+			...identity,
+			entryPoint: 'src/client.ts',
+			mainModule: 'client.js',
+		}),
+	)
+	t.sqlite
+		.prepare(`
+		INSERT INTO org_transfer_staging
+			(transfer_id, source_owner_id, target_owner_id, fingerprint, storage_ids_json, expires_at_ms, state)
+		VALUES (?, 'old-owner', ?, 'artifact-evidence', '[]', 1000, 'committed')
+	`)
+		.run(transferId, ownerId)
+	t.sqlite
+		.prepare('INSERT INTO org_transfer_artifact_publications VALUES (?, ?, ?)')
+		.run(sourceId, oldCommit, transferId)
+
+	const { targets } = await evidence(t)
+	expect(targets.find((target) => target.kind === 'app')).toMatchObject({
+		servedFrom: 'template',
+		template: { kvKey: templateKey, status: 'valid' },
+	})
+	expect(targets.find((target) => target.kind === 'app-client')).toMatchObject({
+		clientPointer: {
+			kvKey: clientKey,
+			status: 'valid',
+			mainModule: 'client.js',
+		},
+	})
 })
 
 test('evidence reads Wasm pointers and reports each binary without its bytes', async () => {

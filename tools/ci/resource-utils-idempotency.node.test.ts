@@ -8,6 +8,8 @@ import {
 	ensureR2BucketLifecycle,
 	listWithRetry,
 	isWranglerNotFoundOutput,
+	parseR2BucketCooldownWaitMs,
+	r2BucketCreateCooldownMaxWaitMs,
 	type runWrangler,
 	wranglerFailureLogLines,
 } from './resource-utils.ts'
@@ -244,6 +246,84 @@ test('ensureR2Bucket retries Cloudflare API flakes and accepts an already-create
 	).resolves.toEqual({ name: 'kody-email-blobs', created: false })
 	expect(run).toHaveBeenCalledTimes(2)
 	expect(delays).toEqual([2_000])
+})
+
+test('ensureR2Bucket waits reported cooldown (capped at 90s) and retries once on error code 10073', async () => {
+	consoleError.mockImplementation(() => {})
+	const cooldownOutput = (seconds: number) => ({
+		status: 1,
+		stdout: '',
+		stderr: `A request to the Cloudflare API (/accounts/acct/r2/buckets) failed.\n\n  Cannot create bucket '${r2Name}' because a bucket with that name was recently deleted. Please wait ${String(seconds)} seconds before trying again. [code: 10073]`,
+		errorMessage: '',
+	})
+
+	expect(parseR2BucketCooldownWaitMs(cooldownOutput(45).stderr)).toBe(45_000)
+	expect(parseR2BucketCooldownWaitMs(cooldownOutput(180).stderr)).toBe(
+		r2BucketCreateCooldownMaxWaitMs,
+	)
+	expect(parseR2BucketCooldownWaitMs(r2InternalError.stderr)).toBeNull()
+
+	const runOnceSuccess = vi
+		.fn<typeof runWrangler>()
+		.mockReturnValueOnce(cooldownOutput(35))
+		.mockReturnValueOnce(r2Found)
+	const delays1: Array<number> = []
+	await expect(
+		ensureR2Bucket({
+			...wranglerOnly,
+			name: r2Name,
+			dryRun: false,
+			run: (args, options) =>
+				args[2] === 'info' ? r2Missing : runOnceSuccess(args, options),
+			sleep: async (ms) => {
+				delays1.push(ms)
+			},
+		}),
+	).resolves.toEqual({ name: r2Name, created: true })
+	expect(runOnceSuccess).toHaveBeenCalledTimes(2)
+	expect(delays1).toEqual([35_000])
+
+	const runCappedSuccess = vi
+		.fn<typeof runWrangler>()
+		.mockReturnValueOnce(cooldownOutput(180))
+		.mockReturnValueOnce(r2Found)
+	const delays2: Array<number> = []
+	await expect(
+		ensureR2Bucket({
+			...wranglerOnly,
+			name: r2Name,
+			dryRun: false,
+			run: (args, options) =>
+				args[2] === 'info' ? r2Missing : runCappedSuccess(args, options),
+			sleep: async (ms) => {
+				delays2.push(ms)
+			},
+		}),
+	).resolves.toEqual({ name: r2Name, created: true })
+	expect(delays2).toEqual([90_000])
+
+	using exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+		throw new Error('process exited')
+	})
+	const runPersistentCooldown = vi
+		.fn<typeof runWrangler>()
+		.mockReturnValue(cooldownOutput(30))
+	const delays3: Array<number> = []
+	await expect(
+		ensureR2Bucket({
+			...wranglerOnly,
+			name: r2Name,
+			dryRun: false,
+			run: (args, options) =>
+				args[2] === 'info' ? r2Missing : runPersistentCooldown(args, options),
+			sleep: async (ms) => {
+				delays3.push(ms)
+			},
+		}),
+	).rejects.toThrow('process exited')
+	expect(exit).toHaveBeenCalledWith(1)
+	expect(runPersistentCooldown).toHaveBeenCalledTimes(2)
+	expect(delays3).toEqual([30_000])
 })
 
 function namespaceNotFound() {

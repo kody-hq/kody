@@ -21,6 +21,7 @@ import {
 	repairPackageJobRowPublishedCommit,
 	renewClaimedJobRow,
 	restoreJobRowsForUser,
+	rollbackJobRowOwner,
 	retryClaimedJobRow,
 	softDeleteJobRowsForUser,
 	sumJobRowsStorageBytesForUser,
@@ -204,9 +205,16 @@ export type JobsStore = {
 	transferJobsOwner(input: {
 		fromUserId: string
 		toUserId: string
-		jobs: Array<{ jobId: string; callerContextJson: string }>
+		jobs: Array<{
+			jobId: string
+			callerContextJson: string
+		}>
+		transferId?: string
 		updatedAt: string
 	}): Promise<{ transferred: number }>
+	rollbackJobOwner(
+		input: Omit<Parameters<typeof rollbackJobRowOwner>[0], 'db'>,
+	): Promise<void>
 }
 
 /** D1-backed {@link JobsStore} used by the jobs worker (and dev/test fallback). */
@@ -266,5 +274,6 @@ export function createD1JobsStore(db: D1Database): JobsStore {
 			softDeleteJobRowsForUser({ db, ...input }),
 		restoreJobsForUser: (input) => restoreJobRowsForUser({ db, ...input }),
 		transferJobsOwner: (input) => transferJobRowsOwner({ db, ...input }),
+		rollbackJobOwner: (input) => rollbackJobRowOwner({ db, ...input }),
 	}
 }

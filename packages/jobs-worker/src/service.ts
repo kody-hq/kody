@@ -248,13 +248,16 @@ export class JobsService
 		return jobsStore(this.env).restoreJobsForUser(input)
 	}
 
-	async transferJobsOwner(input: {
-		fromUserId: string
-		toUserId: string
-		jobs: Array<{ jobId: string; callerContextJson: string }>
-		updatedAt: string
-	}): Promise<{ transferred: number }> {
+	async transferJobsOwner(
+		input: Parameters<JobsServiceContract['transferJobsOwner']>[0],
+	) {
 		return jobsStore(this.env).transferJobsOwner(input)
+	}
+
+	async rollbackJobOwner(
+		input: Parameters<JobsServiceContract['rollbackJobOwner']>[0],
+	) {
+		return jobsStore(this.env).rollbackJobOwner(input)
 	}
 
 	async syncAlarm(input: {

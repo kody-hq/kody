@@ -4,6 +4,9 @@
  * result is pass or fail in the report; the command still exits 0 for it.
  */
 
+import { readCliPackageVersion } from '../setup-git.js'
+import { appCheckDependencies } from './browser-tools.js'
+
 export type AppCheckViewport = 'desktop' | 'mobile'
 export type AppCheckColorScheme = 'light' | 'dark'
 export type AxeImpact = 'critical' | 'serious' | 'moderate' | 'minor'
@@ -103,6 +106,8 @@ type AppCheckIssue = {
 
 export type AppCheckReport = {
 	version: 1
+	cliVersion: string
+	dependencies: Record<string, string>
 	result: 'pass' | 'fail'
 	summary: string
 	package: { name: string; root: string }
@@ -296,6 +301,8 @@ export function buildAppCheckReport(input: {
 	target: string
 	checkedAt: string
 	outputDir: string
+	cliVersion?: string
+	dependencies?: Record<string, string>
 	screenshots: Array<AppCheckScreenshot>
 	axe: Array<AppCheckVariantAxe>
 	lighthouse: AppCheckLighthouse
@@ -317,6 +324,8 @@ export function buildAppCheckReport(input: {
 	}
 	return {
 		version: 1,
+		cliVersion: input.cliVersion ?? readCliPackageVersion(),
+		dependencies: { ...(input.dependencies ?? appCheckDependencies) },
 		result: issues.length === 0 ? 'pass' : 'fail',
 		summary: summarize({ issues, rules }),
 		package: input.package,
@@ -368,7 +377,7 @@ export function formatAppCheckMarkdown(report: AppCheckReport): string {
 		'',
 		report.summary,
 		'',
-		`Checked ${report.url} (target ${report.target}) at ${report.checkedAt}.`,
+		`Checked ${report.url} (target ${report.target}) with kody CLI ${report.cliVersion} at ${report.checkedAt}.`,
 		'',
 		'## Screenshots',
 		'',
