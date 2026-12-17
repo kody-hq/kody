@@ -782,3 +782,79 @@ test(
 		assert.ok(!other.authorized.some((entry) => 'capability' in entry))
 	},
 )
+
+test('Linux hides host runtime sockets and pins program ancestors before read-only binds', () => {
+	const args = bubblewrapArgs(
+		plan({
+			kind: 'bubblewrap',
+			gitReadOnlyUnder: [],
+			readOnly: ['/work/project/tools/bin/script.js'],
+		}),
+		{
+			cwd: '/work/project',
+			exists: (path) => (path.endsWith('script.js') ? 'file' : 'dir'),
+		},
+	)
+	const joined = args.join(' ')
+	assert.ok(
+		joined.includes(
+			'--bind /work/project/tools /work/project/tools --bind /work/project/tools/bin /work/project/tools/bin --ro-bind /work/project/tools/bin/script.js /work/project/tools/bin/script.js',
+		),
+	)
+	assert.ok(
+		joined.indexOf('--tmpfs /run') >
+			joined.indexOf('--ro-bind /work/project/tools/bin/script.js'),
+	)
+})
+
+test(
+	'a fixed relative script cannot overwrite itself or replace its directory',
+	macOnly,
+	async () => {
+		const cwd = scratch('kody-sbx-script-')
+		const bin = join(cwd, 'bin')
+		mkdirSync(bin)
+		const script =
+			'echo changed > bin/tool.sh 2>/dev/null; echo write=$?; mv bin moved 2>/dev/null; echo rename=$?; echo ok > sibling'
+		writeFileSync(join(bin, 'tool.sh'), script)
+		const definition = parseMachineCommandDefinition({
+			name: 'tool',
+			exec: ['/bin/sh', './bin/tool.sh'],
+			args: [[]],
+			cwd,
+		})
+		const { commands } = commandsWith([definition])
+		const result = await commands.run(
+			{ capability: 'tool' },
+			sandboxedRun().run,
+		)
+		assert.match(result.stdout, /write=[1-9]/)
+		assert.match(result.stdout, /rename=[1-9]/)
+		assert.equal(readFileSync(join(bin, 'tool.sh'), 'utf8'), script)
+		assert.equal(readFileSync(join(cwd, 'sibling'), 'utf8'), 'ok\n')
+	},
+)
+
+test(
+	'a missing read-only folder cannot be recreated by a shell in the writable parent',
+	macOnly,
+	async () => {
+		const { effectiveFs } =
+			await import('../src/execution-context/fs-access.js')
+		const cwd = scratch('kody-sbx-missing-')
+		const parent = { path: cwd, mode: 'rw' as const }
+		const child = { path: join(cwd, 'missing'), mode: 'ro' as const }
+		const { commands } = commandsWith([])
+		for (const [grant, policy] of [
+			[[parent], [parent, child]],
+			[[parent, child], [parent]],
+		] as const) {
+			const fs = await effectiveFs(grant, policy)
+			const result = await commands.run(
+				{ cwd, command: 'mkdir missing 2>/dev/null; echo create=$?' },
+				sandboxedRun({ hostMounts: () => fs.mounts }).run,
+			)
+			assert.match(result.stdout, /create=[1-9]/)
+		}
+	},
+)

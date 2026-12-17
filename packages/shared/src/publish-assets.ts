@@ -1,6 +1,8 @@
 // A package can generate public files only under its declared static root.
 // Keep the manifest, permissions and server entry points in the pushed tree.
 export const assetBuildScript = 'kody:build-assets'
+// One per-file limit for checked-in source and generated public files.
+export const maxRepoSourceFileBytes = 10 * 1024 * 1024
 export const maxGeneratedAssetBytes = 16 * 1024 * 1024
 export const maxGeneratedAssets = 1024
 

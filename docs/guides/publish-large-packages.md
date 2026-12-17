@@ -167,10 +167,11 @@ the app bundle. Kody checks them and saves them with the published version.
 Changing the output requires a new source commit.
 
 The build has eight minutes and can return up to 1,024 regular files totaling 16
-MiB. Links, hidden files other than paths under `.well-known/`, and files
-outside the assets directory cannot be published by the script. Keep server code
-in Git. Builds that need localhost for prerendering or a separate Kody Files
-upload aren't supported by this step.
+MiB, with at most 10 MiB per file. This output has its own allowance, separate
+from the 15 MiB source limit. Links, hidden files other than paths under
+`.well-known/`, and files outside the assets directory cannot be published by
+the script. Keep server code in Git. Builds that need localhost for prerendering
+or a separate Kody Files upload aren't supported by this step.
 
 ### Use a package as a builder
 

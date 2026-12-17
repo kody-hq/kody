@@ -5,6 +5,7 @@ import { publishBuilderVersion } from '@kody-internal/shared/execution-context-p
 import {
 	assertGeneratedAssetPath,
 	maxGeneratedAssetBytes,
+	maxRepoSourceFileBytes,
 	maxGeneratedAssets,
 } from '@kody-internal/shared/publish-assets.ts'
 import {
@@ -90,6 +91,8 @@ export async function collectPrebuiltFiles(dir: string, directory: string) {
 			}
 			if (!stat.isFile() || stat.nlink !== 1)
 				throw new Error('Only regular build files are supported.')
+			if (stat.size > maxRepoSourceFileBytes)
+				throw new Error('A generated file exceeds 10 MiB.')
 			total += stat.size
 			if (total > maxGeneratedAssetBytes || files.length >= maxGeneratedAssets)
 				throw new Error('Static output exceeds 16 MiB or 1,024 files.')

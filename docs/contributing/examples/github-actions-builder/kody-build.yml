@@ -45,7 +45,7 @@ jobs:
               }
               return
             }
-            if (!stat.isFile() || stat.nlink !== 1 || ++count > 1024 ||
+            if (!stat.isFile() || stat.nlink !== 1 || stat.size > 10 * 1024 * 1024 || ++count > 1024 ||
                 (bytes += stat.size) > 16 * 1024 * 1024) {
               throw Error('Expected regular public files within Kody limits')
             }

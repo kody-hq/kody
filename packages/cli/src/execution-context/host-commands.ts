@@ -277,7 +277,7 @@ type PreparedCommand = {
 	named?: { capability: string; args: Array<string> }
 	/** The named command's sandbox declaration (`false`: the operator turned it off). */
 	sandboxDeclaration?: SandboxDeclaration | false
-	/** Absolute paths in the named command's `exec`, never writable from its sandbox. */
+	/** Fixed words in the named command's `exec`, never writable from its sandbox. */
 	programPaths?: Array<string>
 	/** The run's own variables (shell commands). */
 	extraEnv: Record<string, string>
@@ -674,7 +674,7 @@ export class HostCommands {
 			...(definition.sandbox !== undefined
 				? { sandboxDeclaration: definition.sandbox }
 				: {}),
-			programPaths: definition.exec.filter((part) => isAbsolute(part)),
+			programPaths: definition.exec,
 			extraEnv: {},
 			cwdGiven: true,
 			env,

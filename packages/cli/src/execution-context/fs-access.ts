@@ -567,11 +567,21 @@ export async function effectiveFs(
 ): Promise<EffectiveFs> {
 	const denied = await deniedRoots(denylist)
 	const names = folderCapabilityNames(policy)
+	// A missing read-only rule can narrow an existing writable mount, but
+	// must never create a new mount or grant access on its own.
+	const missingReadOnly = new Set<string>()
+	async function rememberRestriction(path: string) {
+		const plain = plainPath(path)
+		if (isAbsolute(plain) && !hasDotSegments(plain)) {
+			missingReadOnly.add(await resolveExisting(normalize(plain), true))
+		}
+	}
 	const rules: Array<FsMount> = []
 	for (const [index, rule] of policy.entries()) {
 		const path = await canonicalize(rule.path).catch(() => null)
 		if (path)
 			rules.push({ path, mode: rule.mode, name: names[index] as string })
+		else if (rule.mode === 'ro') await rememberRestriction(rule.path)
 	}
 	const mounts = new Map<string, FsMode>()
 	const refused: Array<FsRefusal> = []
@@ -590,6 +600,7 @@ export async function effectiveFs(
 		grantRoots.add(normalize(grantPath))
 		const path = await realpath(grantPath).catch(() => null)
 		if (!path) {
+			if (mode === 'ro') await rememberRestriction(grantPath)
 			refused.push({
 				path: entry.path,
 				layer: 'local_policy',
@@ -618,6 +629,10 @@ export async function effectiveFs(
 				reason: "this machine's local policy does not allow it",
 			})
 		}
+	}
+	for (const restriction of missingReadOnly) {
+		if ([...mounts.keys()].some((root) => isWithin(restriction, root)))
+			mounts.set(restriction, 'ro')
 	}
 	for (const path of mounts.keys()) {
 		if (!isDeniedPath(path, denied)) continue

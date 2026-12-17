@@ -1,7 +1,21 @@
-import { accessSync, constants, existsSync, statSync } from 'node:fs'
+import {
+	accessSync,
+	constants,
+	existsSync,
+	statSync,
+	realpathSync,
+} from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join, normalize } from 'node:path'
+import {
+	delimiter,
+	dirname,
+	isAbsolute,
+	join,
+	normalize,
+	resolve,
+} from 'node:path'
+import { which } from '../which.js'
 import { credentialDenylist, isWithin } from './fs-access.js'
 import {
 	startSandboxProxy,
@@ -274,6 +288,12 @@ async function real(path: string) {
 	return await realpath(path).catch(() => normalize(path))
 }
 
+function envPath(path: string | undefined, cwd: string) {
+	return (path ?? '/usr/bin:/bin')
+		.split(delimiter)
+		.map((dir) => resolve(cwd, dir))
+		.join(delimiter)
+}
 async function bothSpellings(paths: ReadonlyArray<string>) {
 	const out = new Set<string>()
 	for (const path of paths) {
@@ -292,7 +312,7 @@ export async function planSandbox(input: {
 	declaration: SandboxDeclaration
 	/** The command's working folder; writable unless it is the home folder or above it. */
 	cwd: string | null
-	/** Absolute paths in the command's `exec`: never writable from inside. */
+	/** The operator's fixed exec arguments. Never include caller arguments. */
 	programPaths?: ReadonlyArray<string>
 	readOnlyFolders?: ReadonlyArray<string>
 	tmp: string
@@ -345,10 +365,37 @@ export async function planSandbox(input: {
 	const readable = await bothSpellings(
 		(input.declaration.read ?? []).map((path) => expandHome(path, home)),
 	)
+	const programs = new Set<string>()
+	for (const [index, word] of (input.programPaths ?? []).entries()) {
+		if (isAbsolute(word)) {
+			programs.add(word)
+			continue
+		}
+		if (!input.cwd) continue
+		if (index === 0 && !word.includes('/')) {
+			const binary = which(word, {
+				PATH: envPath(
+					input.declaration.env?.PATH ?? process.env.PATH,
+					input.cwd,
+				),
+			})
+			if (binary) programs.add(binary)
+			continue
+		}
+		// Interpret a fixed relative file against the command's cwd, never the daemon's.
+		const candidate = resolve(input.cwd, word)
+		if (
+			index === 0 ||
+			word.startsWith('./') ||
+			word.startsWith('../') ||
+			statSync(candidate, { throwIfNoEntry: false })?.isFile()
+		)
+			programs.add(candidate)
+	}
 	const readOnly = await bothSpellings([
 		...persistencePaths(home, platform),
 		...(input.readOnlyFolders ?? []),
-		...(input.programPaths ?? []).filter((path) => isAbsolute(path)),
+		...programs,
 	])
 	const network = input.declaration.network
 	const env: Record<string, string> = {}
@@ -423,6 +470,11 @@ export function seatbeltProfile(
 				.join(' ')})`,
 		)
 	}
+	const parents = protectedParents(plan)
+	if (parents.length > 0)
+		lines.push(
+			`(deny file-write-unlink ${parents.map((path) => '(literal ' + sbString(path) + ')').join(' ')})`,
+		)
 	if (plan.readOnly.length > 0) {
 		lines.push(`(deny file-write* ${subpaths(plan.readOnly)})`)
 	}
@@ -458,6 +510,23 @@ export function seatbeltProfile(
 		}
 	}
 	return `${lines.join('\n')}\n`
+}
+
+// An immutable file alone does not stop replacing its parent directory.
+function protectedParents(plan: SandboxPlan) {
+	const parents = new Set<string>()
+	for (const path of plan.readOnly) {
+		for (const root of plan.writable) {
+			if (!isWithin(path, root) || path === root) continue
+			for (
+				let parent = dirname(path);
+				parent !== root && isWithin(parent, root);
+				parent = dirname(parent)
+			)
+				parents.add(parent)
+		}
+	}
+	return [...parents].sort((a, b) => a.length - b.length)
 }
 
 /** bubblewrap arguments up to (not including) `--` and the program. */
@@ -527,14 +596,21 @@ export function bubblewrapArgs(
 	}
 	for (const path of plan.writable) args.push('--bind', path, path)
 	if (restoreCwd) args.push('--ro-bind', options.cwd, options.cwd)
-	for (const path of plan.readOnly) {
-		if (
-			exists(path) &&
-			plan.writable.some((root) => isWithin(path, root, 'linux'))
-		) {
-			args.push('--ro-bind', path, path)
-		}
+	// Each self-bind pins that directory against rename while allowing
+	// unrelated siblings to stay writable. Install all pins before leaf masks.
+	const pinned = protectedParents(plan)
+	const protectedPaths = plan.readOnly.filter((path) =>
+		plan.writable.some((root) => isWithin(path, root, 'linux')),
+	)
+	for (const path of [...pinned, ...protectedPaths]) {
+		if (!exists(path) || (!options.exists && realpathSync(path) !== path))
+			throw new SandboxError(
+				'sandbox_unavailable',
+				'Linux cannot protect a missing or symlinked program path inside a writable folder.',
+			)
 	}
+	for (const path of pinned) args.push('--bind', path, path)
+	for (const path of protectedPaths) args.push('--ro-bind', path, path)
 	for (const path of plan.denied) {
 		const kind = exists(path)
 		if (kind === 'dir') args.push('--tmpfs', path)
@@ -543,7 +619,16 @@ export function bubblewrapArgs(
 	for (const path of plan.readable) {
 		if (exists(path)) args.push('--ro-bind', path, path)
 	}
-	// A new network namespace has its own loopback, so localhost still works.
+	// Read-only filesystem mounts still allow connecting to Unix sockets.
+	// Hide both buses and systemd private sockets after all host binds.
+	const runtimeDirs = new Set(['/run'])
+	for (const path of ['/var/run', process.env.XDG_RUNTIME_DIR]) {
+		if (!path || !isAbsolute(path) || !existsSync(path)) continue
+		const runtime = realpathSync(path)
+		if (!isWithin(runtime, '/run', 'linux')) runtimeDirs.add(runtime)
+	}
+	for (const dir of runtimeDirs) args.push('--tmpfs', dir)
+	// A new network namespace has its own loopback.
 	if (plan.network.mode === 'none') args.push('--unshare-net')
 	args.push('--chdir', options.cwd)
 	return args

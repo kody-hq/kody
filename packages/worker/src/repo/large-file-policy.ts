@@ -1,3 +1,5 @@
+import { maxRepoSourceFileBytes } from '@kody-internal/shared/publish-assets.ts'
+
 /**
  * Per-file size policy for repo-backed source (saved packages and jobs).
  *
@@ -19,7 +21,7 @@
  * (or a Kody bypass) could lift this for agents; until then the line gate
  * mirrors the shell ceiling.
  */
-export const maxRepoSourceFileBytes = 10 * 1024 * 1024
+export { maxRepoSourceFileBytes }
 
 /**
  * Mirrors `@cloudflare/shell` `MAX_DIFF_LINES` (throws

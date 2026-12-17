@@ -3,6 +3,7 @@ import {
 	assetBuildDirectory,
 	assertGeneratedAssetPath,
 	maxGeneratedAssetBytes,
+	maxRepoSourceFileBytes,
 } from '@kody-internal/shared/publish-assets.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { buildProvidersEnabled } from './flag.ts'
@@ -586,6 +587,10 @@ export async function addUploadedAssets(
 	let total = 0
 	for (const entry of document.assets) {
 		assertGeneratedAssetPath(directory, entry.path)
+		if (entry.size > maxRepoSourceFileBytes)
+			throw new PublishBuildVerificationError(
+				'A generated file exceeds 10 MiB.',
+			)
 		total += entry.size
 		if (
 			total > maxGeneratedAssetBytes ||

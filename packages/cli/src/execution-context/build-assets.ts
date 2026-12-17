@@ -9,6 +9,7 @@ import {
 	assetBuildScript,
 	assertGeneratedAssetPath,
 	maxGeneratedAssetBytes,
+	maxRepoSourceFileBytes,
 	maxGeneratedAssets,
 } from '@kody-internal/shared/publish-assets.ts'
 import { sandboxLaunch, type SandboxedLaunch } from './command-sandbox.js'
@@ -18,7 +19,7 @@ import { sandboxLaunch, type SandboxedLaunch } from './command-sandbox.js'
 const runner = String.raw`
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
-const [manager, script, directory, maxFiles, maxBytes] = process.argv.slice(1)
+const [manager, script, directory, maxFiles, maxBytes, maxFileBytes] = process.argv.slice(1)
 const run = (...args) => execFileSync(manager, args, { stdio: ['ignore', 2, 2] })
 if (manager === 'pnpm') run('install', '--frozen-lockfile')
 else run('ci')
@@ -36,7 +37,7 @@ function visit(path) {
 		throw Error('Only regular output files are supported.')
 	}
 	size += stat.size
-	if (files.length >= Number(maxFiles) || size > Number(maxBytes)) {
+	if (stat.size > Number(maxFileBytes) || files.length >= Number(maxFiles) || size > Number(maxBytes)) {
 		throw Error('Generated assets exceed the build limits.')
 	}
 	files.push([path, fs.readFileSync(path, 'base64')])
@@ -123,6 +124,7 @@ export async function buildContextAssets(input: {
 				input.directory,
 				String(maxGeneratedAssets),
 				String(maxGeneratedAssetBytes),
+				String(maxRepoSourceFileBytes),
 			],
 			baseEnv: { PATH: bin + ':/usr/bin:/bin' },
 			declaration: { network: ['registry.npmjs.org'] },
@@ -149,8 +151,14 @@ export async function buildContextAssets(input: {
 				const path = entry[0]
 				assertGeneratedAssetPath(input.directory, path)
 				const bytes = Buffer.from(entry[1], 'base64')
-				if (seen.has(path) || (size += bytes.length) > maxGeneratedAssetBytes)
-					throw new Error('Generated assets exceed 16 MiB or repeat a path.')
+				if (
+					bytes.length > maxRepoSourceFileBytes ||
+					seen.has(path) ||
+					(size += bytes.length) > maxGeneratedAssetBytes
+				)
+					throw new Error(
+						'Generated assets exceed 10 MiB per file, 16 MiB total, or repeat a path.',
+					)
 				seen.add(path)
 				return { path, bytes }
 			})

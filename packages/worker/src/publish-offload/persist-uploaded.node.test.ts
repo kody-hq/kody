@@ -349,6 +349,9 @@ test('a sealed context build adds only verified public assets to the publish sna
 	await expect(load([{ ...entry, sha256: chunkSha }])).rejects.toThrow(
 		/does not match/,
 	)
+	await expect(
+		load([{ ...entry, size: 10 * 1024 * 1024 + 1 }]),
+	).rejects.toThrow(/10 MiB/)
 	await expect(load([entry, entry])).rejects.toThrow(/repeat/)
 	expect(Object.keys(files)).toEqual(['package.json'])
 	await load([entry])

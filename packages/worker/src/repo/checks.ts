@@ -1,4 +1,8 @@
-import { assetBuildScript } from '@kody-internal/shared/publish-assets.ts'
+import {
+	assetBuildScript,
+	maxGeneratedAssetBytes,
+	maxGeneratedAssets,
+} from '@kody-internal/shared/publish-assets.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
@@ -1919,6 +1923,15 @@ export async function runRepoChecks(input: {
 		/\/+$/,
 		'',
 	)
+	const generatesAssets =
+		input.manifestPath === 'package.json' &&
+		sourceRoot === '' &&
+		Object.hasOwn(JSON.parse(manifestContent)?.scripts ?? {}, assetBuildScript)
+	// Only a build-backed publish attaches verified output to an empty directory.
+	const generatedRoot =
+		generatesAssets && input.typecheckRanOffWorker === true
+			? getPackageAppAssetsDirectory(manifest)
+			: null
 	await input.onStep?.('source-walk')
 	const kodyIgnoredDeclarationFiles = [
 		...(input.kodyIgnoredDeclarationFiles ?? []),
@@ -1926,6 +1939,8 @@ export async function runRepoChecks(input: {
 	const sourceWalk = await (async () => {
 		const collected: Record<string, string> = {}
 		const sourceSizeLimitAdvice = `List files publish does not need in \`.kodyignore\` next to package.json or remove them from git. ${publishSourceSizeLimitBuildAdvice}`
+		let generatedBytes = 0,
+			generatedCount = 0
 		let fileCount = 0
 		let totalBytes = 0
 		for await (const [path, content, fileBytes] of workspaceFilesForSnapshot({
@@ -1937,7 +1952,24 @@ export async function runRepoChecks(input: {
 				}
 			},
 		})) {
-			fileCount += 1
+			const generated =
+				generatedRoot !== null && path.startsWith(generatedRoot + '/')
+			if (generated) {
+				generatedBytes += fileBytes
+				generatedCount++
+				if (
+					generatedBytes > maxGeneratedAssetBytes ||
+					generatedCount > maxGeneratedAssets
+				)
+					return {
+						ok: false as const,
+						message:
+							'Generated public files exceed the 16 MiB or 1,024-file build limit.',
+					}
+			} else {
+				fileCount++
+				totalBytes += fileBytes
+			}
 			if (fileCount > repoChecksSourceMaxFiles) {
 				return {
 					ok: false as const,
@@ -1953,7 +1985,6 @@ export async function runRepoChecks(input: {
 					})} ${sourceSizeLimitAdvice}`,
 				}
 			}
-			totalBytes += fileBytes
 			if (totalBytes > repoChecksSourceMaxTotalBytes) {
 				return {
 					ok: false as const,
@@ -2049,13 +2080,7 @@ export async function runRepoChecks(input: {
 	const packageAppSurfaceChecks = [
 		validatePackageAppAssetsDirectory({
 			assetsDirectory: getPackageAppAssetsDirectory(manifest),
-			generated:
-				input.manifestPath === 'package.json' &&
-				sourceRoot === '' &&
-				Object.hasOwn(
-					JSON.parse(manifestContent)?.scripts ?? {},
-					assetBuildScript,
-				),
+			generated: generatesAssets,
 			sourceFiles,
 			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
 		}),
