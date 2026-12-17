@@ -931,6 +931,21 @@ export function requestContextFromVisitClaims(
 	}
 }
 
+export function emptyPackageAppRequestVisit(
+	owner: Pick<PackageAppVisitClaims['owner'], 'email' | 'displayName'>,
+): PackageAppRequestVisit {
+	return {
+		ticket: null,
+		nonce: null,
+		visitor: null,
+		request: null,
+		credentialClientBinding: '',
+		email: owner.email,
+		displayName: owner.displayName,
+		claims: null,
+	}
+}
+
 export async function createPackageAppRequestVisit(input: {
 	env: Pick<Env, 'SECRET_STORE_KEY' | 'APP_DB'>
 	visitor: RuntimePackageAppVisitor | null
@@ -954,16 +969,7 @@ export async function createPackageAppRequestVisit(input: {
 		!input.executorVisitor &&
 		!input.requireAnonymousTicket
 	) {
-		return {
-			ticket: null,
-			nonce: null,
-			visitor: null,
-			request: null,
-			credentialClientBinding: '',
-			email: input.owner.email,
-			displayName: input.owner.displayName,
-			claims: null,
-		}
+		return emptyPackageAppRequestVisit(input.owner)
 	}
 	const credentialClientBinding = newRunCredentialClientBinding()
 	if (!input.visitor && input.executorVisitor) {

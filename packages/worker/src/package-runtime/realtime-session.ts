@@ -46,8 +46,13 @@ import {
 import {
 	buildPackageAppWorker,
 	createPackageAppCallerContext,
+	resolvePackageAppWorkerPublicInput,
 } from './package-app.ts'
-import { endPackageAppVisit } from './package-app-visit-ticket.ts'
+import {
+	endPackageAppVisit,
+	type PackageAppRequestVisit,
+} from './package-app-visit-ticket.ts'
+import type { RunStartedBy } from '#worker/run-records/run-started-by.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
 import {
 	outboundTimeoutMs,
@@ -100,6 +105,14 @@ export const realtimeAccessRecheckMs = 60 * 1000
  * member stops receiving within this window instead of at the next alarm.
  */
 export const memberAccessEpochTtlMs = 1_000
+
+export const realtimeBackpressureLimits = {
+	maxOutboundBufferedBytes: 256 * 1024,
+	coalesceHighWaterBytes: 64 * 1024,
+	maxCoalescedKeysPerSocket: 256,
+	coalesceFlushIntervalMs: 25,
+	maxCoalescedFlushAttempts: 20,
+} as const
 
 const sessionExpiredCloseReason = 'session-expired'
 const accessRevokedCloseReason = 'access-revoked'
@@ -219,6 +232,7 @@ type PackageRealtimeAction =
 	| {
 			type: 'send'
 			data: unknown
+			coalesceKey?: string | null
 	  }
 	| {
 			type: 'subscribe'
@@ -232,12 +246,14 @@ type PackageRealtimeAction =
 			type: 'emit'
 			sessionId: string
 			data: unknown
+			coalesceKey?: string | null
 	  }
 	| {
 			type: 'broadcast'
 			data: unknown
 			topic?: string | null
 			facet?: string | null
+			coalesceKey?: string | null
 	  }
 	| {
 			type: 'close'
@@ -276,7 +292,8 @@ type PackageRealtimeHookContext = {
 	packageId: string
 	kodyId: string
 	baseUrl: string
-	__kodyVisitTicket?: string | null
+	__kodyMintVisit?: () => Promise<string | null>
+	__kodyRunStartedBy?: RunStartedBy | null
 }
 
 type PackageRealtimeConnectPayload = {
@@ -308,6 +325,7 @@ type PackageRealtimeEmitPayload = {
 	binding: PackageRealtimeBindingState
 	sessionId: string
 	data: unknown
+	coalesceKey?: string | null
 }
 
 type PackageRealtimeBroadcastPayload = {
@@ -315,6 +333,14 @@ type PackageRealtimeBroadcastPayload = {
 	data: unknown
 	topic?: string | null
 	facet?: string | null
+	coalesceKey?: string | null
+}
+
+type PendingRealtimeMessages = {
+	messages: Map<string, string>
+	bytes: number
+	attempts: number
+	cancel: () => void
 }
 
 type PackageRealtimeListPayload = {
@@ -822,7 +848,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private cachedAppWorkerKey: string | null = null
 	private cachedAppWorkerKeyLookup: {
 		bindingIdentity: string
-		cacheKey: string
+		cacheKey: Promise<string>
 		expiresAt: number
 	} | null = null
 	// Caches only the build *input* (D1 rows + source files + caller context).
@@ -832,6 +858,14 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private cachedAppWorkerBuildInputPromise: Promise<
 		Awaited<ReturnType<typeof resolvePackageAppWorkerBuildInput>>
 	> | null = null
+	private cachedAppWorkerPublicInput: {
+		lookup: Promise<string>
+		publicInput: ReturnType<typeof resolvePackageAppWorkerPublicInput>
+	} | null = null
+	private readonly pendingRealtimeMessages = new Map<
+		string,
+		PendingRealtimeMessages
+	>()
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
@@ -939,6 +973,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	}
 
 	private async forgetSession(sessionId: string) {
+		this.clearPendingRealtimeMessages(sessionId)
 		delete this.stateSnapshot.sessions[sessionId]
 		if (!this.persistedSessionIds.delete(sessionId)) return
 		await this.ctx.storage.delete(sessionStorageKey(sessionId))
@@ -951,6 +986,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		this.cachedAppWorkerKey = null
 		this.cachedAppWorkerKeyLookup = null
 		this.cachedAppWorkerBuildInputPromise = null
+		this.cachedAppWorkerPublicInput = null
 		this.publicAccessLookup = null
 		await this.ctx.storage.deleteAll()
 		await this.ctx.storage.deleteAlarm()
@@ -1031,7 +1067,8 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		requiredCommit: string | null,
 		visitor: PackageRealtimeVisitor | null,
 	) {
-		const cacheKey = await this.getResolvedPackageAppWorkerCacheKey(binding)
+		const lookup = this.getResolvedPackageAppWorkerCacheKey(binding)
+		const cacheKey = await lookup
 		if (
 			this.cachedAppWorkerKey !== cacheKey ||
 			!this.cachedAppWorkerBuildInputPromise
@@ -1061,6 +1098,25 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		return await buildPackageAppWorker({
 			env: this.env,
 			...buildInput,
+			deferVisit: true,
+			publicInput: () => {
+				if (this.cachedAppWorkerPublicInput?.lookup === lookup) {
+					return this.cachedAppWorkerPublicInput.publicInput
+				}
+				const publicInput = resolvePackageAppWorkerPublicInput({
+					env: this.env,
+					...buildInput,
+				}).catch((error: unknown) => {
+					if (this.cachedAppWorkerPublicInput?.publicInput === publicInput) {
+						this.cachedAppWorkerPublicInput = null
+					}
+					throw error
+				})
+				if (this.cachedAppWorkerKeyLookup?.cacheKey === lookup) {
+					this.cachedAppWorkerPublicInput = { lookup, publicInput }
+				}
+				return publicInput
+			},
 			...(buildInput.preview?.target === 'prod' && {
 				runtime: {
 					...buildInput.runtime,
@@ -1086,7 +1142,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		})
 	}
 
-	private async getResolvedPackageAppWorkerCacheKey(
+	private getResolvedPackageAppWorkerCacheKey(
 		binding: PackageRealtimeBindingState,
 	) {
 		const bindingIdentity = createPackageAppWorkerBindingIdentity(binding)
@@ -1099,15 +1155,27 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		) {
 			return cachedLookup.cacheKey
 		}
-		const cacheKey = await resolvePackageAppWorkerCacheKey({
+		const cacheKey = resolvePackageAppWorkerCacheKey({
 			env: this.env,
 			binding,
-		})
-		this.cachedAppWorkerKeyLookup = {
+		}).then(
+			(key) => {
+				lookup.expiresAt = Date.now() + packageAppWorkerCacheKeyRefreshMs
+				return key
+			},
+			(error: unknown) => {
+				if (this.cachedAppWorkerKeyLookup === lookup) {
+					this.cachedAppWorkerKeyLookup = null
+				}
+				throw error
+			},
+		)
+		const lookup = {
 			bindingIdentity,
 			cacheKey,
-			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
+			expiresAt: Number.POSITIVE_INFINITY,
 		}
+		this.cachedAppWorkerKeyLookup = lookup
 		return cacheKey
 	}
 
@@ -1198,16 +1266,170 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			.map(createSessionOutput)
 	}
 
-	private async sendToSession(sessionId: string, message: string) {
+	private clearPendingRealtimeMessages(sessionId: string) {
+		const pending = this.pendingRealtimeMessages.get(sessionId)
+		if (!pending) return
+		this.pendingRealtimeMessages.delete(sessionId)
+		pending.cancel()
+	}
+
+	private closeSlowConsumer(sessionId: string, socket: WebSocket) {
+		this.clearPendingRealtimeMessages(sessionId)
+		closeSocket(socket, 1008, 'slow-consumer')
+		return { delivered: false, reason: 'slow_consumer' as const }
+	}
+
+	private removePendingRealtimeMessage(
+		pending: PendingRealtimeMessages,
+		key: string,
+	) {
+		const message = pending.messages.get(key)
+		if (message === undefined) return
+		pending.messages.delete(key)
+		pending.bytes -= outboundByteLength(key) + outboundByteLength(message)
+	}
+
+	private schedulePendingRealtimeFlush(
+		sessionId: string,
+		pending: PendingRealtimeMessages,
+	) {
+		this.ctx.waitUntil(
+			new Promise<void>((resolve) => {
+				const timer = setTimeout(() => {
+					pending.cancel = () => {}
+					this.ctx.waitUntil(
+						this.flushPendingRealtimeMessages(sessionId, pending)
+							.catch((error: unknown) => {
+								if (this.pendingRealtimeMessages.get(sessionId) === pending) {
+									this.clearPendingRealtimeMessages(sessionId)
+								}
+								console.warn('package-realtime-coalesced-flush-failed', error)
+							})
+							.finally(resolve),
+					)
+				}, realtimeBackpressureLimits.coalesceFlushIntervalMs)
+				pending.cancel = () => {
+					clearTimeout(timer)
+					resolve()
+				}
+			}),
+		)
+	}
+
+	private async flushPendingRealtimeMessages(
+		sessionId: string,
+		pending: PendingRealtimeMessages,
+	) {
+		if (this.pendingRealtimeMessages.get(sessionId) !== pending) return
+		const socket = this.getSocketBySessionId(sessionId)
+		const session = this.stateSnapshot.sessions[sessionId]
+		if (!socket || !session) {
+			this.clearPendingRealtimeMessages(sessionId)
+			return
+		}
+		if (visitSessionExpired(session)) {
+			this.clearPendingRealtimeMessages(sessionId)
+			closeSocket(socket, 1008, sessionExpiredCloseReason)
+			return
+		}
+		pending.attempts++
+		const { maxOutboundBufferedBytes, coalesceHighWaterBytes } =
+			realtimeBackpressureLimits
+		if (socket.bufferedAmount > maxOutboundBufferedBytes) {
+			this.closeSlowConsumer(sessionId, socket)
+			return
+		}
+		if (socket.bufferedAmount <= coalesceHighWaterBytes) {
+			if ((await this.closeRevokedMembers([sessionId])).has(sessionId)) {
+				if (this.pendingRealtimeMessages.get(sessionId) === pending) {
+					this.clearPendingRealtimeMessages(sessionId)
+				}
+				return
+			}
+			for (const key of Array.from(pending.messages.keys())) {
+				if (this.pendingRealtimeMessages.get(sessionId) !== pending) return
+				if (socket.bufferedAmount > maxOutboundBufferedBytes) {
+					this.closeSlowConsumer(sessionId, socket)
+					return
+				}
+				if (socket.bufferedAmount > coalesceHighWaterBytes) break
+				const message = pending.messages.get(key)
+				if (message === undefined) continue
+				this.removePendingRealtimeMessage(pending, key)
+				if (!(await this.sendToSession(sessionId, message)).delivered) break
+			}
+		}
+		if (this.pendingRealtimeMessages.get(sessionId) !== pending) return
+		if (
+			pending.messages.size === 0 ||
+			pending.attempts >= realtimeBackpressureLimits.maxCoalescedFlushAttempts
+		) {
+			this.clearPendingRealtimeMessages(sessionId)
+		} else {
+			this.schedulePendingRealtimeFlush(sessionId, pending)
+		}
+	}
+
+	private async sendToSession(
+		sessionId: string,
+		message: string,
+		coalesceKey?: string | null,
+	) {
 		const socket = this.getSocketBySessionId(sessionId)
 		if (!socket) {
 			await this.forgetSession(sessionId)
 			return { delivered: false, reason: 'session_not_connected' as const }
 		}
+		if (
+			socket.readyState === WebSocket.CLOSING ||
+			socket.readyState === WebSocket.CLOSED
+		) {
+			this.clearPendingRealtimeMessages(sessionId)
+			return { delivered: false, reason: 'session_not_connected' as const }
+		}
 		const session = this.stateSnapshot.sessions[sessionId]
 		if (session && visitSessionExpired(session)) {
+			this.clearPendingRealtimeMessages(sessionId)
 			closeSocket(socket, 1008, sessionExpiredCloseReason)
 			return { delivered: false, reason: 'session_not_connected' as const }
+		}
+		const {
+			maxOutboundBufferedBytes,
+			coalesceHighWaterBytes,
+			maxCoalescedKeysPerSocket,
+		} = realtimeBackpressureLimits
+		const bufferedAmount = socket.bufferedAmount
+		if (bufferedAmount > maxOutboundBufferedBytes) {
+			return this.closeSlowConsumer(sessionId, socket)
+		}
+		if (typeof coalesceKey === 'string') {
+			const existing = this.pendingRealtimeMessages.get(sessionId)
+			if (existing) this.removePendingRealtimeMessage(existing, coalesceKey)
+			if (bufferedAmount > coalesceHighWaterBytes) {
+				const pending = existing ?? {
+					messages: new Map<string, string>(),
+					bytes: 0,
+					attempts: 0,
+					cancel: () => {},
+				}
+				const bytes =
+					outboundByteLength(coalesceKey) + outboundByteLength(message)
+				if (
+					pending.messages.size >= maxCoalescedKeysPerSocket ||
+					pending.bytes + bytes > maxOutboundBufferedBytes
+				) {
+					return this.closeSlowConsumer(sessionId, socket)
+				}
+				pending.messages.set(coalesceKey, message)
+				pending.bytes += bytes
+				if (!existing) {
+					this.pendingRealtimeMessages.set(sessionId, pending)
+					this.schedulePendingRealtimeFlush(sessionId, pending)
+				}
+				return { delivered: false, reason: 'coalesced' as const }
+			}
+			if (existing?.messages.size === 0)
+				this.clearPendingRealtimeMessages(sessionId)
 		}
 		try {
 			socket.send(message)
@@ -1221,6 +1443,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private async emitToSession(
 		sessionId: string,
 		data: unknown,
+		coalesceKey?: string | null,
 	): Promise<PackageRealtimeEmitResult> {
 		const message = serializeOutboundMessage(data)
 		const session = this.stateSnapshot.sessions[sessionId]
@@ -1234,13 +1457,14 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		if ((await this.closeRevokedMembers([sessionId])).has(sessionId)) {
 			return { delivered: false, reason: 'session_not_connected' }
 		}
-		return await this.sendToSession(sessionId, message)
+		return await this.sendToSession(sessionId, message, coalesceKey)
 	}
 
 	private async broadcast(input: {
 		facet?: string | null
 		topic?: string | null
 		data: unknown
+		coalesceKey?: string | null
 	}): Promise<PackageRealtimeBroadcastResult> {
 		const sessions = this.listSessions({
 			facet: input.facet,
@@ -1268,7 +1492,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					continue
 				}
 			}
-			const delivered = await this.sendToSession(output.session_id, message)
+			const delivered = await this.sendToSession(
+				output.session_id,
+				message,
+				input.coalesceKey,
+			)
 			if (delivered.delivered) {
 				deliveredCount += 1
 				sessionIds.push(output.session_id)
@@ -1292,14 +1520,17 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		// keeps this off the D1 hot path.
 		if (!input.binding.preview)
 			await resolveBackgroundMcpUser(this.env.APP_DB, input.binding.userId)
-		let visitNonce: string | null = null
+		const visit: {
+			pending?: Promise<PackageAppRequestVisit>
+			closed?: boolean
+		} = {}
 		try {
 			const appWorker = await this.getPackageAppWorker(
 				input.binding,
 				input.requiredCommit,
 				input.payload.visitor,
 			)
-			visitNonce = appWorker.visit.nonce
+			const createVisit = appWorker.deferredVisit
 			const entrypoint = appWorker.stub.getEntrypoint(
 				appWorker.entrypointName,
 			) as {
@@ -1318,12 +1549,30 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					: input.binding.packageId,
 				kodyId: input.binding.kodyId,
 				baseUrl: input.binding.baseUrl,
-				__kodyVisitTicket: appWorker.visit.ticket,
+				__kodyRunStartedBy: appWorker.realtimeStartedBy,
+				...(createVisit && {
+					__kodyMintVisit: async () => {
+						if (visit.closed) throw new Error('Realtime visit is closed.')
+						visit.pending ??= createVisit()
+						return (await visit.pending).ticket
+					},
+				}),
 			})
 			return normalizeHookActions(result)
 		} finally {
-			if (visitNonce) {
-				this.ctx.waitUntil(endPackageAppVisit(this.env.APP_DB, visitNonce))
+			visit.closed = true
+			if (visit.pending) {
+				this.ctx.waitUntil(
+					visit.pending.then(
+						(result) =>
+							result.nonce
+								? endPackageAppVisit(this.env.APP_DB, result.nonce, result)
+								: undefined,
+						(error: unknown) => {
+							reportHandledError('package-realtime-visit-mint', error)
+						},
+					),
+				)
 			}
 		}
 	}
@@ -1340,7 +1589,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			if (!action || typeof action !== 'object' || !('type' in action)) continue
 			switch (action.type) {
 				case 'send':
-					await this.emitToSession(sessionId, action.data)
+					await this.emitToSession(sessionId, action.data, action.coalesceKey)
 					break
 				case 'subscribe': {
 					const topic = pickString(action.topic)
@@ -1359,13 +1608,18 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					break
 				}
 				case 'emit':
-					await this.emitToSession(action.sessionId, action.data)
+					await this.emitToSession(
+						action.sessionId,
+						action.data,
+						action.coalesceKey,
+					)
 					break
 				case 'broadcast':
 					await this.broadcast({
 						facet: action.facet,
 						topic: action.topic,
 						data: action.data,
+						coalesceKey: action.coalesceKey,
 					})
 					break
 				case 'close': {
@@ -1610,6 +1864,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				const socket = this.getSocketBySessionId(session.id)
 				if (access.closure) {
 					revoked.add(session.id)
+					this.clearPendingRealtimeMessages(session.id)
 					if (socket) closeSocket(socket, 1008, access.closure)
 				} else if (access.verified && epoch !== null && socket) {
 					this.stampAccessEpoch(socket, session, epoch)
@@ -1876,7 +2131,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					reason: accountSuspendedErrorCode,
 				} satisfies PackageRealtimeEmitResult)
 			}
-			return Response.json(await this.emitToSession(body.sessionId, body.data))
+			return Response.json(
+				await this.emitToSession(body.sessionId, body.data, body.coalesceKey),
+			)
 		}
 
 		if (request.method === 'POST' && url.pathname.endsWith('/broadcast')) {
@@ -1893,6 +2150,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					facet: body.facet,
 					topic: body.topic,
 					data: body.data,
+					coalesceKey: body.coalesceKey,
 				}),
 			)
 		}
@@ -2079,6 +2337,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	}
 
 	private closeAllSockets(code: number, reason: string) {
+		for (const sessionId of this.pendingRealtimeMessages.keys()) {
+			this.clearPendingRealtimeMessages(sessionId)
+		}
 		for (const socket of this.ctx.getWebSockets()) {
 			closeSocket(socket, code, reason)
 		}
@@ -2302,6 +2563,7 @@ export function packageRealtimeSessionRpc(input: {
 		async emit(
 			sessionId: string,
 			data: unknown,
+			coalesceKey?: string | null,
 		): Promise<PackageRealtimeEmitResult> {
 			const response = await withDeadline(
 				{
@@ -2320,6 +2582,7 @@ export function packageRealtimeSessionRpc(input: {
 								binding,
 								sessionId,
 								data,
+								coalesceKey,
 							} satisfies PackageRealtimeEmitPayload),
 						}),
 					),
@@ -2330,6 +2593,7 @@ export function packageRealtimeSessionRpc(input: {
 			data: unknown
 			topic?: string | null
 			facet?: string | null
+			coalesceKey?: string | null
 		}): Promise<PackageRealtimeBroadcastResult> {
 			const response = await withDeadline(
 				{
@@ -2349,6 +2613,7 @@ export function packageRealtimeSessionRpc(input: {
 								data: input2.data,
 								topic: input2.topic,
 								facet: input2.facet,
+								coalesceKey: input2.coalesceKey,
 							} satisfies PackageRealtimeBroadcastPayload),
 						}),
 					),

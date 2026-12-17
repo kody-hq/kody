@@ -69,8 +69,11 @@ vi.mock('./package-app.ts', () => ({
 		mockModule.buildPackageAppWorker(...args),
 }))
 
-const { resolvePackageAppWorkerBuildInput, resolvePackageAppWorkerCacheKey } =
-	await import('./realtime-session.ts')
+const {
+	PackageRealtimeSession,
+	resolvePackageAppWorkerBuildInput,
+	resolvePackageAppWorkerCacheKey,
+} = await import('./realtime-session.ts')
 
 beforeEach(() => {
 	mockModule.loadPackageAppRunsAs.mockResolvedValue({
@@ -160,6 +163,43 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 			null,
 		]),
 	)
+})
+
+test('concurrent app worker cache-key refreshes share a pending lookup and retry failures', async () => {
+	const resolveKey = (
+		PackageRealtimeSession.prototype as unknown as {
+			getResolvedPackageAppWorkerCacheKey: (
+				nextBinding: typeof binding,
+			) => Promise<string>
+		}
+	).getResolvedPackageAppWorkerCacheKey.bind({ env: { APP_DB: {} } })
+	const source = { user_id: binding.userId, published_commit: 'commit-2' }
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+	mockModule.isPersonalOrg.mockResolvedValue(false)
+	mockModule.getEntitySourceById.mockReset().mockResolvedValue(source)
+	try {
+		const expected = await resolveKey(binding)
+		expect(resolveKey(binding)).toBe(resolveKey(binding))
+		expect(mockModule.getEntitySourceById).toHaveBeenCalledTimes(1)
+
+		clock.mockReturnValue(5000)
+		const pending = Promise.withResolvers<typeof source>()
+		mockModule.getEntitySourceById.mockReturnValueOnce(pending.promise)
+		const refresh = resolveKey(binding)
+		clock.mockReturnValue(11_000)
+		expect(resolveKey(binding)).toBe(refresh)
+		expect(mockModule.getEntitySourceById).toHaveBeenCalledTimes(2)
+		pending.resolve(source)
+		await expect(refresh).resolves.toBe(expected)
+
+		clock.mockReturnValue(16_000)
+		mockModule.getEntitySourceById.mockRejectedValueOnce(new Error('offline'))
+		await expect(resolveKey(binding)).rejects.toThrow('offline')
+		await expect(resolveKey(binding)).resolves.toBe(expected)
+		expect(mockModule.getEntitySourceById).toHaveBeenCalledTimes(4)
+	} finally {
+		clock.mockRestore()
+	}
 })
 
 test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone runs', async () => {

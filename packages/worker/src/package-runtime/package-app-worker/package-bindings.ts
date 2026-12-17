@@ -89,7 +89,7 @@ function createAppPackageBindings(
 		const packageId = packageBindingIds[index]
 		const token = packageBindingToken
 		const boundCapability = async (callInput: CapabilityCallInput) => {
-			const visitTicket = currentVisitTicket()
+			const visitTicket = await currentVisitTicket()
 			const identityAnswer = ticketNamesVisitor(visitTicket)
 				? null
 				: identityOnlyAnswer(identity, callInput?.name)
@@ -123,7 +123,7 @@ function createAppPackageBindings(
 						token,
 						packageId,
 						new RequestCaptured(requestInput, init),
-						currentVisitTicket(),
+						await currentVisitTicket(),
 						changedIntrinsics(),
 					)) as Response,
 				),
@@ -137,7 +137,7 @@ function createAppPackageBindings(
 					op: 'credentialClient',
 					name,
 					args: args ?? {},
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 				}),
 			// packageStorage() for this package only (GHSA-5fv3).
 			packageStorageCall: async (method: unknown, args: unknown) =>
@@ -147,7 +147,7 @@ function createAppPackageBindings(
 					op: 'packageStorage',
 					name: method,
 					args: args ?? {},
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 				}),
 			// events.dispatch as this package only.
 			packageEventDispatch: async (input: unknown) =>
@@ -156,7 +156,7 @@ function createAppPackageBindings(
 					packageId,
 					op: 'packageEvent',
 					args: input ?? {},
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 				}),
 			packageSecretGet: async (alias: unknown) => {
 				const result = (await bridge.packageBoundCall({
@@ -164,7 +164,7 @@ function createAppPackageBindings(
 					packageId,
 					op: 'packageSecretGet',
 					alias,
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 				})) as { value?: unknown } | null
 				return typeof result?.value === 'string' ? result.value : ''
 			},
@@ -174,7 +174,7 @@ function createAppPackageBindings(
 					packageId,
 					op: 'packageSecretHas',
 					alias,
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 				})) as { has?: unknown } | null
 				return result?.has === true
 			},
