@@ -380,3 +380,29 @@ test('a generated file cannot supply a server entry point', async () => {
 		message: expect.stringContaining('tracked in the pushed commit'),
 	})
 })
+
+test.each([
+	['src/client', 'src/client.ts'],
+	['src//client.ts', 'src/client.ts'],
+	['src/client', 'src/client/index.ts'],
+	['dist/client', 'dist/client.ts'],
+])(
+	'resolves %s to %s before deciding if an entry is generated',
+	async (entryPoint, resolved) => {
+		state.document = documentWith({ ...jsonModuleTarget, entryPoint })
+		const { verifyUploadedPublishBuild } = await import('./persist-uploaded.ts')
+		state.document.assets = [
+			{ path: 'dist/client.ts', size: 1, sha256: chunkSha, chunks: [chunkSha] },
+		]
+		const result = await verifyUploadedPublishBuild({
+			env: { APP_DB: {} } as never,
+			buildId: 'pb_1',
+			userId: 'user_1',
+			source: { id: 'src_1' } as never,
+			publishedCommit: commit,
+			sourceFiles: { [resolved]: 'x' },
+			targets: [{ kind: 'app-client', bundleKind: 'app-client', entryPoint }],
+		})
+		expect(result.ok).toBe(!resolved.startsWith('dist/'))
+	},
+)

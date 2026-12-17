@@ -1,3 +1,4 @@
+import { assetBuildScript } from '@kody-internal/shared/publish-assets.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
@@ -2048,6 +2049,13 @@ export async function runRepoChecks(input: {
 	const packageAppSurfaceChecks = [
 		validatePackageAppAssetsDirectory({
 			assetsDirectory: getPackageAppAssetsDirectory(manifest),
+			generated:
+				input.manifestPath === 'package.json' &&
+				sourceRoot === '' &&
+				Object.hasOwn(
+					JSON.parse(manifestContent)?.scripts ?? {},
+					assetBuildScript,
+				),
 			sourceFiles,
 			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
 		}),

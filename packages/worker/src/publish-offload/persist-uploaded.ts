@@ -1,3 +1,4 @@
+import { resolveWorkspaceSourceFilePath } from '#worker/package-runtime/module-graph-paths.ts'
 import {
 	assetBuildDirectory,
 	assertGeneratedAssetPath,
@@ -329,8 +330,15 @@ export async function verifyUploadedPublishBuild(input: {
 		if (document.assets?.length) {
 			const generated = new Set(document.assets.map((asset) => asset.path))
 			for (const target of input.targets) {
-				const entry = target.entryPoint.replace(/^\.\//, '')
-				if (generated.has(entry) || !Object.hasOwn(input.sourceFiles, entry))
+				const entry = resolveWorkspaceSourceFilePath({
+					files: input.sourceFiles,
+					path: target.entryPoint,
+				})
+				if (
+					!entry ||
+					!Object.hasOwn(input.sourceFiles, entry) ||
+					generated.has(entry)
+				)
 					throw new PublishBuildVerificationError(
 						'Executable entry points must be tracked in the pushed commit.',
 					)

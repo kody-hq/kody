@@ -294,6 +294,7 @@ export async function planSandbox(input: {
 	cwd: string | null
 	/** Absolute paths in the command's `exec`: never writable from inside. */
 	programPaths?: ReadonlyArray<string>
+	readOnlyFolders?: ReadonlyArray<string>
 	tmp: string
 	tmpRoot: string
 	home?: string
@@ -346,6 +347,7 @@ export async function planSandbox(input: {
 	)
 	const readOnly = await bothSpellings([
 		...persistencePaths(home, platform),
+		...(input.readOnlyFolders ?? []),
 		...(input.programPaths ?? []).filter((path) => isAbsolute(path)),
 	])
 	const network = input.declaration.network
@@ -501,13 +503,30 @@ export function bubblewrapArgs(
 	if (plan.tmpRoot !== '/tmp' && !isWithin(plan.tmpRoot, '/tmp', 'linux')) {
 		if (exists(plan.tmpRoot)) args.push('--tmpfs', plan.tmpRoot)
 	}
-	for (const path of plan.writable) args.push('--bind', path, path)
-	if (
+	// Never restore a host mount that would uncover another job's scratch files.
+	const restoreCwd =
 		isWithin(options.cwd, '/tmp', 'linux') &&
 		options.cwd !== '/tmp' &&
 		!plan.writable.some((root) => isWithin(options.cwd, root, 'linux'))
-	)
-		args.push('--ro-bind', options.cwd, options.cwd)
+	for (const path of [
+		...plan.writable,
+		...plan.readable,
+		...(restoreCwd || isWithin(options.cwd, plan.tmpRoot, 'linux')
+			? [options.cwd]
+			: []),
+	]) {
+		if (
+			path !== plan.tmp &&
+			(isWithin(path, plan.tmpRoot, 'linux') ||
+				isWithin(plan.tmpRoot, path, 'linux'))
+		)
+			throw new SandboxError(
+				'sandbox_invalid',
+				'Choose a folder outside the private sandbox scratch directory.',
+			)
+	}
+	for (const path of plan.writable) args.push('--bind', path, path)
+	if (restoreCwd) args.push('--ro-bind', options.cwd, options.cwd)
 	for (const path of plan.readOnly) {
 		if (
 			exists(path) &&
@@ -614,6 +633,7 @@ export async function sandboxLaunch(input: {
 	cwd: string | null
 	/** False keeps `cwd` read-only (a run's shell cwd outside its rw host folders). */
 	cwdWritable?: boolean
+	readOnlyFolders?: ReadonlyArray<string>
 	baseEnv: NodeJS.ProcessEnv
 	extraEnv?: Record<string, string>
 	programPaths?: ReadonlyArray<string>
@@ -649,6 +669,7 @@ export async function sandboxLaunch(input: {
 			kind: sandbox.kind,
 			declaration: input.declaration,
 			cwd: input.cwdWritable === false ? null : input.cwd,
+			readOnlyFolders: input.readOnlyFolders ?? [],
 			...(input.programPaths ? { programPaths: input.programPaths } : {}),
 			tmp,
 			tmpRoot,

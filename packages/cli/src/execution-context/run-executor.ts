@@ -110,10 +110,8 @@ export async function runContextRun(input: {
 								? {}
 								: {
 										sandbox: 'required' as const,
-										writableFolders: () =>
-											(input.hostFs?.().mounts ?? [])
-												.filter((mount) => mount.mode === 'rw')
-												.map((mount) => mount.path),
+										requesterOrgId: input.request.requestedBy.orgId,
+										hostMounts: () => input.hostFs?.().mounts ?? [],
 									}),
 						}),
 				}

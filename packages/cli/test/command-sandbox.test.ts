@@ -49,9 +49,9 @@ function scratch(prefix: string) {
 function plan(overrides: Partial<SandboxPlan> = {}): SandboxPlan {
 	return {
 		kind: 'seatbelt',
-		writable: ['/work/tmp', '/work/project'],
-		tmp: '/work/tmp',
-		tmpRoot: '/work',
+		writable: ['/work/scratch/tmp', '/work/project'],
+		tmp: '/work/scratch/tmp',
+		tmpRoot: '/work/scratch',
 		denied: ['/home/me/.ssh', '/home/me/.npmrc'],
 		readable: [],
 		readOnly: ['/home/me/Library/LaunchAgents'],
@@ -176,7 +176,7 @@ test('the Seatbelt profile denies writes, credentials, keychain and network, and
 	assert.match(profile, /\(deny file-write\*\)/)
 	assert.match(
 		profile,
-		/\(allow file-write\* \(subpath "\/work\/tmp"\) \(subpath "\/work\/project"\)/,
+		/\(allow file-write\* \(subpath "\/work\/scratch\/tmp"\) \(subpath "\/work\/project"\)/,
 	)
 	assert.match(
 		profile,
@@ -245,7 +245,7 @@ test('bubblewrap mounts the system read-only, binds the writable folders, hides 
 	assert.match(joined, /--ro-bind \/ \/ /)
 	assert.match(
 		joined,
-		/--bind \/work\/tmp \/work\/tmp --bind \/work\/project \/work\/project/,
+		/--bind \/work\/scratch\/tmp \/work\/scratch\/tmp --bind \/work\/project \/work\/project/,
 	)
 	assert.match(joined, /--tmpfs \/home\/me\/\.ssh/)
 	assert.match(joined, /--ro-bind \/dev\/null \/home\/me\/\.npmrc/)
@@ -298,7 +298,7 @@ test('a sandboxed environment keeps no tokens or agent sockets from the daemon',
 	assert.equal(env.SSH_AUTH_SOCK, undefined)
 	assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined)
 	assert.equal(env.KODY_CONTEXT_KEY_PASSPHRASE, undefined)
-	assert.equal(env.TMPDIR, '/work/tmp')
+	assert.equal(env.TMPDIR, '/work/scratch/tmp')
 	assert.equal(env.KODY_SANDBOX, 'seatbelt')
 	assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9')
 	assert.equal(env.CI, '1')
@@ -599,7 +599,7 @@ test(
 		const granted = (await commands.call(
 			'run',
 			{ command: write, cwd: folder },
-			sandboxedRun({ writableFolders: () => [folder] }).run,
+			sandboxedRun({ hostMounts: () => [{ path: folder, mode: 'rw' }] }).run,
 		)) as { stdout: string }
 		assert.match(granted.stdout, /wrote=0/)
 		// No cwd: the command's own temp folder.
@@ -687,5 +687,98 @@ test(
 		} finally {
 			await launch.dispose()
 		}
+	},
+)
+
+test('bubblewrap never restores private scratch storage over the temp mask', () => {
+	const tmpRoot = '/tmp/user/kody-sandbox'
+	const tmp = tmpRoot + '/cmd-current'
+	const isolated = plan({
+		kind: 'bubblewrap',
+		tmpRoot,
+		tmp,
+		writable: [tmp],
+		gitReadOnlyUnder: [],
+	})
+	for (const cwd of ['/tmp/user', tmpRoot, tmpRoot + '/cmd-other']) {
+		assert.throws(
+			() => bubblewrapArgs(isolated, { cwd }),
+			/private sandbox scratch/,
+		)
+	}
+	assert.ok(bubblewrapArgs(isolated, { cwd: tmp }).includes(tmp))
+})
+
+test(
+	'Seatbelt respects a read-only mount both from its writable parent and as the cwd',
+	macOnly,
+	async () => {
+		const parent = scratch('kody-mount-')
+		const child = join(parent, 'reference')
+		mkdirSync(child)
+		const { commands } = commandsWith([])
+		const { run } = sandboxedRun({
+			hostMounts: () => [
+				{ path: parent, mode: 'rw' },
+				{ path: child, mode: 'ro' },
+			],
+		})
+		for (const cwd of [parent, child]) {
+			const result = await commands.run(
+				{
+					cwd,
+					command:
+						'echo x > "' + join(child, 'test') + '" 2>/dev/null; echo child=$?',
+				},
+				run,
+			)
+			assert.match(result.stdout, /child=1/)
+		}
+		const result = await commands.run(
+			{ cwd: parent, command: 'echo yes > writable && echo ok' },
+			run,
+		)
+		assert.match(result.stdout, /ok/)
+	},
+)
+
+test(
+	'background jobs stay with the requester and launch scope even for operator opt-outs',
+	posixOnly,
+	async () => {
+		const definition = parseMachineCommandDefinition({
+			name: 'probe',
+			exec: ['/bin/sh', '-c', 'echo private'],
+			args: [[]],
+			background: true,
+			sandbox: false,
+		})
+		const { commands } = commandsWith([definition])
+		const personal = sandboxedRun({ sandbox: undefined }).run
+		const team = sandboxedRun({ requesterOrgId: 'team' })
+		const other = sandboxedRun({ requesterOrgId: 'another' })
+		const personalJob = await commands.start({ capability: 'probe' }, personal)
+		const teamJob = await commands.start({ capability: 'probe' }, team.run)
+		await commands.idle()
+		assert.match(
+			commands.output(personalJob.commandId, personal).stdout,
+			/private/,
+		)
+		assert.deepEqual(
+			commands.list(team.run).commands.map((job) => job.commandId),
+			[teamJob.commandId],
+		)
+		assert.deepEqual(commands.list(other.run).commands, [])
+		for (const action of ['status', 'output', 'kill']) {
+			await assert.rejects(
+				commands.call(action, personalJob.commandId, team.run),
+				/No background command/,
+			)
+			await assert.rejects(
+				commands.call(action, teamJob.commandId, other.run),
+				/No background command/,
+			)
+		}
+		assert.ok(!other.authorized.some((entry) => 'capability' in entry))
 	},
 )

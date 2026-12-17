@@ -681,6 +681,16 @@ async function resolveExisting(
 	}
 }
 
+export function deepestMount<T extends Pick<FsMount, 'path' | 'mode'>>(
+	mounts: ReadonlyArray<T>,
+	path: string,
+	platform: NodeJS.Platform = process.platform,
+) {
+	return mounts
+		.filter((candidate) => isWithin(path, candidate.path, platform))
+		.sort((a, b) => b.path.length - a.path.length)[0]
+}
+
 /**
  * Maps a path the run asked for to the host path it may use, or throws an
  * error naming the layer (server grant or local policy) that refused it.
@@ -705,9 +715,7 @@ export async function resolveHostPath(
 	) {
 		throw new FsAccessError('EACCES', deniedMessage(path))
 	}
-	const mount = effective.mounts
-		.filter((candidate) => isWithin(real, candidate.path))
-		.sort((a, b) => b.path.length - a.path.length)[0]
+	const mount = deepestMount(effective.mounts, real)
 	if (!mount) {
 		const granted = effective.grantRoots.some(
 			(root) => isWithin(lexical, root) || isWithin(real, root),

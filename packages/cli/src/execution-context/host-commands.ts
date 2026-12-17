@@ -23,7 +23,13 @@ import {
 	type SandboxedLaunch,
 	type SandboxKind,
 } from './command-sandbox.js'
-import { credentialDenylist, isDeniedPath, isWithin } from './fs-access.js'
+import {
+	credentialDenylist,
+	isDeniedPath,
+	isWithin,
+	deepestMount,
+	type FsMount,
+} from './fs-access.js'
 import {
 	MachineCapabilityError,
 	resolveMachineCommand,
@@ -147,8 +153,8 @@ export type HostCommandRunContext = {
 	 * daemon user, unsandboxed.
 	 */
 	sandbox?: 'required'
-	/** The run's writable host folders (real paths); a sandboxed shell command may write its cwd only inside one. */
-	writableFolders?: () => ReadonlyArray<string>
+	requesterOrgId?: string
+	hostMounts?: () => ReadonlyArray<Pick<FsMount, 'path' | 'mode'>>
 }
 
 const hostCommandLimits = {
@@ -232,7 +238,15 @@ class OutputBuffer {
 	}
 }
 
+// Keep the run's trust boundary even when a named command opts out of confinement.
+function jobScope(run: HostCommandRunContext) {
+	return run.sandbox === 'required' ? (run.requesterOrgId ?? '') : null
+}
+function ownsJob(job: Job, run: HostCommandRunContext) {
+	return job.ownerUserId === run.requesterUserId && job.scope === jobScope(run)
+}
 type Job = {
+	scope: string | null
 	id: string
 	runId: string
 	ownerUserId: string
@@ -523,9 +537,7 @@ export class HostCommands {
 	}
 
 	#ownJobs(run: HostCommandRunContext) {
-		return [...this.#jobs.values()].filter(
-			(job) => job.ownerUserId === run.requesterUserId,
-		)
+		return [...this.#jobs.values()].filter((job) => ownsJob(job, run))
 	}
 
 	/**
@@ -543,7 +555,7 @@ export class HostCommands {
 				? args
 				: (args as { commandId?: unknown } | null)?.commandId
 		const job = typeof id === 'string' ? this.#jobs.get(id) : undefined
-		if (!job?.capability || job.ownerUserId !== run.requesterUserId) {
+		if (!job?.capability || !ownsJob(job, run)) {
 			return false
 		}
 		await run.authorize({ lifecycle: name, capability: job.capability })
@@ -864,14 +876,19 @@ export class HostCommands {
 				sandboxUnavailableMessage(this.#platform),
 			)
 		}
-		const cwd = prepared.cwdGiven ? prepared.cwd : null
+		const cwd = prepared.cwdGiven ? await realpath(prepared.cwd) : null
+		let readOnlyFolders: Array<string> = []
 		let cwdWritable = true
 		if (!prepared.named && cwd !== null) {
 			// A run's shell may write its cwd only inside a host folder it may write.
-			const realCwd = await realpath(cwd).catch(() => cwd)
-			cwdWritable = (run.writableFolders?.() ?? []).some((root) =>
-				isWithin(realCwd, root, this.#platform),
-			)
+			const mounts = run.hostMounts?.() ?? []
+			cwdWritable = deepestMount(mounts, cwd, this.#platform)?.mode === 'rw'
+			if (cwdWritable)
+				readOnlyFolders = mounts
+					.filter(
+						(m) => m.mode === 'ro' && isWithin(m.path, cwd, this.#platform),
+					)
+					.map((m) => m.path)
 		}
 		let launch: SandboxedLaunch
 		try {
@@ -881,6 +898,7 @@ export class HostCommands {
 				argv: prepared.argv,
 				cwd,
 				cwdWritable,
+				readOnlyFolders,
 				baseEnv: inheritedCommandEnv(),
 				extraEnv: prepared.extraEnv,
 				...(prepared.programPaths
@@ -1103,6 +1121,7 @@ export class HostCommands {
 			id: commandId,
 			runId: run.runId,
 			ownerUserId: run.requesterUserId,
+			scope: jobScope(run),
 			command: prepared.display,
 			cwd: prepared.shownCwd,
 			...(prepared.named ? { capability: prepared.named.capability } : {}),
@@ -1197,7 +1216,7 @@ export class HostCommands {
 				: (raw as { commandId?: unknown } | null)?.commandId
 		const job = typeof id === 'string' ? this.#jobs.get(id) : undefined
 		// Another user's job looks the same as no job.
-		if (!job || job.ownerUserId !== run.requesterUserId) {
+		if (!job || !ownsJob(job, run)) {
 			throw new HostCommandError(
 				'not_found',
 				`No background command ${String(id)} on this machine for you. kody.command.list() shows yours.`,

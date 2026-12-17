@@ -304,3 +304,24 @@ test('runRepoChecks accepts MCP tool capabilities and rejects malformed ones by 
 		'list each MCP tool by name (\\"mcp:<server>:<tool>\\"); wildcards are not supported.',
 	)
 })
+
+test('source checks explain how to build missing generated assets without committing them', async () => {
+	const app = { ...appWithClient, assets: './dist' }
+	const manifest = {
+		...JSON.parse(createAppManifest(app)),
+		scripts: { 'kody:build-assets': 'vite build' },
+	}
+	const result = await runChecks(app, [
+		['package.json', JSON.stringify(manifest)],
+	])
+	expect(result.ok).toBe(false)
+	expect(result.results).toContainEqual(
+		expect.objectContaining({
+			kind: 'bundle',
+			ok: false,
+			message: expect.stringMatching(
+				/Keep that directory out of Git.*kody:build-assets/,
+			),
+		}),
+	)
+})

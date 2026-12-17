@@ -335,11 +335,16 @@ Inside the sandbox a command:
 
 A shell command from a team-org run (`kody.command.run({ command })`) runs in
 its own temp folder, or in `cwd`. It may write `cwd` only inside a host folder
-you allow read-write. For anything more, define a named command with a `sandbox`
-declaration (see the
+you allow read-write. A nested read-only folder stays read-only even when the
+command starts in its parent. For anything more, define a named command with a
+`sandbox` declaration (see the
 [guide](../guides/execution-contexts.md#sandbox-a-named-command)). A named
 command with `"sandbox": false` runs unsandboxed. The daemon log says so, and
 the `command_started` audit entry records `sandbox: off`.
+
+With the sandbox rollout enabled, a team run can list, read or stop only
+background jobs started by the same requester in that team. This also applies to
+named commands with `"sandbox": false`. Personal jobs stay separate.
 
 Results and `kody.command.status` include `sandbox: "seatbelt"`, `"bubblewrap"`
 or `"off"` when the run was one that gets the sandbox. A host the sandbox
