@@ -313,7 +313,7 @@ const gitCredentialHelperPinFallbackVersion = '1.18.0'
 
 const requireFromSetupGit = createRequire(import.meta.url)
 
-function readCliPackageVersion(): string {
+export function readCliPackageVersion(): string {
 	try {
 		const pkg = requireFromSetupGit('../package.json') as { version?: string }
 		return typeof pkg.version === 'string'
