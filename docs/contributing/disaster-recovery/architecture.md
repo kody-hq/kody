@@ -254,8 +254,10 @@ Restore rebuilds these; never treat them as recovery media:
   the only store (no D1 `package_invocations`) of claims and 90-day terminal
   replay responses. Losing it means retried keyed deliveries (webhooks and
   others) **re-execute** already-terminal keys and in-flight replays run fresh.
-  Accepted: lost rows stay lost (only keys used afterward regain protection);
-  blast radius is duplicate side effects within 90 days, no content loss.
+  A surviving object supports whole-object PITR. Graduated restore imports
+  neither this ledger nor the selected RunLog counters. Hold affected deliveries
+  for the [offline recovery preflight](./restore.md#offline-recovery-preflight)
+  and reconcile the gap through the write freeze.
 - **RunLog workflow projections:** excluded; incidents treat in-flight workflow
   state as lost and restart or reconcile.
 - **`AUDIT_DB`** (hashed security events, 180-day retention) is in the paced

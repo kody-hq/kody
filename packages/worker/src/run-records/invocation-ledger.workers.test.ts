@@ -1,3 +1,4 @@
+import { checkInvocationContinuity } from './invocation-recovery.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -705,4 +706,83 @@ test('a keyed package invocation keeps its started log when the running row is l
 		errorName: runRecordPlatformInterruptedErrorName,
 	})
 	expect(interrupted?.logs.map((entry) => entry.message)).toEqual(startedLog)
+})
+
+test('a surviving ledger fences delivery after losing run history, while the sealed lane alone cannot', async () => {
+	silenceExpectedConsoleWarns(['activation-run-record-failed'])
+	const userId = uniqueUserId('continuity')
+	let effects = 0
+	const deliver = async () => {
+		const result = await claimRaw(userId, 'delivery')
+		if (result.outcome === 'existing') return result.record.status
+		effects++
+		await finish(userId, result)
+		return 'sent'
+	}
+	expect(await deliver()).toBe('sent')
+	const stoppedAt = new Date().toISOString()
+	const capture = async (
+		generatedAt: string,
+		receivedAt: string,
+		startAfter?: string,
+	) => {
+		const runRecords = await exportRunRecords({
+			env,
+			userId,
+			pageSize: 100,
+			startAfter,
+		})
+		const count =
+			runRecords.runs.length +
+			runRecords.packageInvocations.length +
+			runRecords.workflowProjections.length +
+			runRecords.jobRunObservability.length +
+			runRecords.packageRunSuccesses.length +
+			runRecords.activationMilestones.length +
+			runRecords.skillReads.length
+		return {
+			receivedAt,
+			manifest: {
+				schemaVersion: 1,
+				user: { userId },
+				generatedAt,
+				sections: { run_records: { count, warnings: [] } },
+			},
+			durableObjects: { runRecords },
+		}
+	}
+	const before = await capture(stoppedAt, stoppedAt)
+	// Isolated test object only. Emulation has no PITR. Simulate the state
+	// boundary by removing history while preserving the original ledger.
+	await sqlExec(userId, 'DELETE FROM run_logs')
+	await sqlExec(userId, 'DELETE FROM runs')
+	// Synthetic receipt times keep the inventories ordered even on a fixed clock.
+	const now = Date.now() + 2
+	const generatedAt = new Date(now - 1).toISOString()
+	const receivedAt = new Date(now).toISOString()
+	const after = await capture(generatedAt, receivedAt)
+	const input = { ownerId: userId, stoppedAt, expectedKeys: 1, before, after }
+	expect(after.durableObjects.runRecords.runs).toEqual([])
+	for (let i = 0; i < 2; i++) {
+		expect(checkInvocationContinuity(input, now)).toMatchObject({
+			coverage: 'full',
+			covered: 1,
+			stop: false,
+		})
+		expect(await deliver()).toBe('completed')
+	}
+	expect(effects).toBe(1)
+	const countersOnly = await capture(
+		generatedAt,
+		receivedAt,
+		'job-run-observability:',
+	)
+	const sealed = countersOnly.durableObjects.runRecords
+	expect(sealed.packageInvocations).toEqual([])
+	expect(
+		checkInvocationContinuity({ ...input, after: countersOnly }, now),
+	).toMatchObject({ coverage: 'partial', missing: 1, stop: true })
+	expect(
+		checkInvocationContinuity({ ...input, after: sealed }, now),
+	).toMatchObject({ coverage: 'unknown', stop: true })
 })
