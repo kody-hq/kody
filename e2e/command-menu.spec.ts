@@ -355,9 +355,12 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await page.keyboard.press('Escape')
 	await expect(shortcuts).not.toBeVisible()
 	await page.keyboard.press(`${mod}+k`)
-	await dialog.getByRole('combobox').fill('page: security')
-	await expect(dialog.getByRole('option').first()).toContainText('Security')
-	await expect(dialog.getByRole('option').first().locator('kbd')).toHaveText(
+	await dialog
+		.getByRole('combobox', { name: 'Search Kody', exact: true })
+		.fill('page: security')
+	const firstResult = dialog.getByRole('listbox').getByRole('option').first()
+	await expect(firstResult).toContainText('Security')
+	await expect(firstResult.locator('kbd')).toHaveText(
 		process.platform === 'darwin' ? '⌃ F8' : 'Ctrl+F8',
 	)
 	await page.keyboard.press('Control+F8')
