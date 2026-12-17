@@ -272,6 +272,7 @@ test('ownerCredentialForVisitors has the same publisher visitor refusal as suppl
 		multiple: false,
 		supplier: 'publisher',
 	}
+	mockNeeds([canonical])
 	const alias = savedCredentialNeeds(
 		readStoredCredentialNeeds([
 			{ ...canonical, supplier: undefined, ownerCredentialForVisitors: true },
@@ -313,6 +314,7 @@ test('an app opening an executor need as its runs-as person is refused, not fill
 		supplier: 'executor',
 		required: true,
 	}
+	mockNeeds([need])
 	await expect(
 		openCredentialClient(
 			{
@@ -608,6 +610,7 @@ test('an outside-org visitor with no acting request opens only their own executo
 		key: 'shared',
 		supplier: 'publisher',
 	}
+	mockNeeds([executor, publisher])
 	await t.db
 		.prepare(
 			`INSERT INTO package_app_oauth_grants

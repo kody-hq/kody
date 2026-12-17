@@ -68,7 +68,7 @@ export type ModuleNameSummary = {
 	sites: Array<CredentialNameSite>
 }
 
-export type InferredCredentialNames = {
+type InferredCredentialNames = {
 	exact: Set<string>
 	prefix: Set<string>
 	unknown: boolean

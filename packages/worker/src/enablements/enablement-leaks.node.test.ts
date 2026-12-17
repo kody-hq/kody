@@ -30,7 +30,6 @@ import { dispatchInboundEmailSubscriptionEvents } from '#worker/email/package-su
 import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
-import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { PackageInvocationResponse } from '#worker/package-invocations/common.ts'
 import type * as IdempotentModuleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
 import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
@@ -50,7 +49,6 @@ import {
 	createTestOrgAuditWriter,
 } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { dispatchWebhookInvocation } from '#worker/webhooks/delivery.ts'
 import { orgMemberUpdateCapability } from '#mcp/capabilities/access/org-members.ts'
@@ -65,6 +63,7 @@ import {
 } from '#mcp/waiting/derive-waiting.ts'
 import { buildWaitingItems } from '#universal/waiting.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
+import { insertAccount, now } from './enablement-leaks.test-support.ts'
 import {
 	buildInsertEnablementStatement,
 	buildInsertWebhookEnablementStatement,
@@ -129,7 +128,6 @@ vi.mock(
 	}),
 )
 
-const now = '2026-10-11T00:00:00.000Z'
 const emailTopic = 'email.message.received'
 const eventTopic = 'acme.thing.happened'
 const jobName = 'nightly'
@@ -152,27 +150,18 @@ type PackageCode = (
 	packageId: string,
 ) => Promise<unknown>
 
-async function insertAccount(
-	db: D1Database,
-	input: { email: string; username: string },
-) {
-	const stableUserId = testStableUserIdFromEmail(input.email)
-	await db
-		.prepare(
-			`INSERT INTO users (username, email, password_hash, email_verified_at, stable_user_id)
-			 VALUES (?, ?, 'test-password-hash', ?, ?)`,
-		)
-		.bind(input.username, input.email, now, stableUserId)
-		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: input.username,
-		createdAt: now,
-	})
-	return personIdFromStored(stableUserId)
-}
-
 async function setup() {
+	const needsClosure =
+		await import('#worker/credentials/credential-needs-closure.ts')
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
+		['teamToken', 'futureToken', '1password'].map((key) => ({
+			key,
+			kind: 'secret',
+			provider: key,
+			description: '',
+			multiple: false,
+		})),
+	)
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	// Turning a cron enablement on reads its job row (jobs-worker schema).

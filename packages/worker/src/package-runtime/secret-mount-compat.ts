@@ -5,7 +5,7 @@ import {
 import {
 	type CredentialReferenceVia,
 	scanModuleCredentialReferences,
-} from '#worker/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
+} from '#worker/credentials/module-credential-references.ts'
 import {
 	readPublishedSourceManifestSnapshot,
 	readPublishedSourceSnapshot,
@@ -112,7 +112,6 @@ export async function bundledPackageSecretMountReads(
 	const aliases = new Set<string>()
 	let computed = false
 	await scanModuleCredentialReferences(files, () => ({
-		add: () => undefined,
 		named: (name, _kind, via) => {
 			if (mountReadVias.has(via)) aliases.add(name)
 		},
