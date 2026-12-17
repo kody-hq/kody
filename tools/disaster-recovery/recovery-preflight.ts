@@ -50,7 +50,7 @@ const mailboxResult = z.object({
 const sourceResult = z.object({
 	databaseId: z.string(),
 	databaseName: z.string(),
-	targetDatabaseId: z.string().min(1),
+	targetDatabaseId: z.string().trim().min(1),
 	phase: z.literal('passed'),
 	chainDays: z.array(z.iso.date()).min(1),
 	unitsDone: count,
@@ -123,15 +123,24 @@ function verifyNight(
 	)
 		return null
 	const tables = Object.entries(night.tables)
+	const needsBase = tables.some(([, t]) => t.mode === 'delta')
+	// Schema and finish surround one delta unit per table. Each non-empty
+	// full table also has at least one base unit. Earlier part counts are
+	// outside the tip, so this is a lower bound.
+	const minUnits =
+		2 +
+		tables.length +
+		tables.filter(([, t]) => t.mode === 'full' && t.count > 0).length
 	const results = new Map(source?.tables.map((t) => [t.table, t]))
 	const matched =
 		source?.databaseName === ref.databaseName &&
 		source.chainDays.at(-1) === day &&
 		source.chainDays.every((d, i) => !i || d > source.chainDays[i - 1]!) &&
-		(!tables.some(([, table]) => table.mode === 'delta') ||
-			source.chainDays.at(-2) === night.prevDay) &&
-		// Even with no base chunks, schema and finish surround one delta per table.
-		source.unitsTotal >= tables.length + 2 &&
+		(needsBase
+			? night.prevManifestSha256 !== null &&
+				source.chainDays.at(-2) === night.prevDay
+			: source.chainDays.length === 1) &&
+		source.unitsTotal >= minUnits &&
 		source.unitsDone === source.unitsTotal &&
 		tables.length === source.tables.length &&
 		tables.every(([name, t]) => {
@@ -139,6 +148,7 @@ function verifyNight(
 			return (
 				row &&
 				row.manifestCount === t.count &&
+				row.importedRows === t.count &&
 				row.targetCount === t.count &&
 				row.manifestChecksum === t.checksum &&
 				row.targetChecksum === t.checksum

@@ -168,7 +168,11 @@ For a service rehearsal supply these fields together.
 
 - `day`, signed full `manifest`, staging `summary`, isolated paced `drill`
   progress JSON and `nights` keyed by configured database ID with each exact
-  UTF-8 tip manifest as a string. Keep whitespace for digest verification.
+  UTF-8 tip manifest as a string. Keep whitespace for digest verification. Use
+  the drill's materialized row count for `importedRows`. The importer skips
+  superseded base rows. Each table must match the signed count both at import
+  and on the final target scan. The tip gives a minimum unit count. Keep the
+  drill's full chain and part verification evidence.
 - `checks` keyed by `storageIndex`, `artifactsIndex`, `mailboxIndex`,
   `runLogIndex`, `email-blobs` and `community-assets`. Supply
   `{ "indexSha256": "...", "expected": 1, "verified": 1 }` per lane from

@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
 	buildSealedPacedChain,
@@ -7,7 +8,16 @@ import {
 	pacedTestBaseDay,
 	pacedTestTable,
 } from '@kody-internal/shared/backup-d1-paced-test-support.ts'
-import { pacedD1SealedManifestKey } from '@kody-internal/shared/backup-d1-paced.ts'
+import {
+	runPacedD1RestoreUnit,
+	scanPacedD1TargetPage,
+	pacedD1TargetPageSql,
+} from '@kody-internal/shared/backup-d1-paced-materialize.ts'
+import { loadVerifiedPacedD1NightChain } from '@kody-internal/shared/backup-d1-paced-read.ts'
+import {
+	pacedD1RetentionTierForDay,
+	pacedD1SealedManifestKey,
+} from '@kody-internal/shared/backup-d1-paced.ts'
 import { backupStagingSchemaVersion } from '@kody-internal/shared/backup-staging.ts'
 import {
 	canonicalBackupFullManifestPayload,
@@ -207,10 +217,9 @@ test('gaps, expiry, ownership, incomplete pages and a sealed index cannot certif
 	expect(check()).toMatchObject({ coverage: 'unknown', stop: true })
 })
 
-async function rehearsal() {
-	const day = pacedTestTipDay
+async function rehearsal(day: string = pacedTestTipDay) {
 	const { id, name } = pacedTestSource
-	const { reader, objects, expectedChecksum } = await buildSealedPacedChain()
+	const { reader, objects } = await buildSealedPacedChain()
 	const plan = await planPacedTargetRestore({
 		reader,
 		source: pacedTestSource,
@@ -218,7 +227,45 @@ async function rehearsal() {
 		missingCode: 'missing-fixture',
 		step: { do: async <T>(_name: string, run: () => Promise<T>) => run() },
 	})
-	const manifestKey = pacedD1SealedManifestKey('daily', id, day)
+	// The import counts materialized rows. Touched base rows are skipped
+	// and the delta unit emits the last surviving value for each changed key.
+	const chain = await loadVerifiedPacedD1NightChain({
+		reader,
+		source: pacedTestSource,
+		day,
+	})
+	using target = new DatabaseSync(':memory:')
+	let importedRows = 0
+	for (const unit of plan.units) {
+		const result = await runPacedD1RestoreUnit({
+			reader,
+			source: pacedTestSource,
+			chain,
+			unit,
+			maxChunkBytes: 1024,
+			importChunk: async (sql) => target.exec(sql),
+		})
+		if (result.table === pacedTestTable) importedRows += result.rows
+	}
+	const planned = plan.tables[0]!
+	const query = {
+		table: planned.table,
+		cols: planned.cols,
+		afterRowid: null,
+		limit: 10,
+	}
+	const scan = await scanPacedD1TargetPage({
+		cols: planned.cols,
+		rows: target.prepare(pacedD1TargetPageSql(query)).all(),
+		limit: query.limit,
+		scan: { count: 0, checksum: '0'.repeat(16), lastRowid: null, done: false },
+	})
+	expect(scan.done).toBe(true)
+	const manifestKey = pacedD1SealedManifestKey(
+		pacedD1RetentionTierForDay(day),
+		id,
+		day,
+	)
 	const raw = objects.get(manifestKey)!
 	const { publicKey, privateKey } = generateKeyPairSync('ed25519')
 	const signing = { algorithm: 'Ed25519' as const, keyId: 'dr-test' }
@@ -283,12 +330,12 @@ async function rehearsal() {
 	)
 	const table = {
 		table: pacedTestTable,
-		manifestCount: 4,
-		targetCount: 4,
-		manifestChecksum: expectedChecksum,
-		targetChecksum: expectedChecksum,
+		manifestCount: planned.manifestCount,
+		targetCount: scan.count,
+		manifestChecksum: planned.manifestChecksum,
+		targetChecksum: scan.checksum,
 		ok: true,
-		importedRows: 6,
+		importedRows,
 	}
 	const source = {
 		databaseId: id,
@@ -427,6 +474,37 @@ test('ties signed paced tips to complete table results and checks the separate s
 	expect(() => assess({ ...input, manifest: { schemaVersion: 2 } })).toThrow(
 		/REST-era/,
 	)
+})
+
+test('an inconsistent drill import count or target blocks rehearsal even with matching final checksums', async () => {
+	const { input, table, assess } = await rehearsal()
+	expect(table.importedRows).toBe(4)
+	for (const rows of [0, 3, 5, 6]) {
+		table.importedRows = rows
+		expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+	}
+	table.importedRows = 4
+	const source = input.drill.sources[0]!
+	for (const target of ['   ', ' ' + source.databaseId.toUpperCase() + ' ']) {
+		source.targetDatabaseId = target
+		expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+	}
+})
+
+test('a full base ends the verified chain and needs a unit for its populated table', async () => {
+	const { input, assess } = await rehearsal(pacedTestBaseDay)
+	// The older base is intact but does not satisfy the service RPO.
+	expect(assess()).toMatchObject({
+		d1Verified: true,
+		withinRpo: false,
+		stop: true,
+	})
+	const source = input.drill.sources[0]!
+	source.chainDays.unshift('2026-11-14')
+	expect(assess().d1Verified).toBe(false)
+	source.chainDays.shift()
+	source.unitsDone = source.unitsTotal = 3
+	expect(assess().d1Verified).toBe(false)
 })
 
 test('only the post-recovery inventory must fall inside this rehearsal', async () => {

@@ -169,7 +169,13 @@ export async function buildSealedPacedChain() {
 		manifestFor(
 			pacedTestBaseDay,
 			null,
-			tableManifest('full', { count: 4, dataSha256, indexSha256 }),
+			tableManifest('full', {
+				count: rows.length,
+				upserts: rows.length,
+				checksum: sumOf(rows.map(({ hash }) => hash)),
+				dataSha256,
+				indexSha256,
+			}),
 		),
 	)
 	objects.set(
