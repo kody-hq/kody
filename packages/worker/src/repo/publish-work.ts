@@ -349,6 +349,9 @@ export type PublishWorkChecksInput = {
 	sourceRoot: string
 	baseUrl: string
 	sourceId?: string
+	uploadedAppAssetsPublish?: Parameters<
+		typeof runRepoChecks
+	>[0]['uploadedAppAssetsPublish']
 	expectedPackageScope?: string
 	/**
 	 * `authoring`: the authoring publish checks (`runAuthoringPublishChecks`).
@@ -566,6 +569,9 @@ export function createInlinePublishHeavyWork(input: {
 				baseUrl: checksInput.baseUrl,
 				userId: input.userId,
 				...(checksInput.sourceId ? { sourceId: checksInput.sourceId } : {}),
+				...(checksInput.uploadedAppAssetsPublish
+					? { uploadedAppAssetsPublish: checksInput.uploadedAppAssetsPublish }
+					: {}),
 				...(checksInput.expectedPackageScope !== undefined
 					? { expectedPackageScope: checksInput.expectedPackageScope }
 					: {}),

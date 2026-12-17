@@ -422,6 +422,27 @@ function sealBody(targets: Array<unknown>, files: Array<unknown> = []) {
 	})
 }
 
+test('sealing requires the separately uploaded asset chunks', async () => {
+	const sha = await sha256Hex(chunk)
+	const body = JSON.stringify({
+		builderVersion: publishBuilderVersion,
+		commit: row.commit_sha,
+		files: [],
+		targets: [],
+		appAssets: [
+			{ path: 'icon.png', size: chunk.byteLength, sha256: sha, chunks: [sha] },
+		],
+	})
+	const missing = await call('POST', `/v1/publish-builds/${row.id}/seal`, body)
+	expect(missing.status).toBe(409)
+	expect(await missing.json()).toEqual({ ok: false, missing_chunks: [sha] })
+	expect(sealed).not.toHaveBeenCalled()
+	await call('PUT', blobPath(sha), chunk)
+	expect(
+		(await call('POST', `/v1/publish-builds/${row.id}/seal`, body)).ok,
+	).toBe(true)
+})
+
 test('concurrent chunk PUTs cannot push a build past maxBlobsPerBuild', async () => {
 	countChunks(publishOffloadLimits.maxBlobsPerBuild - 1)
 	const outcomes = await Promise.all(

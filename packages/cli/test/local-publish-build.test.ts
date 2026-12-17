@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -152,6 +153,52 @@ test('local publish build uploads content-addressed chunks and seals the manifes
 		'index.ts',
 		'package.json',
 	])
+})
+
+test('local publish uploads Git-ignored binary app assets separately from the commit tree', async () => {
+	const { dir, commit } = repo({
+		'.gitignore': 'dist/\n',
+		'package.json': JSON.stringify({
+			kody: { app: { assets: { directory: './dist', storage: 'uploaded' } } },
+		}),
+		'index.ts': 'export default 1',
+	})
+	try {
+		mkdirSync(join(dir, 'dist'))
+		const bytes = Buffer.alloc(16 * 1024 * 1024 + 7, 0xfe)
+		writeFileSync(join(dir, 'dist', 'image.bin'), bytes)
+		const server = fakeServer()
+		await runLocalPublishBuild({
+			dir,
+			ticket: ticket(commit),
+			apiUrl: 'https://kody.test',
+			fetchFn: server.fetchFn,
+			loadBuilder: fakeBuilder,
+		})
+		const sealed = server.sealed() as {
+			files: Array<{ path: string }>
+			appAssets: Array<{
+				path: string
+				sha256: string
+				size: number
+				chunks: Array<string>
+			}>
+		}
+		assert.ok(!sealed.files.some(({ path }) => path.startsWith('dist/')))
+		assert.equal(sealed.appAssets.length, 1)
+		const [asset] = sealed.appAssets
+		assert.ok(asset)
+		assert.equal(asset.path, 'image.bin')
+		assert.equal(asset.size, bytes.length)
+		assert.equal(asset.sha256, createHash('sha256').update(bytes).digest('hex'))
+		assert.equal(asset.chunks.length, 5)
+		assert.deepEqual(
+			Buffer.concat(asset.chunks.map((sha) => server.chunks.get(sha)!)),
+			bytes,
+		)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
 })
 
 test('a rerun resumes: chunks Kody already has are not uploaded again', async () => {

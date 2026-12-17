@@ -40,6 +40,7 @@ import {
 } from '#worker/package-runtime/linked-artifact-store.ts'
 import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { hasActiveRepoSessionForSource } from '#worker/repo/repo-sessions.ts'
+import { pruneUploadedPackageAppAssets } from '#worker/package-runtime/package-app-asset-store.ts'
 import type { RepoSessionIndexEnv } from '#worker/repo/repo-session-index-client.ts'
 
 type RetentionPolicy = {
@@ -70,6 +71,7 @@ export { shouldRunRetentionCron } from '@kody-internal/shared/jobs/scheduled-lan
 const retentionDefaultBatchSize = 250
 const retentionDeleteIdsMaxParameters = 100
 const publishedBundleArtifactRetentionBatchSize = 100
+const packageAppAssetRetentionBatchSize = 10
 /**
  * Total wall-clock budget for one retention cron run. Each hourly run keeps
  * deleting batches (round-robin across tables) until every table is drained
@@ -143,6 +145,14 @@ const retentionPolicies: ReadonlyArray<RetentionPolicy> = [
 		batchSize: publishedBundleArtifactRetentionBatchSize,
 		description:
 			'Published bundle rows, KV blobs, and the matching source snapshot KV keys are deleted only when older than 30 days, not current for any source, and not tied to an active repo session.',
+	},
+	{
+		table: 'package_app_asset_versions',
+		scope: 'per-user',
+		retentionDays: 30,
+		batchSize: packageAppAssetRetentionBatchSize,
+		description:
+			'Unreferenced app asset versions are pruned after 30 days. Current, held and recent served versions remain available.',
 	},
 	{
 		table: 'usage_rollups',
@@ -242,6 +252,7 @@ export type RetentionPruneResult = {
 		deletedSnapshotKvKeys: number
 		kvDeleteErrors: number
 	}
+	packageAppAssetVersions: number
 	usageRollups: number
 	featureFlagExposureRollups: number
 	clientInstalls: number
@@ -831,6 +842,7 @@ export async function pruneRetention(input: {
 			deletedSnapshotKvKeys: 0,
 			kvDeleteErrors: 0,
 		},
+		packageAppAssetVersions: 0,
 		usageRollups: 0,
 		featureFlagExposureRollups: 0,
 		clientInstalls: 0,
@@ -963,6 +975,22 @@ export async function pruneRetention(input: {
 				result.publishedBundleArtifacts.deletedKvKeys += batch.deletedChunkKeys
 				result.publishedBundleArtifacts.kvDeleteErrors += batch.kvDeleteErrors
 				return batch.hasMore
+			},
+		},
+		{
+			table: 'package_app_asset_versions',
+			done: false,
+			run: async () => {
+				const bucket = input.env.REPO_SESSION_BLOBS
+				if (!bucket) return false
+				const deleted = await pruneUploadedPackageAppAssets({
+					db,
+					bucket,
+					now,
+					batchSize: packageAppAssetRetentionBatchSize,
+				})
+				result.packageAppAssetVersions += deleted
+				return deleted >= packageAppAssetRetentionBatchSize
 			},
 		},
 		countTask(

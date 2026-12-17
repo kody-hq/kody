@@ -684,6 +684,7 @@ export async function deleteEntitySource(
 	env: {
 		APP_DB: D1Database
 		BUNDLE_ARTIFACTS_KV?: KVNamespace
+		REPO_SESSION_BLOBS?: R2Bucket
 	} & Partial<RepoSessionIndexEnv>,
 	input: {
 		id: string
@@ -691,7 +692,8 @@ export async function deleteEntitySource(
 	},
 ): Promise<boolean> {
 	const kv = env.BUNDLE_ARTIFACTS_KV
-	if (kv && typeof kv.list === 'function') {
+	const hasKv = kv && typeof kv.list === 'function'
+	if (hasKv || env.REPO_SESSION_BLOBS) {
 		const claimed = await env.APP_DB.prepare(
 			`UPDATE entity_sources SET deleting_at = COALESCE(deleting_at, CURRENT_TIMESTAMP)
 			 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
@@ -699,6 +701,16 @@ export async function deleteEntitySource(
 			.bind(input.id, input.userId)
 			.run()
 		if (!claimed.meta.changes) return false
+	}
+	if (env.REPO_SESSION_BLOBS) {
+		const { deleteUploadedPackageAppAssetsForSource } =
+			await import('#worker/package-runtime/package-app-asset-store.ts')
+		await deleteUploadedPackageAppAssetsForSource(
+			{ APP_DB: env.APP_DB, REPO_SESSION_BLOBS: env.REPO_SESSION_BLOBS },
+			input.id,
+		)
+	}
+	if (hasKv) {
 		await deletePublishedSourceSnapshotsForSource(env.APP_DB, kv, input.id)
 		const { results } = await env.APP_DB.prepare(
 			`SELECT kv_key FROM published_bundle_artifacts WHERE source_id = ?`,

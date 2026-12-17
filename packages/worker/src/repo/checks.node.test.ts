@@ -288,6 +288,24 @@ test('runRepoChecks keeps non-code source files for publish snapshots while excl
 	expect(snapshotFiles.has('.git/config')).toBe(false)
 })
 
+test('runRepoChecks refuses uploaded assets without a sealed version even if files are tracked', async () => {
+	const files = packageFiles(
+		manifest('uploaded-assets', {
+			app: {
+				entry: './src/index.ts',
+				assets: { directory: './dist', storage: 'uploaded' },
+			},
+		}),
+		{ 'dist/icon.png': 'tracked' },
+	)
+	const { result } = await runChecks(files)
+	expect(result.ok).toBe(false)
+	expect(findCheck(result, 'bundle')).toMatchObject({
+		ok: false,
+		message: expect.stringContaining('kody package publish --build local'),
+	})
+})
+
 test('runRepoChecks skips .kodyignore matches before checks and publish caps', async () => {
 	const files = packageFiles(manifest('ignored-fixtures'), {
 		'.kodyignore': 'fixtures/\n',

@@ -44,6 +44,7 @@ function findReservedRootAssetNames(input: {
 export function validatePackageAppAssetsDirectory(input: {
 	assetsDirectory: string | null
 	sourceFiles: Record<string, string>
+	uploadedPaths?: ReadonlyArray<string>
 	/** Whether the manifest declares `kody.app.client`. */
 	clientDeclared?: boolean
 }): { ok: true; message: string } | { ok: false; message: string } {
@@ -61,7 +62,9 @@ export function validatePackageAppAssetsDirectory(input: {
 			message: `package.json#kody.app.assets must name a subdirectory of the package (got "${assetsDirectory}"). Use a dedicated folder such as "./public".`,
 		}
 	}
-	const assetFiles = listPackageAppAssetFiles(input)
+	const assetFiles = input.uploadedPaths
+		? input.uploadedPaths.map((path) => `${assetsDirectory}/${path}`)
+		: listPackageAppAssetFiles(input)
 	if (assetFiles.length === 0) {
 		return {
 			ok: false,

@@ -593,6 +593,10 @@ export async function publishFromExternalRef(input: {
 	// will run (unlocked, or protectedMainMerge).
 	const deferBundleCheckToRebuild =
 		input.deferBundleCheckToRebuild === true && lockedPackage == null
+	const uploadedAppAssetsPublish = {
+		commit: input.newCommit,
+		...(input.uploadedBuildId ? { buildId: input.uploadedBuildId } : {}),
+	}
 	// Checks run before the locked answer and before any approval request, so
 	// no approval link is ever issued for a commit that cannot publish.
 	const checks = input.work
@@ -602,6 +606,7 @@ export async function publishFromExternalRef(input: {
 				sourceRoot: source.source_root || '/',
 				baseUrl: input.baseUrl,
 				sourceId: source.id,
+				uploadedAppAssetsPublish,
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
 					: {}),
@@ -622,6 +627,7 @@ export async function publishFromExternalRef(input: {
 				baseUrl: input.baseUrl,
 				userId: input.userId,
 				sourceId: source.id,
+				uploadedAppAssetsPublish,
 				expectedPackageScope: input.expectedPackageScope,
 				requirePackageDocs: input.requirePackageDocs,
 

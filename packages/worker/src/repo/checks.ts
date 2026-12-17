@@ -2,6 +2,13 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { usesUploadedPackageAppAssets } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import {
+	missingUploadedAppAssetsMessage,
+	PackageAppAssetUploadError,
+	prepareUploadedPackageAppAssets,
+	type UploadedAppAssetsPublish,
+} from '#worker/package-runtime/package-app-asset-store.ts'
 import type { PublishBuildTypecheckTarget } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import {
 	findPackageWasmExternalProblems,
@@ -15,7 +22,7 @@ import {
 	storePackageWasmExternals,
 } from '#worker/package-runtime/package-wasm-externals.ts'
 import {
-	getPackageAppAssetsDirectory,
+	getPackageAppAssetsDeclaration,
 	getPackageAppClientEntryPath,
 	listPackageSubscriptions,
 	normalizePackageWorkspacePath,
@@ -1806,6 +1813,7 @@ export async function runRepoChecks(input: {
 	userId?: string
 	/** The entity source being published, when there is one. */
 	sourceId?: string
+	uploadedAppAssetsPublish?: UploadedAppAssetsPublish
 	expectedPackageScope?: string
 	phaseTimings?: PublishPhaseTimings
 	/**
@@ -2045,11 +2053,43 @@ export async function runRepoChecks(input: {
 	if (capabilityAllowanceCheck) results.push(capabilityAllowanceCheck)
 	// Cheap static gates for the package-app browser surface run before the
 	// heavy phases so a misconfigured manifest fails fast with one message.
+	const assets = getPackageAppAssetsDeclaration(manifest)
+	const assetsDirectory = assets?.directory ?? null
+	const clientDeclared = getPackageAppClientEntryPath(manifest) !== null
+	let uploadedPaths: Array<string> | null = null
+	if (usesUploadedPackageAppAssets(manifest.kody.app?.assets)) {
+		let message = missingUploadedAppAssetsMessage
+		try {
+			if (
+				assets &&
+				input.env &&
+				input.sourceId &&
+				input.uploadedAppAssetsPublish
+			) {
+				uploadedPaths = await prepareUploadedPackageAppAssets({
+					env: input.env,
+					sourceId: input.sourceId,
+					publish: input.uploadedAppAssetsPublish,
+					directory: assets.directory,
+					clientDeclared,
+					immutablePrefixes: assets.immutablePrefixes,
+				})
+			}
+		} catch (error) {
+			if (!(error instanceof PackageAppAssetUploadError)) throw error
+			message = error.message
+		}
+		if (!uploadedPaths) {
+			results.push({ kind: 'bundle', ok: false, message })
+			return toRepoCheckRunResult({ results, manifest, sourceFiles })
+		}
+	}
 	const packageAppSurfaceChecks = [
 		validatePackageAppAssetsDirectory({
-			assetsDirectory: getPackageAppAssetsDirectory(manifest),
+			assetsDirectory,
 			sourceFiles,
-			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
+			clientDeclared,
+			...(uploadedPaths ? { uploadedPaths } : {}),
 		}),
 		await validatePackageAppGraphSeparation({
 			manifest,

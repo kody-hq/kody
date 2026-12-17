@@ -562,7 +562,8 @@ export function getPackageAppAssetsDeclaration(manifest: AuthoredPackageJson) {
 	return normalized.length > 0
 		? {
 				directory: normalized,
-				immutablePrefixes: typeof assets === 'object' ? assets.immutable : [],
+				immutablePrefixes:
+					typeof assets === 'object' ? (assets.immutable ?? []) : [],
 			}
 		: null
 }

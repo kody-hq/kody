@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -15,6 +15,14 @@ import {
 	type EcpPublishBuildSource,
 	type PublishBuildPlan,
 } from '@kody-internal/shared/execution-context-protocol/frames.ts'
+import {
+	normalizePackageAppAssetsPath,
+	readPackageAppAssetsDirectoryValue,
+	uploadedPackageAppAssetMaxBytes,
+	uploadedPackageAppAssetMaxFiles,
+	usesUploadedPackageAppAssets,
+	type UploadedPackageAppAssetFile,
+} from '@kody-internal/shared/package-app-assets-declaration.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -607,6 +615,129 @@ async function uploadPublishBuildChunks(
 	if (failure) throw failure.reason
 }
 
+async function collectUploadedAppAssets(input: {
+	dir: string
+	ticket: PublishBuildTicket
+	tree: Awaited<ReturnType<typeof readCommitTree>>
+	freshClone?: boolean
+	upload: (sha: string, chunk: Uint8Array) => Promise<void>
+}): Promise<Array<UploadedPackageAppAssetFile> | undefined> {
+	const manifestPath = input.ticket.manifestPath ?? 'package.json'
+	const manifest = input.tree.find((file) => file.path === manifestPath)
+	if (!manifest) return undefined
+	const declaration = (
+		JSON.parse(manifest.bytes.toString('utf8')) as {
+			kody?: { app?: { assets?: unknown } }
+		}
+	)?.kody?.app?.assets
+	if (!usesUploadedPackageAppAssets(declaration)) return undefined
+	if (input.freshClone) {
+		throw new Error(
+			'Uploaded app assets require a prebuilt local directory and `kody package publish --build local`.',
+		)
+	}
+	const directory = normalizePackageAppAssetsPath(
+		readPackageAppAssetsDirectoryValue(declaration) ?? '',
+	)
+	if (!directory) throw new Error('Invalid uploaded kody.app.assets directory.')
+	const repo = await realpath(
+		await gitText(input.dir, ['rev-parse', '--show-toplevel']),
+	)
+	const relativeRoot = path.posix.join(
+		(input.ticket.sourceRoot ?? path.posix.dirname(manifestPath)).replace(
+			/^\/+/,
+			'',
+		),
+		directory,
+	)
+	const root = path.join(repo, relativeRoot)
+	const rootStat = await lstat(root).catch(() => null)
+	if (!rootStat?.isDirectory() || (await realpath(root)) !== root) {
+		throw new Error(
+			`Build the app first: "${relativeRoot}" must be a local, non-symlink directory.`,
+		)
+	}
+	const list = async (flags: Array<string>) =>
+		(
+			await git(repo, [
+				'--literal-pathspecs',
+				'ls-files',
+				'-z',
+				...flags,
+				'--',
+				relativeRoot,
+			])
+		)
+			.toString('utf8')
+			.split('\0')
+			.filter(Boolean)
+	if ((await list(['--cached'])).length > 0) {
+		throw new Error(
+			`Uploaded app assets must not be tracked by Git: "${relativeRoot}".`,
+		)
+	}
+	const files = (
+		await list(['--others', '--ignored', '--exclude-standard'])
+	).sort()
+	if (!files.length || files.length > uploadedPackageAppAssetMaxFiles) {
+		throw new Error(
+			`"${relativeRoot}" must contain 1 to ${uploadedPackageAppAssetMaxFiles} built, Git-ignored files.`,
+		)
+	}
+	const result: Array<UploadedPackageAppAssetFile> = []
+	let totalBytes = 0
+	for (const file of files) {
+		const relative = file.slice(relativeRoot.length + 1)
+		const absolute = path.join(repo, file)
+		const stat = await lstat(absolute)
+		if (!stat.isFile() || (await realpath(absolute)) !== absolute) {
+			throw new Error(`Uploaded app asset "${file}" must be a regular file.`)
+		}
+		totalBytes += stat.size
+		if (totalBytes > uploadedPackageAppAssetMaxBytes) {
+			throw new Error('Uploaded app assets exceed the 512 MiB total limit.')
+		}
+		const handle = await open(absolute, 'r')
+		const hash = createHash('sha256')
+		const chunks: Array<string> = []
+		try {
+			let offset = 0
+			do {
+				const chunk = Buffer.alloc(
+					Math.min(publishBuildChunkBytes, stat.size - offset),
+				)
+				for (let filled = 0; filled < chunk.length;) {
+					const { bytesRead } = await handle.read(
+						chunk,
+						filled,
+						chunk.length - filled,
+						offset + filled,
+					)
+					if (!bytesRead)
+						throw new Error(
+							`Uploaded app asset "${file}" changed during publish.`,
+						)
+					filled += bytesRead
+				}
+				hash.update(chunk)
+				const sha = sha256Hex(chunk)
+				await input.upload(sha, chunk)
+				chunks.push(sha)
+				offset += chunk.length
+			} while (offset < stat.size)
+		} finally {
+			await handle.close()
+		}
+		result.push({
+			path: relative,
+			size: stat.size,
+			sha256: hash.digest('hex'),
+			chunks,
+		})
+	}
+	return result
+}
+
 /**
  * Publish offload: build `ticket.commit` here with the worker's bundler,
  * upload content-addressed 4 MiB chunks (skipping ones already uploaded, so
@@ -698,6 +829,27 @@ export async function runLocalPublishBuild(input: {
 		})
 	}
 	await uploadPublishBuildChunks(fetchFn, input.ticket, pending)
+	const uploadedChunks = new Set([...uploaded, ...pending.keys()])
+	let newAssetChunks = 0
+	const appAssets = await collectUploadedAppAssets({
+		dir: input.dir,
+		ticket: input.ticket,
+		tree,
+		freshClone: input.freshClone,
+		async upload(sha, chunk) {
+			if (uploadedChunks.has(sha)) {
+				reusedChunks += 1
+				return
+			}
+			await uploadPublishBuildChunks(
+				fetchFn,
+				input.ticket,
+				new Map([[sha, chunk]]),
+			)
+			uploadedChunks.add(sha)
+			newAssetChunks += 1
+		},
+	})
 	const sealed = await ticketFetch(fetchFn, input.ticket, '/seal', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -706,6 +858,7 @@ export async function runLocalPublishBuild(input: {
 			commit: input.ticket.commit,
 			files,
 			targets,
+			...(appAssets ? { appAssets } : {}),
 			buildMs,
 		}),
 	})
@@ -724,7 +877,7 @@ export async function runLocalPublishBuild(input: {
 		buildId: input.ticket.buildId,
 		commit: input.ticket.commit,
 		targets: targets.length,
-		uploadedChunks: pending.size,
+		uploadedChunks: pending.size + newAssetChunks,
 		reusedChunks,
 		buildMs,
 	}

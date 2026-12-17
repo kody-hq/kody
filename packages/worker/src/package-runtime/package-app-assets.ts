@@ -1,4 +1,9 @@
 import { ifNoneMatchMatches } from '@kody-internal/shared/if-none-match.ts'
+import { usesUploadedPackageAppAssets } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import {
+	outboundTimeoutMs,
+	withDeadline,
+} from '@kody-internal/shared/with-deadline.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
@@ -16,6 +21,7 @@ import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
 import { markPublicImmutablePackageAppAsset } from './package-app-cache-headers.ts'
+import { getUploadedPackageAppAsset } from './package-app-asset-store.ts'
 import {
 	publicImmutableAssetCacheControl,
 	serveCachedImmutablePackageAppAsset,
@@ -298,7 +304,7 @@ function assetNotFound() {
 
 function createAssetResponse(input: {
 	request: Request
-	body: Uint8Array | string
+	body: Uint8Array | string | { stream: ReadableStream | null; size: number }
 	contentType: string
 	cacheControl: string
 	etag: string | null
@@ -317,6 +323,13 @@ function createAssetResponse(input: {
 		) {
 			return new Response(null, { status: 304, headers })
 		}
+	}
+	if (typeof input.body === 'object' && 'stream' in input.body) {
+		headers.set('Content-Length', String(input.body.size))
+		return new Response(
+			input.request.method === 'HEAD' ? null : input.body.stream,
+			{ status: 200, headers },
+		)
 	}
 	// Both producers allocate a fresh ArrayBuffer-backed view, so this is a
 	// type narrowing, not a copy of a possibly multi-megabyte asset.
@@ -353,7 +366,20 @@ async function findPreviouslyServedAsset(input: {
 	publishedCommit: string
 	relativePath: string
 	publicHistoryOnly: boolean
-}) {
+}): Promise<
+	| ({
+			path: string
+			commit: string | null
+	  } & (
+			| { content: string }
+			| {
+					uploaded: NonNullable<
+						Awaited<ReturnType<typeof getUploadedPackageAppAsset>>
+					>
+			  }
+	  ))
+	| null
+> {
 	const commits = await listPreviouslyServedPackageAppCommits(
 		input.env.APP_DB,
 		{
@@ -364,13 +390,28 @@ async function findPreviouslyServedAsset(input: {
 		},
 	)
 	for (const commit of commits) {
+		const fromUpload = async () => {
+			if (!input.env.REPO_SESSION_BLOBS) return null
+			const uploaded = await getUploadedPackageAppAsset(
+				input.env.REPO_SESSION_BLOBS,
+				{ packageId: input.packageId, sourceId: input.sourceId, commit },
+				input.relativePath,
+				true,
+			)
+			return uploaded ? { path: uploaded.path, uploaded, commit } : null
+		}
 		const snapshot = await readPublishedSourceSnapshot({
 			env: input.env,
 			sourceId: input.sourceId,
 			publishedCommit: commit,
 		})
+		if (!snapshot) {
+			const uploaded = await fromUpload()
+			if (uploaded) return uploaded
+			continue
+		}
 		if (
-			snapshot?.entityKind !== 'package' ||
+			snapshot.entityKind !== 'package' ||
 			snapshot.entityId !== input.packageId
 		)
 			continue
@@ -383,13 +424,17 @@ async function findPreviouslyServedAsset(input: {
 		})
 		const content = files[snapshot.manifestPath]
 		if (!content) continue
-		const assets = getPackageAppAssetsDeclaration(
-			parseAuthoredPackageJson({
-				content,
-				manifestPath: snapshot.manifestPath,
-				mode: 'published',
-			}),
-		)
+		const manifest = parseAuthoredPackageJson({
+			content,
+			manifestPath: snapshot.manifestPath,
+			mode: 'published',
+		})
+		const assets = getPackageAppAssetsDeclaration(manifest)
+		if (usesUploadedPackageAppAssets(manifest.kody.app?.assets)) {
+			const uploaded = await fromUpload()
+			if (uploaded) return uploaded
+			continue
+		}
 		if (
 			!assets ||
 			!matchesImmutableAssetPrefix(input.relativePath, assets.immutablePrefixes)
@@ -521,17 +566,35 @@ export async function servePackageAppAssetRequest(input: {
 	)
 	const publicAsset =
 		immutable && input.publicImmutableAssets && publishedCommit !== null
+	const uploadedAssets =
+		!input.sealedClient &&
+		usesUploadedPackageAppAssets(input.manifest.kody.app?.assets)
 	const serve = async () => {
-		const sourceFiles = await input.loadSourceFiles()
-		const currentContent = sourceFiles[sourcePath]
-		let asset =
-			currentContent == null
-				? null
-				: {
-						path: sourcePath,
-						content: currentContent,
+		let asset: Awaited<ReturnType<typeof findPreviouslyServedAsset>> = null
+		if (uploadedAssets) {
+			if (publishedCommit && input.env.REPO_SESSION_BLOBS) {
+				const uploaded = await getUploadedPackageAppAsset(
+					input.env.REPO_SESSION_BLOBS,
+					{
+						sourceId: input.savedPackage.sourceId,
+						packageId: input.savedPackage.id,
 						commit: publishedCommit,
-					}
+					},
+					input.relativePath,
+				)
+				if (uploaded)
+					asset = { path: sourcePath, uploaded, commit: publishedCommit }
+			}
+		} else {
+			const currentContent = (await input.loadSourceFiles())[sourcePath]
+			if (currentContent != null) {
+				asset = {
+					path: sourcePath,
+					content: currentContent,
+					commit: publishedCommit,
+				}
+			}
+		}
 		if (!asset && immutable && publishedCommit && !input.sealedClient) {
 			asset = await findPreviouslyServedAsset({
 				...input,
@@ -541,10 +604,48 @@ export async function servePackageAppAssetRequest(input: {
 			})
 		}
 		if (!asset) return assetNotFound()
-		const contentType = inferPackageAppAssetContentType(asset.path)
+		const contentType =
+			'uploaded' in asset
+				? asset.uploaded.contentType
+				: inferPackageAppAssetContentType(asset.path)
+		const etag = asset.commit
+			? `"${asset.commit}:${'uploaded' in asset ? asset.uploaded.sha256 : asset.path.replaceAll('"', '_')}"`
+			: null
+		let body: Parameters<typeof createAssetResponse>[0]['body']
+		if ('uploaded' in asset) {
+			const { REPO_SESSION_BLOBS: bucket } = input.env
+			const { key, size } = asset.uploaded
+			if (
+				input.request.method === 'HEAD' ||
+				(etag &&
+					ifNoneMatchMatches(input.request.headers.get('If-None-Match'), etag))
+			) {
+				const object = await withDeadline(
+					{
+						label: 'package_app_assets.head_served_blob',
+						timeoutMs: outboundTimeoutMs.r2,
+					},
+					() => bucket.head(key),
+				)
+				if (object?.size !== size) return assetNotFound()
+				body = { stream: null, size }
+			} else {
+				const object = await withDeadline(
+					{
+						label: 'package_app_assets.get_served_blob',
+						timeoutMs: outboundTimeoutMs.r2,
+					},
+					() => bucket.get(key),
+				)
+				if (object?.size !== size) return assetNotFound()
+				body = { stream: object.body, size }
+			}
+		} else {
+			body = snapshotStringToBytes(asset.content, asset.path)
+		}
 		const response = createAssetResponse({
 			request: input.request,
-			body: snapshotStringToBytes(asset.content, asset.path),
+			body,
 			contentType,
 			extraHeaders: contentType.startsWith('text/javascript')
 				? {
@@ -559,9 +660,7 @@ export async function servePackageAppAssetRequest(input: {
 					: immutable
 						? clientModuleCacheControl
 						: staticAssetCacheControl,
-			etag: asset.commit
-				? `"${asset.commit}:${asset.path.replaceAll('"', '_')}"`
-				: null,
+			etag,
 		})
 		return publicAsset ? markPublicImmutablePackageAppAsset(response) : response
 	}
@@ -569,9 +668,12 @@ export async function servePackageAppAssetRequest(input: {
 	return serveCachedImmutablePackageAppAsset({
 		request: input.request,
 		servingVersion: `v2:${input.savedPackage.sourceId}:${publishedCommit}`,
-		shouldStore: (response) =>
-			response.headers.get('ETag') ===
-			`"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`,
+		shouldStore: (response) => {
+			const etag = response.headers.get('ETag')
+			return uploadedAssets
+				? etag?.startsWith(`"${publishedCommit}:`) === true
+				: etag === `"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`
+		},
 		serve,
 	})
 }

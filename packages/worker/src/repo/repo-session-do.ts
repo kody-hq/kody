@@ -9,6 +9,11 @@ import {
 } from '#worker/credentials/credential-needs-closure.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { usesUploadedPackageAppAssets } from '@kody-internal/shared/package-app-assets-declaration.ts'
+import {
+	missingUploadedAppAssetsMessage,
+	prepareUploadedPackageAppAssets,
+} from '#worker/package-runtime/package-app-asset-store.ts'
 import { withPackageAppAdmissionWrites } from '#worker/package-runtime/package-app-admission-writes.ts'
 import { packageAppPrewarmFailureLabel } from '#worker/package-runtime/package-app-prewarm-protocol.ts'
 import type { SharedNpmModuleCache } from '#worker/package-runtime/shared-npm-modules.ts'
@@ -89,6 +94,8 @@ import {
 	moveEntitySourcePublishedCommit,
 } from './entity-sources.ts'
 import {
+	getPackageAppAssetsDeclaration,
+	getPackageAppClientEntryPath,
 	normalizePackageWorkspacePath,
 	parseAuthoredPackageJson,
 	credentialSupplierAliasPublishNotice,
@@ -5144,6 +5151,32 @@ class RepoSessionBase extends DurableObject<Env> {
 			manifestPath: source.manifest_path,
 			expectedPackageScope: input.expectedPackageScope,
 		})
+		if (
+			input.promotePublished !== false &&
+			usesUploadedPackageAppAssets(sessionManifest.kody.app?.assets)
+		) {
+			const declaration = getPackageAppAssetsDeclaration(sessionManifest)
+			if (
+				!declaration ||
+				!(await prepareUploadedPackageAppAssets({
+					env: this.env,
+					sourceId: source.id,
+					publish: { commit: sessionHeadCommit ?? sessionRow.base_commit },
+					directory: declaration.directory,
+					clientDeclared:
+						getPackageAppClientEntryPath(sessionManifest) !== null,
+					immutablePrefixes: declaration.immutablePrefixes,
+				}))
+			) {
+				throw createRepoChecksError([
+					{
+						kind: 'bundle',
+						ok: false,
+						message: missingUploadedAppAssetsMessage,
+					},
+				])
+			}
+		}
 		const oidc =
 			input.promotePublished === false
 				? null
@@ -5549,6 +5582,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				sourceRoot: source.source_root || '/',
 				baseUrl: input.baseUrl ?? getAppBaseUrl({ env: this.env }),
 				sourceId: source.id,
+				uploadedAppAssetsPublish: { commit: input.commit },
 				...(input.expectedPackageScope !== undefined
 					? { expectedPackageScope: input.expectedPackageScope }
 					: {}),

@@ -20,3 +20,22 @@ export function readPackageAppAssetsDirectoryValue(assets: unknown) {
 	}
 	return undefined
 }
+
+export function usesUploadedPackageAppAssets(assets: unknown) {
+	return (
+		assets !== null &&
+		typeof assets === 'object' &&
+		'storage' in assets &&
+		assets.storage === 'uploaded'
+	)
+}
+
+export const uploadedPackageAppAssetMaxFiles = 4096
+export const uploadedPackageAppAssetMaxBytes = 512 * 1024 * 1024
+
+export type UploadedPackageAppAssetFile = {
+	path: string
+	sha256: string
+	size: number
+	chunks: Array<string>
+}

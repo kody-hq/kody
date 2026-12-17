@@ -24,6 +24,9 @@ export async function runAuthoringPublishChecks(input: {
 	userId: OwnerId
 	/** The entity source being published, when there is one. */
 	sourceId?: string
+	uploadedAppAssetsPublish?: Parameters<
+		typeof runRepoChecks
+	>[0]['uploadedAppAssetsPublish']
 	expectedPackageScope?: string
 	phaseTimings?: PublishPhaseTimings
 	/**
@@ -50,6 +53,9 @@ export async function runAuthoringPublishChecks(input: {
 
 		enforceAppCapabilities: input.enforceAppCapabilities,
 		...(input.sourceId ? { sourceId: input.sourceId } : {}),
+		...(input.uploadedAppAssetsPublish
+			? { uploadedAppAssetsPublish: input.uploadedAppAssetsPublish }
+			: {}),
 		...(input.expectedPackageScope !== undefined
 			? { expectedPackageScope: input.expectedPackageScope }
 			: {}),

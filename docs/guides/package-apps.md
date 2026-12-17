@@ -1517,6 +1517,22 @@ bundle too.
   `client.<16-char-hash>.js`.
 - `desktop`: optional [desktop install settings](#install-as-a-desktop-app).
 
+### Upload built static assets
+
+For a large app, commit
+`"assets": { "directory": "./dist", "storage": "uploaded" }` under `kody.app`
+and add `dist/` to Git's ignore file. Run your app's build locally, then run
+`kody package publish --build local` from the checkout. This uses the
+[publish offload experiment](./publish-large-packages.md). Kody uploads the
+already-built files separately from Git and seals them to the commit. The URLs,
+optional `immutable` prefixes, and app access rules do not change. Publish a new
+commit whenever the asset bytes change. Keep code imported by `entry` or
+`client` in Git; upload mode is for static files only.
+
+The upload counts toward the build's 512 MiB limit. Kody retains current, held,
+and recent served versions, and prunes unreferenced versions after 30 days. Apps
+that do not opt in keep serving their committed assets.
+
 ### Install as a desktop app
 
 **Install** on the package page opens the app in its own window with a local

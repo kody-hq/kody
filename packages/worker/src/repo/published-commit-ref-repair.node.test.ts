@@ -327,6 +327,30 @@ test('apply backs up, fast-forwards with the snapshot tree, confirms refs, then 
 	)
 })
 
+test('apply does not mint a replacement commit for uploaded assets', async () => {
+	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
+	mocks.readPublishedSourceSnapshot.mockResolvedValueOnce({
+		files: {
+			...snapshotFiles,
+			'package.json': JSON.stringify({
+				name: '@scope/demo',
+				kody: { app: { assets: { directory: 'dist', storage: 'uploaded' } } },
+			}),
+		},
+	})
+	const result = await runPublishedCommitRefRepair({
+		env,
+		baseUrl: 'https://kody.test',
+		dryRun: false,
+		packageIds: ['package-1'],
+		rebuildArtifacts,
+	})
+	expect(result.failed).toBe(1)
+	expect(result.outcomes[0]?.error).toContain('without sealed app assets')
+	expect(mocks.git.push).not.toHaveBeenCalled()
+	expect(mocks.finalizePublishedEntitySource).not.toHaveBeenCalled()
+})
+
 test('apply leaves published pointers alone when the repaired ref is not confirmed', async () => {
 	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
 	mocks.confirmRemoteRefAtCommit.mockRejectedValueOnce(

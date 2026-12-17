@@ -2,6 +2,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { isGitObjectNotFoundError } from './isomorphic-git-fs.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { usesUploadedPackageAppAssets } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listOwnerIdsPendingDeletion } from '#worker/account/owner-deletion-state.ts'
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
@@ -328,6 +329,17 @@ async function applyRepair(input: {
 	backupKey: string
 }> {
 	const { inspection, source } = input
+	const manifestContent = input.files[source.manifest_path]
+	const manifest = manifestContent
+		? (JSON.parse(manifestContent) as {
+				kody?: { app?: { assets?: unknown } }
+			})
+		: null
+	if (usesUploadedPackageAppAssets(manifest?.kody?.app?.assets)) {
+		throw new Error(
+			'Source repair would create a commit without sealed app assets. Publish a new commit with `kody package publish --build local` instead.',
+		)
+	}
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv) throw new Error('BUNDLE_ARTIFACTS_KV binding is required.')
 	if (!inspection.workspace || !inspection.gitApi) {
