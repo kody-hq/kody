@@ -1,4 +1,6 @@
 import { normalizeChangedIntrinsicNames } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
+import { serializeMcpCallerError } from '#worker/errors/caller-error.ts'
+import type { RuntimeCallError } from '@kody-internal/shared/runtime-call-error.ts'
 import { WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import {
@@ -127,7 +129,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 				storageTiming?: PackageAppStorageTiming
 				limiterLease?: 'hit' | 'miss'
 		  }
-		| { ok: false; error: unknown }
+		| { ok: false; error: unknown; callerError?: RuntimeCallError }
 	> {
 		if (!isSandboxBridgeMethod(method)) {
 			return {
@@ -273,7 +275,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 				value: await invoke(),
 			}
 		} catch (error) {
-			return { ok: false, error }
+			return { ok: false, error, callerError: serializeMcpCallerError(error) }
 		}
 	}
 
