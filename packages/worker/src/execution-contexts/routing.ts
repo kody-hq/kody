@@ -1,3 +1,4 @@
+import { contextBuilder } from '#worker/publish-offload/suitability.ts'
 import { buildProvidersEnabled } from '#worker/publish-offload/flag.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
@@ -762,8 +763,14 @@ export async function routeExecute(input: {
 		}
 		const publishSource = await input.publishBuild?.loadSource()
 		if (
-			publishSource?.plan.assetDirectory &&
-			!publishBuildSupported(parseCapabilities(row), true)
+			publishSource &&
+			!contextBuilder(parseCapabilities(row)).canBuild(
+				publishSource.buildRequest ?? {
+					packageId: publishSource.packageId,
+					version: 1,
+					assetDirectory: publishSource.plan.assetDirectory ?? null,
+				},
+			)
 		) {
 			skip('asset_build_unsupported')
 			continue

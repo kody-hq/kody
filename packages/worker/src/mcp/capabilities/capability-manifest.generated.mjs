@@ -79360,6 +79360,12 @@ export const capabilityManifest = {
 								"const": true,
 								"description": "Explicitly trust this provider and its runners to supply executable server code as well as public files for the selected apps."
 							},
+							"priority": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 7,
+								"description": "Try lower numbers first. Binding replaces the provider at that priority."
+							},
 							"provider_package_id": {
 								"type": "string",
 								"minLength": 1
@@ -79386,6 +79392,12 @@ export const capabilityManifest = {
 						"$schema": "https://json-schema.org/draft/2020-12/schema",
 						"type": "object",
 						"properties": {
+							"priority": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 7,
+								"description": "Try lower numbers first. Binding replaces the provider at that priority."
+							},
 							"target_package_id": {
 								"type": "string"
 							},
@@ -79406,6 +79418,7 @@ export const capabilityManifest = {
 							}
 						},
 						"required": [
+							"priority",
 							"target_package_id",
 							"provider_id",
 							"provider_package_id",
@@ -79415,8 +79428,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type BuildProviderBindInput = {\n\t/** Explicitly trust this provider and its runners to supply executable server code as well as public files for the selected apps. */\n\tapprove_executable_builds: true\n\tprovider_package_id: string\n\t/** App package ID. Omit for the org default. */\n\ttarget_package_id?: string\n\t/** The exact published provider commit reviewed by the owner. */\n\tprovider_commit: string\n}",
-					"outputTypeDefinition": "type BuildProviderBindOutput = {\n\ttarget_package_id: string\n\tprovider_id: string\n\tprovider_package_id: string\n\tprovider_commit: string\n\tapproved_by_user_id: string\n\tapproved_at: string\n}"
+					"inputTypeDefinition": "type BuildProviderBindInput = {\n\t/** Explicitly trust this provider and its runners to supply executable server code as well as public files for the selected apps. */\n\tapprove_executable_builds: true\n\t/** Try lower numbers first. Binding replaces the provider at that priority. */\n\tpriority?: number\n\tprovider_package_id: string\n\t/** App package ID. Omit for the org default. */\n\ttarget_package_id?: string\n\t/** The exact published provider commit reviewed by the owner. */\n\tprovider_commit: string\n}",
+					"outputTypeDefinition": "type BuildProviderBindOutput = {\n\t/** Try lower numbers first. Binding replaces the provider at that priority. */\n\tpriority: number\n\ttarget_package_id: string\n\tprovider_id: string\n\tprovider_package_id: string\n\tprovider_commit: string\n\tapproved_by_user_id: string\n\tapproved_at: string\n}"
 				},
 				{
 					"name": "buildProviderUnbind",
@@ -79442,6 +79455,12 @@ export const capabilityManifest = {
 								"description": "App package ID. Omit for the org default.",
 								"type": "string",
 								"minLength": 1
+							},
+							"priority": {
+								"description": "Omit to remove all providers for this target.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 7
 							}
 						},
 						"additionalProperties": false
@@ -79459,7 +79478,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type BuildProviderUnbindInput = {\n\t/** App package ID. Omit for the org default. */\n\ttarget_package_id?: string\n}",
+					"inputTypeDefinition": "type BuildProviderUnbindInput = {\n\t/** App package ID. Omit for the org default. */\n\ttarget_package_id?: string\n\t/** Omit to remove all providers for this target. */\n\tpriority?: number\n}",
 					"outputTypeDefinition": "type BuildProviderUnbindOutput = {\n\tremoved: boolean\n}"
 				},
 				{
@@ -79493,6 +79512,12 @@ export const capabilityManifest = {
 								"items": {
 									"type": "object",
 									"properties": {
+										"priority": {
+											"type": "integer",
+											"minimum": 0,
+											"maximum": 7,
+											"description": "Try lower numbers first. Binding replaces the provider at that priority."
+										},
 										"target_package_id": {
 											"type": "string"
 										},
@@ -79513,6 +79538,7 @@ export const capabilityManifest = {
 										}
 									},
 									"required": [
+										"priority",
 										"target_package_id",
 										"provider_id",
 										"provider_package_id",
@@ -79530,7 +79556,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type BuildProviderListInput = Record<string, never>",
-					"outputTypeDefinition": "type BuildProviderListOutput = {\n\tbindings: Array<{\n\ttarget_package_id: string\n\tprovider_id: string\n\tprovider_package_id: string\n\tprovider_commit: string\n\tapproved_by_user_id: string\n\tapproved_at: string\n}>\n}"
+					"outputTypeDefinition": "type BuildProviderListOutput = {\n\tbindings: Array<{\n\t/** Try lower numbers first. Binding replaces the provider at that priority. */\n\tpriority: number\n\ttarget_package_id: string\n\tprovider_id: string\n\tprovider_package_id: string\n\tprovider_commit: string\n\tapproved_by_user_id: string\n\tapproved_at: string\n}>\n}"
 				},
 				{
 					"name": "packagePublishBuildCreate",

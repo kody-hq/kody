@@ -572,11 +572,15 @@ export async function assertProviderRelease(
 	row: PublishBuildRow,
 ) {
 	if (row.origin !== 'provider') return
-	const { resolveBuildBinding } = await import('./provider-binding.ts')
-	const binding = await resolveBuildBinding(db, row.org_id, row.package_id)
+	const { resolveBuildBindings } = await import('./provider-binding.ts')
+	const bindings = await resolveBuildBindings(db, row.org_id, row.package_id)
 	if (
 		!row.provider_release_id ||
-		binding?.approval_id !== row.provider_release_id
+		!bindings.some(
+			(binding) =>
+				binding.approval_id === row.provider_release_id &&
+				binding.provider_package_id === row.context_id,
+		)
 	)
 		throw new McpCallerError(
 			'This provider build has no current approval for publication.',

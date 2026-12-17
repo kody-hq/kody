@@ -3,8 +3,10 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { loadServingPackageManifestBySourceId } from '#worker/package-registry/source.ts'
 
+export const canBuildExport = './canBuild'
 export const builderExport = './buildProvider'
 export type BuildBinding = {
+	priority: number
 	approval_id: string
 	target_package_id: string
 	provider_id: string
@@ -14,17 +16,21 @@ export type BuildBinding = {
 	approved_at: string
 }
 
-export function resolveBuildBinding(
+export async function resolveBuildBindings(
 	db: D1Database,
 	orgId: string,
 	packageId: string,
 ) {
-	return db
+	const { results } = await db
 		.prepare(
-			`SELECT * FROM build_provider_bindings WHERE org_id=? AND target_package_id IN (?, '') ORDER BY target_package_id DESC LIMIT 1`,
+			`SELECT * FROM build_provider_bindings WHERE org_id=? AND target_package_id IN (?, '') ORDER BY target_package_id DESC, priority`,
 		)
 		.bind(orgId, packageId)
-		.first<BuildBinding>()
+		.all<BuildBinding>()
+	// An app-specific list replaces the entire org list, even if every entry declines.
+	return results.filter(
+		(row) => row.target_package_id === results[0]?.target_package_id,
+	)
 }
 
 export async function loadBuildProvider(
@@ -53,6 +59,7 @@ export async function loadBuildProvider(
 		)
 	return {
 		savedPackage,
+		canProbe: Boolean(manifest.exports[canBuildExport]),
 		provider,
 		commit,
 		version: manifest.kody.buildProvider?.version ?? 1,

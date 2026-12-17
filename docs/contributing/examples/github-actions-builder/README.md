@@ -18,11 +18,12 @@ write access to the builder repository.
    public key in [dispatch.js](./dispatch.js). The upload job decrypts the
    ticket on a separate runner. The job that runs the site's code gets only the
    encrypted ticket.
-3. Fill in the builder repository and site package ID in the provider and the
-   org name in [package.json](./package.json). Publish only those two package
-   files to Kody. Map `dispatch` to a Key for `api.github.com` with Actions
-   write permission on the builder repository only. Restrict execution to
-   trusted publishers who may spend the account's Actions allowance.
+3. Set the repository in [dispatch.js](./dispatch.js), the site package ID in
+   [can-build.js](./can-build.js) and the org name in
+   [package.json](./package.json). Publish only those three files to Kody. Map
+   `dispatch` to a Key for `api.github.com` with Actions write permission on the
+   builder repository only. Restrict execution to trusted publishers who may
+   spend the account's Actions allowance.
 4. Follow
    [the provider setup](../../../guides/publish-large-packages.md#use-a-package-as-a-builder)
    to bind the reviewed commit to that one site. Test with a disposable site

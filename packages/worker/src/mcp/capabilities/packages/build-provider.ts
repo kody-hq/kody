@@ -60,7 +60,16 @@ const target = z
 	.min(1)
 	.optional()
 	.describe('App package ID. Omit for the org default.')
+const priority = z
+	.number()
+	.int()
+	.min(0)
+	.max(7)
+	.describe(
+		'Try lower numbers first. Binding replaces the provider at that priority.',
+	)
 const binding = z.object({
+	priority,
 	target_package_id: z.string(),
 	provider_id: z.string(),
 	provider_package_id: z.string(),
@@ -84,6 +93,7 @@ export const buildProviderBindCapability = defineDomainCapability(
 				.describe(
 					'Explicitly trust this provider and its runners to supply executable server code as well as public files for the selected apps.',
 				),
+			priority: priority.optional(),
 			provider_package_id: z.string().trim().min(1),
 			target_package_id: target,
 			provider_commit: z
@@ -118,6 +128,7 @@ export const buildProviderBindCapability = defineDomainCapability(
 				)
 			const approvedAt = new Date().toISOString()
 			const row = {
+				priority: args.priority ?? 0,
 				target_package_id: targetId,
 				provider_id: provider,
 				provider_package_id: args.provider_package_id,
@@ -130,8 +141,8 @@ export const buildProviderBindCapability = defineDomainCapability(
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
 				statements: [
 					db
-						.prepare(`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at)
- VALUES (?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`)
+						.prepare(`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at,priority)
+ VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`)
 						.bind(
 							orgId,
 							targetId,
@@ -140,6 +151,7 @@ export const buildProviderBindCapability = defineDomainCapability(
 							commit,
 							personId,
 							approvedAt,
+							row.priority,
 						),
 				],
 				event: {
@@ -164,7 +176,16 @@ export const buildProviderUnbindCapability = defineDomainCapability(
 		destructive: true,
 		description:
 			'Remove a build provider binding. Removing an app override restores the org default.',
-		inputSchema: z.object({ target_package_id: target }),
+		inputSchema: z.object({
+			target_package_id: target,
+			priority: z
+				.number()
+				.int()
+				.min(0)
+				.max(7)
+				.optional()
+				.describe('Omit to remove all providers for this target.'),
+		}),
 		outputSchema: z.object({ removed: z.boolean() }),
 		async handler(args, ctx) {
 			const { orgId } = await owner(ctx)
@@ -176,15 +197,23 @@ export const buildProviderUnbindCapability = defineDomainCapability(
 				statements: [
 					db
 						.prepare(
-							'DELETE FROM build_provider_bindings WHERE org_id=? AND target_package_id=?',
+							'DELETE FROM build_provider_bindings WHERE org_id=? AND target_package_id=? AND (? IS NULL OR priority=?)',
 						)
-						.bind(orgId, targetId),
+						.bind(
+							orgId,
+							targetId,
+							args.priority ?? null,
+							args.priority ?? null,
+						),
 				],
 				onlyIfChanged: true,
 				event: {
 					orgId,
 					action: 'build_provider.unbind',
-					details: { target_package_id: targetId },
+					details: {
+						target_package_id: targetId,
+						priority: args.priority ?? null,
+					},
 				},
 			})
 			return { removed: changed }
@@ -205,7 +234,7 @@ export const buildProviderListCapability = defineDomainCapability(
 		async handler(_args, ctx) {
 			const { orgId } = await owner(ctx)
 			const rows = await ctx.env.APP_DB.prepare(
-				'SELECT target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at FROM build_provider_bindings WHERE org_id=? ORDER BY target_package_id',
+				'SELECT priority,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at FROM build_provider_bindings WHERE org_id=? ORDER BY target_package_id,priority',
 			)
 				.bind(orgId)
 				.all<BuildBinding>()

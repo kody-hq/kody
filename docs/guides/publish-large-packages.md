@@ -195,27 +195,53 @@ or a separate Kody Files upload aren't supported by this step.
 
 ### Use a package as a builder
 
-An owner can choose an external builder for apps that declare
-`kody:build-assets`. Enable `build-providers` for the owner and publisher, and
-`publish-offload` for the publisher. External builders need their own checkout
-of the same Git commit. They do not need a Kody daemon.
+An owner can approve up to eight external builders per app or org. Enable
+`build-providers` for the owner and publisher, and `publish-offload` for the
+publisher. External builders need their own checkout of the same Git commit.
+They do not need a Kody daemon.
 
 1. Publish a package that declares `kody.buildProvider.id` and
-   `kody.buildProvider.version` (currently `1`) and exports `./buildProvider`.
-   Give the publisher permission to run it. Review its code and credentials. The
-   provider and its runners can supply executable server code as well as public
-   files. Kody verifies the source and upload hashes but cannot prove the runner
-   compiled that code from the source.
+   `kody.buildProvider.version` (currently `1`) and exports `./canBuild` and
+   `./buildProvider`. Give the publisher permission to run it. Review its code
+   and credentials. The provider and its runners can supply executable server
+   code as well as public files. Kody verifies the source and upload hashes but
+   cannot prove the runner compiled that code from the source.
 2. As an owner, call `buildProviderBind` with `provider_package_id` and the
    exact published `provider_commit`. Explicitly grant this authority with
    `approve_executable_builds: true`. Set `target_package_id` to limit it to one
    app. Omit the target to set the org default. Publishing a provider alone
-   grants nothing. Review and bind again after changing its code.
+   grants nothing. Choose a `priority` from 0 (first, the default) to 7 (last).
+   Binding at an occupied priority replaces that approval. Review and bind again
+   after changing provider code.
 3. Push the app source and run `kody package publish @you/site`. An explicit
    context or a context in the app's publish settings takes precedence. An app
-   binding wins over the org default. A failed provider stops the publish.
+   list replaces the entire org list. Kody asks approved providers in order.
+   When all decline, Kody follows the existing execution context chain and Cloud
+   rules. An error or a failed build stops the publish.
 4. Use `buildProviderList` to inspect bindings. Call `buildProviderUnbind` with
-   the target to restore the org default, or without it to remove the default.
+   the target and priority to remove one entry. Omitting priority removes the
+   entire list for that target. Removing the last app entry restores org
+   defaults.
+
+The default export of `./canBuild` gets `version`, `orgId`, `org` (the slug),
+`packageId`, `packageName`, `commit` and `assetDirectory` (null for a regular
+bundle). Kody sends no checkout or upload ticket with this call. It runs as
+approved package code with the package's own permissions. Keep it free of side
+effects and return within five seconds.
+
+```js
+export default function canBuild(task) {
+	return task.version === 1 && task.assetDirectory === 'dist'
+}
+```
+
+A provider can also return
+`{ suitable: true, estimatedSeconds: 45, estimatedCost: 0, reason: 'Cached dependencies' }`.
+Estimates are optional and do not override priority. Kody stops at the first yes
+and checks approval again before issuing a ticket. A timeout or invalid answer
+stops selection. Older providers without `./canBuild` only accept
+`kody:build-assets` jobs. For a regular bundle, upload from a clean checkout of
+the requested commit without generating files.
 
 Source checks run without generated files. Protected merges and preview
 promotion cannot publish a site that requires generated files. Publish the
@@ -226,7 +252,7 @@ releases it under the original approval. Changing or removing that approval
 invalidates the release on the next publish or bundle verification. This does
 not take down an already published site.
 
-Kody calls the provider's default export with `buildId`, `packageId`,
+Kody calls the default export of `./buildProvider` with `buildId`, `packageId`,
 `packageName`, `commit`, `assetDirectory`, `builderVersion`, optional
 `builderDigest`, `ticket`, `expiresAt` and `buildRequest`. Check
 `buildRequest.version` before dispatch and pass `buildRequest` through to the

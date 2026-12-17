@@ -8,7 +8,9 @@ CREATE TABLE build_provider_bindings (
  approved_by_user_id TEXT NOT NULL,
  approved_at TEXT NOT NULL,
  approval_id TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
- PRIMARY KEY (org_id, target_package_id)
+ priority INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN 0 AND 7),
+ PRIMARY KEY (org_id, target_package_id, priority),
+ UNIQUE (org_id, target_package_id, provider_package_id)
 );
 
 -- Set by dispatch only after the provider acknowledges and seals a build.

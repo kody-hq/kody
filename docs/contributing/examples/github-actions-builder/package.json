@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./canBuild": "./can-build.js",
     "./buildProvider": "./dispatch.js"
   },
   "kody": {

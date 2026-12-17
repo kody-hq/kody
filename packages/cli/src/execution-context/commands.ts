@@ -215,6 +215,11 @@ async function localCapabilities() {
 	}
 	return {
 		runtime: 'workerd',
+		...(features.includes(ecpAssetBuildFeature)
+			? {
+					assetBuildPackageId: process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID!,
+				}
+			: {}),
 		node: process.versions.node,
 		os: platform(),
 		cpuCount: cpus().length,

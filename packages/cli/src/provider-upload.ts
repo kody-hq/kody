@@ -41,8 +41,9 @@ export async function uploadProviderBuild(input: {
 		!ticket.startsWith('kpb_') ||
 		typeof packageId !== 'string' ||
 		!packageId ||
-		typeof assetDirectory !== 'string' ||
-		!assetDirectory ||
+		(assetDirectory !== null &&
+			(typeof assetDirectory !== 'string' || !assetDirectory)) ||
+		(assetDirectory === null && !input.job.buildRequest) ||
 		builderVersion !== publishBuilderVersion ||
 		typeof expiresAt !== 'string' ||
 		!(Date.parse(expiresAt) > Date.now())
@@ -57,7 +58,7 @@ export async function uploadProviderBuild(input: {
 	return runLocalPublishBuild({
 		dir: input.dir,
 		apiUrl: input.apiUrl,
-		prebuiltDirectory: assetDirectory,
+		...(assetDirectory ? { prebuiltDirectory: assetDirectory } : {}),
 		...(input.job.buildRequest ? { buildRequest: input.job.buildRequest } : {}),
 		...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 		ticket: {

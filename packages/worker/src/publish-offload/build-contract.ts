@@ -1,3 +1,4 @@
+import { cloudBuilder } from './suitability.ts'
 import {
 	buildTargetKey,
 	targetManifest,
@@ -11,9 +12,9 @@ import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { sha256Hex } from './module-hashes.ts'
 
 const builders = {
-	cloud: { version: 1, generatedAssets: false, delivery: 'internal' },
-	context: { version: 1, generatedAssets: true, delivery: 'upload' },
-	provider: { version: 1, generatedAssets: true, delivery: 'upload' },
+	cloud: { version: 1, delivery: 'internal' },
+	context: { version: 1, delivery: 'upload' },
+	provider: { version: 1, delivery: 'upload' },
 } as const
 export type RoutedBuild = BuildRequestV1 & {
 	builder: keyof typeof builders
@@ -52,7 +53,7 @@ export function selectBuilder(
 		throw new McpCallerError(
 			'This builder cannot handle the requested build version.',
 		)
-	if (request.assetDirectory && !builder.generatedAssets)
+	if (route.kind === 'cloud' && !cloudBuilder.canBuild(request))
 		throw new McpCallerError(
 			'Kody Cloud cannot run kody:build-assets. Select an approved build provider or a Mac execution context.',
 		)

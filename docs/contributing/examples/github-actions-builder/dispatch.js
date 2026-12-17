@@ -1,19 +1,19 @@
+import canBuild from './can-build.js'
 import { credential } from 'kody:runtime'
 
 // Set these before publishing. Never derive the destination from the app.
 const builderRepo = 'YOUR-ACCOUNT/PRIVATE-BUILDER'
-const siteId = 'YOUR-KODY-PACKAGE-ID'
+
 const publicKey = 'BASE64-SPKI-PUBLIC-KEY'
 
 // The Kody package loader invokes the default export.
 // oxlint-disable-next-line import/no-default-export
 export default async function buildProvider(job) {
 	if (
-		job.buildRequest?.version !== 1 ||
+		!canBuild(job.buildRequest) ||
 		job.buildRequest.commit !== job.commit ||
 		job.buildRequest.assetDirectory !== job.assetDirectory ||
-		job.buildRequest.packageId !== siteId ||
-		job.packageId !== siteId ||
+		job.buildRequest.packageId !== job.packageId ||
 		job.assetDirectory !== 'dist' ||
 		!/^[0-9a-f]{40}$/.test(job.commit)
 	)

@@ -98,7 +98,7 @@ export async function routeDurablePublishBuild(input: {
 			? { ...route, build: selectBuilder(prepared.request, route) }
 			: route
 	if (
-		prepared?.request.assetDirectory &&
+		prepared &&
 		!input.requestedContext &&
 		!prepared.boundContext &&
 		source.source_root === '/' &&

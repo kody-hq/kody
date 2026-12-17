@@ -1448,3 +1448,54 @@ test(
 		}
 	},
 )
+
+test('a provider can upload a regular app from a clean checkout with no assets', async (t) => {
+	const { uploadProviderBuild } = await import('../src/provider-upload.js')
+	const { targetManifest } =
+		await import('@kody-internal/shared/build-contract.ts')
+	const { dir, commit } = repo({
+		'package.json': JSON.stringify({
+			name: '@probe/site',
+			version: '1.0.0',
+			kody: {
+				id: 'site',
+				description: 'Regular app',
+				app: { entry: './app.ts' },
+			},
+		}),
+		'app.ts': 'export default {fetch(){return new Response("ok")}}',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const server = fakeServer()
+	const buildRequest = {
+		version: 1,
+		packageId: 'pkg-1',
+		commit,
+		assetDirectory: null,
+		targetsSha256: createHash('sha256')
+			.update(
+				targetManifest([
+					{ kind: 'app', bundleKind: 'app', entryPoint: 'app.ts' },
+				]),
+			)
+			.digest('hex'),
+	}
+	const job = {
+		...buildRequest,
+		buildRequest,
+		buildId: 'pb_' + 'a'.repeat(24),
+		ticket: 'kpb_ticket',
+		builderVersion: publishBuilderVersion,
+		expiresAt: new Date(Date.now() + 60000).toISOString(),
+	}
+	await uploadProviderBuild({
+		job,
+		dir,
+		apiUrl: 'https://kody.test',
+		fetchFn: async (url, init) =>
+			url instanceof URL
+				? new Response(null, { status: 404 })
+				: server.fetchFn(url, init),
+	})
+	assert.equal(server.sealed()?.commit, commit)
+})

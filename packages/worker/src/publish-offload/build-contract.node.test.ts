@@ -53,3 +53,21 @@ test('one committed manifest produces the same checkpoint for all three builders
 		}
 	}
 })
+
+test('Cloud and Mac answer the same task using their own capabilities', async () => {
+	const { cloudBuilder, contextBuilder } = await import('./suitability.ts')
+	const { ecpPublishBuildFeature, ecpAssetBuildFeature } =
+		await import('@kody-internal/shared/execution-context-protocol/frames.ts')
+	const task = { version: 1, packageId: 'app', assetDirectory: 'dist' } as const
+	const mac = contextBuilder({
+		features: [ecpPublishBuildFeature, ecpAssetBuildFeature],
+		assetBuildPackageId: 'app',
+	})
+	expect(cloudBuilder.canBuild(task)).toBe(false)
+	expect(cloudBuilder.canBuild({ ...task, assetDirectory: null })).toBe(true)
+	expect(mac.canBuild(task)).toBe(true)
+	expect(mac.canBuild({ ...task, packageId: 'other' })).toBe(false)
+	expect(
+		contextBuilder({ features: [ecpPublishBuildFeature] }).canBuild(task),
+	).toBe(false)
+})

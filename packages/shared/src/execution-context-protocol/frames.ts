@@ -168,6 +168,7 @@ export const ecpGrantMaximums = {
 } as const
 
 export type EcpCapabilities = {
+	assetBuildPackageId?: string
 	runtime?: string
 	node?: string
 	os?: string
