@@ -17100,6 +17100,188 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\tpendingRevision: number\n\tkvReconciled: number\n\tkvReconcileNeeded: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
 				},
 				{
+					"name": "adminPinnedConnectionMigrate",
+					"domain": "admin",
+					"description": "Admin-only move of legacy member OAuth connections to their app org. First dryRun and check published code for direct name references, then apply with the same rename overrides. Stable IDs, destination package bindings and token values are retained. scanName inspects persisted D1 binding selections without moving anything. Continue with nextCursor or retry blocked rows from the beginning.",
+					"keywords": [
+						"admin",
+						"OAuth",
+						"member connection",
+						"credential migration"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"mode": {
+								"default": "dryRun",
+								"type": "string",
+								"enum": [
+									"dryRun",
+									"apply",
+									"scanName"
+								]
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 100
+							},
+							"afterId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"default": 5,
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							},
+							"rename": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 100
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"nameReferences": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"source": {
+													"type": "string"
+												},
+												"count": {
+													"type": "number"
+												}
+											},
+											"required": [
+												"source",
+												"count"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"nameReferences"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"entries": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"credentialId": {
+													"type": "string"
+												},
+												"fromOrg": {
+													"type": "string"
+												},
+												"toOrg": {
+													"type": "string"
+												},
+												"oldName": {
+													"type": "string"
+												},
+												"newName": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"status": {
+													"type": "string",
+													"enum": [
+														"planned",
+														"moved",
+														"blocked"
+													]
+												},
+												"reasons": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
+												"nameReferences": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"source": {
+																"type": "string"
+															},
+															"count": {
+																"type": "number"
+															}
+														},
+														"required": [
+															"source",
+															"count"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"credentialId",
+												"fromOrg",
+												"toOrg",
+												"oldName",
+												"newName",
+												"status",
+												"reasons",
+												"nameReferences"
+											],
+											"additionalProperties": false
+										}
+									},
+									"nextCursor": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"entries",
+									"nextCursor"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminPinnedConnectionMigrateInput = {\n\tmode?: \"dryRun\" | \"apply\" | \"scanName\"\n\tname?: string\n\tafterId?: string\n\tlimit?: number\n\trename?: Record<string, string>\n}",
+					"outputTypeDefinition": "type AdminPinnedConnectionMigrateOutput = {\n\tnameReferences: Array<{\n\tsource: string\n\tcount: number\n}>\n} | {\n\tentries: Array<{\n\tcredentialId: string\n\tfromOrg: string\n\ttoOrg: string\n\toldName: string\n\tnewName: string | null\n\tstatus: \"planned\" | \"moved\" | \"blocked\"\n\treasons: Array<string>\n\tnameReferences: Array<{\n\tsource: string\n\tcount: number\n}>\n}>\n\tnextCursor: string | null\n}"
+				},
+				{
 					"name": "adminCredentialNeedsBackfillIdentify",
 					"domain": "admin",
 					"description": "Site-admin-only, read-only identification of retained package versions missing a stored credential-needs closure. Follow nextCursor until null, even on pages with no matches. Returns private package and org IDs for operational review. Do not share the result publicly. Does not write closures or recover snapshots into storage.",

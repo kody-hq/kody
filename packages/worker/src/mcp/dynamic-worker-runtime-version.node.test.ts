@@ -10,6 +10,17 @@ import {
 import { createPackageAppWorkerId } from '#worker/package-runtime/package-app.ts'
 import { runtimeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 
+type RuntimeFileDigest = {
+	path: string
+	sha256: string
+}
+
+type RuntimeFileDigestMismatch = {
+	path: string
+	expected: string
+	actual: string
+}
+
 /**
  * Security-relevant in-worker runtime files.
  *
@@ -23,10 +34,7 @@ import { runtimeModulePath } from '#worker/package-runtime/module-graph-paths.ts
  * below. For non-security refactors inside these files, update the digest
  * after verifying warm isolates stay safe until natural recycle.
  */
-const securityRelevantRuntimeFiles: ReadonlyArray<{
-	path: string
-	sha256: string
-}> = [
+const securityRelevantRuntimeFiles: ReadonlyArray<RuntimeFileDigest> = [
 	{
 		path: 'packages/worker/src/package-runtime/runtime-source-modules.ts',
 		sha256: '647e0175ce3e1af02d91a06e78cac998ed51b2c993c036215efd84536701f2c5',
@@ -43,17 +51,130 @@ const securityRelevantRuntimeFiles: ReadonlyArray<{
 
 const repoRoot = resolve(import.meta.dirname, '../../../..')
 
+function hashRuntimeFile(rootDir: string, relativePath: string): string {
+	try {
+		const bytes = readFileSync(resolve(rootDir, relativePath))
+		return createHash('sha256').update(bytes).digest('hex')
+	} catch (error) {
+		const code =
+			error && typeof error === 'object' && 'code' in error
+				? String(error.code)
+				: 'ERROR'
+		return `<unreadable: ${code}>`
+	}
+}
+
+function collectRuntimeFileDigestMismatches(
+	entries: ReadonlyArray<RuntimeFileDigest>,
+	computeDigest: (relativePath: string) => string,
+): {
+	actualEntries: Array<RuntimeFileDigest>
+	mismatches: Array<RuntimeFileDigestMismatch>
+} {
+	const actualEntries: Array<RuntimeFileDigest> = []
+	const mismatches: Array<RuntimeFileDigestMismatch> = []
+	for (const entry of entries) {
+		const actual = computeDigest(entry.path)
+		actualEntries.push({ path: entry.path, sha256: actual })
+		if (actual !== entry.sha256) {
+			mismatches.push({
+				path: entry.path,
+				expected: entry.sha256,
+				actual,
+			})
+		}
+	}
+	return { actualEntries, mismatches }
+}
+
+function formatRuntimeFileDigestsArray(
+	entries: ReadonlyArray<RuntimeFileDigest>,
+): string {
+	const items = entries.map(
+		(entry) =>
+			`\t{\n\t\tpath: '${entry.path}',\n\t\tsha256: '${entry.sha256}',\n\t},`,
+	)
+	return [
+		'const securityRelevantRuntimeFiles: ReadonlyArray<RuntimeFileDigest> = [',
+		...items,
+		']',
+	].join('\n')
+}
+
+function formatDigestMismatchMessage(
+	actualEntries: ReadonlyArray<RuntimeFileDigest>,
+	mismatches: ReadonlyArray<RuntimeFileDigestMismatch>,
+): string {
+	const mismatchLines = mismatches.map(
+		(mismatch) =>
+			`- ${mismatch.path}: ${mismatch.expected} -> ${mismatch.actual}`,
+	)
+	return [
+		`${mismatches.length} security-relevant in-worker runtime file digest(s) changed:`,
+		...mismatchLines,
+		'',
+		'Bump dynamicWorkerRuntimeVersion / packageAppRuntimeVersion in packages/worker/src/mcp/dynamic-worker-id.ts only for security fixes that must evict warm Dynamic Worker isolates. For pure refactors or import-path moves where warm isolates stay safe until natural recycle, just update the digest(s) in packages/worker/src/mcp/dynamic-worker-runtime-version.node.test.ts.',
+		'',
+		'Updated array (or run with UPDATE_RUNTIME_DIGESTS=1):',
+		formatRuntimeFileDigestsArray(actualEntries),
+	].join('\n')
+}
+
 test('security-relevant in-worker runtime files match the recorded version guard digests', () => {
 	expect(dynamicWorkerRuntimeVersion).toBeGreaterThanOrEqual(1)
 	expect(packageAppRuntimeVersion).toBeGreaterThanOrEqual(1)
-	for (const entry of securityRelevantRuntimeFiles) {
-		const bytes = readFileSync(resolve(repoRoot, entry.path))
-		const actual = createHash('sha256').update(bytes).digest('hex')
-		expect(
-			actual,
-			`${entry.path} changed. If this is a security fix that must evict warm Dynamic Worker isolates, bump dynamicWorkerRuntimeVersion / packageAppRuntimeVersion in packages/worker/src/mcp/dynamic-worker-id.ts and update the sha256 in dynamic-worker-runtime-version.node.test.ts.`,
-		).toBe(entry.sha256)
+	const { actualEntries, mismatches } = collectRuntimeFileDigestMismatches(
+		securityRelevantRuntimeFiles,
+		(relativePath) => hashRuntimeFile(repoRoot, relativePath),
+	)
+	if (process.env.UPDATE_RUNTIME_DIGESTS === '1') {
+		process.stdout.write(`${formatRuntimeFileDigestsArray(actualEntries)}\n`)
 	}
+	if (mismatches.length > 0) {
+		expect.fail(formatDigestMismatchMessage(actualEntries, mismatches))
+	}
+})
+
+test('digest mismatch reporting collects all changed files in one failure', () => {
+	const entries: ReadonlyArray<RuntimeFileDigest> = [
+		{ path: 'packages/worker/src/a.ts', sha256: 'expected-a' },
+		{ path: 'packages/worker/src/b.ts', sha256: 'expected-b' },
+		{ path: 'packages/worker/src/c.ts', sha256: 'expected-c' },
+	]
+	const actualByPath: Record<string, string> = {
+		'packages/worker/src/a.ts': 'actual-a',
+		'packages/worker/src/b.ts': 'expected-b',
+		'packages/worker/src/c.ts': 'actual-c',
+	}
+	const { actualEntries, mismatches } = collectRuntimeFileDigestMismatches(
+		entries,
+		(relativePath) => actualByPath[relativePath] ?? '<missing>',
+	)
+	expect(mismatches).toEqual([
+		{
+			path: 'packages/worker/src/a.ts',
+			expected: 'expected-a',
+			actual: 'actual-a',
+		},
+		{
+			path: 'packages/worker/src/c.ts',
+			expected: 'expected-c',
+			actual: 'actual-c',
+		},
+	])
+	const message = formatDigestMismatchMessage(actualEntries, mismatches)
+	expect(message).toContain('packages/worker/src/a.ts: expected-a -> actual-a')
+	expect(message).toContain('packages/worker/src/c.ts: expected-c -> actual-c')
+	expect(message).toContain(
+		'const securityRelevantRuntimeFiles: ReadonlyArray<RuntimeFileDigest> = [',
+	)
+	expect(message).toContain("sha256: 'actual-a'")
+	expect(message).toContain("sha256: 'expected-b'")
+	expect(message).toContain("sha256: 'actual-c'")
+	expect(message).toContain(
+		'Bump dynamicWorkerRuntimeVersion / packageAppRuntimeVersion',
+	)
+	expect(message).toContain('pure refactors or import-path moves')
 })
 
 test('createPackageAppBillingId depends only on owner, storageContext, package, commit, and user modules', async () => {

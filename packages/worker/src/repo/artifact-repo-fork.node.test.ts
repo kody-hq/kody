@@ -54,6 +54,10 @@ vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
 	storePublishedCredentialNeeds: mockModule.storePublishedCredentialNeeds,
 }))
 
+vi.mock('#worker/credentials/credential-stamp-store.ts', () => ({
+	storePublishedCredentialStamp: vi.fn(async () => {}),
+}))
+
 vi.mock('./entity-sources.ts', () => ({
 	claimEntitySourcePublishAttempt: (...args: Array<unknown>) =>
 		mockModule.claimEntitySourcePublishAttempt(...args),

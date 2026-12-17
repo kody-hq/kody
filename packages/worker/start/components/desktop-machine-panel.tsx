@@ -11,7 +11,7 @@ import {
 	MenuSeparator,
 	MenuTrigger,
 } from './menu.tsx'
-import { useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { useQuery } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
@@ -27,6 +27,7 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { desktopSetupPanelAction } from '#universal/desktop-setup-stages.ts'
+import type { ExecutionContextListItem } from '#universal/execution-contexts.ts'
 import type {
 	DesktopExecutionState,
 	DesktopMachineMenuCommand,
@@ -108,8 +109,56 @@ export function DesktopMachinePanel({
 		void daemonRef.current(menuCommand)
 	}, [menuCommand, serverReady, clearMenuCommand])
 	if (!machine) return null
+	return (
+		<DesktopMachineCard
+			machine={machine}
+			serverContext={server.data ?? null}
+			selectedOrgSlug={selectedOrgSlug}
+			daemon={daemon}
+			routingBusy={routingBusy}
+			routingError={routingError}
+			notice={notice}
+			logLines={logLines}
+		/>
+	)
+}
+
+export function DesktopMachineCard({
+	machine,
+	serverContext,
+	selectedOrgSlug = null,
+	daemon,
+	routingBusy = false,
+	routingError = null,
+	notice = null,
+	logLines = null,
+}: {
+	machine: Omit<
+		NonNullable<ReturnType<typeof useDesktopMachine>>,
+		'orgSlug' | 'menuCommand' | 'clearMenuCommand'
+	>
+	serverContext: Pick<
+		ExecutionContextListItem,
+		| 'status'
+		| 'client'
+		| 'paused'
+		| 'canPause'
+		| 'canResume'
+		| 'canControlDaemon'
+		| 'canReadDaemonLogs'
+	> | null
+	selectedOrgSlug?: string | null
+	daemon: (action: DesktopMachineMenuCommand) => Promise<void>
+	routingBusy?: boolean
+	routingError?: string | null
+	notice?: string | null
+	logLines?: Array<string> | null
+}) {
+	const id = useId()
+	const routingLabel = `${id}-routing`
+	const commandsLabel = `${id}-commands`
+	const autoUpdateLabel = `${id}-auto-update`
 	const state = machine.state
-	const serverContext = server.data ?? null
 	const pausedInKody = serverContext?.paused ?? null
 	const panelAction = desktopSetupPanelAction({
 		state,
@@ -118,7 +167,11 @@ export function DesktopMachinePanel({
 	const ready = Boolean(state?.supported && !state.blocked)
 	const status = machineStatus(state, pausedInKody)
 	const online = serverContext?.status === 'online'
-	const canUpdate = ready && Boolean(serverContext?.canControlDaemon) && online
+	const canUpdate =
+		ready &&
+		online &&
+		serverContext.canControlDaemon === true &&
+		serverContext.client?.outdated === true
 	const canReadLogs = ready && Boolean(serverContext?.canReadDaemonLogs)
 	const canManage = ready && panelAction.kind === 'manage'
 	const canForget = Boolean(state?.hasSetup)
@@ -161,7 +214,7 @@ export function DesktopMachinePanel({
 						{renderIcon('monitor', { size: '1.375rem' })}
 					</span>
 					<div css={{ minWidth: 0 }}>
-						<h2 id="desktop-machine-heading" css={nameCss}>
+						<h2 css={nameCss}>
 							{state?.name || 'This machine'}
 							{state?.name ? <Badge>This machine</Badge> : null}
 						</h2>
@@ -280,7 +333,7 @@ export function DesktopMachinePanel({
 				<div css={{ borderTop: `1px solid ${colors.borderSubtle}` }}>
 					{showRouting ? (
 						<SettingRow
-							id="desktop-machine-routing-label"
+							id={routingLabel}
 							label="Accept new executes"
 							description={
 								pausedInKody ? (
@@ -296,7 +349,7 @@ export function DesktopMachinePanel({
 							}
 						>
 							<Switch
-								aria-labelledby="desktop-machine-routing-label"
+								aria-labelledby={routingLabel}
 								aria-busy={routingBusy}
 								checked={!pausedInKody}
 								disabled={!canRoute || state?.busy || routingBusy}
@@ -309,12 +362,12 @@ export function DesktopMachinePanel({
 					) : null}
 					{showCommands && state ? (
 						<SettingRow
-							id="desktop-machine-commands-label"
+							id={commandsLabel}
 							label="Host commands"
 							description={`Let packages run commands directly on this ${platformNoun(state.platform)}.`}
 						>
 							<Switch
-								aria-labelledby="desktop-machine-commands-label"
+								aria-labelledby={commandsLabel}
 								checked={state.commandsEnabled === true}
 								disabled={state.busy || state.commandsEnabled === null}
 								onCheckedChange={() =>
@@ -326,7 +379,7 @@ export function DesktopMachinePanel({
 					) : null}
 					{showAutoUpdate && state ? (
 						<SettingRow
-							id="desktop-machine-auto-update-label"
+							id={autoUpdateLabel}
 							label="Automatic updates"
 							description={autoUpdateCopy(
 								state.autoUpdate === true,
@@ -346,7 +399,7 @@ export function DesktopMachinePanel({
 								</Button>
 							) : null}
 							<Switch
-								aria-labelledby="desktop-machine-auto-update-label"
+								aria-labelledby={autoUpdateLabel}
 								checked={state.autoUpdate === true}
 								disabled={state.busy}
 								onCheckedChange={(enabled) =>

@@ -795,10 +795,6 @@ async function runChecksOnFiles(input: {
 		// The engine already walked the import closure for host facts; the
 		// warn-only capability check would walk it twice more per item.
 		followCapabilityImports: false,
-		// Platform migrations must still transform legacy credential patterns
-		// before phase 2/3 stamp enforcement (#3836).
-		// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
-		enforceCredentialStamp: false,
 	})
 }
 
@@ -1069,7 +1065,7 @@ export async function publishCodemodBranchCommit(input: {
 				baseUrl: input.baseUrl,
 				credentialNeedsApproved: true,
 				requirePackageDocs: false,
-				enforceCredentialStamp: false,
+
 				enforceAppCapabilities: false,
 			}),
 	)
@@ -1900,7 +1896,7 @@ async function processRevertPackage(input: {
 				baseUrl: input.baseUrl,
 				credentialNeedsApproved: true,
 				requirePackageDocs: false,
-				enforceCredentialStamp: false,
+
 				enforceAppCapabilities: false,
 				requestedByUserId: priorItem.userId,
 			}),

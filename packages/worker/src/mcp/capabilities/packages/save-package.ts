@@ -91,7 +91,6 @@ import {
 	packageSummarySchema,
 	pendingPackageSecretApprovalsSchema,
 } from './shared.ts'
-import { credentialPatternNoticeForFiles } from '#worker/repo/credential-pattern-check.ts'
 import {
 	packageOwnerRedirectEndedNotice,
 	type StoredPackageOwnerRedirect,
@@ -215,7 +214,6 @@ function buildPackageSaveNextSteps(input: {
 	packageId: string
 	mergeRequestUrl?: string | null
 	pendingSecretApprovalsGuidance?: string | null
-	credentialPatternsNotice?: string | null
 	allowedPackagesPublishNotice?: string | null
 	oidcWebhookPublishNotice?: string | null
 	credentialSupplierAliasNotice?: string | null
@@ -233,7 +231,6 @@ function buildPackageSaveNextSteps(input: {
 		steps.push(guidance)
 	}
 	const notices = [
-		input.credentialPatternsNotice,
 		input.allowedPackagesPublishNotice,
 		input.oidcWebhookPublishNotice,
 		input.credentialSupplierAliasNotice,
@@ -800,8 +797,6 @@ export const savePackageCapability = defineDomainCapability(
 								pendingSecretApprovals,
 							)
 						: null,
-					credentialPatternsNotice:
-						await credentialPatternNoticeForFiles(publishedFiles),
 					allowedPackagesPublishNotice,
 					oidcWebhookPublishNotice: buildOidcWebhookPublishNotice(manifest),
 					credentialSupplierAliasNotice:

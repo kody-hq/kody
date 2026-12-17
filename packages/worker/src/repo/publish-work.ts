@@ -29,11 +29,9 @@ import type {
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import {
 	runRepoChecks,
-	scanPublishedCredentialStampInIsolation,
 	type RepoCheckKind,
 	type RepoCheckResult,
 } from './checks.ts'
-import { credentialPatternNoticeForFiles } from './credential-pattern-check.ts'
 import {
 	authoringChecksResourceLimitMessage,
 	isolatedCheckStagingKeyBelongsToUser,
@@ -63,7 +61,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 
 /**
- * Heavy publish work (checks, credential scans and stamps, credential-needs
+ * Heavy publish work (checks, credential stamps, credential-needs
  * closures, the published snapshot write, and the saved-package projection)
  * runs in fresh, throwaway `REPO_SESSION` isolates instead of the session /
  * external-publish Durable Object (kody-hq/kody#4078). The coordinating
@@ -304,35 +302,31 @@ export type PublishWorkChecksInput = {
 	deferBundleCheckToRebuild?: boolean
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
-	enforceCredentialStamp?: boolean
+
 	enforceAppCapabilities?: boolean
 }
 
-export type PublishWorkChecksResult = {
+type PublishWorkChecksResult = {
 	ok: boolean
 	results: Array<RepoCheckResult>
 	manifest: AuthoredPackageJson | null
 	phaseTimings?: PublishPhaseTimings
-	literalUserSecretNames?: Array<string>
 }
 
-export type PublishWorkNoticesInput = {
+type PublishWorkNoticesInput = {
 	source: EntitySourceRow
 	nextCommit: string
 	baseUrl: string
-	includePatternNotice?: boolean
 	slots?: Record<string, PackageCredentialSlot>
-	literalUserSecretNames?: ReadonlyArray<string> | undefined
 }
 
-export type PublishWorkNotices = {
-	patternNotice: string | null
+type PublishWorkNotices = {
 	secretMountCompat: string | null
 	allowedPackagesPublishNotice: string | null
 	allowedPackagesPublishNoticeEvaluated?: boolean
 }
 
-export type PublishWorkApprovalInput = {
+type PublishWorkApprovalInput = {
 	source: EntitySourceRow
 	pendingCommit: string
 	requestedByUserId?: string | null
@@ -340,7 +334,7 @@ export type PublishWorkApprovalInput = {
 	pausedExternalPublish?: PausedExternalPublish
 }
 
-export type PublishWorkProjectionInput = {
+type PublishWorkProjectionInput = {
 	source: EntitySourceRow
 	baseUrl: string
 	rebuildArtifacts: boolean
@@ -390,14 +384,14 @@ type PublishWorkOps = {
 	}
 }
 
-export type PublishWorkPackageAppProfileInput = {
+type PublishWorkPackageAppProfileInput = {
 	source: EntitySourceRow
 	publishedCommit: string
 	publisherId: string
 	baseUrl: string
 }
 
-export type PublishWorkOp = keyof PublishWorkOps
+type PublishWorkOp = keyof PublishWorkOps
 
 export type PublishWorkRequest = {
 	[Op in PublishWorkOp]: {
@@ -413,8 +407,7 @@ type PublishWorkRequestFor<Op extends PublishWorkOp> = Extract<
 	{ op: Op }
 >
 
-export type PublishWorkResult<Op extends PublishWorkOp> =
-	PublishWorkOps[Op]['result']
+type PublishWorkResult<Op extends PublishWorkOp> = PublishWorkOps[Op]['result']
 
 export type ExternalRefCloneRequest = {
 	userId: OwnerId
@@ -531,7 +524,7 @@ export function createInlinePublishHeavyWork(input: {
 					? await runAuthoringPublishChecks({
 							...common,
 							requirePackageDocs: checksInput.requirePackageDocs,
-							enforceCredentialStamp: checksInput.enforceCredentialStamp,
+
 							enforceAppCapabilities: checksInput.enforceAppCapabilities,
 							...(checksInput.deferBundleCheckToRebuild === true
 								? { deferBundleCheckToRebuild: true }
@@ -545,35 +538,22 @@ export function createInlinePublishHeavyWork(input: {
 							...(checksInput.requirePackageDocs === false
 								? { requirePackageDocs: false }
 								: {}),
-							...(checksInput.enforceCredentialStamp === false
-								? { enforceCredentialStamp: false }
-								: {}),
 						})
 			return {
 				ok: checks.ok,
 				results: checks.results,
 				manifest: checks.manifest,
 				phaseTimings,
-				...(checks.ok && checks.literalUserSecretNames !== undefined
-					? { literalUserSecretNames: checks.literalUserSecretNames }
-					: {}),
 			}
 		},
 		async loadNotices(noticesInput) {
 			const { source } = noticesInput
 			if (source.entity_kind !== 'package') {
 				return {
-					patternNotice: null,
 					secretMountCompat: null,
 					allowedPackagesPublishNotice: null,
 				}
 			}
-			const patternNotice = noticesInput.includePatternNotice
-				? await credentialPatternNoticeForFiles(
-						publishedFiles,
-						input.publishedFilesSourceRoot ?? source.source_root,
-					)
-				: null
 			const secretMountCompat = await loadSecretMountCompatNotice({
 				env,
 				userId: source.user_id,
@@ -583,7 +563,7 @@ export function createInlinePublishHeavyWork(input: {
 				previousCommit: source.published_commit,
 				sourceRoot: source.source_root,
 			})
-			// Independent of the locked-publish gate: lookup/scan failures
+			// Independent of the locked-publish gate: lookup failures
 			// never change lock or approve results.
 			const allowedPackagesPublishNotice =
 				await loadCredentialAllowedPackagesPublishWarningNotice({
@@ -594,12 +574,8 @@ export function createInlinePublishHeavyWork(input: {
 					files: publishedFiles,
 					sourceRoot: input.publishedFilesSourceRoot,
 					...(noticesInput.slots ? { slots: noticesInput.slots } : {}),
-					...(noticesInput.literalUserSecretNames === undefined
-						? {}
-						: { literalUserSecretNames: noticesInput.literalUserSecretNames }),
 				})
 			return {
-				patternNotice,
 				secretMountCompat,
 				allowedPackagesPublishNotice: allowedPackagesPublishNotice ?? null,
 				...(allowedPackagesPublishNotice === undefined
@@ -657,8 +633,6 @@ export function createInlinePublishHeavyWork(input: {
 				source: stampInput.source,
 				publishedCommit: stampInput.publishedCommit,
 				files: publishedFiles,
-				scanInIsolation: (input) =>
-					scanPublishedCredentialStampInIsolation(input),
 			})
 			// The checker version is sealed by finalize once the whole publish is
 			// durable, so an interrupted finalize stays resumable.
@@ -730,6 +704,7 @@ export function createInlinePublishHeavyWork(input: {
 				source: publishedSource,
 				files: publishedFiles,
 				invalidateExistingArtifacts: snapshotExisted,
+				resolvePublication: true,
 			})
 			return { forceArtifactRebuild: snapshotExisted }
 		},
@@ -755,7 +730,7 @@ const publishWorkOpSteps: Record<PublishWorkOp, RepoCheckStep | null> = {
 }
 
 /** Run one publish work step over a staged tree already in this isolate. */
-export async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
+async function runPublishWorkStep<Op extends PublishWorkOp>(input: {
 	env: Env
 	request: PublishWorkRequestFor<Op>
 	tree: PublishWorkTree

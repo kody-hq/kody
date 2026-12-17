@@ -5,6 +5,8 @@ import {
 } from '@kody-internal/shared/public-urls.ts'
 import type { PublicCommunityListing } from '#app/community-public.ts'
 import type { PackagePageAccess } from '#app/package-page.ts'
+import { loadRequestFeatureFlags } from '#app/request-feature-flags-cache.ts'
+import { loadSessionViewer } from '#app/session-info.ts'
 import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
 import { resolvePublicPackageAppLocation } from '#worker/package-app-public-url.ts'
 import { resolvePackageAppOrgOwnerByHandle } from '#app/package-app-owner.ts'
@@ -342,6 +344,7 @@ function ownerPackageSourceAhead(ownerPackage: {
 export async function buildPackageRepoActionsForPage(
 	page: Extract<PackagePageAccess, { kind: 'page' }>,
 	env: Env,
+	request: Request,
 ) {
 	const owner = page.ownerPackage
 	const actions = buildPackageRepoActions({
@@ -379,13 +382,35 @@ export async function buildPackageRepoActionsForPage(
 		hasApp: owner ? owner.hasApp : undefined,
 	})
 	if (!links) return actions
+	let packageAppInstall: PackageAppInstallTarget | null = null
+	if (links.packageAppHref && page.loggedIn && getPackageAppBaseUrl({ env })) {
+		const [enabled, target] = await Promise.all([
+			packageAppInstallEnabled(request, env, page.username),
+			resolvePackageAppInstallTarget(page, env),
+		])
+		if (enabled) packageAppInstall = target
+	}
 	return {
 		...actions,
 		...links,
-		packageAppInstall: links.packageAppHref
-			? await resolvePackageAppInstallTarget(page, env)
-			: null,
+		packageAppInstall,
 	}
+}
+
+async function packageAppInstallEnabled(
+	request: Request,
+	env: Env,
+	owner: string,
+) {
+	const { user } = await loadSessionViewer(request, env)
+	if (!user) return false
+	const flags = await loadRequestFeatureFlags(
+		request,
+		env,
+		{ userId: user.userId, stableUserId: user.mcpUser.userId },
+		`/@${encodeURIComponent(owner)}`,
+	)
+	return flags['desktop-install-package-apps']
 }
 
 async function resolvePackageAppInstallTarget(
@@ -402,10 +427,26 @@ async function resolvePackageAppInstallTarget(
 	const publishedCommit = page.ownerPackage?.publishedCommit ?? null
 	const appOrigin = new URL(location.hostedUrl).origin
 	const desktop = await loadPackageAppDesktopSettings(page, env)
+	const listingName = listing?.name.trim()
+	const name =
+		desktop?.name ||
+		(listingName &&
+		listingName !== page.kodyId &&
+		!/^@[^/]+\//.test(listingName)
+			? listingName
+			: null)
 	return {
 		owner: page.username,
 		packageName: page.kodyId,
-		name: listing?.name ?? page.ownerPackage?.name ?? page.kodyId,
+		name:
+			name ??
+			page.kodyId
+				.replace(
+					/(?:^|-)([a-z0-9])/g,
+					(_, initial: string) => ` ${initial.toUpperCase()}`,
+				)
+				.trim(),
+		nameFromWebManifest: !name,
 		appOrigin,
 		installIconUrl: desktop?.icon
 			? new URL(`${location.appBasePath}${desktop.icon}`, appOrigin).href
@@ -413,6 +454,15 @@ async function resolvePackageAppInstallTarget(
 		// Left out when the manifest could not load, so the desktop app keeps
 		// the menu bar it already has.
 		menuBar: desktop === undefined ? undefined : (desktop?.menuBar ?? null),
+		...(desktop !== undefined && {
+			desktop: desktop
+				? {
+						window: desktop.window,
+						backgroundColor: desktop.backgroundColor,
+						menu: desktop.menu,
+					}
+				: null,
+		}),
 		iconUrl:
 			listing?.iconUrl ??
 			(publishedCommit

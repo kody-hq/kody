@@ -119,10 +119,8 @@ uploaded chunks; rerunning the command makes a new build.
   single oversized target gets its own isolate but can still exceed CPU or
   memory during finalization; the error lists what was stored and pre-link
   sizes. Off-cloud build time is not metered.
-- The credential stamp uses the chunked scan; its
-  [input](../../packages/worker/src/credentials/credential-stamp.ts) skips
-  static-only assets and is bound to the commit. One huge module can still hit a
-  limit.
+- The credential stamp is built from the manifest declarations, so executable
+  code size does not affect credential stamping.
 - `kody dev --target mock` syncs over loopback Git, so the 5 MiB
   `POST /v1/packages` limit does not apply locally.
 

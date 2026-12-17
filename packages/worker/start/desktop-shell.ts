@@ -1,3 +1,5 @@
+import type { PackageAppInstallTarget } from '#universal/package-repo-actions.ts'
+
 export type DesktopExecutionState = {
 	name: string
 	platform: string
@@ -24,16 +26,9 @@ export type DesktopExecutionState = {
 	cliReady: boolean
 	error: string | null
 }
-type DesktopPackageAppInstall = {
-	owner: string
-	packageName: string
-	name: string
+type DesktopPackageAppInstall = PackageAppInstallTarget & {
 	/** Absolute URL on the app origin or the matching Kody Open app handoff. */
 	openUrl: string
-	appOrigin: string
-	iconUrl: string | null
-	installIconUrl?: string | null
-	menuBar?: { path: string; tooltip?: string } | null
 }
 type DesktopInstalledPackageApp = {
 	owner: string

@@ -6,10 +6,11 @@ window and add a launcher on this computer.
 ## Install and launch
 
 The [package page control](../worker/start/components/package-app-install.tsx)
-shows **Install** when the shell session has the `desktop-install-package-apps`
-flag. The main Kody window's [`window.kodyDesktop.apps` bridge](preload.cjs)
-provides `install`, `list`, and `uninstall`. When the bridge is absent, the page
-uses the browser handoff. The shell checks `/session?org=<owner>` and
+shows **Install** when `desktop-install-package-apps` is enabled for the
+signed-in viewer in the package owner's org. The main Kody window's
+[`window.kodyDesktop.apps` bridge](preload.cjs) provides `install`, `list`, and
+`uninstall`. When the bridge is absent, the page uses the browser handoff. The
+shell checks `/session?org=<owner>` and
 [installs only when the package owner's flag is on](test/package-apps.test.cjs).
 Installing a package app:
 
@@ -28,6 +29,11 @@ Installing a package app:
   uses `$XDG_DATA_HOME/applications` when `XDG_DATA_HOME` is an absolute path
   and `~/.local/share/applications` otherwise. The launcher opens the app window
   rather than the dashboard.
+- Uses the publisher's desktop display name or listing name when available. If
+  neither is available, the app can supply a name in a same-origin web manifest;
+  Kody uses a readable slug until the app loads. Launchers that would otherwise
+  share a filename have distinct paths. Kody updates existing launchers on its
+  next launch without resetting saved bounds or grants.
 - When the app is gone or access ends, the window offers Retry or Uninstall.
 
 `kody://app/<owner>/<package>/<path>` opens that path in an installed app, for
@@ -76,7 +82,9 @@ exposes the following actions:
 
 See the
 [desktop install settings in the Package apps guide](https://kody.codes/docs/package-apps#install-as-a-desktop-app)
-for the optional `kody.app.desktop` manifest fields. Kody asks for the menu-bar
+for the optional `kody.app.desktop` manifest fields, including window size,
+title bar, background color, and the declarative **Package** menu. These do not
+change the size or frame of the menu-bar popover. Kody asks for the menu-bar
 permission once and
 [adds the item only when granted](test/package-app-permissions.test.cjs).
 

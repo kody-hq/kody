@@ -7,7 +7,10 @@ import {
 	requireMcpRequest,
 	requireMcpUser,
 } from '#mcp/capabilities/meta/require-user.ts'
-import { authorizeIntegration } from '#mcp/capabilities/integrations/authorize-integration.ts'
+import {
+	authorizeIntegration,
+	authorizeIntegrationOrgWide,
+} from '#mcp/capabilities/integrations/authorize-integration.ts'
 import { authorize } from '#worker/authorization/authorize.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -96,6 +99,8 @@ export const integrationSaveCapability = defineDomainCapability(
 				env: ctx.env,
 				userId: requireMcpRequest(ctx.callerContext).org.id,
 				config,
+				authorizeAppWrite: () =>
+					authorizeIntegrationOrgWide(ctx, 'integration:write'),
 				...(args.accountLabel !== undefined
 					? { accountLabel: args.accountLabel }
 					: {}),

@@ -313,6 +313,9 @@ function createEnv() {
 		APP_DB: {
 			prepare() {
 				return {
+					bind() {
+						return this
+					},
 					async all() {
 						return { results: [] }
 					},

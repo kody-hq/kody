@@ -129,25 +129,40 @@ export async function loadAccountCredentialsData(input: {
 		? await (async () => {
 				if (!pinnedLookup.ok) throw pinnedLookup.error
 				const pinned = pinnedLookup.target
-				return loadCredentialDetail({
-					...pinnedContext,
-					orgId,
-					ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
-					credential: selectedItem,
-					packages,
-					...(pinned
-						? {
-								pinned: {
-									appSlug: pinned.appSlug,
-									ownerOrgId: pinned.orgId,
-									canWrite: await canWritePinnedCredential(
-										pinnedContext,
-										pinned,
-									),
-								},
-							}
-						: {}),
-				})
+				const [detail, memberApp] = await Promise.all([
+					loadCredentialDetail({
+						...pinnedContext,
+						orgId,
+						ownedByViewer: !teamOrg || selectedItem.scope === 'personal',
+						credential: selectedItem,
+						packages,
+						...(pinned
+							? {
+									pinned: {
+										appSlug: pinned.appSlug,
+										ownerOrgId: pinned.orgId,
+										canWrite: await canWritePinnedCredential(
+											pinnedContext,
+											pinned,
+										),
+									},
+								}
+							: {}),
+					}),
+					selectedItem.kind === 'oauth' && selectedItem.scope === 'org'
+						? input.env.APP_DB.prepare(
+								`SELECT i.app_slug FROM user_integrations i
+								JOIN user_oauth_apps a ON a.user_id = i.app_owner_id AND a.slug = i.app_slug
+								WHERE i.user_id = ? AND i.id = ? AND i.member_connection = 1
+									AND i.deleted_at IS NULL AND a.deleted_at IS NULL`,
+							)
+								.bind(orgId, selectedItem.id)
+								.first<{ app_slug: string }>()
+						: null,
+				])
+				return memberApp
+					? { ...detail, memberOAuthAppSlug: memberApp.app_slug }
+					: detail
 			})()
 				.then(async (detail) =>
 					detail &&

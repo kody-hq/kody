@@ -273,7 +273,66 @@ export const getPackageAppDefinitionSchema = lazyInitializer(() =>
 		 */
 		desktop: z
 			.strictObject({
+				name: z
+					.string()
+					.trim()
+					.min(1)
+					.max(100)
+					.regex(/^[^\p{Cc}]+$/u)
+					.optional(),
 				icon: getPackageAppPathSchema().optional(),
+				window: z
+					.strictObject({
+						width: z.number().int().min(320).max(2400).optional(),
+						height: z.number().int().min(240).max(1600).optional(),
+						minWidth: z.number().int().min(320).max(2400).optional(),
+						minHeight: z.number().int().min(240).max(1600).optional(),
+						resizable: z.boolean().optional(),
+						titleBarStyle: z
+							.enum(['default', 'hidden', 'hiddenInset'])
+							.optional(),
+					})
+					.optional(),
+				backgroundColor: z
+					.string()
+					.regex(/^#[0-9a-fA-F]{6}$/)
+					.optional(),
+				menu: z
+					.array(
+						z.union([
+							z.strictObject({
+								label: z
+									.string()
+									.trim()
+									.min(1)
+									.max(80)
+									.regex(/^[^\p{Cc}]+$/u),
+								path: getPackageAppPathSchema().refine(
+									(path) =>
+										!/\p{Cc}/u.test(path) &&
+										!/(?:^|\/)(?:\.|%2e){1,2}(?=\/|$)/i.test(
+											path.split(/[?#]/)[0] ?? '',
+										),
+									'Use a path inside the app, without dot segments.',
+								),
+							}),
+							z.strictObject({ type: z.literal('separator') }),
+							z.strictObject({
+								role: z.enum([
+									'undo',
+									'redo',
+									'cut',
+									'copy',
+									'paste',
+									'selectAll',
+									'reload',
+									'togglefullscreen',
+								]),
+							}),
+						]),
+					)
+					.max(20)
+					.optional(),
 				menuBar: z
 					.strictObject({
 						path: getPackageAppPathSchema(),

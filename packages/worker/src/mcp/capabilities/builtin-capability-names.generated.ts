@@ -112,6 +112,7 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminPackageWasmDeny',
 	'adminPackageWasmDenylist',
 	'adminPersonalOrgRepair',
+	'adminPinnedConnectionMigrate',
 	'adminPlatformFeedbackGet',
 	'adminPlatformFeedbackList',
 	'adminPlatformFeedbackUpdate',

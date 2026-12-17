@@ -130,6 +130,14 @@
 		},
 		{
 			"caller": "kody",
+			"environment": "production",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody",
 			"environment": "preview",
 			"binding": "MCP_OBJECT",
 			"script": "kody-platform",
@@ -257,6 +265,22 @@
 			"contract": "packages/worker/src/runtime-worker.ts:RuntimeWorkerService"
 		},
 		{
+			"caller": "kody",
+			"environment": "preview",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody",
+			"environment": "test",
+			"binding": "JOBS",
+			"script": "kody-jobs-test",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
 			"caller": "kody-platform",
 			"environment": "production",
 			"binding": "STORAGE_RUNNER",
@@ -282,6 +306,14 @@
 		},
 		{
 			"caller": "kody-platform",
+			"environment": "production",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody-platform",
 			"environment": "preview",
 			"binding": "STORAGE_RUNNER",
 			"script": "kody-runtime",
@@ -303,6 +335,14 @@
 			"script": "kody-runtime",
 			"kind": "durable-object",
 			"contract": "packages/worker/src/runtime-worker.ts:PackageRealtimeSession"
+		},
+		{
+			"caller": "kody-platform",
+			"environment": "preview",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
 		},
 		{
 			"caller": "kody-runtime",
@@ -378,6 +418,14 @@
 		},
 		{
 			"caller": "kody-runtime",
+			"environment": "production",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody-runtime",
 			"environment": "preview",
 			"binding": "PACKAGE_APP_RATE_LIMIT_BUCKET",
 			"script": "kody-platform",
@@ -447,6 +495,38 @@
 			"script": "kody-platform",
 			"kind": "durable-object",
 			"contract": "packages/worker/src/platform-worker.ts:ExecutionContextSessionV1"
+		},
+		{
+			"caller": "kody-runtime",
+			"environment": "preview",
+			"binding": "JOBS",
+			"script": "kody-jobs",
+			"kind": "service",
+			"contract": "packages/jobs-worker/src/index.ts:JobsService"
+		},
+		{
+			"caller": "kody-jobs",
+			"environment": "production",
+			"binding": "HOST",
+			"script": "kody-production",
+			"kind": "service",
+			"contract": "packages/worker/src/production-worker.ts:JobsHost"
+		},
+		{
+			"caller": "kody-jobs",
+			"environment": "preview",
+			"binding": "HOST",
+			"script": "kody",
+			"kind": "service",
+			"contract": "packages/worker/src/production-worker.ts:JobsHost"
+		},
+		{
+			"caller": "kody-jobs",
+			"environment": "test",
+			"binding": "HOST",
+			"script": "kody-test",
+			"kind": "service",
+			"contract": "packages/worker/src/index.ts:JobsHost"
 		}
 	],
 	"contracts": {
@@ -885,6 +965,9 @@
 			"exportStorage": [
 				"(input: { pageSize?: number; startAfter?: string | null; maxBytes?: number; }): Promise<StorageExportResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageExportResult */"
 			],
+			"finishOrgTransferHold": [
+				"(input: { transferId: string; }): Promise<boolean>"
+			],
 			"finishSqlImport": [
 				"(input: { objects: Array<StorageSqlSchemaObject>; tables: Array<StorageSqlStagedTable>; }): Promise<{ ok: true; sequencesWritten: number; }> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlSchemaObject, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlStagedTable */"
 			],
@@ -900,17 +983,29 @@
 			"getValue": [
 				"(input: { key: string; measureTiming?: true; }): Promise<{ timing?: { enteredAt: number; doReadMs: number; } | undefined; key: string; value: {} | null; }>"
 			],
+			"hashOrgTransferPage": [
+				"(input: Parameters<StorageRunnerBase[\"readOrgTransferPage\"]>[0]): Promise<{ kind: \"kv\"; hash: string; next: string | null; tables?: undefined; } | { kind: \"sql\"; hash: string; next: number | null; tables?: undefined; } | { kind: \"schema\"; hash: string; tables: string[]; next?: undefined; }>"
+			],
+			"holdForOrgTransfer": [
+				"(hold: OrgTransferStorageHold): Promise<OrgTransferStorageCursor | null> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
 			"importStorage": [
 				"(input: { mode: \"replace\"; replacePage: \"first\" | \"continue\"; entries: Array<{ key: string; valueJson: string; }>; }): Promise<{ ok: true; written: number; cleared: boolean; }>"
 			],
 			"importStorageValues": [
 				"(input: { replacePage: \"first\" | \"continue\"; entries: Array<{ key: string; value: unknown; }>; }): Promise<{ ok: true; written: number; cleared: boolean; }>"
 			],
+			"inspectOrgTransferStorage": [
+				"(input: { transferId: string; role: OrgTransferStorageHold[\"role\"]; }): Promise<{ cursor: OrgTransferStorageCursor; kvEntries: number; sqlRows: Record<string, number>; }> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
 			"isEmptyForTransfer": ["(): Promise<boolean>"],
 			"listValues": [
 				"(input: { prefix?: string | null; pageSize?: number; startAfter?: string | null; }): Promise<StorageListResult> /* resolves: packages/worker/src/storage-runner-object.ts:StorageListResult */"
 			],
 			"purgePreviewStorage": ["(): Promise<{ purged: boolean; }>"],
+			"readOrgTransferPage": [
+				"(input: { transferId: string; role?: OrgTransferStorageHold[\"role\"]; request: { kind: \"kv\"; cursor: string | null; } | { kind: \"schema\"; } | { kind: \"sql\"; table: string; cursor: number | null; }; }): Promise<{ kind: \"kv\"; entries: StorageEntry[]; next: string | null; objects?: undefined; } | { kind: \"schema\"; objects: StorageSqlSchemaObject[]; entries?: undefined; next?: undefined; } | { columns: Array<string>; rows: Array<Array<DumpSqlValue>>; rowids: Array<number> | null; nextCursor: number | null; kind: \"sql\"; entries?: undefined; next?: undefined; objects?: undefined; }> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
 			"restoreToBookmark": [
 				"(input: { bookmark: string; }): Promise<{ undoBookmark: string; }>"
 			],
@@ -932,7 +1027,13 @@
 			"stageSqlRows": [
 				"(input: StorageSqlStagedTable & { rows: Array<Array<DumpSqlValue>>; rowids?: Array<number> | null; }): Promise<{ ok: true; rowidsStaged: number; }> /* resolves: packages/worker/src/storage-runner-sql-dump.ts:StorageSqlStagedTable, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue */"
 			],
-			"unfreezeForTransfer": ["(): Promise<{ ok: true; }>"]
+			"unfreezeForTransfer": ["(): Promise<{ ok: true; }>"],
+			"verifyOrgTransferHold": [
+				"(input: { transferId: string; role: OrgTransferStorageHold[\"role\"]; }): Promise<OrgTransferStorageCursor> /* resolves: packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold */"
+			],
+			"writeOrgTransferPage": [
+				"(input: { transferId: string; page: number; next: string | null; payload: OrgTransferStoragePage; }): Promise<OrgTransferStorageCursor> /* resolves: packages/worker/src/storage-runner-object.ts:OrgTransferStoragePage */"
+			]
 		},
 		"packages/worker/src/runtime-worker.ts:RunLog": {
 			"bulkUpdateRunErrorTriage": [
@@ -1692,7 +1793,7 @@
 				"(input: { sessionId: string; userId: OwnerId; patch: string; dryRun?: boolean; }): Promise<RepoSessionApplyEditsResult> /* resolves: packages/worker/src/repo/types.ts:RepoSessionApplyEditsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
 			"bootstrapSource": [
-				"(input: { sessionId: string; sourceId: string; userId: OwnerId; bootstrapAccess?: ArtifactBootstrapAccess | null; existingHeadCommit?: string; requirePackageDocs?: boolean; enforceCredentialStamp?: boolean; runPublishChecks?: boolean; expectedPackageScope?: string; edits: Array<{ kind: \"write\" | \"replace\" | \"writeJson\"; path: string; content?: string; search?: string; replacement?: string; value?: unknown; options?: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean; contextBefore?: number; contextAfter?: number; maxMatches?: number; spaces?: number; }; }>; }): Promise<RepoSourceBootstrapResult> /* resolves: packages/worker/src/repo/types.ts:RepoSourceBootstrapResult, packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/artifacts.ts:ArtifactBootstrapAccess */"
+				"(input: { sessionId: string; sourceId: string; userId: OwnerId; bootstrapAccess?: ArtifactBootstrapAccess | null; existingHeadCommit?: string; requirePackageDocs?: boolean; runPublishChecks?: boolean; expectedPackageScope?: string; edits: Array<{ kind: \"write\" | \"replace\" | \"writeJson\"; path: string; content?: string; search?: string; replacement?: string; value?: unknown; options?: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean; contextBefore?: number; contextAfter?: number; maxMatches?: number; spaces?: number; }; }>; }): Promise<RepoSourceBootstrapResult> /* resolves: packages/worker/src/repo/types.ts:RepoSourceBootstrapResult, packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/artifacts.ts:ArtifactBootstrapAccess */"
 			],
 			"buildIsolatedExecuteBundle": [
 				"(input: IsolatedExecuteBundleRequest): Promise<IsolatedExecuteBundleOutcome> /* resolves: packages/worker/src/package-runtime/isolated-execute-bundle.ts:IsolatedExecuteBundleOutcome, packages/worker/src/package-runtime/isolated-execute-bundle.ts:IsolatedExecuteBundleRequest */"
@@ -1765,7 +1866,7 @@
 				"(input: { sessionId: string; userId: OwnerId; commit: string; name: string; }): Promise<{ changed: boolean; }> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
 			"runChecks": [
-				"(input: { sessionId: string; userId: OwnerId; expectedPackageScope?: string; requirePackageDocs?: boolean; enforceCredentialStamp?: boolean; }): Promise<RepoSessionCheckRun> /* resolves: packages/worker/src/repo/types.ts:RepoSessionCheckRun, packages/shared/src/owner-person-ids.ts:OwnerId */"
+				"(input: { sessionId: string; userId: OwnerId; expectedPackageScope?: string; requirePackageDocs?: boolean; }): Promise<RepoSessionCheckRun> /* resolves: packages/worker/src/repo/types.ts:RepoSessionCheckRun, packages/shared/src/owner-person-ids.ts:OwnerId */"
 			],
 			"runIsolatedArtifactBuildCheck": [
 				"(input: IsolatedArtifactBuildCheckRequest): Promise<IsolatedArtifactRebuildOutcome> /* resolves: packages/worker/src/repo/isolated-artifact-rebuild.ts:IsolatedArtifactRebuildOutcome, packages/worker/src/repo/isolated-artifact-rebuild.ts:IsolatedArtifactBuildCheckRequest */"
@@ -1939,9 +2040,153 @@
 			"servePackageApp": [
 				"(input: RuntimePackageAppServeInput): Promise<Response> /* resolves: packages/shared/src/runtime-worker.ts:RuntimePackageAppServeInput */"
 			]
+		},
+		"packages/jobs-worker/src/index.ts:JobsService": {
+			"claimJob": [
+				"(input: { userId: string; jobId: string; nowMs: number; claimToken: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"countJobsBySourceId": [
+				"(input: { userId: string; }): Promise<Array<JobCountBySourceId>> /* resolves: packages/shared/src/jobs/repo.ts:JobCountBySourceId */"
+			],
+			"countJobsForUser": ["(input: { userId: string; }): Promise<number>"],
+			"deleteJob": [
+				"(input: { userId: string; jobId: string; }): Promise<boolean>"
+			],
+			"disableExpiredJobsForUser": [
+				"(input: { userId: string; nowIso: string; }): Promise<number>"
+			],
+			"exportUser": [
+				"(input: { userId: OwnerId; }): Promise<JobManagerDebugState> /* resolves: packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"finalizeClaimedJob": [
+				"(input: { userId: string; job: JobRecord; claimToken: string; scheduledFor: string; preserveLastRun?: boolean; }): Promise<boolean> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"getDebugState": [
+				"(input: { userId: OwnerId; }): Promise<JobManagerDebugState> /* resolves: packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"getJobById": [
+				"(input: { userId: string; jobId: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"getJobInsights": ["(): Promise<{ total: number; enabled: number; }>"],
+			"getNextRunnableJob": [
+				"(input: { userId: string; nowIso: string; }): Promise<JobRow | null> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"insertJob": [
+				"(input: { userId: string; job: JobRecord; callerContextJson: string; }): Promise<void> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"listAllJobStorageOwners": [
+				"(): Promise<Array<{ userId: string; storageId: string; }>>"
+			],
+			"listDueJobs": [
+				"(input: { userId: string; nowIso: string; }): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"listJobIdsForUser": [
+				"(input: { userId: string; }): Promise<Array<string>>"
+			],
+			"listJobStorageIdsForUser": [
+				"(input: { userId: string; }): Promise<Array<string>>"
+			],
+			"listJobsForUser": [
+				"(input: { userId: string; } & JobRowsForUserOptions): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRowsForUserOptions */"
+			],
+			"listJobsPage": [
+				"(input: { afterId: string | null; limit: number; }): Promise<Array<JobRow>> /* resolves: packages/shared/src/jobs/repo.ts:JobRow */"
+			],
+			"purgeUser": [
+				"(input: { userId: OwnerId; }): Promise<{ ok: true; userId: string; purged: boolean; }> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"purgeUserJobsData": ["(input: { userId: string; }): Promise<void>"],
+			"recordDeferredJobTerminalStatus": [
+				"(input: { userId: string; jobId: string; lastRunStatus: \"success\" | \"error\"; lastRunAt: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"recordJobRunNowOutcome": [
+				"(input: { userId: string; jobId: string; lastRunAt: string; lastRunStatus: JobRecord[\"lastRunStatus\"]; updatedAt: string; nextRunAt: string; scheduleJson: string; timezone: string; preserveLastRun?: boolean; }): Promise<boolean> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"refreshPackageJobIdentity": [
+				"(input: { userId: string; jobId: string; sourceId: string; publishedCommit: string | null; callerContextJson: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"renewClaimedJob": [
+				"(input: { userId: string; jobId: string; claimToken: string; nowMs: number; }): Promise<boolean>"
+			],
+			"repairPackageJobPublishedCommit": [
+				"(input: { userId: string; jobId: string; sourceId: string; expectedPublishedCommit: string; publishedCommit: string; updatedAt: string; }): Promise<boolean>"
+			],
+			"replayScheduledDispatchMessage": [
+				"(input: { body: unknown; }): Promise<{ ok: true; lane: string; }>"
+			],
+			"restoreJobsForUser": [
+				"(input: { userId: string; deletedAt: string; restoredAt: string; }): Promise<number>"
+			],
+			"retryClaimedJob": [
+				"(input: { userId: string; jobId: string; claimToken: string; nextRunAt: string; }): Promise<boolean>"
+			],
+			"rollbackJobOwner": [
+				"(input: Parameters<JobsServiceContract[\"rollbackJobOwner\"]>[0]): Promise<void> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
+			],
+			"runJobNow": [
+				"(input: { userId: OwnerId; jobId: string; callerContext?: McpCallerContext | null; repoCheckPolicyOverride?: JobRepoCheckPolicy | null; }): Promise<Awaited<ReturnType<JobsHostContract[\"runJobNow\"]>>> /* resolves: packages/shared/src/jobs/rpc.ts:JobsHostContract, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy */"
+			],
+			"runJobNowFollow": [
+				"(input: RunJobNowFollowInput): Promise<import(\"@kody-internal/shared/jobs/rpc.ts\").RunJobNowFollowResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunJobNowFollowInput */"
+			],
+			"softDeleteJobsForUser": [
+				"(input: { userId: string; deletedAt: string; }): Promise<number>"
+			],
+			"sumJobsStorageBytesForUser": [
+				"(input: { userId: string; }): Promise<number>"
+			],
+			"syncAlarm": [
+				"(input: { userId: OwnerId; }): Promise<{ ok: true; userId: string; nextRunAt: string | null; }> /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"transferJobsOwner": [
+				"(input: Parameters<JobsServiceContract[\"transferJobsOwner\"]>[0]): Promise<{ transferred: number; }> /* resolves: packages/shared/src/jobs/rpc.ts:JobsServiceContract */"
+			],
+			"updateJob": [
+				"(input: { userId: string; job: JobRecord; callerContextJson: string; }): Promise<boolean> /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+			],
+			"updateJobCallerContextJson": [
+				"(input: { userId: string; jobId: string; expectedCallerContextJson: string; callerContextJson: string; updatedAt: string; }): Promise<boolean>"
+			]
+		},
+		"packages/worker/src/production-worker.ts:JobsHost": {
+			"readD1PacedRestoreDrillCheckpoint": [
+				"(): Promise<PacedRestoreDrillCheckpoint | null> /* resolves: packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+			],
+			"runDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<RunDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"runJobNow": [
+				"(input: { userId: OwnerId; jobId: string; callerContext?: McpCallerContext | null; repoCheckPolicyOverride?: JobRepoCheckPolicy | null; onStarted?: (runId: string) => Promise<void>; }): Promise<RunJobNowResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy */"
+			],
+			"runScheduledLane": [
+				"(message: ScheduledLaneMessage): Promise<\"completed\" | \"d1_lock_contention\" | \"failed\"> /* resolves: packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage */"
+			],
+			"settleHungDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<SettleHungDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			]
+		},
+		"packages/worker/src/index.ts:JobsHost": {
+			"readD1PacedRestoreDrillCheckpoint": [
+				"(): Promise<PacedRestoreDrillCheckpoint | null> /* resolves: packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+			],
+			"runDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<RunDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			],
+			"runJobNow": [
+				"(input: { userId: OwnerId; jobId: string; callerContext?: McpCallerContext | null; repoCheckPolicyOverride?: JobRepoCheckPolicy | null; onStarted?: (runId: string) => Promise<void>; }): Promise<RunJobNowResult> /* resolves: packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy */"
+			],
+			"runScheduledLane": [
+				"(message: ScheduledLaneMessage): Promise<\"completed\" | \"d1_lock_contention\" | \"failed\"> /* resolves: packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage */"
+			],
+			"settleHungDueJobsForUser": [
+				"(input: { userId: OwnerId; }): Promise<SettleHungDueJobsResult> /* resolves: packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			]
 		}
 	},
 	"types": {
+		"packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint": [
+			"export type PacedRestoreDrillCheckpoint = {\n    day: string;\n    source: string | null;\n    table: string | null;\n    phase: string | null;\n};"
+		],
 		"packages/shared/src/chat.ts:McpCallerContext": [
 			"export type McpCallerContext = McpCallerContextWire & {\n    request: RequestContext | null;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContextWire, packages/shared/src/request-context.ts:RequestContext */"
 		],
@@ -2010,6 +2255,81 @@
 		],
 		"packages/shared/src/execution-context-protocol/http-signature.ts:EcpHttpSignature": [
 			"export type EcpHttpSignature = {\n    ec: string;\n    ts: number;\n    n: string;\n    s: string;\n};"
+		],
+		"packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState": [
+			"export type JobManagerDebugState = {\n    bindingAvailable: boolean;\n    status: JobManagerDebugStatus;\n    storedUserId: string | null;\n    alarmScheduledFor: string | null;\n    nextRunnableJobId: string | null;\n    nextRunnableRunAt: string | null;\n    alarmInSync: boolean | null;\n}; /* resolves: packages/shared/src/jobs/manager-debug.ts:JobManagerDebugStatus */"
+		],
+		"packages/shared/src/jobs/manager-debug.ts:JobManagerDebugStatus": [
+			"export type JobManagerDebugStatus = 'missing_binding' | 'idle' | 'armed' | 'out_of_sync';"
+		],
+		"packages/shared/src/jobs/repo.ts:JobCountBySourceId": [
+			"export type JobCountBySourceId = {\n    sourceId: string;\n    count: number;\n};"
+		],
+		"packages/shared/src/jobs/repo.ts:JobRow": [
+			"export type JobRow = JobRowRecord & {\n    record: JobRecord;\n    callerContextJson: string;\n    callerContext: PersistedJobCallerContext | null;\n    schedulerWakeAt: string;\n}; /* resolves: packages/shared/src/jobs/repo.ts:JobRowRecord, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/types.ts:PersistedJobCallerContext */"
+		],
+		"packages/shared/src/jobs/repo.ts:JobRowRecord": [
+			"type JobRowRecord = {\n    id: string;\n    user_id: OwnerId;\n    created_by_user_id: string | null;\n    deleted_at: string | null;\n    deleting_at: string | null;\n    name: string;\n    source_id: string;\n    published_commit: string | null;\n    repo_check_policy_json: string | null;\n    storage_id: string | null;\n    params_json: string | null;\n    schedule_json: string;\n    timezone: string;\n    enabled: number;\n    kill_switch_enabled: number;\n    expires_at: string | null;\n    disabled_reason: string | null;\n    caller_context_json: string;\n    created_at: string;\n    updated_at: string;\n    last_run_at: string | null;\n    last_run_status: JobRecord['lastRunStatus'] | null;\n    next_run_at: string;\n    claim_token: string | null;\n    running_since: string | null;\n    lease_expires_at: string | null;\n    claimed_scheduled_for: string | null;\n    retry_scheduled_for: string | null;\n    retry_count: number;\n    last_completed_scheduled_for: string | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/types.ts:JobRecord */"
+		],
+		"packages/shared/src/jobs/repo.ts:JobRowsForUserOptions": [
+			"export type JobRowsForUserOptions = {\n    runnableAt?: string;\n    limit?: number;\n    offset?: number;\n};"
+		],
+		"packages/shared/src/jobs/rpc.ts:JobsHostContract": [
+			"export type JobsHostContract = {\n    runDueJobsForUser(input: {\n        userId: string;\n    }): Promise<RunDueJobsResult>;\n    settleHungDueJobsForUser(input: {\n        userId: string;\n    }): Promise<SettleHungDueJobsResult>;\n    runJobNow(input: {\n        userId: string;\n        jobId: string;\n        callerContext?: McpCallerContext | null;\n        repoCheckPolicyOverride?: JobRepoCheckPolicy | null;\n        onStarted?: (runId: string) => Promise<void>;\n    }): Promise<RunJobNowResult>;\n    runScheduledLane(message: ScheduledLaneMessage): Promise<ScheduledLaneOutcome>;\n    readD1PacedRestoreDrillCheckpoint(): Promise<PacedRestoreDrillCheckpoint | null>;\n}; /* resolves: packages/shared/src/jobs/rpc.ts:RunDueJobsResult, packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage, packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneOutcome, packages/shared/src/backup-d1-paced-drill-alert.ts:PacedRestoreDrillCheckpoint */"
+		],
+		"packages/shared/src/jobs/rpc.ts:JobsServiceContract": [
+			"export type JobsServiceContract = JobsStore & {\n    syncAlarm(input: {\n        userId: OwnerId;\n    }): Promise<{\n        ok: true;\n        userId: string;\n        nextRunAt: string | null;\n    }>;\n    getDebugState(input: {\n        userId: OwnerId;\n    }): Promise<JobManagerDebugState>;\n    exportUser(input: {\n        userId: OwnerId;\n    }): Promise<JobManagerDebugState>;\n    purgeUser(input: {\n        userId: OwnerId;\n    }): Promise<{\n        ok: true;\n        userId: string;\n        purged: boolean;\n    }>;\n    runJobNow(input: {\n        userId: OwnerId;\n        jobId: string;\n        callerContext?: McpCallerContext | null;\n        repoCheckPolicyOverride?: JobRepoCheckPolicy | null;\n    }): Promise<RunJobNowResult>;\n    runJobNowFollow(input: RunJobNowFollowInput): Promise<RunJobNowFollowResult>;\n    replayScheduledDispatchMessage(input: {\n        body: unknown;\n    }): Promise<{\n        ok: true;\n        lane: string;\n    }>;\n}; /* resolves: packages/shared/src/jobs/store.ts:JobsStore, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/manager-debug.ts:JobManagerDebugState, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/rpc.ts:RunJobNowResult, packages/shared/src/jobs/rpc.ts:RunJobNowFollowInput, packages/shared/src/jobs/rpc.ts:RunJobNowFollowResult */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunDueJobsResult": [
+			"export type RunDueJobsResult = {\n    dueJobCount: number;\n    successCount: number;\n    errorCount: number;\n    jobOutcomes: Array<SchedulerJobOutcomeLog>;\n    skippedReason?: 'account_deleted';\n}; /* resolves: packages/shared/src/jobs/scheduler-logging.ts:SchedulerJobOutcomeLog */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunJobNowFollowInput": [
+			"export type RunJobNowFollowInput = {\n    userId: OwnerId;\n    jobId: string;\n    callerContext: McpCallerContext;\n    wait: boolean;\n    waitForCompletion?: boolean;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/chat.ts:McpCallerContext */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunJobNowFollowResult": [
+			"export type RunJobNowFollowResult = {\n    status: 'completed';\n    run_id: string;\n    job: JobView;\n    execution: JobExecutionResult;\n} | {\n    status: 'in_progress';\n    run_id: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobView, packages/shared/src/jobs/types.ts:JobExecutionResult */"
+		],
+		"packages/shared/src/jobs/rpc.ts:RunJobNowResult": [
+			"export type RunJobNowResult = {\n    job: JobView;\n    execution: JobExecutionResult;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobView, packages/shared/src/jobs/types.ts:JobExecutionResult */"
+		],
+		"packages/shared/src/jobs/rpc.ts:SettleHungDueJobsResult": [
+			"export type SettleHungDueJobsResult = {\n    settledCount: number;\n    jobOutcomes: Array<SchedulerJobOutcomeLog>;\n}; /* resolves: packages/shared/src/jobs/scheduler-logging.ts:SchedulerJobOutcomeLog */"
+		],
+		"packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneMessage": [
+			"export type ScheduledLaneMessage = {\n    lane: ScheduledLaneName;\n    scheduledTime: number;\n    cron: string;\n}; /* resolves: packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneName */"
+		],
+		"packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneName": [
+			"export type ScheduledLaneName = (typeof scheduledLaneNames)[number]; /* resolves: typeof packages/shared/src/jobs/scheduled-lanes.ts:scheduledLaneNames */"
+		],
+		"packages/shared/src/jobs/scheduled-lanes.ts:ScheduledLaneOutcome": [
+			"export type ScheduledLaneOutcome = 'completed' | 'd1_lock_contention' | 'failed';"
+		],
+		"packages/shared/src/jobs/scheduler-logging.ts:SchedulerJobOutcomeLog": [
+			"export type SchedulerJobOutcomeLog = {\n    jobId: string;\n    scheduleType: JobSchedule['type'];\n    outcome: 'success' | 'failure';\n    nextRunAt: string | null;\n    deleted: boolean;\n    error?: string;\n    rescheduleError?: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobSchedule */"
+		],
+		"packages/shared/src/jobs/store.ts:JobsStore": [
+			"export type JobsStore = {\n    insertJob(input: {\n        userId: string;\n        job: JobRecord;\n        callerContextJson: string;\n    }): Promise<void>;\n    updateJob(input: {\n        userId: string;\n        job: JobRecord;\n        callerContextJson: string;\n    }): Promise<boolean>;\n    getJobById(input: {\n        userId: string;\n        jobId: string;\n    }): Promise<JobRow | null>;\n    listJobsForUser(input: {\n        userId: string;\n    } & JobRowsForUserOptions): Promise<Array<JobRow>>;\n    listJobsPage(input: {\n        afterId: string | null;\n        limit: number;\n    }): Promise<Array<JobRow>>;\n    listDueJobs(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<Array<JobRow>>;\n    getNextRunnableJob(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<JobRow | null>;\n    claimJob(input: {\n        userId: string;\n        jobId: string;\n        nowMs: number;\n        claimToken: string;\n    }): Promise<JobRow | null>;\n    renewClaimedJob(input: {\n        userId: string;\n        jobId: string;\n        claimToken: string;\n        nowMs: number;\n    }): Promise<boolean>;\n    finalizeClaimedJob(input: {\n        userId: string;\n        job: JobRecord;\n        claimToken: string;\n        scheduledFor: string;\n        preserveLastRun?: boolean;\n    }): Promise<boolean>;\n    retryClaimedJob(input: {\n        userId: string;\n        jobId: string;\n        claimToken: string;\n        nextRunAt: string;\n    }): Promise<boolean>;\n    refreshPackageJobIdentity(input: {\n        userId: string;\n        jobId: string;\n        sourceId: string;\n        publishedCommit: string | null;\n        callerContextJson: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    recordJobRunNowOutcome(input: {\n        userId: string;\n        jobId: string;\n        lastRunAt: string;\n        lastRunStatus: JobRecord['lastRunStatus'];\n        updatedAt: string;\n        nextRunAt: string;\n        scheduleJson: string;\n        timezone: string;\n        preserveLastRun?: boolean;\n    }): Promise<boolean>;\n    recordDeferredJobTerminalStatus(input: {\n        userId: string;\n        jobId: string;\n        lastRunStatus: 'success' | 'error';\n        lastRunAt: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    repairPackageJobPublishedCommit(input: {\n        userId: string;\n        jobId: string;\n        sourceId: string;\n        expectedPublishedCommit: string;\n        publishedCommit: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    updateJobCallerContextJson(input: {\n        userId: string;\n        jobId: string;\n        expectedCallerContextJson: string;\n        callerContextJson: string;\n        updatedAt: string;\n    }): Promise<boolean>;\n    deleteJob(input: {\n        userId: string;\n        jobId: string;\n    }): Promise<boolean>;\n    disableExpiredJobsForUser(input: {\n        userId: string;\n        nowIso: string;\n    }): Promise<number>;\n    countJobsForUser(input: {\n        userId: string;\n    }): Promise<number>;\n    countJobsBySourceId(input: {\n        userId: string;\n    }): Promise<Array<JobCountBySourceId>>;\n    sumJobsStorageBytesForUser(input: {\n        userId: string;\n    }): Promise<number>;\n    listJobIdsForUser(input: {\n        userId: string;\n    }): Promise<Array<string>>;\n    listJobStorageIdsForUser(input: {\n        userId: string;\n    }): Promise<Array<string>>;\n    listAllJobStorageOwners(): Promise<Array<{\n        userId: string;\n        storageId: string;\n    }>>;\n    getJobInsights(): Promise<{\n        total: number;\n        enabled: number;\n    }>;\n    purgeUserJobsData(input: {\n        userId: string;\n    }): Promise<void>;\n    softDeleteJobsForUser(input: {\n        userId: string;\n        deletedAt: string;\n    }): Promise<number>;\n    restoreJobsForUser(input: {\n        userId: string;\n        deletedAt: string;\n        restoredAt: string;\n    }): Promise<number>;\n    transferJobsOwner(input: {\n        fromUserId: string;\n        toUserId: string;\n        jobs: Array<{\n            jobId: string;\n            callerContextJson: string;\n        }>;\n        transferId?: string;\n        updatedAt: string;\n    }): Promise<{\n        transferred: number;\n    }>;\n    rollbackJobOwner(input: Omit<Parameters<typeof rollbackJobRowOwner>[0], 'db'>): Promise<void>;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRowsForUserOptions, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/repo.ts:JobRow, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/types.ts:JobRecord, packages/shared/src/jobs/repo.ts:JobCountBySourceId, typeof packages/shared/src/jobs/repo.ts:rollbackJobRowOwner */"
+		],
+		"packages/shared/src/jobs/types.ts:JobExecutionResult": [
+			"export type JobExecutionResult = {\n    ok: true;\n    result?: unknown;\n    logs: Array<string>;\n    deferred?: boolean;\n} | {\n    ok: false;\n    error: string;\n    logs: Array<string>;\n};"
+		],
+		"packages/shared/src/jobs/types.ts:JobRecord": [
+			"export type JobRecord = {\n    version: 1;\n    id: string;\n    userId: OwnerId;\n    name: string;\n    sourceId: string;\n    publishedCommit: string | null;\n    repoCheckPolicy?: JobRepoCheckPolicy;\n    storageId: string;\n    params?: Record<string, unknown>;\n    schedule: JobSchedule;\n    timezone: string;\n    enabled: boolean;\n    killSwitchEnabled: boolean;\n    expiresAt: string | null;\n    disabledReason?: string | null;\n    createdAt: string;\n    updatedAt: string;\n    lastRunAt?: string;\n    lastRunStatus?: JobRunStatus;\n    lastRunError?: string;\n    lastDurationMs?: number;\n    nextRunAt: string;\n    runCount: number;\n    successCount: number;\n    errorCount: number;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/jobs/types.ts:JobRepoCheckPolicy, packages/shared/src/jobs/types.ts:JobSchedule, packages/shared/src/jobs/types.ts:JobRunStatus */"
+		],
+		"packages/shared/src/jobs/types.ts:JobRepoCheckPolicy": [
+			"export type JobRepoCheckPolicy = {\n    allowTypecheckFailures?: boolean;\n};"
+		],
+		"packages/shared/src/jobs/types.ts:JobRunStatus": [
+			"export type JobRunStatus = 'success' | 'error';"
+		],
+		"packages/shared/src/jobs/types.ts:JobSchedule": [
+			"export type JobSchedule = {\n    type: 'cron';\n    expression: string;\n} | {\n    type: 'interval';\n    every: string;\n};"
+		],
+		"packages/shared/src/jobs/types.ts:JobView": [
+			"export type JobView = Omit<JobRecord, 'userId'> & {\n    scheduleSummary: string;\n}; /* resolves: packages/shared/src/jobs/types.ts:JobRecord */"
+		],
+		"packages/shared/src/jobs/types.ts:PersistedJobCallerContext": [
+			"export type PersistedJobCallerContext = Pick<McpCallerContext, 'baseUrl' | 'executionOrigin' | 'storageContext' | 'repoContext'> & {\n    user: McpUserContext;\n}; /* resolves: packages/shared/src/chat.ts:McpCallerContext, packages/shared/src/chat.ts:McpUserContext */"
 		],
 		"packages/shared/src/mcp-servers.ts:McpOAuthClientMode": [
 			"export type McpOAuthClientMode = 'cimd' | 'dcr' | 'pre-registered';"
@@ -2135,7 +2455,7 @@
 			"export type AuthorizationDenialCode = 'unauthenticated' | 'wrong_org' | 'missing_permission' | 'credential_scope' | 'profile_inactive' | 'profile_grant' | 'unmappable_credentials';"
 		],
 		"packages/worker/src/authorization/authorize.ts:EffectivePermissions": [
-			"export type EffectivePermissions = {\n    orgId: OwnerId;\n    permissions: ReadonlySet<OrgPermission>;\n    isOwner: boolean;\n    isAdmin?: boolean;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n    credentialScopes: ReadonlySet<OrgPermission> | null;\n    profileChain?: ProfileChainAccess | null;\n    validUntil?: string | null;\n    unmappableCredentialLocks?: ReadonlyMap<string, ReadonlyArray<UnmappableCredential>> | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/worker/src/authorization/authorize.ts:ProfileChainAccess, packages/worker/src/credentials/package-unmappable-credentials.ts:UnmappableCredential */"
+			"export type EffectivePermissions = {\n    pinnedConnectionPermissions?: PinnedConnectionPermissions;\n    orgId: OwnerId;\n    permissions: ReadonlySet<OrgPermission>;\n    isOwner: boolean;\n    isAdmin?: boolean;\n    resourcePermissions: ReadonlyMap<string, ReadonlySet<OrgPermission>>;\n    credentialScopes: ReadonlySet<OrgPermission> | null;\n    profileChain?: ProfileChainAccess | null;\n    validUntil?: string | null;\n    unmappableCredentialLocks?: ReadonlyMap<string, ReadonlyArray<UnmappableCredential>> | null;\n}; /* resolves: packages/worker/src/authorization/pinned-connection-policy.ts:PinnedConnectionPermissions, packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/worker/src/authorization/authorize.ts:ProfileChainAccess, packages/worker/src/credentials/package-unmappable-credentials.ts:UnmappableCredential */"
 		],
 		"packages/worker/src/authorization/authorize.ts:OrgResource": [
 			"export type OrgResource = {\n    type: OrgGrantResourceType;\n    id: string;\n    orgId: OwnerId;\n    label?: string;\n}; /* resolves: packages/shared/src/org-permissions.ts:OrgGrantResourceType, packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -2148,6 +2468,9 @@
 		],
 		"packages/worker/src/authorization/authorize.ts:SurfacePermission": [
 			"export type SurfacePermission = OrgPermission | 'none' | readonly [\n    OrgPermission,\n    OrgPermission,\n    ...Array<OrgPermission>\n]; /* resolves: packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission, packages/shared/src/org-permissions.ts:OrgPermission */"
+		],
+		"packages/worker/src/authorization/pinned-connection-policy.ts:PinnedConnectionPermissions": [
+			"export type PinnedConnectionPermissions = ReadonlyMap<string, ReadonlySet<string>>;"
 		],
 		"packages/worker/src/credentials/credential-call-map.ts:CredentialCallMapInput": [
 			"export type CredentialCallMapInput = z.infer<typeof credentialCallMapSchema>; /* resolves: typeof packages/worker/src/credentials/credential-call-map.ts:credentialCallMapSchema */"
@@ -2815,6 +3138,9 @@
 		"packages/worker/src/oauth-purge.ts:PurgePhase": [
 			"type PurgePhase = 'grants' | 'tokens';"
 		],
+		"packages/worker/src/org-transfer/staging-journal.ts:OrgTransferStorageHold": [
+			"export type OrgTransferStorageHold = {\n    transferId: string;\n    role: 'source' | 'target';\n    storageId: string;\n    ownerId: string;\n    expiresAt: number;\n};"
+		],
 		"packages/worker/src/package-capabilities/serving-commit-advance.ts:ServingAdvanceActor": [
 			"export type ServingAdvanceActor = {\n    userId?: PersonId;\n    credential?: EnablerCredential | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:PersonId, packages/worker/src/enablements/owner-cron-enablement.ts:EnablerCredential */"
 		],
@@ -2975,25 +3301,13 @@
 			"export type PackageTypecheckTarget = PublishBuildTypecheckTarget; /* resolves: packages/shared/src/execution-context-protocol/frames.ts:PublishBuildTypecheckTarget */"
 		],
 		"packages/worker/src/repo/checks.ts:RepoCheckFailureOrigin": [
-			"export type RepoCheckFailureOrigin = 'platform' | 'author';"
+			"type RepoCheckFailureOrigin = 'platform' | 'author';"
 		],
 		"packages/worker/src/repo/checks.ts:RepoCheckKind": [
 			"export type RepoCheckKind = (typeof repoCheckKinds)[number]; /* resolves: typeof packages/worker/src/repo/checks.ts:repoCheckKinds */"
 		],
 		"packages/worker/src/repo/checks.ts:RepoCheckResult": [
 			"export type RepoCheckResult = {\n    kind: RepoCheckKind;\n    ok: boolean;\n    message: string;\n    failureOrigin?: RepoCheckFailureOrigin;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckKind, packages/worker/src/repo/checks.ts:RepoCheckFailureOrigin */"
-		],
-		"packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeChunk": [
-			"export type CredentialTreeChunk = {\n    stamp: CredentialStampPasses | null;\n    full: {\n        inventory: PackageCredentialScan;\n        legacyFindings: Array<PackageCodemodFinding>;\n    } | null;\n    fetchBodyHits: Array<{\n        path: string;\n        line: number;\n    }>;\n}; /* resolves: packages/worker/src/credentials/credential-stamp.ts:CredentialStampPasses, packages/worker/src/credentials/credential-inventory-scan.ts:PackageCredentialScan, packages/worker/src/package-codemods/types.ts:PackageCodemodFinding */"
-		],
-		"packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeChunkRequest": [
-			"export type CredentialTreeChunkRequest = {\n    view: 'stamp' | 'full';\n    modulePaths: Array<string>;\n    serverPaths: Array<string>;\n    visit: ScannableModulePlan['visit'];\n    fetchBodies: boolean;\n    manifest?: string;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan */"
-		],
-		"packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeScanPlan": [
-			"export type CredentialTreeScanPlan = {\n    sizeLimitMessage: string;\n} | {\n    stamp: CredentialTreeViewPlan;\n    full: CredentialTreeViewPlan | null;\n    dependencyChunks?: Array<Array<string>>;\n}; /* resolves: packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeViewPlan, packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeViewPlan */"
-		],
-		"packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeViewPlan": [
-			"type CredentialTreeViewPlan = {\n    modulePaths: Array<string>;\n    serverPaths: Array<string>;\n    chunks: Array<ScannableModulePlan['visit']>;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan */"
 		],
 		"packages/worker/src/repo/isolated-artifact-rebuild.ts:IsolatedArtifactBuildCheckRequest": [
 			"export type IsolatedArtifactBuildCheckRequest = {\n    stagingKey: string;\n    userId: OwnerId;\n    baseUrl: string;\n    rootPackageId?: string;\n    saveStagedBundles?: true;\n    stagingTtlSeconds?: number;\n    stagedBundleScope?: string;\n    verifyCredentialImports?: true;\n    stagedPackages?: Array<StagedTransferPackageRef>;\n    targets: Array<PublishedPackageArtifactBuildTarget>;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/package-runtime/staged-transfer-packages.ts:StagedTransferPackageRef, packages/worker/src/package-runtime/package-artifact-targets.ts:PublishedPackageArtifactBuildTarget */"
@@ -3016,14 +3330,35 @@
 		"packages/worker/src/repo/isolated-artifact-rebuild.ts:IsolatedUploadedBuildPersistRequest": [
 			"export type IsolatedUploadedBuildPersistRequest = {\n    stagingKey: string;\n    buildId: string;\n    sourceId: string;\n    userId: OwnerId;\n    publishedCommit: string;\n    baseUrl: string;\n    targets: Array<PublishedPackageArtifactBuildTarget>;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/package-runtime/package-artifact-targets.ts:PublishedPackageArtifactBuildTarget */"
 		],
+		"packages/worker/src/repo/isolated-check-phases.ts:CurrentCheckPhaseRequest": [
+			"type CurrentCheckPhaseRequest = {\n    phase: 'bundle-chunk';\n    stagingKey: string;\n    baseUrl: string;\n    userId: string;\n    bundleTargets: Array<PackageBundleTarget>;\n} | {\n    phase: 'typecheck';\n    stagingKey: string;\n    userId: string;\n    typecheckTargets: Array<PackageTypecheckTarget>;\n}; /* resolves: packages/worker/src/repo/checks.ts:PackageBundleTarget, packages/worker/src/repo/checks.ts:PackageTypecheckTarget */"
+		],
 		"packages/worker/src/repo/isolated-check-phases.ts:IsolatedCheckPhaseOutcome": [
-			"export type IsolatedCheckPhaseOutcome = {\n    ok: boolean;\n    message: string;\n    failureOrigin?: 'platform';\n    credentialPlan?: CredentialTreeScanPlan;\n    credentialChunkModules?: Array<CredentialTreeChunk>;\n    credentialDependencyNames?: Array<string>;\n}; /* resolves: packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeScanPlan, packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeChunk */"
+			"export type IsolatedCheckPhaseOutcome = {\n    ok: boolean;\n    message: string;\n    failureOrigin?: 'platform';\n} & LegacyCredentialPhaseFields; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseFields */"
 		],
 		"packages/worker/src/repo/isolated-check-phases.ts:IsolatedCheckPhaseRequest": [
-			"export type IsolatedCheckPhaseRequest = {\n    phase: 'bundle-chunk';\n    stagingKey: string;\n    baseUrl: string;\n    userId: string;\n    bundleTargets: Array<PackageBundleTarget>;\n} | {\n    phase: 'typecheck';\n    stagingKey: string;\n    userId: string;\n    typecheckTargets: Array<PackageTypecheckTarget>;\n} | {\n    phase: 'credentials-plan';\n    stagingKey: string;\n    userId: string;\n    maxChunkAstNodes: number;\n    stampOnly?: boolean;\n} | {\n    phase: 'credentials-chunk';\n    stagingKey: string;\n    userId: string;\n    chunk: CredentialTreeChunkRequest;\n} | {\n    phase: 'credentials-stamp-imports';\n    stagingKey: string;\n    userId: string;\n    paths: Array<string>;\n}; /* resolves: packages/worker/src/repo/checks.ts:PackageBundleTarget, packages/worker/src/repo/checks.ts:PackageTypecheckTarget, packages/worker/src/repo/credential-pattern-check.ts:CredentialTreeChunkRequest */"
+			"export type IsolatedCheckPhaseRequest = CurrentCheckPhaseRequest | LegacyCredentialPhaseRequest; /* resolves: packages/worker/src/repo/isolated-check-phases.ts:CurrentCheckPhaseRequest, packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseRequest */"
 		],
 		"packages/worker/src/repo/isolated-runner-limit-message.ts:RepoCheckStep": [
 			"export type RepoCheckStep = 'clone' | 'staging' | 'source-walk' | 'credentials' | 'package-checks' | 'lint' | 'bundle' | 'typecheck' | 'app-profile-scan' | 'app-profile-grants' | 'source-snapshot' | 'finalize' | 'rebuild';"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunk": [
+			"type CredentialTreeChunk = {\n    stamp: CredentialStampPasses | null;\n    full: {\n        inventory: PackageCredentialScan;\n        legacyFindings: Array<PackageCodemodFinding>;\n    } | null;\n    fetchBodyHits: Array<{\n        path: string;\n        line: number;\n    }>;\n}; /* resolves: packages/worker/src/credentials/credential-stamp.ts:CredentialStampPasses, packages/worker/src/credentials/credential-inventory-scan.ts:PackageCredentialScan, packages/worker/src/package-codemods/types.ts:PackageCodemodFinding */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunkRequest": [
+			"type CredentialTreeChunkRequest = {\n    view: 'stamp' | 'full';\n    modulePaths: Array<string>;\n    serverPaths: Array<string>;\n    visit: ScannableModulePlan['visit'];\n    fetchBodies: boolean;\n    manifest?: string;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeScanPlan": [
+			"type CredentialTreeScanPlan = {\n    sizeLimitMessage: string;\n} | {\n    stamp: CredentialTreeViewPlan;\n    full: CredentialTreeViewPlan | null;\n    dependencyChunks?: Array<Array<string>>;\n}; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeViewPlan, packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeViewPlan */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeViewPlan": [
+			"type CredentialTreeViewPlan = {\n    modulePaths: Array<string>;\n    serverPaths: Array<string>;\n    chunks: Array<ScannableModulePlan['visit']>;\n}; /* resolves: packages/worker/src/credentials/module-placeholder-scan.ts:ScannableModulePlan */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseFields": [
+			"export type LegacyCredentialPhaseFields = {\n    credentialPlan?: CredentialTreeScanPlan;\n    credentialChunkModules?: Array<CredentialTreeChunk>;\n    credentialDependencyNames?: Array<string>;\n}; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeScanPlan, packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunk */"
+		],
+		"packages/worker/src/repo/legacy-credential-check-phases.ts:LegacyCredentialPhaseRequest": [
+			"export type LegacyCredentialPhaseRequest = {\n    phase: 'credentials-plan';\n    stagingKey: string;\n    userId: string;\n    maxChunkAstNodes: number;\n    stampOnly?: boolean;\n} | {\n    phase: 'credentials-chunk';\n    stagingKey: string;\n    userId: string;\n    chunk: CredentialTreeChunkRequest;\n} | {\n    phase: 'credentials-stamp-imports';\n    stagingKey: string;\n    userId: string;\n    paths: Array<string>;\n}; /* resolves: packages/worker/src/repo/legacy-credential-check-phases.ts:CredentialTreeChunkRequest */"
 		],
 		"packages/worker/src/repo/package-check-upload.ts:PackageCheckPrepareRequest": [
 			"export type PackageCheckPrepareRequest = {\n    userId: OwnerId;\n    uploadId: string;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId */"
@@ -3056,37 +3391,37 @@
 			"export type ExternalRefCloneResult = {\n    stagingKey: string;\n    headCommit: string | null;\n    isFastForward: boolean | null;\n    phaseTimings: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkApprovalInput": [
-			"export type PublishWorkApprovalInput = {\n    source: EntitySourceRow;\n    pendingCommit: string;\n    requestedByUserId?: string | null;\n    pausedSession?: PausedSessionPublish;\n    pausedExternalPublish?: PausedExternalPublish;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/credentials/credential-needs-approval.ts:PausedSessionPublish, packages/worker/src/credentials/credential-needs-approval.ts:PausedExternalPublish */"
+			"type PublishWorkApprovalInput = {\n    source: EntitySourceRow;\n    pendingCommit: string;\n    requestedByUserId?: string | null;\n    pausedSession?: PausedSessionPublish;\n    pausedExternalPublish?: PausedExternalPublish;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/credentials/credential-needs-approval.ts:PausedSessionPublish, packages/worker/src/credentials/credential-needs-approval.ts:PausedExternalPublish */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkChecksInput": [
-			"export type PublishWorkChecksInput = {\n    manifestPath: string;\n    sourceRoot: string;\n    baseUrl: string;\n    sourceId?: string;\n    expectedPackageScope?: string;\n    mode: 'authoring' | 'session';\n    deferBundleCheckToRebuild?: boolean;\n    typecheckRanOffWorker?: boolean;\n    requirePackageDocs?: boolean;\n    enforceCredentialStamp?: boolean;\n    enforceAppCapabilities?: boolean;\n};"
+			"export type PublishWorkChecksInput = {\n    manifestPath: string;\n    sourceRoot: string;\n    baseUrl: string;\n    sourceId?: string;\n    expectedPackageScope?: string;\n    mode: 'authoring' | 'session';\n    deferBundleCheckToRebuild?: boolean;\n    typecheckRanOffWorker?: boolean;\n    requirePackageDocs?: boolean;\n    enforceAppCapabilities?: boolean;\n};"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkChecksResult": [
-			"export type PublishWorkChecksResult = {\n    ok: boolean;\n    results: Array<RepoCheckResult>;\n    manifest: AuthoredPackageJson | null;\n    phaseTimings?: PublishPhaseTimings;\n    literalUserSecretNames?: Array<string>;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckResult, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
+			"type PublishWorkChecksResult = {\n    ok: boolean;\n    results: Array<RepoCheckResult>;\n    manifest: AuthoredPackageJson | null;\n    phaseTimings?: PublishPhaseTimings;\n}; /* resolves: packages/worker/src/repo/checks.ts:RepoCheckResult, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkNotices": [
-			"export type PublishWorkNotices = {\n    patternNotice: string | null;\n    secretMountCompat: string | null;\n    allowedPackagesPublishNotice: string | null;\n    allowedPackagesPublishNoticeEvaluated?: boolean;\n};"
+			"type PublishWorkNotices = {\n    secretMountCompat: string | null;\n    allowedPackagesPublishNotice: string | null;\n    allowedPackagesPublishNoticeEvaluated?: boolean;\n};"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkNoticesInput": [
-			"export type PublishWorkNoticesInput = {\n    source: EntitySourceRow;\n    nextCommit: string;\n    baseUrl: string;\n    includePatternNotice?: boolean;\n    slots?: Record<string, PackageCredentialSlot>;\n    literalUserSecretNames?: ReadonlyArray<string> | undefined;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/package-registry/types.ts:PackageCredentialSlot */"
+			"type PublishWorkNoticesInput = {\n    source: EntitySourceRow;\n    nextCommit: string;\n    baseUrl: string;\n    slots?: Record<string, PackageCredentialSlot>;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/package-registry/types.ts:PackageCredentialSlot */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkOp": [
-			"export type PublishWorkOp = keyof PublishWorkOps; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOps */"
+			"type PublishWorkOp = keyof PublishWorkOps; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOps */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkOps": [
 			"type PublishWorkOps = {\n    checks: {\n        input: PublishWorkChecksInput;\n        result: PublishWorkChecksResult;\n    };\n    notices: {\n        input: PublishWorkNoticesInput;\n        result: PublishWorkNotices;\n    };\n    approval: {\n        input: PublishWorkApprovalInput;\n        result: CredentialNeedsApprovalRequired | null;\n    };\n    'check-approval': {\n        input: Pick<PublishWorkApprovalInput, 'source' | 'pendingCommit'>;\n        result: boolean;\n    };\n    'write-snapshot': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: {\n            written: boolean;\n        };\n    };\n    'store-credential-needs': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: null;\n    };\n    'store-credential-stamp': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: {\n            stamped: boolean;\n        };\n    };\n    'refresh-projection': {\n        input: PublishWorkProjectionInput;\n        result: null;\n    };\n    'refresh-already-published-snapshot': {\n        input: {\n            source: EntitySourceRow;\n            publishedCommit: string;\n        };\n        result: {\n            forceArtifactRebuild: boolean;\n        };\n    };\n    'package-app-profile-scan': {\n        input: PublishWorkPackageAppProfileInput;\n        result: PackageAppProfileScan | null;\n    };\n    'package-app-profile-grants': {\n        input: PublishWorkPackageAppProfileInput & {\n            scan: PackageAppProfileScan;\n        };\n        result: PackageAppProfileReconcileResult;\n    };\n}; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkChecksInput, packages/worker/src/repo/publish-work.ts:PublishWorkChecksResult, packages/worker/src/repo/publish-work.ts:PublishWorkNoticesInput, packages/worker/src/repo/publish-work.ts:PublishWorkNotices, packages/worker/src/repo/publish-work.ts:PublishWorkApprovalInput, packages/worker/src/credentials/credential-needs-approval.ts:CredentialNeedsApprovalRequired, packages/worker/src/repo/publish-work.ts:PublishWorkApprovalInput, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/publish-work.ts:PublishWorkProjectionInput, packages/worker/src/repo/types.ts:EntitySourceRow, packages/worker/src/repo/publish-work.ts:PublishWorkPackageAppProfileInput, packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileScan, packages/worker/src/repo/publish-work.ts:PublishWorkPackageAppProfileInput, packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileScan, packages/worker/src/package-runtime/package-app-profile-publish.ts:PackageAppProfileReconcileResult */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkPackageAppProfileInput": [
-			"export type PublishWorkPackageAppProfileInput = {\n    source: EntitySourceRow;\n    publishedCommit: string;\n    publisherId: string;\n    baseUrl: string;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
+			"type PublishWorkPackageAppProfileInput = {\n    source: EntitySourceRow;\n    publishedCommit: string;\n    publisherId: string;\n    baseUrl: string;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkProjectionInput": [
-			"export type PublishWorkProjectionInput = {\n    source: EntitySourceRow;\n    baseUrl: string;\n    rebuildArtifacts: boolean;\n    firstPublish: boolean;\n    creatorUserId: string | null;\n    creatorProfileId?: string | null;\n    writeAudit: boolean;\n    auditUserId: string | null;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
+			"type PublishWorkProjectionInput = {\n    source: EntitySourceRow;\n    baseUrl: string;\n    rebuildArtifacts: boolean;\n    firstPublish: boolean;\n    creatorUserId: string | null;\n    creatorProfileId?: string | null;\n    writeAudit: boolean;\n    auditUserId: string | null;\n}; /* resolves: packages/worker/src/repo/types.ts:EntitySourceRow */"
 		],
 		"packages/worker/src/repo/publish-work.ts:PublishWorkRequest": [
 			"export type PublishWorkRequest = {\n    [Op in PublishWorkOp]: {\n        op: Op;\n        stagingKey: string;\n        userId: OwnerId;\n        input: PublishWorkOps[Op]['input'];\n    };\n}[PublishWorkOp]; /* resolves: packages/worker/src/repo/publish-work.ts:PublishWorkOp, packages/shared/src/owner-person-ids.ts:OwnerId, packages/worker/src/repo/publish-work.ts:PublishWorkOps, packages/worker/src/repo/publish-work.ts:PublishWorkOp */"
 		],
 		"packages/worker/src/repo/repo-session-do.ts:RepoExternalRefPublishInput": [
-			"type RepoExternalRefPublishInput = {\n    sessionId: string;\n    sourceId: string;\n    userId: OwnerId;\n    newCommit: string;\n    branch?: string;\n    expectedHead?: string | null;\n    allowForce?: boolean;\n    destructiveOverwriteConfirmed?: boolean;\n    baseUrl?: string;\n    rebuildPackageArtifacts?: boolean;\n    expectedPackageScope?: string;\n    protectedMainMerge?: boolean;\n    credentialNeedsApproved?: boolean;\n    requirePackageDocs?: boolean;\n    enforceCredentialStamp?: boolean;\n    enforceAppCapabilities?: boolean;\n    requestedByUserId?: string | null;\n    publisherRequest?: RequestContext | null;\n    deferBundleCheckToRebuild?: boolean;\n    uploadedBuildId?: string;\n    resumeFinalize?: boolean;\n    refuseCredentialNeedsApproval?: boolean;\n    beforeFinalize?: () => Promise<void>;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/request-context.ts:RequestContext */"
+			"type RepoExternalRefPublishInput = {\n    sessionId: string;\n    sourceId: string;\n    userId: OwnerId;\n    newCommit: string;\n    branch?: string;\n    expectedHead?: string | null;\n    allowForce?: boolean;\n    destructiveOverwriteConfirmed?: boolean;\n    baseUrl?: string;\n    rebuildPackageArtifacts?: boolean;\n    expectedPackageScope?: string;\n    protectedMainMerge?: boolean;\n    credentialNeedsApproved?: boolean;\n    requirePackageDocs?: boolean;\n    enforceAppCapabilities?: boolean;\n    requestedByUserId?: string | null;\n    publisherRequest?: RequestContext | null;\n    deferBundleCheckToRebuild?: boolean;\n    uploadedBuildId?: string;\n    resumeFinalize?: boolean;\n    refuseCredentialNeedsApproval?: boolean;\n    beforeFinalize?: () => Promise<void>;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/request-context.ts:RequestContext */"
 		],
 		"packages/worker/src/repo/repo-session-do.ts:RepoSessionPublishInput": [
 			"type RepoSessionPublishInput = {\n    sessionId: string;\n    userId: OwnerId;\n    force?: boolean;\n    destructiveOverwriteConfirmed?: boolean;\n    privateVisibilityChangeConfirmed?: boolean;\n    rebuildPackageArtifacts?: boolean;\n    trackPackageFinalization?: boolean;\n    absorbedUpstreamCommit?: string;\n    expectedPackageScope?: string;\n    commitMessage?: string;\n    credentialNeedsApproved?: boolean;\n    requestedByUserId?: string | null;\n    promotePublished?: boolean;\n    expectedHeadCommit?: string;\n    publisherRequest?: RequestContext | null;\n}; /* resolves: packages/shared/src/owner-person-ids.ts:OwnerId, packages/shared/src/request-context.ts:RequestContext */"
@@ -3107,7 +3442,7 @@
 			"export type EntityKind = (typeof entityKindValues)[number]; /* resolves: typeof packages/worker/src/repo/types.ts:entityKindValues */"
 		],
 		"packages/worker/src/repo/types.ts:EntitySourceRow": [
-			"export type EntitySourceRow = Omit<z.infer<typeof entitySourceRowSchema>, 'user_id' | 'publish_attempt_seq' | 'published_attempt'> & {\n    user_id: OwnerId;\n    publish_attempt_seq?: number;\n    published_attempt?: number;\n}; /* resolves: typeof packages/worker/src/repo/types.ts:entitySourceRowSchema, packages/shared/src/owner-person-ids.ts:OwnerId */"
+			"export type EntitySourceRow = Omit<z.infer<typeof entitySourceRowSchema>, 'user_id' | 'publish_attempt_seq' | 'published_attempt'> & {\n    user_id: OwnerId;\n    publish_attempt_seq?: number;\n    published_attempt?: number;\n    artifactPublication?: {\n        publishedCommit: string | null;\n        transferId: string | null;\n    };\n}; /* resolves: typeof packages/worker/src/repo/types.ts:entitySourceRowSchema, packages/shared/src/owner-person-ids.ts:OwnerId */"
 		],
 		"packages/worker/src/repo/types.ts:RepoExternalPublishResult": [
 			"export type RepoExternalPublishResult = {\n    status: 'already_published';\n    published_commit: string | null;\n    force_artifact_rebuild?: boolean;\n    checks_rerun?: boolean;\n    message?: string;\n    phase_timings?: PublishPhaseTimings;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n} | {\n    status: 'not_fast_forward';\n    previous_commit: string;\n    published_commit: string;\n    message: string;\n} | {\n    status: 'checks_failed';\n    failed_checks: NonNullable<RepoSessionCheckStatus['results']>;\n    manifest: AuthoredPackageJson | null;\n    run_id: string;\n} | {\n    status: 'published';\n    previous_commit: string | null;\n    published_commit: string;\n    manifest: AuthoredPackageJson;\n    checks: NonNullable<RepoSessionCheckStatus['results']>;\n    phase_timings?: PublishPhaseTimings;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n} | {\n    status: 'protected';\n    previous_commit: string | null;\n    pending_commit: string;\n    message: string;\n    packageId: string;\n    packageName: string;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n} | {\n    status: 'approval_required';\n    previous_commit: string | null;\n    pending_commit: string;\n    message: string;\n    approval: CredentialNeedsApprovalRequired;\n    secret_mount_compat?: string | null;\n    allowed_packages_publish_notice?: string | null;\n    oidc_webhook_publish_notice?: string;\n    credential_supplier_alias_notice?: string;\n}; /* resolves: packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings, packages/worker/src/repo/types.ts:RepoSessionCheckStatus, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/package-registry/types.ts:AuthoredPackageJson, packages/worker/src/repo/types.ts:RepoSessionCheckStatus, packages/worker/src/repo/publish-phase-timing.ts:PublishPhaseTimings, packages/worker/src/credentials/credential-needs-approval.ts:CredentialNeedsApprovalRequired */"
@@ -3391,6 +3726,12 @@
 		"packages/worker/src/storage-runner-object.ts:LimitedSetResult": [
 			"type LimitedSetResult = StorageWriteWithinLimitResult<StorageSetResult> & {\n    writeTiming?: {\n        enteredAt: number;\n        sqliteMs: number;\n    };\n}; /* resolves: packages/worker/src/storage-runner-object.ts:StorageWriteWithinLimitResult, packages/worker/src/storage-runner-object.ts:StorageSetResult */"
 		],
+		"packages/worker/src/storage-runner-object.ts:OrgTransferStorageCursor": [
+			"export type OrgTransferStorageCursor = {\n    page: number;\n    next: string | null;\n};"
+		],
+		"packages/worker/src/storage-runner-object.ts:OrgTransferStoragePage": [
+			"export type OrgTransferStoragePage = {\n    kind: 'kv';\n    entries: Array<StorageEntry>;\n} | {\n    kind: 'schema';\n    objects: Array<StorageSqlSchemaObject>;\n    phase: 'tables' | 'finish';\n} | {\n    kind: 'sql';\n    table: string;\n    columns: Array<string>;\n    rows: Array<Array<DumpSqlValue>>;\n    rowids: Array<number> | null;\n}; /* resolves: packages/worker/src/storage-runner-object.ts:StorageEntry, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlSchemaObject, packages/worker/src/storage-runner-sql-dump.ts:StorageSqlValue */"
+		],
 		"packages/worker/src/storage-runner-object.ts:StorageClearResult": [
 			"export type StorageClearResult = {\n    ok: true;\n};"
 		],
@@ -3583,6 +3924,12 @@
 		"typeof packages/shared/src/execution-context-protocol/frames.ts:packageGraphCacheMissReasons": [
 			"readonly [\"no_entry\", \"revision_changed\", \"no_revision\", \"no_cache\"]"
 		],
+		"typeof packages/shared/src/jobs/repo.ts:rollbackJobRowOwner": [
+			"(input: { db: D1Database; transferId: string; jobId: string; fromUserId: string; toUserId: string; previousContext: string; updatedAt: string; }) => Promise<void>"
+		],
+		"typeof packages/shared/src/jobs/scheduled-lanes.ts:scheduledLaneNames": [
+			"readonly [\"reconcile_artifacts_pushes\", \"repo_session_cleanup\", \"reconcile_inbound_deliveries\", \"system_email_retention\", \"storage_bucket_estimate_backfill\", \"community_listing_behind_backfill\", \"data_backfills\", \"d1_storage_reconciliation\", \"second_agent_gift_reconciliation\", \"oauth_purge_expired\", \"retention\", \"unverified_account_purge\", \"soft_delete_purge\", \"package_preview_purge\", \"usage_aggregation\", \"recap_rollups\", \"durable_object_duration_attribution\", \"auth_denial_alert\", \"dlq_depth_alert\", \"email_delivery_alert\", \"email_verification_stall_alert\", \"usage_entitlement_alert\", \"kit_subscriber_sync\", \"dr_export\", \"dr_export_watchdog\", \"dr_d1_paced_backup\", \"dr_d1_paced_backup_watchdog\", \"dr_d1_paced_freshness\", \"dr_d1_paced_restore_drill\", \"job_schedule_watchdog\", \"fleet_users_affected_alert\", \"d1_replica_read_alert\", \"app_db_storage_alert\", \"vectorize_account_alert\", \"org_audit_outbox\", \"package_app_custom_hostnames_reconcile\", \"follow_maintenance\", \"package_app_host_migration_reminder\"]"
+		],
 		"typeof packages/shared/src/org-permissions.ts:creatableResourceTypes": [
 			"readonly [\"file\", \"package\", \"secret\", \"integration\", \"memory\", \"execution_context\"]"
 		],
@@ -3663,10 +4010,10 @@
 			"z.ZodObject<{ status: z.ZodEnum<{ published: \"published\"; finish_publishing: \"finish_publishing\"; }>; commit: z.ZodString; }, z.core.$strip>"
 		],
 		"typeof packages/worker/src/package-registry/types.ts:getAuthoredPackageJsonSchema": [
-			"() => z.ZodObject<{ name: z.ZodString; version: z.ZodCatch<z.ZodOptional<z.ZodString>>; private: z.ZodOptional<z.ZodBoolean>; exports: z.ZodDefault<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ import: z.ZodOptional<z.ZodString>; default: z.ZodOptional<z.ZodString>; types: z.ZodOptional<z.ZodString>; }, z.core.$strip>]>>>; kody: z.ZodObject<{ id: z.ZodOptional<z.ZodString>; description: z.ZodString; tags: z.ZodOptional<z.ZodArray<z.ZodString>>; category: z.ZodOptional<z.ZodEnum<{ integrations: \"integrations\"; apps: \"apps\"; examples: \"examples\"; productivity: \"productivity\"; utilities: \"utilities\"; }>>; searchText: z.ZodOptional<z.ZodString>; dependencies: z.ZodOptional<z.ZodPipe<z.ZodUnknown, z.ZodTransform<KodyPackageDependencies | undefined, unknown>>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; credentials: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ kind: z.ZodOptional<z.ZodEnum<{ secret: \"secret\"; mcp: \"mcp\"; url: \"url\"; oauth: \"oauth\"; login: \"login\"; signing: \"signing\"; \"secret-provider\": \"secret-provider\"; }>>; provider: z.ZodOptional<z.ZodString>; package: z.ZodOptional<z.ZodString>; multiple: z.ZodOptional<z.ZodBoolean>; prefix: z.ZodOptional<z.ZodLiteral<true>>; description: z.ZodString; supplier: z.ZodOptional<z.ZodEnum<{ publisher: \"publisher\"; executor: \"executor\"; }>>; required: z.ZodOptional<z.ZodBoolean>; placement: z.ZodOptional<z.ZodObject<{ headers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<true>, z.ZodArray<z.ZodString>]>>; query: z.ZodOptional<z.ZodLiteral<true>>; path: z.ZodOptional<z.ZodLiteral<true>>; body: z.ZodOptional<z.ZodLiteral<true>>; }, z.core.$strict>>; }, z.core.$strict>>>; machine: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; } | ({ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; })[], unknown>>>>; secretMounts: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ name: z.ZodString; scope: z.ZodOptional<z.ZodEnum<{ user: \"user\"; package: \"package\"; session: \"session\"; }>>; }, z.core.$strip>>>; secretProvider: z.ZodOptional<z.ZodObject<{ id: z.ZodString; }, z.core.$strip>>; subscriptions: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ handler: z.ZodString; description: z.ZodOptional<z.ZodString>; filters: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; sourceOrg: z.ZodOptional<z.ZodString>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; emits: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; payloadSchema: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; mcp: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>>>; app: z.ZodOptional<z.ZodObject<{ prewarm: z.ZodOptional<z.ZodBoolean>; entry: z.ZodString; client: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ entry: z.ZodString; externals: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>]>>; assets: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ directory: z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>; immutable: z.ZodArray<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>>; }, z.core.$strip>]>>; cookies: z.ZodOptional<z.ZodObject<{ clientReadable: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; visitorNeeds: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; credential: z.ZodOptional<z.ZodString>; capability: z.ZodOptional<z.ZodString>; }, z.core.$strict>>>; realtime: z.ZodOptional<z.ZodObject<{ anonymous: z.ZodOptional<z.ZodEnum<{ receive: \"receive\"; \"two-way\": \"two-way\"; }>>; }, z.core.$strict>>; desktop: z.ZodOptional<z.ZodObject<{ icon: z.ZodOptional<z.ZodString>; menuBar: z.ZodOptional<z.ZodObject<{ path: z.ZodString; tooltip: z.ZodOptional<z.ZodString>; }, z.core.$strict>>; }, z.core.$strict>>; }, z.core.$strip>>; jobs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ entry: z.ZodString; schedule: z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ type: \"cron\"; expression: string; } | { type: \"interval\"; every: string; }, unknown>>; timezone: z.ZodOptional<z.ZodString>; enabled: z.ZodOptional<z.ZodBoolean>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; webhooks: z.ZodOptional<z.ZodArray<z.ZodObject<{ name: z.ZodString; export: z.ZodString; description: z.ZodOptional<z.ZodString>; responseMode: z.ZodOptional<z.ZodEnum<{ ack: \"ack\"; sync: \"sync\"; }>>; inputMode: z.ZodOptional<z.ZodEnum<{ params: \"params\"; request: \"request\"; }>>; rateLimitPerMinute: z.ZodOptional<z.ZodNumber>; verification: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ type: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; \"hmac-sha1\": \"hmac-sha1\"; }>; header: z.ZodString; secretName: z.ZodOptional<z.ZodString>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; signedPayload: z.ZodOptional<z.ZodEnum<{ body: \"body\"; \"timestamp.body\": \"timestamp.body\"; \"url.form-sorted\": \"url.form-sorted\"; }>>; formFields: z.ZodOptional<z.ZodEnum<{ received: \"received\"; dedupe: \"dedupe\"; }>>; profile: z.ZodOptional<z.ZodLiteral<\"standard-webhooks\">>; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"url-secret\">; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"oidc-jwt\">; issuer: z.ZodString; jwksUrl: z.ZodString; audience: z.ZodString; sub: z.ZodOptional<z.ZodString>; email: z.ZodOptional<z.ZodString>; }, z.core.$strict>], \"type\">>; replay: z.ZodOptional<z.ZodObject<{ timestampHeader: z.ZodOptional<z.ZodString>; timestampFormat: z.ZodOptional<z.ZodType<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown, z.core.$ZodTypeInternals<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown>>>; toleranceSeconds: z.ZodOptional<z.ZodNumber>; deliveryIdHeader: z.ZodOptional<z.ZodString>; }, z.core.$strip>>; challenge: z.ZodOptional<z.ZodObject<{ type: z.ZodLiteral<\"subscription-challenge\">; method: z.ZodEnum<{ GET: \"GET\"; POST: \"POST\"; }>; challenge: z.ZodObject<{ in: z.ZodEnum<{ query: \"query\"; json: \"json\"; }>; key: z.ZodString; }, z.core.$strip>; when: z.ZodOptional<z.ZodObject<{ query: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodArray<z.ZodString>]>>>; json: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>; }, z.core.$strip>>; prove: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ kind: z.ZodLiteral<\"none\">; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"verify-token\">; in: z.ZodLiteral<\"query\">; key: z.ZodString; secretName: z.ZodString; required: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"request-hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; timestampHeader: z.ZodString; signatureHeader: z.ZodString; signedPayload: z.ZodLiteral<\"v0.timestamp.body\">; }, z.core.$strip>], \"kind\">>; respond: z.ZodDiscriminatedUnion<[z.ZodObject<{ as: z.ZodLiteral<\"text\">; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json\">; key: z.ZodString; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json-hmac\">; key: z.ZodString; }, z.core.$strip>], \"as\">; }, z.core.$strip>>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; publish: z.ZodOptional<z.ZodObject<{ execution: z.ZodOptional<z.ZodObject<{ context: z.ZodString; }, z.core.$strict>>; }, z.core.$strict>>; wasm: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ url: z.ZodOptional<z.ZodString>; sha256: z.ZodOptional<z.ZodString>; target: z.ZodDefault<z.ZodEnum<{ client: \"client\"; server: \"server\"; both: \"both\"; }>>; source: z.ZodOptional<z.ZodString>; build: z.ZodOptional<z.ZodString>; }, z.core.$strip>>>; }, z.core.$strip>; }, z.core.$strip>"
+			"() => z.ZodObject<{ name: z.ZodString; version: z.ZodCatch<z.ZodOptional<z.ZodString>>; private: z.ZodOptional<z.ZodBoolean>; exports: z.ZodDefault<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ import: z.ZodOptional<z.ZodString>; default: z.ZodOptional<z.ZodString>; types: z.ZodOptional<z.ZodString>; }, z.core.$strip>]>>>; kody: z.ZodObject<{ id: z.ZodOptional<z.ZodString>; description: z.ZodString; tags: z.ZodOptional<z.ZodArray<z.ZodString>>; category: z.ZodOptional<z.ZodEnum<{ integrations: \"integrations\"; apps: \"apps\"; examples: \"examples\"; productivity: \"productivity\"; utilities: \"utilities\"; }>>; searchText: z.ZodOptional<z.ZodString>; dependencies: z.ZodOptional<z.ZodPipe<z.ZodUnknown, z.ZodTransform<KodyPackageDependencies | undefined, unknown>>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; credentials: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ kind: z.ZodOptional<z.ZodEnum<{ secret: \"secret\"; mcp: \"mcp\"; url: \"url\"; oauth: \"oauth\"; login: \"login\"; signing: \"signing\"; \"secret-provider\": \"secret-provider\"; }>>; provider: z.ZodOptional<z.ZodString>; package: z.ZodOptional<z.ZodString>; multiple: z.ZodOptional<z.ZodBoolean>; prefix: z.ZodOptional<z.ZodLiteral<true>>; description: z.ZodString; supplier: z.ZodOptional<z.ZodEnum<{ publisher: \"publisher\"; executor: \"executor\"; }>>; required: z.ZodOptional<z.ZodBoolean>; placement: z.ZodOptional<z.ZodObject<{ headers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<true>, z.ZodArray<z.ZodString>]>>; query: z.ZodOptional<z.ZodLiteral<true>>; path: z.ZodOptional<z.ZodLiteral<true>>; body: z.ZodOptional<z.ZodLiteral<true>>; }, z.core.$strict>>; }, z.core.$strict>>>; machine: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; } | ({ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; })[], unknown>>>>; secretMounts: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ name: z.ZodString; scope: z.ZodOptional<z.ZodEnum<{ user: \"user\"; package: \"package\"; session: \"session\"; }>>; }, z.core.$strip>>>; secretProvider: z.ZodOptional<z.ZodObject<{ id: z.ZodString; }, z.core.$strip>>; subscriptions: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ handler: z.ZodString; description: z.ZodOptional<z.ZodString>; filters: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; sourceOrg: z.ZodOptional<z.ZodString>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; emits: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; payloadSchema: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; mcp: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>>>; app: z.ZodOptional<z.ZodObject<{ prewarm: z.ZodOptional<z.ZodBoolean>; entry: z.ZodString; client: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ entry: z.ZodString; externals: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>]>>; assets: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ directory: z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>; immutable: z.ZodArray<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>>; }, z.core.$strip>]>>; cookies: z.ZodOptional<z.ZodObject<{ clientReadable: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; visitorNeeds: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; credential: z.ZodOptional<z.ZodString>; capability: z.ZodOptional<z.ZodString>; }, z.core.$strict>>>; realtime: z.ZodOptional<z.ZodObject<{ anonymous: z.ZodOptional<z.ZodEnum<{ receive: \"receive\"; \"two-way\": \"two-way\"; }>>; }, z.core.$strict>>; desktop: z.ZodOptional<z.ZodObject<{ name: z.ZodOptional<z.ZodString>; icon: z.ZodOptional<z.ZodString>; window: z.ZodOptional<z.ZodObject<{ width: z.ZodOptional<z.ZodNumber>; height: z.ZodOptional<z.ZodNumber>; minWidth: z.ZodOptional<z.ZodNumber>; minHeight: z.ZodOptional<z.ZodNumber>; resizable: z.ZodOptional<z.ZodBoolean>; titleBarStyle: z.ZodOptional<z.ZodEnum<{ default: \"default\"; hidden: \"hidden\"; hiddenInset: \"hiddenInset\"; }>>; }, z.core.$strict>>; backgroundColor: z.ZodOptional<z.ZodString>; menu: z.ZodOptional<z.ZodArray<z.ZodUnion<readonly [z.ZodObject<{ label: z.ZodString; path: z.ZodString; }, z.core.$strict>, z.ZodObject<{ type: z.ZodLiteral<\"separator\">; }, z.core.$strict>, z.ZodObject<{ role: z.ZodEnum<{ copy: \"copy\"; redo: \"redo\"; undo: \"undo\"; cut: \"cut\"; paste: \"paste\"; selectAll: \"selectAll\"; reload: \"reload\"; togglefullscreen: \"togglefullscreen\"; }>; }, z.core.$strict>]>>>; menuBar: z.ZodOptional<z.ZodObject<{ path: z.ZodString; tooltip: z.ZodOptional<z.ZodString>; }, z.core.$strict>>; }, z.core.$strict>>; }, z.core.$strip>>; jobs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ entry: z.ZodString; schedule: z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ type: \"cron\"; expression: string; } | { type: \"interval\"; every: string; }, unknown>>; timezone: z.ZodOptional<z.ZodString>; enabled: z.ZodOptional<z.ZodBoolean>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; webhooks: z.ZodOptional<z.ZodArray<z.ZodObject<{ name: z.ZodString; export: z.ZodString; description: z.ZodOptional<z.ZodString>; responseMode: z.ZodOptional<z.ZodEnum<{ ack: \"ack\"; sync: \"sync\"; }>>; inputMode: z.ZodOptional<z.ZodEnum<{ params: \"params\"; request: \"request\"; }>>; rateLimitPerMinute: z.ZodOptional<z.ZodNumber>; verification: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ type: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; \"hmac-sha1\": \"hmac-sha1\"; }>; header: z.ZodString; secretName: z.ZodOptional<z.ZodString>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; signedPayload: z.ZodOptional<z.ZodEnum<{ body: \"body\"; \"timestamp.body\": \"timestamp.body\"; \"url.form-sorted\": \"url.form-sorted\"; }>>; formFields: z.ZodOptional<z.ZodEnum<{ received: \"received\"; dedupe: \"dedupe\"; }>>; profile: z.ZodOptional<z.ZodLiteral<\"standard-webhooks\">>; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"url-secret\">; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"oidc-jwt\">; issuer: z.ZodString; jwksUrl: z.ZodString; audience: z.ZodString; sub: z.ZodOptional<z.ZodString>; email: z.ZodOptional<z.ZodString>; }, z.core.$strict>], \"type\">>; replay: z.ZodOptional<z.ZodObject<{ timestampHeader: z.ZodOptional<z.ZodString>; timestampFormat: z.ZodOptional<z.ZodType<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown, z.core.$ZodTypeInternals<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown>>>; toleranceSeconds: z.ZodOptional<z.ZodNumber>; deliveryIdHeader: z.ZodOptional<z.ZodString>; }, z.core.$strip>>; challenge: z.ZodOptional<z.ZodObject<{ type: z.ZodLiteral<\"subscription-challenge\">; method: z.ZodEnum<{ GET: \"GET\"; POST: \"POST\"; }>; challenge: z.ZodObject<{ in: z.ZodEnum<{ query: \"query\"; json: \"json\"; }>; key: z.ZodString; }, z.core.$strip>; when: z.ZodOptional<z.ZodObject<{ query: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodArray<z.ZodString>]>>>; json: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>; }, z.core.$strip>>; prove: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ kind: z.ZodLiteral<\"none\">; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"verify-token\">; in: z.ZodLiteral<\"query\">; key: z.ZodString; secretName: z.ZodString; required: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"request-hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; timestampHeader: z.ZodString; signatureHeader: z.ZodString; signedPayload: z.ZodLiteral<\"v0.timestamp.body\">; }, z.core.$strip>], \"kind\">>; respond: z.ZodDiscriminatedUnion<[z.ZodObject<{ as: z.ZodLiteral<\"text\">; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json\">; key: z.ZodString; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json-hmac\">; key: z.ZodString; }, z.core.$strip>], \"as\">; }, z.core.$strip>>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; publish: z.ZodOptional<z.ZodObject<{ execution: z.ZodOptional<z.ZodObject<{ context: z.ZodString; }, z.core.$strict>>; }, z.core.$strict>>; wasm: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ url: z.ZodOptional<z.ZodString>; sha256: z.ZodOptional<z.ZodString>; target: z.ZodDefault<z.ZodEnum<{ client: \"client\"; server: \"server\"; both: \"both\"; }>>; source: z.ZodOptional<z.ZodString>; build: z.ZodOptional<z.ZodString>; }, z.core.$strip>>>; }, z.core.$strip>; }, z.core.$strip>"
 		],
 		"typeof packages/worker/src/package-registry/types.ts:getAuthoredPackageKodySchema": [
-			"() => z.ZodObject<{ id: z.ZodOptional<z.ZodString>; description: z.ZodString; tags: z.ZodOptional<z.ZodArray<z.ZodString>>; category: z.ZodOptional<z.ZodEnum<{ integrations: \"integrations\"; apps: \"apps\"; examples: \"examples\"; productivity: \"productivity\"; utilities: \"utilities\"; }>>; searchText: z.ZodOptional<z.ZodString>; dependencies: z.ZodOptional<z.ZodPipe<z.ZodUnknown, z.ZodTransform<KodyPackageDependencies | undefined, unknown>>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; credentials: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ kind: z.ZodOptional<z.ZodEnum<{ secret: \"secret\"; mcp: \"mcp\"; url: \"url\"; oauth: \"oauth\"; login: \"login\"; signing: \"signing\"; \"secret-provider\": \"secret-provider\"; }>>; provider: z.ZodOptional<z.ZodString>; package: z.ZodOptional<z.ZodString>; multiple: z.ZodOptional<z.ZodBoolean>; prefix: z.ZodOptional<z.ZodLiteral<true>>; description: z.ZodString; supplier: z.ZodOptional<z.ZodEnum<{ publisher: \"publisher\"; executor: \"executor\"; }>>; required: z.ZodOptional<z.ZodBoolean>; placement: z.ZodOptional<z.ZodObject<{ headers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<true>, z.ZodArray<z.ZodString>]>>; query: z.ZodOptional<z.ZodLiteral<true>>; path: z.ZodOptional<z.ZodLiteral<true>>; body: z.ZodOptional<z.ZodLiteral<true>>; }, z.core.$strict>>; }, z.core.$strict>>>; machine: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; } | ({ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; })[], unknown>>>>; secretMounts: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ name: z.ZodString; scope: z.ZodOptional<z.ZodEnum<{ user: \"user\"; package: \"package\"; session: \"session\"; }>>; }, z.core.$strip>>>; secretProvider: z.ZodOptional<z.ZodObject<{ id: z.ZodString; }, z.core.$strip>>; subscriptions: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ handler: z.ZodString; description: z.ZodOptional<z.ZodString>; filters: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; sourceOrg: z.ZodOptional<z.ZodString>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; emits: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; payloadSchema: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; mcp: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>>>; app: z.ZodOptional<z.ZodObject<{ prewarm: z.ZodOptional<z.ZodBoolean>; entry: z.ZodString; client: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ entry: z.ZodString; externals: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>]>>; assets: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ directory: z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>; immutable: z.ZodArray<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>>; }, z.core.$strip>]>>; cookies: z.ZodOptional<z.ZodObject<{ clientReadable: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; visitorNeeds: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; credential: z.ZodOptional<z.ZodString>; capability: z.ZodOptional<z.ZodString>; }, z.core.$strict>>>; realtime: z.ZodOptional<z.ZodObject<{ anonymous: z.ZodOptional<z.ZodEnum<{ receive: \"receive\"; \"two-way\": \"two-way\"; }>>; }, z.core.$strict>>; desktop: z.ZodOptional<z.ZodObject<{ icon: z.ZodOptional<z.ZodString>; menuBar: z.ZodOptional<z.ZodObject<{ path: z.ZodString; tooltip: z.ZodOptional<z.ZodString>; }, z.core.$strict>>; }, z.core.$strict>>; }, z.core.$strip>>; jobs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ entry: z.ZodString; schedule: z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ type: \"cron\"; expression: string; } | { type: \"interval\"; every: string; }, unknown>>; timezone: z.ZodOptional<z.ZodString>; enabled: z.ZodOptional<z.ZodBoolean>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; webhooks: z.ZodOptional<z.ZodArray<z.ZodObject<{ name: z.ZodString; export: z.ZodString; description: z.ZodOptional<z.ZodString>; responseMode: z.ZodOptional<z.ZodEnum<{ ack: \"ack\"; sync: \"sync\"; }>>; inputMode: z.ZodOptional<z.ZodEnum<{ params: \"params\"; request: \"request\"; }>>; rateLimitPerMinute: z.ZodOptional<z.ZodNumber>; verification: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ type: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; \"hmac-sha1\": \"hmac-sha1\"; }>; header: z.ZodString; secretName: z.ZodOptional<z.ZodString>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; signedPayload: z.ZodOptional<z.ZodEnum<{ body: \"body\"; \"timestamp.body\": \"timestamp.body\"; \"url.form-sorted\": \"url.form-sorted\"; }>>; formFields: z.ZodOptional<z.ZodEnum<{ received: \"received\"; dedupe: \"dedupe\"; }>>; profile: z.ZodOptional<z.ZodLiteral<\"standard-webhooks\">>; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"url-secret\">; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"oidc-jwt\">; issuer: z.ZodString; jwksUrl: z.ZodString; audience: z.ZodString; sub: z.ZodOptional<z.ZodString>; email: z.ZodOptional<z.ZodString>; }, z.core.$strict>], \"type\">>; replay: z.ZodOptional<z.ZodObject<{ timestampHeader: z.ZodOptional<z.ZodString>; timestampFormat: z.ZodOptional<z.ZodType<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown, z.core.$ZodTypeInternals<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown>>>; toleranceSeconds: z.ZodOptional<z.ZodNumber>; deliveryIdHeader: z.ZodOptional<z.ZodString>; }, z.core.$strip>>; challenge: z.ZodOptional<z.ZodObject<{ type: z.ZodLiteral<\"subscription-challenge\">; method: z.ZodEnum<{ GET: \"GET\"; POST: \"POST\"; }>; challenge: z.ZodObject<{ in: z.ZodEnum<{ query: \"query\"; json: \"json\"; }>; key: z.ZodString; }, z.core.$strip>; when: z.ZodOptional<z.ZodObject<{ query: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodArray<z.ZodString>]>>>; json: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>; }, z.core.$strip>>; prove: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ kind: z.ZodLiteral<\"none\">; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"verify-token\">; in: z.ZodLiteral<\"query\">; key: z.ZodString; secretName: z.ZodString; required: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"request-hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; timestampHeader: z.ZodString; signatureHeader: z.ZodString; signedPayload: z.ZodLiteral<\"v0.timestamp.body\">; }, z.core.$strip>], \"kind\">>; respond: z.ZodDiscriminatedUnion<[z.ZodObject<{ as: z.ZodLiteral<\"text\">; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json\">; key: z.ZodString; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json-hmac\">; key: z.ZodString; }, z.core.$strip>], \"as\">; }, z.core.$strip>>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; publish: z.ZodOptional<z.ZodObject<{ execution: z.ZodOptional<z.ZodObject<{ context: z.ZodString; }, z.core.$strict>>; }, z.core.$strict>>; wasm: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ url: z.ZodOptional<z.ZodString>; sha256: z.ZodOptional<z.ZodString>; target: z.ZodDefault<z.ZodEnum<{ client: \"client\"; server: \"server\"; both: \"both\"; }>>; source: z.ZodOptional<z.ZodString>; build: z.ZodOptional<z.ZodString>; }, z.core.$strip>>>; }, z.core.$strip>"
+			"() => z.ZodObject<{ id: z.ZodOptional<z.ZodString>; description: z.ZodString; tags: z.ZodOptional<z.ZodArray<z.ZodString>>; category: z.ZodOptional<z.ZodEnum<{ integrations: \"integrations\"; apps: \"apps\"; examples: \"examples\"; productivity: \"productivity\"; utilities: \"utilities\"; }>>; searchText: z.ZodOptional<z.ZodString>; dependencies: z.ZodOptional<z.ZodPipe<z.ZodUnknown, z.ZodTransform<KodyPackageDependencies | undefined, unknown>>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; credentials: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ kind: z.ZodOptional<z.ZodEnum<{ secret: \"secret\"; mcp: \"mcp\"; url: \"url\"; oauth: \"oauth\"; login: \"login\"; signing: \"signing\"; \"secret-provider\": \"secret-provider\"; }>>; provider: z.ZodOptional<z.ZodString>; package: z.ZodOptional<z.ZodString>; multiple: z.ZodOptional<z.ZodBoolean>; prefix: z.ZodOptional<z.ZodLiteral<true>>; description: z.ZodString; supplier: z.ZodOptional<z.ZodEnum<{ publisher: \"publisher\"; executor: \"executor\"; }>>; required: z.ZodOptional<z.ZodBoolean>; placement: z.ZodOptional<z.ZodObject<{ headers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<true>, z.ZodArray<z.ZodString>]>>; query: z.ZodOptional<z.ZodLiteral<true>>; path: z.ZodOptional<z.ZodLiteral<true>>; body: z.ZodOptional<z.ZodLiteral<true>>; }, z.core.$strict>>; }, z.core.$strict>>>; machine: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; } | ({ kind: \"command\"; description: string; } | { kind: \"lan\"; description: string; hosts?: string[] | undefined; ports?: number[] | undefined; } | { kind: \"fs\"; description: string; mode: \"ro\" | \"rw\"; })[], unknown>>>>; secretMounts: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ name: z.ZodString; scope: z.ZodOptional<z.ZodEnum<{ user: \"user\"; package: \"package\"; session: \"session\"; }>>; }, z.core.$strip>>>; secretProvider: z.ZodOptional<z.ZodObject<{ id: z.ZodString; }, z.core.$strip>>; subscriptions: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ handler: z.ZodString; description: z.ZodOptional<z.ZodString>; filters: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; sourceOrg: z.ZodOptional<z.ZodString>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; emits: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; payloadSchema: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>; mcp: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>>>; app: z.ZodOptional<z.ZodObject<{ prewarm: z.ZodOptional<z.ZodBoolean>; entry: z.ZodString; client: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ entry: z.ZodString; externals: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>]>>; assets: z.ZodOptional<z.ZodUnion<readonly [z.ZodString, z.ZodObject<{ directory: z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>; immutable: z.ZodArray<z.ZodPipe<z.ZodString, z.ZodTransform<string, string>>>; }, z.core.$strip>]>>; cookies: z.ZodOptional<z.ZodObject<{ clientReadable: z.ZodOptional<z.ZodArray<z.ZodString>>; }, z.core.$strip>>; capabilities: z.ZodOptional<z.ZodArray<z.ZodString>>; visitorNeeds: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ description: z.ZodString; credential: z.ZodOptional<z.ZodString>; capability: z.ZodOptional<z.ZodString>; }, z.core.$strict>>>; realtime: z.ZodOptional<z.ZodObject<{ anonymous: z.ZodOptional<z.ZodEnum<{ receive: \"receive\"; \"two-way\": \"two-way\"; }>>; }, z.core.$strict>>; desktop: z.ZodOptional<z.ZodObject<{ name: z.ZodOptional<z.ZodString>; icon: z.ZodOptional<z.ZodString>; window: z.ZodOptional<z.ZodObject<{ width: z.ZodOptional<z.ZodNumber>; height: z.ZodOptional<z.ZodNumber>; minWidth: z.ZodOptional<z.ZodNumber>; minHeight: z.ZodOptional<z.ZodNumber>; resizable: z.ZodOptional<z.ZodBoolean>; titleBarStyle: z.ZodOptional<z.ZodEnum<{ default: \"default\"; hidden: \"hidden\"; hiddenInset: \"hiddenInset\"; }>>; }, z.core.$strict>>; backgroundColor: z.ZodOptional<z.ZodString>; menu: z.ZodOptional<z.ZodArray<z.ZodUnion<readonly [z.ZodObject<{ label: z.ZodString; path: z.ZodString; }, z.core.$strict>, z.ZodObject<{ type: z.ZodLiteral<\"separator\">; }, z.core.$strict>, z.ZodObject<{ role: z.ZodEnum<{ copy: \"copy\"; redo: \"redo\"; undo: \"undo\"; cut: \"cut\"; paste: \"paste\"; selectAll: \"selectAll\"; reload: \"reload\"; togglefullscreen: \"togglefullscreen\"; }>; }, z.core.$strict>]>>>; menuBar: z.ZodOptional<z.ZodObject<{ path: z.ZodString; tooltip: z.ZodOptional<z.ZodString>; }, z.core.$strict>>; }, z.core.$strict>>; }, z.core.$strip>>; jobs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ entry: z.ZodString; schedule: z.ZodPipe<z.ZodUnknown, z.ZodTransform<{ type: \"cron\"; expression: string; } | { type: \"interval\"; every: string; }, unknown>>; timezone: z.ZodOptional<z.ZodString>; enabled: z.ZodOptional<z.ZodBoolean>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; webhooks: z.ZodOptional<z.ZodArray<z.ZodObject<{ name: z.ZodString; export: z.ZodString; description: z.ZodOptional<z.ZodString>; responseMode: z.ZodOptional<z.ZodEnum<{ ack: \"ack\"; sync: \"sync\"; }>>; inputMode: z.ZodOptional<z.ZodEnum<{ params: \"params\"; request: \"request\"; }>>; rateLimitPerMinute: z.ZodOptional<z.ZodNumber>; verification: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ type: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; \"hmac-sha1\": \"hmac-sha1\"; }>; header: z.ZodString; secretName: z.ZodOptional<z.ZodString>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; signedPayload: z.ZodOptional<z.ZodEnum<{ body: \"body\"; \"timestamp.body\": \"timestamp.body\"; \"url.form-sorted\": \"url.form-sorted\"; }>>; formFields: z.ZodOptional<z.ZodEnum<{ received: \"received\"; dedupe: \"dedupe\"; }>>; profile: z.ZodOptional<z.ZodLiteral<\"standard-webhooks\">>; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"url-secret\">; }, z.core.$strip>, z.ZodObject<{ type: z.ZodLiteral<\"oidc-jwt\">; issuer: z.ZodString; jwksUrl: z.ZodString; audience: z.ZodString; sub: z.ZodOptional<z.ZodString>; email: z.ZodOptional<z.ZodString>; }, z.core.$strict>], \"type\">>; replay: z.ZodOptional<z.ZodObject<{ timestampHeader: z.ZodOptional<z.ZodString>; timestampFormat: z.ZodOptional<z.ZodType<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown, z.core.$ZodTypeInternals<\"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\", unknown>>>; toleranceSeconds: z.ZodOptional<z.ZodNumber>; deliveryIdHeader: z.ZodOptional<z.ZodString>; }, z.core.$strip>>; challenge: z.ZodOptional<z.ZodObject<{ type: z.ZodLiteral<\"subscription-challenge\">; method: z.ZodEnum<{ GET: \"GET\"; POST: \"POST\"; }>; challenge: z.ZodObject<{ in: z.ZodEnum<{ query: \"query\"; json: \"json\"; }>; key: z.ZodString; }, z.core.$strip>; when: z.ZodOptional<z.ZodObject<{ query: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodArray<z.ZodString>]>>>; json: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>; }, z.core.$strip>>; prove: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{ kind: z.ZodLiteral<\"none\">; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"verify-token\">; in: z.ZodLiteral<\"query\">; key: z.ZodString; secretName: z.ZodString; required: z.ZodOptional<z.ZodBoolean>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; }, z.core.$strip>, z.ZodObject<{ kind: z.ZodLiteral<\"request-hmac\">; secretName: z.ZodString; algorithm: z.ZodEnum<{ \"hmac-sha256\": \"hmac-sha256\"; }>; encoding: z.ZodEnum<{ base64: \"base64\"; hex: \"hex\"; }>; prefix: z.ZodOptional<z.ZodString>; timestampHeader: z.ZodString; signatureHeader: z.ZodString; signedPayload: z.ZodLiteral<\"v0.timestamp.body\">; }, z.core.$strip>], \"kind\">>; respond: z.ZodDiscriminatedUnion<[z.ZodObject<{ as: z.ZodLiteral<\"text\">; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json\">; key: z.ZodString; }, z.core.$strip>, z.ZodObject<{ as: z.ZodLiteral<\"json-hmac\">; key: z.ZodString; }, z.core.$strip>], \"as\">; }, z.core.$strip>>; execution: z.ZodOptional<z.ZodObject<{ context: z.ZodOptional<z.ZodString>; fallback: z.ZodOptional<z.ZodEnum<{ chain: \"chain\"; }>>; chain: z.ZodOptional<z.ZodArray<z.ZodString>>; requires: z.ZodOptional<z.ZodArray<z.ZodEnum<{ fs: \"fs\"; lan: \"lan\"; }>>>; whenOffline: z.ZodOptional<z.ZodEnum<{ queue: \"queue\"; fail: \"fail\"; }>>; queueMinutes: z.ZodOptional<z.ZodNumber>; }, z.core.$strict>>; }, z.core.$strip>>>; publish: z.ZodOptional<z.ZodObject<{ execution: z.ZodOptional<z.ZodObject<{ context: z.ZodString; }, z.core.$strict>>; }, z.core.$strict>>; wasm: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{ url: z.ZodOptional<z.ZodString>; sha256: z.ZodOptional<z.ZodString>; target: z.ZodDefault<z.ZodEnum<{ client: \"client\"; server: \"server\"; both: \"both\"; }>>; source: z.ZodOptional<z.ZodString>; build: z.ZodOptional<z.ZodString>; }, z.core.$strip>>>; }, z.core.$strip>"
 		],
 		"typeof packages/worker/src/package-registry/types.ts:getPackageCredentialSlotSchema": [
 			"() => z.ZodObject<{ kind: z.ZodOptional<z.ZodEnum<{ secret: \"secret\"; mcp: \"mcp\"; url: \"url\"; oauth: \"oauth\"; login: \"login\"; signing: \"signing\"; \"secret-provider\": \"secret-provider\"; }>>; provider: z.ZodOptional<z.ZodString>; package: z.ZodOptional<z.ZodString>; multiple: z.ZodOptional<z.ZodBoolean>; prefix: z.ZodOptional<z.ZodLiteral<true>>; description: z.ZodString; supplier: z.ZodOptional<z.ZodEnum<{ publisher: \"publisher\"; executor: \"executor\"; }>>; required: z.ZodOptional<z.ZodBoolean>; placement: z.ZodOptional<z.ZodObject<{ headers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<true>, z.ZodArray<z.ZodString>]>>; query: z.ZodOptional<z.ZodLiteral<true>>; path: z.ZodOptional<z.ZodLiteral<true>>; body: z.ZodOptional<z.ZodLiteral<true>>; }, z.core.$strict>>; }, z.core.$strict>"

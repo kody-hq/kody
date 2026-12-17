@@ -1,3 +1,4 @@
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 /**
  * Fleet scan/restamp for credential stamps (issue #3836 phase 2).
  *
@@ -29,8 +30,6 @@ import { readPublishedCredentialStamp } from '#worker/package-runtime/published-
 import { packageSourceFiles } from './credential-needs-closure.ts'
 import {
 	isStoredCredentialStamp,
-	collectServerRuntimeModulePaths,
-	omitOversizedClientCredentialStampModules,
 	planCredentialStampSeal,
 	type CredentialStamp,
 	type CredentialStampGateFailure,
@@ -370,9 +369,13 @@ export async function runIsolatedCredentialStampFleetPackage(
 		}
 		// Nested packages arrive keyed from the repo root; scope like
 		// storePublishedCredentialStamp / packageSourceFiles before seal.
-		const { files: packageFiles } = packageSourceFiles({
+		const { files: packageFiles, manifestContent } = packageSourceFiles({
 			source: loaded.source,
 			files: loaded.files,
+		})
+		const manifest = parseAuthoredPackageJson({
+			content: manifestContent ?? '',
+			mode: 'published',
 		})
 		const plan = await planCredentialStampSeal(packageFiles)
 		// Seal-plan scan size, not declared package.json slot count. A
@@ -409,17 +412,15 @@ export async function runIsolatedCredentialStampFleetPackage(
 			? await resolvePublishedCredentialDepStamps({
 					env,
 					userId: request.ownerUserId,
-					packageName: request.packageName,
-					// Same oversized client omit as seal planning / loadDependencyStamps.
-					files: omitOversizedClientCredentialStampModules(
-						packageFiles,
-						await collectServerRuntimeModulePaths(packageFiles),
-					),
+					manifest,
 				})
 			: []
 		const stampCurrent =
 			isStoredCredentialStamp(existing) &&
-			stampKeysMatchPlan(existing, plan.keys) &&
+			stampKeysMatchPlan(
+				existing,
+				Object.keys(manifest.kody.credentials ?? {}),
+			) &&
 			stampDepPinsMatch(existing, liveDepPins)
 		if (stampCurrent) {
 			return {
@@ -450,6 +451,7 @@ export async function runIsolatedCredentialStampFleetPackage(
 			source: sourceAgain,
 			publishedCommit,
 			files: loaded.files,
+			manifestMode: 'published',
 		})
 		if (stored == null) {
 			throw new Error(

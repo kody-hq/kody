@@ -116,6 +116,12 @@ test('connecting or reconnecting an integration records its OAuth app provider',
 	)
 	// Live upserts also write app_owner_id (0202).
 	sqlite.exec('ALTER TABLE user_integrations ADD COLUMN app_owner_id TEXT')
+	sqlite.exec(
+		readFileSync(
+			new URL('0456-member-oauth-connections.sql', migrationsDirectory),
+			'utf8',
+		),
+	)
 	const db = createD1FromSqlite(sqlite)
 	const row: Parameters<typeof upsertIntegrationConnection>[0]['row'] = {
 		user_id: 'org-a',

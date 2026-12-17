@@ -43,8 +43,7 @@ export type PackageRepoActions = {
 	packageAppOriginHref?: string | null
 	/**
 	 * Install as a desktop app: set with Open app when the app has its own
-	 * hosted origin. The flag-gated action installs through the desktop bridge
-	 * or offers the browser handoff.
+	 * hosted origin and the viewer's flag is enabled in the owner's org.
 	 */
 	packageAppInstall?: PackageAppInstallTarget | null
 	follow?: PackageRepoFollowAction | null
@@ -55,6 +54,8 @@ export type PackageAppInstallTarget = {
 	owner: string
 	packageName: string
 	name: string
+	/** The fallback name can be refined by the app's web manifest. */
+	nameFromWebManifest?: boolean
 	/** Initial allowed origin. Also allows Kody handoff/sign-in pages and handoff destinations, including custom domains. */
 	appOrigin: string
 	iconUrl: string | null
@@ -62,6 +63,34 @@ export type PackageAppInstallTarget = {
 	installIconUrl?: string | null
 	/** Null clears a publisher-declared item, not an item set by `menuBar.set`. Omission preserves either. */
 	menuBar?: { path: string; tooltip?: string } | null
+	desktop?: DesktopPackageAppSettings | null
+}
+
+type DesktopPackageAppSettings = {
+	window?: {
+		width?: number
+		height?: number
+		minWidth?: number
+		minHeight?: number
+		resizable?: boolean
+		titleBarStyle?: 'default' | 'hidden' | 'hiddenInset'
+	}
+	backgroundColor?: string
+	menu?: Array<
+		| { label: string; path: string }
+		| { type: 'separator' }
+		| {
+				role:
+					| 'undo'
+					| 'redo'
+					| 'cut'
+					| 'copy'
+					| 'paste'
+					| 'selectAll'
+					| 'reload'
+					| 'togglefullscreen'
+		  }
+	>
 }
 
 export type PackageRepoFollowAction = {

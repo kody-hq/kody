@@ -4,12 +4,22 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveDevAuth } from '../src/dev-command.js'
 import type { DevEvent } from '../src/dev/dev-events.js'
+import { defaultDevPort, reserveDevPort } from '../src/dev/dev-port.js'
+import {
+	createLocalKodyUpstream,
+	startLocalKody,
+	type LocalKody,
+} from '../src/dev/local-kody.js'
 import {
 	startPackageAppDev,
 	type PackageAppDevOptions,
 	type PackageAppDevServer,
 } from '../src/package-app-dev.js'
-import { loadPackageManifest } from '../src/package-manifest.js'
+import {
+	loadPackageManifest,
+	type KodyPackageManifest,
+} from '../src/package-manifest.js'
+import { StructuredCliError } from '../src/structured-error.js'
 import { ensureWorkerdBinary } from '../src/workerd-binary.js'
 
 const fixtureRoot = join(
@@ -91,6 +101,62 @@ export async function withDevServer(
 		await rm(root, { recursive: true, force: true, maxRetries: 10 })
 		await rm(cache, { recursive: true, force: true, maxRetries: 10 })
 	}
+}
+
+export async function startLocalKodyPackageAppDev(input: {
+	manifest: KodyPackageManifest
+	host?: string
+	attempts?: number
+	createUpstream?: (
+		kody: LocalKody,
+	) => ReturnType<typeof createLocalKodyUpstream>
+	serverOptions: (context: {
+		kody: LocalKody
+		localKody: ReturnType<typeof createLocalKodyUpstream>
+		port: number
+	}) => PackageAppDevOptions
+}): Promise<{
+	port: number
+	kody: LocalKody
+	localKody: ReturnType<typeof createLocalKodyUpstream>
+	server: PackageAppDevServer
+}> {
+	const host = input.host ?? '127.0.0.1'
+	const attempts = input.attempts ?? 3
+	for (let attempt = 1; attempt <= attempts; attempt += 1) {
+		let kody: LocalKody | undefined
+		let server: PackageAppDevServer | undefined
+		try {
+			const port = await reserveDevPort({
+				host,
+				port: defaultDevPort(input.manifest.kodyId),
+				explicit: false,
+			})
+			kody = await startLocalKody({
+				manifest: input.manifest,
+				packageAppPort: port,
+			})
+			const localKody =
+				input.createUpstream?.(kody) ??
+				createLocalKodyUpstream({ kody, manifest: input.manifest })
+			server = await startPackageAppDev(
+				input.serverOptions({ kody, localKody, port }),
+			)
+			return { port, kody, localKody, server }
+		} catch (error) {
+			await server?.close()
+			await kody?.close()
+			if (
+				attempt < attempts &&
+				error instanceof StructuredCliError &&
+				error.code === 'dev_port_in_use'
+			) {
+				continue
+			}
+			throw error
+		}
+	}
+	throw new Error('Failed to start local Kody dev server')
 }
 
 export async function waitFor<T>(

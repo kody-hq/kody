@@ -1,28 +1,6 @@
-/**
- * Non-blocking warning when a package fetch sends a body the gateway
- * might still scan for `{{secret:name}}`. Keep this in sync with
- * `packages/cli/src/fetch-body-secret-resolution.ts`.
- * Publish and `kody dev check` both call this; neither fails.
- *
- * Clear cases only. The init and headers values are read as object literals,
- * written inline or held in a `const` the module binds once and the call can
- * see. A call is skipped when the init value is neither, or when the headers
- * object sets `x-kody-secret-resolution` to anything other than `on` (trim +
- * lowercase, matching the gateway). A body that is a literal, or
- * `JSON.stringify` / `new URLSearchParams` of literal data, is author-written
- * and is not warned. A spread in the headers needs an explicit mode after
- * the last spread. Headers built by a helper and names bound more than once
- * still warn. Comments, strings, regex literals, and template text are not
- * code, so a fetch written inside them (a browser script string) is skipped.
- */
-
-const fetchBodySecretResolutionWarningLead =
-	'WARNING: Kody could not verify that x-kody-secret-resolution opts this fetch out of body resolution. By default, the gateway fills {{secret:name}} anywhere in the body, so text this package did not write can fail with Secret "name" was not found, or a saved secret can be sent to a host the credential allows. Set x-kody-secret-resolution: headers-only where the check can read it, such as after the last spread in a headers object literal (headers still resolve). This does not block publish.'
-
 const secretResolutionHeaderName = 'x-kody-secret-resolution'
-const maxWarningSites = 8
 
-export type FetchBodySecretResolutionHit = {
+type FetchBodySecretResolutionHit = {
 	line: number
 }
 
@@ -37,23 +15,6 @@ export function findFetchBodiesMissingSecretResolution(
 		}
 	}
 	return hits
-}
-
-export function formatFetchBodySecretResolutionWarning(
-	hits: ReadonlyArray<{ path: string; line: number }>,
-): string | null {
-	if (hits.length === 0) return null
-	const ordered = [...hits].sort((left, right) => {
-		const byPath = left.path.localeCompare(right.path)
-		return byPath === 0 ? left.line - right.line : byPath
-	})
-	const shown = ordered.slice(0, maxWarningSites)
-	const extra = ordered.length - shown.length
-	return [
-		fetchBodySecretResolutionWarningLead,
-		...shown.map((hit) => `- ${hit.path}:${hit.line}`),
-		...(extra > 0 ? [`- ${extra} more`] : []),
-	].join('\n')
 }
 
 type FetchLikeCall = {

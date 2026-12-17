@@ -390,7 +390,7 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 	})
 	const view = await buildPackageCredentialsView(scope)
 	expect(mappingOptions(view.needs[0]!, orgDefaultTarget)).toMatchObject([
-		{ id: google.credentialId, scope: 'personal' },
+		{ id: google.credentialId, scope: 'org' },
 	])
 	const proposal = (id: string) => ({
 		target: orgDefaultTarget,
@@ -403,7 +403,7 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 			proposal(google.credentialId),
 		]),
 	).toMatchObject([
-		{ error: { code: 'credential_not_found' } },
+		{ error: null, after: [{ id: other.credentialId }] },
 		{ error: { code: 'credential_not_found' } },
 	])
 	expect(
@@ -415,7 +415,7 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 			packageId: t.savedPackage.id,
 		}),
 	).toMatchObject([
-		{ source: 'auto', status: 'ready', yourOptions: [{ scope: 'personal' }] },
+		{ source: 'auto', status: 'ready', yourOptions: [{ scope: 'org' }] },
 	])
 
 	await ensurePackageAppProfile({
@@ -487,6 +487,26 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 		t.savedPackage,
 		'package:publish',
 	)
+	await expect(
+		applyApprovedPackageAppProfileGrants({
+			env: t.env,
+			...authorityScope,
+			commit: 'publisher-release',
+			approvedByUserId: approver,
+		}),
+	).resolves.toMatchObject({ status: 'missing' })
+	await upsertGrant({
+		db: t.db,
+		orgId: t.acmeId,
+		resourceType: 'credential',
+		resourceId: google.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: approver },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: publisher,
+		audit: createTestOrgAuditWriter(),
+	})
 	expect(
 		await applyApprovedPackageAppProfileGrants({
 			env: t.env,
@@ -501,7 +521,11 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 	})
 	if (runsAs.status !== 'ready') throw new Error(runsAs.message)
 	expect(runsAs.personId).toBe(publisher)
-	const open = (request: RequestContext, asApp = false) =>
+	const open = (
+		request: RequestContext,
+		asApp = false,
+		input: { key: string } | { name: string } = { key: 'google' },
+	) =>
 		openCredentialClient(
 			{
 				env: t.env,
@@ -510,7 +534,7 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 					baseUrl: 'https://example.com',
 				} as McpCallerContext,
 				binding: 'run:google',
-				packageId: t.savedPackage.id,
+				packageId: 'key' in input ? t.savedPackage.id : null,
 				runNeeds: async () => new Map([[googleNeed.key, googleNeed]]),
 				...(asApp
 					? {
@@ -524,9 +548,9 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 						}
 					: {}),
 			},
-			{ key: 'google' },
+			input,
 		)
-	const expected = { name: google.integrationName, scope: 'personal' }
+	const expected = { name: google.integrationName, scope: 'org' }
 	await expect(open(runsAs.request, true)).resolves.toMatchObject(expected)
 	const changes = await resolveMappingChanges(scope, [
 		proposal(google.credentialId),
@@ -534,9 +558,29 @@ test('a member app can map and use its publisher’s own pinned Google connectio
 	expect(changes).toMatchObject([{ error: null }])
 	await writeMappingChanges(scope, changes)
 	await expect(open(runsAs.request, true)).resolves.toMatchObject(expected)
-	await expect(open(t.requestAs('bea', 'owner'))).rejects.toMatchObject({
-		body: { code: 'credential_unbound' },
+	const ownerRequest = t.requestAs('bea', 'owner')
+	await expect(open(ownerRequest)).resolves.toMatchObject({
+		name: other.integrationName,
+		scope: 'org',
 	})
+	await expect(
+		open(ownerRequest, false, { name: google.integrationName }),
+	).rejects.toMatchObject({ body: { code: 'credential_not_found' } })
+	await upsertGrant({
+		db: t.db,
+		orgId: t.acmeId,
+		resourceType: 'credential',
+		resourceId: google.credentialId,
+		family: 'integration',
+		subject: { type: 'user', id: t.people.bea.personId },
+		preset: 'use',
+		permissions: null,
+		createdByUserId: publisher,
+		audit: createTestOrgAuditWriter(),
+	})
+	await expect(
+		open(t.requestAs('bea', 'owner'), false, { name: google.integrationName }),
+	).resolves.toMatchObject(expected)
 })
 
 test('a publisher need never offers, accepts, or auto-resolves a personal MCP server', async () => {

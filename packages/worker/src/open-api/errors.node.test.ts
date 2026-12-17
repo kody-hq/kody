@@ -5,6 +5,7 @@ import {
 } from '@kody-internal/shared/d1-retry.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { PackageNameInputError } from '#worker/package-registry/package-name.ts'
 import {
 	CommunityActionError,
 	CommunityForkInProgressError,
@@ -437,6 +438,17 @@ test('toApiError does not treat caller text that echoes D1 markers as retryable'
 	expect(apiError.headers).not.toHaveProperty('Retry-After')
 })
 
+test('toApiError preserves wrapped package name guidance even when the input echoes a D1 marker', () => {
+	const error = new PackageNameInputError('Invalid package name "SQLITE_BUSY".')
+	expect(
+		toApiError(new Error('Package lookup failed.', { cause: error })),
+	).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: error.message,
+	})
+})
+
 test('toApiError maps a bare Durable Object CPU or memory reset to a compute-limit 503, not a storage outage (KODY-CY)', () => {
 	for (const message of [
 		'Durable Object exceeded its CPU time limit and was reset.',
@@ -511,7 +523,7 @@ test('toApiError surfaces a publish compute-limit caller error as-is even when i
 	})
 	expect(apiError.message).toBe(message)
 	expect(apiError.message).toContain('exceeded a Kody compute limit')
-	expect(apiError.message).toContain('credential stamp scan')
+	expect(apiError.message).toContain('declared credential stamp')
 	expect(apiError.message).toContain('kody dev check')
 })
 

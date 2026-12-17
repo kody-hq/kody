@@ -196,7 +196,7 @@ const repoCheckStepLabels: Record<RepoCheckStep, string> = {
 	clone: 'cloning the package repo',
 	staging: 'staging the package files for the publish steps',
 	'source-walk': 'reading the package source tree',
-	credentials: 'the credential stamp scan',
+	credentials: 'storing the declared credential stamp',
 	'package-checks':
 		'the package checks (credential needs, app surface, docs, and skills)',
 	lint: 'the lint check',
@@ -293,7 +293,7 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 		case 'app-profile-grants':
 			return sourceTreeAdvice
 		case 'credentials':
-			return `${offloadedPublishComputeAdvice} ${credentialScanShrinkAdvice}`
+			return 'Retry the publish. If storing the credential stamp still fails, report the error.'
 		case 'bundle':
 		case 'rebuild':
 		case 'finalize':

@@ -290,7 +290,7 @@ export type RepoSessionRpc = {
 		protectedMainMerge?: boolean
 		credentialNeedsApproved?: boolean
 		requirePackageDocs?: boolean
-		enforceCredentialStamp?: boolean
+
 		enforceAppCapabilities?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean

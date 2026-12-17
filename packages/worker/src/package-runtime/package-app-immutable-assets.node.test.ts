@@ -95,7 +95,12 @@ function fixture(
 					{ method, headers },
 				),
 				env: {
-					APP_DB: { prepare: () => ({ bind }) },
+					APP_DB: {
+						prepare: (sql: string) =>
+							sql.includes('FROM committed_org_transfer_artifact_publications')
+								? { bind: () => ({ first: async () => null }) }
+								: { bind },
+					},
 					BUNDLE_ARTIFACTS_KV: { get: getSnapshot, put: putSnapshot },
 					ARTIFACTS: { fetch: artifactsFetch },
 				} as unknown as Env,

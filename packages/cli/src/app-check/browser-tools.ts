@@ -17,7 +17,7 @@ import { StructuredCliError } from '../structured-error.js'
 import { userCacheDir } from '../workerd-binary.js'
 
 /** Exact pins: bump deliberately and together. */
-const appCheckDependencies = {
+export const appCheckDependencies = {
 	'playwright-core': '1.63.0',
 	lighthouse: '13.6.0',
 	'axe-core': '4.14.0',

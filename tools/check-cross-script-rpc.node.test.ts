@@ -1,7 +1,11 @@
 import path from 'node:path'
 import ts from 'typescript'
 import { expect, test } from 'vitest'
-import { readRpcContract, readRpcMethods } from './check-cross-script-rpc.ts'
+import {
+	findCrossScriptBindings,
+	readRpcContract,
+	readRpcMethods,
+} from './check-cross-script-rpc.ts'
 
 const entry = path.resolve('rpc-entry.ts')
 
@@ -347,4 +351,91 @@ test('qualified typeof queries keep both instantiations of a shared member from 
 	expect(after.types['typeof mailbox.ts:state.values']).toEqual(['"persisted"'])
 	expect(before.types['typeof run.ts:state.values']).toEqual(['"running"'])
 	expect(after.types['typeof run.ts:state.values']).toEqual(['"running"'])
+})
+
+test('discovers JOBS and HOST cross-script bindings across jobs-worker and env-suffixed script names', () => {
+	const bindings = findCrossScriptBindings()
+	const jobsBindings = bindings.filter((binding) => binding.binding === 'JOBS')
+	expect(jobsBindings).toEqual(
+		expect.arrayContaining([
+			{
+				caller: 'kody',
+				environment: 'production',
+				binding: 'JOBS',
+				script: 'kody-jobs',
+				exportName: 'JobsService',
+				kind: 'service',
+				entry: 'packages/jobs-worker/src/index.ts',
+			},
+			{
+				caller: 'kody',
+				environment: 'preview',
+				binding: 'JOBS',
+				script: 'kody-jobs',
+				exportName: 'JobsService',
+				kind: 'service',
+				entry: 'packages/jobs-worker/src/index.ts',
+			},
+			{
+				caller: 'kody',
+				environment: 'test',
+				binding: 'JOBS',
+				script: 'kody-jobs-test',
+				exportName: 'JobsService',
+				kind: 'service',
+				entry: 'packages/jobs-worker/src/index.ts',
+			},
+			{
+				caller: 'kody-platform',
+				environment: 'production',
+				binding: 'JOBS',
+				script: 'kody-jobs',
+				exportName: 'JobsService',
+				kind: 'service',
+				entry: 'packages/jobs-worker/src/index.ts',
+			},
+			{
+				caller: 'kody-runtime',
+				environment: 'production',
+				binding: 'JOBS',
+				script: 'kody-jobs',
+				exportName: 'JobsService',
+				kind: 'service',
+				entry: 'packages/jobs-worker/src/index.ts',
+			},
+		]),
+	)
+
+	const hostBindings = bindings.filter(
+		(binding) => binding.caller === 'kody-jobs' && binding.binding === 'HOST',
+	)
+	expect(hostBindings).toEqual([
+		{
+			caller: 'kody-jobs',
+			environment: 'production',
+			binding: 'HOST',
+			script: 'kody-production',
+			exportName: 'JobsHost',
+			kind: 'service',
+			entry: 'packages/worker/src/production-worker.ts',
+		},
+		{
+			caller: 'kody-jobs',
+			environment: 'preview',
+			binding: 'HOST',
+			script: 'kody',
+			exportName: 'JobsHost',
+			kind: 'service',
+			entry: 'packages/worker/src/production-worker.ts',
+		},
+		{
+			caller: 'kody-jobs',
+			environment: 'test',
+			binding: 'HOST',
+			script: 'kody-test',
+			exportName: 'JobsHost',
+			kind: 'service',
+			entry: 'packages/worker/src/index.ts',
+		},
+	])
 })

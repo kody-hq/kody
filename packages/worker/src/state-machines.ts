@@ -32,6 +32,7 @@ import { platformFeedbackState } from './platform-feedback/platform-feedback-sta
 import { repoSessionState } from './repo/repo-session-state.ts'
 import { packageInvocationState } from './run-records/package-invocation-state.ts'
 import { usageCampaignState } from './usage/usage-campaign-state.ts'
+import { orgTransferStagingState } from './org-transfer/staging-state.ts'
 
 /** Event-driven XState machines registered for graph docs and tests. */
 export const stateMachines = [
@@ -63,6 +64,10 @@ export const stateMachines = [
 	{
 		machine: planTransferState,
 		file: 'packages/worker/src/billing/plan-transfer-state.ts',
+	},
+	{
+		machine: orgTransferStagingState,
+		file: 'packages/worker/src/org-transfer/staging-state.ts',
 	},
 	{
 		machine: packageCodemodRunState,

@@ -18,7 +18,7 @@ import type {
 	PackageCodemodTransformResult,
 } from '../types.ts'
 
-export const detectLegacyCredentialPatternsCodemodId =
+const detectLegacyCredentialPatternsCodemodId =
 	'0010-detect-legacy-credential-patterns'
 
 export const legacyCredentialPatterns = [

@@ -980,6 +980,15 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
+		'adminPinnedConnectionMigrate',
+		{
+			domain: 'admin',
+			readOnly: false,
+			contextRuns: 'deny',
+			requiredRole: 'admin',
+		},
+	],
+	[
 		'adminPlatformFeedbackGet',
 		{
 			domain: 'admin',

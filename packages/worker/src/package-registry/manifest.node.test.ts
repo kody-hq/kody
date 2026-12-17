@@ -218,6 +218,47 @@ test('kody.app.desktop declares an install icon and a menu-bar page inside the a
 		).toThrow()
 })
 
+test('kody.app.desktop validates native window settings and declarative menus', () => {
+	const desktop = {
+		name: 'Trash Game',
+		window: {
+			width: 900,
+			height: 680,
+			minWidth: 480,
+			minHeight: 320,
+			resizable: false,
+			titleBarStyle: 'hiddenInset',
+		},
+		backgroundColor: '#120a24',
+		menu: [
+			{ label: 'Scores', path: '/scores?period=week' },
+			{ type: 'separator' },
+			{ role: 'copy' },
+		],
+	}
+	const parseDesktop = (input: unknown) =>
+		parse('@example/trash-game', {
+			app: { entry: './src/app.ts', desktop: input },
+		}).kody.app?.desktop
+	expect(parseDesktop(desktop)).toEqual(desktop)
+	for (const invalid of [
+		{ name: ' ' },
+		{ name: 'one\u0000two' },
+		{ window: { width: 0 } },
+		{ window: { maxHeight: 900 } },
+		{ window: { minHeight: 241.5 } },
+		{ window: { titleBarStyle: 'custom' } },
+		{ backgroundColor: 'red' },
+		{ backgroundColor: '#fff' },
+		{ menu: [{ label: 'Outside', path: '//example.com' }] },
+		{ menu: [{ label: 'Outside', path: '/%2e%2e/other' }] },
+		{ menu: [{ role: 'quit' }] },
+		{ menu: [{ role: 'copy', click: 'show-secret' }] },
+		{ menu: Array.from({ length: 21 }, () => ({ type: 'separator' })) },
+	])
+		expect(() => parseDesktop(invalid)).toThrow(/Invalid package\.json/)
+})
+
 test('parseAuthoredPackageJson accepts kody.app.client and kody.app.assets next to the Worker entry', () => {
 	const manifest = parse('@kentcdodds/browser-app', {
 		app: {

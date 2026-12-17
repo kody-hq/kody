@@ -209,8 +209,6 @@
 	"packages/worker/src/repo/checks-defer-bundle.node.test.ts": 1.61,
 	"packages/worker/src/repo/checks-typecheck.node.test.ts": 18.2,
 	"packages/worker/src/repo/checks.node.test.ts": 19.52,
-	"packages/worker/src/repo/credential-chunk-memory.node.test.ts": 7.19,
-	"packages/worker/src/repo/credential-pattern-check-large-package.node.test.ts": 14.03,
 	"packages/worker/src/repo/public-package-git-http.git-client.node.test.ts": 5.98,
 	"packages/worker/src/repo/published-bundle-artifacts-repo.workers.test.ts": 0.06,
 	"packages/worker/src/repo/repo-session-blobs.workers.test.ts": 0.03,

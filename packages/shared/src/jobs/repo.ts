@@ -951,14 +951,18 @@ export async function transferJobRowsOwner(input: {
 	db: D1Database
 	fromUserId: string
 	toUserId: string
-	jobs: Array<{ jobId: string; callerContextJson: string }>
+	jobs: Array<{
+		jobId: string
+		callerContextJson: string
+	}>
+	transferId?: string
 	updatedAt: string
 }): Promise<{ transferred: number }> {
 	if (input.jobs.length === 0) return { transferred: 0 }
 	const jobIds = input.jobs.map((job) => job.jobId)
 	const { results } = await input.db
 		.prepare(
-			`SELECT id, caller_context_json, updated_at, claim_token
+			`SELECT id, claim_token
 			 FROM jobs
 			 WHERE user_id = ? AND deleted_at IS NULL
 			   AND id IN (SELECT value FROM json_each(?))`,
@@ -966,58 +970,82 @@ export async function transferJobRowsOwner(input: {
 		.bind(input.fromUserId, JSON.stringify(jobIds))
 		.all<{
 			id: string
-			caller_context_json: string
-			updated_at: string
 			claim_token: string | null
 		}>()
 	const current = new Map((results ?? []).map((row) => [row.id, row]))
-	for (const jobId of jobIds) {
+	for (const { jobId } of input.jobs) {
 		const row = current.get(jobId)
 		if (!row) throw new Error(`Job ${jobId} is not a live job of the source.`)
 		if (row.claim_token) throw new Error(`Job ${jobId} is running; retry.`)
 	}
-	const statement = (
-		jobId: string,
-		owner: { from: string; to: string },
-		callerContextJson: string,
-		updatedAt: string,
-	) =>
-		input.db
+	await input.db.batch(
+		input.jobs.flatMap((job) => [
+			input.db
+				.prepare(
+					`UPDATE jobs
+					 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = ?
+					 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL
+					   AND NOT EXISTS (SELECT 1 FROM job_owner_transfer_aborts WHERE transfer_id = ?)`,
+				)
+				.bind(
+					input.toUserId,
+					job.callerContextJson,
+					input.updatedAt,
+					input.transferId ?? null,
+					job.jobId,
+					input.fromUserId,
+					input.transferId ?? null,
+				),
+			input.db.prepare(
+				`SELECT CASE WHEN changes() != 1 THEN json('job changed during transfer') END`,
+			),
+		]),
+	)
+	return { transferred: input.jobs.length }
+}
+
+export async function rollbackJobRowOwner(input: {
+	db: D1Database
+	transferId: string
+	jobId: string
+	fromUserId: string
+	toUserId: string
+	previousContext: string
+	updatedAt: string
+}): Promise<void> {
+	const { db } = input
+	const [, , pending] = await db.batch<{ id: string }>([
+		db
+			.prepare(
+				`INSERT INTO job_owner_transfer_aborts (transfer_id) VALUES (?) ON CONFLICT DO NOTHING`,
+			)
+			.bind(input.transferId),
+		db
 			.prepare(
 				`UPDATE jobs
-				 SET user_id = ?, caller_context_json = ?, updated_at = ?
-				 WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND claim_token IS NULL`,
+			 SET user_id = ?, caller_context_json = ?, updated_at = ?, owner_transfer_id = NULL,
+			   deleted_at = NULL, deleting_at = NULL,
+			   claim_token = NULL, running_since = NULL, lease_expires_at = NULL, claimed_scheduled_for = NULL,
+			   enabled = COALESCE(enabled_before_soft_delete, enabled), enabled_before_soft_delete = NULL
+			 WHERE id = ? AND owner_transfer_id = ? AND user_id = ?
+			   AND (claim_token IS NULL OR (deleted_at IS NOT NULL AND lease_expires_at <= ?))`,
 			)
-			.bind(owner.to, callerContextJson, updatedAt, jobId, owner.from)
-	const batchResults = await input.db.batch(
-		input.jobs.map((job) =>
-			statement(
-				job.jobId,
-				{ from: input.fromUserId, to: input.toUserId },
-				job.callerContextJson,
+			.bind(
+				input.toUserId,
+				input.previousContext,
+				input.updatedAt,
+				input.jobId,
+				input.transferId,
+				input.fromUserId,
 				input.updatedAt,
 			),
-		),
-	)
-	const moved = input.jobs.filter(
-		(_, index) => (batchResults[index]?.meta.changes ?? 0) > 0,
-	)
-	if (moved.length === input.jobs.length) {
-		return { transferred: moved.length }
-	}
-	// A job was claimed between the check and the batch: put the rest back.
-	await input.db.batch(
-		moved.map((job) => {
-			const original = current.get(job.jobId)!
-			return statement(
-				job.jobId,
-				{ from: input.toUserId, to: input.fromUserId },
-				original.caller_context_json,
-				original.updated_at,
-			)
-		}),
-	)
-	throw new Error('A job changed during the transfer; nothing moved. Retry.')
+		db
+			.prepare(`SELECT id FROM jobs WHERE id = ? AND owner_transfer_id = ?`)
+			.bind(input.jobId, input.transferId),
+	])
+	// Keep the abort fence even if a claimed job needs a retry.
+	if (pending?.results.length !== 0)
+		throw new Error('Job changed during transfer rollback; retry.')
 }
 
 /**

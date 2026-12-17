@@ -1,9 +1,7 @@
 import { chromium, type Browser } from 'playwright'
 import { expect, test, vi } from 'vitest'
-import { buildCredentialPatternCheck } from '#worker/repo/credential-pattern-check.ts'
 import type { RehearsalSession } from './kody-session.ts'
 import { rehearsalUser } from './rehearsal-env.ts'
-import { personalPackageFiles } from './rehearsal-packages.ts'
 import {
 	approveSecretHost,
 	assertNotSeeded,
@@ -225,17 +223,6 @@ test('seed host approval and mock OAuth use the signed-in website flows', async 
 	} finally {
 		launch.mockRestore()
 	}
-})
-
-test('the rehearsal package passes the credential publish gate', async () => {
-	const files = personalPackageFiles({
-		username: 'fixture',
-		echoUrl: 'https://echo.example.com',
-	})
-	const result = await buildCredentialPatternCheck(
-		Object.fromEntries(files.map(({ path, content }) => [path, content])),
-	)
-	expect(result.ok, result.message).toBe(true)
 })
 
 test('classifyRehearsalSeed requires the carol auto-refill write for complete', () => {

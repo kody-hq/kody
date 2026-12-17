@@ -2,12 +2,10 @@
 /** @jsxRuntime automatic */
 import { keyframes } from '@emotion/react'
 import { useState, useSyncExternalStore } from 'react'
-import { isFeatureFlagEnabled } from '#client/feature-flags.ts'
 import type { PackageAppInstallTarget } from '#universal/package-repo-actions.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
 import { getSquircleCss } from '#universal/styles/style-primitives.ts'
 import type { DesktopAppsBridge } from '../desktop-shell.ts'
-import { useShellData } from '../routes/__root.tsx'
 import { Button } from './button.tsx'
 import { Dialog, DialogActions } from './dialog.tsx'
 import { renderIcon } from './icon.tsx'
@@ -25,7 +23,7 @@ const installSearchParam = 'install'
 type InstallState = 'idle' | 'installing' | 'installed' | 'error'
 
 /**
- * Show the package page's Install action when the shell session enables it.
+ * Show the package page's server-authorized Install action.
  *
  * Use {@link PackageAppInstallDialog} when the desktop bridge is available,
  * or {@link PackageAppHandoffDialog} to open or download Kody.
@@ -35,7 +33,6 @@ export function PackageAppInstallControl(props: {
 	openHref: string
 	css?: unknown
 }) {
-	const { session } = useShellData()
 	const apps = useSyncExternalStore(
 		subscribeNever,
 		() => window.kodyDesktop?.apps ?? 'browser',
@@ -57,8 +54,7 @@ export function PackageAppInstallControl(props: {
 		url.searchParams.delete(installSearchParam)
 		window.history.replaceState(window.history.state, '', url)
 	}
-	if (!apps || !isFeatureFlagEnabled(session, 'desktop-install-package-apps'))
-		return null
+	if (!apps) return null
 	return (
 		<>
 			<Button

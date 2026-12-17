@@ -253,8 +253,10 @@ export function approvedCapabilitiesPrompt(
 	const capabilities = [
 		...payload.entries.map((entry) => {
 			switch (entry.kind) {
-				case 'credential':
-					return `Credential ${entry.name ?? 'Unnamed credential'}: ${credentialSummary(entry)}`
+				case 'credential': {
+					const visitorsNote = credentialVisitorsNote(entry)
+					return `Credential ${entry.name ?? 'Unnamed credential'}: ${credentialSummary(entry)}${visitorsNote ? ` ${visitorsNote}` : ''}`
+				}
 				case 'storage':
 					return `${storageTitle(entry)}: ${storageSummary(entry)}`
 				case 'realtime':

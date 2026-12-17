@@ -5,7 +5,12 @@ import { fileStoreRpc } from '#worker/files/client.ts'
  * Account deletion and soft-delete purge both read and remove user-owned rows
  * including tombstones. Live product paths keep deleted_at filters elsewhere.
  */
-import { linkedArtifactSourceKvPrefix } from '#worker/package-runtime/linked-artifact-store.ts'
+import {
+	linkedArtifactCommitKvPrefix,
+	linkedArtifactSourceKvPrefix,
+} from '#worker/package-runtime/linked-artifact-store.ts'
+import { transferIdFromArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
+import { deletePublishedPayload } from '#worker/package-runtime/published-payload-kv.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -106,6 +111,7 @@ import {
 	buildPublishedSourceManifestSnapshotKvKey,
 	buildPublishedCredentialNeedsKvKey,
 	buildPublishedSourceSnapshotKvKey,
+	transferSnapshotAndTemplateKeys,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { deleteAllPackageSkillsIndexEntriesForUser } from '#worker/package-registry/skills-index-cache.ts'
 import { deletePackageSubscriptionTopicCacheForUser } from '#worker/package-invocations/subscription-topic-cache.ts'
@@ -197,6 +203,7 @@ type UserDeletionInventory = {
 	storageIds: Array<string>
 	bundleKvKeys: Array<string>
 	artifactSourceIds: Array<string>
+	transferLinkedPrefixes: Array<string>
 	r2Objects: Array<AccountR2ObjectRef>
 	sourceSnapshots: Array<UserSourceSnapshot>
 	savedPackages: Array<UserSavedPackageSnapshot>
@@ -426,8 +433,32 @@ async function listUserBundleKvInventory(input: {
 	)
 		.bind(input.userId)
 		.all<{ kv_key: string; source_id: string }>()
+	const { results: publicationRows } = await input.env.APP_DB.prepare(
+		`SELECT p.source_id, p.published_commit, p.transfer_id
+		 FROM committed_org_transfer_artifact_publications p
+		 INNER JOIN entity_sources s ON s.id = p.source_id
+		 WHERE s.user_id = ?`,
+	)
+		.bind(input.userId)
+		.all<{ source_id: string; published_commit: string; transfer_id: string }>()
+	const publications = publicationRows.map((row) => ({
+		sourceId: row.source_id,
+		publishedCommit: row.published_commit,
+		transferId: row.transfer_id,
+	}))
+	const { results: transferBundles } = await input.env.APP_DB.prepare(
+		`SELECT b.kv_key FROM org_transfer_published_bundle_keys b
+		 INNER JOIN entity_sources s ON s.id = b.source_id
+		 WHERE s.user_id = ?`,
+	)
+		.bind(input.userId)
+		.all<{ kv_key: string }>()
 	const bundleKvKeys = uniqueStrings([
 		...(published.results ?? []).map((row) => row.kv_key),
+		...transferBundles.map((row) => row.kv_key),
+		...publications.flatMap((publication) =>
+			transferSnapshotAndTemplateKeys(publication, publication.transferId),
+		),
 		...input.sourceSnapshots.flatMap((source) =>
 			source.publishedCommit
 				? [
@@ -462,6 +493,9 @@ async function listUserBundleKvInventory(input: {
 	])
 	return {
 		bundleKvKeys,
+		transferLinkedPrefixes: publications.map((publication) =>
+			linkedArtifactCommitKvPrefix(publication, publication.transferId),
+		),
 		artifactSourceIds: uniqueStrings(
 			(published.results ?? []).map((row) => row.source_id),
 		),
@@ -469,17 +503,20 @@ async function listUserBundleKvInventory(input: {
 }
 
 function publishedPayloadPrefixes(inventory: UserDeletionInventory) {
-	return uniqueStrings([
-		...inventory.sourceSnapshots.map((source) => source.sourceId),
-		...inventory.artifactSourceIds,
-	]).flatMap((sourceId) => [
-		`source-snapshot:v1:${sourceId}:`,
-		`source-manifest-snapshot:v1:${sourceId}:`,
-		`bundle-artifact:v1:${sourceId}:`,
-		linkedArtifactSourceKvPrefix(sourceId),
-		`credential-needs:v1:${sourceId}:`,
-		`credential-stamp:v1:${sourceId}:`,
-	])
+	return [
+		...inventory.transferLinkedPrefixes,
+		...uniqueStrings([
+			...inventory.sourceSnapshots.map((source) => source.sourceId),
+			...inventory.artifactSourceIds,
+		]).flatMap((sourceId) => [
+			`source-snapshot:v1:${sourceId}:`,
+			`source-manifest-snapshot:v1:${sourceId}:`,
+			`bundle-artifact:v1:${sourceId}:`,
+			linkedArtifactSourceKvPrefix(sourceId),
+			`credential-needs:v1:${sourceId}:`,
+			`credential-stamp:v1:${sourceId}:`,
+		]),
+	]
 }
 
 async function collectUserDeletionInventory(input: {
@@ -558,7 +595,11 @@ async function collectUserDeletionInventory(input: {
 		communityListings: r2Inventory.communityListings,
 	}).catch((error) => {
 		recordInventoryError('bundle KV keys', error)
-		return { bundleKvKeys: [], artifactSourceIds: [] }
+		return {
+			bundleKvKeys: [],
+			artifactSourceIds: [],
+			transferLinkedPrefixes: [],
+		}
 	})
 	if (inventoryErrors.length > 0) {
 		throw new AccountDeletionInventoryError(inventoryErrors)
@@ -1315,7 +1356,9 @@ async function deleteKvKeys(input: {
 	let deleted = 0
 	for (const key of input.keys) {
 		try {
-			await input.kv.delete(key)
+			if (transferIdFromArtifactKey(key))
+				await deletePublishedPayload(input.kv, key)
+			else await input.kv.delete(key)
 			deleted += 1
 		} catch (error) {
 			const message = getErrorMessage(error)

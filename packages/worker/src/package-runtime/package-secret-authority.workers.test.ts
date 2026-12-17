@@ -16,7 +16,7 @@ import {
 	setSecretAllowedHosts,
 } from '#worker/secrets/service.ts'
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
-import { buildCredentialStamp } from '#worker/credentials/credential-stamp.ts'
+import { sealCredentialStamp } from '#worker/credentials/credential-stamp.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -910,7 +910,7 @@ async function republishGrokBotV2(input: {
 		env,
 		sourceId: input.dep.sourceId,
 		publishedCommit: commit,
-		stamp: await buildCredentialStamp({ keys: input.stampKeys }),
+		stamp: await sealCredentialStamp({ keys: input.stampKeys }),
 	})
 }
 
