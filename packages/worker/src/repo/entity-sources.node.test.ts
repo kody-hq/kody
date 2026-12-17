@@ -164,18 +164,29 @@ test('source deletion removes only its repo-session storage inventory', async ()
 test('deleting a source clears failed snapshot writes before losing its ownership record', async () => {
 	const sqlite = entitySourcesSqlite()
 	sqlite.exec(`
+		ALTER TABLE entity_sources ADD COLUMN deleting_at TEXT;
 		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
 			manifest_path, source_root, created_at, updated_at)
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
 			'package.json', '/', '2026-06-24', '2026-06-24');
 		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
+		CREATE TABLE org_transfer_published_bundle_keys (source_id TEXT, kv_key TEXT);
+		CREATE TABLE committed_org_transfer_artifact_publications
+			(source_id TEXT, published_commit TEXT, transfer_id TEXT);
+		INSERT INTO committed_org_transfer_artifact_publications
+			VALUES ('source-a', 'attempt', 'committed-transfer');
 	`)
 	const orphan = 'source-snapshot:v1:source-a:attempt:chunk:key:generation:0'
 	const manifest = 'source-manifest-snapshot:v1:source-a:attempt'
+	const transferredManifest =
+		'org-transfer-artifacts:committed-transfer:' + manifest
+	const transferredChunk = `${await publishedPayloadChunkPrefix(transferredManifest)}generation:0`
 	const neighbor = 'source-snapshot:v1:source-ab:attempt:chunk:key:generation:0'
 	const { kv, store } = createMemoryKvNamespace({
 		[orphan]: 'chunk without a pointer',
 		[manifest]: 'manifest',
+		[transferredManifest]: 'transferred manifest',
+		[transferredChunk]: 'transferred manifest chunk',
 		[neighbor]: 'other source',
 	})
 	const source = { id: 'source-a', userId: ownerIdFromStored('user-a') }
@@ -198,6 +209,11 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 		'KV unavailable',
 	)
 	expect(await getEntitySourceById(db, source.id)).not.toBeNull()
+	expect(
+		sqlite
+			.prepare('SELECT deleting_at FROM entity_sources WHERE id = ?')
+			.get(source.id),
+	).toMatchObject({ deleting_at: expect.any(String) })
 	await expect(deleteEntitySource(env, source)).resolves.toBe(true)
 	expect([...store.keys()]).toEqual([neighbor])
 })
@@ -205,13 +221,19 @@ test('deleting a source clears failed snapshot writes before losing its ownershi
 test('deleting a source removes failed reuse payloads but preserves referenced bundles', async () => {
 	const sqlite = entitySourcesSqlite()
 	sqlite.exec(`
+		ALTER TABLE entity_sources ADD COLUMN deleting_at TEXT;
 		INSERT INTO entity_sources (id, user_id, entity_kind, entity_id, repo_id,
 			manifest_path, source_root, created_at, updated_at)
 		VALUES ('source-a', 'user-a', 'package', 'package-a', 'repo-a',
 			'package.json', '/', '2026-06-24', '2026-06-24');
 		CREATE TABLE published_bundle_artifacts (source_id TEXT, kv_key TEXT);
+		CREATE TABLE org_transfer_published_bundle_keys (source_id TEXT, kv_key TEXT);
+		CREATE TABLE committed_org_transfer_artifact_publications
+			(source_id TEXT, published_commit TEXT, transfer_id TEXT);
 	`)
 	const retained = 'bundle-artifact:v1:source-a:old:module:.:main.ts'
+	const transferBundle = 'org-transfer-artifacts:old:sha256:fixture:'
+	const transferChunk = `${await publishedPayloadChunkPrefix(transferBundle)}generation:0`
 	const orphan = 'bundle-artifact:v1:source-a:new:module:.:main.ts'
 	const neighbor = 'bundle-artifact:v1:source-ab:new:module:.:main.ts'
 	const retainedChunk =
@@ -221,11 +243,16 @@ test('deleting a source removes failed reuse payloads but preserves referenced b
 	sqlite
 		.prepare('INSERT INTO published_bundle_artifacts VALUES (?, ?)')
 		.run('source-a', retained)
+	sqlite
+		.prepare('INSERT INTO org_transfer_published_bundle_keys VALUES (?, ?)')
+		.run('source-a', transferBundle)
 	const { kv, store } = createMemoryKvNamespace({
 		[retained]: 'referenced pointer',
 		[retainedChunk]: 'referenced chunk',
 		[orphan]: 'unreferenced pointer',
 		[orphanChunk]: 'unreferenced chunk',
+		[transferBundle]: 'superseded transfer bundle',
+		[transferChunk]: 'superseded transfer chunk',
 		[neighbor]: 'other source',
 	})
 	await expect(

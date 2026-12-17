@@ -279,6 +279,34 @@ stateDiagram-v2
 | CLAIM_LEASE      | needs_retry      | applying         | —     |
 | CANCEL           | needs_retry      | canceled         | —     |
 
+## org_transfer_staging.state
+
+Staging commits after verification or aborts explicitly or on expiry. Cleanup
+records progress separately without changing the outcome.
+
+Source:
+[`packages/worker/src/org-transfer/staging-state.ts`](../../packages/worker/src/org-transfer/staging-state.ts)
+
+States: staging, committed, aborted
+
+Final states: committed, aborted
+
+```mermaid
+stateDiagram-v2
+    [*] --> staging
+    staging --> aborted: ABORT
+    staging --> committed: COMMIT
+    staging --> aborted: EXPIRE
+    committed --> [*]
+    aborted --> [*]
+```
+
+| Event  | From    | To        | Guard |
+| ------ | ------- | --------- | ----- |
+| ABORT  | staging | aborted   | —     |
+| COMMIT | staging | committed | —     |
+| EXPIRE | staging | aborted   | —     |
+
 ## package_codemod_runs.status
 
 Codemod runs heartbeat, finish, fail or abandon; failed and abandoned runs

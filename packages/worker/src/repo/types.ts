@@ -47,6 +47,10 @@ export type EntitySourceRow = Omit<
 	user_id: OwnerId
 	publish_attempt_seq?: number
 	published_attempt?: number
+	artifactPublication?: {
+		publishedCommit: string | null
+		transferId: string | null
+	}
 }
 
 export const repoSessionStatusValues = repoSessionState.values

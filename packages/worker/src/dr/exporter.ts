@@ -36,6 +36,7 @@ import {
 import { mailboxRpc } from '#worker/email/mailbox-client.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
 import { buildPublishedSourceSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import {
 	readPublishedPayloadBytes,
 	readPublishedPayloadStream,
@@ -1576,10 +1577,10 @@ async function exportArtifactsPhase(input: {
 			)
 			.map((item) => ({
 				item,
-				kvKey: buildPublishedSourceSnapshotKvKey({
-					sourceId: item.sourceId,
-					publishedCommit: item.publishedCommit,
-				}),
+				kvKey: transferArtifactKey(
+					buildPublishedSourceSnapshotKvKey(item),
+					item.artifactTransferId,
+				),
 			}))
 		const probes = await Promise.all(
 			wave.map(({ kvKey }) => probeArtifactSnapshot({ env, s3, kvKey })),

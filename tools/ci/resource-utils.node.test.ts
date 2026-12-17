@@ -1213,6 +1213,45 @@ test('Cloudflare API requests retry gateway blips, null bodies, and 429s but not
 	expect(persistentInternalAuth).toHaveBeenCalledTimes(3)
 })
 
+test('cloudflareApiRequest treats 204 and empty 2xx responses as success with null result', async () => {
+	consoleError.mockImplementation(() => {})
+	for (const response of [
+		new Response(null, { status: 204 }),
+		new Response('', { status: 200 }),
+		new Response('   \n', { status: 202 }),
+	]) {
+		const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response)
+		const payload = await cloudflareApiRequest({
+			accountId: 'account-1',
+			apiToken: 'token-1',
+			pathname: '/vectorize/v2/indexes/kody-pr-42-vectors',
+			method: 'DELETE',
+			fetcher,
+			sleep: async () => {},
+		})
+		expect(payload).toEqual({ success: true, result: null })
+		expect(fetcher).toHaveBeenCalledTimes(1)
+	}
+
+	const emptyError = vi
+		.fn<typeof fetch>()
+		.mockImplementation(async () => new Response('', { status: 502 }))
+	await expect(
+		cloudflareApiRequest({
+			accountId: 'account-1',
+			apiToken: 'token-1',
+			pathname: '/vectorize/v2/indexes/kody-pr-42-vectors',
+			method: 'DELETE',
+			fetcher: emptyError,
+			sleep: async () => {},
+			maxAttempts: 2,
+		}),
+	).rejects.toThrow(
+		'Malformed Cloudflare response (502) for /vectorize/v2/indexes/kody-pr-42-vectors: (empty body)',
+	)
+	expect(emptyError).toHaveBeenCalledTimes(2)
+})
+
 test('emptyR2Bucket deletes nested keys with literal slashes', async () => {
 	consoleError.mockImplementation(() => {})
 	const deletedUrls: Array<string> = []

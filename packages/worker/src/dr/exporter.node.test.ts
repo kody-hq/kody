@@ -153,6 +153,7 @@ function createDb(results: {
 		entityId: string
 		publishedCommit: string
 		hasBundle: number
+		artifactTransferId?: string
 	}>
 }) {
 	return {
@@ -356,12 +357,14 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 					entityId: 'pkg-1',
 					publishedCommit: 'commit-1',
 					hasBundle: 1,
+					artifactTransferId: 'transfer-1',
 				},
 			],
 		}),
 		EMAIL_BLOBS: createR2({ 'raw/one': blobBytes }),
 		BUNDLE_ARTIFACTS_KV: createSnapshotKv({
-			'source-snapshot:v1:src-1:commit-1': kvSnapshot,
+			'org-transfer-artifacts:transfer-1:source-snapshot:v1:src-1:commit-1':
+				kvSnapshot,
 		}),
 	})
 

@@ -31,7 +31,14 @@ import {
 	seed,
 	src,
 } from '#worker/test-support/org-transfer.ts'
-import { prepareTransferReleaseCutover } from './release-cutover.ts'
+import {
+	prepareTransferReleaseCutover,
+	stageOrgTransferArtifacts,
+} from './release-cutover.ts'
+import {
+	applyStagedArtifacts,
+	expectDurableArtifactReplay,
+} from './release-cutover-replay.test-support.ts'
 import {
 	guardDependencyRewrite,
 	type DependencyRewrite,
@@ -1024,8 +1031,24 @@ async function fixture(
 				mode: 'apply',
 				expectedFingerprint: dry.fingerprint,
 			}),
+		applyStaged: (
+			checkpoint: Parameters<typeof stageOrgTransferArtifacts>[0]['checkpoint'],
+		) =>
+			applyStagedArtifacts({
+				env,
+				args,
+				expectedFingerprint: dry.fingerprint,
+				checkpoint,
+				beforeCutover: async (review) =>
+					beforeCutover?.(kv, closureKey, review),
+			}),
 	}
 }
+
+test('stages replayable artifact steps and exposes the namespace only at atomic cutover', () =>
+	expectDurableArtifactReplay((beforeCutover) =>
+		fixture((kv, _closureKey, review) => beforeCutover(kv, review)),
+	))
 
 test('publishes 460 staged artifacts one at a time before committing their rows', async () => {
 	const artifactCount = 460

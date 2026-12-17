@@ -76,6 +76,29 @@ function copyAll(
 	}
 }
 
+test('returns one large row without folding in the next row', () => {
+	const db = new DatabaseSync(':memory:')
+	db.exec('CREATE TABLE notes (body TEXT)')
+	const body = 'x'.repeat(3 * 1024 * 1024)
+	db.prepare('INSERT INTO notes VALUES (?), (?)').run(body, 'next')
+	const exec = createExec(db)
+	const first = readStorageSqlRowsPage(exec, {
+		table: 'notes',
+		cursor: null,
+		maxBytes: 2 * 1024 * 1024,
+	})
+	expect(first.rows).toEqual([[body]])
+	expect(first.rowids).toEqual([1])
+	expect(first.nextCursor).toBe(1)
+	expect(
+		readStorageSqlRowsPage(exec, {
+			table: 'notes',
+			cursor: first.nextCursor,
+			maxBytes: 2 * 1024 * 1024,
+		}),
+	).toMatchObject({ rows: [['next']], rowids: [2], nextCursor: null })
+})
+
 test('copies tables, indexes, triggers, and rows with stable rowids', () => {
 	const sourceDb = new DatabaseSync(':memory:')
 	const targetDb = new DatabaseSync(':memory:')

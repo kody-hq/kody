@@ -634,7 +634,7 @@ class PreviewDispatchPackageAppWorker extends PackageAppWorker {
 			const serialized = serializeRuntimeError(error)
 			capture.recordError(serialized.name + ': ' + serialized.message)
 		} finally {
-			void visitWork?.finish()
+			await visitWork?.finish()
 		}
 		const status = result === undefined ? 'error' : 'success'
 		await runBridge.packageRuntimeRunFinish({

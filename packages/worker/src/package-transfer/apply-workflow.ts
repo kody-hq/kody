@@ -27,9 +27,35 @@ import {
 	type FilesTransferSelection,
 } from '#worker/org-transfer/files-plan.ts'
 import type { EnablementTransferMode } from '#worker/org-transfer/plan.ts'
+import {
+	StagedStorageTargetNotEmptyError,
+	stageOrgTransferStorage,
+	projectedMinimumOrgTransferStorageSteps,
+	verifyStagedOrgTransferStorage,
+	type OrgTransferStorageApply,
+	type OrgTransferStorageManifest,
+} from '#worker/org-transfer/stage-storage.ts'
+import {
+	abortOrgTransferStaging,
+	commitOrgTransferStagingStatements,
+	markOrgTransferStagingVerified,
+	recordOrgTransferJobUndo,
+	startOrgTransferStaging,
+} from '#worker/org-transfer/staging-journal.ts'
+import {
+	cleanupOrgTransferStaging,
+	orgTransferCleanupPageSize,
+} from '#worker/org-transfer/staging-cleanup.ts'
+import { stageOrgTransferArtifacts } from './release-cutover.ts'
+import { verifyOrgTransferArtifactPayloads } from './staged-artifact-payload.ts'
+import {
+	saveOrgTransferArtifactPlans,
+	type ArtifactPlanIndex,
+} from './staged-artifact-journal.ts'
 import { isActiveSiteAdmin } from '#worker/identity/permissions-db.ts'
 import { buildSentryOptions } from '#worker/sentry-options.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import type { OrgTransferMcpConnection } from '#worker/org-transfer/post-commit-result.ts'
 import {
 	applyCredentialDigestPageSize,
@@ -815,6 +841,8 @@ export async function runOrgTransferApply(input: {
 						expectedFingerprint: args.expectedFingerprint,
 						transferId: args.transferId,
 						applyGate: args.applyGate,
+						beforeCommit: args.beforeCommit,
+						storageApply: args.storageApply,
 						addCutoverStatements: args.addCutoverStatements,
 						deferStorageCheck: args.deferStorageCheck,
 					})
@@ -1115,7 +1143,7 @@ export async function runOrgTransferApply(input: {
 	const applyFingerprint = payload.reviewedFiles
 		? payload.expectedFingerprint
 		: planned.fingerprint
-	const applyTransfer = async () => {
+	const applyTransfer = async (storageApply?: OrgTransferStorageApply) => {
 		// Steps run at least once: a replay after this instance's commit
 		// finds the package_transfers record the commit batch wrote.
 		const committed = await committedResult(applyFingerprint)
@@ -1178,6 +1206,7 @@ export async function runOrgTransferApply(input: {
 			dryRunJobId: payload.dryRunJobId,
 			stagingTtlSeconds: backgroundTransferStagingTtlSeconds,
 			transferId: input.instanceId,
+			storageApply,
 			beforeCommit: async () => {
 				if (ownerMetadataDigest === null) return null
 				const pass = createCredentialSourceUsagePass(scanEnv, planned.from.id)
@@ -1406,22 +1435,225 @@ export async function runOrgTransferApply(input: {
 			scan: { ...scan, rechecked },
 		} satisfies OrgTransferApplyOutput
 	}
+	type StagedStorage = OrgTransferStorageManifest & {
+		expiresAt: number
+		artifactPlans: Array<ArtifactPlanIndex>
+	}
+	let stagedStorage: StagedStorage | null = null
+	let artifactWritersFinished: true | undefined
+	const storageInputs = { env, transferId: input.instanceId }
+	const finishStorage = async (applied = false) => {
+		if (input.transfer) return
+		const storageIds = applied ? (stagedStorage?.storageIds ?? []) : []
+		const groupCount = Math.max(
+			1,
+			Math.ceil(storageIds.length / orgTransferCleanupPageSize),
+		)
+		for (let group = 0; group < groupCount; group++) {
+			const cleanup = step.do(
+				group === 0
+					? 'finish staged storage'
+					: `finish staged storage ${group + 1}`,
+				scanStepConfig,
+				async () => {
+					const first = group * orgTransferCleanupPageSize
+					await cleanupOrgTransferStaging({
+						...storageInputs,
+						abort: true,
+						artifactWritersFinished,
+						now: Date.now(),
+						storageIds:
+							groupCount > 1
+								? storageIds.slice(first, first + orgTransferCleanupPageSize)
+								: undefined,
+					})
+					return true
+				},
+			)
+			if (applied) await cleanup
+			else
+				await cleanup.catch((error: unknown) =>
+					reportHandledError(
+						`org-transfer-finish-staged-storage:${input.instanceId}`,
+						error,
+					),
+				)
+		}
+	}
+	if (!input.transfer) {
+		try {
+			const prepared = await step.do(
+				'prepare staged storage',
+				applyStepConfig,
+				async (): Promise<{
+					budgetExceeded: boolean
+					manifest: StagedStorage | null
+					result: OrgTransferApplyOutput
+				}> => {
+					let manifest: StagedStorage | null = null
+					let budgetExceeded = false
+					const result = await applyTransfer({
+						phase: 'stage',
+						async start(plan, review) {
+							const availableSteps =
+								remainingScanSteps -
+								1 -
+								Math.max(
+									1,
+									Math.ceil(
+										plan.storageIds.length / orgTransferCleanupPageSize,
+									),
+								)
+							const minimumSteps =
+								await projectedMinimumOrgTransferStorageSteps({
+									env,
+									...plan,
+									availableSteps,
+								})
+							if (minimumSteps > availableSteps) {
+								budgetExceeded = true
+								return
+							}
+							const journal = await startOrgTransferStaging(env.APP_DB, {
+								...plan,
+								transferId: input.instanceId,
+							})
+							const artifactPlans = await saveOrgTransferArtifactPlans({
+								db: env.APP_DB,
+								transferId: input.instanceId,
+								review,
+							})
+							manifest = { ...plan, ...journal, artifactPlans }
+						},
+					})
+					return { manifest, result, budgetExceeded }
+				},
+			)
+			if (prepared.budgetExceeded) throw new ApplyScanStepLimitReached()
+			stagedStorage = prepared.manifest
+			if (!stagedStorage) return finishApply(prepared.result)
+			const reservedSteps =
+				1 +
+				Math.max(
+					1,
+					Math.ceil(
+						stagedStorage.storageIds.length / orgTransferCleanupPageSize,
+					),
+				)
+			if (remainingScanSteps < reservedSteps)
+				throw new ApplyScanStepLimitReached()
+			await stageOrgTransferStorage({
+				...stagedStorage,
+				...storageInputs,
+				checkpoint: (name, work) => {
+					if (remainingScanSteps <= reservedSteps)
+						throw new ApplyScanStepLimitReached()
+					remainingScanSteps--
+					return step.do(name, scanStepConfig, work)
+				},
+			})
+			let allFirstAttempts = true
+			await stageOrgTransferArtifacts({
+				...storageInputs,
+				plans: stagedStorage.artifactPlans,
+				checkpoint: async (name, work) => {
+					if (remainingScanSteps <= reservedSteps)
+						throw new ApplyScanStepLimitReached()
+					remainingScanSteps--
+					const result = await step.do(name, scanStepConfig, async (ctx) => {
+						await work()
+						return { firstAttempt: ctx.attempt === 1 }
+					})
+					// A retried step may have timed out with a write still in flight.
+					allFirstAttempts &&= result?.firstAttempt === true
+					return true
+				},
+			})
+			if (allFirstAttempts) artifactWritersFinished = true
+		} catch (error) {
+			reportHandledError('org-transfer-stage-resources', error)
+			await finishStorage()
+			return finishApply(
+				refused(
+					[
+						error instanceof StagedStorageTargetNotEmptyError
+							? {
+									code: 'target_storage_not_empty',
+									message: error.message,
+									table: 'user_storage_buckets',
+									subject: error.storageId,
+								}
+							: {
+									code: 'plan_drifted',
+									message:
+										error instanceof ApplyScanStepLimitReached
+											? 'Transfer staging exceeds the workflow step budget. Nothing moved. Transfer fewer packages or reduce the amount of storage data.'
+											: 'Transfer staging did not complete. Nothing moved. Run a fresh dry run.',
+								},
+					],
+					applyFingerprint,
+					scan,
+				),
+			)
+		}
+	}
+	const manifest = stagedStorage
+	const storageApply: OrgTransferStorageApply | undefined = manifest
+		? {
+				phase: 'commit',
+				stagedArtifacts: true,
+				manifest: {
+					from: manifest.from,
+					to: manifest.to,
+					fingerprint: manifest.fingerprint,
+					storageIds: manifest.storageIds,
+				},
+				async verify() {
+					await verifyOrgTransferArtifactPayloads(env, input.instanceId)
+					const copies = await verifyStagedOrgTransferStorage({
+						...manifest,
+						...storageInputs,
+					})
+					await markOrgTransferStagingVerified(env.APP_DB, {
+						fingerprint: manifest.fingerprint,
+						transferId: input.instanceId,
+					})
+					return copies
+				},
+				statements: () =>
+					commitOrgTransferStagingStatements(env.APP_DB, {
+						transferId: input.instanceId,
+						fingerprint: manifest.fingerprint,
+					}),
+				recordJobUndo: (jobs) =>
+					recordOrgTransferJobUndo(env.APP_DB, input.instanceId, jobs),
+				committed: async () => {
+					const aborted = await runD1WithRetry(() =>
+						abortOrgTransferStaging(env.APP_DB, input.instanceId),
+					)
+					if (aborted) return false
+					return (
+						(await runD1WithRetry(() => committedResult(applyFingerprint))) !==
+						null
+					)
+				},
+			}
+		: undefined
 	const applied = step.do(
 		'apply',
 		applyStepConfig,
-		observeOrgTransferStep('apply', applyTransfer),
+		observeOrgTransferStep('apply', () => applyTransfer(storageApply)),
 	)
 	const result = await applied.catch(async (error: unknown) => {
-		const committed = await committedResult(applyFingerprint).catch(
-			(receiptError: unknown) => {
-				reportHandledError('transfer-read-commit-receipt', receiptError)
-				return null
-			},
+		const committed = await runD1WithRetry(() =>
+			committedResult(applyFingerprint),
 		)
 		if (committed) return committed
+		await finishStorage()
 		await cleanFiles()
 		throw error
 	})
+	await finishStorage(result.applied)
 	return finishApply(result)
 }
 

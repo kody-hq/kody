@@ -19,14 +19,10 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { resolveDevAuth, runDevJob } from '../src/dev-command.js'
-import { defaultDevPort, reserveDevPort } from '../src/dev/dev-port.js'
-import {
-	createLocalKodyUpstream,
-	startLocalKody,
-} from '../src/dev/local-kody.js'
-import { startPackageAppDev } from '../src/package-app-dev.js'
+import type { LocalKody } from '../src/dev/local-kody.js'
+import type { PackageAppDevServer } from '../src/package-app-dev.js'
 import { loadPackageManifest } from '../src/package-manifest.js'
-import { waitFor } from './dev-server-harness.js'
+import { startLocalKodyPackageAppDev, waitFor } from './dev-server-harness.js'
 
 const devRuntimeBuilt = existsSync(
 	join(
@@ -200,11 +196,6 @@ test(
 		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])
 		await writeFile(join(appRoot, 'public/logo.png'), png)
 		const manifest = await loadPackageManifest(appRoot)
-		const port = await reserveDevPort({
-			host: '127.0.0.1',
-			port: defaultDevPort(manifest.kodyId),
-			explicit: false,
-		})
 		const auth = await resolveDevAuth({
 			target: 'mock',
 			token: 'mock',
@@ -212,85 +203,88 @@ test(
 			resetStorage: true,
 			packageId: 'local:client-app',
 		})
-		const kody = await startLocalKody({ manifest, packageAppPort: port })
+		let kody: LocalKody | undefined
+		let server: PackageAppDevServer | undefined
 		try {
-			const server = await startPackageAppDev({
+			const started = await startLocalKodyPackageAppDev({
 				manifest,
-				localKody: createLocalKodyUpstream({ kody, manifest }),
-				token: auth.token,
-				apiUrl: auth.apiUrl,
-				target: 'mock',
-				port,
-				debounceMs: 20,
+				serverOptions: ({ localKody, port }) => ({
+					manifest,
+					localKody,
+					token: auth.token,
+					apiUrl: auth.apiUrl,
+					target: 'mock',
+					port,
+					debounceMs: 20,
+				}),
 			})
-			try {
-				const host = new URL(server.hostedUrl).host
-				const fetchClient = async () => {
-					const page = await get(server.localUrl, host)
-					assert.equal(page.status, 200, page.body)
-					const clientModuleUrl = new URL(page.body)
-					assert.equal(clientModuleUrl.origin, server.hostedUrl)
-					return get(
-						new URL(clientModuleUrl.pathname, server.localUrl).href,
-						host,
-					)
-				}
-				const client = await fetchClient()
-				assert.equal(client.status, 200, client.body)
-				assert.match(client.contentType, /^text\/javascript/)
-				assert.match(client.body, /dataset\.client = "v1"/)
-
-				await writeTree(appRoot, {
-					'src/client.js': "document.body.dataset.client = 'v2'\n",
-				})
-				await waitFor(
-					async () => {
-						const next = await fetchClient()
-						return next.status === 200 && next.body.includes('"v2"')
-							? next
-							: undefined
-					},
-					'the edited client to be served at the new clientModuleUrl',
-					60_000,
-				)
-
-				const version = await get(
-					new URL('/_assets/__version.json', server.localUrl).href,
+			kody = started.kody
+			server = started.server
+			const host = new URL(server.hostedUrl).host
+			const fetchClient = async () => {
+				const page = await get(server!.localUrl, host)
+				assert.equal(page.status, 200, page.body)
+				const clientModuleUrl = new URL(page.body)
+				assert.equal(clientModuleUrl.origin, server!.hostedUrl)
+				return get(
+					new URL(clientModuleUrl.pathname, server!.localUrl).href,
 					host,
 				)
-				assert.equal(version.status, 200, version.body)
-				assert.equal(
-					JSON.parse(version.body).clientModuleUrl,
-					(await get(server.localUrl, host)).body,
-				)
-
-				const logo = await getBytes(
-					new URL('/_assets/logo.png', server.localUrl).href,
-					host,
-				)
-				assert.equal(logo.status, 200)
-				assert.deepEqual(logo.body, png)
-
-				const cssUrl = new URL('/_assets/app.css', server.localUrl).href
-				const css = await get(cssUrl, host)
-				assert.equal(css.body, 'body { color: red; }\n')
-				assert.equal(css.cacheControl, 'no-store')
-				await writeTree(appRoot, {
-					'public/app.css': 'body { color: blue; }\n',
-				})
-				await waitFor(
-					async () => {
-						const next = await get(cssUrl, host)
-						return next.body === 'body { color: blue; }\n' ? next : undefined
-					},
-					'the edited asset to reach /_assets/',
-					60_000,
-				)
-			} finally {
-				await server.close()
 			}
+			const client = await fetchClient()
+			assert.equal(client.status, 200, client.body)
+			assert.match(client.contentType, /^text\/javascript/)
+			assert.match(client.body, /dataset\.client = "v1"/)
+
+			await writeTree(appRoot, {
+				'src/client.js': "document.body.dataset.client = 'v2'\n",
+			})
+			await waitFor(
+				async () => {
+					const next = await fetchClient()
+					return next.status === 200 && next.body.includes('"v2"')
+						? next
+						: undefined
+				},
+				'the edited client to be served at the new clientModuleUrl',
+				60_000,
+			)
+
+			const version = await get(
+				new URL('/_assets/__version.json', server.localUrl).href,
+				host,
+			)
+			assert.equal(version.status, 200, version.body)
+			assert.equal(
+				JSON.parse(version.body).clientModuleUrl,
+				(await get(server.localUrl, host)).body,
+			)
+
+			const logo = await getBytes(
+				new URL('/_assets/logo.png', server.localUrl).href,
+				host,
+			)
+			assert.equal(logo.status, 200)
+			assert.deepEqual(logo.body, png)
+
+			const cssUrl = new URL('/_assets/app.css', server.localUrl).href
+			const css = await get(cssUrl, host)
+			assert.equal(css.body, 'body { color: red; }\n')
+			assert.equal(css.cacheControl, 'no-store')
+			await writeTree(appRoot, {
+				'public/app.css': 'body { color: blue; }\n',
+			})
+			await waitFor(
+				async () => {
+					const next = await get(cssUrl, host)
+					return next.body === 'body { color: blue; }\n' ? next : undefined
+				},
+				'the edited asset to reach /_assets/',
+				60_000,
+			)
 		} finally {
-			await kody.close()
+			await server?.close()
+			await kody?.close()
 			await auth.closeMock?.()
 			if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
 			else process.env.KODY_CACHE_DIR = previousCache
