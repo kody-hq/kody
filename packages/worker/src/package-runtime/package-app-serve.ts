@@ -1815,6 +1815,7 @@ async function servePackageAppRequestWithId(input: {
 							id: savedPackage.id,
 							kodyId: savedPackage.kodyId,
 							sourceId: savedPackage.sourceId,
+							assetsDigest: packageManifest.source.assets_manifest_digest,
 							publishedCommit: packageManifest.source.published_commit,
 							manifestPath: packageManifest.source.manifest_path,
 							sourceRoot: packageManifest.source.source_root,

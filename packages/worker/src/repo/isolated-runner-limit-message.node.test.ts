@@ -9,10 +9,20 @@ import {
 } from './isolated-runner-limit-message.ts'
 import { authoringChecksResourceLimitMessage } from './isolated-check-phases.ts'
 
-test('every compute-limit message names the local and execution-context publish path', () => {
+test('source limits do not suggest switching builders', () => {
+	for (const step of [
+		'clone',
+		'lint',
+		'source-walk',
+		'package-checks',
+	] as const)
+		expect(repoCheckStepResourceLimitAdvice(step)).not.toContain(
+			'--build local',
+		)
+})
+test('bundle and typecheck limits name the local and execution-context publish path', () => {
 	for (const message of [
 		repoCheckStepResourceLimitAdvice(null),
-		repoCheckStepResourceLimitAdvice('lint'),
 		repoCheckStepResourceLimitAdvice('bundle'),
 		publishComputeLimitMessage('typecheck'),
 		externalPublishResourceLimitMessage('rebuild'),

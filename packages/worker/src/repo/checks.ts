@@ -1821,6 +1821,7 @@ export async function runRepoChecks(input: {
 	 * server verifies the tree by file hash). Typecheck is a quality gate,
 	 * not a security one, so the worker skips its heavy language service.
 	 */
+	externalAssetDirectory?: string
 	typecheckRanOffWorker?: boolean
 	/**
 	 * Publish and `repoRunChecks` require non-empty root README.md +
@@ -2047,7 +2048,10 @@ export async function runRepoChecks(input: {
 	// heavy phases so a misconfigured manifest fails fast with one message.
 	const packageAppSurfaceChecks = [
 		validatePackageAppAssetsDirectory({
-			assetsDirectory: getPackageAppAssetsDirectory(manifest),
+			assetsDirectory:
+				getPackageAppAssetsDirectory(manifest) === input.externalAssetDirectory
+					? null
+					: getPackageAppAssetsDirectory(manifest),
 			sourceFiles,
 			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
 		}),

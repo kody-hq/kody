@@ -356,6 +356,7 @@ export type PublishWorkChecksInput = {
 	 */
 	mode: 'authoring' | 'session'
 	deferBundleCheckToRebuild?: boolean
+	externalAssetDirectory?: string
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
 
@@ -560,6 +561,7 @@ export function createInlinePublishHeavyWork(input: {
 			const phaseTimings: PublishPhaseTimings = {}
 			const common = {
 				workspace,
+				externalAssetDirectory: checksInput.externalAssetDirectory,
 				manifestPath: checksInput.manifestPath,
 				sourceRoot: checksInput.sourceRoot,
 				env,

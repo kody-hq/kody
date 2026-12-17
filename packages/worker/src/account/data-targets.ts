@@ -618,7 +618,7 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 	{
 		kind: 'user_columns',
 		table: 'package_app_served_commits',
-		columns: ['owner_user_id'],
+		columns: ['org_id'],
 		includeInExport: false,
 		surface: 'package_app_served_commits',
 		reason:

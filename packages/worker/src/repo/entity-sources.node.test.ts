@@ -57,6 +57,7 @@ function entitySourcesSqlite() {
 			entity_id TEXT NOT NULL,
 			repo_id TEXT NOT NULL,
 			published_commit TEXT,
+ assets_manifest_digest TEXT, pending_assets_digest TEXT,
 			indexed_commit TEXT,
 			manifest_path TEXT NOT NULL,
 			source_root TEXT NOT NULL,
@@ -267,7 +268,11 @@ test('deleting a source removes failed reuse payloads but preserves referenced b
 test('external reconcile selects token-pending packages and the daily backstop covers the fleet', async () => {
 	const sqlite = entitySourcesSqlite()
 	sqlite.exec(`
-		INSERT INTO entity_sources VALUES
+		INSERT INTO entity_sources (
+ id,user_id,entity_kind,entity_id,repo_id,published_commit,indexed_commit,
+ manifest_path,source_root,last_external_check_at,external_check_until,deleted_at,
+ created_at,updated_at,publish_attempt_seq,published_attempt
+ ) VALUES
 			(
 				'dormant', 'user-1', 'package', 'package-1', 'repo-1',
 				'commit-1', NULL, 'package.json', '/', NULL, NULL, NULL,
@@ -647,7 +652,11 @@ test('listEntitySourcesByIds batches ids into IN queries and skips missing rows'
 	for (const id of ['source-a', 'source-b', 'source-c']) {
 		sqlite
 			.prepare(
-				`INSERT INTO entity_sources VALUES
+				`INSERT INTO entity_sources (
+ id,user_id,entity_kind,entity_id,repo_id,published_commit,indexed_commit,
+ manifest_path,source_root,last_external_check_at,external_check_until,deleted_at,
+ created_at,updated_at,publish_attempt_seq,published_attempt
+ ) VALUES
 					(?, 'user-1', 'package', ?, ?, 'commit-1', NULL,
 					'package.json', '/', NULL, NULL, NULL,
 					'2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z',
@@ -687,7 +696,11 @@ test('listEntitySourcesByIdsForUser scopes by user_id and skips other users', as
 	const sqlite = entitySourcesSqlite()
 	sqlite
 		.prepare(
-			`INSERT INTO entity_sources VALUES
+			`INSERT INTO entity_sources (
+ id,user_id,entity_kind,entity_id,repo_id,published_commit,indexed_commit,
+ manifest_path,source_root,last_external_check_at,external_check_until,deleted_at,
+ created_at,updated_at,publish_attempt_seq,published_attempt
+ ) VALUES
 				('source-mine', 'user-1', 'package', 'package-mine', 'repo-mine',
 				'commit-1', NULL, 'package.json', '/', NULL, NULL, NULL,
 				'2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z',
@@ -696,7 +709,11 @@ test('listEntitySourcesByIdsForUser scopes by user_id and skips other users', as
 		.run()
 	sqlite
 		.prepare(
-			`INSERT INTO entity_sources VALUES
+			`INSERT INTO entity_sources (
+ id,user_id,entity_kind,entity_id,repo_id,published_commit,indexed_commit,
+ manifest_path,source_root,last_external_check_at,external_check_until,deleted_at,
+ created_at,updated_at,publish_attempt_seq,published_attempt
+ ) VALUES
 				('source-theirs', 'user-2', 'package', 'package-theirs', 'repo-theirs',
 				'commit-1', NULL, 'package.json', '/', NULL, NULL, NULL,
 				'2026-09-10T00:00:00.000Z', '2026-09-10T00:00:00.000Z',

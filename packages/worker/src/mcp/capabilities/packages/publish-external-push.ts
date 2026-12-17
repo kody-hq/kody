@@ -149,6 +149,17 @@ const publishBuildRoutingInputSchema = z.object({
 type PublishBuildCloudRouting = z.infer<typeof publishBuildRoutingInputSchema>
 
 const inputSchema = z.object({
+	assets_build_id: z
+		.string()
+		.regex(/^pb_[a-f0-9]{24}$/)
+		.optional(),
+	assets_manifest_digest: z
+		.string()
+		.regex(/^[a-f0-9]{64}$/)
+		.optional()
+		.describe(
+			'Restore a previously served private asset manifest for this package.',
+		),
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
 	name: z.string().min(1).optional().describe(packageNameLookupDescription),
 	kody_id: packageKodyIdOptionalInput(),
@@ -1103,6 +1114,8 @@ export type ExternalPublishSemanticInput = {
 	newCommit: string
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
+	assetsDigest?: string
+	previousAssetsDigest?: string | null
 	publishBuildId?: string
 	context?: string
 }
@@ -1130,6 +1143,7 @@ export function buildExternalPublishIdempotencyParts(
 }
 
 async function runExternalPublishAttempt(input: {
+	assetsDigest?: string
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
@@ -1205,6 +1219,7 @@ async function runExternalPublishAttempt(input: {
 						sessionId,
 						sourceId: input.source.id,
 						userId: input.ownerUserId,
+						assetsDigest: input.assetsDigest,
 						newCommit: input.newCommit,
 						expectedHead: input.newCommit,
 						allowForce: input.allowForce,
@@ -1233,10 +1248,12 @@ async function runExternalPublishAttempt(input: {
 				// the durable step may have advanced the tip after this
 				// request's baseline. Agents use already_published to skip
 				// dependent republishes — only a true pre-request no-op qualifies.
-				const tipMoved = publishTipMovedRelativeToBaseline({
-					baselinePublishedCommit: input.baselinePublishedCommit,
-					publishedCommit,
-				})
+				const tipMoved =
+					result.assets_promoted ||
+					publishTipMovedRelativeToBaseline({
+						baselinePublishedCommit: input.baselinePublishedCommit,
+						publishedCommit,
+					})
 				const forceRebuild = result.force_artifact_rebuild === true
 				await reportCapabilityProgress(input.reportProgress, {
 					progress: maxAttempts + 1,
@@ -1259,6 +1276,8 @@ async function runExternalPublishAttempt(input: {
 						},
 						async () => {
 							try {
+								if (result.assets_promoted)
+									return { ok: true as const, rebuiltTargetCount: 0 }
 								const rebuild =
 									await rebuildPublishedPackageArtifactsViaRepoSession({
 										env: input.env,
@@ -1815,7 +1834,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'package:write',
 		description:
-			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
+			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Private apps reuse existing external assets. For new generated files run kody package publish on the machine with the ignored directory. Pass assets_manifest_digest to restore a retained release. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
 		keywords: ['package', 'publish', 'git', 'artifacts', 'external', 'push'],
 		readOnly: false,
 		idempotent: true,
@@ -1921,8 +1940,52 @@ export const publishExternalPushCapability = defineDomainCapability(
 			// A dispatch never builds: the durable run routes its own build, so
 			// this call returns its workflow id without waiting on a context.
 			const publishBuildId = args.publish_build_id
+			let assetsDigest = args.assets_manifest_digest
+			if (args.assets_build_id) {
+				const sealed = await ctx.env.APP_DB.prepare(
+					'SELECT assets_digest FROM publish_builds WHERE id=? AND package_id=? AND owner_user_id=? AND requester_user_id=? AND commit_sha=? AND assets_sealed=1 AND expires_at>?',
+				)
+					.bind(
+						args.assets_build_id,
+						packageId,
+						userId,
+						publishRequesterPersonId(ctx.callerContext),
+						newCommit,
+						new Date().toISOString(),
+					)
+					.first<{ assets_digest: string }>()
+				if (!sealed)
+					throw new McpCallerError(
+						'Asset ticket expired or HEAD changed. Run kody package publish again.',
+					)
+				assetsDigest = sealed.assets_digest
+			} else if (assetsDigest) {
+				if (
+					!(await ctx.env.APP_DB.prepare(
+						'SELECT 1 FROM package_app_served_commits WHERE package_id=? AND org_id=? AND assets_manifest_digest=?',
+					)
+						.bind(packageId, userId, assetsDigest)
+						.first())
+				)
+					throw new McpCallerError(
+						'Choose a retained asset digest from this package.',
+					)
+			} else if (
+				source.assets_manifest_digest &&
+				newCommit !== source.published_commit
+			) {
+				assetsDigest =
+					(
+						await ctx.env.APP_DB.prepare(
+							'SELECT assets_manifest_digest FROM package_app_served_commits WHERE package_id=? AND org_id=? AND published_commit=? ORDER BY served_at DESC LIMIT 1',
+						)
+							.bind(packageId, userId, newCommit)
+							.first<{ assets_manifest_digest: string }>()
+					)?.assets_manifest_digest || source.assets_manifest_digest
+			}
 
 			const publishInput = {
+				assetsDigest,
 				env: ctx.env,
 				baseUrl: ctx.callerContext.baseUrl,
 				ownerUserId: owner.ownerUserId,
@@ -1976,6 +2039,12 @@ export const publishExternalPushCapability = defineDomainCapability(
 			}
 
 			const semanticInput = {
+				...(assetsDigest
+					? {
+							assetsDigest,
+							previousAssetsDigest: source.assets_manifest_digest ?? null,
+						}
+					: {}),
 				ownerUserId: owner.ownerUserId,
 				packageId,
 				newCommit,
@@ -1985,6 +2054,11 @@ export const publishExternalPushCapability = defineDomainCapability(
 				...(args.context ? { context: args.context } : {}),
 			} satisfies ExternalPublishSemanticInput
 			const durableParams = {
+				...(args.assets_build_id
+					? { assets_build_id: args.assets_build_id }
+					: assetsDigest
+						? { assets_manifest_digest: assetsDigest }
+						: {}),
 				...(args.package_id ? { package_id: args.package_id } : {}),
 				...(nameInput
 					? { name: nameInput }

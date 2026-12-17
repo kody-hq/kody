@@ -23,6 +23,7 @@ export const entitySourceRowSchema = z.object({
 	 * Last published commit whose every bundle artifact target is saved.
 	 * Runtime readers serve this commit; see `toServingSourceView`.
 	 */
+	assets_manifest_digest: z.string().nullable().optional(),
 	serving_commit: z.string().nullable().optional(),
 	/**
 	 * A published commit whose build is complete but that waits for its
@@ -306,6 +307,7 @@ export type RepoSessionPublishResult =
 export type RepoExternalPublishResult =
 	| {
 			status: 'already_published'
+			assets_promoted?: boolean
 			published_commit: string | null
 			/**
 			 * True when already_published rewrote a missing or mismatched source

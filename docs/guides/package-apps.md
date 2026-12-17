@@ -1796,6 +1796,16 @@ scope, so link to slash-terminated paths. Precache other assets by
 Checked-in browser `.js` served by the handler with an explicit `Content-Type`
 is also valid.
 
+## Generated private assets
+
+Point `kody.app.assets` at the generated directory, for example
+`{"directory":"./dist","immutable":["assets"]}`. Use an immutable prefix only
+when filenames change with the bytes. Keep source art and generators wherever
+you build. See
+[publishing generated assets](./publish-large-packages.md#private-app-assets-outside-git)
+for migration, retries and rollback. Local development reads the directory
+directly. Hosted apps use the same `packageContext.assetBasePath`.
+
 ## Static asset caching and rollbacks
 
 ### Cache headers and edge caching
