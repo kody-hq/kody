@@ -2,7 +2,10 @@ import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placem
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { mockNeeds } from '#worker/test-support/credential-client-fixtures.ts'
+import {
+	mockPackageNeeds,
+	savedPackage,
+} from './fetch-gateway-package-fixtures.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -29,7 +32,6 @@ import {
 } from '#worker/test-support/org-binding-query.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as packageRepo from '#worker/package-registry/repo.ts'
-import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import * as integrationCredentials from '#worker/integrations/credentials.ts'
 import * as integrationPackageAccess from '#worker/integrations/package-access.ts'
 import * as integrationService from '#worker/integrations/service.ts'
@@ -141,42 +143,6 @@ function packageRunProps(
 		},
 		...extra,
 	}
-}
-
-function savedPackage(
-	id: string,
-	kodyId: string,
-	{ userId = 'user-123', owner = 'user', sourceId = 'source-1' } = {},
-): SavedPackageRecord {
-	return {
-		id,
-		userId: ownerIdFromStored(userId),
-		kodyId,
-		name: `@${owner}/${kodyId}`,
-		description: '',
-		tags: [],
-		searchText: null,
-		hasApp: false,
-		hasSkills: false,
-		hidden: false,
-		isPrivate: false,
-		isInternetVisible: false,
-		lockedAt: null,
-		sourceId,
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
-	}
-}
-
-function mockPackageNeeds(
-	ids: Array<string>,
-	needs: Parameters<typeof mockNeeds>[0],
-) {
-	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockImplementation(
-		async (_db, id) =>
-			ids.includes(id) ? savedPackage(id, 'example-package') : null,
-	)
-	mockNeeds(needs)
 }
 
 function communityFork(forkedPackageId: string, targetKodyId: string) {
