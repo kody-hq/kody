@@ -46,3 +46,22 @@ test('the agent picker works while connection badges are loading', async ({
 		page.getByRole('heading', { name: /connect cursor/i }),
 	).toBeVisible()
 })
+
+test('Agents copies an MCP URL for the org on the page', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const user = await seedE2eUser()
+	await login({ ...user, mode: 'login' })
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+	await page.goto(`/@${user.username}/-/agents`)
+	await waitForClientHydration(page)
+	await page.getByRole('button', { name: 'Copy MCP URL' }).click()
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Copied' }),
+	).toHaveCount(1)
+	const url = new URL(await page.evaluate(() => navigator.clipboard.readText()))
+	expect(url.pathname).toBe('/mcp')
+	expect(url.searchParams.get('org')).toBe(user.username)
+})

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { surfaceCardCss } from '#universal/styles/surface.ts'
@@ -253,6 +254,10 @@ export function AccountActivityPage({
 		summaryTotal: summary?.total ?? 0,
 	})
 
+	const reviewPrompt = orgScopedAgentPrompt(
+		activityErrorReviewPrompt,
+		pageQueryInput.orgSlug,
+	)
 	return (
 		<AccountManagementShell
 			layout="list"
@@ -282,10 +287,10 @@ export function AccountActivityPage({
 						lineHeight: 1.5,
 					}}
 				>
-					{activityErrorReviewPrompt}
+					{reviewPrompt}
 				</blockquote>
 				<CopyTextButton
-					value={activityErrorReviewPrompt}
+					value={reviewPrompt}
 					idleLabel="Copy prompt"
 					variant="ghost"
 					size="sm"

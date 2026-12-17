@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { Select } from '../components/input.tsx'
 import { useQueryClient } from '@tanstack/react-query'
@@ -240,12 +241,15 @@ export function usePackageMappingEditor(
 					</p>
 				))}
 				<CopyTextButton
-					value={mappingSaveAgentPrompt({
-						pageUrl,
-						needKey: input.need.key,
-						target: input.target,
-						message: state.messages.map((message) => message.text).join(' '),
-					})}
+					value={orgScopedAgentPrompt(
+						mappingSaveAgentPrompt({
+							pageUrl,
+							needKey: input.need.key,
+							target: input.target,
+							message: state.messages.map((message) => message.text).join(' '),
+						}),
+						options.readPage().orgSlug,
+					)}
 					idleLabel="Copy prompt for your agent"
 					variant="ghost"
 					size="sm"

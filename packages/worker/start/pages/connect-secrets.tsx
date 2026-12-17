@@ -64,6 +64,7 @@ export function ConnectSecretsRoute({
 	const invalidatePages = usePageInvalidation(mutationResources)
 	const { pageLocation } = useMatchedPageScope()
 	const href = pageLocation.pathname + pageLocation.searchStr
+	const { orgSlug } = connectSecretsHrefInput(href)
 	const data = initialData
 	const queryClient = useQueryClient()
 	const { actorKey } = useRouteContext({ from: '__root__' })
@@ -263,7 +264,7 @@ export function ConnectSecretsRoute({
 							activity:
 								'Allowing secret hosts from a /connect/secrets approval link.',
 							errorMessage: approvalError,
-							ids: { path: '/connect/secrets' },
+							ids: { path: '/connect/secrets', orgSlug },
 						})}
 					/>
 				</section>
@@ -278,7 +279,7 @@ export function ConnectSecretsRoute({
 								activity:
 									'Allowing secret hosts from a /connect/secrets approval link.',
 								errorMessage: message,
-								ids: { path: '/connect/secrets' },
+								ids: { path: '/connect/secrets', orgSlug },
 							})}
 						/>
 					)}

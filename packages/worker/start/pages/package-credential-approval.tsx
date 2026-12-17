@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { useParams } from '@tanstack/react-router'
@@ -369,12 +370,15 @@ export function PackageCredentialApprovalRoute({
 						{snapshot.error?.message ?? 'Kody could not load this approval.'}
 					</p>
 					<CopyTextButton
-						value={credentialApprovalAgentPrompt({
-							pageUrl,
-							problems: [
-								snapshot.error?.message ?? 'The approval did not load.',
-							],
-						})}
+						value={orgScopedAgentPrompt(
+							credentialApprovalAgentPrompt({
+								pageUrl,
+								problems: [
+									snapshot.error?.message ?? 'The approval did not load.',
+								],
+							}),
+							path?.username,
+						)}
 						idleLabel="Copy prompt for your agent"
 					/>
 				</section>
@@ -529,10 +533,13 @@ export function PackageCredentialApprovalRoute({
 					) : null}
 					{promptProblems.length > 0 ? (
 						<CopyTextButton
-							value={credentialApprovalAgentPrompt({
-								pageUrl,
-								problems: promptProblems,
-							})}
+							value={orgScopedAgentPrompt(
+								credentialApprovalAgentPrompt({
+									pageUrl,
+									problems: promptProblems,
+								}),
+								path?.username,
+							)}
 							idleLabel="Copy prompt for your agent"
 						/>
 					) : null}

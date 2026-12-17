@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import { Button } from '../components/button.tsx'
 import {
 	approvePackagePublish,
@@ -232,6 +233,7 @@ export function AccountPackageApprovePublishRoute({
 							errorMessage: message,
 							ids: {
 								packageName: payload?.package.name,
+								orgSlug: parseListingOwnerUsername(payload?.package.name ?? ''),
 								packageKodyId: payload?.package.kodyId,
 								path: currentHref,
 							},

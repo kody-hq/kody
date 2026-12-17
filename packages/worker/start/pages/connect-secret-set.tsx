@@ -58,10 +58,10 @@ export function ConnectSecretSetRoute({
 	currentHref: string
 }) {
 	const client = useQueryClient()
-	const options = connectSecretSetQuery(
-		actorKey,
-		connectSecretsInput(new URL(currentHref, 'https://kody.local').search),
+	const pageInput = connectSecretsInput(
+		new URL(currentHref, 'https://kody.local').search,
 	)
+	const options = connectSecretSetQuery(actorKey, pageInput)
 	const {
 		data: { payload: data },
 	} = usePageQuery(options)
@@ -221,7 +221,7 @@ export function ConnectSecretSetRoute({
 							activity:
 								'Setting a secret value from a /connect/secret-set setup link.',
 							errorMessage: setupError,
-							ids: { path: '/connect/secret-set' },
+							ids: { path: '/connect/secret-set', orgSlug: pageInput.orgSlug },
 						})}
 					/>
 				</section>
@@ -241,7 +241,10 @@ export function ConnectSecretSetRoute({
 								activity:
 									'Setting a secret value from a /connect/secret-set setup link.',
 								errorMessage: message,
-								ids: { path: '/connect/secret-set' },
+								ids: {
+									path: '/connect/secret-set',
+									orgSlug: pageInput.orgSlug,
+								},
 							})}
 						/>
 					)}

@@ -911,10 +911,14 @@ export function ConnectOauthRoute({
 							statusMessage,
 							currentStep,
 							provider: requestedProvider,
+							orgSlug: flowOrg ?? destinationOrg,
 							includePrompt: !(requestedProvider && hasConfigError),
 						})}
 						{requestedProvider && hasConfigError
-							? renderIncompleteConfig(requestedProvider)
+							? renderIncompleteConfig(
+									requestedProvider,
+									flowOrg ?? destinationOrg,
+								)
 							: isConnectOauthCallbackUrl(
 										new URL(currentHref, 'https://kody.local'),
 								  ) && statusTone !== 'error'
@@ -968,6 +972,7 @@ export function ConnectOauthRoute({
 				currentStep,
 				provider: currentConfig.provider,
 				connectionName: currentConfig.providerKey,
+				orgSlug: flowOrg ?? destinationOrg,
 			})}
 			{currentStep === 'connect' &&
 			initialData.pinnedConnect &&
@@ -1082,7 +1087,7 @@ export function ConnectOauthRoute({
 							void handleConnect()
 						},
 						onToggleScope: toggleRequestedScope,
-						orgSlug: flowOrg,
+						orgSlug: flowOrg ?? destinationOrg,
 						memberConnectionName,
 						wouldReplace: wouldReplaceDifferentApp({
 							config: currentConfig,
@@ -1124,6 +1129,7 @@ export function ConnectOauthRoute({
 					{...{
 						config: currentConfig,
 						nextSteps,
+						orgSlug: flowOrg ?? destinationOrg,
 					}}
 				/>
 			) : null}

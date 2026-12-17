@@ -1,5 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
+import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import {
 	brandPersonKeyedOwner,
 	type OwnerId,
@@ -340,17 +341,15 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 	}
 	// Keep unverified callers' setup fields empty until verification succeeds.
 	const personId = brandPersonKeyedOwner(user.mcpUser.userId)
-	const [chooser, agentState] = await Promise.all([
+	const personalOrgId = personalOrgIdForPerson(user.mcpUser)
+	const [chooser, agentState, personalOrgSlug] = await Promise.all([
 		user.emailVerified
 			? pushServerTiming(serverTiming, 'listings', () =>
-					loadOnboardingChooserFields(
-						env,
-						request,
-						personalOrgIdForPerson(user.mcpUser),
-					),
+					loadOnboardingChooserFields(env, request, personalOrgId),
 				)
 			: null,
 		loadOnboardingAgentState(env, personId),
+		user.emailVerified ? readSignupOrgSlug(env.APP_DB, personalOrgId) : null,
 	])
 	const onboarding = await loadOnboardingData({
 		env,
@@ -358,13 +357,14 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 		personId,
 		agentState,
 		username: user.username,
+		personalOrgSlug,
 		emailVerified: user.emailVerified,
 		...chooser,
 	})
 	if (user.emailVerified)
 		await attachOnboardingProgress(
 			env,
-			personalOrgIdForPerson(user.mcpUser),
+			personalOrgId,
 			personId,
 			user.username,
 			onboarding,

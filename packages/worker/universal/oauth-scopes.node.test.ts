@@ -65,6 +65,7 @@ test('a member scope prompt names the exact connection and stays in personal mod
 	)
 	expect(prompt).toContain('Do not call integrationSave')
 	expect(prompt).toContain('additional scopes')
+	expect(prompt).toContain('Do this in the Kody org @example-team.')
 })
 
 test('platform scope prompt changes one built-in connection without BYO', () => {

@@ -1,3 +1,5 @@
+import { readSignupOrgSlugOrNull } from '#worker/orgs/signup-org-slug.ts'
+import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -236,6 +238,14 @@ async function loadCommunityIndexDataUncached(
 		sort,
 		category,
 		installOrg: installOwner?.orgSlug ?? null,
+		createPromptOrg:
+			query && listings.length === 0 && user
+				? (installOwner?.orgSlug ??
+					(await readSignupOrgSlugOrNull(
+						env.APP_DB,
+						personalOrgIdForPerson(user),
+					)))
+				: null,
 	}
 }
 
