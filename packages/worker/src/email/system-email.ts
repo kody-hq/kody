@@ -33,6 +33,7 @@ export { systemEmailOwnerId }
 export const transactionalSystemEmailLocals = [
 	'kody',
 	'support',
+	'team',
 	'abuse',
 	'dmca',
 	'postmaster',
@@ -54,13 +55,11 @@ export const systemEmailLocals = [
 export type SystemEmailLocal = (typeof systemEmailLocals)[number]
 
 /**
- * Inbound-only apex aliases. Mail to the alias local is stored in the
+ * Inbound apex aliases. Mail to the alias local is stored in the
  * canonical system inbox; the envelope/`To` address stays as received.
- * Aliases are never valid `sendSystemEmail` senders (keep
- * `systemEmailLocals` as the outbound allowlist).
  *
  * Keep `permanentlyReservedSystemInboundAliasLocals` in sync for every key
- * here (exact/compact permanent reserve — not substring roots).
+ * here (exact/compact permanent reserve, not substring roots).
  */
 export const systemEmailInboundAliases = {
 	team: 'support',
@@ -114,14 +113,16 @@ export function isSystemEmailLocal(
 
 /**
  * Resolve an apex inbound local to its canonical system inbox local.
- * Own locals map to themselves; inbound aliases map to their target.
+ * Aliases take precedence over outbound sender locals.
  */
 export function resolveSystemEmailInboundLocal(
 	localPart: string,
 ): SystemEmailLocal | null {
 	const normalized = localPart.trim().toLowerCase()
-	if (isSystemEmailLocal(normalized)) return normalized
-	return systemEmailInboundAliasMap.get(normalized) ?? null
+	return (
+		systemEmailInboundAliasMap.get(normalized) ??
+		(isSystemEmailLocal(normalized) ? normalized : null)
+	)
 }
 
 export async function ensureSystemEmailInbox(input: {
@@ -350,6 +351,7 @@ type SystemEmailMessageCursor = {
 async function listSystemEmailMessages(input: {
 	db: D1Database
 	before?: string
+	inboundOnly?: boolean
 	/**
 	 * Keyset cursor (last row examined in the newest-first ordering) so batches
 	 * within one prune run advance past rows skipped for blob reasons instead
@@ -360,7 +362,8 @@ async function listSystemEmailMessages(input: {
 	limit: number
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
-	const where = [`direction = 'inbound'`]
+	const where: Array<string> = []
+	if (input.inboundOnly) where.push(`direction = 'inbound'`)
 	const bindings: Array<string | number> = []
 	if (input.before) {
 		where.push(`created_at < ?`)
@@ -379,7 +382,7 @@ async function listSystemEmailMessages(input: {
 		.prepare(
 			`SELECT id, created_at
 			FROM system_email_messages
-			WHERE ${where.join(' AND ')}
+			${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
 			ORDER BY created_at DESC, id DESC
 			LIMIT ? OFFSET ?`,
 		)
@@ -592,6 +595,7 @@ export async function pruneSystemEmailRetention(input: {
 
 	const overCapMessages = await listSystemEmailMessages({
 		db: input.db,
+		inboundOnly: true,
 		offset: systemEmailLimits.maxStoredMessages,
 		limit: systemEmailLimits.pruneBatchSize,
 	})

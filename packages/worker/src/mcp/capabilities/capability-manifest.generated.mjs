@@ -32777,7 +32777,7 @@ export const capabilityManifest = {
 				{
 					"name": "adminSystemEmailSend",
 					"domain": "admin",
-					"description": "Send operator correspondence from a reserved system sender (kody@<apex> by default) to an external recipient. Admin-only and audit-logged; capped per sender per day. Mail from kody@ sets Reply-To to support@<apex> unless reply_to is provided. Use emailSend/emailReply for user mail — this sender speaks for the platform, not for a user account.",
+					"description": "Send operator correspondence from a reserved system sender such as kody@, support@, or team@, or reply in thread to a stored system inbox message using reply_to_message_id. Admin-only and audit-logged; capped per sender per day. Mail from kody@ sets Reply-To to support@<apex> unless reply_to is provided. Use emailSend/emailReply for user mail.",
 					"keywords": [
 						"admin",
 						"system email",
@@ -32802,6 +32802,7 @@ export const capabilityManifest = {
 						"type": "object",
 						"properties": {
 							"to": {
+								"description": "Recipient address, or up to 5 addresses for one message. Required for a new message; omit for a stored-message reply.",
 								"anyOf": [
 									{
 										"type": "string",
@@ -32816,10 +32817,15 @@ export const capabilityManifest = {
 											"minLength": 1
 										}
 									}
-								],
-								"description": "Recipient address, or up to 5 addresses for one message. Transactional correspondence only — this is not a mailing list."
+								]
 							},
 							"subject": {
+								"description": "Required for a new message; omit for a stored-message reply.",
+								"type": "string",
+								"minLength": 1
+							},
+							"reply_to_message_id": {
+								"description": "Stored inbound system inbox message id. Sets the reply recipient, subject, In-Reply-To, and References from that message.",
 								"type": "string",
 								"minLength": 1
 							},
@@ -32832,11 +32838,12 @@ export const capabilityManifest = {
 								"minLength": 1
 							},
 							"from_local": {
-								"description": "Reserved system sender local part. Defaults to kody, the transactional sender.",
+								"description": "Reserved system sender local part. A reply defaults to the original addressed system sender when available. Otherwise defaults to kody.",
 								"type": "string",
 								"enum": [
 									"kody",
 									"support",
+									"team",
 									"abuse",
 									"dmca",
 									"postmaster",
@@ -32862,10 +32869,6 @@ export const capabilityManifest = {
 								}
 							}
 						},
-						"required": [
-							"to",
-							"subject"
-						],
 						"additionalProperties": false
 					},
 					"outputSchema": {
@@ -32895,7 +32898,7 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminSystemEmailSendInput = {\n\t/** Recipient address, or up to 5 addresses for one message. Transactional correspondence only — this is not a mailing list. */\n\tto: string | Array<string>\n\tsubject: string\n\ttext?: string\n\thtml?: string\n\t/** Reserved system sender local part. Defaults to kody, the transactional sender. */\n\tfrom_local?: \"kody\" | \"support\" | \"abuse\" | \"dmca\" | \"postmaster\" | \"security\" | \"admin\" | \"psl\" | \"kent\"\n\t/** Optional Reply-To. Mail from kody@ defaults to support@ on the same apex; an explicit value wins. Other system senders do not default. */\n\treply_to?: string\n\t/** Optional extra MIME headers, for example List-Unsubscribe on campaign previews. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n}",
+					"inputTypeDefinition": "type AdminSystemEmailSendInput = {\n\t/** Recipient address, or up to 5 addresses for one message. Required for a new message; omit for a stored-message reply. */\n\tto?: string | Array<string>\n\t/** Required for a new message; omit for a stored-message reply. */\n\tsubject?: string\n\t/** Stored inbound system inbox message id. Sets the reply recipient, subject, In-Reply-To, and References from that message. */\n\treply_to_message_id?: string\n\ttext?: string\n\thtml?: string\n\t/** Reserved system sender local part. A reply defaults to the original addressed system sender when available. Otherwise defaults to kody. */\n\tfrom_local?: \"kody\" | \"support\" | \"team\" | \"abuse\" | \"dmca\" | \"postmaster\" | \"security\" | \"admin\" | \"psl\" | \"kent\"\n\t/** Optional Reply-To. Mail from kody@ defaults to support@ on the same apex; an explicit value wins. Other system senders do not default. */\n\treply_to?: string\n\t/** Optional extra MIME headers, for example List-Unsubscribe on campaign previews. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n}",
 					"outputTypeDefinition": "type AdminSystemEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n}"
 				},
 				{

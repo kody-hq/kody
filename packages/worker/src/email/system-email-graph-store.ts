@@ -253,7 +253,7 @@ function systemInboundDeliveryFenceBinds(fence: SystemInboundDeliveryFence) {
 	return [fence.deliveryId, fence.storageLease, systemInboundDedupeProvider]
 }
 
-type SystemInboundMessageInput = {
+type SystemEmailMessageInput = {
 	id?: string
 	inboxId?: string | null
 	threadId?: string | null
@@ -282,16 +282,26 @@ type SystemInboundMessageInput = {
 	sentAt?: string | null
 }
 
-export async function insertSystemEmailMessage(input: {
-	db: D1Database
-	inboundDeliveryFence?: SystemInboundDeliveryFence
-	message: SystemInboundMessageInput
-}) {
+export async function insertSystemEmailMessage(
+	input: {
+		db: D1Database
+		message: SystemEmailMessageInput
+	} & (
+		| {
+				direction?: 'inbound'
+				inboundDeliveryFence?: SystemInboundDeliveryFence
+		  }
+		| {
+				direction: 'outbound'
+				inboundDeliveryFence?: never
+		  }
+	),
+) {
 	await assertSystemEmailGraphAuthority(input.db)
 	const timestamp = nowIso()
 	const row = {
 		id: input.message.id ?? crypto.randomUUID(),
-		direction: 'inbound' as const,
+		direction: input.direction ?? 'inbound',
 		inbox_id: input.message.inboxId ?? null,
 		thread_id: input.message.threadId ?? null,
 		sender_identity_id: input.message.senderIdentityId ?? null,
@@ -364,9 +374,23 @@ export async function insertSystemEmailMessage(input: {
 			row.thread_id,
 			...(fence ? systemInboundDeliveryFenceBinds(fence) : []),
 		)
+	const statements = [dedicated]
+	if (row.direction === 'outbound' && row.thread_id && row.sent_at) {
+		statements.push(
+			input.db
+				.prepare(
+					`UPDATE system_email_threads
+					SET last_message_at = MAX(last_message_at, ?), updated_at = ?
+					WHERE id = ? AND EXISTS (
+						SELECT 1 FROM system_email_messages WHERE id = ?
+					)`,
+				)
+				.bind(row.sent_at, timestamp, row.thread_id, row.id),
+		)
+	}
 	const [insertResult] = await commitSystemEmailAuthorityBatch({
 		db: input.db,
-		statements: [dedicated],
+		statements,
 	})
 	if (Number(insertResult?.meta.changes ?? 0) === 0) {
 		if (fence) {
