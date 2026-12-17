@@ -89,20 +89,16 @@ export function findSoakRecordCandidates(
 }
 
 function listBaseSoakPaths(base: string): Array<string> {
-	try {
-		return git(
-			'ls-tree',
-			'-r',
-			'--name-only',
-			base,
-			'--',
-			'tools/migration-soaks',
-		)
-			.split('\n')
-			.filter(Boolean)
-	} catch {
-		return []
-	}
+	return git(
+		'ls-tree',
+		'-r',
+		'--name-only',
+		base,
+		'--',
+		'tools/migration-soaks',
+	)
+		.split('\n')
+		.filter(Boolean)
 }
 
 async function main() {
