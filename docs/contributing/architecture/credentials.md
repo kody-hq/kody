@@ -508,6 +508,11 @@ published package with zero placeholder occurrences, and a credential path or an
 explicit product exclusion for every valid use. Package migrations and deletion
 are separate from this compatibility change.
 
+A request that uses one secret as a URL path segment and a separate Key as an
+`Authorization: Bearer` token has no placeholder-free replacement. It remains in
+scope for the deletion gate: it needs a credential path or an explicit product
+exclusion before placeholders can be removed.
+
 ### Amendment 2026-10-12
 
 Kent: manifest credential need `kind` becomes **optional**.
