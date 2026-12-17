@@ -422,6 +422,7 @@ export function resolveCommand(argv: Array<string>): {
 export async function runCli(
 	argv: Array<string> = process.argv.slice(2),
 	io: {
+		stdin?: NodeJS.ReadableStream
 		stdout?: (text: string) => void
 		stderr?: (text: string) => void
 		/** Whether stdout is an interactive terminal (tests override it). */
@@ -454,6 +455,7 @@ export async function runCli(
 		try {
 			refreshGitCredentialHelperPinIfNeeded({
 				mcpUrl: process.env.KODY_MCP_URL || undefined,
+				apiUrl: process.env.KODY_API_URL || undefined,
 			})
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error)
@@ -517,12 +519,19 @@ export async function runCli(
 				parsed.values.account,
 			)
 			return await withCredentialAccount(key, () =>
-				dispatch(parsed, destination, write, writeErr, io.isTTY),
+				dispatch(parsed, destination, write, writeErr, io.isTTY, io.stdin),
 			)
 		}
 		if (parsed.values.account !== undefined)
 			throw new Error('Expected an account selector after `--account`.')
-		return await dispatch(parsed, destination, write, writeErr, io.isTTY)
+		return await dispatch(
+			parsed,
+			destination,
+			write,
+			writeErr,
+			io.isTTY,
+			io.stdin,
+		)
 	} catch (error) {
 		const redacted = redactError(error)
 		if (jsonFlag) {
@@ -589,6 +598,7 @@ async function dispatch(
 	write: (text: string) => void,
 	writeErr: (text: string) => void,
 	stdoutIsTTY?: boolean,
+	stdin?: NodeJS.ReadableStream,
 ): Promise<number> {
 	const { mcpUrl } = destination
 	const json = parsed.values.json === true
@@ -1171,14 +1181,14 @@ async function dispatch(
 				readGitCredentialStdin,
 			} = await import('./git-credential.js')
 			const action = parseGitCredentialAction(parsed.positionals)
-			const raw = await readGitCredentialStdin(process.stdin)
+			const raw = await readGitCredentialStdin(stdin ?? process.stdin)
 			const output = await handleGitCredential({
 				action,
 				request: parseGitCredentialInput(raw),
 				apiUrl: destination.apiUrl,
 				mcpUrl,
 			})
-			if (output) process.stdout.write(output)
+			if (output) write(output)
 			return 0
 		}
 		case 'whoami': {
