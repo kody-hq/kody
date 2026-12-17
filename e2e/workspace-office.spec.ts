@@ -4,7 +4,12 @@ import { basename, join } from 'node:path'
 import type { WebSocketRoute } from '@playwright/test'
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { test, expect, waitForClientHydration } from './playwright-utils.ts'
+import {
+	createRequestGate,
+	expect,
+	test,
+	waitForClientHydration,
+} from './playwright-utils.ts'
 
 test('creates a workbook from Files and reopens it', async ({
 	page,
@@ -2756,11 +2761,16 @@ test('opens workbook cell comments from the marker and from another sheet', asyn
 		cellMenu.getByRole('menuitem', { name: 'Comment', exact: true }),
 	).toBeVisible()
 	await page.keyboard.press('Escape')
+	// Escape returns focus to the menu trigger. Opening the composer
+	// sooner can send the comment to the cell as that focus returns.
+	await expect(cellMenu).toBeHidden()
+	await expect(c2).toBeFocused()
 	await c2.press('Control+Alt+m')
 	const composer = page.getByRole('combobox', {
 		name: 'New comment',
 		exact: true,
 	})
+	await expect(composer).toBeFocused()
 	await composer.fill('Check the workbook total.')
 	await composer.press('ControlOrMeta+Enter')
 	// The draft textarea also contains this text until the server responds.
@@ -2768,6 +2778,7 @@ test('opens workbook cell comments from the marker and from another sheet', asyn
 		.getByRole('article', { name: /^Comment by / })
 		.getByText('Check the workbook total.', { exact: true })
 	await expect(message).toBeVisible()
+	await expect(c2).toHaveValue('10')
 	const close = page.getByRole('button', {
 		name: 'Close comments',
 		exact: true,
@@ -10009,12 +10020,9 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 	})
 	// The live editor replaces the preview. A draft opened in that preview
 	// would be discarded when the file session connects.
-	let connectLive!: () => void
-	const session = new Promise<void>((resolve) => {
-		connectLive = resolve
-	})
+	const session = createRequestGate()
 	await copy.routeWebSocket('**/file-session/**', async (socket) => {
-		await session
+		await session.promise
 		socket.connectToServer()
 	})
 	try {
@@ -10026,7 +10034,7 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 		await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
 		await expect(edit).toBeDisabled()
 	} finally {
-		connectLive()
+		session.resolve()
 	}
 	await expect(edit).toBeEnabled()
 	await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
