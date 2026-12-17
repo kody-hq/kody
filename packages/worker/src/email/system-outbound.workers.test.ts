@@ -578,6 +578,11 @@ test('sendSystemEmail rejects unusable senders, recipients, and bodies', async (
 	}
 })
 
+const longReplyReferences = Array.from(
+	{ length: 5 },
+	(_, index) => `<${index}.${'a'.repeat(600)}@example.com>`,
+)
+
 test.each([
 	{
 		name: 'uses Reply-To and the addressed team sender',
@@ -587,6 +592,12 @@ test.each([
 		subject: 'Re: Report',
 		to: 'replies@example.com',
 		localPart: undefined,
+		references: ['<root@example.com>', '<parent@example.com>'],
+		expectedReferences: [
+			'<root@example.com>',
+			'<parent@example.com>',
+			'<report@example.com>',
+		],
 	},
 	{
 		name: 'uses From and allows an explicit team sender without doubling Re:',
@@ -596,6 +607,27 @@ test.each([
 		subject: 'rE: Report',
 		to: 'reporter@example.com',
 		localPart: 'team',
+		references: ['<root@example.com>', '<parent@example.com>'],
+		expectedReferences: [
+			'<root@example.com>',
+			'<parent@example.com>',
+			'<report@example.com>',
+		],
+	},
+	{
+		name: 'keeps the root and most recent References under the provider limit',
+		address: 'team@kody.example.com',
+		replyTo: [],
+		originalSubject: 'Long thread',
+		subject: 'Re: Long thread',
+		to: 'reporter@example.com',
+		localPart: undefined,
+		references: ['<root@example.com>', ...longReplyReferences],
+		expectedReferences: [
+			'<root@example.com>',
+			...longReplyReferences.slice(-3),
+			'<report@example.com>',
+		],
 	},
 ] as const)('replyToSystemEmail $name', async (testCase) => {
 	await ensureEmailTestSchema(env.APP_DB)
@@ -622,7 +654,7 @@ test.each([
 			replyToAddresses: [...testCase.replyTo],
 			subject: testCase.originalSubject,
 			messageIdHeader: '<report@example.com>',
-			references: ['<root@example.com>', '<parent@example.com>'],
+			references: [...testCase.references],
 			processingStatus: 'stored',
 		},
 	})
@@ -677,8 +709,7 @@ test.each([
 			subject: testCase.subject,
 			headers: {
 				'In-Reply-To': '<report@example.com>',
-				References:
-					'<root@example.com> <parent@example.com> <report@example.com>',
+				References: testCase.expectedReferences.join(' '),
 			},
 		}),
 	])
@@ -698,11 +729,7 @@ test.each([
 			subject: testCase.subject,
 			messageIdHeader: providerMessageId,
 			inReplyToHeader: '<report@example.com>',
-			references: [
-				'<root@example.com>',
-				'<parent@example.com>',
-				'<report@example.com>',
-			],
+			references: testCase.expectedReferences,
 			textBody: input.text,
 			processingStatus: 'sent',
 			sentAt: now.toISOString(),

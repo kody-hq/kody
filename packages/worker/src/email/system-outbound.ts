@@ -1,5 +1,6 @@
 import { resolveTransactionalSenderReplyTo } from '@kody-internal/shared/transactional-sender-reply-to.ts'
 import {
+	cloudflareCustomHeaderMaxValueBytes,
 	cloudflareCustomHeaderProblem,
 	cloudflareRequestRejectionMessage,
 	sendCloudflareEmail,
@@ -197,6 +198,33 @@ export async function sendSystemEmail(
 	}
 }
 
+function systemReplyReferences(values: Array<unknown>, parent: string) {
+	const prior = [
+		...new Set(
+			values.filter(
+				(value): value is string =>
+					typeof value === 'string' && value !== parent,
+			),
+		),
+	]
+	const encoder = new TextEncoder()
+	const references = [parent]
+	let bytes = encoder.encode(parent).byteLength
+	const root = prior[0]
+	if (!root) return references
+	const rootBytes = encoder.encode(root).byteLength + 1
+	const keepRoot = bytes + rootBytes <= cloudflareCustomHeaderMaxValueBytes
+	if (keepRoot) bytes += rootBytes
+	for (let index = prior.length - 1; index > 0; index--) {
+		const reference = prior[index]!
+		bytes += encoder.encode(reference).byteLength + 1
+		if (bytes > cloudflareCustomHeaderMaxValueBytes) break
+		references.push(reference)
+	}
+	if (keepRoot) references.push(root)
+	return references.reverse()
+}
+
 export async function replyToSystemEmail(
 	input: Omit<
 		SystemEmailInput,
@@ -247,15 +275,10 @@ export async function replyToSystemEmail(
 	const subject = /^re:/iu.test(originalSubject)
 		? originalSubject
 		: `Re: ${originalSubject}`
-	const references = [
-		...new Set([
-			...original.references.filter(
-				(value): value is string =>
-					typeof value === 'string' && value !== original.messageIdHeader,
-			),
-			original.messageIdHeader,
-		]),
-	]
+	const references = systemReplyReferences(
+		original.references,
+		original.messageIdHeader,
+	)
 	const headers = {
 		...input.headers,
 		'In-Reply-To': original.messageIdHeader,
