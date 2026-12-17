@@ -1,9 +1,13 @@
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
+import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { getStaticPackageDependentsSummary } from '#worker/package-runtime/static-package-dependents.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 import {
+	buildPublishedSourceManifestSnapshotKvKey,
+	buildPublishedSourceSnapshotKvKey,
 	readPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -265,4 +269,125 @@ test('static dependent summary runs JSON dependency queries against D1', async (
 			bundled_dependency_commit: null,
 		}),
 	)
+})
+
+test('publish notices use the transferred manifest and still warn for stale readers on legacy snapshots', async () => {
+	await ensurePublishedBundleArtifactDependencySchema()
+	const sourceId = crypto.randomUUID()
+	const userId = crypto.randomUUID()
+	const transferId = crypto.randomUUID()
+	const identity = { sourceId, publishedCommit: 'previous' }
+	const source = {
+		id: sourceId,
+		user_id: userId,
+		published_commit: identity.publishedCommit,
+		manifest_path: 'app/package.json',
+		source_root: 'app',
+		entity_kind: 'package',
+	} as EntitySourceRow
+	const dependent = {
+		userId,
+		sourceId: crypto.randomUUID(),
+		publishedCommit: 'live',
+	}
+	await insertPackage({
+		...dependent,
+		packageId: crypto.randomUUID(),
+		kodyId: 'reader',
+		name: '@test/reader',
+	})
+	await insertArtifact({
+		...dependent,
+		artifactName: 'main',
+		entryPoint: 'index.ts',
+		dependencies: [{ sourceId, packageName: '@test/app', kodyId: 'app' }],
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: { 'app/package.json': '{}' },
+	})
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		transfer: { id: transferId, createdAt: new Date().toISOString() },
+		files: {
+			'app/package.json': JSON.stringify({
+				kody: { secretMounts: { alerts: {}, billing: {} } },
+			}),
+			'app/asset.bin': '\0'.repeat(800_000),
+		},
+	})
+	await runSql(
+		`INSERT INTO org_transfer_staging
+		(transfer_id, source_owner_id, target_owner_id, fingerprint, storage_ids_json, expires_at_ms, state, committed_at_ms)
+		VALUES (?, 'from', ?, 'fingerprint', '[]', 1000, 'committed', 1)`,
+		transferId,
+		userId,
+	)
+	await runSql(
+		'INSERT INTO org_transfer_artifact_publications VALUES (?, ?, ?)',
+		sourceId,
+		identity.publishedCommit,
+		transferId,
+	)
+	const manifestKey = transferArtifactKey(
+		buildPublishedSourceManifestSnapshotKvKey(identity),
+		transferId,
+	)
+	const snapshotKey = transferArtifactKey(
+		buildPublishedSourceSnapshotKvKey(identity),
+		transferId,
+	)
+	const kv = env.BUNDLE_ARTIFACTS_KV
+	const reads: Array<string> = []
+	const notice = () =>
+		loadSecretMountCompatNotice({
+			env: {
+				APP_DB: env.APP_DB,
+				BUNDLE_ARTIFACTS_KV: {
+					get(key: string, type: 'json') {
+						reads.push(key)
+						return kv.get(key, type)
+					},
+				},
+			} as unknown as Env,
+			userId,
+			sourceId,
+			previousCommit: identity.publishedCommit,
+			nextCommit: 'next',
+			nextFiles: { 'package.json': '{}' },
+		})
+	const expected = await notice()
+	expect(expected).toContain('removes secret mount alerts, billing')
+	expect(expected).toContain('@test/reader')
+	expect(reads).toEqual([manifestKey])
+	const mini = await kv.get<Record<string, unknown>>(manifestKey, 'json')
+	// A valid object with no mounts is conclusive. Damaged declarations are not.
+	await kv.put(
+		manifestKey,
+		JSON.stringify({ ...mini, manifestContent: '{"name":"@test/app"}' }),
+	)
+	reads.length = 0
+	await expect(notice()).resolves.toBeNull()
+	expect(reads).toEqual([manifestKey])
+
+	for (const invalid of [
+		{ ...mini, manifestContent: '{' },
+		{ ...mini, manifestContent: 'null' },
+		{ ...mini, manifestContent: null },
+		{ ...mini, manifestContent: '[]' },
+		{ ...mini, manifestContent: '"wrong"' },
+		{ ...mini, version: -1, manifestContent: '{}' },
+		{ ...mini, publishedCommit: 'other', manifestContent: '{}' },
+		'unreadable',
+		null,
+	]) {
+		if (invalid === 'unreadable') await kv.put(manifestKey, '{')
+		else if (invalid) await kv.put(manifestKey, JSON.stringify(invalid))
+		else await kv.delete(manifestKey)
+		reads.length = 0
+		await expect(notice()).resolves.toEqual(expected)
+		expect(reads).toEqual([manifestKey, snapshotKey])
+	}
 })

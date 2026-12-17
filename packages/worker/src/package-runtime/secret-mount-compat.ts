@@ -1,9 +1,15 @@
-import { reportHandledError } from '#worker/outbound/typed-failure.ts'
+import {
+	parseJsonText,
+	reportHandledError,
+} from '#worker/outbound/typed-failure.ts'
 import {
 	type CredentialReferenceVia,
 	scanModuleCredentialReferences,
 } from '#worker/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
-import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import {
+	readPublishedSourceManifestSnapshot,
+	readPublishedSourceSnapshot,
+} from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { listStaticDependentBundleArtifactRows } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import {
@@ -316,19 +322,37 @@ async function readsAtCommit(input: {
 	return read
 }
 
-async function aliasesAtCommit(input: {
+// Declarations live in the per-commit manifest. Both readers resolve the
+// committed transfer, and older publishes may have only a source snapshot.
+// Keep readsAtCommit on the full snapshot for actual dependent code scans.
+async function manifestAtCommit(input: {
 	env: Env
 	sourceId: string
-	commit: string | null | undefined
+	publishedCommit: string | null
 }) {
-	if (!input.commit) return []
-	const snapshot = await readPublishedSourceSnapshot({
-		env: input.env,
-		sourceId: input.sourceId,
-		publishedCommit: input.commit,
-	})
-	if (!snapshot?.files) return []
-	return declaredMountsFromFiles(snapshot.files, snapshot.manifestPath)
+	if (!input.publishedCommit) return null
+	try {
+		const manifest = await readPublishedSourceManifestSnapshot(input)
+		// The reader checks identity, not the JSON inside the record. Only a
+		// readable object can establish that the package has no mounts.
+		if (typeof manifest?.manifestContent === 'string') {
+			const parsed = parseJsonText(manifest.manifestContent)
+			if (parsed.kind === 'ok' && isPlainObject(parsed.value)) {
+				return manifest.manifestContent
+			}
+		}
+	} catch (error) {
+		reportHandledError('secret-mount-compat-manifest-read', error)
+	}
+	const snapshot = await readPublishedSourceSnapshot(input)
+	if (!snapshot?.files) return null
+	return (
+		(snapshot.manifestPath
+			? snapshot.files[snapshot.manifestPath]
+			: undefined) ??
+		snapshot.files['package.json'] ??
+		null
+	)
 }
 
 async function dependentReads(input: {
@@ -386,11 +410,12 @@ async function dependentReads(input: {
 }
 
 function previousMountAliases(input: {
-	fromCommit: ReadonlyArray<string>
+	fromCommit: string | null
 	fromFiles: string | null
 }) {
+	const fromCommit = readSecretMountAliases(input.fromCommit) ?? []
 	const fromFiles = readSecretMountAliases(input.fromFiles) ?? []
-	return [...new Set([...input.fromCommit, ...fromFiles])].sort()
+	return [...new Set([...fromCommit, ...fromFiles])].sort()
 }
 
 function manifestSourceFromFiles(
@@ -422,17 +447,11 @@ export async function loadSecretMountCompatNotice(input: {
 			input.sourceRoot,
 		)
 		if (manifestSource == null) {
-			const snapshot = await readPublishedSourceSnapshot({
+			manifestSource = await manifestAtCommit({
 				env: input.env,
 				sourceId: input.sourceId,
 				publishedCommit: input.nextCommit,
 			})
-			manifestSource =
-				(snapshot?.manifestPath
-					? snapshot.files[snapshot.manifestPath]
-					: undefined) ??
-				snapshot?.files['package.json'] ??
-				null
 		}
 		if (manifestSource == null) return null
 		const keptAliases = readSecretMountAliases(manifestSource) ?? []
@@ -453,10 +472,10 @@ export async function loadSecretMountCompatNotice(input: {
 				? input.previousCommit
 				: null
 		const previousAliases = previousMountAliases({
-			fromCommit: await aliasesAtCommit({
+			fromCommit: await manifestAtCommit({
 				env: input.env,
 				sourceId: input.sourceId,
-				commit: previousCommit,
+				publishedCommit: previousCommit,
 			}),
 			fromFiles: readPackageManifestSource(
 				input.previousFiles,
@@ -496,17 +515,11 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 	try {
 		let manifestSource = manifestSourceFromFiles(input.nextFiles)
 		if (manifestSource == null) {
-			const snapshot = await readPublishedSourceSnapshot({
+			manifestSource = await manifestAtCommit({
 				env: input.env,
 				sourceId: input.sourceId,
 				publishedCommit: input.nextCommit,
 			})
-			manifestSource =
-				(snapshot?.manifestPath
-					? snapshot.files[snapshot.manifestPath]
-					: undefined) ??
-				snapshot?.files['package.json'] ??
-				null
 		}
 		if (manifestSource == null) return input.summary
 		const keptAliases = readSecretMountAliases(manifestSource) ?? []
@@ -523,10 +536,10 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 		const report = describeSecretMountCompat({
 			keptAliases,
 			previousAliases: previousMountAliases({
-				fromCommit: await aliasesAtCommit({
+				fromCommit: await manifestAtCommit({
 					env: input.env,
 					sourceId: input.sourceId,
-					commit: previousCommit,
+					publishedCommit: previousCommit,
 				}),
 				fromFiles: null,
 			}),
