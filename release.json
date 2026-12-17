@@ -1,9 +1,9 @@
 {
-	"commit": "e04fc03eee41f071d942160232ed5cf20ad1d181",
+	"commit": "7374df23946f2723d9fe9aebfc247ee38e93aefe",
 	"versions": {
 		"platform": "12ccb446-d9cb-4b29-8439-129b5d480249",
 		"runtime": "d56c5bcd-7963-473d-9204-cc2cc507cbfb",
-		"origin": "6e997e39-f362-4e92-a6df-7cffeb5ee030"
+		"origin": "52811e19-62aa-490a-bf99-616d3855eb43"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "4d534477c710ea931b47dbe5d8cc87ef32208b4d:0463-desktop-package-app-grants.sql",
