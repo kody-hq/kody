@@ -12,8 +12,12 @@ import {
 } from './credential-request.ts'
 import type { CredentialFillSite } from './fill-placement.ts'
 import type { ResolvedClientPlacement } from './credential-resolver.ts'
+import { assertCredentialPathSegment } from './path-placement.ts'
 
 const credentialId = z.string().min(1).max(100)
+const pathMarker = ':credential'
+const invalidPathSite =
+	'Use exactly one whole :credential endpoint path segment with one path site.'
 const headerName = z.string().regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/)
 const literal = z
 	.string()
@@ -39,6 +43,10 @@ const compositionSite = z.union([
 	z.strictObject({
 		kind: z.literal('query'),
 		param: z.string().min(1).max(100),
+		credentialId,
+	}),
+	z.strictObject({
+		kind: z.literal('path'),
 		credentialId,
 	}),
 	z.strictObject({
@@ -75,6 +83,9 @@ export const credentialCompositionSchema = z
 		sites: z.array(compositionSite).min(1).max(16),
 	})
 	.superRefine((profile, ctx) => {
+		if (!validPathSite(profile)) {
+			ctx.addIssue({ code: 'custom', message: invalidPathSite })
+		}
 		if (
 			profile.publicBody &&
 			(profile.method === 'GET' ||
@@ -131,6 +142,19 @@ export const credentialCompositionSchema = z
 export type CredentialComposition = z.infer<typeof credentialCompositionSchema>
 type CompositionSite = z.infer<typeof compositionSite>
 
+function validPathSite(profile: CredentialComposition) {
+	const sites = profile.sites.filter((site) => site.kind === 'path')
+	const markerCount = profile.endpoint.split(pathMarker).length - 1
+	if (sites.length === 0) return markerCount === 0
+	if (
+		sites.length !== 1 ||
+		markerCount !== 1 ||
+		!isCanonicalEndpoint(profile.endpoint)
+	)
+		return false
+	return new URL(profile.endpoint).pathname.split('/').includes(pathMarker)
+}
+
 function siteCredentialIds(site: CompositionSite) {
 	switch (site.kind) {
 		case 'header':
@@ -140,6 +164,7 @@ function siteCredentialIds(site: CompositionSite) {
 		case 'basic':
 			return [site.usernameId, site.passwordId]
 		case 'query':
+		case 'path':
 		case 'body':
 		case 'connection':
 			return [site.credentialId]
@@ -181,13 +206,15 @@ export async function prepareCredentialComposition(
 	if (request.url !== profile.endpoint || request.method !== profile.method) {
 		refuse('This request does not match the approved credential composition.')
 	}
+	if (!validPathSite(profile)) refuse(invalidPathSite)
+	const path = profile.sites.find((site) => site.kind === 'path')
 	const bodies = profile.sites.filter((site) => site.kind === 'body')
 	if (!profile.publicBody && bodies.length === 0 && request.body !== null) {
 		refuse('A composed request must explicitly approve its body placement.')
 	}
 	const fieldNames = new Set<string>()
 	for (const site of profile.sites) {
-		if (site.kind === 'body') continue
+		if (site.kind === 'body' || site.kind === 'path') continue
 		const location = site.kind === 'connection' ? site.inject : site
 		const header =
 			location.kind === 'basic'
@@ -238,6 +265,15 @@ export async function prepareCredentialComposition(
 			...values.values(),
 			...connectionRedactions,
 		])
+		if (path) {
+			const segment = value(path.credentialId)
+			assertCredentialPathSegment(segment)
+			url.pathname = url.pathname
+				.split('/')
+				.map((part) => (part === pathMarker ? segment : part))
+				.join('/')
+			substitutedValues.add(url.href)
+		}
 		for (const site of profile.sites) {
 			switch (site.kind) {
 				case 'header': {
@@ -281,10 +317,12 @@ export async function prepareCredentialComposition(
 						url.searchParams.set(site.inject.param, value(site.credentialId))
 					}
 					break
+				case 'path':
 				case 'body':
 					break
 			}
 		}
+		if (path) substitutedValues.add(url.href)
 		const body = applyBody?.(bodies.map((site) => value(site.credentialId)))
 		if (body || publicBody !== undefined) {
 			headers.set('content-type', 'application/json')
