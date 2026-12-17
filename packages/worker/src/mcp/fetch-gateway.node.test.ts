@@ -2,6 +2,10 @@ import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placem
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
+import {
+	mockPackageNeeds,
+	savedPackage,
+} from './fetch-gateway-package.test-support.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -28,7 +32,6 @@ import {
 } from '#worker/test-support/org-binding-query.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import * as packageRepo from '#worker/package-registry/repo.ts'
-import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import * as integrationCredentials from '#worker/integrations/credentials.ts'
 import * as integrationPackageAccess from '#worker/integrations/package-access.ts'
 import * as integrationService from '#worker/integrations/service.ts'
@@ -139,31 +142,6 @@ function packageRunProps(
 			storageId: packageId,
 		},
 		...extra,
-	}
-}
-
-function savedPackage(
-	id: string,
-	kodyId: string,
-	{ userId = 'user-123', owner = 'user', sourceId = 'source-1' } = {},
-): SavedPackageRecord {
-	return {
-		id,
-		userId: ownerIdFromStored(userId),
-		kodyId,
-		name: `@${owner}/${kodyId}`,
-		description: '',
-		tags: [],
-		searchText: null,
-		hasApp: false,
-		hasSkills: false,
-		hidden: false,
-		isPrivate: false,
-		isInternetVisible: false,
-		lockedAt: null,
-		sourceId,
-		createdAt: '2026-01-01T00:00:00.000Z',
-		updatedAt: '2026-01-01T00:00:00.000Z',
 	}
 }
 
@@ -758,6 +736,7 @@ test('fetch gateway refuses a body placeholder on a host the secret does not all
 })
 
 test('fetch gateway bulk host approval uses the secret scope, not the package runtime context', async () => {
+	mockPackageNeeds(['pkg-1'], [{ key: 'accessToken' }, { key: 'refreshToken' }])
 	vi.spyOn(packageRepo, 'getSavedPackageById').mockResolvedValue(
 		savedPackage('pkg-1', 'example-package'),
 	)
@@ -787,6 +766,7 @@ test('fetch gateway bulk host approval uses the secret scope, not the package ru
 })
 
 test('fetch gateway requires package approval before resolving user secrets', async () => {
+	mockPackageNeeds(['pkg-1'], [{ key: 'userToken' }])
 	const request = () =>
 		new Request('https://example.com/api', {
 			headers: { Authorization: 'Bearer {{secret:userToken|scope=user}}' },
@@ -817,6 +797,7 @@ test('fetch gateway requires package approval before resolving user secrets', as
 })
 
 test('fetch gateway authorizes {{secret}} as the stamped package, not the importing run', async () => {
+	mockPackageNeeds(['pkg-a', 'pkg-b'], [{ key: 'userToken' }])
 	const request = (authorityPackageId?: string) => {
 		const headers = new Headers({
 			Authorization: 'Bearer {{secret:userToken|scope=user}}',
@@ -883,6 +864,7 @@ test('fetch gateway authorizes {{secret}} as the stamped package, not the import
 })
 
 test('fetch gateway gates integration tokens by the connection grant and requiredHosts', async () => {
+	mockPackageNeeds(['pkg-1'], [{ key: 'google', kind: 'oauth' }])
 	const integrationRequest = (url: string) =>
 		new Request(url, {
 			headers: { Authorization: 'Bearer {{integration-token:google}}' },

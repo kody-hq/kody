@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
-import { credentialNeedEnforcementScope } from '#worker/credentials/credential-need-enforcement-scope.ts'
 import {
 	runPackageCodemodStep,
 	type PackageCodemodRunFilters,
@@ -166,13 +165,8 @@ const packageCodemodFiltersSchema = z
 			.describe(
 				'Optional saved package ids to record as needs_manual (operator excluded) instead of processing.',
 			),
-		scope: z
-			.literal(credentialNeedEnforcementScope)
-			.optional()
-			.describe(
-				'Keep the run to packages the credential-need enforcement can reach: team-org packages, personal-org packages in an org that grants access, unadopted community forks, and internet-visible packages.',
-			),
 	})
+	.strict()
 	.describe('Optional fleet filters for canary or partial runs.')
 
 export const adminPackageCodemodStepInputSchema =
@@ -228,20 +222,17 @@ export async function runFleetPackageCodemodStep(
 ) {
 	const user = requireMcpUser(ctx.callerContext)
 	const packageIds = input.filters?.packageIds ?? input.packageIds
-	const scope = input.filters?.scope
 	const excludePackageIds = input.filters?.excludePackageIds
 	const filters =
 		input.filters?.userIds != null ||
 		packageIds != null ||
-		excludePackageIds != null ||
-		scope != null
+		excludePackageIds != null
 			? {
 					...(input.filters?.userIds != null
 						? { userIds: input.filters.userIds }
 						: {}),
 					...(packageIds != null ? { packageIds } : {}),
 					...(excludePackageIds != null ? { excludePackageIds } : {}),
-					...(scope != null ? { scope } : {}),
 				}
 			: undefined
 	const result = await runPackageCodemodStep({

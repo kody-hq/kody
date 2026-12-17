@@ -6,10 +6,10 @@ import {
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
+import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
 import { saveSecret } from '#worker/secrets/service.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
-import * as featureFlags from '#worker/feature-flags/service.ts'
 import { resolvePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import {
 	enqueueWentPublicApproval,
@@ -199,10 +199,21 @@ async function setup() {
 	}
 }
 
-test('a self-published package resolves no credential, even with enforcement off', async () => {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(false)
+function declareResend() {
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+		{
+			key: 'RESEND',
+			provider: 'resend',
+			description: 'Test need',
+			multiple: false,
+		},
+	])
+}
+
+test('a self-published package resolves no credential', async () => {
 	const t = await setup()
 	await t.approveWentPublic(true)
+	declareResend()
 	const error = await t.fill().catch((caught: unknown) => caught as Error)
 	expect(error).toMatchObject({
 		code: 'credential_need_undeclared',
@@ -217,14 +228,13 @@ test('a self-published package resolves no credential, even with enforcement off
 })
 
 test('a package that went public with owner approval is not self-published', async () => {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(false)
 	const t = await setup()
 	await t.approveWentPublic(false)
+	declareResend()
 	await expect(t.fill()).resolves.toBe(`Bearer ${keyValue}`)
 })
 
 test('the unstamped credential-client door still refuses a self-published run package', async () => {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(false)
 	const t = await setup()
 	await t.approveWentPublic(true)
 	await expect(t.resolveUnstamped()).rejects.toMatchObject({

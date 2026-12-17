@@ -15,6 +15,7 @@
 
 import { credentialClientRuntimeSource } from './credential-client-runtime-source.js'
 import { unavailablePackageRealtimeRuntimeSource } from '@kody-internal/shared/package-realtime-runtime-source.ts'
+import { runtimeCallErrorFromWireSource } from '@kody-internal/shared/runtime-call-error.ts'
 
 import {
 	egressBlockedHeader,
@@ -25,6 +26,29 @@ import {
 import { extraTrustedCertificates } from './tls-errors.js'
 
 const localExecuteCompatibilityDate = '2026-04-16'
+
+export const localRuntimeCallSource = `
+async function __kodyCallLocalBridge(bridge, secret, path, args) {
+	const response = await bridge.fetch('http://kody-bridge/call', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json', [__kodyRunSecretHeader]: secret },
+		body: JSON.stringify({ path, args }),
+	});
+	const data = await response.json();
+	if (data.error) throw __kodyRuntimeErrorFromWire(data.error);
+	return data.result;
+}
+${runtimeCallErrorFromWireSource}
+`
+
+export const localRuntimeResultErrorSource = `
+function __kodyLocalResultError(error) {
+	const message = error instanceof Error ? error.message : String(error);
+	return error instanceof Error && typeof error.code === 'string' && error.code
+		? { code: error.code, message }
+		: message;
+}
+`
 // `disallow_importable_env`: run code must not read the run secret or the
 // bridge binding through `import { env } from 'cloudflare:workers'`.
 const localExecuteCompatibilityFlags = [
@@ -608,6 +632,8 @@ ${packageRuntimeImport}
 
 ${hostFsImport}
 const __kodyRunSecretHeader = ${JSON.stringify(runSecretHeader)};
+${localRuntimeCallSource}
+${localRuntimeResultErrorSource}
 let __kodyClaimed = false;
 
 const __kodyNativeFetch = globalThis.fetch;
@@ -633,16 +659,7 @@ export default {
 		${hostFsInstall}
 		const { params } = await request.json();
 		__kodyInstallLocalBridge({
-			call: async (path, args) => {
-				const response = await env.KODY_BRIDGE.fetch('http://kody-bridge/call', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json', [__kodyRunSecretHeader]: secret },
-					body: JSON.stringify({ path, args }),
-				});
-				const data = await response.json();
-				if (data.error) throw new Error(data.error);
-				return data.result;
-			},
+			call: (path, args) => __kodyCallLocalBridge(env.KODY_BRIDGE, secret, path, args),
 			gatewayFetch: async (init) => {
 				const headers = new Headers(init?.headers);
 				headers.set(__kodyRunSecretHeader, secret);
@@ -677,8 +694,7 @@ export default {
 				headers: { 'content-type': 'application/json' },
 			});
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			return Response.json({ error: message, logs });
+			return Response.json({ error: __kodyLocalResultError(error), logs });
 		} finally {
 			globalThis.console = nativeConsole;
 		}

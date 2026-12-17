@@ -16,6 +16,7 @@ type WaitUntil = (work: unknown) => void
  */
 export const visitStorage = new AsyncLocalStorage<{
 	ticket: string | null
+	mintVisit?: () => Promise<string | null>
 	waitUntil: WaitUntil
 }>()
 
@@ -28,12 +29,9 @@ export function packageAppWaitUntil(work: unknown) {
 	return waitUntil(work)
 }
 
-export function currentVisitTicket(): string | null {
-	try {
-		return visitStorage.getStore()?.ticket ?? null
-	} catch {
-		return null
-	}
+export async function currentVisitTicket(): Promise<string | null> {
+	const visit = visitStorage.getStore()
+	return visit?.mintVisit ? await visit.mintVisit() : (visit?.ticket ?? null)
 }
 
 // An anonymous ticket only scopes credential clients to this request; it

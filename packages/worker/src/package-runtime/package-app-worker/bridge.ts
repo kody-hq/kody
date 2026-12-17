@@ -1,4 +1,8 @@
 import {
+	runtimeCallErrorFromWire,
+	type RuntimeCallError,
+} from '@kody-internal/shared/runtime-call-error.ts'
+import {
 	getPackageAppSandboxBridgeMethods,
 	type PackageAppSandboxBridgeMethod,
 } from '../package-app-bridge-methods.ts'
@@ -22,7 +26,7 @@ type SettleOutcome =
 			storageTiming?: StorageTiming
 			limiterLease?: string
 	  }
-	| { ok: false; error: unknown }
+	| { ok: false; error: unknown; callerError?: RuntimeCallError }
 
 /** The host's `PackageAppRuntimeBridgeRpc` stub, as bound on `env`. */
 export type RawRuntimeBridge = {
@@ -119,6 +123,8 @@ export function settledBridge(raw: RawRuntimeBridge): SettledBridge {
 					outcome = await call()
 				}
 				if (outcome?.ok === true) return outcome.value
+				if (outcome?.callerError)
+					throw runtimeCallErrorFromWire(outcome.callerError)
 				throw outcome?.error
 			}
 		},

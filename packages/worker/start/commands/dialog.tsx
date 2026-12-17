@@ -2,7 +2,12 @@
 import { Inline, stackCss } from '../components/layout.tsx'
 import { orgSlugFromPathname } from '#universal/org-pages.ts'
 import { type ReactNode, useCallback, useId, useRef, useState } from 'react'
-import { useHotkeys, formatForDisplay } from '@tanstack/react-hotkeys'
+import {
+	useAppHotkeys,
+	useFormatForDisplay,
+	useHotkeys,
+	type AppHotkeyId,
+} from '@tanstack/react-hotkeys'
 import { useRouter } from '@tanstack/react-router'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useJobCommands } from './job-commands.ts'
@@ -51,6 +56,15 @@ export function CommandDialog({
 }) {
 	const router = useRouter()
 	const queryClient = useQueryClient()
+	const shortcuts = useAppHotkeys()
+	const formatForDisplay = useFormatForDisplay()
+	const shortcutLabel = (id: AppHotkeyId) => {
+		const { hotkey } = shortcuts[id]
+		return hotkey ? formatForDisplay(hotkey) : ''
+	}
+	const resultShortcutLabels = menuResultDigits.map((digit) =>
+		shortcutLabel(`menu.result${digit}`),
+	)
 	const dialog = useRef<HTMLDialogElement>(null)
 	const input = useRef<HTMLInputElement>(null)
 	const confirmationHeading = useRef<HTMLHeadingElement>(null)
@@ -535,7 +549,9 @@ export function CommandDialog({
 							onClick={() => void execute(confirmation, true)}
 						>
 							{busy ? 'Working…' : 'Confirm'}{' '}
-							<kbd>{formatForDisplay('Mod+Enter')}</kbd>
+							{shortcutLabel('menu.confirm') ? (
+								<kbd>{shortcutLabel('menu.confirm')}</kbd>
+							) : null}
 						</Button>
 						<Button
 							variant="secondary"
@@ -764,7 +780,7 @@ export function CommandDialog({
 									<span css={{ fontSize: 11, color: colors.textMuted }}>
 										{command.kind}
 									</span>
-									{i < 9 ? (
+									{resultShortcutLabels[i] ? (
 										<kbd
 											css={{
 												fontSize: 11,
@@ -772,7 +788,7 @@ export function CommandDialog({
 												minWidth: 24,
 											}}
 										>
-											{`${formatForDisplay('Mod+1').slice(0, -1)}${i + 1}`}
+											{resultShortcutLabels[i]}
 										</kbd>
 									) : null}
 								</div>
@@ -797,7 +813,11 @@ export function CommandDialog({
 								Keyboard shortcuts
 							</Button>
 						</span>
-						<span css={{ marginLeft: 'auto' }}>↑ ↓</span>
+						<span css={{ marginLeft: 'auto' }}>
+							{[shortcutLabel('menu.previous'), shortcutLabel('menu.next')]
+								.filter(Boolean)
+								.join(' ')}
+						</span>
 						<Button
 							variant="secondary"
 							size="xs"
@@ -805,7 +825,7 @@ export function CommandDialog({
 							disabled={!active || busy}
 							onClick={() => void execute(active)}
 						>
-							{busy ? 'Working…' : 'Open'} ↵
+							{busy ? 'Working…' : 'Open'} {shortcutLabel('menu.open')}
 						</Button>
 						{!actions ? (
 							<Button
@@ -820,7 +840,7 @@ export function CommandDialog({
 									}
 								}}
 							>
-								Actions {formatForDisplay('Mod+ArrowRight')}
+								Actions {shortcutLabel('menu.actions')}
 							</Button>
 						) : null}
 					</div>

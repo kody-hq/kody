@@ -51,7 +51,9 @@ export function createSessionHandler(env: Env) {
 			{
 				ok: true,
 				session: loaded.session,
-				...(includeAccounts ? { backgroundAccounts } : {}),
+				...(includeAccounts
+					? { activeAccountId: session.stableUserId, backgroundAccounts }
+					: {}),
 			},
 			{ headers },
 		)

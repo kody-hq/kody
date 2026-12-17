@@ -36,6 +36,7 @@ export const sessionListCapability = defineDomainCapability(
 			const realtimeContext = await requirePackageRealtimeContext({
 				env: ctx.env,
 				callerContext: ctx.callerContext,
+				permission: 'app:read',
 				explicitPackageId: args.package_id,
 			})
 			const result = await realtimeContext.realtime.listSessions({
