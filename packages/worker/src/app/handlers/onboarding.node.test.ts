@@ -15,6 +15,7 @@ import type * as OnboardingChecklist from '#mcp/onboarding-checklist.ts'
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
 const mockModule = vi.hoisted(() => ({
+	readSignupOrgSlugOrNull: vi.fn(async () => 'original-handle'),
 	readAuthenticatedAppUser: vi.fn(),
 	listMcpServerSettings: vi.fn(),
 	loadMcpClientHubReadSnapshotOrNull: vi.fn(),
@@ -22,6 +23,10 @@ const mockModule = vi.hoisted(() => ({
 	loadOnboardingAccessWin: vi.fn<
 		typeof OnboardingChecklist.loadOnboardingAccessWin
 	>(async () => false),
+}))
+
+vi.mock('#worker/orgs/signup-org-slug.ts', () => ({
+	readSignupOrgSlugOrNull: mockModule.readSignupOrgSlugOrNull,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -129,6 +134,20 @@ test('anonymous onboarding API is publicly cacheable and varies by cookie', asyn
 	expect(new Headers(response.headers).get('Vary')).toBe('Cookie')
 	const payload = response.payload as OnboardingLoaderData
 	expect(payload).toMatchObject({ ok: true, loggedIn: false })
+})
+
+test('onboarding binds the MCP URL to the stored personal org rather than the username', async () => {
+	signIn()
+	const { payload } = await fetchApi(makeEnv())
+	expect(mockModule.readSignupOrgSlugOrNull).toHaveBeenCalledWith(
+		undefined,
+		'user-1',
+	)
+	expect(payload).toMatchObject({
+		username: 'u-b',
+		personalOrgSlug: 'original-handle',
+		mcpServerUrl: 'https://example.com/mcp?org=original-handle',
+	})
 })
 
 test('signed-in /onboarding resumes at the unfinished wizard step', async () => {

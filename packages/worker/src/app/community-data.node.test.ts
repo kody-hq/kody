@@ -15,6 +15,7 @@ import {
 } from './community-data.ts'
 
 const mockModule = vi.hoisted(() => ({
+	readSignupOrgSlugOrNull: vi.fn(),
 	getPackageScopeByUserId: vi.fn(),
 	resolveCommunityInstallOwner: vi.fn(),
 	readAuthenticatedAppUser: vi.fn(),
@@ -44,6 +45,10 @@ const mockModule = vi.hoisted(() => ({
 	savedPackageViewerAllows: vi.fn(
 		(_access: unknown, _permission: string, _input: unknown) => true,
 	),
+}))
+
+vi.mock('#worker/orgs/signup-org-slug.ts', () => ({
+	readSignupOrgSlugOrNull: mockModule.readSignupOrgSlugOrNull,
 }))
 
 vi.mock('#worker/authorization/package-viewer-access.ts', () => ({
@@ -488,6 +493,41 @@ test('install badges follow the picked org and fall back to personal when it is 
 	const rejected = await loadIndex('other-team')
 	expect(rejected.installOrg).toBeNull()
 	expect(rejected.listings[0]?.viewerInstall?.status).toBe('installed')
+})
+
+test('a search miss targets the selected team or stored personal org only for signed-in viewers', async () => {
+	invalidateCommunityPublicCache()
+	mockModule.searchCommunityListings.mockResolvedValue([])
+	mockModule.getCommunityCategoryCounts.mockResolvedValue(
+		emptyCommunityCategoryCounts(),
+	)
+	mockModule.readSignupOrgSlugOrNull.mockResolvedValue('original-handle')
+	const search = (installOrg?: string) =>
+		loadCommunityIndexData({} as Env, request('/community?q=missing'), {
+			query: 'missing',
+			sort: null,
+			category: null,
+			limit: 50,
+			installOrg,
+		})
+
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(signedInUser())
+	expect(await search()).toMatchObject({
+		installOrg: null,
+		createPromptOrg: 'original-handle',
+	})
+	mockModule.resolveCommunityInstallOwner.mockResolvedValue({
+		ok: true,
+		ownerId: ownerIdFromStored('org-example-team'),
+		orgSlug: 'example-team',
+	})
+	expect(await search('example-team')).toMatchObject({
+		installOrg: 'example-team',
+		createPromptOrg: 'example-team',
+	})
+
+	mockModule.readAuthenticatedAppUser.mockResolvedValue(null)
+	expect(await search()).toMatchObject({ createPromptOrg: null })
 })
 
 test('detail outdated badge is relative to the picked org', async () => {

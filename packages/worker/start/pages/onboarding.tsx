@@ -13,7 +13,6 @@ import {
 import { useExternalInstanceSync } from '../lib/primitives.ts'
 import { useRouter } from '@tanstack/react-router'
 import type { OnboardingPayload } from '#universal/onboarding-types.ts'
-import { orgScopedMcpUrl } from '#universal/org-copy.ts'
 import {
 	onboardingWizardStepHref,
 	onboardingWizardStepByNumber,
@@ -98,6 +97,8 @@ export function OnboardingRoute({
 
 	const {
 		loggedIn,
+		mcpServerUrl,
+		personalOrgSlug: orgSlug,
 		discoveryPrompt,
 		hasMcpClient,
 		hasAccessWin,
@@ -106,8 +107,6 @@ export function OnboardingRoute({
 		accessWinMemorySubject,
 		persistedPackageName,
 	} = payload
-	const orgSlug = payload.username
-	const mcpServerUrl = orgScopedMcpUrl(payload.mcpServerUrl, orgSlug)
 	const mcpHighlights = payload.mcpHighlights ?? {}
 	const featuredPlatformIntegrations =
 		payload.featuredPlatformIntegrations ?? []

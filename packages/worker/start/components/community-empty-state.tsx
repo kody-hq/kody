@@ -27,16 +27,20 @@ function buildCreatePackagePrompt(query: string) {
  * Rendered only when the resolved listings query is actually empty — not as
  * a loading placeholder, so first paint never flashes "no results."
  */
-export function renderCommunityEmptyState(
-	query: string | null,
-	sort?: CommunityListingSort,
-	category?: CommunityListingCategory | null,
-	installOrg?: string | null,
-) {
+export function renderCommunityEmptyState(input: {
+	query: string | null
+	sort?: CommunityListingSort
+	category?: CommunityListingCategory | null
+	installOrg?: string | null
+	createPromptOrg?: string | null
+	promptOpen?: boolean
+}) {
+	const { query, sort, category, installOrg, createPromptOrg, promptOpen } =
+		input
 	if (query) {
 		const createPackagePrompt = orgScopedAgentPrompt(
 			buildCreatePackagePrompt(query),
-			installOrg,
+			createPromptOrg,
 		)
 		return (
 			<div css={emptyCss} data-testid="community-listings-empty">
@@ -45,7 +49,7 @@ export function renderCommunityEmptyState(
 					No published public package matches <strong>{query}</strong> yet. You
 					can ask your agent to create it.
 				</p>
-				<details css={createPackageCss}>
+				<details css={createPackageCss} open={promptOpen}>
 					<summary css={getButtonCss({ variant: 'primary', size: 'lg' })}>
 						Ask your agent to create this package
 					</summary>
