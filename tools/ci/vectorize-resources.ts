@@ -4,6 +4,7 @@ import {
 	cloudflareApiRequest,
 	isTransientCloudflareGone,
 } from './resource-utils.ts'
+import { isRetryableCloudflareApiError } from './retry-classifiers.ts'
 
 /**
  * Every metadata property a Vectorize query filters on. Vectorize only filters
@@ -320,9 +321,23 @@ export async function ensureVectorizeIndex(
 	return { name: input.name, created }
 }
 
+const vectorizeDeleteRetryDelaysMs = [2_000, 4_000, 8_000]
+
+function isVectorizeDeleteTimeoutError(error: unknown) {
+	if (!(error instanceof Error)) return false
+	if (error.name === 'AbortError' || error.name === 'TimeoutError') return true
+	const message = error.message
+	return (
+		/Cloudflare API request failed \((408|504|524)\)/.test(message) ||
+		/timed?\s*out|timeout|ETIMEDOUT/i.test(message)
+	)
+}
+
 /**
  * Delete a Vectorize index. An index that is already gone counts as success,
  * and the post-delete lookup is the source of truth for whether it is gone.
+ * Bounded backoff retries handle Vectorize delete timeouts and transient
+ * Cloudflare API errors.
  */
 export async function deleteVectorizeIndex(
 	input: VectorizeClient & { name: string },
@@ -336,20 +351,46 @@ export async function deleteVectorizeIndex(
 			console.error(`Vectorize index already deleted: ${input.name}`)
 			return
 		}
-		let deleteError: unknown
-		try {
-			await cloudflareApiRequest({
-				...input,
-				pathname: `/vectorize/v2/indexes/${encodeURIComponent(input.name)}`,
-				method: 'DELETE',
-			})
-		} catch (error) {
-			deleteError = error
+		const maxRetries =
+			input.maxAttempts !== undefined
+				? Math.max(0, input.maxAttempts - 1)
+				: vectorizeDeleteRetryDelaysMs.length
+		const retryDelays = vectorizeDeleteRetryDelaysMs.slice(0, maxRetries)
+		for (const delayMs of [...retryDelays, null]) {
+			let deleteError: unknown
+			try {
+				await cloudflareApiRequest({
+					...input,
+					pathname: `/vectorize/v2/indexes/${encodeURIComponent(input.name)}`,
+					method: 'DELETE',
+					maxAttempts: 1,
+				})
+			} catch (error) {
+				deleteError = error
+			}
+			if (!(await vectorizeIndexExists(input, input.name))) {
+				console.error(`Deleted Vectorize index: ${input.name}`)
+				return
+			}
+			const retryable =
+				isVectorizeDeleteTimeoutError(deleteError) ||
+				isRetryableCloudflareApiError(deleteError)
+			if (delayMs == null || !retryable || timeLeftMs(input) <= delayMs) {
+				throw deleteError ?? new Error('index still exists after delete')
+			}
+			console.error(
+				`Vectorize index delete for ${input.name} failed (${
+					deleteError instanceof Error
+						? deleteError.message
+						: String(deleteError)
+				}); retrying in ${String(delayMs)}ms.`,
+			)
+			await waitRespectingDeadline(
+				input,
+				delayMs,
+				`retry delete for ${input.name}`,
+			)
 		}
-		if (await vectorizeIndexExists(input, input.name)) {
-			throw deleteError ?? new Error('index still exists after delete')
-		}
-		console.error(`Deleted Vectorize index: ${input.name}`)
 	} catch (error) {
 		throw new CloudflareResourceError(
 			'vectorize',
