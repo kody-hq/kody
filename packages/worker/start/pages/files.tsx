@@ -1329,7 +1329,11 @@ export function FilesPage({
 	const assetFiles = data.files.filter(
 		(file) => file.mediaType !== workspaceDirectoryMediaType,
 	)
-	function renderEmbed(id: string, reference?: PageFileReference) {
+	function renderEmbed(
+		id: string,
+		reference?: PageFileReference,
+		connecting = false,
+	) {
 		const metadata = assetFiles.find((file) => file.id === id)
 		if (!metadata)
 			return <span css={{ color: colors.textMuted }}>File unavailable</span>
@@ -1340,6 +1344,7 @@ export function FilesPage({
 				initial={data.embeds.find((file) => file.id === id)}
 				href={fileHref(id)}
 				reference={reference}
+				connecting={connecting}
 				canEditSource={metadata.access.write && data.writes_enabled}
 			/>
 		)
@@ -3055,6 +3060,9 @@ export function FilesPage({
 												files={assetFiles}
 												linkFiles={data.files}
 												renderFile={renderEmbed}
+												renderPreviewFile={(id, reference) =>
+													renderEmbed(id, reference, true)
+												}
 												loadLinkTitle={loadLinkTitle}
 												toolbarRef={collaborationToolbar}
 												canManageStorage={data.canManageStorage}
@@ -4527,6 +4535,7 @@ function FileEmbed({
 	href,
 	chrome = true,
 	reference,
+	connecting = false,
 	canEditSource = false,
 }: {
 	orgSlug: string
@@ -4535,6 +4544,7 @@ function FileEmbed({
 	href: string
 	chrome?: boolean
 	reference?: PageFileReference
+	connecting?: boolean
 	canEditSource?: boolean
 }) {
 	const { workbookRange, sourceBlockId, workbookFilterView } = reference ?? {}
@@ -4671,6 +4681,7 @@ function FileEmbed({
 						canEditSource
 							? {
 									orgSlug,
+									connecting,
 									fileId: visible.id,
 									revisionId:
 										visible.headVersion ?? visible.revisionId ?? undefined,

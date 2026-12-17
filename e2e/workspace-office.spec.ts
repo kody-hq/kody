@@ -10003,16 +10003,33 @@ test('a synced Page block follows its source without exposing sibling blocks', a
 		copy.getByText('Launch on Thursday at noon', { exact: true }),
 	).toBeVisible()
 	await expect(copy).toHaveURL(destinationUrl)
-	await copy.reload()
-	await waitForClientHydration(copy)
-	await expect(
-		copy.getByText('Launch on Thursday at noon', { exact: true }),
-	).toBeVisible()
-	await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
 	const edit = copy.getByRole('button', {
 		name: 'Edit synced block',
 		exact: true,
 	})
+	// The live editor replaces the preview. A draft opened in that preview
+	// would be discarded when the file session connects.
+	let connectLive!: () => void
+	const session = new Promise<void>((resolve) => {
+		connectLive = resolve
+	})
+	await copy.routeWebSocket('**/file-session/**', async (socket) => {
+		await session
+		socket.connectToServer()
+	})
+	try {
+		await copy.reload()
+		await waitForClientHydration(copy)
+		await expect(
+			copy.getByText('Launch on Thursday at noon', { exact: true }),
+		).toBeVisible()
+		await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
+		await expect(edit).toBeDisabled()
+	} finally {
+		connectLive()
+	}
+	await expect(edit).toBeEnabled()
+	await expect(copy.getByText('Unlinked planning detail')).toHaveCount(0)
 	const dialog = copy.getByRole('dialog', { name: 'Edit synced block' })
 	const draft = dialog.getByRole('textbox', {
 		name: 'Page content',
