@@ -71,9 +71,63 @@ vi.mock('./package-app.ts', () => ({
 
 const {
 	PackageRealtimeSession,
+	realtimeBackpressureLimits,
 	resolvePackageAppWorkerBuildInput,
 	resolvePackageAppWorkerCacheKey,
 } = await import('./realtime-session.ts')
+
+function createBackpressureSession() {
+	const sessionId = 'receiver'
+	const socket = {
+		bufferedAmount: realtimeBackpressureLimits.coalesceHighWaterBytes + 1,
+		readyState: WebSocket.OPEN,
+		send: vi.fn(),
+		close: vi.fn(),
+	}
+	const realtime = Object.assign(
+		Object.create(PackageRealtimeSession.prototype),
+		{
+			getSocketBySessionId: () => socket,
+			pendingRealtimeMessages: new Map(),
+			schedulePendingRealtimeFlush: vi.fn(),
+			stateSnapshot: { sessions: { [sessionId]: { access: 'receive' } } },
+		},
+	) as {
+		sendToSession(id: string, message: string, key: string): Promise<unknown>
+		pendingRealtimeMessages: Map<string, { bytes: number }>
+	}
+	return { realtime, sessionId, socket }
+}
+
+test('coalesced queue counts multibyte keys and payloads against its UTF-8 byte cap', async () => {
+	const { realtime, sessionId, socket } = createBackpressureSession()
+	const { maxOutboundBufferedBytes } = realtimeBackpressureLimits
+	const entries = 8
+	const keyPrefix = '鍵'
+	const keyBytes = Buffer.byteLength(keyPrefix + '0')
+	const payload = 'é'.repeat(
+		(maxOutboundBufferedBytes / entries - keyBytes) / 2,
+	)
+	for (let index = 0; index < entries; index++) {
+		await expect(
+			realtime.sendToSession(sessionId, payload, keyPrefix + index),
+		).resolves.toEqual({ delivered: false, reason: 'coalesced' })
+	}
+	expect(realtime.pendingRealtimeMessages.get(sessionId)?.bytes).toBe(
+		maxOutboundBufferedBytes,
+	)
+	await expect(
+		realtime.sendToSession(sessionId, payload, keyPrefix + '0'),
+	).resolves.toEqual({ delivered: false, reason: 'coalesced' })
+	await expect(
+		realtime.sendToSession(sessionId, '', keyPrefix + '8'),
+	).resolves.toEqual({
+		delivered: false,
+		reason: 'slow_consumer',
+	})
+	expect(socket.close).toHaveBeenCalledExactlyOnceWith(1008, 'slow-consumer')
+	expect(realtime.pendingRealtimeMessages.size).toBe(0)
+})
 
 beforeEach(() => {
 	mockModule.loadPackageAppRunsAs.mockResolvedValue({

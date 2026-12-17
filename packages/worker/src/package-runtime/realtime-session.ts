@@ -458,6 +458,12 @@ function outboundByteLength(message: string | undefined) {
 	return typeof message === 'string' ? payloadByteLength(message) : 0
 }
 
+function coalescedEntryByteLength(key: string, message: string) {
+	return (
+		utf8Encoder.encode(key).byteLength + utf8Encoder.encode(message).byteLength
+	)
+}
+
 function serializeOutboundMessage(value: unknown) {
 	if (typeof value === 'string') {
 		return value
@@ -1286,7 +1292,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		const message = pending.messages.get(key)
 		if (message === undefined) return
 		pending.messages.delete(key)
-		pending.bytes -= outboundByteLength(key) + outboundByteLength(message)
+		pending.bytes -= coalescedEntryByteLength(key, message)
 	}
 
 	private schedulePendingRealtimeFlush(
@@ -1412,8 +1418,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					attempts: 0,
 					cancel: () => {},
 				}
-				const bytes =
-					outboundByteLength(coalesceKey) + outboundByteLength(message)
+				const bytes = coalescedEntryByteLength(coalesceKey, message)
 				if (
 					pending.messages.size >= maxCoalescedKeysPerSocket ||
 					pending.bytes + bytes > maxOutboundBufferedBytes
