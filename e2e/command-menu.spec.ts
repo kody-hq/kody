@@ -327,6 +327,13 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await expect(custom.getByRole('alert')).toContainText('Go to jobs')
 	await resultShortcut.press('Escape')
 	await resultShortcut.click()
+	await resultShortcut.press('Control+Escape')
+	await resultShortcut.press('Enter')
+	await expect(custom.getByRole('alert')).toContainText(
+		'Escape cannot be used in command result shortcuts.',
+	)
+	await resultShortcut.press('Escape')
+	await resultShortcut.click()
 	await resultShortcut.press('Control+F8')
 	await resultShortcut.press('Enter')
 	await change.click()

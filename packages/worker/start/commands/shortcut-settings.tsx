@@ -60,6 +60,13 @@ export function ShortcutSettings({
 		ignoreInputs: false,
 		validate: (hotkey, context) => {
 			if (!recordingId) return false
+			if (/^menu\.result[1-9]$/.test(recordingId)) {
+				const steps =
+					context.kind === 'chord' ? [context.event] : context.events
+				if (steps.some((event) => event.key === 'Escape')) {
+					return 'Escape cannot be used in command result shortcuts.'
+				}
+			}
 			const [conflict] = findConflicts(recordingId, hotkey, context)
 			return conflict
 				? `Already used by ${conflict.meta?.name ?? conflict.id}.`
