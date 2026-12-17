@@ -5,6 +5,7 @@ import {
 import { afterEach, expect, test, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { cliCredentialBootstrapCapability } from '#mcp/capabilities/meta/cli-credential-bootstrap.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -143,6 +144,25 @@ test('caller errors from a capability keep their status with secrets redacted', 
 		status: 400,
 		code: 'invalid_request',
 		message: 'value [REDACTED SECRET] is too long',
+	})
+})
+
+test('a coded caller refusal keeps its name and code without replacing the Open API code', async () => {
+	mockToolContext(() => {
+		const error = new McpCallerError(`Invalid value: ${secretValue}`, {
+			code: 'example_refusal',
+		})
+		error.name = 'ExampleRefusal'
+		throw error
+	})
+	const error = await callSecretSet()
+	expect(error).toBeInstanceOf(ApiError)
+	expect((error as ApiError).toBody()).toEqual({
+		error: {
+			code: 'invalid_request',
+			message: 'Invalid value: [REDACTED SECRET]',
+			caller: { name: 'ExampleRefusal', code: 'example_refusal' },
+		},
 	})
 })
 

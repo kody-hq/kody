@@ -116,8 +116,21 @@ export async function startLocalRuntimeBridge(
 				const result = await input.forwardCall(call, inFlight.signal)
 				replyJson(200, { result })
 			} catch (error) {
+				const message = redact(
+					error instanceof Error ? error.message : String(error),
+				)
+				const caller =
+					error instanceof CapabilityProxyError ? error.caller : undefined
 				replyJson(200, {
-					error: redact(error instanceof Error ? error.message : String(error)),
+					error: caller
+						? { ...caller, message }
+						: error instanceof Error &&
+							  'code' in error &&
+							  typeof error.code === 'string' &&
+							  error.code &&
+							  error.code !== 'capability_error'
+							? { name: error.name, code: error.code, message }
+							: message,
 				})
 			}
 			return

@@ -2,6 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { z } from 'zod'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
+import { authorize } from '#worker/authorization/authorize.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
@@ -65,6 +66,7 @@ function resolvePackageId(
 export async function requirePackageRealtimeContext(input: {
 	env: Env
 	callerContext: McpCallerContext
+	permission: 'app:read' | 'app:execute'
 	explicitPackageId?: string | null
 }): Promise<PackageRealtimeContext> {
 	const user = requireMcpUser(input.callerContext)
@@ -84,6 +86,11 @@ export async function requirePackageRealtimeContext(input: {
 			'Saved package app was not found for realtime operations.',
 		)
 	}
+	await authorize(
+		{ env: input.env, request: input.callerContext.request },
+		input.permission,
+		{ type: 'app', id: savedPackage.id, orgId: ownerOrgId },
+	)
 	return {
 		user,
 		savedPackage,

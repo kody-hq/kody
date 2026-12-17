@@ -405,6 +405,38 @@ test('checkCredentialCallMap checks picks in the selected org', async () => {
 	)
 })
 
+test('callCapabilityProxy reports the operation and UTF-8 request bytes on a payload rejection', async () => {
+	const { fetchFn, requests } = respondWith(413, {
+		error: {
+			code: 'payload_too_large',
+			message: 'Request body exceeds 5242880 bytes.',
+		},
+	})
+	await assert.rejects(
+		() =>
+			callCapabilityProxy({
+				apiUrl: 'https://api.kody.codes',
+				token,
+				fetchFn,
+				path: ['kody', 'packageStorageSet'],
+				args: [{ value: 'é🙂' }],
+				conversationId: 'conversation',
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof CapabilityProxyError)
+			const body = requests[0]?.body ?? ''
+			assert.ok(Buffer.byteLength(body) > body.length)
+			assert.equal(error.status, 413)
+			assert.equal(error.code, 'payload_too_large')
+			assert.equal(
+				error.message,
+				`kody.packageStorageSet sent a ${Buffer.byteLength(body)}-byte request. Request body exceeds 5242880 bytes.`,
+			)
+			return true
+		},
+	)
+})
+
 test('callCapabilityProxy surfaces capability errors from string or object bodies', async () => {
 	for (const body of [
 		{ error: 'Unknown capability' },

@@ -344,7 +344,7 @@ function createCapabilityValidationError(
 				error.message,
 				`Repair: Call search({ entity: "capability:${capabilityName}" }) for the exact input shape.`,
 			].join('\n'),
-			{ cause: error },
+			{ cause: error, code: 'invalid_request' },
 		)
 	}
 	if (!(error instanceof z.ZodError)) return error
@@ -356,7 +356,7 @@ function createCapabilityValidationError(
 				z.prettifyError(error),
 				`Repair: Call search({ entity: "capability:${capabilityName}" }) for the exact input shape.`,
 			].join('\n'),
-			{ cause: error },
+			{ cause: error, code: 'invalid_request' },
 		)
 	}
 

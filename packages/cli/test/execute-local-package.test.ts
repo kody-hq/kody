@@ -128,6 +128,10 @@ test('declared exports execute through a private attached local Kody session', a
 					],
 					structuredContent: {
 						result: 'seeded',
+						...(fail && {
+							error: 'seed failed',
+							errorCode: 'email_destination_unverified',
+						}),
 						ranOn: {
 							kind: 'cloud',
 							id: 'cloud',
@@ -363,16 +367,31 @@ test('declared exports execute through a private attached local Kody session', a
 			await chmod(registration, 0o600)
 		}
 		fail = true
+		let failureOutput = ''
 		assert.equal(
 			await runCli(
-				['execute', '--local', '--target', 'mock', '--invoke', './seed'],
+				[
+					'execute',
+					'--local',
+					'--target',
+					'mock',
+					'--invoke',
+					'./seed',
+					'--json',
+				],
 				{
-					stdout: () => {},
+					stdout: (text) => {
+						failureOutput += text
+					},
 					stderr: () => {},
 				},
 			),
 			1,
 		)
+		assert.deepEqual(JSON.parse(failureOutput).structuredContent.error, {
+			code: 'email_destination_unverified',
+			message: 'seed failed',
+		})
 		assert.match(await readFile(registration, 'utf8'), /private-local-token/)
 	} finally {
 		process.chdir(previous.cwd)
