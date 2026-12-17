@@ -99,6 +99,9 @@ async function publishGrokBotWake(
 				{
 					id: 'grok-bot',
 					description: 'Wake helper',
+					credentials: {
+						wakeToken: { kind: 'secret', description: 'Wake token.' },
+					},
 					secretMounts: wakeMount(scope),
 				},
 				{ exports: { './wake': './src/wake.ts' } },
