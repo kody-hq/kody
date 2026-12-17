@@ -1,8 +1,6 @@
 /**
- * Read-only scan of the stored bundles of packages that appear on a
- * credential's allowed-packages list, for reads of `fetch` through the global
- * object (`globalThis.fetch`, `self.fetch`). Reports where each bundle would
- * land if those reads had to carry the package's own identity. Writes nothing.
+ * Read-only helpers for listed-package credential-use detail: page through
+ * stored bundles and analyze global-object reads of `fetch` in their modules.
  */
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'

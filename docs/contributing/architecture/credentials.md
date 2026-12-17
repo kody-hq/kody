@@ -766,8 +766,14 @@ that reads a shared database or sends email for every visitor had no way to.
 
 ### Amendment 2026-10-16: stamped packages fail closed
 
-Every publish records a credential stamp from the manifest, including when
-`kody.credentials` is empty. Publish does not scan source to infer needs.
+[Publish records](../../../packages/worker/src/credentials/credential-stamp-store.ts)
+a credential stamp from the manifest, including when `kody.credentials` is
+empty. The stamp contains the sorted slot keys, dependency stamp pins, and a
+[hash of those fields](../../../packages/worker/src/credentials/credential-stamp.ts).
+Publish does not scan source to infer needs. The
+[compatibility fleet RPC](../../../packages/worker/src/credentials/credential-stamp-fleet.ts)
+still uses legacy source scan results to decide whether to restamp; any write
+uses the same manifest-based stamp writer as publish.
 
 - **Who is limited.** A package whose current published commit has a stored
   credential stamp (`credential-stamp.json` next to the published artifact). The
@@ -923,22 +929,17 @@ manifest declaration could satisfy it.
   description. The key follows the normal key grammar. `provider` and the
   saved-credential fields (`multiple`, `supplier`, `required`,
   `ownerCredentialForVisitors`, `placement`) are rejected.
-- **Publish.** The gate looks up `package` in the publishing org and reads its
-  `kody.secretProvider.id`. A vault placeholder in a request or
-  credential-mapped site stamps only when its literal provider id equals that
-  id; the slot key is sealed. A missing, unreadable, or id-less package fails
-  publish, as do computed provider ids and ids no declared package serves.
-  Display-only placeholders stay exempt.
+- **Publish.** The stamp records the declared slot key. Publish does not check
+  provider IDs or item refs found in source.
 - **Runtime.** A provider use is declared only when the org's binding for the
   placeholder's provider id is the declared package; otherwise it fails with
   `credential_need_undeclared` naming the bound and declared packages. An older
   slot keyed by the provider id still counts. Saved-credential uses
   (`credential(key)`, `{{secret:NAME}}`) never resolve through a secret-provider
   need.
-- **Unchanged.** The stamp seals the provider, not refs. The binding check,
-  per-package per-ref grants, item websites as hosts, `https:` only, and
-  redaction all still apply. Mappings, call maps, candidates, and creation links
-  skip secret-provider needs.
+- **Access.** The binding check, per-package per-ref grants, item websites as
+  hosts, `https:` only, and redaction all still apply. Mappings, call maps,
+  candidates, and creation links skip secret-provider needs.
 
 ### Amendment 2026-10-27: widening placement and changing inject are website-only
 
