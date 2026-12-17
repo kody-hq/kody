@@ -5,8 +5,10 @@ import { setupServedPackageApp } from '#worker/test-support/served-package-app.t
 import { invokePackageExport } from '#worker/package-invocations/service.ts'
 import { buildKodyModuleBundle } from './module-graph.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { getPublishedBundleArtifactByIdentity } from '#worker/repo/published-bundle-artifacts-repo.ts'
-import { persistPublishedPackageArtifactTargets } from './published-bundle-artifacts.ts'
+import {
+	loadPublishedBundleArtifactByIdentity,
+	persistPublishedPackageArtifactTargets,
+} from './published-bundle-artifacts.ts'
 
 const baseUrl = 'https://kody.test'
 const send = `import {packageStorage} from 'kody:runtime'
@@ -38,11 +40,12 @@ async function fixture(kodyId: string) {
 		packageId: t.packageId,
 	})
 	if (!savedPackage) throw new Error('Missing synthetic package')
-	const identity = () =>
-		getPublishedBundleArtifactByIdentity(env.APP_DB, {
+	const stored = () =>
+		loadPublishedBundleArtifactByIdentity({
+			env,
 			userId,
 			sourceId: t.source.id,
-			artifactKind: 'module',
+			kind: 'module',
 			artifactName: './send',
 			entryPoint: 'src/send.ts',
 		})
@@ -102,7 +105,7 @@ async function fixture(kodyId: string) {
 			throw new Error('Synthetic invocation failed: ' + String(response.status))
 		return response.body
 	}
-	return { publish, call, identity }
+	return { publish, call, stored }
 }
 
 function summarize(samples: Array<number>) {
@@ -236,13 +239,14 @@ test.runIf(enabled)(
 			expect(counts.map((group) => group.length)).toEqual([13, 5])
 			for (const group of counts)
 				expect(group).toContainEqual({ name: 'hot', calls: 1 })
-			const before = await busy.identity()
-			expect(before).toBeTruthy()
+			// A warm invocation may reuse its cache. Read the indexed KV payload too.
+			const before = await busy.stored()
+			expect(before?.artifact).toBeTruthy()
 			const [failed] = await busy.publish(['send'], true)
 			expect(failed?.ok).toBe(false)
 			if (failed && !failed.ok)
 				expect(String(failed.error)).toContain('missing')
-			expect(await busy.identity()).toEqual(before)
+			expect(await busy.stored()).toEqual(before)
 			expect(await busy.call('after-failure')).toMatchObject({
 				result: 'after-failure',
 			})
