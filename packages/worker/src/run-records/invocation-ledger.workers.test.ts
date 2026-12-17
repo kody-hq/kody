@@ -721,7 +721,11 @@ test('a surviving ledger fences delivery after losing run history, while the sea
 	}
 	expect(await deliver()).toBe('sent')
 	const stoppedAt = new Date().toISOString()
-	const capture = async (generatedAt: string, startAfter?: string) => {
+	const capture = async (
+		generatedAt: string,
+		receivedAt: string,
+		startAfter?: string,
+	) => {
 		const runRecords = await exportRunRecords({
 			env,
 			userId,
@@ -737,6 +741,7 @@ test('a surviving ledger fences delivery after losing run history, while the sea
 			runRecords.activationMilestones.length +
 			runRecords.skillReads.length
 		return {
+			receivedAt,
 			manifest: {
 				schemaVersion: 1,
 				user: { userId },
@@ -746,13 +751,16 @@ test('a surviving ledger fences delivery after losing run history, while the sea
 			durableObjects: { runRecords },
 		}
 	}
-	const before = await capture(stoppedAt)
+	const before = await capture(stoppedAt, stoppedAt)
 	// Isolated test object only. Emulation has no PITR. Simulate the state
 	// boundary by removing history while preserving the original ledger.
 	await sqlExec(userId, 'DELETE FROM run_logs')
 	await sqlExec(userId, 'DELETE FROM runs')
-	const now = Date.now() + 1
-	const after = await capture(new Date(now).toISOString())
+	// Synthetic receipt times keep the inventories ordered even on a fixed clock.
+	const now = Date.now() + 2
+	const generatedAt = new Date(now - 1).toISOString()
+	const receivedAt = new Date(now).toISOString()
+	const after = await capture(generatedAt, receivedAt)
 	const input = { ownerId: userId, stoppedAt, expectedKeys: 1, before, after }
 	expect(after.durableObjects.runRecords.runs).toEqual([])
 	for (let i = 0; i < 2; i++) {
@@ -765,7 +773,8 @@ test('a surviving ledger fences delivery after losing run history, while the sea
 	}
 	expect(effects).toBe(1)
 	const countersOnly = await capture(
-		new Date(now).toISOString(),
+		generatedAt,
+		receivedAt,
 		'job-run-observability:',
 	)
 	const sealed = countersOnly.durableObjects.runRecords

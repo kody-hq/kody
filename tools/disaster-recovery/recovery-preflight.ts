@@ -90,8 +90,9 @@ const inputSchema = z.object({
 	startedAt: time.optional(),
 	verifiedAt: time.optional(),
 	unresolvedEffects: count.optional(),
-	keyed: z.array(z.unknown()).max(100).default([]),
-	expectedOwners: z.array(z.string().min(1)).min(1).max(100).optional(),
+	keyed: z.array(z.unknown()).max(100).optional(),
+	expectedOwners: z.array(z.string().min(1)).max(100).optional(),
+	verifiedEmptyKeyedScope: z.boolean().default(false),
 })
 type Source = { id: string; name: string }
 
@@ -195,10 +196,12 @@ export function assessRecovery(
 		drill?.sources.map((s) => s.targetDatabaseId.toLowerCase()),
 	)
 	const drillStart = Number(drill?.runId.split('-').at(-1))
-	const drillMatches =
+	const drillIdentified =
 		drill?.day === day &&
 		new RegExp('^paced-drill-' + day + '-[0-9]+$').test(drill.runId) &&
-		Number.isSafeInteger(drillStart) &&
+		Number.isSafeInteger(drillStart)
+	const drillMatches =
+		drillIdentified &&
 		drillStart <= drill.updatedAt &&
 		drill.updatedAt <= now &&
 		drill.sources.length === sources.length &&
@@ -287,25 +290,29 @@ export function assessRecovery(
 			verified: receipt?.verified ?? null,
 		}
 	})
-	const keyed = input.keyed.map((item) =>
+	const inventories = input.keyed ?? []
+	const keyed = inventories.map((item) =>
 		checkInvocationContinuity(item, now, { startedAt, verifiedAt }),
 	)
 	const owners = new Set(
-		input.keyed.map(
+		inventories.map(
 			(item) => z.object({ ownerId: z.string() }).safeParse(item).data?.ownerId,
 		),
 	)
-	const keyedVerified =
-		!!input.expectedOwners &&
-		input.expectedOwners.length === keyed.length &&
-		owners.size === keyed.length &&
-		new Set(input.expectedOwners).size === keyed.length &&
-		input.expectedOwners.every((owner) => owners.has(owner)) &&
-		keyed.every((result) => !result.stop)
+	// An absent inventory must never look like a deliberately empty scope.
+	const keyedVerified = input.verifiedEmptyKeyedScope
+		? input.expectedOwners?.length === 0 && input.keyed?.length === 0
+		: input.expectedOwners !== undefined &&
+			input.expectedOwners.length > 0 &&
+			input.expectedOwners.length === keyed.length &&
+			owners.size === keyed.length &&
+			new Set(input.expectedOwners).size === keyed.length &&
+			input.expectedOwners.every((owner) => owners.has(owner)) &&
+			keyed.every((result) => !result.stop)
 	const elapsedMs =
 		startedAt !== undefined &&
 		verifiedAt !== undefined &&
-		drill &&
+		drillIdentified &&
 		startedAt <= drillStart &&
 		drillStart <= drill.updatedAt &&
 		drill.updatedAt <= verifiedAt &&

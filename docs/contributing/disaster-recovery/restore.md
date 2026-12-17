@@ -159,9 +159,12 @@ must still show zero ledger entries. A missing page cannot establish zero.
   has no owner field.
 - **Existing full file.** An already authorized `AccountExportFile` from
   `createAccountExport` includes `durableObjects.runRecords`. Its manifest
-  counts all returned RunLog phases. The checker only needs that page, the
-  manifest user, schema, generation time and run-record section. Never attach a
-  manifest-only count to a full file.
+  counts all returned RunLog phases. Supply that page, the manifest user,
+  schema, generation time and run-record section. Add `receivedAt` alongside
+  `manifest` and `durableObjects` in the private input for each file. Use the
+  independently recorded UTC time the file was received. The producer sets
+  `generatedAt` before reading RunLog. Without a reliable receipt timestamp,
+  coverage is unknown. Never attach a manifest-only count to a full file.
 - **Team owner.** Both account capabilities select the personal owner even in a
   team context. There is no supported team ledger capture through those calls.
   Keep team deliveries held for separate owner-scoped reconciliation. Never
@@ -198,20 +201,29 @@ For a service rehearsal supply these fields together.
   `{ "indexSha256": "...", "expected": 1, "verified": 1 }` per lane from
   independent inventories and verified target reads. Count distinct buckets,
   published snapshots, owners or objects across all parts and ticks. Verify
-  every expected identity and digest before counting it. Check selected RunLog
-  counters separately because graduated restore has no importer for them.
-  Include the final Mailbox import result as `mailbox`.
+  every expected identity and digest before counting it. The
+  [seal checkpoint](../../../packages/backup-control-plane/seal-full-backup.ts)
+  records how far the sealer got checking source blob existence. Its
+  `verifiedCount` cannot establish restored content or replace a target read.
+  Check selected RunLog counters separately because graduated restore has no
+  importer for them. Include the final Mailbox import result as `mailbox`.
 - `expectedOwners` as the stable IDs in scope, `keyed` as their owner inputs,
   `startedAt` and `verifiedAt` as UTC rehearsal timestamps, and
   `unresolvedEffects` as the remaining count after checking in-flight
   deliveries, queues and workflow steps.
 
-The frozen `before` inventory may predate the rehearsal. Capture `after` from
-the recovered object during this rehearsal. Its manifest generation time must be
-on or after `startedAt` and on or before `verifiedAt`. For a personal page,
-`receivedAt` must also be within the interval. Missing bounds or an inventory
-outside this interval give unknown keyed coverage (`outside_rehearsal`). A pair
-of older exports cannot verify this recovery.
+If independent records confirm no owner is affected by keyed delivery, supply
+`expectedOwners: []`, `keyed: []` and `verifiedEmptyKeyedScope: true` together.
+Keep the evidence of that decision privately. Never use this case for an
+unavailable inventory or an affected owner with zero keys. For a nonempty scope
+omit the flag. Store checks and effect reconciliation still apply.
+
+The frozen `before` inventory may predate the rehearsal. Its receipt must
+precede the start of `after`. Capture `after` from the recovered object during
+this rehearsal. For either format, require
+`startedAt <= generatedAt <= receivedAt <= verifiedAt`. Missing or out-of-order
+times leave keyed coverage unknown. A pair of older exports cannot verify this
+recovery. The report gives no elapsed time for an unrelated drill day or run ID.
 
 Exit 1 or `stop: true` blocks automatic resumption of affected work. The report
 uses each D1 walk start and the conservative common staging start for other

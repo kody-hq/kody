@@ -38,10 +38,12 @@ const manifest = z.object({
 	}),
 })
 
-// createAccountExport counts all returned RunLog phases in a full file.
+// createAccountExport timestamps the manifest before reading RunLog. Require
+// an independently recorded receipt and count all returned phases.
 const fileSnapshot = z
 	.object({
 		manifest,
+		receivedAt: timestamp,
 		page: z.never().optional(),
 		durableObjects: z.object({
 			runRecords: z.object({
@@ -57,7 +59,8 @@ const fileSnapshot = z
 			}),
 		}),
 	})
-	.transform(({ manifest, durableObjects: { runRecords: page } }) => {
+	.transform(({ manifest, receivedAt, durableObjects }) => {
+		const page = durableObjects.runRecords
 		const count =
 			page.runs.length +
 			page.packageInvocations.length +
@@ -68,7 +71,7 @@ const fileSnapshot = z
 			(page.skillReads?.length ?? 0)
 		return {
 			manifest,
-			receivedAt: manifest.generatedAt,
+			receivedAt,
 			count,
 			size: count,
 			rows: page.packageInvocations,

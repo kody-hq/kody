@@ -33,6 +33,7 @@ const clock = (minutes: number) =>
 function frozenOwner() {
 	const ownerId = 'owner-a'
 	const snapshot = (minutes: number) => ({
+		receivedAt: clock(minutes - 1),
 		manifest: {
 			user: { userId: ownerId },
 			schemaVersion: 1,
@@ -560,7 +561,9 @@ test('only the post-recovery inventory must fall inside this rehearsal', async (
 	const owner = input.keyed[0]!
 	owner.stoppedAt = clock(450)
 	owner.before.manifest.generatedAt = clock(430)
+	owner.before.receivedAt = clock(420)
 	owner.after.manifest.generatedAt = clock(410)
+	owner.after.receivedAt = clock(400)
 	expect(checkInvocationContinuity(owner, now)).toMatchObject({
 		coverage: 'full',
 		stop: false,
@@ -572,9 +575,97 @@ test('only the post-recovery inventory must fall inside this rehearsal', async (
 		stop: true,
 	})
 	owner.after.manifest.generatedAt = input.startedAt
+	owner.after.receivedAt = input.verifiedAt
 	expect(assess(input)).toMatchObject({ keyedVerified: true, stop: false })
 	owner.after.manifest.generatedAt = input.verifiedAt
 	expect(assess(input)).toMatchObject({ keyedVerified: true, stop: false })
 	owner.after.manifest.generatedAt = clock(4)
+	owner.after.receivedAt = clock(4)
 	expect(assess(input)).toMatchObject({ keyedVerified: false, stop: true })
+})
+
+test('full-file capture must finish before verification, independently of its start', async () => {
+	const { input, assess } = await rehearsal()
+	const owner = input.keyed[0]!
+	owner.after.receivedAt = input.verifiedAt
+	expect(assess()).toMatchObject({ stop: false, keyedVerified: true })
+	owner.after.receivedAt = clock(4)
+	expect(assess()).toMatchObject({
+		stop: true,
+		keyedVerified: false,
+		keyed: [{ coverage: 'unknown', reason: 'outside_rehearsal' }],
+	})
+	owner.after.receivedAt = input.verifiedAt
+	for (const invalid of [
+		{ after: { ...owner.after, receivedAt: undefined } },
+		{ before: { ...owner.before, receivedAt: undefined } },
+		{ after: { ...owner.after, receivedAt: clock(11) } },
+		{
+			before: { ...owner.before, receivedAt: owner.after.manifest.generatedAt },
+		},
+	]) {
+		const inventory = { ...owner, ...invalid }
+		expect(checkInvocationContinuity(inventory, now)).toMatchObject({
+			coverage: 'unknown',
+			stop: true,
+		})
+		expect(assess({ ...input, keyed: [inventory] })).toMatchObject({
+			stop: true,
+			keyedVerified: false,
+		})
+	}
+})
+
+test('a drill from another backup day or with an invalid run ID supplies no duration', async () => {
+	const { input, assess, table } = await rehearsal()
+	const runId = input.drill.runId
+	const other = runId.replace(input.day, pacedTestBaseDay)
+	for (const drill of [
+		{ ...input.drill, day: pacedTestBaseDay, runId: other },
+		{ ...input.drill, runId: other },
+		{ ...input.drill, runId: runId.replace('paced-drill-', '') },
+	]) {
+		expect(assess({ ...input, drill })).toMatchObject({
+			d1Verified: false,
+			elapsedMs: null,
+			stop: true,
+		})
+	}
+	table.targetCount++
+	expect(assess()).toMatchObject({
+		d1Verified: false,
+		elapsedMs: 295 * 60_000,
+		stop: true,
+	})
+})
+
+test('only an explicitly verified empty owner scope can clear without inventories', async () => {
+	const { input, assess } = await rehearsal()
+	const empty = {
+		...input,
+		expectedOwners: [],
+		keyed: [],
+		verifiedEmptyKeyedScope: true,
+	}
+	expect(assess(empty)).toMatchObject({
+		keyedVerified: true,
+		keyed: [],
+		stop: false,
+	})
+	for (const invalid of [
+		{ expectedOwners: undefined },
+		{ keyed: undefined },
+		{ keyed: input.keyed },
+		{ expectedOwners: input.expectedOwners },
+		{ expectedOwners: input.expectedOwners, keyed: input.keyed },
+		{ verifiedEmptyKeyedScope: false },
+		{ verifiedEmptyKeyedScope: undefined },
+	]) {
+		expect(assess({ ...empty, ...invalid })).toMatchObject({
+			keyedVerified: false,
+			stop: true,
+		})
+	}
+	expect(assess({ ...empty, unresolvedEffects: 1 }).stop).toBe(true)
+	expect(assess({ ...empty, mailbox: undefined }).stop).toBe(true)
 })
