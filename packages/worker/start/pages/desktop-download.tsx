@@ -164,8 +164,8 @@ function WindowsTrustInstructions() {
 			<h2 css={cardTitleCss}>Before you install on Windows</h2>
 			<p css={descriptionCss}>
 				Current Windows builds are sideload-signed. Windows requires you to
-				trust the Kody signing certificate once before App Installer enables
-				the Install button.
+				trust the Kody signing certificate once before App Installer enables the
+				Install button.
 			</p>
 			<ol
 				css={[
