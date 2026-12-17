@@ -357,6 +357,8 @@ export function beginRunRecord(input: {
 	request?: RequestContext | null
 	/** Optional display label (API token name); never a secret. */
 	startedByLabel?: string | null
+	startedAt?: string
+	persistStart?: false
 	waitUntil?: (promise: Promise<unknown>) => void
 }): RunRecordHandle | null {
 	const namespace = runLogBinding(input.env)
@@ -368,7 +370,7 @@ export function beginRunRecord(input: {
 
 	try {
 		const id = crypto.randomUUID()
-		const startedAt = new Date().toISOString()
+		const startedAt = input.startedAt ?? new Date().toISOString()
 		const persistence = runPersistenceForContext(context)
 		const handle: RunRecordHandle = {
 			id,
@@ -378,7 +380,7 @@ export function beginRunRecord(input: {
 			context,
 		}
 
-		if (persistence === 'eager') {
+		if (persistence === 'eager' && input.persistStart !== false) {
 			const run = buildRunRow({
 				handle,
 				status: 'running',

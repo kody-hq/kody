@@ -116,4 +116,4 @@ they set are in
 - [2026-11-19: Credential reference sunset](../architecture/credentials.md#amendment-2026-11-19-credential-reference-sunset).
   This supersedes the permanent placeholder and fill-anywhere commitments in the
   decision above: stable credential ids, and a gated placeholder sunset.
-- [2026-11-27: prefix needs for the enforcement rollout](../architecture/credentials.md#amendment-2026-11-27-prefix-needs-for-the-enforcement-rollout).
+- [2026-11-27: prefix credential needs](../architecture/credentials.md#amendment-2026-11-27-prefix-credential-needs).

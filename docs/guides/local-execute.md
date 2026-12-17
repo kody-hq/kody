@@ -82,6 +82,14 @@ hoc and unpublished package source needs a CLI whose host `kody:runtime` exports
 contract (CapabilityProxy opens a handle; gateway placement only; same as
 hosted). Older CLIs fail at import time; upgrade `@kodycodes/cli`.
 
+An uncaught error with a code is reported by `execute --local --json` as an
+object in `structuredContent.error`, for both `--file` and `--invoke`. For
+example, a CapabilityProxy rate limit appears as
+`{ "code": "rate_limited", "message": "Too many requests. Retry after a minute." }`.
+Check the code, not the message, to decide whether to back off. An error without
+a code still appears as a string. Human-readable output shows the message in
+both cases.
+
 A `fetch` that carries a placeholder runs on origin with the same 5-minute
 overall deadline as cloud fetches. The deadline starts when origin sends the
 request upstream, after it checks your quota and fills placeholders, and runs

@@ -3,6 +3,7 @@ import {
 	kodyRemoteProxyFactorySource,
 } from '#mcp/kody-remote-proxy-source.ts'
 import { secretAuthorityArgName } from '#worker/secrets/secret-authority.ts'
+import { runtimeCallErrorFromWireSource } from '@kody-internal/shared/runtime-call-error.ts'
 import {
 	buildKodyFlatCapabilityUnavailableMessage,
 	kodyCapabilityNamespaceConfigs,
@@ -64,7 +65,8 @@ export function createKodyProviderProxySource(input: { providerName: string }) {
 		flatToolName: '${normalizedToolName}',
 	})
 	const mcpFlatNamePrefix = kodyCapabilityNamespaceConfigs.mcp.flatNamePrefix
-	const source = `    const __kodyCreateRemoteProxy = ${kodyRemoteProxyFactorySource};
+	const source = `    ${runtimeCallErrorFromWireSource}
+    const __kodyCreateRemoteProxy = ${kodyRemoteProxyFactorySource};
     const ${kodyCallDispatcherName} = async (dispatchName, args) => {
       // Generic dispatcher: never carries package secret authority. A
       // package's own kody calls go through its trusted per-package
@@ -87,7 +89,7 @@ export function createKodyProviderProxySource(input: { providerName: string }) {
       const dispatcher = activeRun?.dispatchers?.${input.providerName} ?? __dispatchers.${input.providerName};
       const resJson = await dispatcher.call(dispatchName, JSON.stringify(payload ?? {}));
       const data = JSON.parse(resJson);
-      if (data.error) throw new Error(data.error);
+      if (data.error) throw __kodyRuntimeErrorFromWire(data.error);
       return data.result;
     };
     const __kodyMcp = __kodyCreateRemoteProxy({

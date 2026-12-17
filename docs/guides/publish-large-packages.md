@@ -66,7 +66,7 @@ refused.
 | Step                                                        | Where                                           |
 | ----------------------------------------------------------- | ----------------------------------------------- |
 | Typecheck and bundle export, job, handler, and app targets  | Your machine or context (same bundler as Kody)  |
-| File manifest check, cheap publish checks, credential stamp | Kody                                            |
+| File manifest, publish checks, notices and credential stamp | Kody                                            |
 | Verify the upload and link the published exports it imports | Kody                                            |
 | Writing the registry and switching the serving version      | Kody, only after every check and write succeeds |
 
@@ -119,8 +119,14 @@ uploaded chunks; rerunning the command makes a new build.
   single oversized target gets its own isolate but can still exceed CPU or
   memory during finalization; the error lists what was stored and pre-link
   sizes. Off-cloud build time is not metered.
-- The credential stamp is built from the manifest declarations, so executable
-  code size does not affect credential stamping.
+- A passing `kody dev check` does not exercise all publish steps. Kody prepares
+  notices about compatibility and credential access, then records a stamp from
+  manifest declarations and dependency pins, even for a package with no
+  credentials. Both steps still run on Kody with `--build local`.
+- A compute limit while staging files can happen before either step starts. If
+  Kody cannot confirm the step, keep the full error when reporting it with
+  `feedbackSubmit`. A compute limit does not indicate a missing credential or a
+  denied grant.
 - `kody dev --target mock` syncs over loopback Git, so the 5 MiB
   `POST /v1/packages` limit does not apply locally.
 

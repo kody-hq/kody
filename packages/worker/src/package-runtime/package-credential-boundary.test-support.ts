@@ -252,6 +252,9 @@ export async function publishGrokBotWake(userId: string, wakeSource: string) {
 				{
 					id: 'grok-bot',
 					description: 'Wake helper',
+					credentials: {
+						wakeToken: { kind: 'secret', description: 'Wake token.' },
+					},
 					secretMounts: { wakeToken: { name: 'wakeToken', scope: 'package' } },
 				},
 				{ exports: { './wake': './src/wake.ts' } },

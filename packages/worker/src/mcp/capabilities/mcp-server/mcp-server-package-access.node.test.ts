@@ -1,6 +1,7 @@
 import type * as PackageAccessModule from '#worker/mcp-client/package-access.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
+import { mockNeeds } from '#worker/test-support/credential-client-fixtures.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { personalOrgAccessD1 } from '#worker/test-support/org-binding-query.ts'
 import { createToolDispatchers } from '#mcp/executor.ts'
@@ -82,6 +83,17 @@ function createSnapshot(): McpServerSnapshot {
 	}
 }
 
+function mockNotionDeclaration() {
+	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockResolvedValue({
+		id: approvedPackageId,
+		userId: personIdFromStored('user-alice'),
+		name: '@alice/notion',
+		sourceId: 'source-notion',
+		isInternetVisible: true,
+	} as unknown as SavedPackageRecord)
+	mockNeeds([{ key: 'notion', kind: 'mcp' }])
+}
+
 function createExecuteContext() {
 	return {
 		env: {
@@ -108,6 +120,7 @@ function createExecuteContext() {
 }
 
 test('locked MCP server honors stamp packageId from package-via-execute and denies bare execute', async () => {
+	mockNotionDeclaration()
 	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
 	mocks.assertCanUseMcpServer.mockResolvedValue(undefined)
 
@@ -157,6 +170,7 @@ test('locked MCP server honors stamp packageId from package-via-execute and deni
 })
 
 test('dispatcher restores grant set after ALS gap so secret-free package stamp reaches locked MCP', async () => {
+	mockNotionDeclaration()
 	// Production gap: sandbox → ToolDispatcher RPC drops host ALS. #2792's
 	// host-only ALS injection test stayed green while package-via-execute failed.
 	mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })

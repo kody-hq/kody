@@ -9,8 +9,7 @@
  * again when `packageSecurityAuditRecord` records a pass while a `went_public`
  * request is pending. The credential door refuses every credential to a
  * self-published package (`assertSelfPublishedPackageResolvesNothing`), which
- * covers the by-name helpers credential-need enforcement does not reach — so
- * self-publish does not wait on that flag.
+ * covers the by-name helpers credential-need enforcement does not reach.
  */
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {

@@ -557,6 +557,78 @@ test('the gateway strips the handle, places the key, holds redirects, redacts ec
 	expect(seen).toHaveLength(0)
 })
 
+test('the gateway composes a secret path segment and a Bearer header', async () => {
+	const t = await setup()
+	const entryId = await t.storeKey({ name: 'entry' })
+	const segment = 'hook_4d2f6c8a'
+	const pathId = await t.storeKey({
+		name: 'webhook-path',
+		value: segment,
+		provider: 'external',
+		placement: { path: true },
+	})
+	const packageId = 'approved-package'
+	const endpoint = 'https://api.resend.com/hooks/:credential'
+	const wireUrl = `https://api.resend.com/hooks/${segment}`
+	const inject = {
+		kind: 'composition',
+		packageId,
+		endpoint,
+		method: 'POST',
+		entryCredentialId: entryId,
+		sites: [
+			{ kind: 'path', credentialId: pathId },
+			{
+				kind: 'header',
+				name: 'Authorization',
+				parts: ['Bearer ', { credentialId: entryId }],
+			},
+		],
+	}
+	await t.db
+		.prepare('UPDATE secret_entries SET inject_json = ? WHERE id IN (?, ?)')
+		.bind(JSON.stringify(inject), entryId, pathId)
+		.run()
+	const request = t.requestAs('bea', 'owner')
+	const opened = await openCredentialClient(t.contextFor({ request }), {
+		key: 'resend',
+	})
+	const forward = vi.fn(async (wire: Request) => {
+		expect(wire.url).toBe(wireUrl)
+		expect(wire.headers.get('authorization')).toBe(`Bearer ${resendKey}`)
+		expect(wire.redirect).toBe('manual')
+		return new Response(JSON.stringify([wire.url, segment, resendKey]), {
+			headers: { 'content-type': 'application/json' },
+		})
+	})
+	const result = await executeGatewayFetch({
+		env: t.env,
+		props: {
+			baseUrl: 'https://example.com',
+			userId: t.acmeId,
+			email: null,
+			request,
+			storageContext: {
+				packageId,
+				storageId: packageId,
+				appId: packageId,
+				sessionId: null,
+			},
+			boundPackageId: packageId,
+			grantedSecretAuthorityPackageIds: [packageId],
+			credentialClientBinding: 'run:test',
+		},
+		request: new Request(endpoint, {
+			method: 'POST',
+			headers: { [credentialClientHeaderName]: opened.handle },
+		}),
+		globalFetch: forward as unknown as typeof fetch,
+	})
+	expect(forward).toHaveBeenCalledTimes(1)
+	expect(await result.json()).toEqual(Array(3).fill('[REDACTED SECRET]'))
+	expect(result.headers.has('x-kody-legacy-credential-warning')).toBe(false)
+})
+
 test('the gateway sends only the exact composition every credential approved by ID', async () => {
 	const t = await setup()
 	const entryId = await t.storeKey({ name: 'entry' })
@@ -746,9 +818,12 @@ test('a need a republish added fails only that call in a trigger run, with an or
 		orgBinding: { org: { id: t.acmeId, slug: 'acme-clients' }, role: 'owner' },
 	})
 	const open = (key: string) =>
-		openCredentialClient(t.contextFor({ request: beaTrigger, packageId }), {
-			key,
-		})
+		openCredentialClient(
+			t.contextFor({ request: { ...beaTrigger }, packageId }),
+			{
+				key,
+			},
+		)
 	mockNeeds([{ key: 'mail', provider: 'resend' }])
 	await expect(open('mail')).resolves.toMatchObject({ name: 'resend-prod' })
 
@@ -954,10 +1029,10 @@ test('a stored mapping stops applying when the need changes or is removed, and a
 	await expect(open()).rejects.toMatchObject({
 		body: { code: 'credential_unbound' },
 	})
-	// Removed need: the leftover row is ignored and the key auto-resolves.
+	// Removing the declaration also forbids opening the key.
 	mockNeeds([])
 	await expect(open()).rejects.toMatchObject({
-		body: { code: 'credential_ambiguous' },
+		body: { code: 'credential_need_undeclared' },
 	})
 
 	expect(
@@ -1411,6 +1486,9 @@ test('ownerCredentialForVisitors on a need grants no owner authority; the caller
 			],
 		]),
 	)
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+		...(await runNeeds).values(),
+	])
 	const asOwner = {
 		...t.contextFor({ request, packageId }),
 		runNeeds: () => runNeeds,

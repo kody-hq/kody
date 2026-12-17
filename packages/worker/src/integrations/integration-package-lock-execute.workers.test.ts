@@ -569,55 +569,12 @@ export default async function main() {
 }`
 }
 
-/**
- * Holds every gateway flag read open until all concurrent calls have issued
- * their own, so a call that waits on another call's in-flight read shows up
- * as a missing read instead of depending on timing.
- */
-function holdGatewayFlagReads(expected: number) {
-	const reads: Array<string> = []
-	const d1 = Object.getPrototypeOf(env.APP_DB) as D1Database
-	const prepare = d1.prepare
-	const waitForAllReads = async () => {
-		const deadline = Date.now() + 3_000
-		while (reads.length < expected && Date.now() < deadline) {
-			await new Promise((resolve) => setTimeout(resolve, 10))
-		}
-	}
-	const spy = vi.spyOn(d1, 'prepare').mockImplementation(function (
-		this: D1Database,
-		query: string,
-	) {
-		const statement = prepare.call(this, query)
-		if (!/FROM feature_flags\s+WHERE key = \?/.test(query)) return statement
-		reads.push(query)
-		const bind = statement.bind
-		return Object.assign(Object.create(statement), {
-			bind(...values: Array<unknown>) {
-				const bound = bind.apply(statement, values)
-				return Object.assign(Object.create(bound), {
-					async first(...args: Parameters<D1PreparedStatement['first']>) {
-						await waitForAllReads()
-						return await bound.first(...args)
-					},
-				})
-			},
-		})
-	})
-	return {
-		reads,
-		restore: () => spy.mockRestore(),
-	}
-}
-
 async function expectConcurrentCallsSettle(person: Person, name: string) {
 	const seen = installFakeUpstream()
-	const flagReads = holdGatewayFlagReads(concurrentCalls)
 	const run = await execute(
 		person,
 		importAndCallConcurrently(name, concurrentCalls),
 	)
-	flagReads.restore()
 	vi.unstubAllGlobals()
 	expect(run.error).toBeUndefined()
 	expect(run.result).toEqual(
@@ -629,9 +586,6 @@ async function expectConcurrentCallsSettle(person: Person, name: string) {
 	expect(new Set(seen.map((request) => request.authorization))).toEqual(
 		new Set([`Bearer ${DUMMY_TOKEN}`]),
 	)
-	// Each gateway call is its own Workers request. One awaiting another's
-	// in-flight read is cancelled as hung in production, so each reads itself.
-	expect(flagReads.reads).toHaveLength(concurrentCalls)
 }
 
 test(

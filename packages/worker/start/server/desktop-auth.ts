@@ -51,7 +51,8 @@ export const approveDesktopLogin = createServerFn({ method: 'POST' })
 					'Your browser account changed. Please refresh this page and try again.',
 				)
 			const parsed = await readParsedAuthSession(request)
-			if (!parsed?.issuedAt) throw new Error('Please sign in again.')
+			if (!parsed?.issuedAt || parsed.desktopPackageApp)
+				throw new Error('Please sign in again.')
 			const code = await mintDesktopLoginGrant({
 				db: env.APP_DB,
 				challenge: data.challenge,
