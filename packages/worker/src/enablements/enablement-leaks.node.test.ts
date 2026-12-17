@@ -173,6 +173,17 @@ async function insertAccount(
 }
 
 async function setup() {
+	const needsClosure =
+		await import('#worker/credentials/credential-needs-closure.ts')
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
+		['teamToken', 'futureToken', '1password'].map((key) => ({
+			key,
+			kind: 'secret',
+			provider: key,
+			description: '',
+			multiple: false,
+		})),
+	)
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	// Turning a cron enablement on reads its job row (jobs-worker schema).

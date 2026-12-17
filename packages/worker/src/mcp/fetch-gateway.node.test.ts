@@ -2,6 +2,7 @@ import type * as FillPlacementOptInsModule from '#worker/credentials/fill-placem
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { mockNeeds } from '#worker/test-support/credential-client-fixtures.ts'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -165,6 +166,17 @@ function savedPackage(
 		createdAt: '2026-01-01T00:00:00.000Z',
 		updatedAt: '2026-01-01T00:00:00.000Z',
 	}
+}
+
+function mockPackageNeeds(
+	ids: Array<string>,
+	needs: Parameters<typeof mockNeeds>[0],
+) {
+	vi.spyOn(packageRepo, 'getSavedPackageByIdInAnyOrg').mockImplementation(
+		async (_db, id) =>
+			ids.includes(id) ? savedPackage(id, 'example-package') : null,
+	)
+	mockNeeds(needs)
 }
 
 function communityFork(forkedPackageId: string, targetKodyId: string) {
@@ -758,6 +770,7 @@ test('fetch gateway refuses a body placeholder on a host the secret does not all
 })
 
 test('fetch gateway bulk host approval uses the secret scope, not the package runtime context', async () => {
+	mockPackageNeeds(['pkg-1'], [{ key: 'accessToken' }, { key: 'refreshToken' }])
 	vi.spyOn(packageRepo, 'getSavedPackageById').mockResolvedValue(
 		savedPackage('pkg-1', 'example-package'),
 	)
@@ -787,6 +800,7 @@ test('fetch gateway bulk host approval uses the secret scope, not the package ru
 })
 
 test('fetch gateway requires package approval before resolving user secrets', async () => {
+	mockPackageNeeds(['pkg-1'], [{ key: 'userToken' }])
 	const request = () =>
 		new Request('https://example.com/api', {
 			headers: { Authorization: 'Bearer {{secret:userToken|scope=user}}' },
@@ -817,6 +831,7 @@ test('fetch gateway requires package approval before resolving user secrets', as
 })
 
 test('fetch gateway authorizes {{secret}} as the stamped package, not the importing run', async () => {
+	mockPackageNeeds(['pkg-a', 'pkg-b'], [{ key: 'userToken' }])
 	const request = (authorityPackageId?: string) => {
 		const headers = new Headers({
 			Authorization: 'Bearer {{secret:userToken|scope=user}}',
@@ -883,6 +898,7 @@ test('fetch gateway authorizes {{secret}} as the stamped package, not the import
 })
 
 test('fetch gateway gates integration tokens by the connection grant and requiredHosts', async () => {
+	mockPackageNeeds(['pkg-1'], [{ key: 'google', kind: 'oauth' }])
 	const integrationRequest = (url: string) =>
 		new Request(url, {
 			headers: { Authorization: 'Bearer {{integration-token:google}}' },
