@@ -31,7 +31,9 @@ test('bundle and typecheck limits name the local and execution-context publish p
 		expect(message).toContain(
 			'npx -y @kodycodes/cli@latest package publish <package> --build local',
 		)
-		expect(message).toContain('`--context <name>`')
+		expect(message).toContain(
+			'`kody package publish --build context --context <name>`',
+		)
 		expect(message).toContain('https://kody.codes/docs/execution-contexts')
 		expect(message).toContain('https://kody.codes/docs/publish-large-packages')
 	}

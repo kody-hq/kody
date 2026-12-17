@@ -42,6 +42,7 @@ export function canonicalAssets(value: unknown) {
 			'Invalid assets. Use at most 2,000 files, 95 MiB each. Compress or split larger files.',
 		)
 	const { directory, immutable, files } = parsed.data
+	const sizes = new Map<string, number>()
 	const paths = new Set<string>()
 	let bytes = 0
 	const entries = files.map((file) => {
@@ -57,6 +58,9 @@ export function canonicalAssets(value: unknown) {
 			throw invalidRequest(
 				'Reserved, unsafe or duplicate asset path: ' + file.path,
 			)
+		if (sizes.has(file.sha256) && sizes.get(file.sha256) !== file.bytes)
+			throw invalidRequest('Conflicting lengths for the same asset digest.')
+		sizes.set(file.sha256, file.bytes)
 		paths.add(file.path)
 		bytes += file.bytes
 		return { ...file, type: inferPackageAppAssetContentType(file.path) }
@@ -73,7 +77,7 @@ export type AssetManifest = ReturnType<typeof canonicalAssets>
 export function assetPrefix(id: string) {
 	return 'package-assets/v1/' + id + '/'
 }
-export function assetManifestKey(id: string, digest: string) {
+function assetManifestKey(id: string, digest: string) {
 	return assetPrefix(id) + 'manifests/' + digest
 }
 export async function readAssetManifest(
@@ -92,7 +96,7 @@ export async function readAssetManifest(
 	return object.json<AssetManifest>()
 }
 
-export async function missingAssets(
+async function missingAssets(
 	bucket: R2Bucket,
 	id: string,
 	manifest: AssetManifest,
@@ -159,18 +163,20 @@ export async function assetUpload(
 	if (action === 'seal') {
 		const missing = await missingAssets(bucket, row.package_id, manifest)
 		if (missing.length) return Response.json({ missing }, { status: 409 })
-		await env.APP_DB.prepare(
+		const result = await env.APP_DB.prepare(
 			"UPDATE publish_builds SET assets_sealed=1 WHERE id=? AND assets_digest=? AND status='uploading'",
 		)
 			.bind(row.id, row.assets_digest)
 			.run()
+		if (!result.meta.changes)
+			throw invalidRequest('Asset ticket changed. Retry publish.')
 		return Response.json({ digest: row.assets_digest })
 	}
 	const file = manifest.files.find((f) => f.sha256 === action)
 	if (!file || request.headers.get('content-length') !== String(file.bytes))
 		throw invalidRequest('Asset size differs from the manifest. Retry publish.')
 	await withDeadline(
-		{ label: 'package_assets.put', timeoutMs: 5 * 60_000 },
+		{ label: 'package_assets.put', timeoutMs: 30 * 60_000 },
 		() =>
 			bucket.put(assetPrefix(row.package_id) + action, request.body, {
 				sha256: action,

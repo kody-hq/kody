@@ -13,7 +13,7 @@ import {
 const manifests = createPublishedPackagePromiseCache<AssetManifest>()
 
 function singleRange(value: string, size: number) {
-	const parts = /^bytes=(\d*)-(\d*)$/.exec(value)
+	const parts = /^bytes=(\d*)-(\d*)$/i.exec(value)
 	if (!parts || !size || (!parts[1] && !parts[2])) return null
 	const offset = parts[1]
 		? Number(parts[1])
@@ -44,8 +44,8 @@ export async function serveExternalAsset(input: {
 	let file = (await load(digest)).files.find((f) => f.path === path)
 	if (!file && input.immutable) {
 		const history =
-			await env.APP_DB.prepare(`SELECT assets_manifest_digest FROM package_app_served_commits
- WHERE package_id=? AND org_id=? AND assets_manifest_digest<>? AND assets_manifest_digest<>'' AND internet_visible=0
+			await env.APP_DB.prepare(`SELECT assets_manifest_digest FROM package_app_asset_releases
+ WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL) AND assets_manifest_digest<>? AND assets_manifest_digest<>''
  ORDER BY served_at DESC,rowid DESC LIMIT 5`)
 				.bind(packageId, input.owner, digest)
 				.all<{ assets_manifest_digest: string }>()
@@ -79,8 +79,9 @@ export async function serveExternalAsset(input: {
 			request.headers.get('If-Range') === etag)
 			? request.headers.get('Range')
 			: null
-	const range = requested ? singleRange(requested, file.bytes) : null
-	if (requested && !range) {
+	const single = requested && /^bytes=(\d+-\d*|-\d+)$/i.test(requested)
+	const range = single ? singleRange(requested, file.bytes) : null
+	if (single && !range) {
 		headers.set('Content-Range', 'bytes */' + file.bytes)
 		return new Response(null, { status: 416, headers })
 	}

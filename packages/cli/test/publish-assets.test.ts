@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import {
+	mkdtempSync,
+	truncateSync,
+	writeFileSync,
+	mkdirSync,
+	rmSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -70,6 +76,15 @@ for (const large of [false, true])
 			)
 			git('add', '.')
 			git('commit', '-qm', 'game')
+			assert.equal(await discoverAssets(cwd), null)
+			if (!large) {
+				const path = join(cwd, 'dist', 'oversize.bin')
+				writeFileSync(path, '')
+				truncateSync(path, 96 * 1024 * 1024)
+				assert.equal((await discoverAssets(cwd, true))?.total, 96 * 1024 * 1024)
+				await assert.rejects(discoverAssets(cwd), /95 MiB/)
+				rmSync(path)
+			}
 			const count = large ? 101 : 3
 			for (let i = 0; i < count; i++)
 				writeFileSync(
@@ -93,7 +108,7 @@ for (const large of [false, true])
 				}
 				if (interrupted && stored.size === 1) throw new Error('interrupted')
 				const hash = createHash('sha256')
-				for await (const chunk of (init!.body as Blob).stream())
+				for await (const chunk of init!.body as ReadableStream<Uint8Array>)
 					hash.update(chunk)
 				assert.equal(hash.digest('hex'), action)
 				stored.add(action)

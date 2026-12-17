@@ -10,7 +10,7 @@ export async function listPreviouslyServedPackageAppCommits(
 	const { results } = await db
 		.prepare(
 			`SELECT published_commit FROM package_app_served_commits
-			WHERE package_id = ? AND org_id = ?
+			WHERE package_id = ? AND owner_user_id = ?
 				AND published_commit != ? AND internet_visible >= ?
 			GROUP BY published_commit
 			ORDER BY MAX(served_at) DESC, published_commit

@@ -23,6 +23,7 @@ export const entitySourceRowSchema = z.object({
 	 * Last published commit whose every bundle artifact target is saved.
 	 * Runtime readers serve this commit; see `toServingSourceView`.
 	 */
+	pending_assets_digest: z.string().optional(),
 	assets_manifest_digest: z.string().nullable().optional(),
 	serving_commit: z.string().nullable().optional(),
 	/**

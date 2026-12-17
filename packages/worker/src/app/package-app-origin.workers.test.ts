@@ -1400,7 +1400,7 @@ test('approved internet-visible immutable assets stay public only for signed-out
 		.run()
 	await env.APP_DB.prepare(
 		`INSERT INTO package_app_served_commits
-			(package_id, org_id, published_commit, internet_visible, served_at)
+			(package_id, owner_user_id, published_commit, internet_visible, served_at)
 		VALUES (?, ?, ?, 1, '2026-10-01')`,
 	)
 		.bind(publicApp.id, source.user_id, previousCommit)

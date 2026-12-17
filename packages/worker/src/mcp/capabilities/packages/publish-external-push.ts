@@ -1116,6 +1116,7 @@ export type ExternalPublishSemanticInput = {
 	destructiveOverwriteConfirmed: boolean
 	assetsDigest?: string
 	previousAssetsDigest?: string | null
+	previousAssetAttempt?: number
 	publishBuildId?: string
 	context?: string
 }
@@ -1962,7 +1963,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 			} else if (assetsDigest) {
 				if (
 					!(await ctx.env.APP_DB.prepare(
-						'SELECT 1 FROM package_app_served_commits WHERE package_id=? AND org_id=? AND assets_manifest_digest=?',
+						'SELECT 1 FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL) AND assets_manifest_digest=?',
 					)
 						.bind(packageId, userId, assetsDigest)
 						.first())
@@ -1974,14 +1975,13 @@ export const publishExternalPushCapability = defineDomainCapability(
 				source.assets_manifest_digest &&
 				newCommit !== source.published_commit
 			) {
-				assetsDigest =
-					(
-						await ctx.env.APP_DB.prepare(
-							'SELECT assets_manifest_digest FROM package_app_served_commits WHERE package_id=? AND org_id=? AND published_commit=? ORDER BY served_at DESC LIMIT 1',
-						)
-							.bind(packageId, userId, newCommit)
-							.first<{ assets_manifest_digest: string }>()
-					)?.assets_manifest_digest || source.assets_manifest_digest
+				assetsDigest = (
+					await ctx.env.APP_DB.prepare(
+						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
+					)
+						.bind(packageId, userId, newCommit)
+						.first<{ assets_manifest_digest: string }>()
+				)?.assets_manifest_digest
 			}
 
 			const publishInput = {
@@ -2039,10 +2039,11 @@ export const publishExternalPushCapability = defineDomainCapability(
 			}
 
 			const semanticInput = {
-				...(assetsDigest
+				...(assetsDigest || source.assets_manifest_digest
 					? {
 							assetsDigest,
 							previousAssetsDigest: source.assets_manifest_digest ?? null,
+							previousAssetAttempt: source.published_attempt ?? 0,
 						}
 					: {}),
 				ownerUserId: owner.ownerUserId,
@@ -2056,8 +2057,8 @@ export const publishExternalPushCapability = defineDomainCapability(
 			const durableParams = {
 				...(args.assets_build_id
 					? { assets_build_id: args.assets_build_id }
-					: assetsDigest
-						? { assets_manifest_digest: assetsDigest }
+					: args.assets_manifest_digest
+						? { assets_manifest_digest: args.assets_manifest_digest }
 						: {}),
 				...(args.package_id ? { package_id: args.package_id } : {}),
 				...(nameInput

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, createReadStream, openAsBlob } from 'node:fs'
-import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
+import { existsSync, constants } from 'node:fs'
+import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
 	normalizePackageAppAssetsPath,
@@ -59,11 +59,11 @@ export function checkSizeAdvice(tree: PackageCheckFiles) {
 		? '\n' + migrationCommands(dir)
 		: ''
 }
-export function migrationCommands(directory: string) {
+function migrationCommands(directory: string) {
 	return [
 		`printf '%s\\n' ${quote('/' + directory + '/')} >> .gitignore`,
 		`git rm -r --cached -- ${quote(directory)}`,
-		'git add .gitignore',
+		'git add .gitignore package.json',
 		"git commit -m 'Keep generated assets outside Git'",
 		'git push',
 		'kody package publish',
@@ -71,7 +71,37 @@ export function migrationCommands(directory: string) {
 }
 
 type Asset = { path: string; bytes: number; sha256: string }
-export async function discoverAssets(cwd: string) {
+async function checkedPath(path: string, directory: boolean) {
+	const stat = await lstat(path)
+	if (
+		(directory ? !stat.isDirectory() : !stat.isFile()) ||
+		(await realpath(path)) !== path
+	)
+		throw new Error('Asset paths cannot use symlinks: ' + path)
+	return stat
+}
+async function openAsset(path: string, bytes: number) {
+	const stat = await checkedPath(path, false)
+	const handle = await open(
+		path,
+		constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+	)
+	try {
+		const current = await handle.stat()
+		if (
+			current.dev !== stat.dev ||
+			current.ino !== stat.ino ||
+			current.size !== bytes ||
+			!current.isFile()
+		)
+			throw new Error('Asset changed during publish: ' + path)
+		return handle
+	} catch (error) {
+		await handle.close()
+		throw error
+	}
+}
+export async function discoverAssets(cwd: string, sizesOnly = false) {
 	const pkg = join(cwd, 'package.json')
 	if (!existsSync(pkg)) return null
 	const json = JSON.parse(await readFile(pkg, 'utf8'))
@@ -87,14 +117,16 @@ export async function discoverAssets(cwd: string) {
 		/[\r\n]/.test(directory)
 	)
 		throw new Error('Use a dedicated package asset directory.')
-	const root = join(cwd, directory)
+	const root = join(await realpath(cwd), directory)
 	if (!existsSync(root)) return null
 	if ((await realpath(root)) !== resolve(await realpath(cwd), directory))
 		throw new Error('Asset directories cannot use symlinks.')
 	const git = (...args: Array<string>) =>
 		exec('git', args, { cwd, maxBuffer: 16 * mib })
-	if (!(await git('rev-parse', '--is-inside-work-tree').catch(() => null)))
-		return null
+	if (
+		(await git('rev-parse', '--is-inside-work-tree')).stdout.trim() !== 'true'
+	)
+		throw new Error('Publish generated assets from a Git checkout.')
 	const tracked = (await git('ls-tree', '-r', '-z', 'HEAD', '--', directory))
 		.stdout
 	const ignored = await git('check-ignore', '--', directory + '/').then(
@@ -108,6 +140,7 @@ export async function discoverAssets(cwd: string) {
 	const files: Array<Asset> = []
 	let total = 0
 	async function walk(folder: string) {
+		await checkedPath(resolve(root, folder), true)
 		for (const entry of await readdir(join(root, folder), {
 			withFileTypes: true,
 		})) {
@@ -120,12 +153,12 @@ export async function discoverAssets(cwd: string) {
 			if (!entry.isFile())
 				throw new Error('Use regular files in the asset directory: ' + path)
 			const full = join(root, path)
-			const bytes = (await lstat(full)).size
+			const bytes = (await checkedPath(full, false)).size
 			total += bytes
 			const hash = createHash('sha256')
 			if (!tracked && entry.name.includes('\\'))
 				throw new Error('Invalid asset path: ' + path)
-			if (!tracked) {
+			if (!tracked && !sizesOnly) {
 				if (bytes > 95 * mib)
 					throw new Error(
 						path +
@@ -135,13 +168,21 @@ export async function discoverAssets(cwd: string) {
 					)
 				if (total > 512 * mib || files.length >= 2000)
 					throw new Error('Reduce assets to 512 MiB and 2,000 files.')
-				for await (const chunk of createReadStream(full)) hash.update(chunk)
+				const handle = await openAsset(full, bytes)
+				try {
+					for await (const chunk of handle.createReadStream({
+						autoClose: false,
+					}))
+						hash.update(chunk)
+				} finally {
+					await handle.close()
+				}
 			}
 			files.push({ path, bytes, sha256: hash.digest('hex') })
 		}
 	}
 	await walk('')
-	if (tracked) {
+	if (tracked && !sizesOnly) {
 		if (total > 5 * mib || files.some((f) => f.bytes > mib) || ignored)
 			throw new Error(
 				'Tracked source includes ' +
@@ -153,19 +194,27 @@ export async function discoverAssets(cwd: string) {
 			)
 		return null
 	}
-	if (!files.length)
-		throw new Error('Generate files in ' + directory + ' before publishing.')
+	if (!files.length) return null
 	const immutable: Array<string> = (declaration.immutable ?? []).map(
 		normalizePackageAppAssetsPath,
 	)
 	const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
 	if (
-		(await git('show', 'HEAD:./package.json')).stdout !==
-		(await readFile(pkg, 'utf8'))
+		!sizesOnly &&
+		(
+			await git(
+				'status',
+				'--porcelain',
+				'--untracked-files=all',
+				'--',
+				'package.json',
+			)
+		).stdout.trim()
 	)
 		throw new Error('Commit package.json before publishing generated assets.')
 	return {
 		root,
+		tracked: Boolean(tracked),
 		total,
 		commit,
 
@@ -196,10 +245,20 @@ export async function uploadAssets(
 		if (!missing.delete(file.sha256)) continue
 		for (let attempt = 0; ; attempt++) {
 			try {
-				await call(file.sha256, {
-					method: 'PUT',
-					body: await openAsBlob(join(assets.root, file.path)),
-				})
+				const handle = await openAsset(join(assets.root, file.path), file.bytes)
+				try {
+					const init: RequestInit & { duplex: 'half' } = {
+						method: 'PUT',
+						duplex: 'half',
+						headers: { 'content-length': String(file.bytes) },
+						body: file.bytes
+							? (handle.readableWebStream() as ReadableStream<Uint8Array>)
+							: null,
+					}
+					await call(file.sha256, init)
+				} finally {
+					await handle.close()
+				}
 				break
 			} catch (error) {
 				if (attempt >= 2) throw error

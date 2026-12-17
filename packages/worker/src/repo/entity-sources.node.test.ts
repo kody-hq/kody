@@ -9,6 +9,7 @@ import { publishedPayloadChunkPrefix } from '#worker/package-runtime/published-p
 import type { RepoSessionIndexRpc } from './repo-session-index-do.ts'
 import type { RepoSessionRow } from './types.ts'
 import {
+	advanceEntitySourceServingCommit,
 	deleteEntitySource,
 	claimEntitySourcePublishAttempt,
 	externalReconcileGraceMs,
@@ -750,6 +751,55 @@ test('listEntitySourcesByIdsForUser scopes by user_id and skips other users', as
 		queries.filter((query) => query.includes('WHERE user_id = ? AND id IN ('))
 			.length,
 	).toBe(3)
+})
+
+test('restoring an interrupted publish keeps its pending media until the build serves', async () => {
+	const sqlite = entitySourcesSqlite()
+	sqlite.exec(`
+ ALTER TABLE entity_sources ADD COLUMN serving_commit TEXT;
+ ALTER TABLE entity_sources ADD COLUMN held_commit TEXT;
+ INSERT INTO entity_sources(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,assets_manifest_digest,pending_assets_digest,manifest_path,source_root,created_at,updated_at,published_attempt)
+ VALUES('s','org','package','app','repo','C','A','D0','D2','package.json','/','now','now',3);
+ `)
+	const db = createD1FromSqlite(sqlite)
+	const source = { id: 's', userId: ownerIdFromStored('org') }
+	expect(
+		await revertEntitySourcePublishedCommitTo(db, {
+			...source,
+			attempt: 3,
+			previousCommit: 'B',
+			previousAssetsDigest: 'D1',
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			externalCheckUntil: null,
+		}),
+	).toBe(true)
+	expect(await readEntitySourceById(db, 's')).toMatchObject({
+		serving_commit: 'A',
+		assets_manifest_digest: 'D0',
+		published_commit: 'B',
+		pending_assets_digest: 'D1',
+	})
+	expect(
+		await advanceEntitySourceServingCommit(db, { ...source, commit: 'B' }),
+	).toBe(true)
+	expect(await readEntitySourceById(db, 's')).toMatchObject({
+		serving_commit: 'B',
+		assets_manifest_digest: 'D1',
+	})
+	sqlite.exec(
+		"UPDATE entity_sources SET published_commit='no-media',pending_assets_digest=''",
+	)
+	expect(
+		await advanceEntitySourceServingCommit(db, {
+			...source,
+			commit: 'no-media',
+		}),
+	).toBe(true)
+	expect(
+		(await readEntitySourceById(db, 's'))?.assets_manifest_digest,
+	).toBeUndefined()
+	sqlite.close()
 })
 
 test('reverting a failed publish only moves the pointer while the failed commit still holds it', async () => {

@@ -8,6 +8,17 @@ import type { PublishBuildRow } from './store.ts'
 import { sha256Hex } from './module-hashes.ts'
 
 test('unsafe, reserved and oversized files cannot be sealed', () => {
+	expect(() =>
+		canonicalAssets({
+			directory: 'dist',
+			immutable: [],
+			files: [1, 2].map((bytes) => ({
+				bytes,
+				path: String(bytes),
+				sha256: '0'.repeat(64),
+			})),
+		}),
+	).toThrow(/Conflicting lengths/)
 	for (const path of ['../image', '.env', 'a//b', '__version.json', 'a\\b'])
 		expect(() =>
 			canonicalAssets({
@@ -110,7 +121,8 @@ test('missing bytes prevent sealing, private range requests use the verified obj
 			appBasePath: '/',
 			cacheControl: 'private, max-age=300',
 		})
-	const response = await serve({ Range: 'bytes=1-3' })
+	expect((await serve({ Range: 'bytes=0-1,3-4' }))?.status).toBe(200)
+	const response = await serve({ Range: 'Bytes=1-3' })
 	expect(response?.status).toBe(206)
 	expect(response?.headers.get('Content-Range')).toBe('bytes 1-3/5')
 	expect(await response?.text()).toBe('ell')
@@ -138,15 +150,20 @@ test('history migration preserves legacy rows and distinguishes two releases at 
 	apply('0325-package-app-served-commits')
 	apply('0326-package-app-record-current-approval')
 	db.exec("INSERT INTO saved_packages VALUES('p','o','s',1,0,NULL)")
-	apply('0464-package-app-assets')
+	apply('0466-package-app-assets')
 	db.exec(
 		"UPDATE entity_sources SET assets_manifest_digest='one'; UPDATE entity_sources SET assets_manifest_digest='two'; UPDATE entity_sources SET assets_manifest_digest='one'",
 	)
 	const count = () =>
-		db.prepare('SELECT count(*) AS n FROM package_app_served_commits').get()?.[
+		db.prepare('SELECT count(*) AS n FROM package_app_asset_releases').get()?.[
 			'n'
 		]
-	expect(count()).toBe(3)
+	expect(count()).toBe(2)
+	expect(
+		db.prepare('SELECT count(*) AS n FROM package_app_served_commits').get()?.[
+			'n'
+		],
+	).toBe(1)
 	db.exec("UPDATE saved_packages SET user_id='new'")
 	expect(count()).toBe(0)
 	db.close()

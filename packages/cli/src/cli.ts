@@ -2556,13 +2556,20 @@ async function dispatch(
 					await import('./publish-assets.js')
 				const { collectPackageCheckFiles } =
 					await import('./package-check-files.js')
-				const assets = await discoverAssets(process.cwd())
+				const assets = await discoverAssets(process.cwd(), true)
 				write(
 					JSON.stringify(
 						{
 							...sourceSizes(await collectPackageCheckFiles(process.cwd())),
-							external_bytes: assets?.total ?? 0,
-							external_files: assets?.manifest.files.length ?? 0,
+							external_bytes: assets?.tracked ? 0 : (assets?.total ?? 0),
+							asset_largest: assets?.manifest.files
+								.sort((a, b) => b.bytes - a.bytes)
+								.slice(0, 5)
+								.map((file) => [file.path, file.bytes]),
+							tracked_asset_bytes: assets?.tracked ? assets.total : 0,
+							external_files: assets?.tracked
+								? 0
+								: (assets?.manifest.files.length ?? 0),
 						},
 						null,
 						2,
