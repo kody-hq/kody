@@ -94,7 +94,10 @@ and optional `VAPID_SUBJECT`.
 
 Use the [offline review](../../tools/status-window.ts) with a public
 [status snapshot](https://status.kody.build/status.json). The date argument is
-the exclusive UTC end. Omit it to use the snapshot's generation date.
+the exclusive UTC end. With the snapshot alone, omit the date to use its
+generation date. When supplying daily aggregates, pass the date first and the
+file path second. For the same default, use the UTC date from the snapshot's
+`generatedAt` field.
 
 ```sh
 node -e "fetch('https://status.kody.build/status.json').then(r => r.text()).then(t => process.stdout.write(t))" | node tools/status-window.ts
