@@ -117,11 +117,6 @@ const handWrittenSubjectMatches: Record<
 		reason:
 			"Profile subject identity (ADR 0092): loads and counts a profile chain's own grants and finds one profile grant by id.",
 	},
-	'credentials/credential-need-enforcement-scope.ts': {
-		count: 1,
-		reason:
-			'Leaves out package-subject grants: a package using a credential is not a person with access to the org.',
-	},
 	'credentials/credential-direct-grants.ts': {
 		count: 4,
 		reason:

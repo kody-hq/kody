@@ -12,7 +12,7 @@ import type {
 	PackageCodemodFinding,
 	PackageCodemodTransformResult,
 } from '../types.ts'
-import { scanModuleCredentialReferences } from './0010-detect-legacy-credential-patterns.ts'
+import { scanModuleCredentialReferences } from '#worker/credentials/module-credential-references.ts'
 
 const detectPackageAppVisitorAuthorityCodemodId =
 	'0017-detect-package-app-visitor-authority'
@@ -361,7 +361,7 @@ async function detectPackageAppVisitorAuthority(
 	}
 	await scanModuleCredentialReferences(files, (path) => {
 		const note = () => credentialPaths.add(path)
-		return { add: () => {}, named: note, computed: note, unnamed: note }
+		return { named: note, computed: note, unnamed: note }
 	})
 	if (app.visitorNeeds === 0) {
 		for (const path of credentialPaths)

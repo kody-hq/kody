@@ -269,24 +269,6 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		},
 	],
 	[
-		'adminCredentialStampBackfill',
-		{
-			domain: 'admin',
-			readOnly: false,
-			contextRuns: 'deny',
-			requiredRole: 'admin',
-		},
-	],
-	[
-		'adminCredentialStampMigrate',
-		{
-			domain: 'admin',
-			readOnly: false,
-			contextRuns: 'deny',
-			requiredRole: 'admin',
-		},
-	],
-	[
 		'adminCredentialTransfer',
 		{
 			domain: 'admin',

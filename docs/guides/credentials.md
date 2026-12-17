@@ -352,8 +352,10 @@ inject.
 JSON fields, GraphQL selectors, path segments, sealed-box output, and multi-Key
 composition. For composition save the same profile on every participating Key,
 map the entry Key, omit protected fields, and set
-`publicBody: "application/json"` when the request carries only public JSON.
-Review each Key's **Fill placement**.
+`publicBody: "application/json"` when the request carries only public JSON. To
+combine a secret path segment with a separate Bearer token, use a `path` site
+and an `Authorization` header site, and pass the approved endpoint with its
+literal `:credential` segment. Review each Key's **Fill placement**.
 
 For vault-backed Keys see
 [Custom secret providers](./secret-providers.md#use-a-vault-backed-key).

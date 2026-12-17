@@ -38,6 +38,7 @@ import {
 	createNamedExecutionError,
 	executeBillingModules,
 	type ClaimWorkerDay,
+	type KodyExecuteResult,
 } from '#mcp/executor.ts'
 import {
 	callerDisconnectedSandboxLog,
@@ -974,7 +975,7 @@ export async function runModuleWithRegistry(
 		taskModule?: ExecuteTaskModuleMode
 	},
 ): Promise<
-	ExecuteResult & {
+	KodyExecuteResult & {
 		runId?: string
 		serverTiming?: Array<{ name: string; durationMs: number }>
 		/** The host error behind `error` when a capability threw it unchanged. */
@@ -1455,7 +1456,7 @@ export async function runBundledModuleWithRegistry(
 		resolveExecutionRouting?: (() => Promise<AutomationRouting | null>) | null
 	},
 ): Promise<
-	ExecuteResult & {
+	KodyExecuteResult & {
 		runId?: string
 		serverTiming?: Array<ExecuteServerTimingEntry>
 		executionContext?: ContextRunDeferral
@@ -2345,7 +2346,7 @@ ${runtimeHelperRuntimePropertySource}
 			]
 			await reportExecutePhaseProgress(reportProgress, 'sandbox')
 			const sandboxStartedAtMs = Date.now()
-			let result: ExecuteResult
+			let result: KodyExecuteResult
 			try {
 				const evaluate = () =>
 					executor.execute(prepared?.wrapped ?? wrapped, providers, {
@@ -2441,6 +2442,7 @@ ${runtimeHelperRuntimePropertySource}
 				? {
 						...sanitizedResult,
 						error: secretRedactor.redactErrorMessage(rewrittenMessage),
+						errorCode: undefined,
 					}
 				: capabilityError
 					? { ...sanitizedResult, capabilityError }
@@ -2581,9 +2583,9 @@ function trackPersistedSecretInputValues(
 }
 
 function sanitizeExecuteResult(
-	result: ExecuteResult,
+	result: KodyExecuteResult,
 	secretRedactor: ExecutionSecretRedactor,
-): ExecuteResult {
+): KodyExecuteResult {
 	const redactedResult = secretRedactor.redactUnknown(result.result)
 	const logs = Array.isArray(result.logs)
 		? result.logs.map((entry) => secretRedactor.redactLogMessage(entry))
@@ -2595,6 +2597,9 @@ function sanitizeExecuteResult(
 		result: redactedResult,
 		logs: note ? [...(logs ?? []), note] : logs,
 		error,
+		...(result.errorCode && {
+			errorCode: secretRedactor.redactErrorMessage(result.errorCode),
+		}),
 	}
 }
 

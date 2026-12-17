@@ -254,7 +254,7 @@ export const executeToolOutputSchema = {
 		.string()
 		.optional()
 		.describe(
-			'Machine-readable error code for execution-context routing errors.',
+			'Machine-readable code for a coded sandbox error or execution-context routing error.',
 		),
 	attempts: z
 		.array(z.unknown())
@@ -1599,6 +1599,7 @@ async function runExecuteToolCallUnobserved(input: {
 						...follow,
 						returnedBytes: 0,
 						error: errorMessage,
+						...(result.errorCode && { errorCode: result.errorCode }),
 						...(executionFailure && { executionFailure }),
 						errorDetails,
 						...entitlementStructuredContent(result.error),

@@ -39,6 +39,45 @@ Machines with at most 8 cores or under 48 GiB RAM run legs one at a time. CI
 runs the same checks as separate jobs. Focused commands:
 [checks](./setup/checks.md), [test runners](./test-runners.md).
 
+### Trace a package check across the CLI and Worker
+
+For a published package, `kody dev check --debug` calls the `packageCheck` API
+through [package-run.ts](../../packages/cli/src/package-run.ts). On
+`kody-runtime`,
+[`DynamicCallableWorkflowBase.runPackageCheck`](../../packages/worker/src/package-runtime/package-workflows.ts)
+orchestrates the
+[check workflow](../../packages/worker/src/package-runtime/package-check-run.ts),
+including `artifact_reuse_scan`. The
+[bundle check](../../packages/worker/src/repo/package-check-artifact-build.ts)
+skips unchanged targets by index. Its
+[runner](../../packages/worker/src/repo/isolated-artifact-rebuild.ts) compares
+artifacts in fresh `RepoSession` objects on `kody-platform`. The
+[runtime bindings](../../packages/runtime-worker/wrangler.jsonc) show both
+`DYNAMIC_CALLABLE_WORKFLOWS` and the cross-script `REPO_SESSION`. Distinguish
+this phase from a failure during build, upload or publish finalization.
+
+From a clean checkout with Node 26, reproduce locally without a login or deploy.
+
+```sh
+npm ci
+npx vitest run --project 'node-unit*' isolated-artifact-rebuild.node.test.ts package-check-run.node.test.ts package-artifact-rebuild.node.test.ts
+```
+
+The 65-export fixture makes five comparison calls, seven when one group hits a
+resource limit. A singleton failure names its entry point. Check that the
+serving-commit tests still pass. Record the SHA, elapsed time and any setup
+fixes in the PR.
+
+After Validate and review, find the merged SHA or a descendant in the
+[production release ledger](./production-deploy-operations.md#production-freeze-and-release-ledger).
+In that Deploy run, verify the
+[health checks](../../tools/ci/worker-release-health.ts) for origin, runtime and
+platform against each Worker's expected commit. An unchanged Worker can retain
+its earlier version. A package-app wildcard response alone cannot verify the
+workflow or its comparison calls. If comparison regresses, follow the
+[rollback compatibility checks](./rollback.md#1-decide-fast) or revert the
+runner change through a forward PR. This scan writes no serving state.
+
 ## Deploy
 
 - Production ships only through `.github/workflows/deploy.yml`, which uploads

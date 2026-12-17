@@ -13,6 +13,89 @@ const target = {
 	entryCredentialId: 'one',
 }
 
+const webhookEndpoint = 'https://api.example.com/hooks/:credential'
+const pathSite = { kind: 'path', credentialId: 'two' }
+const headerSite = {
+	kind: 'header',
+	name: 'Authorization',
+	parts: ['Bearer ', { credentialId: 'one' }],
+}
+const webhook = {
+	...target,
+	endpoint: webhookEndpoint,
+	sites: [pathSite, headerSite],
+}
+
+test('composition binds exactly one path site to a whole marker segment', () => {
+	expect(credentialCompositionSchema.safeParse(webhook).success).toBe(true)
+	for (const endpoint of [
+		'https://api.example.com/hooks',
+		'https://api.example.com/hooks/prefix:credential',
+		'https://api.example.com/hooks/:credential-suffix',
+		'https://api.example.com/hooks/:credential/:credential',
+		'https://api.example.com/hooks/:credential/../',
+		'https://api.example.com/hooks/%3Acredential',
+		'https://user:credential@api.example.com/hooks',
+		'https://api.example.com:credential/hooks',
+		'https://api.example.com/hooks?path=:credential',
+		'https://api.example.com/hooks#:credential',
+	]) {
+		expect(
+			credentialCompositionSchema.safeParse({ ...webhook, endpoint }).success,
+		).toBe(false)
+	}
+	for (const sites of [
+		[headerSite, pathSite, pathSite],
+		[{ kind: 'basic', usernameId: 'one', passwordId: 'two' }],
+	]) {
+		expect(
+			credentialCompositionSchema.safeParse({ ...webhook, sites }).success,
+		).toBe(false)
+	}
+})
+
+test('composition rechecks the path site and exact endpoint before filling', async () => {
+	const profile = credentialCompositionSchema.parse(webhook)
+	for (const url of [
+		webhookEndpoint + '/extra',
+		webhookEndpoint.replace(':credential', '%3Acredential'),
+	]) {
+		await expect(
+			prepareCredentialComposition(
+				profile,
+				new Request(url, { method: 'POST' }),
+			),
+		).rejects.toThrow('does not match')
+	}
+	const request = new Request(webhookEndpoint, { method: 'POST' })
+	await expect(
+		prepareCredentialComposition(
+			{ ...profile, sites: [...profile.sites, ...profile.sites] },
+			request,
+		),
+	).rejects.toThrow('one path site')
+	const apply = await prepareCredentialComposition(profile, request)
+	for (const segment of [
+		'a/b',
+		'a\\b',
+		'..',
+		'a%2fb',
+		'a?b',
+		'a#b',
+		'a\n',
+		'a'.repeat(129),
+	]) {
+		expect(() =>
+			apply(
+				new Map([
+					['one', 'token'],
+					['two', segment],
+				]),
+			),
+		).toThrow('not a valid single path segment')
+	}
+})
+
 test('composition emits two-secret Basic auth, cookies, and a query credential', async () => {
 	const profile = credentialCompositionSchema.parse({
 		...target,

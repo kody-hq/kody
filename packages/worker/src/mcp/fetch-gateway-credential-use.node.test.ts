@@ -387,6 +387,15 @@ test('ambient fetch placeholders require secret:use / integration:use for member
 	// secret grant, so a saved package they run is denied the secret too.
 	mockSecretForUse(userSecret('pkg-secret-value', ['example.com']))
 	mockPackageManifest('@ownera/notes')
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
+		{
+			key: 'orgEcho',
+			kind: 'secret',
+			provider: 'orgEcho',
+			description: '',
+			multiple: false,
+		},
+	])
 	const packageAuthoritySecret = expandSecretPlaceholders({
 		request: secretRequest(),
 		props: {

@@ -233,7 +233,7 @@ import { WorkbookSortDialog } from './workbook-sort-dialog.tsx'
 const formatOptions: Array<{
 	value: WorkbookCellFormat | 'automatic'
 	label: string
-	shortcut?: number
+	shortcut?: 1 | 2 | 3 | 4 | 5 | 6
 }> = [
 	{ value: 'automatic', label: 'Automatic' },
 	{ value: 'number', label: 'Number', shortcut: 1 },
@@ -2068,7 +2068,11 @@ function WorkbookGrid(props: {
 				shortcut
 					? [
 							{
-								hotkey: { code: 'Digit' + shortcut, ctrl: true, shift: true },
+								hotkey: {
+									code: `Digit${shortcut}`,
+									ctrl: true,
+									shift: true,
+								} as const,
 								callback: (event: KeyboardEvent) =>
 									runGridShortcut(event, () => formatSelection(value)),
 								options: { ...gridFormatHotkeyOptions, meta: { name: label } },

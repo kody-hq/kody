@@ -79,8 +79,36 @@ const {
 	startHiddenArgument,
 } = require('./package-app-background.cjs')
 const { createTrayIcon } = require('./tray-icon.cjs')
+const { bundlePath, macHelperMarkerPath } = require('./package-app-mac.cjs')
+const { createNativeHost, hostArgument } = require('./package-app-native.cjs')
+const {
+	requestPackageAppGrant,
+	watchPackageAppAccount,
+} = require('./package-app-session.cjs')
+const { startPackageAppHelper } = require('./package-app-helper.cjs')
+const fs = require('node:fs')
+const run = require('node:util').promisify(
+	require('node:child_process').execFile,
+)
 
 app.setName('Kody')
+const markerPath =
+	process.platform === 'darwin' &&
+	app.isPackaged &&
+	macHelperMarkerPath(process.execPath)
+if (markerPath && fs.existsSync(markerPath)) {
+	startPackageAppHelper({
+		electron: require('electron'),
+		executable: process.execPath,
+		markerPath,
+		fs,
+		run,
+	}).catch((error) => {
+		dialog.showErrorBox('Could not start package app', error.message)
+		app.exit(1)
+	})
+	return
+}
 let appOrigin = productionOrigin
 const developmentUrl = process.argv
 	.find((arg) => arg.startsWith('--app-url='))
@@ -154,16 +182,57 @@ ipcMain.handle('kody:navigation', (event, command) => {
 	return navigation.command(command)
 })
 let packageApps
+let nativeHost
 function installedApps() {
 	if (packageApps) return packageApps
 	const userData = app.getPath('userData')
-	const fs = require('node:fs')
 	const kodySession = session.fromPartition('persist:kody')
+	const store = new PackageAppStore({ path: packageAppStorePath(userData), fs })
+	const macHost =
+		process.platform === 'darwin' && app.isPackaged
+			? bundlePath(process.execPath)
+			: null
+	if (macHost) {
+		nativeHost = createNativeHost({
+			userData,
+			store,
+			prepare: ({ owner, packageName }) =>
+				packageApps.prepareNativeLauncher(owner, packageName),
+			grant: (challenge, connected) =>
+				accountWatcher.withVerifiedAccount(async (accountId) => {
+					if (!connected()) throw new Error('This package app is not running.')
+					return requestPackageAppGrant(
+						kodySession,
+						appOrigin,
+						challenge,
+						accountId,
+					)
+				}),
+			rename: ({ owner, packageName }, name) =>
+				packageApps.renameNativeLauncher(owner, packageName, name),
+			uninstall: (record) => packageApps.uninstall(record),
+			uninstallFailed: (record, error) =>
+				dialog.showErrorBox(
+					`Could not uninstall ${record.name}`,
+					error.message,
+				),
+			loginChanged: () => packageApps.updateStartAtLogin(),
+			failed: (error) =>
+				console.warn(`Kody could not route a package app: ${error.message}`),
+		})
+		const accountWatcher = watchPackageAppAccount(
+			kodySession,
+			appOrigin,
+			() => nativeHost.stopAll(),
+			(error) => console.warn(error.message),
+		)
+	}
 	packageApps = createPackageAppWindows({
 		BrowserWindow,
 		dialog,
 		fs: fs.promises,
-		store: new PackageAppStore({ path: packageAppStorePath(userData), fs }),
+		store,
+		nativeHost,
 		preload: join(__dirname, 'package-app-preload.cjs'),
 		async askPermission(installed, origin, kind) {
 			const { response } = await dialog.showMessageBox({
@@ -265,12 +334,8 @@ function installedApps() {
 			executable: process.env.APPIMAGE ?? process.execPath,
 			io: {
 				shell,
-				run: (file, args) =>
-					new Promise((resolve, reject) =>
-						require('node:child_process').execFile(file, args, (error) =>
-							error ? reject(error) : resolve(),
-						),
-					),
+				macHost,
+				run: async (file, args) => (await run(file, args)).stdout,
 			},
 		},
 	})
@@ -1089,6 +1154,7 @@ else {
 			event.preventDefault()
 	})
 	app.on('second-instance', (_event, argv) => {
+		if (process.platform === 'darwin' && argv.includes(hostArgument)) return
 		if (argv.some(approveCliLink)) return
 		const link = packageAppLinkFromArgv(argv)
 		if (link && openPackageAppLink(link)) return
@@ -1104,12 +1170,18 @@ else {
 		event.preventDefault()
 		quitting = true
 		updates?.stop()
-		void finishQuit({ runner, updates, app, restart: restartForUpdate }).catch(
-			(error) => {
+		void Promise.resolve()
+			.then(() => nativeHost?.close())
+			.catch((error) =>
+				console.warn(`Could not stop package apps: ${error.message}`),
+			)
+			.then(() =>
+				finishQuit({ runner, updates, app, restart: restartForUpdate }),
+			)
+			.catch((error) => {
 				dialog.showErrorBox('Could not quit Kody', error.message)
 				app.exit(1)
-			},
-		)
+			})
 	})
 	app
 		.whenReady()
@@ -1143,7 +1215,15 @@ else {
 			)
 			configurePermissions(appSession)
 			loadState()
-			void installedApps().migrateLaunchers()
+			installedApps()
+			void nativeHost
+				?.start()
+				.catch((error) =>
+					console.warn(
+						`Could not start the package app broker: ${error.message}`,
+					),
+				)
+			void packageApps.migrateLaunchers()
 			presence.start()
 			updateMenu()
 			if (process.platform !== 'darwin') app.setAsDefaultProtocolClient('kody')
@@ -1173,7 +1253,8 @@ else {
 					),
 				)
 			const [launchLink, ...moreLinks] = appLinks.start()
-			if ((!openedApps.length && !atLogin) || launchLink)
+			const brokerOnly = !!nativeHost && process.argv.includes(hostArgument)
+			if ((!openedApps.length && !atLogin && !brokerOnly) || launchLink)
 				await showApp(
 					launchLink ??
 						(notInstalled ? await installPagePath(notInstalled) : undefined),

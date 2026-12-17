@@ -10,6 +10,8 @@ import {
 import { createIntrinsicChangeDetectorSource } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
+import { KodyToolDispatcher } from '#mcp/kody-tool-dispatcher.ts'
+import { runtimeCallErrorFromWireSource } from '@kody-internal/shared/runtime-call-error.ts'
 import {
 	sanitizeToolName,
 	ToolDispatcher,
@@ -355,6 +357,7 @@ type DynamicWorkerEntrypoint = {
 	): Promise<{
 		result: unknown
 		error?: string
+		errorCode?: string
 		logs?: Array<string>
 		rawFetchHosts?: Array<string>
 		fetchRecordFailures?: SandboxFetchRecordFailures
@@ -398,12 +401,14 @@ function resolveEvaluateInvocation(
 	}
 }
 
-type ExecuteResultWithHostSideEffects = ExecuteResult & {
+export type KodyExecuteResult = ExecuteResult & { errorCode?: string }
+
+type ExecuteResultWithHostSideEffects = KodyExecuteResult & {
 	hostMediatedSideEffects: EvaluationHostSideEffects
 }
 
 function attachHostSideEffects(
-	result: ExecuteResult,
+	result: KodyExecuteResult,
 	sideEffects: EvaluationSideEffectTracker,
 ): ExecuteResultWithHostSideEffects {
 	return {
@@ -1105,6 +1110,7 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 						{
 							result: undefined,
 							error: response.error,
+							...(response.errorCode && { errorCode: response.errorCode }),
 							logs: response.logs,
 						},
 						sideEffects,
@@ -1291,6 +1297,7 @@ export function createSandboxRecordFetchAttemptSource() {
  */
 function createPackageBindingSandboxSource() {
 	return [
+		runtimeCallErrorFromWireSource,
 		createSandboxRecordFetchAttemptSource(),
 		'function __kodyCreateSandboxPackageBindings(stubs, hostSideEffects, mcpFactoryRef, fetchRecordFailures) {',
 		'  const map = new __kodyMapCaptured();',
@@ -1309,7 +1316,7 @@ function createPackageBindingSandboxSource() {
 		`      if (payload && typeof payload === "object") delete payload[${JSON.stringify(secretAuthorityArgName)}];`,
 		'      const resJson = await kodyStub.call(dispatchName, __kodyJsonStringifyCaptured(payload));',
 		'      const data = __kodyJsonParseCaptured(resJson);',
-		'      if (data.error) throw new __kodyErrorCaptured(data.error);',
+		'      if (data.error) throw __kodyRuntimeErrorFromWire(data.error);',
 		'      return data.result;',
 		'    };',
 		'    let mcp = null;',
@@ -1504,7 +1511,8 @@ function createExecutorModule(input: {
 		'      ]);',
 		'      return { result, logs: __logs, rawFetchHosts: __kodyRawFetchHosts, fetchRecordFailures: __kodyFetchRecordFailures };',
 		'    } catch (err) {',
-		'      return { result: undefined, error: err.message, logs: __logs, rawFetchHosts: __kodyRawFetchHosts, fetchRecordFailures: __kodyFetchRecordFailures };',
+		'      const errorCode = err instanceof __kodyErrorCaptured && typeof err.code === "string" ? err.code : undefined;',
+		'      return { result: undefined, error: err.message, errorCode, logs: __logs, rawFetchHosts: __kodyRawFetchHosts, fetchRecordFailures: __kodyFetchRecordFailures };',
 		'    } finally {',
 		'      clearTimeout(__timeoutId);',
 		'      __kodyConsoleContext.active = false;',
@@ -1676,7 +1684,10 @@ export function createToolDispatchers(
 				)
 			}
 		}
-		dispatchers[provider.name] = new ToolDispatcher(sanitizedFns)
+		dispatchers[provider.name] =
+			provider.name === 'kody'
+				? new KodyToolDispatcher(sanitizedFns)
+				: new ToolDispatcher(sanitizedFns)
 	}
 	return dispatchers
 }
