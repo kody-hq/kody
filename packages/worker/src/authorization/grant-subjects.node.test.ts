@@ -43,6 +43,7 @@ const workerSrc = fileURLToPath(new URL('../', import.meta.url))
 /** Every lookup that asks "which grants reach this person", by file. */
 const lookupSites: Record<string, GrantSubjectChoices> = {
 	'authorization/access-compile.ts': liveGrantRowSubjects,
+	'authorization/pinned-connection-policy.ts': liveGrantRowSubjects,
 	'execution-contexts/machine-access.ts': machineAccessGrantSubjects,
 	'execution-contexts/store.ts': contextGrantSubjects,
 	'orgs/repo.ts': grantOnlyBindingSubjects,
@@ -73,9 +74,14 @@ const handWrittenSubjectMatches: Record<
 			'Exact subject identity: upsert dedupe and the list filter bind one subject type; listGrants keeps profile grants out of person listings.',
 	},
 	'integrations/pinned-connection-grants.ts': {
-		count: 1,
+		count: 2,
 		reason:
 			'Exact subject identity: dedupes the pinned owner grant, including past grants.',
+	},
+	'integrations/pinned-connection-migration.ts': {
+		count: 6,
+		reason:
+			'Compares exact source and destination grant identities and locates the creator grant for backfill.',
 	},
 	'profiles/creator-grants.ts': {
 		count: 1,

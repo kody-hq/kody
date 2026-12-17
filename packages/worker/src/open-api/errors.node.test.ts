@@ -5,6 +5,7 @@ import {
 } from '@kody-internal/shared/d1-retry.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { PackageNameInputError } from '#worker/package-registry/package-name.ts'
 import {
 	CommunityActionError,
 	CommunityForkInProgressError,
@@ -435,6 +436,17 @@ test('toApiError does not treat caller text that echoes D1 markers as retryable'
 
 	expect(apiError).toMatchObject({ status: 404, code: 'not_found' })
 	expect(apiError.headers).not.toHaveProperty('Retry-After')
+})
+
+test('toApiError preserves wrapped package name guidance even when the input echoes a D1 marker', () => {
+	const error = new PackageNameInputError('Invalid package name "SQLITE_BUSY".')
+	expect(
+		toApiError(new Error('Package lookup failed.', { cause: error })),
+	).toMatchObject({
+		status: 400,
+		code: 'invalid_request',
+		message: error.message,
+	})
 })
 
 test('toApiError maps a bare Durable Object CPU or memory reset to a compute-limit 503, not a storage outage (KODY-CY)', () => {

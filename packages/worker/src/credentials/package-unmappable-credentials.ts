@@ -196,7 +196,9 @@ export async function loadPackageUnmappableCredentials(input: {
 					(
 						await (
 							await import('#worker/repo/entity-sources.ts')
-						).listEntitySourcesByIds(input.env.APP_DB, sourceIds)
+						).listEntitySourcesByIds(input.env.APP_DB, sourceIds, {
+							includeArtifactPublication: true,
+						})
 					).map((source) => [source.id, source]),
 				)
 			} catch (error) {

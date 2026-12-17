@@ -216,6 +216,7 @@ function renderRiskBuckets(
 export function renderCostVsPay(cost: AdminInsightsDynamicWorkerCost) {
 	return (
 		<ChartCard
+			id="insight-margin"
 			title="Cost vs pay"
 			sub={`${costVsPayFootnote} Highest unique-worker-day users this month, then risk ranked within each bucket.`}
 			span={12}

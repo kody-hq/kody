@@ -14551,404 +14551,6 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminPackageCodemodOwnerNoticeOutput = {\n\trunId: string\n\tcodemodId: string\n\tnoticeId: string\n\tdryRun: boolean\n\towners: Array<{\n\townerId: string\n\tstatus: \"would_send\" | \"sent\" | \"already_sent\" | \"no_recipients\" | \"send_failed\" | \"claim_failed\"\n\trecipientCount: number\n\tpackages: Array<{\n\tpackageId: string\n\tkodyId: string\n\tfindings: Array<string>\n}>\n}>\n\tsummary: Record<string, number>\n\tpreview: {\n\tsubject: string\n\ttext: string\n} | null\n\tnextCursor: string | null\n}"
 				},
 				{
-					"name": "adminPackageAppHostMigrationOwnerNotice",
-					"domain": "admin",
-					"description": "Email package app owners about the move to {app}--{user} hosts, from a 0019-detect-package-app-host-migration scan run: their affected apps with old and new address, the cutover date, and the agent prompt. Dry run by default (recipient counts by category plus a preview); set dryRun false to send. Each owner is emailed once per noticeId. Page with nextCursor.",
-					"keywords": [
-						"admin",
-						"package app",
-						"host migration",
-						"subdomain",
-						"owner",
-						"notice",
-						"email",
-						"rollout",
-						"codemod"
-					],
-					"readOnly": false,
-					"idempotent": false,
-					"destructive": false,
-					"orgPermission": "none",
-					"contextRuns": "deny",
-					"requiresLivePerson": "never",
-					"requiredRole": "admin",
-					"source": "builtin",
-					"inputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"runId": {
-								"type": "string",
-								"minLength": 1,
-								"description": "Scan run id of 0019-detect-package-app-host-migration (adminPackageCodemodScan)."
-							},
-							"noticeId": {
-								"type": "string",
-								"minLength": 3,
-								"maxLength": 80,
-								"description": "Stable id for this email (lowercase, digits, dashes). Use a different id for the reminder. Each owner is emailed at most once per noticeId."
-							},
-							"kind": {
-								"type": "string",
-								"enum": [
-									"announce",
-									"reminder",
-									"final-reminder"
-								],
-								"description": "announce is the first email; reminder is the earlier follow-up; final-reminder is the December 16, 2026 email for apps with recent old-address visits."
-							},
-							"cutoverDate": {
-								"type": "string",
-								"minLength": 1,
-								"maxLength": 100,
-								"description": "The fixed cutover date, in words (for example \"January 15, 2027\")."
-							},
-							"reminderDate": {
-								"type": "string",
-								"minLength": 1,
-								"maxLength": 100,
-								"description": "When the reminder goes out, in words."
-							},
-							"usernames": {
-								"description": "Only consider these current owner handles, without @. Required for final-reminder.",
-								"type": "array",
-								"items": {
-									"type": "string",
-									"pattern": "^(?![a-z0-9-]*--)[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$"
-								}
-							},
-							"appsByUsername": {
-								"description": "For final-reminder only: the exact package name leaves with recent old-address visits, keyed by every handle in usernames. All apps must be in the scan under their current owners.",
-								"type": "object",
-								"propertyNames": {
-									"type": "string",
-									"pattern": "^(?![a-z0-9-]*--)[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$"
-								},
-								"additionalProperties": {
-									"minItems": 1,
-									"type": "array",
-									"items": {
-										"type": "string",
-										"minLength": 1
-									}
-								}
-							},
-							"dryRun": {
-								"default": true,
-								"description": "Defaults to true: count recipients by category, list owners, and render a preview without sending or claiming.",
-								"type": "boolean"
-							},
-							"cursor": {
-								"type": "string",
-								"minLength": 1
-							},
-							"limit": {
-								"default": 20,
-								"type": "integer",
-								"minimum": 1,
-								"maximum": 50
-							}
-						},
-						"required": [
-							"runId",
-							"noticeId",
-							"kind",
-							"cutoverDate",
-							"reminderDate"
-						],
-						"additionalProperties": false
-					},
-					"outputSchema": {
-						"$schema": "https://json-schema.org/draft/2020-12/schema",
-						"type": "object",
-						"properties": {
-							"runId": {
-								"type": "string"
-							},
-							"noticeId": {
-								"type": "string"
-							},
-							"kind": {
-								"type": "string",
-								"enum": [
-									"announce",
-									"reminder",
-									"final-reminder"
-								]
-							},
-							"dryRun": {
-								"type": "boolean"
-							},
-							"totals": {
-								"type": "object",
-								"properties": {
-									"recipients": {
-										"type": "object",
-										"properties": {
-											"owners": {
-												"type": "number"
-											},
-											"apps": {
-												"type": "number"
-											}
-										},
-										"required": [
-											"owners",
-											"apps"
-										],
-										"additionalProperties": false
-									},
-									"byCategory": {
-										"type": "object",
-										"properties": {
-											"browserData": {
-												"type": "object",
-												"properties": {
-													"owners": {
-														"type": "number"
-													},
-													"apps": {
-														"type": "number"
-													}
-												},
-												"required": [
-													"owners",
-													"apps"
-												],
-												"additionalProperties": false
-											},
-											"addressCode": {
-												"type": "object",
-												"properties": {
-													"owners": {
-														"type": "number"
-													},
-													"apps": {
-														"type": "number"
-													}
-												},
-												"required": [
-													"owners",
-													"apps"
-												],
-												"additionalProperties": false
-											},
-											"outsideRequests": {
-												"type": "object",
-												"properties": {
-													"owners": {
-														"type": "number"
-													},
-													"apps": {
-														"type": "number"
-													}
-												},
-												"required": [
-													"owners",
-													"apps"
-												],
-												"additionalProperties": false
-											}
-										},
-										"required": [
-											"browserData",
-											"addressCode",
-											"outsideRequests"
-										],
-										"additionalProperties": false
-									},
-									"outsideOnly": {
-										"type": "object",
-										"properties": {
-											"owners": {
-												"type": "number"
-											},
-											"apps": {
-												"type": "number"
-											}
-										},
-										"required": [
-											"owners",
-											"apps"
-										],
-										"additionalProperties": false
-									},
-									"appsWithoutNewHost": {
-										"type": "number"
-									}
-								},
-								"required": [
-									"recipients",
-									"byCategory",
-									"outsideOnly",
-									"appsWithoutNewHost"
-								],
-								"additionalProperties": false
-							},
-							"owners": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"ownerId": {
-											"type": "string"
-										},
-										"status": {
-											"type": "string",
-											"enum": [
-												"would_send",
-												"sent",
-												"already_sent",
-												"no_recipients",
-												"send_failed",
-												"claim_failed"
-											]
-										},
-										"recipientCount": {
-											"type": "number"
-										},
-										"apps": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"properties": {
-													"packageId": {
-														"type": "string"
-													},
-													"name": {
-														"type": "string"
-													},
-													"oldUrl": {
-														"type": "string"
-													},
-													"newUrl": {
-														"type": "string"
-													},
-													"categories": {
-														"type": "array",
-														"items": {
-															"type": "string",
-															"enum": [
-																"browserData",
-																"addressCode",
-																"outsideRequests"
-															]
-														}
-													},
-													"outside": {
-														"type": "array",
-														"items": {
-															"type": "string"
-														}
-													}
-												},
-												"required": [
-													"packageId",
-													"name",
-													"oldUrl",
-													"newUrl",
-													"categories",
-													"outside"
-												],
-												"additionalProperties": false
-											}
-										},
-										"preview": {
-											"type": "object",
-											"properties": {
-												"subject": {
-													"type": "string"
-												},
-												"text": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"subject",
-												"text"
-											],
-											"additionalProperties": false
-										}
-									},
-									"required": [
-										"ownerId",
-										"status",
-										"recipientCount",
-										"apps"
-									],
-									"additionalProperties": false
-								}
-							},
-							"missingOwners": {
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
-							},
-							"summary": {
-								"type": "object",
-								"propertyNames": {
-									"type": "string",
-									"enum": [
-										"would_send",
-										"sent",
-										"already_sent",
-										"no_recipients",
-										"send_failed",
-										"claim_failed"
-									]
-								},
-								"additionalProperties": {
-									"type": "number"
-								}
-							},
-							"preview": {
-								"anyOf": [
-									{
-										"type": "object",
-										"properties": {
-											"subject": {
-												"type": "string"
-											},
-											"text": {
-												"type": "string"
-											}
-										},
-										"required": [
-											"subject",
-											"text"
-										],
-										"additionalProperties": false
-									},
-									{
-										"type": "null"
-									}
-								]
-							},
-							"nextCursor": {
-								"type": [
-									"string",
-									"null"
-								]
-							}
-						},
-						"required": [
-							"runId",
-							"noticeId",
-							"kind",
-							"dryRun",
-							"totals",
-							"owners",
-							"summary",
-							"preview",
-							"nextCursor"
-						],
-						"additionalProperties": false
-					},
-					"inputTypeDefinition": "type AdminPackageAppHostMigrationOwnerNoticeInput = {\n\t/** Scan run id of 0019-detect-package-app-host-migration (adminPackageCodemodScan). */\n\trunId: string\n\t/** Stable id for this email (lowercase, digits, dashes). Use a different id for the reminder. Each owner is emailed at most once per noticeId. */\n\tnoticeId: string\n\t/** announce is the first email; reminder is the earlier follow-up; final-reminder is the December 16, 2026 email for apps with recent old-address visits. */\n\tkind: \"announce\" | \"reminder\" | \"final-reminder\"\n\t/** The fixed cutover date, in words (for example \"January 15, 2027\"). */\n\tcutoverDate: string\n\t/** When the reminder goes out, in words. */\n\treminderDate: string\n\t/** Only consider these current owner handles, without @. Required for final-reminder. */\n\tusernames?: Array<string>\n\t/** For final-reminder only: the exact package name leaves with recent old-address visits, keyed by every handle in usernames. All apps must be in the scan under their current owners. */\n\tappsByUsername?: Record<string, Array<string>>\n\t/** Defaults to true: count recipients by category, list owners, and render a preview without sending or claiming. */\n\tdryRun?: boolean\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminPackageAppHostMigrationOwnerNoticeOutput = {\n\trunId: string\n\tnoticeId: string\n\tkind: \"announce\" | \"reminder\" | \"final-reminder\"\n\tdryRun: boolean\n\ttotals: {\n\trecipients: {\n\towners: number\n\tapps: number\n}\n\tbyCategory: {\n\tbrowserData: {\n\towners: number\n\tapps: number\n}\n\taddressCode: {\n\towners: number\n\tapps: number\n}\n\toutsideRequests: {\n\towners: number\n\tapps: number\n}\n}\n\toutsideOnly: {\n\towners: number\n\tapps: number\n}\n\tappsWithoutNewHost: number\n}\n\towners: Array<{\n\townerId: string\n\tstatus: \"would_send\" | \"sent\" | \"already_sent\" | \"no_recipients\" | \"send_failed\" | \"claim_failed\"\n\trecipientCount: number\n\tapps: Array<{\n\tpackageId: string\n\tname: string\n\toldUrl: string\n\tnewUrl: string\n\tcategories: Array<\"browserData\" | \"addressCode\" | \"outsideRequests\">\n\toutside: Array<string>\n}>\n\tpreview?: {\n\tsubject: string\n\ttext: string\n}\n}>\n\tmissingOwners?: Array<string>\n\tsummary: Record<string, number>\n\tpreview: {\n\tsubject: string\n\ttext: string\n} | null\n\tnextCursor: string | null\n}"
-				},
-				{
 					"name": "adminPublishedImportableArtifactBackfill",
 					"domain": "admin",
 					"description": "Find missing, stale or unusable importable bundles at the current published commit, including pre-binding bundles that inline packages. dryRun defaults true; false rebuilds only affected artifacts, no source changes. Safe and idempotent. One page per execute/sandbox. Resume with the returned nextCursor until null — a filtered scan can return empty outcomes with a non-null nextCursor after exhausting the underlying page budget, so keep paging until nextCursor is null. dryRun default is true (scan only); set dryRun false to rebuild only missing importable-module artifacts at the current published commit with no content change. Continue through empty pages until nextCursor is null.",
@@ -17098,6 +16700,188 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type AdminCredentialNeedsBackfillInput = {\n\t/** Defaults to dryRun. */\n\tmode?: \"dryRun\" | \"apply\"\n\t/** Opaque nextCursor returned by this mode. */\n\tcursor?: string\n\t/** Maximum versions per page. Dry-run defaults to 50. Apply defaults to 5 and caps at 10. */\n\tlimit?: number\n\t/** Exact stable owner IDs and saved package IDs. Omit to scan all packages. */\n\ttargets?: Array<{\n\townerId: string\n\tpackageId: string\n}>\n}",
 					"outputTypeDefinition": "type AdminCredentialNeedsBackfillOutput = {\n\ttotalScanned: number\n\talreadyStored: number\n\tpendingRevision: number\n\tkvReconciled: number\n\tkvReconcileNeeded: number\n\ttotalLegacy: number\n\tbackfillable: number\n\tnoSnapshot: number\n\twritten: number\n\tfailed: number\n\tnextCursor: string | null\n}"
+				},
+				{
+					"name": "adminPinnedConnectionMigrate",
+					"domain": "admin",
+					"description": "Admin-only move of legacy member OAuth connections to their app org. First dryRun and check published code for direct name references, then apply with the same rename overrides. Stable IDs, destination package bindings and token values are retained. scanName inspects persisted D1 binding selections without moving anything. Continue with nextCursor or retry blocked rows from the beginning.",
+					"keywords": [
+						"admin",
+						"OAuth",
+						"member connection",
+						"credential migration"
+					],
+					"readOnly": false,
+					"idempotent": true,
+					"destructive": false,
+					"orgPermission": "none",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"requiredRole": "admin",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"mode": {
+								"default": "dryRun",
+								"type": "string",
+								"enum": [
+									"dryRun",
+									"apply",
+									"scanName"
+								]
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 100
+							},
+							"afterId": {
+								"type": "string",
+								"minLength": 1
+							},
+							"limit": {
+								"default": 5,
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 10
+							},
+							"rename": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 100
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"nameReferences": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"source": {
+													"type": "string"
+												},
+												"count": {
+													"type": "number"
+												}
+											},
+											"required": [
+												"source",
+												"count"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"nameReferences"
+								],
+								"additionalProperties": false
+							},
+							{
+								"type": "object",
+								"properties": {
+									"entries": {
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"credentialId": {
+													"type": "string"
+												},
+												"fromOrg": {
+													"type": "string"
+												},
+												"toOrg": {
+													"type": "string"
+												},
+												"oldName": {
+													"type": "string"
+												},
+												"newName": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"status": {
+													"type": "string",
+													"enum": [
+														"planned",
+														"moved",
+														"blocked"
+													]
+												},
+												"reasons": {
+													"type": "array",
+													"items": {
+														"type": "string"
+													}
+												},
+												"nameReferences": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"source": {
+																"type": "string"
+															},
+															"count": {
+																"type": "number"
+															}
+														},
+														"required": [
+															"source",
+															"count"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"credentialId",
+												"fromOrg",
+												"toOrg",
+												"oldName",
+												"newName",
+												"status",
+												"reasons",
+												"nameReferences"
+											],
+											"additionalProperties": false
+										}
+									},
+									"nextCursor": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"entries",
+									"nextCursor"
+								],
+								"additionalProperties": false
+							}
+						]
+					},
+					"inputTypeDefinition": "type AdminPinnedConnectionMigrateInput = {\n\tmode?: \"dryRun\" | \"apply\" | \"scanName\"\n\tname?: string\n\tafterId?: string\n\tlimit?: number\n\trename?: Record<string, string>\n}",
+					"outputTypeDefinition": "type AdminPinnedConnectionMigrateOutput = {\n\tnameReferences: Array<{\n\tsource: string\n\tcount: number\n}>\n} | {\n\tentries: Array<{\n\tcredentialId: string\n\tfromOrg: string\n\ttoOrg: string\n\toldName: string\n\tnewName: string | null\n\tstatus: \"planned\" | \"moved\" | \"blocked\"\n\treasons: Array<string>\n\tnameReferences: Array<{\n\tsource: string\n\tcount: number\n}>\n}>\n\tnextCursor: string | null\n}"
 				},
 				{
 					"name": "adminCredentialNeedsBackfillIdentify",

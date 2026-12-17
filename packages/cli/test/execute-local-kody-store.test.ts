@@ -1,24 +1,20 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { createServer, request } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runCli } from '../src/cli.js'
-import {
-	startLocalKody,
-	createLocalKodyUpstream,
-	localKodyStateDir,
-} from '../src/dev/local-kody.js'
+import { localKodyStateDir, type LocalKody } from '../src/dev/local-kody.js'
 import {
 	writeDevRegistration,
 	removeDevRegistration,
 } from '../src/dev/dev-registry.js'
-import { startPackageAppDev } from '../src/package-app-dev.js'
+import type { PackageAppDevServer } from '../src/package-app-dev.js'
 import { loadPackageManifest } from '../src/package-manifest.js'
+import { startLocalKodyPackageAppDev } from './dev-server-harness.js'
 
 const built = existsSync(
 	join(
@@ -60,8 +56,8 @@ export default async function seed({ value }) {
 	return value
 }
 `
-		let kody: Awaited<ReturnType<typeof startLocalKody>> | undefined
-		let server: Awaited<ReturnType<typeof startPackageAppDev>> | undefined
+		let kody: LocalKody | undefined
+		let server: PackageAppDevServer | undefined
 		try {
 			process.env.KODY_CACHE_DIR = cache
 			delete process.env.KODY_DEV_STUB_RUNTIME
@@ -135,21 +131,20 @@ export default {
 				/Starting one-shot local Kody/,
 			)
 			const manifest = await loadPackageManifest(root)
-			const reservation = createServer()
-			await new Promise<void>((done) =>
-				reservation.listen(0, '127.0.0.1', done),
-			)
-			const port = (reservation.address() as AddressInfo).port
-			await new Promise<void>((done) => reservation.close(() => done()))
-			kody = await startLocalKody({ manifest, packageAppPort: port })
-			server = await startPackageAppDev({
+			const started = await startLocalKodyPackageAppDev({
 				manifest,
-				localKody: createLocalKodyUpstream({ kody, manifest }),
-				target: 'mock',
-				apiUrl: kody.origin,
-				token: kody.apiToken,
-				port,
+				serverOptions: ({ kody: localKodyHandle, localKody, port }) => ({
+					manifest,
+					localKody,
+					target: 'mock',
+					apiUrl: localKodyHandle.origin,
+					token: localKodyHandle.apiToken,
+					port,
+				}),
 			})
+			const { port } = started
+			kody = started.kody
+			server = started.server
 			await writeDevRegistration({
 				pid: process.pid,
 				root,

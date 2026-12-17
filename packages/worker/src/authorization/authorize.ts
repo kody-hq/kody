@@ -29,6 +29,11 @@ import {
 } from '#worker/profiles/store.ts'
 import { memberCreationKindFor } from './member-creation-permissions.ts'
 import {
+	loadPinnedConnectionPermissions,
+	pinnedConnectionExplicitPermissions,
+	type PinnedConnectionPermissions,
+} from './pinned-connection-policy.ts'
+import {
 	describeUnmappableCredentials,
 	isUnmappableCredentialLockedPermission,
 	listLiveOrgPackageIds,
@@ -55,6 +60,7 @@ export type OrgResource = {
  * permissions, then what its credential narrows that to.
  */
 export type EffectivePermissions = {
+	pinnedConnectionPermissions?: PinnedConnectionPermissions
 	orgId: OwnerId
 	/** Org-level permissions (role basics + grants on the org resource). */
 	permissions: ReadonlySet<OrgPermission>
@@ -471,6 +477,13 @@ function holdsPermission(
 	permission: OrgPermission,
 	resource: OrgResource | undefined,
 ) {
+	if (
+		resource?.type === 'credential' &&
+		pinnedConnectionExplicitPermissions.has(permission)
+	) {
+		const explicit = access.pinnedConnectionPermissions?.get(resource.id)
+		if (explicit) return explicit.has(permission)
+	}
 	if (access.isOwner) return true
 	if (access.permissions.has(permission)) return true
 	if (resource) {
@@ -788,7 +801,7 @@ export function canSeeResource(
  * resource grant, so a list that skips this returns the whole org.
  */
 export type ResourceListScope =
-	| { kind: 'all' }
+	| { kind: 'all'; excluded?: ReadonlySet<string> }
 	| { kind: 'granted'; ids: ReadonlySet<string> }
 
 function holdsOrgWide(access: EffectivePermissions, permission: OrgPermission) {
@@ -862,7 +875,7 @@ function unmappableLockedKey(
 }
 
 export function listScopeIncludes(scope: ResourceListScope, id: string) {
-	return scope.kind === 'all' || scope.ids.has(id)
+	return scope.kind === 'all' ? !scope.excluded?.has(id) : scope.ids.has(id)
 }
 
 /**
@@ -901,7 +914,32 @@ export async function loadResourceListScope(
 ): Promise<ResourceListScope> {
 	const request = requireRequest(ctx, permission)
 	const access = await computeEffectivePermissions({ env: ctx.env, request })
-	return resourceListScope(access, permission, resourceType)
+	const scope = resourceListScope(access, permission, resourceType)
+	if (
+		resourceType !== 'credential' ||
+		!pinnedConnectionExplicitPermissions.has(permission)
+	)
+		return scope
+	const pinned = await loadPinnedConnectionPermissions(ctx.env.APP_DB, request)
+	if (pinned.size === 0) return scope
+	const explicitAccess = { ...access, pinnedConnectionPermissions: pinned }
+	const excluded = new Set<string>()
+	const ids = scope.kind === 'granted' ? new Set(scope.ids) : null
+	for (const id of pinned.keys()) {
+		if (
+			denialCode(explicitAccess, permission, {
+				orgId: request.org.id,
+				type: 'credential',
+				id,
+			}) === null
+		) {
+			ids?.add(id)
+		} else {
+			excluded.add(id)
+			ids?.delete(id)
+		}
+	}
+	return ids ? { kind: 'granted', ids } : { kind: 'all', excluded }
 }
 
 /**
@@ -1128,11 +1166,28 @@ export async function authorize(
 			message: denialMessage(null, 'unauthenticated', permission, resource),
 		})
 	}
-	const access = await computeEffectivePermissions({
-		env: ctx.env,
-		request: ctx.request,
-	})
-	const decision = checkPermission(access, permission, resource)
+	const [access, pinnedConnectionPermissions] = await Promise.all([
+		computeEffectivePermissions({
+			env: ctx.env,
+			request: ctx.request,
+		}),
+		resource?.type === 'credential' &&
+		resource.orgId === ctx.request.org.id &&
+		pinnedConnectionExplicitPermissions.has(permission)
+			? loadPinnedConnectionPermissions(
+					ctx.env.APP_DB,
+					ctx.request,
+					resource.id,
+				)
+			: undefined,
+	])
+	const decision = checkPermission(
+		pinnedConnectionPermissions
+			? { ...access, pinnedConnectionPermissions }
+			: access,
+		permission,
+		resource,
+	)
 	if (!decision.allowed) throw decision.error
 }
 

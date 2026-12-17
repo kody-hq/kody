@@ -15,6 +15,7 @@ import {
 	NativeAuthUpdateRequired,
 } from '../components/native-auth.tsx'
 import { Checkbox, Radio, Switch } from '../components/choice-controls.tsx'
+import { DesktopMachineCard } from '../components/desktop-machine-panel.tsx'
 import {
 	Dialog,
 	DialogActions,
@@ -199,6 +200,80 @@ const uiGallerySections: ReadonlyArray<{
 					<NativeAuthUpdateRequired />
 				</GalleryRow>
 			</NativeAuthPreview.Provider>
+		),
+	},
+	{
+		id: 'desktop-machine',
+		title: 'Desktop machine',
+		render: () => (
+			<Stack gap="md">
+				{[
+					{
+						label: 'Current version',
+						version: '2.0.0',
+						latestVersion: '2.0.0',
+						outdated: false,
+					},
+					{
+						label: 'Outdated version',
+						version: '1.0.0',
+						latestVersion: '2.0.0',
+						outdated: true,
+					},
+					{
+						label: 'Unknown version',
+						version: null,
+						latestVersion: null,
+						outdated: false,
+					},
+				].map(({ label, version, latestVersion, outdated }) => (
+					<GalleryRow key={label} label={label}>
+						<DesktopMachineCard
+							machine={{
+								state: {
+									name: 'Local runner',
+									platform: 'darwin',
+									supported: true,
+									signedIn: true,
+									busy: false,
+									commandsEnabled: false,
+									hasSetup: true,
+									contextId: 'gallery-runner',
+									running: true,
+									runner: {
+										mode: 'service',
+										label: 'CLI service',
+										canRestart: true,
+									},
+									autoUpdate: true,
+									needsVerification: false,
+									blocked: false,
+									onboardingSeen: true,
+									cliReady: true,
+									error: null,
+								},
+								commands: async () => {},
+								forget: () => {},
+								open: () => {},
+								toggle: async () => {},
+								restart: null,
+								autoUpdate: async () => {},
+								error: null,
+								needsAccountOnboarding: false,
+							}}
+							serverContext={{
+								status: 'online',
+								canControlDaemon: true,
+								canPause: true,
+								client: version
+									? { name: 'kody-cli', version, latestVersion, outdated }
+									: null,
+							}}
+							daemon={async () => {}}
+						/>
+					</GalleryRow>
+				))}
+			</Stack>
 		),
 	},
 	{

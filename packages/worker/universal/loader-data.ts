@@ -929,7 +929,7 @@ export type AdminInsightsSignupWeek = {
 
 export type AdminInsightsUsageMonth = {
 	month: string
-	events: Record<AdminUsageMetric, number>
+	events: Record<AdminUsageMetric | 'realtime_session', number>
 	errorCount: number
 }
 
@@ -1213,7 +1213,30 @@ export type AdminInsightsPackageErrorRate = {
 	concentration: FleetPackageErrorRateConcentration | null
 }
 
+type CloudflareUsagePeriod = {
+	label: string
+	usageApiUsd: number
+	areas: Array<{ area: string; usd: number }>
+	lines: Array<{
+		lineItem: string
+		usd: number
+		method: string
+		areas: Record<string, number>
+	}>
+}
+export type AdminCloudflareBill = {
+	generatedAt: string
+	periods: {
+		lastFull: CloudflareUsagePeriod & {
+			invoice: { receipt: string; issued: string; usd: number }
+			reconciliationUsd: number
+			reconciliationNote: string
+		}
+		current: CloudflareUsagePeriod & { planFeeUsd: number }
+	}
+}
 export type AdminInsightsLoaderData = {
+	cloudflareBill: AdminCloudflareBill
 	ok: true
 	generatedAt: string
 	totals: AdminInsightsTotals

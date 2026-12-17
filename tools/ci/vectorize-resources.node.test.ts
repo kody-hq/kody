@@ -1,5 +1,5 @@
 import { consoleError } from '#worker/test-support/console-spies.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
 	deleteVectorizeIndex,
 	ensureExistingVectorizeMetadataIndexes,
@@ -493,4 +493,123 @@ test('ensureExistingVectorizeMetadataIndexes dry-run makes no Cloudflare request
 	})
 	expect(result.created).toEqual([])
 	expect(api.requests).toEqual([])
+})
+
+test('deleteVectorizeIndex accepts 204 empty DELETE and retries delete timeouts with bounded backoff', async () => {
+	consoleError.mockImplementation(() => {})
+	const name = 'kody-pr-42-vectors'
+
+	let deleted = false
+	const noContentFetcher = vi.fn<typeof fetch>(async (_input, init) => {
+		if ((init?.method ?? 'GET') === 'DELETE') {
+			deleted = true
+			return new Response(null, { status: 204 })
+		}
+		if (deleted) {
+			return Response.json(
+				{ success: false, errors: [{ code: 404, message: 'not found' }] },
+				{ status: 404 },
+			)
+		}
+		return Response.json({ success: true, result: { name } })
+	})
+	await deleteVectorizeIndex({
+		...client(noContentFetcher),
+		name,
+	})
+	expect(deleted).toBe(true)
+
+	let deleteCalls = 0
+	let existsAfterTimeout = true
+	const delays: Array<number> = []
+	const timeoutThenSuccessFetcher = vi.fn<typeof fetch>(
+		async (_input, init) => {
+			if ((init?.method ?? 'GET') === 'DELETE') {
+				deleteCalls += 1
+				if (deleteCalls === 1) {
+					const error = new Error('The operation was aborted')
+					error.name = 'AbortError'
+					throw error
+				}
+				if (deleteCalls === 2) {
+					return Response.json(
+						{
+							success: false,
+							errors: [{ code: 408, message: 'Request timed out' }],
+						},
+						{ status: 408 },
+					)
+				}
+				existsAfterTimeout = false
+				return new Response(null, { status: 204 })
+			}
+			if (!existsAfterTimeout) {
+				return Response.json(
+					{ success: false, errors: [{ code: 404, message: 'not found' }] },
+					{ status: 404 },
+				)
+			}
+			return Response.json({ success: true, result: { name } })
+		},
+	)
+	await deleteVectorizeIndex({
+		...client(timeoutThenSuccessFetcher),
+		sleep: async (ms) => {
+			delays.push(ms)
+		},
+		name,
+	})
+	expect(deleteCalls).toBe(3)
+	expect(delays).toEqual([2_000, 4_000])
+
+	const persistentDelays: Array<number> = []
+	const persistentTimeoutFetcher = vi.fn<typeof fetch>(async (_input, init) => {
+		if ((init?.method ?? 'GET') === 'DELETE') {
+			const error = new Error('The operation was aborted')
+			error.name = 'AbortError'
+			throw error
+		}
+		return Response.json({ success: true, result: { name } })
+	})
+	await expect(
+		deleteVectorizeIndex({
+			...client(persistentTimeoutFetcher),
+			sleep: async (ms) => {
+				persistentDelays.push(ms)
+			},
+			name,
+		}),
+	).rejects.toThrow(/Failed to delete Vectorize index/)
+	expect(persistentDelays).toEqual([2_000, 4_000, 8_000])
+
+	const deadlineDelays: Array<number> = []
+	let deadlineNow = 1_000
+	let deadlineDeleteCalls = 0
+	const deadlineTimeoutFetcher = vi.fn<typeof fetch>(async (_input, init) => {
+		if ((init?.method ?? 'GET') === 'DELETE') {
+			deadlineDeleteCalls += 1
+			return Response.json(
+				{
+					success: false,
+					errors: [{ code: 408, message: 'Request timed out' }],
+				},
+				{ status: 408 },
+			)
+		}
+		return Response.json({ success: true, result: { name } })
+	})
+	await expect(
+		deleteVectorizeIndex({
+			...client(deadlineTimeoutFetcher),
+			now: () => deadlineNow,
+			deadlineMs: 2_500,
+			sleep: async (ms) => {
+				deadlineDelays.push(ms)
+				deadlineNow += ms
+			},
+			name,
+		}),
+	).rejects.toThrow(/Failed to delete Vectorize index/)
+	expect(deadlineDeleteCalls).toBe(1)
+	expect(deadlineDelays).toEqual([])
 })

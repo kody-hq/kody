@@ -1,9 +1,7 @@
 /**
- * Personal OAuth connections made through another org's OAuth app (ADR 0068
- * amendment 2026-10-29). The connection lives in its owner's personal org
- * (`user_integrations.user_id`) and points at the org's app through
- * `app_owner_id`, which pins it to that org. The person owns it; the org's
- * admins can list and revoke it but never use it or read its tokens.
+ * Member OAuth connections made through an org's OAuth app. New connections
+ * live alongside the app; legacy connections live in the member's personal org.
+ * Remove when: adminPinnedConnectionMigrate reports no legacy connections.
  *
  * Wiping one deletes the row (and its grants) first, then revokes it upstream
  * best effort, so a provider outage never leaves it usable.
@@ -20,7 +18,6 @@ import {
 } from '#worker/orgs/org-audit.ts'
 import { bumpUsableCredentialsGeneration } from '#worker/credentials/credential-read-generation.ts'
 import { credentialGrantCleanupStatements } from '#worker/credentials/credential-grant-cleanup.ts'
-import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	resolveIntegrationAccessToken,
 	resolveIntegrationRefreshToken,
@@ -41,7 +38,7 @@ export type PinnedConnection = {
 	credentialId: string
 	hosts: Array<string>
 	name: string
-	/** The owner's personal org, where the connection and tokens live. */
+	/** The org where the connection and tokens live. */
 	ownerOrgId: OwnerId
 	ownerPersonId: PersonId | null
 	ownerUsername: string | null
@@ -93,8 +90,7 @@ export async function listPinnedConnectionsForOrg(input: {
 	db: D1Database
 	pinnedOrgId: OwnerId
 	appSlug?: string
-	/** The owner's personal org. */
-	ownerOrgId?: OwnerId
+	ownerPersonId?: PersonId
 	credentialId?: string
 }): Promise<Array<PinnedConnection>> {
 	const filters: Array<string> = []
@@ -103,9 +99,13 @@ export async function listPinnedConnectionsForOrg(input: {
 		filters.push('i.app_slug = ?')
 		binds.push(input.appSlug)
 	}
-	if (input.ownerOrgId) {
-		filters.push('i.user_id = ?')
-		binds.push(input.ownerOrgId)
+	if (input.ownerPersonId) {
+		filters.push(`((i.member_connection = 1 AND i.connected_by_user_id = ?)
+			OR (i.app_owner_id <> i.user_id AND EXISTS (
+				SELECT 1 FROM users owner WHERE owner.stable_user_id = ?
+					AND COALESCE(NULLIF(TRIM(owner.personal_org_id), ''), owner.stable_user_id) = i.user_id
+			)))`)
+		binds.push(input.ownerPersonId, input.ownerPersonId)
 	}
 	if (input.credentialId) {
 		filters.push('i.id = ?')
@@ -115,18 +115,18 @@ export async function listPinnedConnectionsForOrg(input: {
 		.prepare(
 			`SELECT i.id, i.name, i.user_id, i.app_owner_id, i.app_slug, i.provider, i.required_hosts_json,
 				i.account_label, i.connected_at, i.created_at,
-				u.stable_user_id AS person_id, u.username, u.display_name,
+				CASE WHEN i.member_connection = 1 THEN i.connected_by_user_id ELSE u.stable_user_id END AS person_id,
+				u.username, u.display_name,
 				a.label AS app_label
 			FROM user_integrations i
 			LEFT JOIN users u ON u.deleted_at IS NULL AND (
-				(u.personal_org_id IS NOT NULL AND TRIM(u.personal_org_id) != ''
-					AND u.personal_org_id = i.user_id)
-				OR ((u.personal_org_id IS NULL OR TRIM(u.personal_org_id) = '')
-					AND u.stable_user_id = i.user_id)
+				(i.member_connection = 1 AND u.stable_user_id = i.connected_by_user_id)
+				OR (i.app_owner_id <> i.user_id
+					AND COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) = i.user_id)
 			)
 			LEFT JOIN user_oauth_apps a
 				ON a.user_id = i.app_owner_id AND a.slug = i.app_slug
-			WHERE i.app_owner_id = ? AND i.app_owner_id <> i.user_id
+			WHERE i.app_owner_id = ? AND (i.app_owner_id <> i.user_id OR i.member_connection = 1)
 				AND i.app_slug IS NOT NULL AND i.deleted_at IS NULL
 				AND i.id IS NOT NULL${filters.map((filter) => ` AND ${filter}`).join('')}
 			ORDER BY COALESCE(u.username, i.user_id), i.app_slug, i.name`,
@@ -336,16 +336,18 @@ function pinnedConnectionDeleteStatements(
 	connection: PinnedConnection,
 ) {
 	return [
-		...credentialGrantCleanupStatements(db, {
-			ownerId: connection.pinnedOrgId,
-			credentialIdSql: `SELECT id FROM user_integrations
+		...(connection.ownerOrgId === connection.pinnedOrgId
+			? []
+			: credentialGrantCleanupStatements(db, {
+					ownerId: connection.pinnedOrgId,
+					credentialIdSql: `SELECT id FROM user_integrations
 				WHERE id = ? AND user_id = ? AND app_owner_id = ? AND deleted_at IS NULL`,
-			credentialIdBindings: [
-				connection.credentialId,
-				connection.ownerOrgId,
-				connection.pinnedOrgId,
-			],
-		}),
+					credentialIdBindings: [
+						connection.credentialId,
+						connection.ownerOrgId,
+						connection.pinnedOrgId,
+					],
+				})),
 		...integrationConnectionDeleteStatements({
 			db,
 			userId: connection.ownerOrgId,
@@ -467,14 +469,10 @@ export async function wipePinnedConnectionsForMember(input: {
 	reason?: PinnedConnectionWipeReason
 	fetchImpl?: typeof fetch
 }) {
-	const ownerOrgId = await loadPersonalOrgIdForPerson(
-		input.env.APP_DB,
-		personIdFromStored(input.personId),
-	)
 	const connections = await listPinnedConnectionsForOrg({
 		db: input.env.APP_DB,
 		pinnedOrgId: input.orgId,
-		ownerOrgId,
+		ownerPersonId: personIdFromStored(input.personId),
 	})
 	return wipePinnedConnections({
 		env: input.env,

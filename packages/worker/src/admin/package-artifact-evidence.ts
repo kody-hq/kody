@@ -31,6 +31,8 @@ import {
 	type PublishedBundleArtifact,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { WasmModuleRecord } from '#worker/package-runtime/package-wasm-modules.ts'
+import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
+import { readTransferArtifactPublication } from '#worker/package-runtime/transfer-artifact-publications.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	listPublishedBundleArtifactsBySourceId,
@@ -402,7 +404,11 @@ async function inspectPayload(input: {
 	// Linked dependency modules are stored apart from the payload; evidence
 	// describes the modules the artifact serves.
 	try {
-		stored = await restoreLinkedArtifactGroups({ kv: input.kv, stored })
+		stored = await restoreLinkedArtifactGroups({
+			kv: input.kv,
+			stored,
+			kvKey: input.kvKey,
+		})
 	} catch (error) {
 		reportHandledError('inspect-payload-restore-linked-groups', error)
 		return emptyEvidence({ ...base, status: 'kv_unavailable' })
@@ -588,16 +594,29 @@ async function inspectAppTemplate(input: {
 	const { servingCommit, appEntry } = input
 	if (!servingCommit || !appEntry) return null
 	const identity = { sourceId: input.sourceId, publishedCommit: servingCommit }
+	let kv = input.kv
+	let transferId: string | undefined
 	let servesApp = false
 	let runtimeClient: { mainModule: string } | null | undefined = undefined
 	if (input.kv && hasPublishedRuntimeArtifacts(input.env)) {
 		try {
+			const publication = readTransferArtifactPublication(
+				input.env.APP_DB,
+				identity,
+			)
+			try {
+				transferId = await publication
+			} catch (error) {
+				kv = undefined
+				throw error
+			}
 			const parts = await readPackageAppWorkerTemplate({
 				env: input.env,
 				sourceId: input.sourceId,
 				publishedCommit: servingCommit,
 				appEntry,
 				clientEntry: input.clientEntry,
+				publication,
 			})
 			servesApp =
 				parts.app != null &&
@@ -611,8 +630,11 @@ async function inspectAppTemplate(input: {
 	}
 	const [template, clientPointer] = await Promise.all([
 		inspectPayload({
-			kv: input.kv,
-			kvKey: buildPackageAppWorkerTemplateKvKey(identity),
+			kv,
+			kvKey: transferArtifactKey(
+				buildPackageAppWorkerTemplateKvKey(identity),
+				transferId,
+			),
 			kvKeyDerived: true,
 			sourceId: input.sourceId,
 			commit: servingCommit,
@@ -622,8 +644,11 @@ async function inspectAppTemplate(input: {
 		}),
 		input.clientEntry
 			? inspectClientPointer({
-					kv: input.kv,
-					kvKey: buildPackageAppClientPointerKvKey(identity),
+					kv,
+					kvKey: transferArtifactKey(
+						buildPackageAppClientPointerKvKey(identity),
+						transferId,
+					),
 					runtimeAccepts: runtimeClient != null,
 				})
 			: null,

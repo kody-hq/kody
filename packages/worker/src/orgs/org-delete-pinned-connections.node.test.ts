@@ -236,7 +236,7 @@ async function setup() {
 		(await db
 			.prepare(
 				`SELECT COUNT(*) AS n FROM user_integrations
-				 WHERE app_owner_id = ? AND user_id <> app_owner_id`,
+				 WHERE app_owner_id = ? AND (user_id <> app_owner_id OR member_connection = 1)`,
 			)
 			.bind(orgId)
 			.first<{ n: number }>())!.n
@@ -305,7 +305,7 @@ test('soft-deleting a team org wipes members’ connections pinned to it and rev
 			`credential_org_grants WHERE credential_id = ?`,
 			annOther,
 		),
-	).toBe(1)
+	).toBe(0)
 	expect(
 		await t.rowExists(
 			`user_integrations WHERE id = 'cred-ann-mine' AND deleted_at IS NULL`,
@@ -318,7 +318,7 @@ test('soft-deleting a team org wipes members’ connections pinned to it and rev
 	expect(audits).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
-				orgId: t.annHome,
+				orgId: t.acme.id,
 				resourceId: annAcme,
 				details: expect.objectContaining({
 					reason: 'org_deleted',
@@ -327,7 +327,7 @@ test('soft-deleting a team org wipes members’ connections pinned to it and rev
 				}),
 			}),
 			expect.objectContaining({
-				orgId: t.personalOf('bea'),
+				orgId: t.acme.id,
 				resourceId: beaAcme,
 				details: expect.objectContaining({ reason: 'org_deleted' }),
 			}),
@@ -395,7 +395,7 @@ test('hard purge removes pinned connections a soft delete left behind, then the 
 	).toBe(0)
 	expect(await t.wipedAudits()).toEqual([
 		expect.objectContaining({
-			orgId: t.annHome,
+			orgId: t.acme.id,
 			resourceId: annAcme,
 			details: expect.objectContaining({ reason: 'org_deleted' }),
 		}),

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { appCheckDependencies } from '../src/app-check/browser-tools.ts'
 import {
 	buildAppCheckReport,
 	formatAppCheckMarkdown,
@@ -7,6 +8,7 @@ import {
 	type AppCheckVariantAxe,
 	type AxeImpact,
 } from '../src/app-check/report.ts'
+import { readCliPackageVersion } from '../src/setup-git.ts'
 
 const screenshots: Array<AppCheckScreenshot> = (
 	[
@@ -75,10 +77,41 @@ function build(input: {
 
 test('a clean app passes and links every screenshot', () => {
 	const report = build({})
+	assert.equal(report.version, 1)
 	assert.equal(report.result, 'pass')
 	assert.deepEqual(report.issues, [])
 	const markdown = formatAppCheckMarkdown(report)
 	for (const shot of screenshots) assert.ok(markdown.includes(shot.path))
+})
+
+test('report records CLI and dependency versions in json and CLI version in markdown', () => {
+	const report = build({})
+	const cliVersion = readCliPackageVersion()
+	assert.equal(report.version, 1)
+	assert.equal(report.cliVersion, cliVersion)
+	assert.deepEqual(report.dependencies, { ...appCheckDependencies })
+	assert.notEqual(report.dependencies, appCheckDependencies)
+
+	const parsed = JSON.parse(JSON.stringify(report)) as {
+		version: number
+		cliVersion: string
+		dependencies: Record<string, string>
+	}
+	assert.equal(parsed.version, 1)
+	assert.equal(parsed.cliVersion, cliVersion)
+	assert.equal(
+		parsed.dependencies['axe-core'],
+		appCheckDependencies['axe-core'],
+	)
+	assert.equal(parsed.dependencies.lighthouse, appCheckDependencies.lighthouse)
+	assert.deepEqual(parsed.dependencies, { ...appCheckDependencies })
+
+	const markdown = formatAppCheckMarkdown(report)
+	assert.ok(
+		markdown.includes(
+			`Checked http://app--me.localhost:4100/ (target mock) with kody CLI ${cliVersion} at 2026-11-22T00:00:00.000Z.`,
+		),
+	)
 })
 
 test('accessibility rules merge across variants and sort by severity', () => {

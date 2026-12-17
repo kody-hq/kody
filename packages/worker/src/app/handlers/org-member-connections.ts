@@ -18,7 +18,6 @@ import {
 } from '#worker/integrations/pinned-connections.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { orgAuditWriterFromRequest } from '#worker/orgs/org-audit.ts'
-import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { OrgAppMemberConnectionsData } from '#universal/loader-data.ts'
 
 type WebsiteUser = NonNullable<
@@ -38,7 +37,7 @@ async function canManageMemberConnections(env: Env, user: WebsiteUser) {
 	}
 }
 
-function toView(connection: PinnedConnection, ownOrgId: string) {
+function toView(connection: PinnedConnection, personId: string) {
 	return {
 		credentialId: connection.credentialId,
 		hosts: connection.hosts,
@@ -47,7 +46,7 @@ function toView(connection: PinnedConnection, ownOrgId: string) {
 		memberDisplayName: connection.ownerDisplayName,
 		accountLabel: connection.accountLabel,
 		connectedAt: connection.connectedAt ?? connection.createdAt,
-		yours: connection.ownerOrgId === ownOrgId,
+		yours: connection.ownerPersonId === personId,
 	}
 }
 
@@ -66,7 +65,7 @@ export async function loadOrgAppMemberConnections(input: {
 			connections: [],
 		}
 	}
-	const ownOrgId = personalOrgIdForPerson(input.user.mcpUser)
+	const personId = input.user.mcpUser.userId
 	const [target, canManage, all] = await Promise.all([
 		resolvePinnedConnectTarget({
 			env: input.env,
@@ -81,14 +80,14 @@ export async function loadOrgAppMemberConnections(input: {
 			appSlug: input.appSlug,
 		}),
 	])
-	const own = all.find((connection) => connection.ownerOrgId === ownOrgId)
+	const own = all.find((connection) => connection.ownerPersonId === personId)
 	return {
 		teamOrg: true,
 		canConnectOwn: target.ok,
 		canManage,
-		own: own ? toView(own, ownOrgId) : null,
+		own: own ? toView(own, personId) : null,
 		connections: canManage
-			? all.map((connection) => toView(connection, ownOrgId))
+			? all.map((connection) => toView(connection, personId))
 			: [],
 	}
 }
@@ -107,8 +106,7 @@ export async function revokeOrgAppMemberConnection(input: {
 	if (!connection) {
 		return operationResult({ ok: false, error: 'Connection not found.' }, 404)
 	}
-	const yours =
-		connection.ownerOrgId === personalOrgIdForPerson(input.user.mcpUser)
+	const yours = connection.ownerPersonId === input.user.mcpUser.userId
 	if (!yours && !(await canManageMemberConnections(input.env, input.user))) {
 		return operationResult(
 			{

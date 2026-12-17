@@ -30,9 +30,10 @@ Flag off: opt-in callout. Enable via Try or `/account/experiments`. Run
   revoke the device or remove it from chains.
 - OAuth/device consent locks a required org (`?org=` / requested org), explains
   why and rejects mismatches.
-- `execution-context-detail`: back link and header Pause/Resume, Restart and
-  Update now. `context-daemon`: View log, operator only, 500 lines max. Paused:
-  who/why, `kody chain` shows `[paused]`, routing skips with `paused`.
+- `execution-context-detail`: back link and header Pause/Resume and Restart.
+  Update now is shown only for online runners with a known newer release.
+  `context-daemon`: View log, operator only, 500 lines max. Paused: who/why,
+  `kody chain` shows `[paused]`, routing skips with `paused`.
 - “What runs may do on the machine” (`context-machine-access`): named commands,
   local network destinations, host folders and grant holders. Operators see
   person/team/everyone; shared users see their profiles' grants and profile

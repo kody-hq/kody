@@ -465,19 +465,52 @@ export async function getCommunityListingById(
 		includeDelisted: boolean
 	},
 ): Promise<CommunityListingRecord | null> {
+	const row = await readCommunityListingById(db, input)
+	return row ? mapCommunityListingRow(row) : null
+}
+
+export async function getCommunityListingAndArtifactPublicationById(
+	db: D1Database,
+	input: { listingId: string; includeDelisted: boolean },
+) {
+	const row = await readCommunityListingById(db, input, true)
+	return row
+		? {
+				listing: mapCommunityListingRow(row),
+				transferId:
+					row.artifact_transfer_id == null
+						? null
+						: String(row.artifact_transfer_id),
+			}
+		: null
+}
+
+async function readCommunityListingById(
+	db: D1Database,
+	input: { listingId: string; includeDelisted: boolean },
+	includeArtifactPublication = false,
+) {
 	const statusClause = input.includeDelisted
 		? ''
 		: `AND community_listings.status IN ${activeListingSql} ${publicListingPackageClause}`
-	const row = await db
+	const publicationSelect = includeArtifactPublication
+		? ', publication.transfer_id AS artifact_transfer_id'
+		: ''
+	const publicationJoin = includeArtifactPublication
+		? `LEFT JOIN committed_org_transfer_artifact_publications publication
+			ON publication.source_id = community_listings.source_id
+			AND publication.published_commit = community_listings.pinned_commit`
+		: ''
+	return await db
 		.prepare(
-			`SELECT ${communityListingSelectColumns}
+			`SELECT ${communityListingSelectColumns}${publicationSelect}
 			FROM community_listings
 			${communityListingSourceJoin}
+			${publicationJoin}
 			WHERE community_listings.id = ? ${statusClause}${andLiveDeletedAtSql('community_listings')}`,
 		)
 		.bind(input.listingId)
 		.first<Record<string, unknown>>()
-	return row ? mapCommunityListingRow(row) : null
 }
 
 /**

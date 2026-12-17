@@ -606,3 +606,81 @@ test('does not allow automatic migrations for the Deploy candidate stack', async
 		}),
 	).rejects.toThrow('Automatic migrations are only allowed for rehearsals')
 })
+
+test('bootstrap failure propagates redacted last 40 lines of Wrangler stderr with cause', async () => {
+	const directory = await mkdtemp(
+		path.join(os.tmpdir(), 'candidate-bootstrap-err-'),
+	)
+	const config = path.join(directory, 'wrangler.json')
+	try {
+		await writeFile(config, '{}')
+		vi.stubEnv('CLOUDFLARE_ENV', 'preview')
+		vi.stubEnv('CI_CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'cf-deploy-secret-token-99999')
+		vi.stubEnv(
+			'CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN',
+			'cf-artifacts-secret-token-88888',
+		)
+		const wranglerLines = [
+			...Array.from({ length: 50 }, (_, index) => `wrangler line ${index + 1}`),
+			'✘ [ERROR] Failed with token cf-deploy-secret-token-99999 and artifacts cf-artifacts-secret-token-88888 and Bearer header-secret-123456',
+		]
+		const rootCause = Object.assign(new Error('Command failed: wrangler'), {
+			stderr: wranglerLines.join('\n'),
+		})
+		using _commands = vi
+			.spyOn(childProcess, 'execFileSync')
+			.mockImplementation(((_file: string, args: Array<string>) => {
+				const script = args[0]
+				if (script === 'tools/ci/preview-resources.ts')
+					return 'origin_deploy_mode=fresh\norigin_entry=slim\njobs_d1_database_name=jobs\nrepo_session_blobs_bucket_name=repo'
+				if (script === 'tools/ci/jobs-worker-resources.ts')
+					return 'jobs_wrangler_config=jobs.json\njobs_wrangler_bootstrap_config=jobs-bootstrap.json'
+				if (script === 'deploy') throw rootCause
+				return ''
+			}) as typeof execFileSync)
+		using _bundles = vi
+			.spyOn(releaseBundles, 'readReleaseBundles')
+			.mockResolvedValue(
+				{} as Awaited<ReturnType<typeof releaseBundles.readReleaseBundles>>,
+			)
+		using _staged = vi
+			.spyOn(releaseBundles, 'stageReleaseConfig')
+			.mockResolvedValue(config)
+		using _api = vi
+			.spyOn(cloudflare, 'cloudflareApiRequest')
+			.mockResolvedValue({
+				success: true,
+				result: { subdomain: 'ci' },
+			} as Awaited<ReturnType<typeof cloudflare.cloudflareApiRequest>>)
+
+		let caught: unknown
+		try {
+			await prepareCandidateStack({
+				stack: rehearsalStack,
+				root: directory,
+				tree: 'tree',
+				commit: 'commit',
+			})
+		} catch (error) {
+			caught = error
+		}
+		expect(caught).toBeInstanceOf(Error)
+		const err = caught as Error & { cause?: unknown }
+		expect(err.cause).toBe(rootCause)
+		expect(err.message).toMatch(/^Could not bootstrap candidate platform: /)
+		expect(err.message).toContain(
+			'Failed with token [REDACTED] and artifacts [REDACTED] and Bearer [REDACTED]',
+		)
+		expect(err.message).not.toContain('cf-deploy-secret-token-99999')
+		expect(err.message).not.toContain('cf-artifacts-secret-token-88888')
+		expect(err.message).not.toContain('header-secret-123456')
+		expect(err.message).toContain('wrangler line 50')
+		expect(err.message).toContain('wrangler line 12')
+		expect(err.message.split('\n').length).toBeLessThanOrEqual(42)
+	} finally {
+		vi.unstubAllEnvs()
+		await rm(directory, { recursive: true, force: true })
+	}
+})

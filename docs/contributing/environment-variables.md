@@ -112,8 +112,6 @@ values are ignored).
   hosts, `/-/` paths and pairs without a valid host label are unaffected.
   Production sets `2026-12-17T20:45:00Z` in both `packages/worker` and
   `packages/runtime-worker` `wrangler.jsonc`.
-- `PACKAGE_APP_HOST_MIGRATION_REMINDER_ENABLED`: `true` (production only) lets
-  the one-time reminder lane send ([package codemods](./package-codemods.md)).
 - `PACKAGE_APP_LEGACY_HOSTS`: extra dual-served apexes; same replace-all route
   rule as `APP_LEGACY_HOSTS`.
 - `PACKAGE_APP_LEGACY_REDIRECT`: exact `true` `308`s legacy user subdomains for

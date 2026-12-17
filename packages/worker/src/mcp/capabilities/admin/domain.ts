@@ -32,6 +32,7 @@ import { adminCredentialCopyCapability } from './admin-credential-copy.ts'
 import { adminCredentialTransferCapability } from './admin-credential-transfer.ts'
 import { adminCredentialNeedsBackfillIdentifyCapability } from './admin-credential-needs-backfill-identify.ts'
 import { adminCredentialNeedsBackfillCapability } from './admin-credential-needs-backfill.ts'
+import { adminPinnedConnectionMigrateCapability } from './admin-pinned-connection-migrate.ts'
 import {
 	adminCredentialNeedsRolloutActivateCapability,
 	adminCredentialNeedsRolloutDisableCapability,
@@ -59,7 +60,6 @@ import { adminStatusIncidentCapability } from './admin-status-incident.ts'
 import { adminIncidentAudienceResolveCapability } from './admin-incident-audience-resolve.ts'
 import { adminIncidentEmailSendCapability } from './admin-incident-email-send.ts'
 import { adminRepoPushQueueCostCapability } from './admin-repo-push-queue-cost.ts'
-import { adminPackageAppHostMigrationOwnerNoticeCapability } from './admin-package-app-host-migration-owner-notice.ts'
 import {
 	adminCodemodStaleRunListCapability,
 	adminCodemodStaleRunRecoverCapability,
@@ -287,7 +287,6 @@ export const adminDomain = defineDomain({
 		adminPackageCodemodKodyCommitReportCapability,
 		adminPackageHistoryRepairCapability,
 		adminPackageCodemodOwnerNoticeCapability,
-		adminPackageAppHostMigrationOwnerNoticeCapability,
 		adminPublishedImportableArtifactBackfillCapability,
 		adminPublishFinalizeResumeCapability,
 		adminAdoptPackageFinalizationCapability,
@@ -298,6 +297,7 @@ export const adminDomain = defineDomain({
 		adminListedPackageCredentialUseDetailCapability,
 		adminPublishedSourceSnapshotBackfillCapability,
 		adminCredentialNeedsBackfillCapability,
+		adminPinnedConnectionMigrateCapability,
 		adminCredentialNeedsBackfillIdentifyCapability,
 		adminCredentialNeedsRolloutActivateCapability,
 		adminCredentialNeedsRolloutDisableCapability,
