@@ -177,7 +177,7 @@ function validResult(value: string | null) {
 const evidence = z.object({
 	ownerId: identifier,
 	stoppedAt: timestamp,
-	expectedKeys: z.int().positive().max(runRecordMaxPageSize),
+	expectedKeys: z.int().nonnegative().max(runRecordMaxPageSize),
 	before: snapshot,
 	after: snapshot,
 })
@@ -210,7 +210,7 @@ export function checkInvocationContinuity(
 	if (
 		!original ||
 		!live ||
-		!original.size ||
+		(original.size === 0 && expectedKeys !== 0) ||
 		stoppedAt > after.manifest.generatedAt ||
 		before.receivedAt >= after.manifest.generatedAt
 	)

@@ -124,13 +124,19 @@ function verifyNight(
 		return null
 	const tables = Object.entries(night.tables)
 	const needsBase = tables.some(([, t]) => t.mode === 'delta')
-	// Schema and finish surround one delta unit per table. Each non-empty
-	// full table also has at least one base unit. Earlier part counts are
-	// outside the tip, so this is a lower bound.
+	// Schema and finish surround one delta unit per table. In a two-night
+	// chain, surviving rows beyond the tip upserts or a deletion prove the
+	// base was populated. In longer chains earlier deltas can supply them.
+	// The tip does not give us the number of parts in each base.
 	const minUnits =
 		2 +
 		tables.length +
-		tables.filter(([, t]) => t.mode === 'full' && t.count > 0).length
+		tables.filter(([, t]) =>
+			t.mode === 'full'
+				? t.count > 0
+				: source?.chainDays.length === 2 &&
+					(t.count > t.upserts || t.deletes > 0),
+		).length
 	const results = new Map(source?.tables.map((t) => [t.table, t]))
 	const matched =
 		source?.databaseName === ref.databaseName &&
@@ -301,6 +307,7 @@ export function assessRecovery(
 		verifiedAt !== undefined &&
 		drill &&
 		startedAt <= drillStart &&
+		drillStart <= drill.updatedAt &&
 		drill.updatedAt <= verifiedAt &&
 		sealed <= verifiedAt &&
 		verifiedAt <= now

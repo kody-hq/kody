@@ -71,6 +71,16 @@ drill.
 
 ### Graduated production restore
 
+Before execute, put the app in [edge maintenance](./maintenance-mode.md) and
+verify a separate write and dispatch hold. Include other hostnames, queued and
+in-flight work, existing JobManager alarms and the
+[jobs watchdog](../../../packages/jobs-worker/src/watchdog.ts). The watchdog can
+re-arm alarms from `JOBS_DB`. An
+[alarm](../../../packages/jobs-worker/src/manager-do.ts) calls
+`HOST.runDueJobsForUser` directly, outside the redirect. The preflight cannot
+pause any of these paths. If the recovery lead cannot demonstrate the hold
+through cutover, stop before replacing data.
+
 1. **Prepare** —
    [sealed-day validation](../../../packages/backup-control-plane/production-restore.ts)
    verifies the full manifest signature and each referenced paced manifest's
@@ -102,13 +112,15 @@ drill exercises the same plan, import, and verification helpers
 ([paced target restore](../../../packages/backup-control-plane/paced-d1-target-restore.ts))
 against fresh databases in `DRILL_ACCOUNT_ID`.
 
-Put the app in [maintenance mode (edge)](./maintenance-mode.md) before execute.
-After restore: reindex Vectorize (`POST /__maintenance/reindex-capabilities`
-with `{ "force": true }`, omit `phases`, follow `cursor` until `complete`); let
-`kody-jobs` re-arm JobManager Durable Object alarms from restored `JOBS_DB`
-(`jobs.next_run_at` via `JobManager.syncAlarm` and the jobs-worker watchdog —
-APP_DB is not the job schedule store); recreate queues from Wrangler config; and
-expect users to reauthorize OAuth and reconnect MCP servers.
+Keep dispatch held while reindexing Vectorize
+(`POST /__maintenance/reindex-capabilities` with `{ "force": true }`, omit
+`phases`, follow `cursor` until `complete`) and recreating queues from Wrangler
+config. Run the preflight below. Reconcile overdue slots and interrupted
+deliveries before releasing each affected scope. Only after verification and
+cutover approval may `kody-jobs` resume `JobManager.syncAlarm` and watchdog
+scheduling from `JOBS_DB.jobs.next_run_at`. Keep unverified scopes isolated from
+dispatch and redelivery when reopening ingress. Expect users to reauthorize
+OAuth and reconnect MCP servers.
 
 ### Offline recovery preflight
 
@@ -126,10 +138,18 @@ node tools/disaster-recovery/recovery-preflight.ts < "$PRIVATE_REHEARSAL_INPUT"
 
 For one owner supply `ownerId`, `stoppedAt` (UTC write freeze), an independent
 `expectedKeys` count, and `before` and `after` from either side of recovery.
-Compare the exact RunLog owner. Each snapshot must be a complete page.
+Compare the exact RunLog owner. Each snapshot must be a complete page. Keep an
+owner with an empty ledger in scope. Use `expectedKeys: 0` only when independent
+sender evidence confirms zero keys through the freeze. Both complete snapshots
+must still show zero ledger entries. A missing page cannot establish zero.
 
-- **Personal owner.** Using the same authorized personal session while writes
-  are frozen, obtain `accountExportManifest` then call `accountExportSection`
+- **Personal owner.** In an isolated rehearsal, use the same authorized personal
+  MCP session while writes are frozen. Edge maintenance redirects
+  `https://kody.codes/mcp` with HTTP 302. During that hold a fresh capture
+  through this endpoint is unavailable. Do not lift the redirect to collect
+  evidence. A reachable API hostname alone gives no authority to capture an
+  export. Without an independently authorized read path, keep the scope held. In
+  the rehearsal obtain `accountExportManifest` then call `accountExportSection`
   once with `{ "section": "run_records", "page_size": 100 }` and no cursor.
   Supply `{ "manifest": …, "request": …, "page": …, "receivedAt": … }` for each
   snapshot. Use the manifest member, the exact section arguments, the tagged

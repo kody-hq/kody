@@ -480,6 +480,25 @@ test('run_records section exports runs, ledger, and dedicated state and pages ac
 		),
 	).toMatchObject({ reason: 'outside_rehearsal', stop: true })
 
+	// Ordinary run history can exist with an independently empty ledger.
+	exportRuns.mockResolvedValue({ ...fullPage, packageInvocations: [] })
+	const keyless = {
+		ownerId,
+		stoppedAt,
+		expectedKeys: 0,
+		before: await capture(stoppedAt),
+		after: await capture('2026-01-01T00:10:00Z'),
+	}
+	expect(checkInvocationContinuity(keyless, now)).toMatchObject({
+		coverage: 'full',
+		covered: 0,
+		stop: false,
+	})
+	expect(checkInvocationContinuity({ ...keyless, after }, now)).toMatchObject({
+		extra: 1,
+		stop: true,
+	})
+
 	const empty = {
 		...fullPage,
 		runs: [],

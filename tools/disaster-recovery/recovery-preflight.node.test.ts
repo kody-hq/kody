@@ -442,8 +442,11 @@ test('ties signed paced tips to complete table results and checks the separate s
 	).toBe(false)
 	const source = input.drill.sources[0]!
 	const units = source.unitsTotal
-	source.unitsDone = source.unitsTotal = 2
-	expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+	// The two delta upserts cannot supply all four rows without a base unit.
+	for (const incomplete of [2, 3]) {
+		source.unitsDone = source.unitsTotal = incomplete
+		expect(assess()).toMatchObject({ d1Verified: false, stop: true })
+	}
 	source.unitsTotal = units
 	expect(assess()).toMatchObject({ d1Verified: false, stop: true })
 	source.unitsDone = units
@@ -474,6 +477,51 @@ test('ties signed paced tips to complete table results and checks the separate s
 	expect(() => assess({ ...input, manifest: { schemaVersion: 2 } })).toThrow(
 		/REST-era/,
 	)
+})
+
+test('an out-of-order drill has no elapsed time even when verification follows the last update', async () => {
+	const { input, assess } = await rehearsal()
+	input.drill.updatedAt = clock(360)
+	for (const verifiedAt of [clock(360), clock(5)]) {
+		expect(assess({ ...input, verifiedAt })).toMatchObject({
+			stop: true,
+			d1Verified: false,
+			elapsedMs: null,
+		})
+	}
+})
+
+test('an independently counted empty ledger still needs both complete frozen inventories', async () => {
+	const { input, assess } = await rehearsal()
+	const owner = input.keyed[0]!
+	owner.expectedKeys = 0
+	expect(assess().stop).toBe(true)
+	for (const file of [owner.before, owner.after]) {
+		file.durableObjects.runRecords.packageInvocations = []
+		file.manifest.sections.run_records.count = 0
+	}
+	expect(assess()).toMatchObject({
+		keyedVerified: true,
+		keyed: [{ coverage: 'full', expectedKeys: 0, covered: 0 }],
+		stop: false,
+	})
+	for (const invalid of [
+		{ expectedKeys: undefined },
+		{ expectedKeys: 1 },
+		{ before: undefined },
+		{ after: undefined },
+		{ after: frozenOwner().after },
+		{ stoppedAt: clock(40) },
+	]) {
+		expect(
+			assess({ ...input, keyed: [{ ...owner, ...invalid }] }),
+		).toMatchObject({
+			keyedVerified: false,
+			stop: true,
+		})
+	}
+	owner.before.durableObjects.runRecords.truncated = true
+	expect(assess()).toMatchObject({ keyedVerified: false, stop: true })
 })
 
 test('an inconsistent drill import count or target blocks rehearsal even with matching final checksums', async () => {
