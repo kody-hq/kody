@@ -123,7 +123,7 @@ test.each([
 	},
 )
 
-const publisherSecret = 'synthetic-publisher-token-value'
+const publisherSecretPrefix = 'synthetic-publisher-token-value'
 const visitorSecret = 'synthetic-visitor-token-value'
 
 const appSource = `import { credential, packageStorage } from 'kody:runtime'
@@ -203,6 +203,7 @@ async function setup(input: {
 		teamOrg: true,
 		credentials: input.credentials,
 	})
+	const publisherSecret = `${publisherSecretPrefix}-${t.packageId}`
 	const scope = {
 		orgId: ownerIdFromStored(t.appOwnerId),
 		packageId: t.packageId,
@@ -421,7 +422,7 @@ test('anonymous native fetch does not activate an unused credential visit and ac
 })
 
 function expectNoSecretIn(text: string) {
-	expect(text).not.toContain(publisherSecret)
+	expect(text).not.toContain(publisherSecretPrefix)
 	expect(text).not.toContain(visitorSecret)
 }
 
@@ -594,6 +595,7 @@ test(
 			expect(app.seen).toEqual(['publisher'])
 		}
 		expect(first.t.appOwnerId).not.toBe(control.t.appOwnerId)
+		expect(first.t.packageId).not.toBe(control.t.packageId)
 		const { t } = first
 		const profile = {
 			db: env.APP_DB,
@@ -613,7 +615,9 @@ test(
 		expectNoSecretIn(narrowed.text)
 		expect(first.seen).toEqual(['publisher'])
 		await grantPackageAppProfile({ ...profile, grants: [grant] })
-		expect(JSON.parse((await first.open()).text).upstream).toEqual({
+		const restored = await first.open()
+		expectNoSecretIn(restored.text)
+		expect(JSON.parse(restored.text).upstream).toEqual({
 			authenticated: true,
 		})
 		expect(first.seen).toEqual(['publisher', 'publisher'])
@@ -635,7 +639,9 @@ test(
 		expect(refused.upstream).toBeUndefined()
 		expect(refused.visitorOpened).toBeUndefined()
 		expectNoSecretIn(revoked.text)
-		expect(JSON.parse((await control.open()).text).upstream).toEqual({
+		const unchanged = await control.open()
+		expectNoSecretIn(unchanged.text)
+		expect(JSON.parse(unchanged.text).upstream).toEqual({
 			authenticated: true,
 		})
 		expect(control.seen).toEqual(['publisher', 'publisher'])
