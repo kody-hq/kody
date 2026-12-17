@@ -1,6 +1,9 @@
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
-import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
+import {
+	annotateStaticDependentsWithSecretMounts,
+	loadSecretMountCompatNotice,
+} from '#worker/package-runtime/secret-mount-compat.ts'
 import { transferArtifactKey } from '#worker/package-runtime/transfer-artifact-keys.ts'
 import { getStaticPackageDependentsSummary } from '#worker/package-runtime/static-package-dependents.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
@@ -272,7 +275,7 @@ test('static dependent summary runs JSON dependency queries against D1', async (
 	)
 })
 
-test('publish notices use the transferred manifest and still warn for stale readers on legacy snapshots', async () => {
+async function mountFixture() {
 	await ensurePublishedBundleArtifactDependencySchema()
 	const sourceId = crypto.randomUUID()
 	const userId = crypto.randomUUID()
@@ -286,23 +289,6 @@ test('publish notices use the transferred manifest and still warn for stale read
 		source_root: 'app',
 		entity_kind: 'package',
 	} as EntitySourceRow
-	const dependent = {
-		userId,
-		sourceId: crypto.randomUUID(),
-		publishedCommit: 'live',
-	}
-	await insertPackage({
-		...dependent,
-		packageId: crypto.randomUUID(),
-		kodyId: 'reader',
-		name: '@test/reader',
-	})
-	await insertArtifact({
-		...dependent,
-		artifactName: 'main',
-		entryPoint: 'index.ts',
-		dependencies: [{ sourceId, packageName: '@test/app', kodyId: 'app' }],
-	})
 	await writePublishedSourceSnapshot({
 		env,
 		source,
@@ -343,40 +329,108 @@ test('publish notices use the transferred manifest and still warn for stale read
 	)
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	const reads: Array<string> = []
+	const input = {
+		env: {
+			APP_DB: env.APP_DB,
+			BUNDLE_ARTIFACTS_KV: {
+				get(key: string, type: 'json') {
+					reads.push(key)
+					return kv.get(key, type)
+				},
+			},
+		} as unknown as Env,
+		userId,
+		sourceId,
+		previousCommit: identity.publishedCommit,
+		nextCommit: 'next',
+	}
 	const notice = () =>
 		loadSecretMountCompatNotice({
-			env: {
-				APP_DB: env.APP_DB,
-				BUNDLE_ARTIFACTS_KV: {
-					get(key: string, type: 'json') {
-						reads.push(key)
-						return kv.get(key, type)
-					},
-				},
-			} as unknown as Env,
-			userId,
-			sourceId,
-			previousCommit: identity.publishedCommit,
-			nextCommit: 'next',
+			...input,
 			nextFiles: { 'package.json': '{}' },
 		})
-	const expected = await notice()
-	expect(expected).toContain('removes secret mount alerts, billing')
-	expect(expected).toContain('@test/reader')
-	expect(reads).toEqual([manifestKey])
-	const mini = await kv.get<Record<string, unknown>>(manifestKey, 'json')
-	// A valid object with no mounts is conclusive. Damaged declarations are not.
-	await kv.put(
+	const summary = async (checkedMountAliases: Array<string> = []) =>
+		annotateStaticDependentsWithSecretMounts({
+			...input,
+			checkedMountAliases,
+			summary: await getStaticPackageDependentsSummary({
+				db: env.APP_DB,
+				userId,
+				sourceId,
+				currentDependencyCommit: input.nextCommit,
+			}),
+		})
+	return {
+		kv,
+		reads,
+		notice,
+		summary,
+		source,
+		input,
 		manifestKey,
-		JSON.stringify({ ...mini, manifestContent: '{"name":"@test/app"}' }),
-	)
-	reads.length = 0
-	await expect(notice()).resolves.toBeNull()
-	expect(reads).toEqual([manifestKey])
+		snapshotKey,
+		publishedFiles,
+	}
+}
 
-	// A same-commit repair can leave the old, well-formed manifest behind
-	// when only the full snapshot write succeeds. Retry from that state.
-	const stale = await kv.get(manifestKey)
+test('publish notices and checked summaries skip both snapshots without mounts or stale dependents', async () => {
+	const { notice, summary, reads, snapshotKey } = await mountFixture()
+	await expect(notice()).resolves.toBeNull()
+	expect((await summary()).stale).toBe(0)
+	expect(reads).toEqual([])
+	// Kept declarations still produce guidance without a stale reader.
+	const kept = await summary(['alerts', 'billing'])
+	expect(kept.recommended_next_action).toContain(
+		'kody.secretMounts kept only for stale static dependents: alerts, billing',
+	)
+	expect(reads).toEqual([snapshotKey])
+})
+
+test('a stale or damaged manifest cannot hide a mount removal before a same-commit retry', async () => {
+	const { kv, notice, summary, reads, input, manifestKey, snapshotKey } =
+		await mountFixture()
+	const { userId, sourceId } = input
+	const dependent = {
+		userId,
+		sourceId: crypto.randomUUID(),
+		publishedCommit: 'live',
+	}
+	await insertPackage({
+		...dependent,
+		packageId: crypto.randomUUID(),
+		kodyId: 'reader',
+		name: '@test/reader',
+	})
+	await insertArtifact({
+		...dependent,
+		artifactName: 'main',
+		entryPoint: 'index.ts',
+		dependencies: [{ sourceId, packageName: '@test/app', kodyId: 'app' }],
+	})
+	const mini = await kv.get<Record<string, unknown>>(manifestKey, 'json')
+	for (const value of [
+		JSON.stringify({ ...mini, manifestContent: '{}' }),
+		JSON.stringify({ ...mini, manifestContent: '{' }),
+		JSON.stringify({ ...mini, manifestContent: '[]' }),
+		JSON.stringify({ ...mini, version: -1 }),
+		JSON.stringify({ ...mini, publishedCommit: 'other' }),
+		'{',
+		null,
+	]) {
+		if (value == null) await kv.delete(manifestKey)
+		else await kv.put(manifestKey, value)
+		reads.length = 0
+		const warning = await notice()
+		expect(warning).toContain('removes secret mount alerts, billing')
+		expect(warning).toContain('@test/reader')
+		expect((await summary()).recommended_next_action).toContain(warning!)
+		expect(reads).toEqual([snapshotKey, snapshotKey])
+	}
+})
+
+test('an unreadable manifest record does not block a matching same-commit retry', async () => {
+	const { input, source, publishedFiles, kv, manifestKey, snapshotKey, reads } =
+		await mountFixture()
 	await writePublishedSourceSnapshot({
 		env,
 		source,
@@ -384,50 +438,13 @@ test('publish notices use the transferred manifest and still warn for stale read
 		resolvePublication: true,
 		invalidateExistingArtifacts: true,
 	})
-	await kv.put(manifestKey, stale!)
-	const writes: Array<string> = []
-	const work = createInlinePublishHeavyWork({
-		env: {
-			APP_DB: env.APP_DB,
-			BUNDLE_ARTIFACTS_KV: {
-				get: kv.get.bind(kv),
-				put(key: string, value: string) {
-					writes.push(key)
-					return kv.put(key, value)
-				},
-			},
-		} as unknown as Env,
-		publishedFiles,
-	})
-	for (let attempt = 0; attempt < 2; attempt++) {
-		await expect(
-			work.refreshAlreadyPublishedSnapshot({
-				source,
-				publishedCommit: identity.publishedCommit,
-			}),
-		).resolves.toEqual({ forceArtifactRebuild: false })
-		reads.length = 0
-		await expect(notice()).resolves.toEqual(expected)
-		expect(reads).toEqual([manifestKey])
-		expect(writes).toEqual([manifestKey])
-	}
-
-	for (const invalid of [
-		{ ...mini, manifestContent: '{' },
-		{ ...mini, manifestContent: 'null' },
-		{ ...mini, manifestContent: null },
-		{ ...mini, manifestContent: '[]' },
-		{ ...mini, manifestContent: '"wrong"' },
-		{ ...mini, version: -1, manifestContent: '{}' },
-		{ ...mini, publishedCommit: 'other', manifestContent: '{}' },
-		'unreadable',
-		null,
-	]) {
-		if (invalid === 'unreadable') await kv.put(manifestKey, '{')
-		else if (invalid) await kv.put(manifestKey, JSON.stringify(invalid))
-		else await kv.delete(manifestKey)
-		reads.length = 0
-		await expect(notice()).resolves.toEqual(expected)
-		expect(reads).toEqual([manifestKey, snapshotKey])
-	}
+	await kv.put(manifestKey, '{')
+	const work = createInlinePublishHeavyWork({ env: input.env, publishedFiles })
+	await expect(
+		work.refreshAlreadyPublishedSnapshot({
+			source,
+			publishedCommit: input.previousCommit,
+		}),
+	).resolves.toEqual({ forceArtifactRebuild: false })
+	expect(reads).toEqual([snapshotKey])
 })

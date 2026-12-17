@@ -1,15 +1,9 @@
-import {
-	parseJsonText,
-	reportHandledError,
-} from '#worker/outbound/typed-failure.ts'
+import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	type CredentialReferenceVia,
 	scanModuleCredentialReferences,
 } from '#worker/credentials/module-credential-references.ts'
-import {
-	readPublishedSourceManifestSnapshot,
-	readPublishedSourceSnapshot,
-} from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { listStaticDependentBundleArtifactRows } from '#worker/repo/published-bundle-artifacts-repo.ts'
 import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import {
@@ -321,28 +315,15 @@ async function readsAtCommit(input: {
 	return read
 }
 
-// Declarations live in the per-commit manifest. Both readers resolve the
-// committed transfer, and older publishes may have only a source snapshot.
-// Keep readsAtCommit on the full snapshot for actual dependent code scans.
+// A same-commit repair can update the full snapshot without updating the
+// separate manifest record. When a warning depends on declarations in KV,
+// use the authoritative snapshot, including the committed transfer lookup.
 async function manifestAtCommit(input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
 }) {
 	if (!input.publishedCommit) return null
-	try {
-		const manifest = await readPublishedSourceManifestSnapshot(input)
-		// The reader checks identity, not the JSON inside the record. Only a
-		// readable object can establish that the package has no mounts.
-		if (typeof manifest?.manifestContent === 'string') {
-			const parsed = parseJsonText(manifest.manifestContent)
-			if (parsed.kind === 'ok' && isPlainObject(parsed.value)) {
-				return manifest.manifestContent
-			}
-		}
-	} catch (error) {
-		reportHandledError('secret-mount-compat-manifest-read', error)
-	}
 	const snapshot = await readPublishedSourceSnapshot(input)
 	if (!snapshot?.files) return null
 	return (
@@ -424,6 +405,21 @@ function manifestSourceFromFiles(
 	return files['package.json'] ?? null
 }
 
+// A removal is reported only to stale readers. Kept mounts can still
+// produce a notice on their own. Do not infer absence from a partial list.
+function canSkipMountComparison(
+	keptAliases: ReadonlyArray<string>,
+	summary: StaticPackageDependentsSummary,
+) {
+	return (
+		keptAliases.length === 0 &&
+		summary.stale === 0 &&
+		!summary.truncated &&
+		summary.items.length === summary.total &&
+		summary.items.every((item) => !item.stale)
+	)
+}
+
 /**
  * Publish/approve warning from bundle-artifact rows plus the dependency
  * source snapshot those rows already pinned. Failures become "no notice"
@@ -441,17 +437,13 @@ export async function loadSecretMountCompatNotice(input: {
 	sourceRoot?: string
 }): Promise<string | null> {
 	try {
-		let manifestSource = readPackageManifestSource(
-			input.nextFiles,
-			input.sourceRoot,
-		)
-		if (manifestSource == null) {
-			manifestSource = await manifestAtCommit({
+		const manifestSource =
+			readPackageManifestSource(input.nextFiles, input.sourceRoot) ??
+			(await manifestAtCommit({
 				env: input.env,
 				sourceId: input.sourceId,
 				publishedCommit: input.nextCommit,
-			})
-		}
+			}))
 		if (manifestSource == null) return null
 		const keptAliases = readSecretMountAliases(manifestSource) ?? []
 		const summary = await getStaticPackageDependentsSummary({
@@ -460,6 +452,7 @@ export async function loadSecretMountCompatNotice(input: {
 			sourceId: input.sourceId,
 			currentDependencyCommit: input.nextCommit,
 		})
+		if (canSkipMountComparison(keptAliases, summary)) return null
 		const { dependents } = await dependentReads({
 			env: input.env,
 			userId: input.userId,
@@ -481,13 +474,6 @@ export async function loadSecretMountCompatNotice(input: {
 				input.sourceRoot,
 			),
 		})
-		if (
-			keptAliases.length === 0 &&
-			previousAliases.length === 0 &&
-			dependents.every((row) => !row.stale)
-		) {
-			return null
-		}
 		return describeSecretMountCompat({
 			keptAliases,
 			previousAliases,
@@ -508,20 +494,25 @@ export async function annotateStaticDependentsWithSecretMounts(input: {
 	sourceId: string
 	nextCommit: string
 	summary: StaticPackageDependentsSummary
+	/** Declarations from the publish checks for this exact commit, when available. */
+	checkedMountAliases?: Array<string>
 	nextFiles?: Record<string, string> | null
 	previousCommit?: string | null
 }): Promise<StaticPackageDependentsSummary> {
 	try {
-		let manifestSource = manifestSourceFromFiles(input.nextFiles)
-		if (manifestSource == null) {
-			manifestSource = await manifestAtCommit({
-				env: input.env,
-				sourceId: input.sourceId,
-				publishedCommit: input.nextCommit,
-			})
+		let keptAliases = input.checkedMountAliases
+		if (!keptAliases) {
+			const manifestSource =
+				manifestSourceFromFiles(input.nextFiles) ??
+				(await manifestAtCommit({
+					env: input.env,
+					sourceId: input.sourceId,
+					publishedCommit: input.nextCommit,
+				}))
+			if (manifestSource == null) return input.summary
+			keptAliases = readSecretMountAliases(manifestSource) ?? []
 		}
-		if (manifestSource == null) return input.summary
-		const keptAliases = readSecretMountAliases(manifestSource) ?? []
+		if (canSkipMountComparison(keptAliases, input.summary)) return input.summary
 		const { dependents } = await dependentReads({
 			env: input.env,
 			userId: input.userId,

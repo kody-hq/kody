@@ -1063,6 +1063,7 @@ async function getPublishStaticDependents(input: {
 	sourceId: string
 	publishedCommit: string | null
 	previousCommit?: string | null
+	checkedMountAliases?: Array<string>
 }): Promise<StaticPackageDependentsSummary> {
 	if (!input.publishedCommit) {
 		return {
@@ -1087,6 +1088,7 @@ async function getPublishStaticDependents(input: {
 		nextCommit: input.publishedCommit,
 		summary,
 		previousCommit: input.previousCommit,
+		checkedMountAliases: input.checkedMountAliases,
 	})
 }
 
@@ -1671,6 +1673,9 @@ async function runExternalPublishAttempt(input: {
 								sourceId: input.source.id,
 								publishedCommit: result.published_commit,
 								previousCommit: result.previous_commit,
+								checkedMountAliases: result.manifest?.kody
+									? Object.keys(result.manifest.kody.secretMounts ?? {})
+									: undefined,
 							}),
 							pending_secret_package_approvals:
 								await getPendingSecretApprovalsForPublishedPackage({

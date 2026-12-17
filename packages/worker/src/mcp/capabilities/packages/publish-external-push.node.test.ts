@@ -5,6 +5,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import * as mountCompat from '#worker/package-runtime/secret-mount-compat.ts'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as HeldForApprovalPublishStatusModule from './held-for-approval-publish-status.ts'
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -354,6 +355,24 @@ function publish(
 		createContext(executionOrigin),
 	)
 }
+
+test('publish summaries use the checked mount names for the new commit, including an empty declaration', async () => {
+	using annotate = vi.spyOn(
+		mountCompat,
+		'annotateStaticDependentsWithSecretMounts',
+	)
+	for (const kody of [{}, { secretMounts: { alerts: { name: 'notify' } } }]) {
+		setupDefaultMocks({ publish: publishedResult({ manifest: { kody } }) })
+		expect((await publish()).status).toBe('published')
+		expect(annotate).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				nextCommit: 'commit-new',
+				previousCommit: 'commit-old',
+				checkedMountAliases: 'secretMounts' in kody ? ['alerts'] : [],
+			}),
+		)
+	}
+})
 
 test('publishExternalPush publishes HEAD and rebuilds bundle artifacts per target', async () => {
 	setupDefaultMocks({
