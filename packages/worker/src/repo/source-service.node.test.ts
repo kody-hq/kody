@@ -44,6 +44,7 @@ function createEntitySourceRow() {
 		published_commit: 'abc123',
 		serving_commit: null,
 		held_commit: null,
+		package_asset_releases: null,
 		indexed_commit: null,
 		manifest_path: 'package.json',
 		source_root: '/',

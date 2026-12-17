@@ -851,6 +851,7 @@ export function createDatabase(
 								)
 							if (entitySourceUpdate?.[1]) {
 								const columns = entitySourceUpdate[1]
+									.split(/,\s*package_asset_releases\s*=/, 1)[0]!
 									.split(',')
 									.map((assignment) => assignment.replace(/=\s*\?/, '').trim())
 								const id = params[columns.length]

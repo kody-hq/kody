@@ -632,7 +632,8 @@ export async function servePackageAppAssetRequest(input: {
 		if (
 			!asset &&
 			(immutable ||
-				fingerprintedAsset(input.relativePath, assets.immutablePrefixes)) &&
+				(releases.history?.length &&
+					fingerprintedAsset(input.relativePath, assets.immutablePrefixes))) &&
 			publishedCommit &&
 			!input.sealedClient
 		) {
