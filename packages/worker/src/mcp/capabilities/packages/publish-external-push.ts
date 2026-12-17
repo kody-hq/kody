@@ -1971,10 +1971,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 					throw new McpCallerError(
 						'Choose a retained asset digest from this package.',
 					)
-			} else if (
-				source.assets_manifest_digest &&
-				newCommit !== source.published_commit
-			) {
+			} else if (newCommit !== source.published_commit) {
 				assetsDigest = (
 					await ctx.env.APP_DB.prepare(
 						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
