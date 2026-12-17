@@ -37,10 +37,16 @@ import { isExecutedDirectly } from '../node-runtime.ts'
 type AuditSeverity = 'info' | 'low' | 'moderate' | 'high' | 'critical'
 type AuditMode = 'enforce' | 'report'
 
+type AuditAdvisory = {
+	title: string
+	url: string
+	severity?: AuditSeverity
+}
+
 type AuditFinding = {
 	name: string
 	severity: AuditSeverity
-	advisories: Array<{ title: string; url: string }>
+	advisories: Array<AuditAdvisory>
 	viaPackages: Array<string>
 	fixAvailable: boolean
 }
@@ -98,6 +104,10 @@ export function parseAuditFindings(report: unknown): Array<AuditFinding> {
 	if (!vulnerabilities || typeof vulnerabilities !== 'object') {
 		throw new Error('npm audit report has no vulnerabilities map')
 	}
+	const vulnerabilitiesMap = vulnerabilities as Record<
+		string,
+		{ severity?: unknown } | undefined
+	>
 	const findings: Array<AuditFinding> = []
 	for (const [name, raw] of Object.entries(vulnerabilities)) {
 		const entry = raw as {
@@ -109,22 +119,37 @@ export function parseAuditFindings(report: unknown): Array<AuditFinding> {
 		if (severityRank[entry.severity] < severityRank.moderate) continue
 		const advisories: AuditFinding['advisories'] = []
 		const viaPackages: Array<string> = []
+		const allViaPackages: Array<string> = []
 		for (const via of entry.via ?? []) {
 			if (typeof via === 'string') {
-				viaPackages.push(via)
+				allViaPackages.push(via)
+				const viaSeverity = vulnerabilitiesMap[via]?.severity
+				if (
+					!isSeverity(viaSeverity) ||
+					severityRank[viaSeverity] >= severityRank.moderate
+				) {
+					viaPackages.push(via)
+				}
 				continue
 			}
-			const advisory = via as { title?: unknown; url?: unknown }
+			const advisory = via as {
+				title?: unknown
+				url?: unknown
+				severity?: unknown
+			}
 			if (typeof advisory.title === 'string') {
 				advisories.push({
 					title: advisory.title,
 					url: typeof advisory.url === 'string' ? advisory.url : '',
+					...(isSeverity(advisory.severity)
+						? { severity: advisory.severity }
+						: {}),
 				})
 			}
 		}
-		if (advisories.length === 0 && viaPackages.length > 0) {
+		if (advisories.length === 0 && allViaPackages.length > 0) {
 			advisories.push({
-				title: `depends on vulnerable ${viaPackages.join(', ')}`,
+				title: `depends on vulnerable ${allViaPackages.join(', ')}`,
 				url: '',
 			})
 		}
@@ -180,16 +205,23 @@ function advisoryKey(advisory: { title: string; url: string }) {
 }
 
 function directAdvisoryKeys(finding: AuditFinding): Array<string> {
-	if (finding.viaPackages.length > 0) {
-		return finding.advisories
-			.filter(
-				(advisory) =>
-					advisory.url !== '' ||
-					!advisory.title.startsWith('depends on vulnerable '),
-			)
-			.map(advisoryKey)
-	}
-	return finding.advisories.map(advisoryKey)
+	return finding.advisories
+		.filter((advisory) => {
+			if (
+				advisory.severity !== undefined &&
+				severityRank[advisory.severity] < severityRank.moderate
+			) {
+				return false
+			}
+			if (
+				advisory.url === '' &&
+				advisory.title.startsWith('depends on vulnerable ')
+			) {
+				return false
+			}
+			return true
+		})
+		.map(advisoryKey)
 }
 
 /**

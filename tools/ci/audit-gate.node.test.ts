@@ -268,4 +268,89 @@ test('partitionNewAuditFindings separates pre-existing advisories from newly int
 			(f) => f.name,
 		),
 	).toEqual(['parent-pkg'])
+
+	// Gaining only a low-severity advisory or low-severity `via` dependency on an
+	// already-high package stays pre-existing; gaining a moderate advisory blocks.
+	const highBase = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'existing-high': {
+				name: 'existing-high',
+				severity: 'high',
+				via: [
+					{
+						title: 'Existing high advisory',
+						url: 'https://github.com/advisories/GHSA-high-1',
+						severity: 'high',
+					},
+				],
+				fixAvailable: false,
+			},
+		},
+	})
+	const highPlusLow = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'existing-high': {
+				name: 'existing-high',
+				severity: 'high',
+				via: [
+					{
+						title: 'Existing high advisory',
+						url: 'https://github.com/advisories/GHSA-high-1',
+						severity: 'high',
+					},
+					{
+						title: 'New low advisory',
+						url: 'https://github.com/advisories/GHSA-low-1',
+						severity: 'low',
+					},
+					'low-dep',
+				],
+				fixAvailable: false,
+			},
+			'low-dep': {
+				name: 'low-dep',
+				severity: 'low',
+				via: [],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(partitionNewAuditFindings(highPlusLow, highBase).introduced).toEqual(
+		[],
+	)
+	expect(
+		partitionNewAuditFindings(highPlusLow, highBase).preexisting.map(
+			(f) => f.name,
+		),
+	).toEqual(['existing-high'])
+
+	const highPlusModerate = parseAuditFindings({
+		auditReportVersion: 2,
+		vulnerabilities: {
+			'existing-high': {
+				name: 'existing-high',
+				severity: 'high',
+				via: [
+					{
+						title: 'Existing high advisory',
+						url: 'https://github.com/advisories/GHSA-high-1',
+						severity: 'high',
+					},
+					{
+						title: 'New moderate advisory',
+						url: 'https://github.com/advisories/GHSA-mod-1',
+						severity: 'moderate',
+					},
+				],
+				fixAvailable: false,
+			},
+		},
+	})
+	expect(
+		partitionNewAuditFindings(highPlusModerate, highBase).introduced.map(
+			(f) => f.name,
+		),
+	).toEqual(['existing-high'])
 })
