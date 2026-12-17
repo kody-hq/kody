@@ -256,6 +256,11 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await change.click()
 	await change.press('Control+Shift+9')
 	await change.press('Enter')
+	await expect(custom.getByRole('alert')).toContainText('Open result 9')
+	await change.press('Escape')
+	await change.click()
+	await change.press('Control+Shift+F9')
+	await change.press('Enter')
 	await expect(
 		custom.getByRole('button', {
 			name: 'Reset Go to jobs shortcut',
@@ -272,7 +277,7 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await waitForClientHydration(page)
 	await page
 		.getByRole('button', { name: 'Search and commands', exact: true })
-		.press('Control+Shift+9')
+		.press('Control+Shift+F9')
 	await expect(page).toHaveURL(new RegExp(`/@${user.username}/-/jobs$`))
 	await page.keyboard.press(`${mod}+k`)
 	await expect(
@@ -310,14 +315,14 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 		exact: true,
 	})
 	await openShortcut.click()
-	await openShortcut.press('Control+Shift+8')
+	await openShortcut.press('Control+Shift+F8')
 	await openShortcut.press('Enter')
 	const resultShortcut = custom.getByRole('button', {
 		name: 'Change Open result 1 shortcut',
 		exact: true,
 	})
 	await resultShortcut.click()
-	await resultShortcut.press('Control+Shift+9')
+	await resultShortcut.press('Control+Shift+F9')
 	await resultShortcut.press('Enter')
 	await expect(custom.getByRole('alert')).toContainText('Go to jobs')
 	await resultShortcut.press('Escape')
