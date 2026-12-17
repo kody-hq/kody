@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -505,4 +506,171 @@ test('the default denylist covers the Kody CLI dir, SSH, git, cloud and package-
 		)
 	}
 	assert.ok(list.some((path) => path.endsWith('kody')))
+})
+
+test('renaming or removing an ancestor of a denied path is refused while ordinary writes still work', async () => {
+	const { dir } = sandbox()
+	const home = dir('home')
+	const ghDir = dir('home/.config/gh')
+	const hostsFile = join(ghDir, 'hosts.yml')
+	writeFileSync(hostsFile, 'token')
+	const workDir = dir('home/work')
+	const subDir = dir('home/work/sub')
+	writeFileSync(join(workDir, 'note.txt'), 'hello')
+	writeFileSync(join(subDir, 'file.txt'), 'nested')
+	const denylist = credentialDenylist(home, 'linux', {})
+	const effective = await effectiveFs(
+		[{ path: home, mode: 'rw' }],
+		[{ path: home, mode: 'rw' }],
+		denylist,
+	)
+	const configDir = join(home, '.config')
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'rename',
+			path: configDir,
+			dest: join(home, 'moved'),
+		}),
+		{ code: 'EACCES' },
+	)
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'rename',
+			path: workDir,
+			dest: configDir,
+		}),
+		{ code: 'EACCES' },
+	)
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'copyFile',
+			path: join(workDir, 'note.txt'),
+			dest: configDir,
+		}),
+		{ code: 'EACCES' },
+	)
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'rm',
+			path: configDir,
+			recursive: true,
+			force: true,
+		}),
+		{ code: 'EACCES' },
+	)
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'rmdir',
+			path: configDir,
+		}),
+		{ code: 'EACCES' },
+	)
+	assert.equal(existsSync(hostsFile), true)
+
+	// mkdir with allowMountRoot and normal writes/renames/rm still work.
+	await handleHostFsRequest(effective, {
+		op: 'mkdir',
+		path: configDir,
+		recursive: true,
+	})
+	const appDir = join(configDir, 'app')
+	await handleHostFsRequest(effective, {
+		op: 'mkdir',
+		path: appDir,
+		recursive: true,
+	})
+	const settingsFile = join(appDir, 'settings.json')
+	await handleHostFsRequest(effective, {
+		op: 'writeFile',
+		path: settingsFile,
+		data: Buffer.from('{}').toString('base64'),
+	})
+	assert.equal(readFileSync(settingsFile, 'utf8'), '{}')
+	await handleHostFsRequest(effective, {
+		op: 'rename',
+		path: join(workDir, 'note.txt'),
+		dest: join(workDir, 'renamed.txt'),
+	})
+	assert.equal(readFileSync(join(workDir, 'renamed.txt'), 'utf8'), 'hello')
+	await handleHostFsRequest(effective, {
+		op: 'rm',
+		path: subDir,
+		recursive: true,
+	})
+	assert.equal(existsSync(subDir), false)
+})
+
+test('renaming or removing an ancestor of a nested read-only mount is refused with EROFS', async () => {
+	const { dir } = sandbox()
+	const home = dir('home')
+	const parent = dir('home/a')
+	const roDir = dir('home/a/ro')
+	const roFile = join(roDir, 'f.txt')
+	writeFileSync(roFile, 'readonly')
+	const otherDir = dir('home/other')
+	const otherFile = join(otherDir, 'src.txt')
+	writeFileSync(otherFile, 'data')
+	const rules = [
+		{ path: home, mode: 'rw' as const },
+		{ path: roDir, mode: 'ro' as const },
+	]
+	const effective = await effectiveFs(rules, rules, [])
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'rename',
+			path: parent,
+			dest: join(home, 'b'),
+		}),
+		{ code: 'EROFS' },
+	)
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'rename',
+			path: otherDir,
+			dest: parent,
+		}),
+		{ code: 'EROFS' },
+	)
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'copyFile',
+			path: otherFile,
+			dest: parent,
+		}),
+		{ code: 'EROFS' },
+	)
+	await assert.rejects(
+		handleHostFsRequest(effective, {
+			op: 'rm',
+			path: parent,
+			recursive: true,
+			force: true,
+		}),
+		{ code: 'EROFS' },
+	)
+	assert.equal(readFileSync(roFile, 'utf8'), 'readonly')
+
+	// mkdir on the ancestor and ordinary writes beside the ro mount still work.
+	await handleHostFsRequest(effective, {
+		op: 'mkdir',
+		path: parent,
+		recursive: true,
+	})
+	const sibling = join(parent, 'rw-file.txt')
+	await handleHostFsRequest(effective, {
+		op: 'writeFile',
+		path: sibling,
+		data: Buffer.from('ok').toString('base64'),
+	})
+	await handleHostFsRequest(effective, {
+		op: 'rename',
+		path: sibling,
+		dest: join(parent, 'rw-moved.txt'),
+	})
+	assert.equal(readFileSync(join(parent, 'rw-moved.txt'), 'utf8'), 'ok')
+	await handleHostFsRequest(effective, {
+		op: 'rm',
+		path: join(parent, 'rw-moved.txt'),
+	})
+	assert.equal(existsSync(join(parent, 'rw-moved.txt')), false)
 })

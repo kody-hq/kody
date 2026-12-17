@@ -137,8 +137,32 @@ export function isDeniedPath(
 	return denied.some((root) => isWithin(path, root, platform))
 }
 
+function containsDeniedPath(
+	path: string,
+	denied: ReadonlyArray<string>,
+	platform: NodeJS.Platform = process.platform,
+) {
+	return denied.some((root) => isWithin(root, path, platform))
+}
+
+function containsReadOnlyMount(
+	path: string,
+	mounts: ReadonlyArray<FsMount>,
+	platform: NodeJS.Platform = process.platform,
+) {
+	return mounts.find(
+		(candidate) =>
+			candidate.mode === 'ro' &&
+			!samePath(candidate.path, path, platform) &&
+			isWithin(candidate.path, path, platform),
+	)
+}
+
 const deniedMessage = (path: string) =>
 	`${path} holds credentials (the Kody CLI login and context keys, SSH, GPG, git, cloud CLI or package-manager logins, or the OS keyring), so runs can never use it, even inside a host folder.`
+
+const containsDeniedMessage = (path: string) =>
+	`${path} contains a protected credential path, so runs cannot remove, rename, or replace it.`
 
 export function localPolicyPath(configDir: string = cliConfigDir()) {
 	return join(configDir, 'execution-context-policy.json')
@@ -188,13 +212,19 @@ export function isAbsolute(
 	return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/?.]/.test(path)
 }
 
-/** Windows file systems compare names case-insensitively. */
+function isCaseInsensitivePlatform(platform: NodeJS.Platform) {
+	return platform === 'win32' || platform === 'darwin'
+}
+
+/** Windows and default macOS file systems compare names case-insensitively. */
 export function samePath(
 	a: string,
 	b: string,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+	return isCaseInsensitivePlatform(platform)
+		? a.toLowerCase() === b.toLowerCase()
+		: a === b
 }
 
 export function isWithin(
@@ -202,7 +232,7 @@ export function isWithin(
 	parent: string,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	if (platform === 'win32') {
+	if (isCaseInsensitivePlatform(platform)) {
 		child = child.toLowerCase()
 		parent = parent.toLowerCase()
 	}
@@ -719,11 +749,22 @@ export async function resolveHostPath(
 				: `${path} is outside this execution context's server grant (grant.fs). Someone with Contribute or Manage on the context can add the folder with \`kody context grant allow <folder> --mode ro|rw\` (or executionContextUpdate grant.fs); the machine's local policy must also allow it.`,
 		)
 	}
+	if (
+		access === 'write' &&
+		!options.allowMountRoot &&
+		(containsDeniedPath(lexical, effective.denied) ||
+			containsDeniedPath(real, effective.denied))
+	) {
+		throw new FsAccessError('EACCES', containsDeniedMessage(path))
+	}
 	await effective.authorize?.(mount)
 	if (access === 'write') {
 		// Moving or removing a folder also takes every allowed folder inside it.
 		for (const inner of effective.mounts) {
-			if (inner !== mount && isWithin(inner.path, real)) {
+			if (
+				inner !== mount &&
+				(isWithin(inner.path, lexical) || isWithin(inner.path, real))
+			) {
 				await effective.authorize?.(inner)
 			}
 		}
@@ -733,6 +774,17 @@ export async function resolveHostPath(
 			'EROFS',
 			`${path} is read-only in this execution context: ${mount.path} is mounted ro (the narrower of the server grant and this machine's local policy).`,
 		)
+	}
+	if (access === 'write' && !options.allowMountRoot) {
+		const roChild =
+			containsReadOnlyMount(lexical, effective.mounts) ??
+			containsReadOnlyMount(real, effective.mounts)
+		if (roChild) {
+			throw new FsAccessError(
+				'EROFS',
+				`${path} contains a read-only mount (${roChild.path}), so runs cannot remove, rename, or replace it.`,
+			)
+		}
 	}
 	if (
 		access === 'write' &&

@@ -44,6 +44,14 @@ test('Windows containment is case-insensitive and separator-bounded', () => {
 		true,
 	)
 	assert.equal(samePath('C:\\A', 'c:\\a', 'win32'), true)
+	assert.equal(
+		samePath('/Users/Me/.Config', '/users/me/.config', 'darwin'),
+		true,
+	)
+	assert.equal(
+		isWithin('/Users/Me/.config/gh', '/users/me/.CONFIG', 'darwin'),
+		true,
+	)
 	assert.equal(samePath('/A', '/a', 'linux'), false)
 	assert.equal(isWithin('/Users/Me/x', '/users/me', 'linux'), false)
 })
