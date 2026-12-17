@@ -14,7 +14,7 @@ export type StorageSqlValue = string | number | null | ArrayBuffer
  * JSON-safe encoding of a primary-key column value for `WITHOUT ROWID` table
  * continuation cursors (preserves `ArrayBuffer` blobs across JSON storage).
  */
-export type StorageSqlKeyValue =
+type StorageSqlKeyValue =
 	| { kind: 'null' }
 	| { kind: 'int64'; value: string }
 	| { kind: 'nonfinite'; value: 'Infinity' | '-Infinity' }
