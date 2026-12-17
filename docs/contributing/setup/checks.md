@@ -98,10 +98,12 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   Apple Silicon. Deploy rehearsal runs after Static for same-repo PRs that touch
   deployment paths.
 - The browser suite runs on four [balanced shards](../end-to-end-testing.md) and
-  [UI verify](../ui-verify.md) runs in one job. Heavy Linux jobs default to
-  `ubuntu-latest` via `CI_RUNNER`. A main push can reuse the tested Worker
-  bundle only when the tree, base and CI inputs match a trusted, passing run.
-  Otherwise it runs the full main suite.
+  [UI verify](../ui-verify.md) runs in one job. Validate uses GitHub's
+  `ubuntu-24.04` runners for Linux. The `CI_RUNNER` repository variable can
+  override the heavy jobs. The lookup, report and verdict stay on GitHub. A main
+  push can reuse the tested Worker bundle only when the tree, base and CI inputs
+  (including the runner label) match a trusted, passing run. Otherwise it runs
+  the full main suite.
 - Trusted writers (Cloud Agent environments, and same-repo validate) set
   `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and the write token so Nx uploads task
   artifacts to `https://nx-cache.kody.codes`. Fork `pull_request` validate uses

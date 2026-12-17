@@ -43,13 +43,14 @@ function workflow(name: string) {
 		'utf8',
 	)
 	return parse(source) as {
+		env: Record<string, string>
 		jobs: Record<string, Job>
 		on: Record<string, unknown>
 		permissions: Record<string, string>
 	}
 }
 
-const { jobs } = workflow('validate')
+const { env, jobs } = workflow('validate')
 
 // Evaluate the checked-in conditions with GitHub's expression engine.
 // These scenarios all describe a live, non-cancelled run.
@@ -153,6 +154,21 @@ test.each(['desktop-binaries-watch', 'desktop-release-watch'])(
 
 const linux = ['static', 'checks', 'node', 'workers', 'e2e', 'ui_verify', 'cli']
 const full = [...linux, 'host_commands_macos', 'cli_windows']
+
+test.each(['', 'custom-linux'])(
+	'the tested-tree stamp tracks the suite runner with CI_RUNNER=%s',
+	(CI_RUNNER) => {
+		const context = { vars: { CI_RUNNER } }
+		const runner = evaluate(env.VALIDATE_RUNNER!, context)
+		expect(runner).toBe(CI_RUNNER || 'ubuntu-24.04')
+		for (const id of [...linux, 'workers_retry', 'deploy_rehearsal']) {
+			expect(evaluate(jobs[id]!['runs-on'], context), id).toBe(runner)
+		}
+		for (const id of ['tested_tree', 'e2e_report', 'validate']) {
+			expect(jobs[id]!['runs-on'], id).toBe('ubuntu-24.04')
+		}
+	},
+)
 
 test('Validate and Desktop binaries fit together on GitHub Free for a native PR', () => {
 	// Both workflows fan out after one planning job. The rehearsal, retries

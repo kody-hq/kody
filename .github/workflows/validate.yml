@@ -55,7 +55,9 @@ permissions:
 env:
   CI: '1'
   VALIDATE_NO_CACHE: ${{ inputs.no_cache == true && 'true' || 'false' }}
-  VALIDATE_RUNNER: &linux ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+  # Match the tested-tree stamp to the runner used for the suite. The
+  # 24.04 pool has had shorter waits during ubuntu-latest congestion.
+  VALIDATE_RUNNER: &linux ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
   NX_SKIP_NX_CACHE: ${{ inputs.no_cache == true && 'true' || '' }}
   NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: >-
     ${{ inputs.no_cache != true && ( github.event_name == 'merge_group' &&
@@ -79,7 +81,7 @@ jobs:
   # Only a trusted matching tree, base and CI inputs can skip the suite.
   # A lookup miss runs everything. Drafts wait for ready_for_review.
   tested_tree:
-    runs-on: ubuntu-latest
+    runs-on: &hosted ubuntu-24.04
     name: 🌳 Tested tree lookup
     timeout-minutes: 3
     if: >-
@@ -712,7 +714,7 @@ jobs:
           retention-days: 14
 
   e2e_report:
-    runs-on: ubuntu-latest
+    runs-on: *hosted
     name: 🎭 E2E Report
     continue-on-error: true
     timeout-minutes: 10
@@ -981,9 +983,9 @@ jobs:
         run: node tools/ci/worker-release-rehearsal.ts cleanup-pr "$PR_NUMBER"
 
   validate:
-    # Final merge gate stays on GitHub-hosted ubuntu-latest even when
+    # Final merge gate stays on GitHub-hosted runners even when
     # vars.CI_RUNNER points heavy jobs at a different runner.
-    runs-on: ubuntu-latest
+    runs-on: *hosted
     name: ✅ Validate
     # Checkout + Node setup for the verdict script.
     timeout-minutes: 5

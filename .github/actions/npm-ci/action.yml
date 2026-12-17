@@ -3,10 +3,10 @@ description: >-
   npm ci. On Windows on Arm, where npm ci spends ~8 min unpacking onto the
   runner's slow C: disk, and on any runner that sets cache-node-modules,
   node_modules comes from the Actions cache instead (same lockfile, patches,
-  Node/npm versions, and runner OS/arch). Linux verifies the installed tree and
-  reuses completed lifecycle outputs; other platforms relink and run lifecycle
-  scripts offline. A miss runs npm ci and saves the tree. Run after
-  actions/checkout and actions/setup-node.
+  Node/npm versions, runner OS/arch and Linux release). Linux verifies the
+  installed tree and reuses completed lifecycle outputs. Other platforms relink
+  and run lifecycle scripts offline. A miss runs npm ci and saves the tree. Run
+  after actions/checkout and actions/setup-node.
 
 inputs:
   cache-node-modules:
@@ -46,6 +46,13 @@ runs:
         else
           echo "cache=false" >> "$GITHUB_OUTPUT"
         fi
+        # Native install outputs may link against a newer glibc on ubuntu-latest.
+        platform="$RUNNER_OS"
+        if [ "$RUNNER_OS" = Linux ] && [ -r /etc/os-release ]; then
+          source /etc/os-release
+          platform="$RUNNER_OS-$ID-$VERSION_ID"
+        fi
+        echo "platform=$platform" >> "$GITHUB_OUTPUT"
         echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
         echo "npm=$(npm --version)" >> "$GITHUB_OUTPUT"
         echo "arch=$(node -p process.arch)" >> "$GITHUB_OUTPUT"
@@ -67,7 +74,7 @@ runs:
           packages/*/node_modules
           packages/mock-servers/*/node_modules
         key:
-          node-modules-${{ runner.os }}-${{ runner.arch }}-${{
+          node-modules-${{ steps.key.outputs.platform }}-${{ runner.arch }}-${{
           steps.key.outputs.node }}-npm${{ steps.key.outputs.npm }}-${{
           hashFiles('package-lock.json', '.npmrc', 'package.json',
           'packages/*/package.json', 'packages/mock-servers/*/package.json',
