@@ -110,8 +110,7 @@ export type PacedD1WalkPageCursor = {
 	checksum: string
 	upserts: number
 	deletes: number
-	/** `before-finalize` runs after trailing deletes so the host can flush. */
-	phase: 'page' | 'before-finalize'
+	phase: 'page' | 'delete' | 'before-finalize'
 }
 export type PacedD1WalkerOptions = {
 	minPage?: number
@@ -124,8 +123,7 @@ export type PacedD1WalkerOptions = {
 	budgetMs?: number
 	/**
 	 * Soft emitted-byte budget for one tick (upsert/delete line UTF-8 bytes).
-	 * Returns between pages once exceeded so peak heap stays bounded with
-	 * part flushes.
+	 * Returns at a resumable cursor once exceeded.
 	 */
 	budgetBytes?: number
 	sleep?: (ms: number) => Promise<void>
@@ -137,7 +135,7 @@ export type PacedD1WalkerOptions = {
 		error: unknown
 		deferred: boolean
 	}) => void
-	/** Checked between pages; when true, return a resumable partial result. */
+	/** Checked at resumable cursors; when true, return a partial result. */
 	shouldStop?: () => boolean
 }
 export type PacedD1PrevTable = {
@@ -151,7 +149,7 @@ export type PacedD1TableWalkInput = {
 	mode: PacedD1TableMode
 	prev: PacedD1PrevTable | null
 	writer: PacedD1TableArtifactWriter
-	/** Resume after this rowid (exclusive). */
+	/** Resume after this rowid (exclusive), including a deleted rowid. */
 	startAfterRowid?: number | null
 	startAfterKey?: Array<PacedD1EncodedCell>
 	initialPageSize?: number
@@ -402,8 +400,7 @@ export function createMemoryPacedD1TableWriter(): PacedD1TableArtifactWriter & {
 }
 
 /**
- * Walk one table in keyset/rowid pages. Honors `budgetMs` between pages so a
- * crashed or budget-exhausted tick can resume from `lastRowid`.
+ * Walk one table in keyset/rowid pages, yielding at page or delete cursors.
  */
 export async function walkPacedD1Table(
 	input: PacedD1TableWalkInput,
@@ -469,9 +466,9 @@ export async function walkPacedD1Table(
 		...input.table.cols.map((col) => quoteSqlIdentifier(col)),
 	].join(', ')
 
-	const emitDelete = async (k: Array<PacedD1EncodedCell>) => {
-		await input.writer.appendData(formatPacedD1DeleteLine(k))
-		deletes++
+	const advanceCursor = (k: Array<PacedD1EncodedCell>) => {
+		if (primaryKey) lastKey = k
+		else lastRowid = Number(k[0])
 	}
 
 	const partialResult = (
@@ -503,6 +500,37 @@ export async function walkPacedD1Table(
 		if (opts.budgetBytes !== undefined && bytesOut >= opts.budgetBytes)
 			return 'byte-budget'
 		return opts.shouldStop?.() === true ? 'stop-requested' : null
+	}
+
+	const checkpoint = (
+		phase: PacedD1WalkPageCursor['phase'],
+		ms = 0,
+		rows = 0,
+	) =>
+		opts.onPage?.({
+			table: input.table.name,
+			ms,
+			rows,
+			page,
+			lastRowid,
+			...(lastKey ? { lastKey } : {}),
+			pageSize: page,
+			count,
+			checksum,
+			upserts,
+			deletes,
+			phase,
+		})
+
+	const emitDelete = async (k: Array<PacedD1EncodedCell>) => {
+		const line = formatPacedD1DeleteLine(k)
+		await input.writer.appendData(line)
+		deletes++
+		bytesOut += line.length
+		// The deleted key precedes the next live row in both input streams.
+		advanceCursor(k)
+		await checkpoint('delete')
+		return getYieldReason()
 	}
 
 	while (true) {
@@ -550,53 +578,39 @@ export async function walkPacedD1Table(
 				? keyIndexes.map((index) => vals[index]!)
 				: [vals[0]!]
 			if (primaryKey) pacedD1ArtifactKey(k, primaryKey)
-			const line = pacedD1RowLine(vals)
-			pageBytes += line.length
-			const h = await hashPacedD1RowLine(line)
-			count++
-			checksum = addPacedD1Checksum(checksum, h)
-			await input.writer.appendIndex(formatPacedD1IndexLine({ h, k }))
-
-			let changed = true
+			let previousHash: string | undefined
 			while (true) {
 				const prev = await idx.peek()
 				if (!prev) break
 				if (primaryKey) pacedD1ArtifactKey(prev.k, primaryKey)
 				const cmp = comparePacedD1Key(prev.k, k)
 				if (cmp < 0) {
-					await emitDelete(idx.take().k)
+					const reason = await emitDelete(idx.take().k)
+					if (reason) return partialResult(reason)
 					continue
 				}
 				if (cmp === 0) {
-					changed = idx.take().h !== h
+					previousHash = idx.take().h
 				}
 				break
 			}
-			if (input.mode === 'full' || changed) {
+			const line = pacedD1RowLine(vals)
+			pageBytes += line.length
+			const h = await hashPacedD1RowLine(line)
+			count++
+			checksum = addPacedD1Checksum(checksum, h)
+			await input.writer.appendIndex(formatPacedD1IndexLine({ h, k }))
+			if (input.mode === 'full' || previousHash !== h) {
 				await input.writer.appendData(
 					formatPacedD1UpsertLine({ h, k, row: line }),
 				)
 				upserts++
 				bytesOut += line.length
 			}
-			if (primaryKey) lastKey = k
-			else lastRowid = Number(vals[0])
+			advanceCursor(k)
 		}
 
-		await opts.onPage?.({
-			table: input.table.name,
-			ms: durationMs,
-			rows: rows.length,
-			page,
-			lastRowid,
-			...(lastKey ? { lastKey } : {}),
-			pageSize: page,
-			count,
-			checksum,
-			upserts,
-			deletes,
-			phase: 'page',
-		})
+		await checkpoint('page', durationMs, rows.length)
 
 		const afterPageYield = getYieldReason()
 		if (afterPageYield) return partialResult(afterPageYield)
@@ -605,24 +619,12 @@ export async function walkPacedD1Table(
 			while (await idx.peek()) {
 				const key = idx.take().k
 				if (primaryKey) pacedD1ArtifactKey(key, primaryKey)
-				await emitDelete(key)
+				const reason = await emitDelete(key)
+				if (reason) return partialResult(reason)
 			}
 			// Allow the host to flush the last part before finalize hashes the
 			// (hopefully empty/small) residual buffer.
-			await opts.onPage?.({
-				table: input.table.name,
-				ms: durationMs,
-				rows: rows.length,
-				page,
-				lastRowid,
-				...(lastKey ? { lastKey } : {}),
-				pageSize: page,
-				count,
-				checksum,
-				upserts,
-				deletes,
-				phase: 'before-finalize',
-			})
+			await checkpoint('before-finalize', durationMs, rows.length)
 			const hashes = await input.writer.finalize()
 			return {
 				done: true,
