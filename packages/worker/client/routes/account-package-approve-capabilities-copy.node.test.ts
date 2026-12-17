@@ -94,3 +94,53 @@ test('uniqueReasonLines drops a sentence that several sources share', () => {
 		{ kind: 'credential_entry', text: 'Its dependency dep can use token.' },
 	])
 })
+
+test('the approved capabilities prompt appends the credential visitor note only when ownerCredentialForVisitors is set', () => {
+	const basePackage = {
+		id: 'private-package-id',
+		sourceId: 'private-source-id',
+		name: '@kody/mau-chart',
+		kodyId: 'mau-chart',
+		hasApp: true,
+		isInternetVisible: true,
+	}
+	const withVisitorFlag = approvedCapabilitiesPrompt({
+		package: basePackage,
+		entries: [
+			{
+				kind: 'credential',
+				name: 'FATHOM_API_KEY',
+				needKey: 'analytics',
+				source: 'need',
+				ownerCredentialForVisitors: true,
+				hosts: ['api.usefathom.com'],
+				via: [],
+			},
+		],
+		unboundNeeds: [],
+		declaredFields: [],
+	})
+	expect(withVisitorFlag).toBe(
+		'I approved the capability set for the Kody package @kody/mau-chart:\n- Credential FATHOM_API_KEY: Key · fills its declared analytics credential. Can only be sent to api.usefathom.com. The analytics need sets ownerCredentialForVisitors, which is deprecated: it is a legacy alias for supplier “publisher”. The app already uses the publisher’s credentials for every visitor.',
+	)
+
+	const withoutVisitorFlag = approvedCapabilitiesPrompt({
+		package: basePackage,
+		entries: [
+			{
+				kind: 'credential',
+				name: 'FATHOM_API_KEY',
+				needKey: 'analytics',
+				source: 'need',
+				hosts: ['api.usefathom.com'],
+				via: [],
+			},
+		],
+		unboundNeeds: [],
+		declaredFields: [],
+	})
+	expect(withoutVisitorFlag).toBe(
+		'I approved the capability set for the Kody package @kody/mau-chart:\n- Credential FATHOM_API_KEY: Key · fills its declared analytics credential. Can only be sent to api.usefathom.com.',
+	)
+	expect(withoutVisitorFlag).not.toContain('ownerCredentialForVisitors')
+})
