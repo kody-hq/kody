@@ -3,11 +3,10 @@ import { stackCss } from '../components/layout.tsx'
 import { useState } from 'react'
 import {
 	HotkeysProvider,
-	formatForDisplay,
 	useAppHotkeyList,
+	useFormatForDisplay,
 	useHotkey,
 	useHotkeyScopesState,
-	type Hotkey,
 } from '@tanstack/react-hotkeys'
 import {
 	colors,
@@ -195,16 +194,18 @@ const spokenKeys: Record<string, string> = {
 }
 
 /** One shortcut as keycaps, with the spoken form for screen readers. */
-function Combo({ hotkey }: { hotkey: Hotkey }) {
-	const steps = Array.isArray(hotkey) ? hotkey : [hotkey]
-	const spoken = steps
-		.map((step) =>
-			formatForDisplay(step, { useSymbols: false, separatorToken: ' ' })
-				.split(' ')
-				.map((part) => spokenKeys[part] ?? part)
-				.join(' '),
-		)
-		.join(' then ')
+function Combo({ hotkey }: { hotkey: ShortcutRow['keys'][number] }) {
+	const formatForDisplay = useFormatForDisplay()
+	const parts = formatForDisplay(hotkey, { parts: true })
+	const steps = parts.every((part) => typeof part === 'string')
+		? [parts]
+		: parts.filter(Array.isArray)
+	const spoken = formatForDisplay(hotkey, {
+		useSymbols: false,
+		separatorToken: ' ',
+		sequenceSeparator: ' then ',
+		keyLabels: spokenKeys,
+	})
 	return (
 		<span
 			css={{ display: 'inline-flex', alignItems: 'center', gap: spacing.xs }}
@@ -221,7 +222,7 @@ function Combo({ hotkey }: { hotkey: Hotkey }) {
 					}}
 				>
 					{index > 0 ? <span css={separatorCss}>then</span> : null}
-					{formatForDisplay(step, { parts: true }).map((label, part) => (
+					{step.map((label, part) => (
 						<kbd key={part} css={kbdCss}>
 							{label}
 						</kbd>

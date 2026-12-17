@@ -5,12 +5,23 @@ import { Button } from '../components/button.tsx'
 import {
 	useAppHotkeyList,
 	useCustomHotkeys,
+	useFormatForDisplay,
 	useHotkeyRecorder,
-	formatForDisplay,
+	resolveHotkeys,
 	type AppHotkeyId,
+	type RecorderRejectionReason,
 } from '@tanstack/react-hotkeys'
 import { colors, spacing } from '#universal/styles/tokens.ts'
 import { shortcutContexts } from './shortcut-catalog.ts'
+
+const rejectionMessages: Record<RecorderRejectionReason, string> = {
+	'alt-graph':
+		'AltGr types a character and cannot be used as a shortcut modifier.',
+	'missing-code': 'This key could not be identified. Try another key.',
+	whitespace: 'This whitespace character cannot be used as a shortcut.',
+	validation: 'This shortcut could not be saved.',
+	conflict: 'This shortcut is already in use.',
+}
 
 /** Rebinds any app hotkey. Changes persist through `ShortcutProvider`. */
 export function ShortcutSettings({
@@ -24,6 +35,7 @@ export function ShortcutSettings({
 	onRecordingChange?: (recording: boolean) => void
 }) {
 	const items = useAppHotkeyList()
+	const formatForDisplay = useFormatForDisplay()
 	const groups = [
 		{
 			title: 'Global',
@@ -44,24 +56,24 @@ export function ShortcutSettings({
 	const [error, setError] = useState<string | null>(null)
 	const recorder = useHotkeyRecorder({
 		maxSteps: 2,
-		recordBy: 'key',
 		detectConflicts: true,
 		ignoreInputs: false,
-		validate: (hotkey) => {
+		validate: (hotkey, context) => {
 			if (!recordingId) return false
-			const [conflict] = findConflicts(recordingId, hotkey)
+			const [conflict] = findConflicts(recordingId, hotkey, context)
 			return conflict
 				? `Already used by ${conflict.meta?.name ?? conflict.id}.`
 				: true
 		},
-		onReject: (rejection) => setError(rejection.message),
+		onReject: ({ reason, message }) =>
+			setError(message ?? rejectionMessages[reason]),
 		onCancel: () => {
 			setRecordingId(null)
 			setError(null)
 		},
-		onRecord: (hotkey) => {
+		onRecord: (hotkey, context) => {
 			if (recordingId) {
-				const conflicts = setCustomHotkey(recordingId, hotkey)
+				const conflicts = setCustomHotkey(recordingId, hotkey, context)
 				if (conflicts.length) {
 					setError('This shortcut is already in use.')
 					return
@@ -162,12 +174,9 @@ export function ShortcutSettings({
 
 										aria-label={`Reset ${appHotkey.meta?.name} shortcut`}
 										onClick={() => {
-											const conflict = appHotkey.defaultHotkey
-												? findConflicts(
-														appHotkey.id,
-														appHotkey.defaultHotkey,
-													)[0]
-												: undefined
+											const [conflict] = resolveHotkeys(
+												appHotkey.defaultHotkey,
+											).flatMap((hotkey) => findConflicts(appHotkey.id, hotkey))
 											if (conflict) {
 												setError(
 													`Already used by ${conflict.meta?.name ?? conflict.id}.`,

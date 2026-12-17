@@ -27,6 +27,7 @@ test('command menu supports keyboard navigation, favorites, confirmation, and fo
 		name: 'Search and commands',
 		exact: true,
 	})
+	await expect(trigger).toHaveAttribute('aria-keyshortcuts', `${mod}+K`)
 	await trigger.click()
 	const dialog = page.getByRole('dialog', { name: 'Search and commands' })
 	const search = dialog.getByRole('combobox', {
@@ -250,6 +251,7 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await change.press(`${mod}+k`)
 	await change.press('Enter')
 	await expect(custom.getByRole('alert')).toBeVisible()
+	await expect(custom.getByRole('alert')).toContainText('Search and commands')
 	await change.press('Escape')
 	await change.click()
 	await change.press('Control+Shift+9')
@@ -310,6 +312,18 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await openShortcut.click()
 	await openShortcut.press('Control+Shift+8')
 	await openShortcut.press('Enter')
+	const resultShortcut = custom.getByRole('button', {
+		name: 'Change Open result 1 shortcut',
+		exact: true,
+	})
+	await resultShortcut.click()
+	await resultShortcut.press('Control+Shift+9')
+	await resultShortcut.press('Enter')
+	await expect(custom.getByRole('alert')).toContainText('Go to jobs')
+	await resultShortcut.press('Escape')
+	await resultShortcut.click()
+	await resultShortcut.press('Control+F8')
+	await resultShortcut.press('Enter')
 	await change.click()
 	await change.press(`${mod}+k`)
 	await change.press('Enter')
@@ -335,4 +349,12 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 		.click()
 	await page.keyboard.press('Escape')
 	await expect(shortcuts).not.toBeVisible()
+	await page.keyboard.press(`${mod}+k`)
+	await dialog.getByRole('combobox').fill('page: security')
+	await expect(dialog.getByRole('option').first()).toContainText('Security')
+	await expect(dialog.getByRole('option').first().locator('kbd')).toHaveText(
+		process.platform === 'darwin' ? '⌃ F8' : 'Ctrl+F8',
+	)
+	await page.keyboard.press('Control+F8')
+	await expect(page).toHaveURL(/\/account\/security$/)
 })
