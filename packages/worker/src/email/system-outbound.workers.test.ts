@@ -757,6 +757,31 @@ test.each([
 		await expect(
 			findThread(['<report@example.com>', providerMessageId]),
 		).resolves.toMatchObject({ id: thread.id, inboxId: inbox!.inbox.id })
+		const supportThread = await createSystemEmailThread({
+			db,
+			inboxId: support!.inbox.id,
+		})
+		await insertSystemEmailMessage({
+			db,
+			message: {
+				id: `email-inbound-message:${crypto.randomUUID()}`,
+				inboxId: support!.inbox.id,
+				threadId: supportThread.id,
+				messageIdHeader: '<report@example.com>',
+				processingStatus: 'stored',
+			},
+		})
+		await expect(findThread(['<report@example.com>'])).resolves.toMatchObject({
+			id: supportThread.id,
+		})
+		await expect(
+			findSystemEmailThreadForInboundMessage({
+				db,
+				inboxId: support!.inbox.id,
+				references: ['<report@example.com>', providerMessageId],
+				inReplyToHeader: providerMessageId,
+			}),
+		).resolves.toMatchObject({ id: thread.id, inboxId: inbox!.inbox.id })
 	}
 })
 

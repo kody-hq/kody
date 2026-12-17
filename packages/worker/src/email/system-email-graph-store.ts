@@ -130,8 +130,8 @@ export async function findSystemEmailThreadForInboundMessage(input: {
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
 	const ids = [
-		...input.references,
 		...(input.inReplyToHeader ? [input.inReplyToHeader] : []),
+		...input.references,
 	].filter(Boolean)
 	for (const id of ids) {
 		const row = await input.db
