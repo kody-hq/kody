@@ -130,8 +130,8 @@ export async function findSystemEmailThreadForInboundMessage(input: {
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
 	const ids = [
-		...input.references,
 		...(input.inReplyToHeader ? [input.inReplyToHeader] : []),
+		...input.references,
 	].filter(Boolean)
 	for (const id of ids) {
 		const row = await input.db
@@ -139,8 +139,9 @@ export async function findSystemEmailThreadForInboundMessage(input: {
 				`SELECT thread.*, '${systemEmailOwnerId}' AS user_id
 				FROM system_email_threads thread
 				JOIN system_email_messages message ON message.thread_id = thread.id
-				WHERE (? IS NULL OR thread.inbox_id = ?)
+				WHERE (? IS NULL OR message.inbox_id = ? OR message.direction = 'outbound')
 					AND message.message_id_header = ?
+				ORDER BY CASE WHEN message.direction = 'outbound' THEN 0 ELSE 1 END
 				LIMIT 1`,
 			)
 			.bind(input.inboxId ?? null, input.inboxId ?? null, id)
@@ -253,7 +254,7 @@ function systemInboundDeliveryFenceBinds(fence: SystemInboundDeliveryFence) {
 	return [fence.deliveryId, fence.storageLease, systemInboundDedupeProvider]
 }
 
-type SystemInboundMessageInput = {
+type SystemEmailMessageInput = {
 	id?: string
 	inboxId?: string | null
 	threadId?: string | null
@@ -282,16 +283,26 @@ type SystemInboundMessageInput = {
 	sentAt?: string | null
 }
 
-export async function insertSystemEmailMessage(input: {
-	db: D1Database
-	inboundDeliveryFence?: SystemInboundDeliveryFence
-	message: SystemInboundMessageInput
-}) {
+export async function insertSystemEmailMessage(
+	input: {
+		db: D1Database
+		message: SystemEmailMessageInput
+	} & (
+		| {
+				direction?: 'inbound'
+				inboundDeliveryFence?: SystemInboundDeliveryFence
+		  }
+		| {
+				direction: 'outbound'
+				inboundDeliveryFence?: never
+		  }
+	),
+) {
 	await assertSystemEmailGraphAuthority(input.db)
 	const timestamp = nowIso()
 	const row = {
 		id: input.message.id ?? crypto.randomUUID(),
-		direction: 'inbound' as const,
+		direction: input.direction ?? 'inbound',
 		inbox_id: input.message.inboxId ?? null,
 		thread_id: input.message.threadId ?? null,
 		sender_identity_id: input.message.senderIdentityId ?? null,
@@ -364,9 +375,23 @@ export async function insertSystemEmailMessage(input: {
 			row.thread_id,
 			...(fence ? systemInboundDeliveryFenceBinds(fence) : []),
 		)
+	const statements = [dedicated]
+	if (row.direction === 'outbound' && row.thread_id && row.sent_at) {
+		statements.push(
+			input.db
+				.prepare(
+					`UPDATE system_email_threads
+					SET last_message_at = MAX(last_message_at, ?), updated_at = ?
+					WHERE id = ? AND EXISTS (
+						SELECT 1 FROM system_email_messages WHERE id = ?
+					)`,
+				)
+				.bind(row.sent_at, timestamp, row.thread_id, row.id),
+		)
+	}
 	const [insertResult] = await commitSystemEmailAuthorityBatch({
 		db: input.db,
-		statements: [dedicated],
+		statements,
 	})
 	if (Number(insertResult?.meta.changes ?? 0) === 0) {
 		if (fence) {
@@ -739,24 +764,23 @@ export async function listSystemEmailAdminMessages(input: {
 	view?: EmailMessageView
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
-	const where = [
+	const view = input.view ?? defaultEmailMessageView
+	const filters = [
 		`message.direction = 'inbound'`,
-		...emailMessageViewSqlClauses(
-			input.view ?? defaultEmailMessageView,
-			'message.',
-		),
+		...emailMessageViewSqlClauses(view, 'message.'),
 	].join(' AND ')
+	const where = view === 'all' ? '' : `WHERE ${filters}`
 	const [total, rows] = await Promise.all([
 		input.db
 			.prepare(
 				`SELECT COUNT(*) AS total
 				FROM system_email_messages AS message
-				WHERE ${where}`,
+				${where}`,
 			)
 			.first<{ total: number }>(),
 		input.db
 			.prepare(
-				`SELECT message.id, inbox.name AS inbox_local_part,
+				`SELECT message.id, message.thread_id, message.direction, inbox.name AS inbox_local_part,
 					message.from_address, message.envelope_from, message.subject,
 					message.processing_status, message.raw_size, message.received_at,
 					message.created_at, message.to_addresses_json,
@@ -764,7 +788,7 @@ export async function listSystemEmailAdminMessages(input: {
 					message.archived_at
 				FROM system_email_messages AS message
 				${adminSystemInboxJoin}
-				WHERE ${where}
+				${where}
 				ORDER BY message.created_at DESC, message.id DESC
 				LIMIT ? OFFSET ?`,
 			)
@@ -784,7 +808,7 @@ export async function getSystemEmailAdminMessageRow(input: {
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
 	const columns = input.preview
-		? `message.id, message.from_address, message.envelope_from, message.subject,
+		? `message.id, message.thread_id, message.direction, message.from_address, message.envelope_from, message.subject,
 			message.processing_status, message.raw_size, message.received_at,
 			message.created_at, message.to_addresses_json, message.classification,
 			message.classification_reason, message.archived_at,

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
 import {
 	maxSystemOutboundRecipients,
+	replyToSystemEmail,
 	sendSystemEmail,
 } from '#worker/email/system-outbound.ts'
 import { transactionalSystemEmailLocals } from '#worker/email/system-email.ts'
@@ -19,17 +20,29 @@ const inputSchema = z
 				z.string().min(1),
 				z.array(z.string().min(1)).min(1).max(maxSystemOutboundRecipients),
 			])
+			.optional()
 			.describe(
-				`Recipient address, or up to ${maxSystemOutboundRecipients} addresses for one message. Transactional correspondence only — this is not a mailing list.`,
+				`Recipient address, or up to ${maxSystemOutboundRecipients} addresses for one message. Required for a new message; omit for a stored-message reply.`,
 			),
-		subject: z.string().min(1),
+		subject: z
+			.string()
+			.min(1)
+			.optional()
+			.describe('Required for a new message; omit for a stored-message reply.'),
+		reply_to_message_id: z
+			.string()
+			.min(1)
+			.optional()
+			.describe(
+				'Stored inbound system inbox message id. Sets the reply recipient, subject, In-Reply-To, and References from that message.',
+			),
 		text: z.string().min(1).optional(),
 		html: z.string().min(1).optional(),
 		from_local: z
 			.enum(transactionalSystemEmailLocals)
 			.optional()
 			.describe(
-				'Reserved system sender local part. Defaults to kody, the transactional sender.',
+				'Reserved system sender local part. A reply defaults to the original addressed system sender when available. Otherwise defaults to kody.',
 			),
 		reply_to: z
 			.string()
@@ -49,11 +62,32 @@ const inputSchema = z
 		message: 'Email text or HTML body is required.',
 		path: ['text'],
 	})
+	.superRefine((value, ctx) => {
+		for (const key of ['to', 'subject'] as const) {
+			if (value.reply_to_message_id && value[key] !== undefined) {
+				ctx.addIssue({
+					code: 'custom',
+					path: [key],
+					message: `Omit ${key} when reply_to_message_id is provided.`,
+				})
+			} else if (!value.reply_to_message_id && value[key] === undefined) {
+				ctx.addIssue({
+					code: 'custom',
+					path: [key],
+					message: `${key} is required for a new message.`,
+				})
+			}
+		}
+	})
 
 const outputSchema = z.object({
 	from: z.string(),
 	to: z.array(z.string()),
 	provider_message_id: z.string().nullable(),
+	message_id: z
+		.string()
+		.optional()
+		.describe('Stored outbound reply id, when replying.'),
 })
 
 export const adminSystemEmailSendCapability = defineDomainCapability(
@@ -63,7 +97,7 @@ export const adminSystemEmailSendCapability = defineDomainCapability(
 		name: 'adminSystemEmailSend',
 		contextRuns: 'deny',
 		description:
-			'Send operator correspondence from a reserved system sender (kody@<apex> by default) to an external recipient. Admin-only and audit-logged; capped per sender per day. Mail from kody@ sets Reply-To to support@<apex> unless reply_to is provided. Use emailSend/emailReply for user mail — this sender speaks for the platform, not for a user account.',
+			'Send operator correspondence from a reserved system sender such as kody@, support@, or team@, or reply in thread to a stored system inbox message using reply_to_message_id. Admin-only and audit-logged; capped per sender per day. Mail from kody@ sets Reply-To to support@<apex> unless reply_to is provided. Use emailSend/emailReply for user mail.',
 		keywords: [
 			'admin',
 			'system email',
@@ -82,21 +116,30 @@ export const adminSystemEmailSendCapability = defineDomainCapability(
 				ctx,
 				'adminSystemEmailSend',
 				async () => {
-					const result = await sendSystemEmail({
+					const input = {
 						env: ctx.env,
 						localPart: args.from_local,
-						to: args.to,
-						subject: args.subject,
 						text: args.text ?? null,
 						html: args.html ?? null,
 						replyTo: args.reply_to ?? null,
 						headers: args.headers,
 						waitUntil: ctx.waitUntil,
-					})
+					}
+					const result = args.reply_to_message_id
+						? await replyToSystemEmail({
+								...input,
+								messageId: args.reply_to_message_id,
+							})
+						: await sendSystemEmail({
+								...input,
+								to: args.to!,
+								subject: args.subject!,
+							})
 					return {
 						from: result.from,
 						to: result.to,
 						provider_message_id: result.providerMessageId,
+						...(result.messageId ? { message_id: result.messageId } : {}),
 					}
 				},
 				{

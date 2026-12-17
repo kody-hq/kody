@@ -11,6 +11,7 @@ const mockModule = vi.hoisted(() => ({
 		persisted: false,
 		failedSinks: [],
 	})),
+	replyToSystemEmail: vi.fn(),
 	sendSystemEmail: vi.fn(),
 }))
 
@@ -25,6 +26,7 @@ vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 
 vi.mock('#worker/email/system-outbound.ts', () => ({
 	maxSystemOutboundRecipients: 5,
+	replyToSystemEmail: mockModule.replyToSystemEmail,
 	sendSystemEmail: mockModule.sendSystemEmail,
 }))
 
@@ -137,4 +139,43 @@ test('adminSystemEmailSend is admin-gated, validates input, and audits a redacte
 	expect(auditCall?.reason).toContain('from=support@heykody.dev')
 	// Recipients are redacted in audit rows, never stored in the clear.
 	expect(auditCall?.reason).not.toContain('reporter@example.com')
+})
+
+test('adminSystemEmailSend accepts a stored-message reply from team without to or subject', async () => {
+	const ctx = createAdminCtx()
+	mockModule.replyToSystemEmail.mockResolvedValue({
+		from: 'team@example.com',
+		to: ['reporter@example.com'],
+		providerMessageId: 'provider-2',
+		messageId: 'stored-reply-2',
+	})
+	const reply = {
+		reply_to_message_id: 'email-inbound-message:test',
+		from_local: 'team',
+		text: 'Thanks for the report.',
+	} as const
+	for (const override of [{ to: 'other@example.com' }, { subject: 'Other' }]) {
+		await expect(
+			adminSystemEmailSendCapability.handler({ ...reply, ...override }, ctx),
+		).rejects.toThrow(/Omit (to|subject)/u)
+	}
+	await expect(
+		adminSystemEmailSendCapability.handler({ text: 'No destination' }, ctx),
+	).rejects.toThrow(/to is required/u)
+	expect(mockModule.replyToSystemEmail).not.toHaveBeenCalled()
+	await expect(
+		adminSystemEmailSendCapability.handler(reply, ctx),
+	).resolves.toEqual({
+		from: 'team@example.com',
+		to: ['reporter@example.com'],
+		provider_message_id: 'provider-2',
+		message_id: 'stored-reply-2',
+	})
+	expect(mockModule.replyToSystemEmail).toHaveBeenCalledWith(
+		expect.objectContaining({
+			messageId: reply.reply_to_message_id,
+			localPart: 'team',
+			text: reply.text,
+		}),
+	)
 })

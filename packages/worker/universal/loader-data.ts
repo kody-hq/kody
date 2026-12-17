@@ -1264,6 +1264,8 @@ export type AdminInsightsLoaderData = {
 
 type AdminSystemEmailListItem = {
 	id: string
+	thread_id: string | null
+	direction: 'inbound' | 'outbound'
 	inbox_local_part: string
 	from_address: string | null
 	envelope_from: string | null
