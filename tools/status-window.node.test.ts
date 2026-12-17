@@ -283,3 +283,14 @@ test('partial latency aggregates keep the measured percentile and zero samples r
 		}),
 	).toThrow(ZodError)
 })
+
+test('rejects aggregate rows without their measurement counts', () => {
+	const workload = { day, surface: 'interactive' }
+	for (const aggregate of [
+		{ workloads: [{ ...workload, failures: 1 }] },
+		{ workloads: [{ ...workload, attempts: 7, latencyMs: { p95: 42 } }] },
+		{ deploys: [{ day }] },
+	]) {
+		expect(() => reviewWindow(snapshot, aggregate)).toThrow(ZodError)
+	}
+})

@@ -135,14 +135,19 @@ checkout. Supply arrays named `deploys` and `workloads` with rows like these.
 ```
 
 Keep `scheduled`, `package`, `publish` and `interactive` attempts separate.
-Count retries as attempts and limited attempts as the ones hitting resource
-limits. Omit unmeasured fields. Each counter has its own measured days and
-denominator. Daily percentiles retain their sample counts. Do not average them
-into a window percentile. Use a consistent deployment source and day definition,
-such as successful production workflow runs by UTC creation day. A workflow can
-skip a publish. Compare incident dates with adjacent dates and verify actual
-rollout times before attributing a symptom. Missing workload metrics, unobserved
-dates and incomplete follow-through stay open for operator evidence.
+Every workload row requires `day`, `surface` and `attempts`. Omit the row if the
+attempt count is unknown. Count retries as attempts and limited attempts as the
+ones hitting resource limits. Include `latencyMs` only when you know its
+`samples` count. Percentiles need at least one sample. Omit unmeasured
+percentiles and counters. A deployment row requires both `day` and `count`.
+
+Each counter has its own measured days and denominator. Daily percentiles retain
+their sample counts. Do not average them into a window percentile. Use a
+consistent deployment source and day definition, such as successful production
+workflow runs by UTC creation day. A workflow can skip a publish. Compare
+incident dates with adjacent dates and verify actual rollout times before
+attributing a symptom. Missing workload metrics, unobserved dates and incomplete
+follow-through stay open for operator evidence.
 
 ## Manual incidents
 
