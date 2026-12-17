@@ -254,7 +254,7 @@ test('custom shortcuts detect conflicts, survive reload, and work with a narrow 
 	await expect(custom.getByRole('alert')).toContainText('Search and commands')
 	await change.press('Escape')
 	await change.click()
-	await change.press('Control+Shift+9')
+	await change.press(`${mod}+Shift+9`)
 	await change.press('Enter')
 	await expect(custom.getByRole('alert')).toContainText('Open result 9')
 	await change.press('Escape')
