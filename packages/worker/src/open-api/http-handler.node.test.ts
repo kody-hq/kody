@@ -28,6 +28,8 @@ afterEach(() => {
 
 test.each([
 	['tree', '.git'],
+	['tree', 'not found/.git'],
+	['tree', 'SQLITE_BUSY/.git'],
 	['file', '.git/config'],
 ])(
 	'GET /v1/repo-sessions/:id/%s rejects %s without reporting to Sentry',
