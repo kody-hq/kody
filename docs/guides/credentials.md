@@ -173,10 +173,16 @@ returned link or:
 
 Check `pending_secret_package_approvals` after save or publish. Prefer
 `bulk_approval_url` if several Keys are pending. When the list is empty and
-source review supports adoption, `communityForkAdopt` returns an owner-only
-adoption link instead. Publishing can succeed with a warning even though runtime
-denies a Key; wait for approval or adoption, then test a read-only export via a
-static package import.
+source review supports adoption, `communityForkAdopt` returns an adoption link
+instead. The
+[website checks adoption authority](../../packages/worker/src/app/account-package-adopt.ts)
+before recording the adoption. The non-blocking
+[publish and save warning](../../packages/worker/src/credentials/credential-allowed-packages-publish-warning.node.test.ts)
+checks declared untyped or secret needs by name or prefix, not actual use.
+[Runtime denies](../../packages/worker/src/secrets/package-access.node.test.ts)
+use of a user-scoped Key with a non-empty list that excludes the package,
+including for self-authored and adopted packages. Wait for approval or adoption
+as applicable, then test a read-only export via a static package import.
 
 ### Approve an exact request
 

@@ -62,6 +62,9 @@ Defined in `0001-squashed-init.sql`.
   (`status = 'delisted'`) blocks owner republish and unpublish; **hard delete**
   removes the row, KV snapshot and ratings. Reports survive via denormalized
   name and owner.
+- The [listing detail lookup](../../packages/worker/src/community/repo.ts) joins
+  the committed artifact publication on source ID and pinned commit. The service
+  uses its transfer ID when reading the pinned snapshot's package version.
 - No trusted mark: records expose `trusted: false` and
   `POST /community/:listingId/trust.json` is 410.
 - **Featured** (`featured_at`) is editorial placement, not a safety badge:
@@ -118,10 +121,13 @@ opted-out or rejecting owners are skipped
   is **ahead**, shown as a **Fork ahead** badge with no MCP next step. Behind
   shows **Fork outdated** (copy prompt; link-break icon on detail), cleared by
   `repoPublishSession` with `absorbed_upstream_commit` (copies no files).
-- An explicit absorb (`absorbed_upstream_commit`, or `originCommit` on
-  `absorbCommunityForkUpstream`) must be the pin or its ancestor in the origin
-  repo, else rejected, so `git diff <origin_commit> <listing_pinned_commit>`
-  after a plain fetch always works.
+- [Publish validates](../../packages/worker/src/community/community-service.node.test.ts)
+  that `absorbed_upstream_commit` is the listing pin or its ancestor. When
+  recording an absorb, the
+  [service](../../packages/worker/src/community/service.ts) treats an already
+  absorbed commit as a no-op and rejects a divergent one. The
+  [write](../../packages/worker/src/community/repo.ts) checks that the fork's
+  origin still matches the marker used for that ancestry check.
 - **One-click install:** `@kody/*` listings are ordinary packages each org
   forks. `pressFork` (`start/fork-target.ts`) forks into the only forkable org
   or opens `ForkTargetDialog` when `loadCommunityInstallOrgs` returns several,
@@ -333,8 +339,13 @@ cross-scope static imports and foreign `kody.dependencies`.
 
 `searchCommunityListings` (active only):
 
-1. Document = name, leaf, description, tags, search text, README snippet;
-   category filters apply after scoring.
+The [command palette](../../packages/worker/start/server/command-search.ts) opts
+into `excludeHiddenPackages`: the
+[candidate query](../../packages/worker/src/community/repo.ts) skips listings
+whose saved packages are hidden or soft-deleted.
+
+1. Filter candidates by category when requested. Document = name, leaf,
+   description, tags, search text, README snippet.
 2. `scoreCommunityListingSearch`: exact term 1, 3+ char substring 0.5, mean;
    below 0.2 dropped, so nonsense returns nothing. No vector component (the hash
    embedding was not semantic).
