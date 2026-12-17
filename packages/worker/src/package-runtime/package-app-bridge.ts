@@ -12,6 +12,7 @@ import { beginRunRecord, finishRunRecord } from '#worker/run-records/service.ts'
 import type {
 	RunRecordHandle,
 	RunRecordLogInput,
+	RunStartedBy,
 	RunTerminalStatus,
 } from '#worker/run-records/types.ts'
 import {
@@ -285,6 +286,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		sessionId?: string | null
 		metadata?: Record<string, unknown> | null
 		visitTicket?: string | null
+		startedBy?: RunStartedBy | null
 	}): Promise<RunRecordHandle | null> {
 		const callerContext = await this.createCallerContext(
 			null,
@@ -302,6 +304,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 				surface: input.surface,
 				name: input.name,
 				sessionId: input.sessionId,
+				startedBy: input.startedBy,
 				metadata: input.metadata,
 			},
 			waitUntil: (promise) => {
@@ -316,6 +319,13 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		error?: unknown
 		logs?: Array<RunRecordLogInput>
 		metadata?: Record<string, unknown>
+		realtime?: {
+			name?: string | null
+			sessionId?: string | null
+			startedBy?: RunStartedBy | null
+			metadata?: Record<string, unknown>
+			startedAt: number
+		}
 	}) {
 		const logs = redactRunRecordLogs(input.logs, this.secretRedactor)
 		const error = redactRunRecordError(input.error, this.secretRedactor)
@@ -331,7 +341,26 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 							},
 						},
 					}
-				: input.run
+				: (input.run ??
+					(input.realtime &&
+						beginRunRecord({
+							env: this.env,
+							userId: this.ctx.props.userId,
+							startedAt: new Date(input.realtime.startedAt).toISOString(),
+							persistStart: false,
+							context: {
+								packageId: this.ctx.props.packageId,
+								kodyId: this.ctx.props.kodyId,
+								sourceId: this.ctx.props.sourceId,
+								publishedCommit: this.ctx.props.publishedCommit,
+								surface: 'app_realtime',
+								name: input.realtime.name,
+								sessionId: input.realtime.sessionId,
+								startedBy: input.realtime.startedBy,
+								metadata: input.realtime.metadata,
+							},
+						})) ??
+					null)
 		const finishPromise = finishRunRecord({
 			env: this.env,
 			handle,

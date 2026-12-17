@@ -73,15 +73,24 @@ export function trackVisitWork<Context extends WaitUntilContext>(
 	executionCtx: Context,
 	ticket: string | null,
 	timing: AppTiming | null = null,
+	mintVisit?: () => Promise<string | null>,
 ) {
-	const signal = async (state: 'started' | 'settled') =>
-		runtimeBridge.packageRuntimeVisitWork(packageBindingToken, ticket, state)
+	const signal = async (state: 'started' | 'settled') => {
+		const liveTicket = mintVisit ? await mintVisit() : ticket
+		if (!liveTicket)
+			throw new Error('Package app waitUntil requires an active visit.')
+		return await runtimeBridge.packageRuntimeVisitWork(
+			packageBindingToken,
+			liveTicket,
+			state,
+		)
+	}
 	let started: Promise<boolean> | undefined
 	let closed = false
 	const pending = new Set<Promise<unknown>>()
 	const waitUntil = (work: unknown) => {
 		const promise = Promise.resolve(work)
-		if (!ticket || closed) {
+		if ((!ticket && !mintVisit) || closed) {
 			void promise.catch(() => {})
 			throw new Error('Package app waitUntil requires an active visit.')
 		}

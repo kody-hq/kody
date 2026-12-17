@@ -49,9 +49,9 @@ function createRealtimeProxy(runtimeBridge: SettledBridge) {
 function createPackageSecretsProxy(runtimeBridge: SettledBridge) {
 	// Run-identity secrets only; package-bound secrets go through the
 	// trusted per-package binding. Alias trimmed with a captured intrinsic.
-	const secretArgs = (alias: string) => ({
+	const secretArgs = async (alias: string) => ({
 		alias,
-		visitTicket: currentVisitTicket(),
+		visitTicket: await currentVisitTicket(),
 	})
 	const normalizeAlias = (alias: unknown): string =>
 		typeof alias === 'string'
@@ -64,7 +64,7 @@ function createPackageSecretsProxy(runtimeBridge: SettledBridge) {
 				throw new Error('packageSecrets.get requires a non-empty alias.')
 			}
 			const result = (await runtimeBridge.packageSecretGet(
-				secretArgs(normalizedAlias),
+				await secretArgs(normalizedAlias),
 			)) as { value?: unknown } | null
 			if (typeof result?.value !== 'string') {
 				throw new Error(
@@ -81,7 +81,7 @@ function createPackageSecretsProxy(runtimeBridge: SettledBridge) {
 				throw new Error('packageSecrets.has requires a non-empty alias.')
 			}
 			const result = (await runtimeBridge.packageSecretHas(
-				secretArgs(normalizedAlias),
+				await secretArgs(normalizedAlias),
 			)) as { has?: unknown } | null
 			if (typeof result?.has !== 'boolean') {
 				throw new Error(
@@ -150,7 +150,10 @@ export function createWorkflowsProxy(runtimeBridge: SettledBridge) {
 					? {}
 					: { execution: input.execution }),
 			}
-			return await runtimeBridge.workflowCreate(payload, currentVisitTicket())
+			return await runtimeBridge.workflowCreate(
+				payload,
+				await currentVisitTicket(),
+			)
 		},
 	}
 }
@@ -160,7 +163,7 @@ function createEventsProxy(runtimeBridge: SettledBridge) {
 		dispatch: async (input: unknown) =>
 			await runtimeBridge.packageEventDispatch(
 				input ?? {},
-				currentVisitTicket(),
+				await currentVisitTicket(),
 			),
 	}
 }
@@ -177,7 +180,7 @@ function createAuthenticatedFetchHelper(runtimeBridge: SettledBridge) {
 			return await unwrapGatewayResponse(
 				(await runtimeBridge.authenticatedFetch({
 					providerName,
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 					request,
 					relativeUrl,
 				})) as Response,
@@ -193,7 +196,7 @@ export function createInternalDurableObjectState(
 	const listToMap = async (options: Options = {}) => {
 		const result = (await runtimeBridge.storageList({
 			storageId,
-			visitTicket: currentVisitTicket(),
+			visitTicket: await currentVisitTicket(),
 			...options,
 		})) as { entries?: Array<{ key: string; value: unknown }> } | null
 		return new Map(
@@ -213,27 +216,27 @@ export function createInternalDurableObjectState(
 				(
 					(await runtimeBridge.storageGet({
 						storageId,
-						visitTicket: currentVisitTicket(),
+						visitTicket: await currentVisitTicket(),
 						key,
 					})) as { value: unknown }
 				).value,
 			put: async (key: unknown, value: unknown) =>
 				await runtimeBridge.storageSet({
 					storageId,
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 					key,
 					value,
 				}),
 			delete: async (key: unknown) =>
 				await runtimeBridge.storageDelete({
 					storageId,
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 					key,
 				}),
 			deleteAll: async () =>
 				await runtimeBridge.storageClear({
 					storageId,
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 				}),
 			list: async (options: Options = {}) => await listToMap(options),
 			sql: {
@@ -328,13 +331,13 @@ export function createCredentialRuntime(
 	runtimeBridge: SettledBridge,
 	call?: CredentialCall,
 ) {
-	return createCredentialClientRuntime((name, args) =>
+	return createCredentialClientRuntime(async (name, args) =>
 		typeof call === 'function'
 			? call(name, args ?? {})
 			: runtimeBridge.credentialClientCall({
 					name,
 					args: args ?? {},
-					visitTicket: currentVisitTicket(),
+					visitTicket: await currentVisitTicket(),
 				}),
 	)
 }
