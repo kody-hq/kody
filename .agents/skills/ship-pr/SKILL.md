@@ -9,6 +9,7 @@ description: >
 
 ```bash
 npx @kodycodes/cli execute --local --org kody-ops \
+  --credential github=github-kody-bot \
   --code 'import run from "kody:@kody-ops/ship-pr/tick"; export default (p) => run(p)' \
   --params '{
     "prUrl": "https://github.com/OWNER/REPO/pull/N",
@@ -28,8 +29,9 @@ Follow what it returns, re-ticking until `exit.done`. The PR also shows up as a
 card on the factory board, so anyone can see where it is.
 
 Run every follow-up tick suggests (`decide`, `reply-review`, `reply-comment`,
-`review-sort`, `merge`) from `kody:@kody-ops/ship-pr/*` with `--org kody-ops`.
-Decisions live in the package that recorded them, so a
+`review-sort`, `merge`) from `kody:@kody-ops/ship-pr/*` with `--org kody-ops`
+and `--credential github=github-kody-bot` (because `kody-ops` has multiple org
+GitHub credentials). Decisions live in the package that recorded them, so a
 `kody:@kentcdodds/ship-pr/decide` call is invisible to the kody-ops tick and
 leaves it stuck. If the kody-ops tick errors, the old
 `kody:@kentcdodds/ship-pr/*` (run with `--org kentcdodds`, same params) still

@@ -1,5 +1,9 @@
 import { expect, test } from 'vitest'
-import { isContractMigration, isRecordedSoak } from './migration-contract.ts'
+import {
+	findSoakRecordCandidates,
+	isContractMigration,
+	isRecordedSoak,
+} from './migration-contract.ts'
 
 test.each([
 	'ALTER TABLE "items" RENAME COLUMN "state" TO "status";',
@@ -29,4 +33,38 @@ test('requires evidence and a finished dual-accept window on the trusted base', 
 	expect(isRecordedSoak(record, Date.parse('2026-11-26T00:00:00Z'))).toBe(false)
 	expect(isRecordedSoak({ ...record, evidence: '' }, Date.now())).toBe(false)
 	expect(isRecordedSoak({ ...record, dualAccept: '' }, Date.now())).toBe(false)
+})
+
+test('matches soak records by exact path or by migration slug after a prefix renumber', () => {
+	const baseSoaks = [
+		'tools/migration-soaks/packages/worker/migrations/0423-drop-legacy.sql.json',
+		'tools/migration-soaks/packages/worker/migrations/0430-other.sql.json',
+		'tools/migration-soaks/packages/other/migrations/0425-drop-legacy.sql.json',
+	]
+	expect(
+		findSoakRecordCandidates(
+			'packages/worker/migrations/0425-drop-legacy.sql',
+			baseSoaks,
+		),
+	).toEqual([
+		'tools/migration-soaks/packages/worker/migrations/0423-drop-legacy.sql.json',
+	])
+	expect(
+		findSoakRecordCandidates(
+			'packages/worker/migrations/0423-drop-legacy.sql',
+			[
+				'tools/migration-soaks/packages/worker/migrations/drop-legacy.sql.json',
+				...baseSoaks,
+			],
+		),
+	).toEqual([
+		'tools/migration-soaks/packages/worker/migrations/0423-drop-legacy.sql.json',
+		'tools/migration-soaks/packages/worker/migrations/drop-legacy.sql.json',
+	])
+	expect(
+		findSoakRecordCandidates(
+			'packages/worker/migrations/0425-unrecorded.sql',
+			baseSoaks,
+		),
+	).toEqual([])
 })

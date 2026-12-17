@@ -248,6 +248,80 @@ test.each(['member', 'former-member'])(
 	},
 )
 
+test('settling preview visit work still clears work_pending when the preview is unavailable', async () => {
+	resetIsolateState()
+	const orgId = ownerIdFromStored('org-1')
+	const memberId = personIdFromStored('member-1')
+	sqlite
+		.prepare(
+			`INSERT INTO org_memberships (org_id, user_id, role, created_at)
+			 VALUES (?, ?, 'member', ?)`,
+		)
+		.run(orgId, memberId, new Date().toISOString())
+	const visitAudience = {
+		host: 'https://preview.example.com',
+		packageId: 'package-1',
+		kodyId: 'example',
+		sourceId: 'source-1',
+		publishedCommit: 'commit-1',
+	}
+	const bindingToken = 'binding-token-preview-settle'
+	const { nonce, ticket } = await mintPackageAppVisitTicket({
+		env: visitEnv,
+		visitor: {
+			userId: memberId,
+			username: 'member',
+			email: 'member@example.com',
+			displayName: 'Member',
+			role: 'member',
+		},
+		owner: { userId: orgId, orgSlug: 'org', email: '', displayName: 'Org' },
+		audience: visitAudience,
+		credentialClientBinding: 'run:preview',
+	})
+	const bridge = new PackageAppRuntimeBridge(
+		{
+			props: {
+				userId: orgId,
+				visitAudience,
+				packageBindingToken: bindingToken,
+				savedPackage: {
+					id: 'package-1',
+					sourceId: 'source-1',
+					publishedCommit: 'commit-1',
+				},
+				preview: {
+					id: 'missing-preview',
+					artifactDigest: 'digest-1',
+					target: 'prod',
+				},
+			},
+			waitUntil() {},
+		} as never,
+		visitEnv,
+	)
+	const readVisit = sqlite.prepare(
+		'SELECT work_pending FROM package_app_visits WHERE nonce = ?',
+	)
+	await expect(
+		bridge.packageRuntimeVisitWork(bindingToken, ticket, 'started'),
+	).resolves.toEqual({ ok: true })
+	expect(readVisit.get(nonce)).toEqual({ work_pending: 1 })
+	sqlite
+		.prepare('DELETE FROM org_memberships WHERE org_id = ? AND user_id = ?')
+		.run(orgId, memberId)
+	// Preview row does not exist (unavailable) and member was revoked, yet
+	// settling pending visit work still clears work_pending to 0.
+	const settled = await bridge.settle('packageRuntimeVisitWork', [
+		bindingToken,
+		ticket,
+		'settled',
+	])
+	expect(settled).toEqual({ ok: true, value: { ok: true } })
+	expect(readVisit.get(nonce)).toEqual({ work_pending: 0 })
+	await endPackageAppVisit(visitEnv.APP_DB, nonce)
+})
+
 test('an executor-only ticket answers identity only and acts as no visitor elsewhere', async () => {
 	resetIsolateState()
 	const visitAudience = {
