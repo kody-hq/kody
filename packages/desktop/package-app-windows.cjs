@@ -258,6 +258,11 @@ function createPackageAppWindows(deps) {
 			nativeHost.route(store.get(saved.owner, saved.packageName), {
 				path: '/',
 				declaredMenuBar,
+				install: {
+					...app,
+					nameFromWebManifest: saved.nameFromWebManifest,
+					...launcher,
+				},
 			})
 		} else {
 			open(saved, '/')
@@ -938,7 +943,8 @@ function createPackageAppWindows(deps) {
 		{ path, hidden, background, start, declaredMenuBar },
 	) {
 		if (background && (await currentFlag(app.owner))) showTray(app)
-		if (declaredMenuBar === null && !app.menuBar) removeTray(app)
+		if (declaredMenuBar === null && (!app.menuBar || app.menuBar.declared))
+			removeTray(app)
 		if (!background || start) open(app, path, { hidden })
 		if (declaredMenuBar) await offerMenuBar(app, declaredMenuBar)
 	}
