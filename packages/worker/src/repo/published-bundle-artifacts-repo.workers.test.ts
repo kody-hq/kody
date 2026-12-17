@@ -12,6 +12,7 @@ import {
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { EntitySourceRow } from './types.ts'
+import { createInlinePublishHeavyWork } from './publish-work.ts'
 
 test('large published source snapshots stream to KV and retain exact file contents', async () => {
 	const source = {
@@ -307,16 +308,17 @@ test('publish notices use the transferred manifest and still warn for stale read
 		source,
 		files: { 'app/package.json': '{}' },
 	})
+	const publishedFiles = {
+		'app/package.json': JSON.stringify({
+			kody: { secretMounts: { alerts: {}, billing: {} } },
+		}),
+		'app/asset.bin': '\0'.repeat(800_000),
+	}
 	await writePublishedSourceSnapshot({
 		env,
 		source,
 		transfer: { id: transferId, createdAt: new Date().toISOString() },
-		files: {
-			'app/package.json': JSON.stringify({
-				kody: { secretMounts: { alerts: {}, billing: {} } },
-			}),
-			'app/asset.bin': '\0'.repeat(800_000),
-		},
+		files: publishedFiles,
 	})
 	await runSql(
 		`INSERT INTO org_transfer_staging
@@ -371,6 +373,44 @@ test('publish notices use the transferred manifest and still warn for stale read
 	reads.length = 0
 	await expect(notice()).resolves.toBeNull()
 	expect(reads).toEqual([manifestKey])
+
+	// A same-commit repair can leave the old, well-formed manifest behind
+	// when only the full snapshot write succeeds. Retry from that state.
+	const stale = await kv.get(manifestKey)
+	await writePublishedSourceSnapshot({
+		env,
+		source,
+		files: publishedFiles,
+		resolvePublication: true,
+		invalidateExistingArtifacts: true,
+	})
+	await kv.put(manifestKey, stale!)
+	const writes: Array<string> = []
+	const work = createInlinePublishHeavyWork({
+		env: {
+			APP_DB: env.APP_DB,
+			BUNDLE_ARTIFACTS_KV: {
+				get: kv.get.bind(kv),
+				put(key: string, value: string) {
+					writes.push(key)
+					return kv.put(key, value)
+				},
+			},
+		} as unknown as Env,
+		publishedFiles,
+	})
+	for (let attempt = 0; attempt < 2; attempt++) {
+		await expect(
+			work.refreshAlreadyPublishedSnapshot({
+				source,
+				publishedCommit: identity.publishedCommit,
+			}),
+		).resolves.toEqual({ forceArtifactRebuild: false })
+		reads.length = 0
+		await expect(notice()).resolves.toEqual(expected)
+		expect(reads).toEqual([manifestKey])
+		expect(writes).toEqual([manifestKey])
+	}
 
 	for (const invalid of [
 		{ ...mini, manifestContent: '{' },

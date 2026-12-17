@@ -18,7 +18,9 @@ import { loadCredentialAllowedPackagesPublishWarningNotice } from '#worker/crede
 import { loadSecretMountCompatNotice } from '#worker/package-runtime/secret-mount-compat.ts'
 import {
 	hasPublishedRuntimeArtifacts,
+	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
+	persistPublishedSourceManifestSnapshot,
 	publishedSourceSnapshotFilesMatch,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -737,16 +739,33 @@ export function createInlinePublishHeavyWork(input: {
 			if (!hasPublishedRuntimeArtifacts(env)) {
 				return { forceArtifactRebuild: false }
 			}
-			if (typeof publishedFiles[source.manifest_path] !== 'string') {
+			const manifestContent = publishedFiles[source.manifest_path]
+			if (typeof manifestContent !== 'string') {
 				return { forceArtifactRebuild: false }
 			}
 			const publishedSource = { ...source, published_commit: publishedCommit }
-			const existingSnapshot = await loadPublishedSourceSnapshot({
+			const publication = {
 				env,
 				userId: source.user_id,
 				source: publishedSource,
-			})
+			}
+			const existingSnapshot = await loadPublishedSourceSnapshot(publication)
 			if (publishedSourceSnapshotFilesMatch(existingSnapshot, publishedFiles)) {
+				// A same-commit repair writes two KV records independently. If
+				// only the full tree landed, finish the manifest on retry without
+				// advancing the invalidation clock or touching live artifacts.
+				if (existingSnapshot?.invalidateArtifactsBefore) {
+					const stored = await loadPublishedSourceManifestSnapshot(publication)
+					if (
+						stored?.manifestPath !== source.manifest_path ||
+						stored.manifestContent !== manifestContent
+					) {
+						await persistPublishedSourceManifestSnapshot({
+							...publication,
+							snapshot: { manifestContent },
+						})
+					}
+				}
 				return { forceArtifactRebuild: false }
 			}
 			// Missing snapshot is the D1-finalize vs KV-write overlap: keep live
