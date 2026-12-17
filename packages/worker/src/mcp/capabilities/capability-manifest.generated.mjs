@@ -32279,6 +32279,19 @@ export const capabilityManifest = {
 										"id": {
 											"type": "string"
 										},
+										"thread_id": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"direction": {
+											"type": "string",
+											"enum": [
+												"inbound",
+												"outbound"
+											]
+										},
 										"inbox_local_part": {
 											"type": "string"
 										},
@@ -32346,6 +32359,8 @@ export const capabilityManifest = {
 									},
 									"required": [
 										"id",
+										"thread_id",
+										"direction",
 										"inbox_local_part",
 										"from_address",
 										"envelope_from",
@@ -32375,7 +32390,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminSystemEmailListInput = {\n\t/** One-indexed page of system email messages to return. Defaults to 1. */\n\tpage?: number\n\t/** Messages per page. Defaults to 25 and maxes at 100. */\n\tpageSize?: number\n\t/** \"inbox\" (default) hides spam and archived mail; \"accepted\" / \"quarantined\" narrow the inbox; \"spam\" and \"archived\" show those folders; \"all\" returns everything. */\n\tview?: \"inbox\" | \"accepted\" | \"quarantined\" | \"spam\" | \"archived\" | \"all\"\n}",
-					"outputTypeDefinition": "type AdminSystemEmailListOutput = {\n\ttotal: number\n\tpage: number\n\tpageSize: number\n\tview: \"inbox\" | \"accepted\" | \"quarantined\" | \"spam\" | \"archived\" | \"all\"\n\t/** Reserved operator-owned storage owner id; not a user account id. */\n\townerId: string\n\tsystemLocals: Array<string>\n\tmessages: Array<{\n\tid: string\n\tinbox_local_part: string\n\tfrom_address: string | null\n\tenvelope_from: string | null\n\tsubject: string | null\n\tprocessing_status: string\n\traw_size: number\n\treceived_at: string | null\n\tcreated_at: string\n\tto_addresses: Array<string>\n\tclassification: \"accepted\" | \"quarantined\" | \"spam\"\n\tclassification_reason: string | null\n\tarchived_at: string | null\n}>\n}"
+					"outputTypeDefinition": "type AdminSystemEmailListOutput = {\n\ttotal: number\n\tpage: number\n\tpageSize: number\n\tview: \"inbox\" | \"accepted\" | \"quarantined\" | \"spam\" | \"archived\" | \"all\"\n\t/** Reserved operator-owned storage owner id; not a user account id. */\n\townerId: string\n\tsystemLocals: Array<string>\n\tmessages: Array<{\n\tid: string\n\tthread_id: string | null\n\tdirection: \"inbound\" | \"outbound\"\n\tinbox_local_part: string\n\tfrom_address: string | null\n\tenvelope_from: string | null\n\tsubject: string | null\n\tprocessing_status: string\n\traw_size: number\n\treceived_at: string | null\n\tcreated_at: string\n\tto_addresses: Array<string>\n\tclassification: \"accepted\" | \"quarantined\" | \"spam\"\n\tclassification_reason: string | null\n\tarchived_at: string | null\n}>\n}"
 				},
 				{
 					"name": "adminSystemEmailGet",
@@ -32423,6 +32438,19 @@ export const capabilityManifest = {
 										"properties": {
 											"id": {
 												"type": "string"
+											},
+											"thread_id": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"direction": {
+												"type": "string",
+												"enum": [
+													"inbound",
+													"outbound"
+												]
 											},
 											"inbox_local_part": {
 												"type": "string"
@@ -32590,6 +32618,8 @@ export const capabilityManifest = {
 										},
 										"required": [
 											"id",
+											"thread_id",
+											"direction",
 											"inbox_local_part",
 											"from_address",
 											"envelope_from",
@@ -32624,7 +32654,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminSystemEmailGetInput = {\n\t/** System email message id to read. */\n\tid: string\n}",
-					"outputTypeDefinition": "type AdminSystemEmailGetOutput = {\n\tmessage: {\n\tid: string\n\tinbox_local_part: string\n\tfrom_address: string | null\n\tenvelope_from: string | null\n\tsubject: string | null\n\tprocessing_status: string\n\traw_size: number\n\treceived_at: string | null\n\tcreated_at: string\n\tto_addresses: Array<string>\n\tclassification: \"accepted\" | \"quarantined\" | \"spam\"\n\tclassification_reason: string | null\n\tarchived_at: string | null\n\tcc_addresses: Array<string>\n\treply_to_addresses: Array<string>\n\theaders: Record<string, Array<string>>\n\ttext_body: string | null\n\thtml_body: string | null\n\traw_mime: string | null\n\tattachments: Array<{\n\tid: string\n\tfilename: string | null\n\tcontent_type: string | null\n\tcontent_id: string | null\n\tdisposition: string | null\n\tsize: number\n\tstorage_kind: string\n\tcreated_at: string\n}>\n} | null\n}"
+					"outputTypeDefinition": "type AdminSystemEmailGetOutput = {\n\tmessage: {\n\tid: string\n\tthread_id: string | null\n\tdirection: \"inbound\" | \"outbound\"\n\tinbox_local_part: string\n\tfrom_address: string | null\n\tenvelope_from: string | null\n\tsubject: string | null\n\tprocessing_status: string\n\traw_size: number\n\treceived_at: string | null\n\tcreated_at: string\n\tto_addresses: Array<string>\n\tclassification: \"accepted\" | \"quarantined\" | \"spam\"\n\tclassification_reason: string | null\n\tarchived_at: string | null\n\tcc_addresses: Array<string>\n\treply_to_addresses: Array<string>\n\theaders: Record<string, Array<string>>\n\ttext_body: string | null\n\thtml_body: string | null\n\traw_mime: string | null\n\tattachments: Array<{\n\tid: string\n\tfilename: string | null\n\tcontent_type: string | null\n\tcontent_id: string | null\n\tdisposition: string | null\n\tsize: number\n\tstorage_kind: string\n\tcreated_at: string\n}>\n} | null\n}"
 				},
 				{
 					"name": "adminSystemEmailClassify",
@@ -32889,6 +32919,10 @@ export const capabilityManifest = {
 									"string",
 									"null"
 								]
+							},
+							"message_id": {
+								"description": "Stored outbound reply id, when replying.",
+								"type": "string"
 							}
 						},
 						"required": [
@@ -32899,7 +32933,7 @@ export const capabilityManifest = {
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type AdminSystemEmailSendInput = {\n\t/** Recipient address, or up to 5 addresses for one message. Required for a new message; omit for a stored-message reply. */\n\tto?: string | Array<string>\n\t/** Required for a new message; omit for a stored-message reply. */\n\tsubject?: string\n\t/** Stored inbound system inbox message id. Sets the reply recipient, subject, In-Reply-To, and References from that message. */\n\treply_to_message_id?: string\n\ttext?: string\n\thtml?: string\n\t/** Reserved system sender local part. A reply defaults to the original addressed system sender when available. Otherwise defaults to kody. */\n\tfrom_local?: \"kody\" | \"support\" | \"team\" | \"abuse\" | \"dmca\" | \"postmaster\" | \"security\" | \"admin\" | \"psl\" | \"kent\"\n\t/** Optional Reply-To. Mail from kody@ defaults to support@ on the same apex; an explicit value wins. Other system senders do not default. */\n\treply_to?: string\n\t/** Optional extra MIME headers, for example List-Unsubscribe on campaign previews. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n}",
-					"outputTypeDefinition": "type AdminSystemEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n}"
+					"outputTypeDefinition": "type AdminSystemEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n\t/** Stored outbound reply id, when replying. */\n\tmessage_id?: string\n}"
 				},
 				{
 					"name": "adminMarketingRecipientList",

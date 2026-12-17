@@ -662,10 +662,12 @@ test.each([
 		}),
 	).rejects.toThrow('In-Reply-To and References come from the stored message')
 	expect(payloads).toHaveLength(0)
-	await expect(replyToSystemEmail(input)).resolves.toEqual({
+	const result = await replyToSystemEmail(input)
+	expect(result).toEqual({
 		from: 'team@kody.example.com',
 		to: [testCase.to],
 		providerMessageId,
+		messageId: expect.any(String),
 	})
 	expect(payloads).toEqual([
 		expect.objectContaining({
@@ -687,6 +689,7 @@ test.each([
 	expect(messages).toContainEqual(
 		expect.objectContaining({
 			direction: 'outbound',
+			id: result.messageId,
 			threadId: thread.id,
 			inboxId: original.inboxId,
 			fromAddress: 'team@kody.example.com',

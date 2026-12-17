@@ -763,24 +763,23 @@ export async function listSystemEmailAdminMessages(input: {
 	view?: EmailMessageView
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
-	const where = [
+	const view = input.view ?? defaultEmailMessageView
+	const filters = [
 		`message.direction = 'inbound'`,
-		...emailMessageViewSqlClauses(
-			input.view ?? defaultEmailMessageView,
-			'message.',
-		),
+		...emailMessageViewSqlClauses(view, 'message.'),
 	].join(' AND ')
+	const where = view === 'all' ? '' : `WHERE ${filters}`
 	const [total, rows] = await Promise.all([
 		input.db
 			.prepare(
 				`SELECT COUNT(*) AS total
 				FROM system_email_messages AS message
-				WHERE ${where}`,
+				${where}`,
 			)
 			.first<{ total: number }>(),
 		input.db
 			.prepare(
-				`SELECT message.id, inbox.name AS inbox_local_part,
+				`SELECT message.id, message.thread_id, message.direction, inbox.name AS inbox_local_part,
 					message.from_address, message.envelope_from, message.subject,
 					message.processing_status, message.raw_size, message.received_at,
 					message.created_at, message.to_addresses_json,
@@ -788,7 +787,7 @@ export async function listSystemEmailAdminMessages(input: {
 					message.archived_at
 				FROM system_email_messages AS message
 				${adminSystemInboxJoin}
-				WHERE ${where}
+				${where}
 				ORDER BY message.created_at DESC, message.id DESC
 				LIMIT ? OFFSET ?`,
 			)
@@ -808,7 +807,7 @@ export async function getSystemEmailAdminMessageRow(input: {
 }) {
 	await assertSystemEmailGraphAuthority(input.db)
 	const columns = input.preview
-		? `message.id, message.from_address, message.envelope_from, message.subject,
+		? `message.id, message.thread_id, message.direction, message.from_address, message.envelope_from, message.subject,
 			message.processing_status, message.raw_size, message.received_at,
 			message.created_at, message.to_addresses_json, message.classification,
 			message.classification_reason, message.archived_at,

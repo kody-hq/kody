@@ -84,6 +84,10 @@ const outputSchema = z.object({
 	from: z.string(),
 	to: z.array(z.string()),
 	provider_message_id: z.string().nullable(),
+	message_id: z
+		.string()
+		.optional()
+		.describe('Stored outbound reply id, when replying.'),
 })
 
 export const adminSystemEmailSendCapability = defineDomainCapability(
@@ -135,6 +139,7 @@ export const adminSystemEmailSendCapability = defineDomainCapability(
 						from: result.from,
 						to: result.to,
 						provider_message_id: result.providerMessageId,
+						...(result.messageId ? { message_id: result.messageId } : {}),
 					}
 				},
 				{

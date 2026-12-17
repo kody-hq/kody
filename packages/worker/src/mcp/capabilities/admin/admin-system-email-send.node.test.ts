@@ -147,6 +147,7 @@ test('adminSystemEmailSend accepts a stored-message reply from team without to o
 		from: 'team@example.com',
 		to: ['reporter@example.com'],
 		providerMessageId: 'provider-2',
+		messageId: 'stored-reply-2',
 	})
 	const reply = {
 		reply_to_message_id: 'email-inbound-message:test',
@@ -168,6 +169,7 @@ test('adminSystemEmailSend accepts a stored-message reply from team without to o
 		from: 'team@example.com',
 		to: ['reporter@example.com'],
 		provider_message_id: 'provider-2',
+		message_id: 'stored-reply-2',
 	})
 	expect(mockModule.replyToSystemEmail).toHaveBeenCalledWith(
 		expect.objectContaining({

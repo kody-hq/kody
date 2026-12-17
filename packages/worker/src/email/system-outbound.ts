@@ -72,6 +72,7 @@ export type SystemOutboundResult = {
 	from: string
 	to: Array<string>
 	providerMessageId: string | null
+	messageId?: string
 	/** True when an idempotency key matched a finished send and nothing was sent. */
 	replayed?: boolean
 }
@@ -275,7 +276,7 @@ export async function replyToSystemEmail(
 		replyTo: input.replyTo ? normalizeHeaderMailbox(input.replyTo) : null,
 	})
 	try {
-		await insertSystemEmailMessage({
+		const stored = await insertSystemEmailMessage({
 			db,
 			direction: 'outbound',
 			message: {
@@ -287,20 +288,22 @@ export async function replyToSystemEmail(
 				subject,
 				inReplyToHeader: original.messageIdHeader,
 				references,
-				headers,
+				headers: Object.fromEntries(
+					Object.entries(headers).map(([key, value]) => [key, [value]]),
+				),
 				textBody: text,
 				htmlBody: input.html?.trim() || htmlFromText(text ?? ''),
 				processingStatus: 'sent',
 				sentAt: now.toISOString(),
 			},
 		})
+		return { ...result, messageId: stored.id }
 	} catch (error) {
 		reportHandledError('system-email-reply-record-failed', error)
 		throw new Error(
 			'The provider accepted the reply, but recording it in the system inbox failed. Do not resend.',
 		)
 	}
-	return result
 }
 
 // Newsletter volume and complaints use a dedicated sender and quota, separate

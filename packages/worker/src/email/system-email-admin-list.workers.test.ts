@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { systemEmailOwnerId } from './email-owner.ts'
 import {
+	createSystemEmailThread,
 	getSystemEmailAdminMessageRow,
 	insertSystemEmailMessage,
 	listSystemEmailAdminMessages,
@@ -36,17 +37,30 @@ test('admin system email list stays one row when an inbox has several domain add
 			),
 		),
 	])
+	const thread = await createSystemEmailThread({ db: env.APP_DB, inboxId })
 	await insertSystemEmailMessage({
 		db: env.APP_DB,
 		message: {
 			id: messageId,
 			inboxId,
+			threadId: thread.id,
 			fromAddress: 'no-reply@accounts.google.com',
 			toAddresses: ['kody@kody.codes'],
 			subject: 'Security alert',
 			rawSize: 13746,
 			processingStatus: 'stored',
 			receivedAt: now,
+		},
+	})
+	const sent = await insertSystemEmailMessage({
+		db: env.APP_DB,
+		direction: 'outbound',
+		message: {
+			inboxId,
+			threadId: thread.id,
+			fromAddress: 'team@example.com',
+			processingStatus: 'sent',
+			sentAt: now,
 		},
 	})
 
@@ -64,6 +78,27 @@ test('admin system email list stays one row when an inbox has several domain add
 		raw_size: 13746,
 		to_addresses_json: '["kody@kody.codes"]',
 	})
+	const all = await listSystemEmailAdminMessages({
+		db: env.APP_DB,
+		pageSize: 25,
+		offset: 0,
+		view: 'all',
+	})
+	expect(all.total).toBe(2)
+	expect(all.rows).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				id: messageId,
+				thread_id: thread.id,
+				direction: 'inbound',
+			}),
+			expect.objectContaining({
+				id: sent.id,
+				thread_id: thread.id,
+				direction: 'outbound',
+			}),
+		]),
+	)
 
 	const detail = await getSystemEmailAdminMessageRow({
 		db: env.APP_DB,
