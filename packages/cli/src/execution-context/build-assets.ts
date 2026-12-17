@@ -1,0 +1,209 @@
+import { createHash } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { once } from 'node:events'
+import {
+	assetBuildDirectory,
+	assetBuildScript,
+	assertGeneratedAssetPath,
+	maxGeneratedAssetBytes,
+	maxGeneratedAssets,
+} from '@kody-internal/shared/publish-assets.ts'
+import { sandboxLaunch, type SandboxedLaunch } from './command-sandbox.js'
+
+// Collect inside Seatbelt too. The daemon never opens a path after package
+// code has had a chance to replace it with a link.
+const runner = String.raw`
+const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
+const [manager, script, directory, maxFiles, maxBytes] = process.argv.slice(1)
+const run = (...args) => execFileSync(manager, args, { stdio: ['ignore', 2, 2] })
+if (manager === 'pnpm') run('install', '--frozen-lockfile')
+else run('ci')
+run('run', script)
+
+const files = []
+let size = 0
+function visit(path) {
+	const stat = fs.lstatSync(path)
+	if (stat.isDirectory()) {
+		for (const name of fs.readdirSync(path)) visit(path + '/' + name)
+		return
+	}
+	if (!stat.isFile() || stat.nlink !== 1) {
+		throw Error('Only regular output files are supported.')
+	}
+	size += stat.size
+	if (files.length >= Number(maxFiles) || size > Number(maxBytes)) {
+		throw Error('Generated assets exceed the build limits.')
+	}
+	files.push([path, fs.readFileSync(path, 'base64')])
+}
+if (fs.realpathSync(directory) !== process.cwd() + '/' + directory) {
+	throw Error('The output directory cannot be a link.')
+}
+visit(directory)
+process.stdout.write(JSON.stringify(files))
+`
+
+type File = { path: string; bytes: Buffer }
+export async function buildContextAssets(input: {
+	manifestSha256: string
+	tree: Array<File>
+	directory: string
+	packageId: string
+}) {
+	if (
+		!input.packageId ||
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID !== input.packageId
+	)
+		throw new Error(
+			'The context operator must set KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID to ' +
+				input.packageId +
+				' to allow this package to build assets.',
+		)
+	if (process.platform !== 'darwin')
+		throw new Error('Context asset builds currently require macOS.')
+	const manifest = input.tree.find((file) => file.path === 'package.json')
+	if (
+		!manifest ||
+		createHash('sha256').update(manifest.bytes).digest('hex') !==
+			input.manifestSha256 ||
+		assetBuildDirectory(manifest.bytes.toString()) !== input.directory
+	)
+		throw new Error('The build plan does not match package.json.')
+	const manager = input.tree.some((file) => file.path === 'pnpm-lock.yaml')
+		? 'pnpm'
+		: 'npm'
+	if (
+		manager === 'npm' &&
+		!input.tree.some((file) => file.path === 'package-lock.json')
+	)
+		throw new Error(
+			'Commit pnpm-lock.yaml or package-lock.json before building assets.',
+		)
+	const cwd = await realpath(await mkdtemp(join(tmpdir(), 'kody-assets-')))
+	try {
+		for (const file of input.tree) {
+			if (
+				file.path
+					.split('/')
+					.some(
+						(part) =>
+							!part ||
+							part === '.' ||
+							part === '..' ||
+							part.toLowerCase() === '.git',
+					) ||
+				file.path === input.directory ||
+				file.path.startsWith(input.directory + '/')
+			)
+				throw new Error('Use a clean Git tree without generated assets.')
+			const dest = join(cwd, file.path)
+			await mkdir(dirname(dest), { recursive: true })
+			await writeFile(dest, file.bytes, { flag: 'wx' })
+		}
+		const bin = dirname(process.execPath)
+		if (dirname(bin) === '/')
+			throw new Error(
+				'Install Node in a dedicated tool directory before running context builds.',
+			)
+		const launch = await sandboxLaunch({
+			cwd,
+			file: process.execPath,
+			argv: [
+				'-e',
+				runner,
+				manager,
+				assetBuildScript,
+				input.directory,
+				String(maxGeneratedAssets),
+				String(maxGeneratedAssetBytes),
+			],
+			baseEnv: { PATH: bin + ':/usr/bin:/bin' },
+			declaration: { network: ['registry.npmjs.org'] },
+			buildToolRoot: dirname(bin),
+		})
+		try {
+			const stdout = await runAssetBuilder(launch)
+			const result: unknown = JSON.parse(stdout)
+			if (
+				!Array.isArray(result) ||
+				!result.length ||
+				result.length > maxGeneratedAssets
+			)
+				throw new Error('Expected 1 to 1024 generated assets.')
+			const seen = new Set<string>()
+			let size = 0
+			return result.map((entry): File => {
+				if (
+					!Array.isArray(entry) ||
+					typeof entry[0] !== 'string' ||
+					typeof entry[1] !== 'string'
+				)
+					throw new Error('Invalid build output.')
+				const path = entry[0]
+				assertGeneratedAssetPath(input.directory, path)
+				const bytes = Buffer.from(entry[1], 'base64')
+				if (seen.has(path) || (size += bytes.length) > maxGeneratedAssetBytes)
+					throw new Error('Generated assets exceed 16 MiB or repeat a path.')
+				seen.add(path)
+				return { path, bytes }
+			})
+		} finally {
+			await launch.dispose()
+		}
+	} finally {
+		await rm(cwd, { recursive: true, force: true })
+	}
+}
+
+async function runAssetBuilder(launch: SandboxedLaunch) {
+	const child = spawn(launch.file, launch.argv, {
+		cwd: launch.cwd,
+		env: { ...launch.env, HOME: launch.env.TMPDIR },
+		detached: true,
+		stdio: ['ignore', 'pipe', 'pipe'],
+	})
+	let failure = ''
+	const stop = () => {
+		if (child.pid === undefined) return
+		try {
+			process.kill(-child.pid, 'SIGKILL')
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+				failure = 'Could not stop the asset build process group.'
+		}
+	}
+	const timer = setTimeout(() => {
+		failure = 'Asset build exceeded eight minutes.'
+		stop()
+	}, 480000)
+	let log = ''
+	let size = 0
+	const output: Array<Buffer> = []
+	child.stdout.on('data', (chunk: Buffer) => {
+		size += chunk.length
+		if (size > 24 * 1024 * 1024) {
+			failure = 'Asset build output is too large.'
+			stop()
+			return
+		}
+		output.push(chunk)
+	})
+	child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+		log = (log + chunk).slice(-4096)
+	})
+	// A script can leave a background process holding the output pipes open.
+	child.once('exit', stop)
+	try {
+		const [code] = await once(child, 'close')
+		if (failure || code !== 0)
+			throw new Error(failure || 'Asset build failed. ' + log)
+		return Buffer.concat(output).toString()
+	} finally {
+		clearTimeout(timer)
+	}
+}

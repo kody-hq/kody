@@ -27,20 +27,24 @@ const jsonModuleTarget = {
 		'data.json': { sha256: chunkSha, size: 16, chunks: [chunkSha] },
 	},
 }
-const state: { document: Record<string, unknown> } = {
+const state: { origin: string; document: Record<string, unknown> } = {
+	origin: 'cli',
 	document: documentWith(jsonModuleTarget),
 }
 beforeEach(() => {
+	state.origin = 'cli'
 	state.document = documentWith(jsonModuleTarget)
 	finished.mockClear()
 })
 
+vi.mock('./flag.ts', () => ({ buildProvidersEnabled: async () => true }))
 vi.mock('./store.ts', () => ({
 	getPublishBuild: async () => ({
 		id: 'pb_1',
 		source_id: 'src_1',
 		commit_sha: commit,
-		origin: 'cli',
+		origin: state.origin,
+		status: 'sealed',
 		context_name: null,
 		document_sha256: 'e'.repeat(64),
 	}),
@@ -298,3 +302,56 @@ test.each([false, true])(
 		expect(finished).not.toHaveBeenCalled()
 	},
 )
+
+test('a sealed context build adds only verified public assets to the publish snapshot', async () => {
+	const { addUploadedAssets } = await import('./persist-uploaded.ts')
+	const { sha256Hex } = await import('./module-hashes.ts')
+	const bytes = new TextEncoder().encode('site')
+	const sha256 = await sha256Hex(bytes)
+	const entry = {
+		path: 'dist/index.html',
+		size: bytes.length,
+		sha256,
+		chunks: [sha256],
+	}
+	const files: Record<string, string> = {
+		'package.json': JSON.stringify({
+			scripts: { 'kody:build-assets': 'vite build' },
+			kody: { app: { assets: './dist' } },
+		}),
+	}
+	const load = (assets: unknown) => {
+		state.document.assets = assets
+		return addUploadedAssets({
+			env: {
+				APP_DB: {},
+				REPO_SESSION_BLOBS: {
+					get: async () => ({ arrayBuffer: async () => bytes.buffer }),
+				},
+			} as never,
+			buildId: 'pb_1',
+			source: { id: 'src_1' } as never,
+			publishedCommit: commit,
+			files,
+		})
+	}
+	await expect(load([entry])).rejects.toThrow(/build context/)
+	state.origin = 'context'
+	for (const path of [
+		'dist/../package.json',
+		'dist/.env',
+		'dist2/index.html',
+		'dist/\\server',
+		'index.ts',
+	]) {
+		await expect(load([{ ...entry, path }])).rejects.toThrow(/public files/)
+	}
+	await expect(load([{ ...entry, sha256: chunkSha }])).rejects.toThrow(
+		/does not match/,
+	)
+	await expect(load([entry, entry])).rejects.toThrow(/repeat/)
+	expect(Object.keys(files)).toEqual(['package.json'])
+	await load([entry])
+	expect(files['dist/index.html']).toBe('site')
+	await expect(load([entry])).rejects.toThrow(/empty in Git/)
+})

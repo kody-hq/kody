@@ -1,5 +1,10 @@
 import { BlockList, isIP } from 'node:net'
 import { isAbsolute as isRooted } from 'node:path'
+import {
+	parseSandboxDeclaration,
+	SandboxError,
+	type SandboxDeclaration,
+} from './command-sandbox.js'
 
 /** One argument of an allowed shape: an exact word, or a pattern the whole argument must match. */
 export type MachineArgRule = string | { pattern: string }
@@ -16,6 +21,12 @@ export type MachineCommandDefinition = {
 	cwd?: string
 	background: boolean
 	timeoutMs: number
+	/**
+	 * How the command runs for a run that is not the operator's own personal
+	 * work (ADR 0108): absent is the default sandbox, an object widens it, and
+	 * `false` runs it unsandboxed (logged and audited).
+	 */
+	sandbox?: SandboxDeclaration | false
 }
 
 /** A named set of local network destinations: IP literals or CIDR ranges, plus ports. */
@@ -208,10 +219,18 @@ export function parseMachineCommandDefinition(
 		'cwd',
 		'background',
 		'timeoutMs',
+		'sandbox',
 	])
 	const unknown = Object.keys(value).filter((key) => !known.has(key))
 	if (unknown.length > 0) {
 		invalid(`${what} has unknown field(s): ${unknown.join(', ')}.`)
+	}
+	let sandbox: SandboxDeclaration | false | undefined
+	try {
+		sandbox = parseSandboxDeclaration(value.sandbox, what)
+	} catch (error) {
+		if (error instanceof SandboxError) invalid(error.message)
+		throw error
 	}
 	return withinSummaryLimit(
 		{
@@ -224,6 +243,7 @@ export function parseMachineCommandDefinition(
 			...(typeof cwd === 'string' ? { cwd } : {}),
 			background,
 			timeoutMs,
+			...(sandbox !== undefined ? { sandbox } : {}),
 		},
 		commandSummary,
 		what,

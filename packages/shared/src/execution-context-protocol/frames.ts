@@ -208,6 +208,7 @@ export type PublishBuildTypecheckTarget = {
 }
 
 export type PublishBuildPlan = {
+	assetDirectory?: string
 	manifestSha256: string
 	rootManifest: Record<string, unknown>
 	artifactTargets: Array<PublishBuildArtifactTarget>
@@ -238,6 +239,7 @@ export type EcpPublishBuildSource = {
  * when its daemon does not advertise it (older daemons mount them for all).
  */
 export const ecpHostOperatorOnlyFeature = 'host-operator-only'
+export const ecpSandboxFeature = 'sandbox-host-commands'
 /**
  * The daemon starts a committed run only after Kody confirms it heard the
  * daemon was ready (`run.commit` with `startAck`, then `run.ready`, then
@@ -291,6 +293,8 @@ export type EcpRunRequestBody = {
 	 * local network destinations Kody says they were granted.
 	 */
 	sharedRun?: boolean
+	/** Server opt-in for a non-personal run on a sandbox-aware daemon. */
+	sandboxHostCommands?: boolean
 }
 
 export type EcpRunResultBody = {

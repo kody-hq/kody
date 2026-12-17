@@ -8,6 +8,7 @@ import {
 	type PublishRouteVia,
 } from './publish-routing.ts'
 
+import { buildProvidersEnabled } from './flag.ts'
 type DurablePublishCloudRouting = {
 	via: PublishRouteVia | 'no_actor' | 'no_source'
 	fellBackToCloud: boolean
@@ -16,6 +17,7 @@ type DurablePublishCloudRouting = {
 }
 
 export type DurablePublishBuildRoute =
+	| { kind: 'provider'; buildId: string }
 	| { kind: 'context'; buildId: string; contextName: string }
 	| ({ kind: 'cloud' } & DurablePublishCloudRouting)
 
@@ -70,6 +72,26 @@ export async function routeDurablePublishBuild(input: {
 			reason: 'no_source',
 			attempts: [],
 		}
+	}
+	if (
+		!input.requestedContext &&
+		source.source_root === '/' &&
+		source.manifest_path === 'package.json' &&
+		request.org.id === input.ownerUserId &&
+		(await buildProvidersEnabled(
+			input.env.APP_DB,
+			actor.userId,
+			request.org.id,
+		))
+	) {
+		const { dispatchProvider } = await import('./provider-dispatch.ts')
+		const provider = await dispatchProvider({
+			...input,
+			baseUrl: input.callerContext.baseUrl,
+			request,
+			repoId: source.repo_id,
+		})
+		if (provider) return provider
 	}
 	const route = await decidePublishRoute({
 		requestedContext: input.requestedContext,

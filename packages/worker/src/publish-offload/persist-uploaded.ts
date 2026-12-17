@@ -1,4 +1,12 @@
 import {
+	assetBuildDirectory,
+	assertGeneratedAssetPath,
+	maxGeneratedAssetBytes,
+} from '@kody-internal/shared/publish-assets.ts'
+import { bytesToSnapshotString } from '#universal/package-file-media.ts'
+import { buildProvidersEnabled } from './flag.ts'
+import { sha256Hex } from './module-hashes.ts'
+import {
 	publishedPackageArtifactBuildKey,
 	type PublishedPackageArtifactBuildTarget,
 } from '#worker/package-runtime/package-artifact-targets.ts'
@@ -66,7 +74,7 @@ function uploadedTargetBytes(target: PublishBuildTargetEntry) {
 	)
 }
 
-async function readModule(input: {
+async function readBlob(input: {
 	bucket: R2Bucket
 	buildId: string
 	entry: PublishBuildModuleEntry
@@ -102,6 +110,10 @@ async function readModule(input: {
 		joined.set(part, offset)
 		offset += part.byteLength
 	}
+	return joined
+}
+async function readModule(input: Parameters<typeof readBlob>[0]) {
+	const joined = await readBlob(input)
 	// Mirrors workerLoaderModuleBytes: `<kind>\0<content>`.
 	const separator = joined.indexOf(0)
 	if (separator < 0) {
@@ -512,4 +524,74 @@ export async function persistUploadedPublishBuildTargets(input: {
 		}
 		throw error
 	}
+}
+
+// Attach public output before normal publish checks and snapshot storage.
+// The later manifest check compares the builder's entire tree against this one.
+export async function addUploadedAssets(
+	input: Parameters<typeof loadSealedUpload>[0] & {
+		files: Record<string, string>
+	},
+) {
+	const manifest = input.files['package.json']
+	if (!manifest) return
+	const directory = assetBuildDirectory(manifest)
+	if (!directory) return
+	const { row, document } = await loadSealedUpload(input)
+	if (
+		(row.origin !== 'context' && row.origin !== 'provider') ||
+		!(await buildProvidersEnabled(
+			input.env.APP_DB,
+			row.requester_user_id,
+			row.org_id,
+		)) ||
+		(row.status !== 'sealed' && row.status !== 'committed') ||
+		!document.assets?.length
+	) {
+		throw new PublishBuildVerificationError(
+			'Publish this package on a build context that supports kody:build-assets.',
+		)
+	}
+	if (
+		Object.keys(input.files).some(
+			(path) => path === directory || path.startsWith(directory + '/'),
+		)
+	) {
+		throw new PublishBuildVerificationError(
+			'The generated assets directory must be empty in Git.',
+		)
+	}
+	const generated: Record<string, string> = {}
+	let total = 0
+	for (const entry of document.assets) {
+		assertGeneratedAssetPath(directory, entry.path)
+		total += entry.size
+		if (
+			total > maxGeneratedAssetBytes ||
+			Object.hasOwn(generated, entry.path)
+		) {
+			throw new PublishBuildVerificationError(
+				'Generated assets exceed 16 MiB or repeat a path.',
+			)
+		}
+		const bytes = await readBlob({
+			bucket: input.env.REPO_SESSION_BLOBS,
+			buildId: input.buildId,
+			entry,
+		})
+		if (
+			bytes.length !== entry.size ||
+			(await sha256Hex(bytes)) !== entry.sha256
+		) {
+			throw new PublishBuildVerificationError(
+				'Generated asset does not match its upload.',
+			)
+		}
+		generated[entry.path] = bytesToSnapshotString(bytes, entry.path)
+	}
+	await verifySourceManifest({
+		serverFiles: { ...input.files, ...generated },
+		claimed: document.files,
+	})
+	Object.assign(input.files, generated)
 }

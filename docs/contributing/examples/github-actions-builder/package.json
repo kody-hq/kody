@@ -1,0 +1,21 @@
+{
+  "name": "@your-org/github-builder",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./buildProvider": "./dispatch.js"
+  },
+  "kody": {
+    "id": "github-builder",
+    "description": "Start the approved site build in a private GitHub repository.",
+    "buildProvider": {
+      "id": "github-actions"
+    },
+    "credentials": {
+      "dispatch": {
+        "kind": "secret",
+        "description": "Actions write access for the private builder repository on api.github.com."
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { maxGeneratedAssets } from '@kody-internal/shared/publish-assets.ts'
 import { z } from 'zod'
 import { publishOffloadLimits } from './policy.ts'
 import type { PublishBuildDocument } from './types.ts'
@@ -46,6 +47,11 @@ export const publishBuildDocumentSchema = z.object({
 	builderVersion: z.number().int(),
 	commit: z.string(),
 	files: z.array(fileEntry),
+	assets: z
+		.array(moduleEntry.safeExtend({ path: z.string().min(1) }))
+		.min(1)
+		.max(maxGeneratedAssets)
+		.optional(),
 	targets: z.array(targetEntry),
 	buildMs: z.number().optional(),
 }) satisfies z.ZodType<PublishBuildDocument>

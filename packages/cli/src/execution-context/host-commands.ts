@@ -14,7 +14,16 @@ import {
 	windowsShellLaunch,
 	type WindowsShell,
 } from './windows-command.ts'
-import { credentialDenylist, isDeniedPath } from './fs-access.js'
+import {
+	availableSandbox,
+	sandboxLaunch,
+	SandboxError,
+	sandboxUnavailableMessage,
+	type SandboxDeclaration,
+	type SandboxedLaunch,
+	type SandboxKind,
+} from './command-sandbox.js'
+import { credentialDenylist, isDeniedPath, isWithin } from './fs-access.js'
 import {
 	MachineCapabilityError,
 	resolveMachineCommand,
@@ -36,6 +45,8 @@ type HostCommandsDenialCode =
 	| 'not_found'
 	| 'machine_capability_off'
 	| 'machine_command_args_refused'
+	| 'sandbox_unavailable'
+	| 'sandbox_invalid'
 
 class HostCommandError extends Error {
 	constructor(
@@ -96,6 +107,8 @@ type HostCommandAuthorize = (
 				/** Set for a named command, with the caller's arguments. */
 				capability?: string
 				args?: Array<string>
+				/** For a run that must be sandboxed: which sandbox, or `off` (the operator's `sandbox: false`). */
+				sandbox?: SandboxKind | 'off'
 		  }
 		| { lifecycle: HostCommandLifecycle; capability?: string },
 ) => Promise<void>
@@ -128,6 +141,14 @@ export type HostCommandRunContext = {
 	 * the named commands Kody says it was granted, never the shell.
 	 */
 	namedOnly?: boolean
+	/**
+	 * `required` for a run that is not the operator's own personal work (ADR
+	 * 0108): its commands run in the OS sandbox. Absent runs them as the
+	 * daemon user, unsandboxed.
+	 */
+	sandbox?: 'required'
+	/** The run's writable host folders (real paths); a sandboxed shell command may write its cwd only inside one. */
+	writableFolders?: () => ReadonlyArray<string>
 }
 
 const hostCommandLimits = {
@@ -219,6 +240,7 @@ type Job = {
 	cwd: string
 	/** The named command this job runs, if it is one. */
 	capability?: string
+	sandbox?: SandboxKind | 'off'
 	child: ChildProcess
 	pid: number | undefined
 	startedAt: number
@@ -239,6 +261,14 @@ type PreparedCommand = {
 	/** What Kody and the run see as the cwd. Empty for a named command, whose cwd stays on the machine. */
 	shownCwd: string
 	named?: { capability: string; args: Array<string> }
+	/** The named command's sandbox declaration (`false`: the operator turned it off). */
+	sandboxDeclaration?: SandboxDeclaration | false
+	/** Absolute paths in the named command's `exec`, never writable from its sandbox. */
+	programPaths?: Array<string>
+	/** The run's own variables (shell commands). */
+	extraEnv: Record<string, string>
+	/** The run named a cwd (shell commands); a sandboxed one without runs in its temp folder. */
+	cwdGiven: boolean
 	env: NodeJS.ProcessEnv
 	envKeys: Array<string>
 	stdin: string | undefined
@@ -247,6 +277,12 @@ type PreparedCommand = {
 	file: string
 	argv: Array<string>
 	verbatim: boolean
+}
+
+type SandboxedCommand = {
+	prepared: PreparedCommand
+	sandbox?: SandboxKind | 'off'
+	launch?: SandboxedLaunch
 }
 
 function newCommandId() {
@@ -338,6 +374,10 @@ export type HostCommandsOptions = {
 	deniedPaths?: ReadonlyArray<string>
 	/** Looks up a named command in this machine's local policy. */
 	namedCommand?: (name: string) => Promise<MachineCommandDefinition | undefined>
+	/** The daemon log: sandbox decisions land here. */
+	log?: (line: string) => void
+	/** Overrides sandbox detection (tests). */
+	sandbox?: { kind: SandboxKind; program: string } | null
 }
 
 const namedCommandFields = new Set([
@@ -385,9 +425,13 @@ export class HostCommands {
 	readonly #platform: NodeJS.Platform
 	readonly #deniedPaths: ReadonlyArray<string>
 	readonly #namedCommand: HostCommandsOptions['namedCommand']
+	readonly #log: (line: string) => void
+	readonly #sandbox: HostCommandsOptions['sandbox']
 
 	constructor(options: HostCommandsOptions = {}) {
 		this.#namedCommand = options.namedCommand
+		this.#log = options.log ?? (() => {})
+		this.#sandbox = options.sandbox
 		this.#localEnabled = options.localEnabled === true
 		this.#platform = options.platform ?? process.platform
 		this.#deniedPaths = options.deniedPaths ?? credentialDenylist()
@@ -615,6 +659,12 @@ export class HostCommands {
 			cwd,
 			shownCwd: '',
 			named: { capability: name, args: callerArgs },
+			...(definition.sandbox !== undefined
+				? { sandboxDeclaration: definition.sandbox }
+				: {}),
+			programPaths: definition.exec.filter((part) => isAbsolute(part)),
+			extraEnv: {},
+			cwdGiven: true,
 			env,
 			envKeys: [],
 			stdin: undefined,
@@ -776,6 +826,8 @@ export class HostCommands {
 			display,
 			cwd,
 			shownCwd: cwd,
+			extraEnv,
+			cwdGiven: spec.cwd !== undefined,
 			env,
 			envKeys: Object.keys(extraEnv).sort(),
 			stdin: spec.stdin,
@@ -784,6 +836,79 @@ export class HostCommands {
 			file: launch.file,
 			argv: launch.argv,
 			verbatim: launch.verbatim,
+		}
+	}
+
+	/**
+	 * Wraps the launch in the OS sandbox when the run must be sandboxed (ADR
+	 * 0108). Refuses, before Kody is asked, when the machine has no sandbox.
+	 */
+	async #applySandbox(
+		prepared: PreparedCommand,
+		run: HostCommandRunContext,
+	): Promise<SandboxedCommand> {
+		if (run.sandbox !== 'required') return { prepared }
+		if (prepared.sandboxDeclaration === false) {
+			this.#log(
+				`Command "${prepared.named?.capability}" runs unsandboxed for run ${run.runId}, which is not your personal work: its definition sets "sandbox": false.`,
+			)
+			return { prepared, sandbox: 'off' }
+		}
+		const sandbox =
+			this.#sandbox === undefined
+				? availableSandbox(this.#platform)
+				: this.#sandbox
+		if (!sandbox) {
+			throw new HostCommandError(
+				'sandbox_unavailable',
+				sandboxUnavailableMessage(this.#platform),
+			)
+		}
+		const cwd = prepared.cwdGiven ? prepared.cwd : null
+		let cwdWritable = true
+		if (!prepared.named && cwd !== null) {
+			// A run's shell may write its cwd only inside a host folder it may write.
+			const realCwd = await realpath(cwd).catch(() => cwd)
+			cwdWritable = (run.writableFolders?.() ?? []).some((root) =>
+				isWithin(realCwd, root, this.#platform),
+			)
+		}
+		let launch: SandboxedLaunch
+		try {
+			launch = await sandboxLaunch({
+				declaration: prepared.sandboxDeclaration || {},
+				file: prepared.file,
+				argv: prepared.argv,
+				cwd,
+				cwdWritable,
+				baseEnv: prepared.env,
+				extraEnv: prepared.extraEnv,
+				...(prepared.programPaths
+					? { programPaths: prepared.programPaths }
+					: {}),
+				platform: this.#platform,
+				sandbox,
+				what: prepared.named
+					? `Command "${prepared.named.capability}"`
+					: 'This command',
+			})
+		} catch (error) {
+			if (error instanceof SandboxError) {
+				throw new HostCommandError(error.code, error.message)
+			}
+			throw error
+		}
+		return {
+			prepared: {
+				...prepared,
+				file: launch.file,
+				argv: launch.argv,
+				env: launch.env,
+				cwd: launch.cwd,
+				shownCwd: prepared.named ? prepared.shownCwd : launch.cwd,
+			},
+			sandbox: launch.kind,
+			launch,
 		}
 	}
 
@@ -819,17 +944,27 @@ export class HostCommands {
 	}
 
 	async run(raw: unknown, run: HostCommandRunContext) {
-		const prepared = await this.#prepare(raw, false)
+		const sandboxed = await this.#applySandbox(
+			await this.#prepare(raw, false),
+			run,
+		)
+		const { prepared } = sandboxed
 		const commandId = newCommandId()
-		await run.authorize({
-			commandId,
-			command: prepared.display,
-			cwd: prepared.shownCwd,
-			envKeys: prepared.envKeys,
-			background: false,
-			...prepared.named,
-		})
-		if (!prepared.named) this.assertAvailable()
+		try {
+			await run.authorize({
+				commandId,
+				command: prepared.display,
+				cwd: prepared.shownCwd,
+				envKeys: prepared.envKeys,
+				background: false,
+				...prepared.named,
+				...(sandboxed.sandbox ? { sandbox: sandboxed.sandbox } : {}),
+			})
+			if (!prepared.named) this.assertAvailable()
+		} catch (error) {
+			await sandboxed.launch?.dispose()
+			throw error
+		}
 		const startedAt = Date.now()
 		const stdout = new OutputBuffer(prepared.maxOutputBytes)
 		const stderr = new OutputBuffer(prepared.maxOutputBytes)
@@ -863,6 +998,7 @@ export class HostCommands {
 		})
 		const outcome = stoppedOutcome(exited, ended.reason !== 'exited')
 		clearTimeout(timer)
+		await this.#disposeSandbox(sandboxed.launch, stderr)
 		this.#foreground.delete(child)
 		run.signal.removeEventListener('abort', onAbort)
 		if (outcome.error) ended.reason = 'spawn_failed'
@@ -894,6 +1030,25 @@ export class HostCommands {
 			stdoutTruncated: stdout.dropped > 0,
 			stderrTruncated: stderr.dropped > 0,
 			durationMs,
+			...(sandboxed.sandbox ? { sandbox: sandboxed.sandbox } : {}),
+		}
+	}
+
+	/** Ends the command's sandbox and notes refused hosts in its stderr. */
+	async #disposeSandbox(
+		launch: SandboxedLaunch | undefined,
+		stderr: OutputBuffer,
+	) {
+		if (!launch) return
+		const { refusedHosts } = await launch
+			.dispose()
+			.catch(() => ({ refusedHosts: [] as Array<string> }))
+		if (refusedHosts.length > 0) {
+			stderr.write(
+				Buffer.from(
+					`\n[kody sandbox] refused network access to ${refusedHosts.join(', ')}. The machine's operator allows hosts in the command's "sandbox.network".\n`,
+				),
+			)
 		}
 	}
 
@@ -913,10 +1068,12 @@ export class HostCommands {
 		}
 		this.#pendingStarts++
 		let prepared: PreparedCommand
+		let sandboxed: SandboxedCommand | undefined
 		let commandId: string
 		let child: ChildProcess
 		try {
-			prepared = await this.#prepare(raw, true)
+			sandboxed = await this.#applySandbox(await this.#prepare(raw, true), run)
+			prepared = sandboxed.prepared
 			commandId = newCommandId()
 			await run.authorize({
 				commandId,
@@ -925,12 +1082,17 @@ export class HostCommands {
 				envKeys: prepared.envKeys,
 				background: true,
 				...prepared.named,
+				...(sandboxed.sandbox ? { sandbox: sandboxed.sandbox } : {}),
 			})
 			if (!prepared.named) this.assertAvailable()
 			child = this.#spawn(prepared)
+		} catch (error) {
+			await sandboxed?.launch?.dispose()
+			throw error
 		} finally {
 			this.#pendingStarts--
 		}
+		const launch = sandboxed.launch
 		const job: Job = {
 			id: commandId,
 			runId: run.runId,
@@ -938,6 +1100,7 @@ export class HostCommands {
 			command: prepared.display,
 			cwd: prepared.shownCwd,
 			...(prepared.named ? { capability: prepared.named.capability } : {}),
+			...(sandboxed.sandbox ? { sandbox: sandboxed.sandbox } : {}),
 			child,
 			pid: child.pid,
 			startedAt: Date.now(),
@@ -1005,8 +1168,12 @@ export class HostCommands {
 				})
 				resolve()
 			}
-			child.once('error', (error) => finish(null, null, error.message))
-			child.once('close', (code, signal) => finish(code, signal))
+			const settled = (then: () => void) =>
+				void this.#disposeSandbox(launch, job.stderr).then(then)
+			child.once('error', (error) =>
+				settled(() => finish(null, null, error.message)),
+			)
+			child.once('close', (code, signal) => settled(() => finish(code, signal)))
 		})
 		this.#jobs.set(commandId, job)
 		return {
@@ -1049,6 +1216,7 @@ export class HostCommands {
 			stdoutBytes: job.stdout.total,
 			stderrBytes: job.stderr.total,
 			...(job.capability ? { capability: job.capability } : {}),
+			...(job.sandbox ? { sandbox: job.sandbox } : {}),
 			...(job.error && job.state === 'failed' ? { error: job.error } : {}),
 		}
 	}

@@ -4,10 +4,16 @@ import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
 	decidePublishRoute: vi.fn(),
+	enabled: vi.fn(async () => false),
+	provider: vi.fn(),
 	publishRouteDeps: vi.fn((input: unknown) => input),
 	getEntitySourceByIdForUser: vi.fn(),
 }))
 
+vi.mock('./flag.ts', () => ({ buildProvidersEnabled: mockModule.enabled }))
+vi.mock('./provider-dispatch.ts', () => ({
+	dispatchProvider: mockModule.provider,
+}))
 vi.mock('./publish-routing.ts', () => ({
 	decidePublishRoute: (...args: Array<unknown>) =>
 		mockModule.decidePublishRoute(...args),
@@ -134,4 +140,23 @@ test('a routing refusal reaches the run', async () => {
 	await expect(route({ requestedContext: 'laptop' })).rejects.toThrow(
 		'that context is not available',
 	)
+})
+
+test('only opted-in publishes reach the provider and explicit context selection wins', async () => {
+	reset()
+	mockModule.provider.mockResolvedValue({ kind: 'provider', buildId: 'pb_1' })
+	mockModule.enabled.mockResolvedValueOnce(true)
+	expect(await route({ requestedContext: null })).toEqual({
+		kind: 'provider',
+		buildId: 'pb_1',
+	})
+	expect(mockModule.decidePublishRoute).not.toHaveBeenCalled()
+	mockModule.decidePublishRoute.mockResolvedValue({
+		kind: 'context',
+		buildId: 'local',
+		contextName: 'mac',
+	})
+	await route({ requestedContext: 'mac' })
+	await route({ requestedContext: null })
+	expect(mockModule.provider).toHaveBeenCalledOnce()
 })

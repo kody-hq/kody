@@ -120,8 +120,10 @@ import {
 	hasPublishedRuntimeArtifacts,
 	loadPublishedSourceManifestSnapshot,
 	loadPublishedSourceSnapshot,
+	publishedSourceSnapshotFilesMatch,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
 	loadStagedTransferPackages,
@@ -3547,6 +3549,42 @@ class RepoSessionBase extends DurableObject<Env> {
 		const collected = await publishClone.collectFiles({
 			sourceRoot: request.source.source_root,
 		})
+		const manifest = collected.files['package.json']
+		if (
+			request.source.entity_kind === 'package' &&
+			request.source.manifest_path === 'package.json' &&
+			request.source.source_root === '/' &&
+			manifest &&
+			assetBuildDirectory(manifest)
+		) {
+			if (!request.uploadedBuildId)
+				throw new McpCallerError(
+					'Publish this package with --build context to generate its static assets.',
+				)
+			const { addUploadedAssets } =
+				await import('#worker/publish-offload/persist-uploaded.ts')
+			await addUploadedAssets({
+				env: this.env,
+				source: request.source,
+				publishedCommit: request.commit,
+				buildId: request.uploadedBuildId,
+				files: collected.files,
+			})
+			if (request.source.published_commit === request.commit) {
+				const existing = await loadPublishedSourceSnapshot({
+					env: this.env,
+					userId: request.source.user_id,
+					source: request.source,
+				})
+				if (
+					existing &&
+					!publishedSourceSnapshotFilesMatch(existing, collected.files)
+				)
+					throw new McpCallerError(
+						'This commit already has different published files. Push a new commit before changing the site.',
+					)
+			}
+		}
 		const tree: PublishWorkTree = {
 			files: collected.files,
 			kodyIgnoredDeclarationFiles: publishWorkIgnoredDeclarationFiles(
@@ -5690,6 +5728,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			userId: input.userId,
 			source,
 			commit: input.newCommit,
+			...(input.uploadedBuildId
+				? { uploadedBuildId: input.uploadedBuildId }
+				: {}),
 			...(input.branch ? { branch: input.branch } : {}),
 			expectedHead: input.expectedHead,
 			previousCommit: source.published_commit,

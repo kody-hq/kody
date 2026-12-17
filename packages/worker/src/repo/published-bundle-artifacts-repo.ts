@@ -27,10 +27,17 @@ export type PublishedBundleArtifactRecord = {
 }
 
 /** Kody cloud, the publisher's CLI, or one of their execution contexts. */
-export type PublishedBundleArtifactBuiltIn = 'cloud' | 'cli' | 'context'
+export type PublishedBundleArtifactBuiltIn =
+	| 'cloud'
+	| 'cli'
+	| 'context'
+	| 'provider'
 
 function toBuiltIn(value: unknown): PublishedBundleArtifactBuiltIn | null {
-	return value === 'cloud' || value === 'cli' || value === 'context'
+	return value === 'cloud' ||
+		value === 'cli' ||
+		value === 'context' ||
+		value === 'provider'
 		? value
 		: null
 }

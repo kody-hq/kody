@@ -2669,7 +2669,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			routed &&
 			typeof routed === 'object' &&
 			'kind' in routed &&
-			routed.kind === 'context' &&
+			(routed.kind === 'context' || routed.kind === 'provider') &&
 			typeof routed.buildId === 'string'
 		) {
 			return {

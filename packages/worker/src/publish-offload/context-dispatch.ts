@@ -16,6 +16,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { resolveArtifactSourceRepo } from '#worker/repo/artifacts.ts'
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
+import { buildProvidersEnabled } from './flag.ts'
 import { createPublishBuildPlan } from './build-plan.ts'
 import {
 	publishBuildCloneTokenTtlSeconds,
@@ -139,9 +140,23 @@ export async function dispatchContextPublishBuild(input: {
 			commit: input.commit,
 			builderVersion: publishBuilderVersion,
 			...(builderDigest ? { builderDigest } : {}),
-			plan: await (plan ??= readManifest().then((bytes) =>
-				createPublishBuildPlan({ manifestPath: input.manifestPath, bytes }),
-			)),
+			plan: await (plan ??= readManifest().then(async (bytes) => {
+				const derived = await createPublishBuildPlan({
+					manifestPath: input.manifestPath,
+					bytes,
+				})
+				if (
+					derived.assetDirectory &&
+					(!input.request.actor ||
+						!(await buildProvidersEnabled(
+							input.env.APP_DB,
+							input.request.actor.userId,
+							input.request.org.id,
+						)))
+				)
+					throw new McpCallerError('Static asset builds are disabled.')
+				return derived
+			})),
 			sourceRoot: input.sourceRoot,
 			manifestPath: input.manifestPath,
 			clone: {

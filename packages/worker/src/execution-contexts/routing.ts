@@ -1,3 +1,4 @@
+import { buildProvidersEnabled } from '#worker/publish-offload/flag.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
@@ -9,6 +10,7 @@ import {
 	type EcpRunRequestBody,
 	sha256Base64Url,
 	ecpDefaultGrant,
+	ecpSandboxFeature,
 	ecpHostOperatorOnlyFeature,
 	ecpLostAfterDeadlineMs,
 	ecpTypeScriptSourceFeature,
@@ -26,6 +28,7 @@ import {
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadJavaScriptParser } from '#worker/codemode-normalize-load.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type {
@@ -768,6 +771,26 @@ export async function routeExecute(input: {
 				? { enablementId: input.request.enablementId }
 				: {}),
 		}
+		const sandboxHostCommands =
+			!input.publishBuild &&
+			grant.commands?.enabled === true &&
+			(await buildProvidersEnabled(
+				db,
+				row.operator_user_id,
+				input.request.orgId,
+			)) &&
+			(sharedRun ||
+				(await loadPersonalOrgIdForPerson(
+					db,
+					row.operator_user_id as PersonId,
+				)) !== input.request.orgId)
+		if (
+			sandboxHostCommands &&
+			!(parseCapabilities(row).features ?? []).includes(ecpSandboxFeature)
+		) {
+			skip('sandbox_daemon_outdated')
+			continue
+		}
 		const request: EcpRunRequestBody = {
 			runId: input.runId,
 			deadline,
@@ -803,6 +826,7 @@ export async function routeExecute(input: {
 			grantVersion: row.grant_version,
 			apiUrl: input.apiUrl,
 			...(lease.sharedRun ? { sharedRun: true } : {}),
+			...(sandboxHostCommands ? { sandboxHostCommands: true } : {}),
 		}
 		const stub = sessionStub(input.env, row.id)
 		if (input.runRecord) {
@@ -1074,6 +1098,8 @@ const contextReasonText: Record<string, string> = {
 		"no_local_fs: its server grant lists host folders, but the machine's local policy allows none of them; the machine owner can allow one there with `kody context policy allow <folder>`",
 	no_lan:
 		'no_lan: its server grant does not allow the local network (grant.egress is not public-and-lan); someone with Contribute or Manage on it can turn it on with `kody context grant lan on --context {name}`',
+	sandbox_daemon_outdated:
+		'Update this daemon to support sandboxed team commands.',
 	fs_operator_only:
 		"fs_operator_only: host folders are only for the operator's own runs",
 	fs_daemon_outdated:

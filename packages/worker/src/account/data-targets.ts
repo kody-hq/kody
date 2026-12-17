@@ -447,6 +447,18 @@ export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [
 		table: 'execution_context_notices',
 		columns: ['subject_user_id'],
 	},
+	{
+		kind: 'user_columns',
+		table: 'build_provider_bindings',
+		columns: ['org_id'],
+	},
+	{
+		kind: 'replace_user_column',
+		table: 'build_provider_bindings',
+		matchColumn: 'approved_by_user_id',
+		setColumn: 'approved_by_user_id',
+		value: 'deleted-user',
+	},
 	// Publish builds (publish-offload): short-lived upload jobs for a package
 	// the person owns or published. Their R2 chunks expire with the build.
 	...(['owner_user_id', 'requester_user_id'] as const).map(
@@ -1572,6 +1584,7 @@ export const accountExportRedactedColumnsByTable: Readonly<
 export const accountExportForeignUserIdColumnsByTable: Readonly<
 	Record<string, ReadonlyArray<string>>
 > = {
+	build_provider_bindings: ['approved_by_user_id'],
 	community_activity_events: ['actor_user_id'],
 	durable_object_duration_daily: ['actor_user_id'],
 	usage_attribution_daily: ['actor_user_id'],

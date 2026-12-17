@@ -52,6 +52,10 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 ## Steering list
 
+- [0108: Host commands from runs that are not the operator's personal work run in an OS sandbox](./0108-host-commands-sandboxed-unless-personal.md)
+  Seatbelt or bubblewrap, no VM; `sandboxHostCommands` from Kody; operator-owned
+  `sandbox` per named command, `false` logged and audited
+
 - [0107: Hosted package preview trust boundaries](./0107-hosted-package-preview-trust-boundaries.md)
 
 - [0106: Post-quantum cryptography audit and migration plan](./0106-post-quantum-crypto-audit.md)

@@ -1168,3 +1168,139 @@ test('postPublishBuilderRequest streams NDJSON targets with binary Wasm bytes an
 		await new Promise<void>((resolve) => server.close(() => resolve()))
 	}
 })
+
+test(
+	'context builds upload generated assets without credentials or a Git change',
+	{ skip: process.platform !== 'darwin' },
+	async (t) => {
+		const { dir, commit } = repo({
+			'package.json': JSON.stringify({
+				name: '@probe/site',
+				version: '1.0.0',
+				scripts: { 'kody:build-assets': 'node build.cjs' },
+				kody: {
+					id: 'site',
+					description: 'Static site.',
+					app: { entry: './app.ts', assets: './dist' },
+				},
+			}),
+			'package-lock.json': JSON.stringify({
+				name: 'site',
+				version: '1.0.0',
+				lockfileVersion: 3,
+				packages: { '': { name: 'site', version: '1.0.0' } },
+			}),
+			'app.ts': 'export default {fetch(){return new Response("ok")}}',
+			'build.cjs': `const fs=require('node:fs')
+ if(process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID || process.env.KODY_SANDBOX!=='seatbelt') throw Error('unsafe environment')
+ fs.mkdirSync('dist')
+ fs.writeFileSync('dist/index.html','hello')`,
+		})
+		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+		t.after(() => {
+			rmSync(dir, { recursive: true, force: true })
+			if (previous === undefined)
+				delete process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+			else process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = previous
+		})
+		const server = fakeServer()
+		const manifest = readFileSync(join(dir, 'package.json'), 'utf8')
+		const build = () =>
+			runContextPublishBuild({
+				source: {
+					kind: 'publish-build',
+					packageName: '@probe/site',
+					buildId: 'pb_1',
+					packageId: 'pkg-1',
+					commit,
+					builderVersion: publishBuilderVersion,
+					clone: { remote: dir, token: 'synthetic-clone', expiresAt: '' },
+					upload: { path: '/v1/publish-builds/pb_1', ticket: 'kpb_ticket' },
+					plan: {
+						assetDirectory: 'dist',
+						manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+						rootManifest: JSON.parse(manifest),
+						artifactTargets: [
+							{ kind: 'app', bundleKind: 'app', entryPoint: 'app.ts' },
+						],
+						typecheckTargets: [],
+					},
+				},
+				userId: 'user',
+				apiUrl: 'https://kody.test',
+				fetchFn: server.fetchFn,
+				loadBuilder: () => loadPublishBuilder(),
+			})
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'different'
+		await assert.rejects(build, /context operator/)
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'pkg-1'
+		await build()
+		const sha = createHash('sha256').update('hello').digest('hex')
+		assert.deepEqual(server.sealed()?.assets, [
+			{ path: 'dist/index.html', sha256: sha, size: 5, chunks: [sha] },
+		])
+		assert.equal(server.chunks.get(sha)?.toString(), 'hello')
+		assert.equal(git(dir, 'status', '--porcelain'), '')
+	},
+)
+
+test('external CI uploads only the declared output for the requested commit', async (t) => {
+	const { uploadProviderBuild } = await import('../src/provider-upload.js')
+	const { mkdirSync, symlinkSync } = await import('node:fs')
+	const { dir, commit } = repo({
+		'package.json': JSON.stringify({
+			name: '@probe/site',
+			version: '1.0.0',
+			scripts: { 'kody:build-assets': 'vite build' },
+			kody: {
+				id: 'site',
+				description: 'Static site.',
+				app: { entry: './app.ts', assets: './dist' },
+			},
+		}),
+		'app.ts': 'export default {fetch(){return new Response("ok")}}',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	mkdirSync(join(dir, 'dist'))
+	writeFileSync(join(dir, 'dist/index.html'), 'hello')
+	const job = {
+		commit,
+		buildId: 'pb_' + 'a'.repeat(24),
+		ticket: 'kpb_ticket',
+		packageId: 'pkg-1',
+		builderVersion: publishBuilderVersion,
+		assetDirectory: 'dist',
+		expiresAt: new Date(Date.now() + 60000).toISOString(),
+	}
+	const server = fakeServer()
+	const upload = (patch: Record<string, unknown>) =>
+		uploadProviderBuild({
+			job: { ...job, ...patch },
+			dir,
+			apiUrl: 'https://kody.test',
+			fetchFn: async (url, init) =>
+				url instanceof URL
+					? new Response(null, { status: 404 })
+					: server.fetchFn(url, init),
+		})
+	await assert.rejects(
+		upload({ commit: 'f'.repeat(40) }),
+		/requested build commit/,
+	)
+	await assert.rejects(upload({ assetDirectory: '..' }), /committed manifest/)
+	assert.equal(server.sealed(), null)
+	await upload({})
+	assert.equal(server.sealed()?.commit, commit)
+	assert.deepEqual(server.sealed()?.assets, [
+		{
+			path: 'dist/index.html',
+			size: 5,
+			sha256: createHash('sha256').update('hello').digest('hex'),
+			chunks: [createHash('sha256').update('hello').digest('hex')],
+		},
+	])
+	if (process.platform !== 'win32') {
+		symlinkSync('../package.json', join(dir, 'dist/link'))
+		await assert.rejects(upload({}), /regular build files/)
+	}
+})

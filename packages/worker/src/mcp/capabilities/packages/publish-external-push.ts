@@ -194,7 +194,7 @@ const externalPublishRetryDelaysMs = [100, 500] as const
 
 const publishBuildOriginSchema = z
 	.object({
-		origin: z.enum(['cloud', 'cli', 'context']),
+		origin: z.enum(['cloud', 'cli', 'context', 'provider']),
 		context_name: z.string().nullable(),
 		fell_back_to_cloud: z.boolean().optional(),
 		fallback_reason: z.string().nullable().optional(),

@@ -136,6 +136,76 @@ uploaded chunks; rerunning the command makes a new build.
 `git` (`kody daemon update` if too old;
 [routing](../../packages/worker/src/execution-contexts/routing.ts)).
 
+### Build static files on a Mac
+
+Enable `build-providers`, `publish-offload` and `execution-contexts` for the
+publisher. The new flag starts off. Enabling it for a machine operator also
+[sandboxes non-personal host commands](./execution-contexts.md#sandbox-a-named-command).
+Check existing commands that use personal logins before enabling it.
+
+For an app with a root `package.json`, add a `kody:build-assets` script and
+point `kody.app.assets` at its output folder. For example, add these fields to
+the existing manifest.
+
+```json
+{
+	"scripts": { "kody:build-assets": "vite build" },
+	"kody": { "app": { "entry": "./app.ts", "assets": "./dist" } }
+}
+```
+
+Commit the app entry, build inputs and either `package-lock.json` or
+`pnpm-lock.yaml`. Keep `dist/` in `.gitignore` and out of `.kodyignore`. The Mac
+operator must set `KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID` in the daemon
+environment to the package ID. Install npm or pnpm alongside Node. Push the
+source and run `kody package publish @you/site --build context`.
+
+The daemon installs locked dependencies and runs the script in a fresh macOS
+sandbox. Only the npm registry is reachable through the proxy. The daemon keeps
+the clone and upload keys outside the sandbox. It uploads the public files with
+the app bundle. Kody checks them and saves them with the published version.
+Changing the output requires a new source commit.
+
+The build has eight minutes and can return up to 1,024 regular files totaling 16
+MiB. Links, hidden files other than paths under `.well-known/`, and files
+outside the assets directory cannot be published by the script. Keep server code
+in Git. Builds that need localhost for prerendering or a separate Kody Files
+upload aren't supported by this step.
+
+### Use a package as a builder
+
+An owner can choose an external builder for apps that declare
+`kody:build-assets`. Enable `build-providers` for the owner and publisher, and
+`publish-offload` for the publisher. External builders need their own checkout
+of the same Git commit. They do not need a Kody daemon.
+
+1. Publish a package that declares `kody.buildProvider.id` and exports
+   `./buildProvider`. Give the publisher permission to run it. Review its code
+   and credentials. It can supply the files that go live.
+2. As an owner, call `buildProviderBind` with `provider_package_id` and the
+   exact published `provider_commit`. Set `target_package_id` to limit it to one
+   app. Omit the target to set the org default. Publishing a provider alone
+   grants nothing. Review and bind again after changing its code.
+3. Push the app source and run `kody package publish @you/site`. An explicit
+   context or a context in the app's publish settings takes precedence. An app
+   binding wins over the org default. A failed provider stops the publish.
+4. Use `buildProviderList` to inspect bindings. Call `buildProviderUnbind` with
+   the target to restore the org default, or without it to remove the default.
+
+Kody calls the provider's default export with `buildId`, `packageId`,
+`packageName`, `commit`, `assetDirectory`, `builderVersion`, optional
+`builderDigest`, `ticket` and `expiresAt`. Start the job and return
+`{ accepted: true }` within 30 seconds. Kody waits up to ten minutes for the
+upload. Keep the ticket out of logs, workflow inputs and build scripts. It
+authorizes one upload for this publish. Kody still verifies the commit and
+publishes under the original caller's permissions.
+
+Build the site in one job. In a separate job check out the same commit, restore
+the generated folder and pipe the original request as JSON to
+`kody package upload-build`. The CLI reads the committed source and only the
+declared public output directory. The same file and size limits apply. See the
+[GitHub Actions example](../contributing/examples/github-actions-builder/README.md).
+
 ### What the daemon receives
 
 The pushed commit, a read-only repo token (about five minutes), an upload ticket

@@ -725,3 +725,22 @@ test('uploaded Wasm is refused off its content address, malformed, or with share
 		).rejects.toThrow(message)
 	}
 })
+
+test('a context plan requests only the static directory in the committed manifest', async () => {
+	const plan = await createPublishBuildPlan({
+		manifestPath: 'package.json',
+		bytes: encoder.encode(
+			JSON.stringify({
+				name: '@probe/site',
+				version: '1.0.0',
+				scripts: { 'kody:build-assets': 'vite build' },
+				kody: {
+					id: 'site',
+					description: 'Static site.',
+					app: { entry: './app.ts', assets: './dist' },
+				},
+			}),
+		),
+	})
+	expect(plan.assetDirectory).toBe('dist')
+})

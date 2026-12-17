@@ -1,3 +1,4 @@
+import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -620,17 +621,49 @@ export async function runLocalPublishBuild(input: {
 	fetchFn?: typeof fetch
 	/** Skip the clean-tree check (context builds use a fresh clone). */
 	freshClone?: boolean
+	prebuiltDirectory?: string
 	plan?: PublishBuildPlan
 	loadBuilder?: () => Promise<PublishBuilder>
 	log?: (line: string) => void
 }): Promise<LocalPublishBuildResult> {
 	const fetchFn = input.fetchFn ?? fetch
 	const log = input.log ?? (() => {})
-	if (!input.freshClone) {
+	if (input.prebuiltDirectory) {
+		if (
+			(await gitText(input.dir, ['rev-parse', 'HEAD'])) !== input.ticket.commit
+		)
+			throw new Error('Check out the requested build commit before uploading.')
+	} else if (!input.freshClone) {
 		await assertCleanCheckoutAt(input.dir, input.ticket.commit)
 	}
 	const started = Date.now()
 	const tree = await readCommitTree(input.dir, input.ticket.commit)
+	if (
+		input.prebuiltDirectory &&
+		(assetBuildDirectory(
+			tree.find((file) => file.path === 'package.json')?.bytes.toString() ??
+				'{}',
+		) !== input.prebuiltDirectory ||
+			tree.some((file) => file.path.startsWith(input.prebuiltDirectory + '/')))
+	)
+		throw new Error(
+			'Expected an untracked assets directory matching the committed manifest.',
+		)
+	const generated = input.prebuiltDirectory
+		? await (
+				await import('./provider-upload.js')
+			).collectPrebuiltFiles(input.dir, input.prebuiltDirectory)
+		: input.freshClone && input.plan?.assetDirectory
+			? await (
+					await import('./execution-context/build-assets.js')
+				).buildContextAssets({
+					tree,
+					manifestSha256: input.plan.manifestSha256,
+					directory: input.plan.assetDirectory,
+					packageId: input.ticket.packageId,
+				})
+			: []
+	tree.push(...generated)
 	log(`Building ${tree.length} files at ${input.ticket.commit.slice(0, 12)}…`)
 	const builder = await (input.loadBuilder?.() ??
 		loadPublishBuilder({
@@ -665,6 +698,27 @@ export async function runLocalPublishBuild(input: {
 	)
 	const pending = new Map<string, Uint8Array>()
 	let reusedChunks = 0
+	function stageBlob(bytes: Uint8Array) {
+		const chunks = []
+		for (const chunk of splitChunks(bytes)) {
+			const sha = sha256Hex(chunk)
+			chunks.push(sha)
+			if (uploaded.has(sha) || pending.has(sha)) {
+				reusedChunks += 1
+				continue
+			}
+			pending.set(sha, chunk)
+		}
+		return {
+			sha256: sha256Hex(bytes),
+			size: bytes.byteLength,
+			chunks,
+		}
+	}
+	const assets = generated.map((file) => ({
+		path: file.path,
+		...stageBlob(file.bytes),
+	}))
 	const targets = []
 	for (const entry of built) {
 		const modules: Record<
@@ -672,21 +726,7 @@ export async function runLocalPublishBuild(input: {
 			{ sha256: string; size: number; chunks: Array<string> }
 		> = {}
 		for (const [modulePath, bytes] of Object.entries(entry.modules)) {
-			const chunks = []
-			for (const chunk of splitChunks(bytes)) {
-				const sha = sha256Hex(chunk)
-				chunks.push(sha)
-				if (uploaded.has(sha) || pending.has(sha)) {
-					reusedChunks += 1
-					continue
-				}
-				pending.set(sha, chunk)
-			}
-			modules[modulePath] = {
-				sha256: sha256Hex(bytes),
-				size: bytes.byteLength,
-				chunks,
-			}
+			modules[modulePath] = stageBlob(bytes)
 		}
 		targets.push({
 			kind: entry.target.kind,
@@ -705,6 +745,7 @@ export async function runLocalPublishBuild(input: {
 			builderVersion: builder.publishBuilderVersion,
 			commit: input.ticket.commit,
 			files,
+			...(assets.length ? { assets } : {}),
 			targets,
 			buildMs,
 		}),

@@ -796,6 +796,9 @@ async function dispatch(
 						? { cancelRuns: true }
 						: {}),
 					...(parsed.values.remote === true ? { remote: true } : {}),
+					...(typeof parsed.values.file === 'string'
+						? { file: parsed.values.file }
+						: {}),
 					...(parsed.values['no-unregister'] === true
 						? { unregister: false }
 						: parsed.values.unregister === true
@@ -984,7 +987,9 @@ async function dispatch(
 			if (action === 'use') {
 				const slugArg = parsed.positionals[1]
 				if (slugArg) {
-					const next = useOrg(slugArg, mcpUrl, undefined, undefined, { apiUrl })
+					const next = useOrg(slugArg, mcpUrl, undefined, undefined, {
+						apiUrl,
+					})
 					write(`Active org is now ${next.activeOrg}.\n`)
 					return 0
 				}
@@ -2483,6 +2488,21 @@ async function dispatch(
 			const action = parsed.positionals[0]
 			const apiUrl = destination.apiUrl
 			const tokenValues = tokenFlagValues(parsed.values)
+			if (action === 'upload-build') {
+				if (process.stdin.isTTY)
+					throw new Error(
+						'Pipe the provider build request to kody package upload-build.',
+					)
+				const { uploadProviderBuild } = await import('./provider-upload.js')
+				const job = await readParamsFlags({ 'params-file': '-' })
+				const built = await uploadProviderBuild({
+					job: job ?? {},
+					dir: process.cwd(),
+					apiUrl,
+				})
+				write(JSON.stringify(built) + '\n')
+				return 0
+			}
 			if (isPackageCollaboratorAction(action)) {
 				const plan = parsePackageCollaboratorCommand({
 					action,
@@ -3101,7 +3121,10 @@ function verifiedLegacyRunnerLogin(
 		const { discoverLoginIdentity } =
 			await import('./discover-login-identity.js')
 		const { accessToken } = await ensureOpenApiCredentials(target)
-		const { personId } = await discoverLoginIdentity({ ...target, accessToken })
+		const { personId } = await discoverLoginIdentity({
+			...target,
+			accessToken,
+		})
 		if (personId !== operator)
 			throw new Error('The saved legacy login does not belong to this runner.')
 		return accessToken

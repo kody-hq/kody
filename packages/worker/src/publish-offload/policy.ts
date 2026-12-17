@@ -68,7 +68,7 @@ export const publishBuildRetentionMs = 24 * 60 * 60 * 1000
 /** 11B: build origin is shown in package info and the publish result. */
 export const showBuildOrigin = true
 
-export type PublishBuildOrigin = 'cloud' | 'cli' | 'context'
+export type PublishBuildOrigin = 'cloud' | 'cli' | 'context' | 'provider'
 
 export const publishLargePackagesDocsUrl =
 	'https://kody.codes/docs/publish-large-packages'

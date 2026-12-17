@@ -1,0 +1,616 @@
+import assert from 'node:assert/strict'
+import { request } from 'node:http'
+import { connect } from 'node:net'
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	writeFileSync,
+} from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import {
+	bubblewrapArgs,
+	parseProxyRule,
+	parseSandboxDeclaration,
+	planSandbox,
+	sandboxEnv,
+	SandboxError,
+	seatbeltProfile,
+	type SandboxPlan,
+} from '../src/execution-context/command-sandbox.js'
+import {
+	HostCommands,
+	type HostCommandRunContext,
+} from '../src/execution-context/host-commands.js'
+import {
+	parseMachineCommandDefinition,
+	type MachineCommandDefinition,
+} from '../src/execution-context/machine-capabilities.js'
+import {
+	isPublicAddress,
+	proxyAllows,
+	startSandboxProxy,
+} from '../src/execution-context/sandbox-proxy.js'
+
+const onMac = process.platform === 'darwin'
+const posixOnly = { skip: process.platform === 'win32' && 'POSIX only' }
+const macOnly = { skip: !onMac && 'Seatbelt is macOS only' }
+
+function scratch(prefix: string) {
+	return realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+}
+
+function plan(overrides: Partial<SandboxPlan> = {}): SandboxPlan {
+	return {
+		kind: 'seatbelt',
+		writable: ['/work/tmp', '/work/project'],
+		tmp: '/work/tmp',
+		tmpRoot: '/work',
+		denied: ['/home/me/.ssh', '/home/me/.npmrc'],
+		readable: [],
+		readOnly: ['/home/me/Library/LaunchAgents'],
+		gitReadOnlyUnder: ['/work/project'],
+		network: { mode: 'none' },
+		localhost: false,
+		env: {},
+		...overrides,
+	}
+}
+
+test('a sandbox declaration parses, and anything unexpected is refused with the field named', () => {
+	assert.equal(parseSandboxDeclaration(undefined, 'Command "x"'), undefined)
+	assert.equal(parseSandboxDeclaration(false, 'Command "x"'), false)
+	assert.deepEqual(
+		parseSandboxDeclaration(
+			{
+				write: ['~/.kody-builds/site'],
+				network: ['Registry.npmjs.org', '*.kody.codes', 'example.com:8443'],
+				localhost: true,
+				env: { PNPM_HOME: '~/.kody-builds/pnpm' },
+			},
+			'Command "x"',
+		),
+		{
+			write: ['~/.kody-builds/site'],
+			network: ['registry.npmjs.org', '*.kody.codes', 'example.com:8443'],
+			localhost: true,
+			env: { PNPM_HOME: '~/.kody-builds/pnpm' },
+		},
+	)
+	for (const [value, message] of [
+		[true, /must be false or an object/],
+		[{ write: ['relative/path'] }, /sandbox\.write/],
+		[{ write: ['/a/../b'] }, /no "\.\."/],
+		[{ network: 'some' }, /sandbox\.network/],
+		[{ network: ['https://example.com'] }, /sandbox\.network/],
+		[{ network: [] }, /sandbox\.network/],
+		[{ localhost: 'yes' }, /sandbox\.localhost/],
+		[{ env: { 'BAD-NAME': 'x' } }, /sandbox\.env/],
+		[{ shell: true }, /unknown field\(s\): shell/],
+	] as const) {
+		assert.throws(
+			() => parseSandboxDeclaration(value, 'Command "x"'),
+			(error: unknown) =>
+				error instanceof SandboxError && message.test(error.message),
+		)
+	}
+})
+
+test('a named command definition carries its sandbox field', () => {
+	const base = { name: 'build', exec: ['/bin/true'], args: [[]] }
+	assert.equal(parseMachineCommandDefinition(base).sandbox, undefined)
+	assert.equal(
+		parseMachineCommandDefinition({ ...base, sandbox: false }).sandbox,
+		false,
+	)
+	assert.deepEqual(
+		parseMachineCommandDefinition({
+			...base,
+			sandbox: { network: ['registry.npmjs.org'] },
+		}).sandbox,
+		{ network: ['registry.npmjs.org'] },
+	)
+	assert.throws(
+		() => parseMachineCommandDefinition({ ...base, sandbox: { net: 'all' } }),
+		/Command "build" "sandbox" has unknown field\(s\): net/,
+	)
+})
+
+test('the plan never makes the home folder or a credential location writable', async () => {
+	const home = scratch('kody-sbx-home-')
+	mkdirSync(join(home, '.ssh'))
+	mkdirSync(join(home, 'project'))
+	const tmp = scratch('kody-sbx-tmp-')
+	const base = {
+		kind: 'seatbelt' as const,
+		tmp,
+		tmpRoot: tmp,
+		home,
+		platform: 'darwin' as const,
+		denylist: [join(home, '.ssh')],
+	}
+	// cwd at the home folder: the command runs there, read-only.
+	const atHome = await planSandbox({ ...base, declaration: {}, cwd: home })
+	assert.deepEqual(atHome.writable, [tmp])
+	const inProject = await planSandbox({
+		...base,
+		declaration: { write: ['~/project'], read: ['~/.ssh/known_hosts'] },
+		cwd: join(home, 'project'),
+		programPaths: [join(home, 'project', 'build.sh'), 'node'],
+	})
+	assert.deepEqual(inProject.writable, [tmp, join(home, 'project')])
+	assert.deepEqual(inProject.gitReadOnlyUnder, [join(home, 'project')])
+	assert.ok(inProject.readOnly.includes(join(home, 'project', 'build.sh')))
+	assert.ok(inProject.readOnly.includes(join(home, 'Library', 'LaunchAgents')))
+	assert.ok(inProject.readable.includes(join(home, '.ssh', 'known_hosts')))
+	assert.ok(inProject.denied.includes(join(home, '.ssh')))
+	await assert.rejects(
+		planSandbox({ ...base, declaration: { write: ['~/'] }, cwd: null }),
+		/home folder or contains it/,
+	)
+	await assert.rejects(
+		planSandbox({ ...base, declaration: { write: ['/'] }, cwd: null }),
+		/home folder or contains it/,
+	)
+	await assert.rejects(
+		planSandbox({ ...base, declaration: { write: ['~/.ssh'] }, cwd: null }),
+		/holds or contains credentials/,
+	)
+	const gitWritable = await planSandbox({
+		...base,
+		declaration: { writeGit: true },
+		cwd: join(home, 'project'),
+	})
+	assert.deepEqual(gitWritable.gitReadOnlyUnder, [])
+})
+
+test('the Seatbelt profile denies writes, credentials, keychain and network, and allows only what the plan names', () => {
+	const profile = seatbeltProfile(plan())
+	assert.match(profile, /^\(version 1\)\n\(allow default\)/)
+	assert.match(profile, /\(deny file-write\*\)/)
+	assert.match(
+		profile,
+		/\(allow file-write\* \(subpath "\/work\/tmp"\) \(subpath "\/work\/project"\)/,
+	)
+	assert.match(
+		profile,
+		/\(deny file-read\* file-write\* \(subpath "\/home\/me\/\.ssh"\) \(subpath "\/home\/me\/\.npmrc"\)\)/,
+	)
+	assert.match(
+		profile,
+		/\(regex #"\^\\\/work\\\/project\/\(\.\*\/\)\?\\\.git\(\/\|\$\)"\)/,
+	)
+	assert.match(profile, /com\.apple\.SecurityServer/)
+	assert.match(profile, /\(deny network\*\)/)
+	assert.doesNotMatch(profile, /allow network/)
+	const withProxy = seatbeltProfile(
+		plan({
+			network: { mode: 'allowlist', hosts: ['example.com'] },
+			localhost: true,
+		}),
+		{ proxyPort: 41234 },
+	)
+	assert.match(
+		withProxy,
+		/\(allow network-outbound \(remote ip "localhost:41234"\)\)/,
+	)
+	assert.match(withProxy, /\(allow network-bind \(local ip "localhost:\*"\)\)/)
+	assert.doesNotMatch(
+		seatbeltProfile(plan({ network: { mode: 'all' } })),
+		/deny network/,
+	)
+	// A quote in a path cannot end the string.
+	assert.match(
+		seatbeltProfile(plan({ writable: ['/work/a"b'] })),
+		/\(subpath "\/work\/a\\"b"\)/,
+	)
+})
+
+test('bubblewrap mounts the system read-only, binds the writable folders, hides credentials and drops the network', () => {
+	const exists = (path: string) =>
+		path === '/home/me/.ssh' || path === '/work/project/.git'
+			? 'dir'
+			: path === '/home/me/.npmrc'
+				? 'file'
+				: null
+	const args = bubblewrapArgs(plan({ kind: 'bubblewrap' }), {
+		cwd: '/work/project',
+		exists,
+	})
+	const joined = args.join(' ')
+	assert.match(joined, /--ro-bind \/ \/ /)
+	assert.match(
+		joined,
+		/--bind \/work\/tmp \/work\/tmp --bind \/work\/project \/work\/project/,
+	)
+	assert.match(
+		joined,
+		/--ro-bind \/work\/project\/\.git \/work\/project\/\.git/,
+	)
+	assert.match(joined, /--tmpfs \/home\/me\/\.ssh/)
+	assert.match(joined, /--ro-bind \/dev\/null \/home\/me\/\.npmrc/)
+	assert.match(joined, /--unshare-net/)
+	assert.match(joined, /--chdir \/work\/project$/)
+	assert.doesNotMatch(
+		bubblewrapArgs(plan({ kind: 'bubblewrap', network: { mode: 'all' } }), {
+			cwd: '/',
+			exists,
+		}).join(' '),
+		/--unshare-net/,
+	)
+	assert.throws(
+		() =>
+			bubblewrapArgs(
+				plan({
+					kind: 'bubblewrap',
+					network: { mode: 'allowlist', hosts: ['a.com'] },
+				}),
+				{ cwd: '/', exists },
+			),
+		/macOS only/,
+	)
+})
+
+test('a sandboxed environment keeps no tokens or agent sockets from the daemon', () => {
+	const env = sandboxEnv({
+		plan: plan({ env: { CI: '1' } }),
+		base: {
+			PATH: '/usr/bin',
+			HOME: '/home/me',
+			GITHUB_TOKEN: 'secret',
+			SSH_AUTH_SOCK: '/tmp/agent',
+			AWS_SECRET_ACCESS_KEY: 'secret',
+			KODY_CONTEXT_KEY_PASSPHRASE: 'secret',
+		},
+		extra: { FROM_RUN: 'yes' },
+		proxyUrl: 'http://127.0.0.1:9',
+	})
+	assert.equal(env.PATH, '/usr/bin')
+	assert.equal(env.HOME, '/home/me')
+	assert.equal(env.GITHUB_TOKEN, undefined)
+	assert.equal(env.SSH_AUTH_SOCK, undefined)
+	assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined)
+	assert.equal(env.KODY_CONTEXT_KEY_PASSPHRASE, undefined)
+	assert.equal(env.TMPDIR, '/work/tmp')
+	assert.equal(env.KODY_SANDBOX, 'seatbelt')
+	assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9')
+	assert.equal(env.CI, '1')
+	assert.equal(env.FROM_RUN, 'yes')
+})
+
+test('the proxy allows only listed hosts and ports and never a private address', async () => {
+	const rules = ['registry.npmjs.org', '*.kody.codes', 'example.com:8443'].map(
+		parseProxyRule,
+	)
+	assert.ok(proxyAllows(rules, 'registry.npmjs.org', 443))
+	assert.ok(proxyAllows(rules, 'REGISTRY.npmjs.org.', 80))
+	assert.ok(!proxyAllows(rules, 'registry.npmjs.org', 22))
+	assert.ok(proxyAllows(rules, 'files.kody.codes', 443))
+	assert.ok(!proxyAllows(rules, 'kody.codes', 443))
+	assert.ok(!proxyAllows(rules, 'evilkody.codes', 443))
+	assert.ok(proxyAllows(rules, 'example.com', 8443))
+	assert.ok(!proxyAllows(rules, 'example.com', 443))
+	for (const address of [
+		'127.0.0.1',
+		'10.1.2.3',
+		'192.168.1.1',
+		'169.254.169.254',
+		'::1',
+		'fd00::1',
+		'::ffff:127.0.0.1',
+	]) {
+		assert.equal(isPublicAddress(address), false, address)
+	}
+	assert.equal(isPublicAddress('93.184.215.14'), true)
+
+	const proxy = await startSandboxProxy({
+		rules: ['allowed.test', 'rebind.test'].map(parseProxyRule),
+		lookup: async (host) =>
+			host === 'rebind.test'
+				? [{ address: '127.0.0.1', family: 4 }]
+				: [{ address: '93.184.215.14', family: 4 }],
+	})
+	try {
+		const connectStatus = (target: string) =>
+			new Promise<string>((resolve, reject) => {
+				const socket = connect(proxy.port, '127.0.0.1', () => {
+					socket.write(`CONNECT ${target} HTTP/1.1\r\nhost: ${target}\r\n\r\n`)
+				})
+				let data = ''
+				socket.on('data', (chunk) => {
+					data += chunk.toString()
+					if (data.includes('\r\n\r\n')) {
+						socket.destroy()
+						resolve(data)
+					}
+				})
+				socket.on('error', reject)
+			})
+		const denied = await connectStatus('blocked.test:443')
+		assert.match(denied, /^HTTP\/1\.1 403/)
+		assert.match(denied, /not in this command's network allowlist/)
+		assert.match(await connectStatus('rebind.test:443'), /^HTTP\/1\.1 403/)
+		const plain = await new Promise<{ status?: number; body: string }>(
+			(resolve, reject) => {
+				const req = request(
+					{
+						host: '127.0.0.1',
+						port: proxy.port,
+						path: 'http://blocked.test/x',
+					},
+					(res) => {
+						let body = ''
+						res.on('data', (chunk) => (body += chunk))
+						res.on('end', () => resolve({ status: res.statusCode, body }))
+					},
+				)
+				req.on('error', reject)
+				req.end()
+			},
+		)
+		assert.equal(plain.status, 403)
+		assert.deepEqual([...proxy.refused].sort(), [
+			'blocked.test:443',
+			'blocked.test:80',
+			'rebind.test:443',
+		])
+	} finally {
+		await proxy.close()
+	}
+})
+
+type Authorized = Parameters<HostCommandRunContext['authorize']>[0]
+
+function sandboxedRun(overrides: Partial<HostCommandRunContext> = {}) {
+	const authorized: Array<Authorized> = []
+	const run: HostCommandRunContext = {
+		runId: 'run_team',
+		requesterUserId: 'user_a',
+		signal: new AbortController().signal,
+		authorize: async (input) => {
+			authorized.push(input)
+		},
+		sandbox: 'required',
+		...overrides,
+	}
+	return { run, authorized }
+}
+
+function commandsWith(
+	definitions: Array<MachineCommandDefinition>,
+	options: ConstructorParameters<typeof HostCommands>[0] = {},
+) {
+	const logs: Array<string> = []
+	const commands = new HostCommands({
+		localEnabled: true,
+		namedCommand: async (name) =>
+			definitions.find((definition) => definition.name === name),
+		log: (line) => logs.push(line),
+		...options,
+	})
+	commands.setGrantEnabled(true)
+	return { commands, logs }
+}
+
+test('a run that must be sandboxed is refused before Kody is asked when the machine has no sandbox', async () => {
+	const { commands } = commandsWith([], { sandbox: null, platform: 'linux' })
+	const { run, authorized } = sandboxedRun()
+	await assert.rejects(
+		commands.call('run', { command: 'true' }, run),
+		/no bubblewrap.*sandbox_unavailable/s,
+	)
+	assert.equal(authorized.length, 0)
+})
+
+test(
+	'"sandbox": false runs a named command unsandboxed, logged and reported to Kody',
+	posixOnly,
+	async () => {
+		const definition = parseMachineCommandDefinition({
+			name: 'trusted',
+			exec: ['/bin/sh', '-c', 'echo "token=${SECRET_FOR_TEST:-none}"'],
+			args: [[]],
+			sandbox: false,
+		})
+		const { commands, logs } = commandsWith([definition], { sandbox: null })
+		const { run, authorized } = sandboxedRun()
+		process.env.SECRET_FOR_TEST = 'visible'
+		try {
+			const result = await commands.call('run', { capability: 'trusted' }, run)
+			assert.equal((result as { stdout: string }).stdout, 'token=visible\n')
+			assert.equal((result as { sandbox?: string }).sandbox, 'off')
+		} finally {
+			delete process.env.SECRET_FOR_TEST
+		}
+		assert.equal((authorized[0] as { sandbox?: string }).sandbox, 'off')
+		assert.match(logs[0] ?? '', /"trusted" runs unsandboxed for run run_team/)
+	},
+)
+
+test(
+	"a run without the sandbox requirement (the operator's personal work) runs as before",
+	posixOnly,
+	async () => {
+		const { commands } = commandsWith([], { sandbox: null })
+		const { run, authorized } = sandboxedRun({ sandbox: undefined })
+		const result = (await commands.call(
+			'run',
+			{ command: 'echo hi' },
+			run,
+		)) as {
+			stdout: string
+			sandbox?: string
+		}
+		assert.equal(result.stdout, 'hi\n')
+		assert.equal(result.sandbox, undefined)
+		assert.equal((authorized[0] as { sandbox?: string }).sandbox, undefined)
+	},
+)
+
+test(
+	'bubblewrap wraps the launch: a fake bwrap sees the mounts and runs the command after --',
+	{ skip: process.platform === 'win32' && 'POSIX only' },
+	async () => {
+		const dir = scratch('kody-fake-bwrap-')
+		const argsFile = join(dir, 'args.txt')
+		const fake = join(dir, 'bwrap')
+		writeFileSync(
+			fake,
+			`#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsFile)}\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n`,
+		)
+		chmodSync(fake, 0o755)
+		const project = scratch('kody-sbx-project-')
+		const definition = parseMachineCommandDefinition({
+			name: 'build',
+			exec: ['/bin/sh', '-c', 'echo "tmp=$TMPDIR sandbox=$KODY_SANDBOX"; pwd'],
+			args: [[]],
+			cwd: project,
+		})
+		const { commands } = commandsWith([definition], {
+			platform: 'linux',
+			sandbox: { kind: 'bubblewrap', program: fake },
+		})
+		const { run, authorized } = sandboxedRun()
+		const result = (await commands.call(
+			'run',
+			{ capability: 'build' },
+			run,
+		)) as {
+			stdout: string
+			sandbox?: string
+		}
+		assert.equal(result.sandbox, 'bubblewrap')
+		assert.equal((authorized[0] as { sandbox?: string }).sandbox, 'bubblewrap')
+		assert.match(result.stdout, /sandbox=bubblewrap/)
+		assert.match(result.stdout, new RegExp(`\\n${project}\\n$`))
+		const args = readFileSync(argsFile, 'utf8').split('\n')
+		assert.ok(args.includes('--unshare-net'))
+		const bind = args.indexOf('--bind')
+		assert.ok(bind >= 0)
+		assert.ok(args.includes(project))
+	},
+)
+
+test(
+	'Seatbelt: a team run writes only its own folders, cannot read credentials or reach the network',
+	macOnly,
+	async () => {
+		const project = scratch('kody-sbx-project-')
+		const outside = scratch('kody-sbx-outside-')
+		const definition = parseMachineCommandDefinition({
+			name: 'probe',
+			exec: [
+				'/bin/sh',
+				'-c',
+				[
+					'echo ok > built.txt && echo project=ok',
+					`echo x > ${outside}/nope.txt 2>/dev/null; echo outside=$?`,
+					'echo x > "$TMPDIR/t" && echo tmp=ok',
+					`ls ${JSON.stringify(join(homedir(), '.ssh'))} >/dev/null 2>&1; echo ssh=$?`,
+					'mkdir -p .git 2>/dev/null; echo x > .git/hook 2>/dev/null; echo git=$?',
+					'curl -sS -m 5 http://example.com -o /dev/null 2>/dev/null; echo curl=$?',
+					'echo token=${GITHUB_TOKEN:-none}',
+				].join('; '),
+			],
+			args: [[]],
+			cwd: project,
+		})
+		const { commands } = commandsWith([definition])
+		const { run } = sandboxedRun()
+		process.env.GITHUB_TOKEN = 'secret'
+		let result: { stdout: string; sandbox?: string }
+		try {
+			result = (await commands.call(
+				'run',
+				{ capability: 'probe' },
+				run,
+			)) as typeof result
+		} finally {
+			delete process.env.GITHUB_TOKEN
+		}
+		assert.equal(result.sandbox, 'seatbelt')
+		assert.match(result.stdout, /project=ok/)
+		assert.match(result.stdout, /outside=1/)
+		assert.match(result.stdout, /tmp=ok/)
+		assert.match(result.stdout, /ssh=1/)
+		assert.match(result.stdout, /git=1/)
+		assert.doesNotMatch(result.stdout, /curl=0/)
+		assert.match(result.stdout, /token=none/)
+		assert.equal(readFileSync(join(project, 'built.txt'), 'utf8'), 'ok\n')
+	},
+)
+
+test(
+	"Seatbelt: a team run's shell writes its cwd only inside a writable host folder",
+	macOnly,
+	async () => {
+		const folder = scratch('kody-sbx-folder-')
+		const { commands } = commandsWith([])
+		const write = 'echo x > f.txt 2>/dev/null; echo wrote=$?'
+		const readOnly = (await commands.call(
+			'run',
+			{ command: write, cwd: folder },
+			sandboxedRun().run,
+		)) as { stdout: string }
+		assert.match(readOnly.stdout, /wrote=1/)
+		const granted = (await commands.call(
+			'run',
+			{ command: write, cwd: folder },
+			sandboxedRun({ writableFolders: () => [folder] }).run,
+		)) as { stdout: string }
+		assert.match(granted.stdout, /wrote=0/)
+		// No cwd: the command's own temp folder.
+		const noCwd = (await commands.call(
+			'run',
+			{ command: 'pwd; echo x > f.txt && echo wrote=$?' },
+			sandboxedRun().run,
+		)) as { stdout: string }
+		assert.match(noCwd.stdout, /kody-sandbox\/cmd-/)
+		assert.match(noCwd.stdout, /wrote=0/)
+	},
+)
+
+test(
+	'Seatbelt: a background job runs sandboxed and reports refused hosts in its stderr',
+	macOnly,
+	async () => {
+		const project = scratch('kody-sbx-project-')
+		const definition = parseMachineCommandDefinition({
+			name: 'fetcher',
+			exec: [
+				'/bin/sh',
+				'-c',
+				'curl -sS -m 5 https://blocked.invalid -o /dev/null; echo done',
+			],
+			args: [[]],
+			cwd: project,
+			background: true,
+			sandbox: { network: ['registry.npmjs.org'] },
+		})
+		const { commands } = commandsWith([definition])
+		const { run } = sandboxedRun()
+		const started = (await commands.call(
+			'start',
+			{ capability: 'fetcher' },
+			run,
+		)) as {
+			commandId: string
+		}
+		await commands.idle()
+		const status = commands.status(started.commandId, run) as {
+			sandbox?: string
+		}
+		assert.equal(status.sandbox, 'seatbelt')
+		const output = commands.output(started.commandId, run) as {
+			stderr: string
+		}
+		assert.match(
+			output.stderr,
+			/\[kody sandbox\] refused network access to blocked\.invalid:443/,
+		)
+	},
+)
