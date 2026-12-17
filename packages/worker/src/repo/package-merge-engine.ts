@@ -8,6 +8,7 @@ import { diffCredentialNeedsForPublish } from '#worker/credentials/credential-ne
 import { notePackageAppPublishRequester } from '#worker/package-runtime/package-app-authority.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { resolvePackageMergeRequest } from '#worker/package-capabilities/merge-requests-repo.ts'
+import { publishedPublishChecksAreCurrent } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import {
 	buildArtifactsGitAuth,
@@ -260,13 +261,26 @@ export async function runPackageMergeEngine(input: {
 	})
 
 	// Reconcile when a prior merge attempt already landed the requested commit
-	// on the default branch and published it, so retries do not republish or
-	// time out again.
+	// on the default branch and sealed publication, so retries do not republish
+	// or time out again. Require expectedBaseCommit !== currentBaseCommit for a
+	// hidden candidate match so a refreshed client merging newer topic commits
+	// on top of the landed candidate rebuilds instead of reconciling old work.
+	const candidateMatchesBase =
+		currentBaseCommit !== null &&
+		currentBaseCommit === candidateCommit &&
+		request.expectedBaseCommit !== currentBaseCommit
+	const headMatchesBase =
+		currentBaseCommit !== null &&
+		currentBaseCommit === request.expectedHeadCommit
 	if (
 		currentBaseCommit !== null &&
 		source.published_commit === currentBaseCommit &&
-		(currentBaseCommit === candidateCommit ||
-			currentBaseCommit === request.expectedHeadCommit)
+		(candidateMatchesBase || headMatchesBase) &&
+		(await publishedPublishChecksAreCurrent({
+			env: input.env,
+			sourceId: source.id,
+			publishedCommit: currentBaseCommit,
+		}))
 	) {
 		const requestResolved = await resolvePackageMergeRequest(input.env.APP_DB, {
 			id: request.requestId,
@@ -299,6 +313,21 @@ export async function runPackageMergeEngine(input: {
 				branchKeptNewerCommits = cleanup.keptNewerCommits
 			} catch (error) {
 				reportHandledError('merge-request-branch-cleanup', error)
+				try {
+					const liveBranchCommit = await refOid({
+						remote: info.remote,
+						token,
+						ref: topicRef,
+					})
+					if (
+						liveBranchCommit &&
+						liveBranchCommit !== request.expectedHeadCommit
+					) {
+						branchKeptNewerCommits = true
+					}
+				} catch (lookupError) {
+					reportHandledError('merge-request-branch-cleanup', lookupError)
+				}
 			}
 		}
 		if (candidateCommit) {

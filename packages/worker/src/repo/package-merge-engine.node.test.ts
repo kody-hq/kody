@@ -25,6 +25,7 @@ const mockModule = vi.hoisted(() => {
 			lockedAt: null as string | null,
 		})),
 		resolvePackageMergeRequest: vi.fn(async (..._args: Array<unknown>) => true),
+		publishedPublishChecksAreCurrent: vi.fn(async () => true),
 		pushPackageRef: vi.fn(
 			async (input: {
 				ref: string
@@ -112,6 +113,10 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 vi.mock('#worker/package-capabilities/merge-requests-repo.ts', () => ({
 	resolvePackageMergeRequest: (...args: Array<unknown>) =>
 		callMock(mockModule.resolvePackageMergeRequest, args),
+}))
+vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
+	publishedPublishChecksAreCurrent: (...args: Array<unknown>) =>
+		callMock(mockModule.publishedPublishChecksAreCurrent, args),
 }))
 vi.mock('./artifacts.ts', () => ({
 	buildArtifactsGitAuth: (...args: Array<unknown>) =>
@@ -836,4 +841,103 @@ test('deletePackageSourceBranch reports keptNewerCommits when topic ref advances
 	})
 	expect(result).toEqual({ keptNewerCommits: true })
 	expect(mockModule.refs.get('refs/heads/agent/change')).toBe('head-2')
+})
+
+test('does not skip publish reconciliation when finalization checks are not sealed', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.publishedPublishChecksAreCurrent.mockResolvedValueOnce(false)
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	const publish = vi.fn(async ({ beforeFinalize, commit }) => {
+		await beforeFinalize()
+		return {
+			status: 'published' as const,
+			previous_commit: 'base-1',
+			published_commit: commit,
+			manifest: {} as never,
+			checks: [],
+		} as never
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish,
+	})
+	expect(publish).toHaveBeenCalledTimes(1)
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'merge-1',
+		published_commit: 'merge-1',
+	})
+})
+
+test('refreshed merge with newer topic head on top of landed candidate rebuilds instead of reconciling old candidate', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'merge-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'merge-1')
+	mockModule.refs.set('refs/heads/kody/merge/mr-1', 'merge-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-2')
+	mockModule.candidate = 'merge-2'
+	const publish = vi.fn(async ({ beforeFinalize, commit }) => {
+		await beforeFinalize()
+		return {
+			status: 'published' as const,
+			previous_commit: 'merge-1',
+			published_commit: commit,
+			manifest: {} as never,
+			checks: [],
+		} as never
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: {
+			...baseRequest,
+			expectedBaseCommit: 'merge-1',
+			expectedHeadCommit: 'head-2',
+		},
+		publish,
+	})
+	expect(publish).toHaveBeenCalledTimes(1)
+	expect(result).toMatchObject({ status: 'merged', merged_commit: 'merge-2' })
+})
+
+test('reconcile branch cleanup error re-reads topic ref and reports kept newer commits', async () => {
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		user_id: 'org-1',
+		entity_kind: 'package',
+		entity_id: 'package-1',
+		repo_id: 'repo-1',
+		published_commit: 'head-1',
+	})
+	mockModule.refs.set('refs/heads/main', 'head-1')
+	mockModule.refs.set('refs/heads/agent/change', 'head-1')
+	mockModule.pushPackageRef.mockImplementationOnce(async () => {
+		mockModule.refs.set('refs/heads/agent/change', 'head-2')
+		throw new Error('transient network failure')
+	})
+	const result = await runPackageMergeEngine({
+		env: { APP_DB: {} } as Env,
+		request: baseRequest,
+		publish: vi.fn(),
+	})
+	expect(result).toEqual({
+		status: 'merged',
+		merged_commit: 'head-1',
+		published_commit: 'head-1',
+		branch_kept_newer_commits: true,
+	})
 })

@@ -542,3 +542,113 @@ test('pages WITHOUT ROWID tables with composite, DESC, and BLOB primary keys by 
 			.all(),
 	)
 })
+
+test('WITHOUT ROWID keyset paging preserves non-finite REAL keys, 64-bit integer keys, and legacy numeric offset scans', () => {
+	const db = new DatabaseSync(':memory:')
+	db.exec(`
+		CREATE TABLE real_keys (k REAL PRIMARY KEY, v TEXT) WITHOUT ROWID;
+		INSERT INTO real_keys VALUES (-9e999, 'neg-inf'), (-1.5, 'neg'), (0.0, 'zero'), (9e999, 'pos-inf');
+
+		CREATE TABLE big_int_keys (id INTEGER PRIMARY KEY, label TEXT) WITHOUT ROWID;
+		INSERT INTO big_int_keys VALUES
+			(9007199254740992, 'r0'),
+			(9007199254740993, 'r1'),
+			(9007199254740994, 'r2'),
+			(9007199254740995, 'r3'),
+			(9007199254740996, 'r4'),
+			(9007199254740997, 'r5'),
+			(9007199254740998, 'r6'),
+			(9007199254740999, 'r7'),
+			(9007199254741000, 'r8'),
+			(9007199254741001, 'r9');
+
+		CREATE TABLE legacy_idx (id TEXT PRIMARY KEY, v INTEGER, w INTEGER) WITHOUT ROWID;
+		CREATE INDEX legacy_idx_vw ON legacy_idx (v, w, id);
+		INSERT INTO legacy_idx VALUES ('a', 3, 3), ('b', 2, 2), ('c', 1, 1);
+	`)
+	const exec = createExec(db)
+
+	// 1. Non-finite REAL keys survive JSON round-trip without truncating remaining rows.
+	let cursor: StorageSqlCursor = null
+	const realLabels: Array<StorageSqlValue> = []
+	do {
+		const page = readStorageSqlRowsPage(exec, {
+			table: 'real_keys',
+			cursor,
+			pageSize: 1,
+		})
+		for (const row of page.rows) realLabels.push(row[1]!)
+		cursor =
+			page.nextCursor === null
+				? null
+				: (JSON.parse(JSON.stringify(page.nextCursor)) as StorageSqlCursor)
+	} while (cursor !== null)
+	expect(realLabels).toEqual(['neg-inf', 'neg', 'zero', 'pos-inf'])
+
+	// 2. Large 64-bit integer keys above MAX_SAFE_INTEGER page without skipping rows
+	// even when the SQLite driver rounds returned integer columns to JS number (like DO SQLite).
+	const doRoundingExec: StorageSqlExec = (query, ...params) => {
+		const statement = db.prepare(query)
+		statement.setReadBigInts(true)
+		const rows = statement
+			.all(...(params as Array<SQLInputValue>))
+			.map((row) =>
+				Object.fromEntries(
+					Object.entries(row).map(([key, value]) => [
+						key,
+						typeof value === 'bigint' ? Number(value) : value,
+					]),
+				),
+			) as Array<Record<string, StorageSqlValue>>
+		return {
+			toArray: () => rows,
+			columnNames: rows[0] ? Object.keys(rows[0]) : [],
+		}
+	}
+	cursor = null
+	const bigIntLabels: Array<StorageSqlValue> = []
+	do {
+		const page = readStorageSqlRowsPage(doRoundingExec, {
+			table: 'big_int_keys',
+			cursor,
+			pageSize: 8,
+		})
+		for (const row of page.rows) bigIntLabels.push(row[1]!)
+		cursor =
+			page.nextCursor === null
+				? null
+				: (JSON.parse(JSON.stringify(page.nextCursor)) as StorageSqlCursor)
+	} while (cursor !== null)
+	expect(bigIntLabels).toEqual([
+		'r0',
+		'r1',
+		'r2',
+		'r3',
+		'r4',
+		'r5',
+		'r6',
+		'r7',
+		'r8',
+		'r9',
+	])
+
+	// 3. Legacy numeric offset cursors preserve original unordered scan and numeric cursors.
+	const legacyFirst = db
+		.prepare('SELECT "id", "v", "w" FROM "legacy_idx" LIMIT ? OFFSET ?')
+		.all(1, 0) as Array<{ id: string }>
+	const legacyRest: Array<string> = []
+	let legacyCursor: StorageSqlCursor = 1
+	while (legacyCursor !== null) {
+		const page = readStorageSqlRowsPage(exec, {
+			table: 'legacy_idx',
+			cursor: legacyCursor,
+			pageSize: 1,
+		})
+		for (const row of page.rows) legacyRest.push(String(row[0]))
+		if (page.nextCursor !== null) {
+			expect(typeof page.nextCursor).toBe('number')
+		}
+		legacyCursor = page.nextCursor
+	}
+	expect([legacyFirst[0]!.id, ...legacyRest].sort()).toEqual(['a', 'b', 'c'])
+})

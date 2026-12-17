@@ -16,6 +16,8 @@ export type StorageSqlValue = string | number | null | ArrayBuffer
  */
 export type StorageSqlKeyValue =
 	| { kind: 'null' }
+	| { kind: 'int64'; value: string }
+	| { kind: 'nonfinite'; value: 'Infinity' | '-Infinity' }
 	| { kind: 'number'; value: number }
 	| { kind: 'string'; value: string }
 	| { kind: 'blob'; base64: string }
@@ -177,6 +179,8 @@ type StorageSqlPrimaryKeyColumn = {
 	name: string
 	desc: boolean
 	collation: string
+	/** Collision-free alias for lossless integer text read (`CAST(col AS TEXT)`). */
+	intTextAlias: string
 }
 
 type StorageSqlTablePlan = {
@@ -209,9 +213,24 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 	return bytes.buffer
 }
 
-function encodeKeyValue(value: StorageSqlValue): StorageSqlKeyValue {
+function encodeKeyValue(
+	value: StorageSqlValue,
+	intText?: StorageSqlValue,
+): StorageSqlKeyValue {
+	if (typeof intText === 'string') return { kind: 'int64', value: intText }
 	if (value === null) return { kind: 'null' }
-	if (typeof value === 'number') return { kind: 'number', value }
+	if (typeof value === 'number') {
+		if (!Number.isFinite(value)) {
+			if (Number.isNaN(value)) {
+				throw new Error('Unsupported storage SQL key value: NaN.')
+			}
+			return {
+				kind: 'nonfinite',
+				value: value > 0 ? 'Infinity' : '-Infinity',
+			}
+		}
+		return { kind: 'number', value }
+	}
 	if (typeof value === 'string') return { kind: 'string', value }
 	if (value instanceof ArrayBuffer) {
 		return { kind: 'blob', base64: bytesToBase64(new Uint8Array(value)) }
@@ -232,6 +251,10 @@ function decodeKeyValue(value: StorageSqlKeyValue): StorageSqlValue {
 	switch (value.kind) {
 		case 'null':
 			return null
+		case 'int64':
+			return value.value
+		case 'nonfinite':
+			return value.value === 'Infinity' ? Infinity : -Infinity
 		case 'number':
 			return value.value
 		case 'string':
@@ -245,7 +268,14 @@ function readWithoutRowidPrimaryKey(
 	exec: StorageSqlExec,
 	table: string,
 	declared: Array<Record<string, StorageSqlValue>>,
+	taken: Set<string>,
 ): Array<StorageSqlPrimaryKeyColumn> {
+	const allocateAlias = (index: number) => {
+		let alias = `__kody_pk_int_${index}`
+		while (taken.has(alias.toLowerCase())) alias = `_${alias}`
+		taken.add(alias.toLowerCase())
+		return alias
+	}
 	const [pkIndex] = exec(
 		`SELECT name FROM pragma_index_list(?) WHERE origin = 'pk' LIMIT 1`,
 		table,
@@ -257,21 +287,23 @@ function readWithoutRowidPrimaryKey(
 		)
 			.toArray()
 			.filter((row) => typeof row.name === 'string')
-			.map((row) => ({
+			.map((row, index) => ({
 				name: String(row.name),
 				desc: Number(row.desc) === 1,
 				collation:
 					typeof row.coll === 'string' && row.coll ? row.coll : 'BINARY',
+				intTextAlias: allocateAlias(index),
 			}))
 		if (keyColumns.length > 0) return keyColumns
 	}
 	return declared
 		.filter((row) => Number(row.pk) > 0)
 		.sort((left, right) => Number(left.pk) - Number(right.pk))
-		.map((row) => ({
+		.map((row, index) => ({
 			name: String(row.name),
 			desc: false,
 			collation: 'BINARY',
+			intTextAlias: allocateAlias(index),
 		}))
 }
 
@@ -311,7 +343,7 @@ function buildTablePlan(
 		)
 	}
 	const primaryKey = withoutRowid
-		? readWithoutRowidPrimaryKey(exec, table, declared)
+		? readWithoutRowidPrimaryKey(exec, table, declared, taken)
 		: []
 	if (withoutRowid && primaryKey.length === 0) {
 		throw new Error(
@@ -399,26 +431,29 @@ export function exportStorageSqlSchema(
 
 function buildKeysetWhereClause(
 	primaryKey: ReadonlyArray<StorageSqlPrimaryKeyColumn>,
-	values: ReadonlyArray<StorageSqlValue>,
+	keys: ReadonlyArray<StorageSqlKeyValue>,
 ): { clause: string; params: Array<StorageSqlValue> } {
 	const columnExpr = (pk: StorageSqlPrimaryKeyColumn) =>
 		`${quoteIdentifier(pk.name)} COLLATE ${quoteIdentifier(pk.collation)}`
+	const valueExpr = (key: StorageSqlKeyValue) =>
+		key.kind === 'int64' ? 'CAST(? AS INTEGER)' : '?'
+	const values = keys.map(decodeKeyValue)
 	if (primaryKey.length === 1) {
 		const pk = primaryKey[0]!
 		return {
-			clause: `${columnExpr(pk)} ${pk.desc ? '<' : '>'} ?`,
+			clause: `${columnExpr(pk)} ${pk.desc ? '<' : '>'} ${valueExpr(keys[0]!)}`,
 			params: [values[0]!],
 		}
 	}
 	if (primaryKey.every((pk) => !pk.desc)) {
 		return {
-			clause: `(${primaryKey.map(columnExpr).join(', ')}) > (${primaryKey.map(() => '?').join(', ')})`,
+			clause: `(${primaryKey.map(columnExpr).join(', ')}) > (${keys.map(valueExpr).join(', ')})`,
 			params: [...values],
 		}
 	}
 	if (primaryKey.every((pk) => pk.desc)) {
 		return {
-			clause: `(${primaryKey.map(columnExpr).join(', ')}) < (${primaryKey.map(() => '?').join(', ')})`,
+			clause: `(${primaryKey.map(columnExpr).join(', ')}) < (${keys.map(valueExpr).join(', ')})`,
 			params: [...values],
 		}
 	}
@@ -427,11 +462,15 @@ function buildKeysetWhereClause(
 	for (let index = 0; index < primaryKey.length; index += 1) {
 		const terms: Array<string> = []
 		for (let prefix = 0; prefix < index; prefix += 1) {
-			terms.push(`${columnExpr(primaryKey[prefix]!)} = ?`)
+			terms.push(
+				`${columnExpr(primaryKey[prefix]!)} = ${valueExpr(keys[prefix]!)}`,
+			)
 			params.push(values[prefix]!)
 		}
 		const current = primaryKey[index]!
-		terms.push(`${columnExpr(current)} ${current.desc ? '<' : '>'} ?`)
+		terms.push(
+			`${columnExpr(current)} ${current.desc ? '<' : '>'} ${valueExpr(keys[index]!)}`,
+		)
 		params.push(values[index]!)
 		branches.push(`(${terms.join(' AND ')})`)
 	}
@@ -461,6 +500,35 @@ export function readStorageSqlRowsPage(
 	const columns = plan.columns
 	const columnList = columns.map(quoteIdentifier).join(', ')
 	if (plan.rowidName === null) {
+		// Preserve the legacy unordered OFFSET scan and numeric cursor stream
+		// for in-flight rolling-deploy transfers that started on an older worker.
+		// Permanent: serialized transfer cursors may span worker deploys.
+		if (typeof input.cursor === 'number') {
+			const records = exec(
+				`SELECT ${columnList} FROM ${quoted} LIMIT ? OFFSET ?`,
+				pageSize + 1,
+				input.cursor,
+			).toArray()
+			const page = boundRows(records, pageSize, input.maxBytes)
+			return {
+				columns,
+				rows: page.map((record) =>
+					columns.map((column) => record[column] ?? null),
+				),
+				rowids: null,
+				nextCursor:
+					records.length > page.length ? input.cursor + page.length : null,
+			}
+		}
+		const pkIntSelectList = plan.primaryKey
+			.map(
+				(pk) =>
+					`CASE WHEN typeof(${quoteIdentifier(pk.name)}) = 'integer' THEN CAST(${quoteIdentifier(pk.name)} AS TEXT) END AS ${quoteIdentifier(pk.intTextAlias)}`,
+			)
+			.join(', ')
+		const selectList = pkIntSelectList
+			? `${columnList}, ${pkIntSelectList}`
+			: columnList
 		const orderBy = plan.primaryKey
 			.map(
 				(pk) =>
@@ -470,14 +538,8 @@ export function readStorageSqlRowsPage(
 		let records: Array<Record<string, StorageSqlValue>>
 		if (input.cursor === null) {
 			records = exec(
-				`SELECT ${columnList} FROM ${quoted} ORDER BY ${orderBy} LIMIT ?`,
+				`SELECT ${selectList} FROM ${quoted} ORDER BY ${orderBy} LIMIT ?`,
 				pageSize + 1,
-			).toArray()
-		} else if (typeof input.cursor === 'number') {
-			records = exec(
-				`SELECT ${columnList} FROM ${quoted} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
-				pageSize + 1,
-				input.cursor,
 			).toArray()
 		} else {
 			if (input.cursor.key.length !== plan.primaryKey.length) {
@@ -487,10 +549,10 @@ export function readStorageSqlRowsPage(
 			}
 			const { clause, params } = buildKeysetWhereClause(
 				plan.primaryKey,
-				input.cursor.key.map(decodeKeyValue),
+				input.cursor.key,
 			)
 			records = exec(
-				`SELECT ${columnList} FROM ${quoted} WHERE ${clause} ORDER BY ${orderBy} LIMIT ?`,
+				`SELECT ${selectList} FROM ${quoted} WHERE ${clause} ORDER BY ${orderBy} LIMIT ?`,
 				...params,
 				pageSize + 1,
 			).toArray()
@@ -507,7 +569,7 @@ export function readStorageSqlRowsPage(
 				records.length > page.length && last !== undefined
 					? {
 							key: plan.primaryKey.map((pk) =>
-								encodeKeyValue(last[pk.name] ?? null),
+								encodeKeyValue(last[pk.name] ?? null, last[pk.intTextAlias]),
 							),
 						}
 					: null,
