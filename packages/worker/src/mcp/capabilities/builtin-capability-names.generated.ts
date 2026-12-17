@@ -88,7 +88,6 @@ export const builtinCapabilityNames: ReadonlySet<string> = new Set([
 	'adminOrphanPackageStorageCleanup',
 	'adminPackageAppCapabilityMigrationReport',
 	'adminPackageAppCustomHostnameRemove',
-	'adminPackageAppHostMigrationOwnerNotice',
 	'adminPackageAppUnknownPublisherReport',
 	'adminPackageArtifactEvidence',
 	'adminPackageCodemodApply',
