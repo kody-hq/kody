@@ -423,6 +423,7 @@ function collectReferencedBlobHashes(input: {
 		}
 		push(entry.snapshotSha256)
 	}
+	hashes.sort()
 	return hashes
 }
 
@@ -432,6 +433,59 @@ function collectReferencedBlobHashes(input: {
 // drop during long sequential binding I/O, not only browser disconnect.
 // Keep this in the 20–50 range; cheap sealed-object skip alone is not enough.
 const sealHeadConcurrency = 32
+export const sealBlobVerifyBatchSize = 512
+
+export function stagingSealBlobVerificationKey(day: string): string {
+	return `${stagingPrefix(day)}seal/verified-blobs.json`
+}
+
+type BlobVerificationCheckpoint = {
+	schemaVersion: 1
+	day: string
+	hashesDigest: string
+	total: number
+	verifiedCount: number
+}
+
+async function readBlobVerificationCheckpoint(
+	bucket: R2Bucket,
+	day: string,
+	hashesDigest: string,
+	total: number,
+): Promise<number> {
+	const object = await bucket.get(stagingSealBlobVerificationKey(day))
+	if (object === null) return 0
+	try {
+		const raw: unknown = await object.json()
+		if (
+			!isRecord(raw) ||
+			raw.schemaVersion !== 1 ||
+			raw.day !== day ||
+			raw.hashesDigest !== hashesDigest ||
+			raw.total !== total ||
+			typeof raw.verifiedCount !== 'number' ||
+			!Number.isSafeInteger(raw.verifiedCount) ||
+			raw.verifiedCount < 0 ||
+			raw.verifiedCount > total
+		) {
+			return 0
+		}
+		return raw.verifiedCount
+	} catch {
+		return 0
+	}
+}
+
+async function writeBlobVerificationCheckpoint(
+	bucket: R2Bucket,
+	checkpoint: BlobVerificationCheckpoint,
+): Promise<void> {
+	await bucket.put(
+		stagingSealBlobVerificationKey(checkpoint.day),
+		JSON.stringify(checkpoint),
+		{ httpMetadata: { contentType: 'application/json' } },
+	)
+}
 
 async function mapPool<T, R>(
 	items: ReadonlyArray<T>,
@@ -465,17 +519,42 @@ async function mapPool<T, R>(
 
 async function verifyReferencedBlobs(
 	bucket: R2Bucket,
+	day: string,
 	hashes: Array<string>,
+	batchSize = sealBlobVerifyBatchSize,
 ): Promise<
 	| { kind: 'ok'; blobsVerified: number }
 	| { kind: 'missing'; reason: 'blob-missing' }
 > {
-	// Hashes are already unique from collectReferencedBlobHashes.
-	const heads = await mapPool(hashes, sealHeadConcurrency, async (hash) =>
-		bucket.head(backupBlobKey(hash)),
+	if (hashes.length === 0) return { kind: 'ok', blobsVerified: 0 }
+	const hashesDigest = await sha256Bytes(
+		new TextEncoder().encode(hashes.join('\n')),
 	)
-	if (heads.some((head) => head === null)) {
-		return { kind: 'missing', reason: 'blob-missing' }
+	let verifiedCount = await readBlobVerificationCheckpoint(
+		bucket,
+		day,
+		hashesDigest,
+		hashes.length,
+	)
+	while (verifiedCount < hashes.length) {
+		const batchEnd = Math.min(verifiedCount + batchSize, hashes.length)
+		const batch = hashes.slice(verifiedCount, batchEnd)
+		const heads = await mapPool(batch, sealHeadConcurrency, async (hash) =>
+			bucket.head(backupBlobKey(hash)),
+		)
+		if (heads.some((head) => head === null)) {
+			return { kind: 'missing', reason: 'blob-missing' }
+		}
+		verifiedCount = batchEnd
+		if (hashes.length > batchSize) {
+			await writeBlobVerificationCheckpoint(bucket, {
+				schemaVersion: 1,
+				day,
+				hashesDigest,
+				total: hashes.length,
+				verifiedCount,
+			})
+		}
 	}
 	return { kind: 'ok', blobsVerified: hashes.length }
 }
@@ -720,7 +799,11 @@ export async function sealFullBackupDay(
 		}
 		throw error
 	}
-	const blobCheck = await verifyReferencedBlobs(env.BACKUP_BUCKET, blobHashes)
+	const blobCheck = await verifyReferencedBlobs(
+		env.BACKUP_BUCKET,
+		day,
+		blobHashes,
+	)
 	switch (blobCheck.kind) {
 		case 'missing':
 			safeLog({

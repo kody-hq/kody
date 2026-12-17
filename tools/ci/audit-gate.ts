@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, writeFileSync } from 'node:fs'
+import {
+	appendFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
 /**
@@ -10,7 +18,11 @@ import { isExecutedDirectly } from '../node-runtime.ts'
  * - `enforce`: findings fail (exit 1). Used when the change touches a
  *   dependency manifest (`package.json`, `package-lock.json`, or
  *   `npm-shrinkwrap.json` outside test/fixture trees), so a dependency PR
- *   cannot add or keep a known advisory.
+ *   cannot add or worsen a known advisory. In `auto` mode, findings that
+ *   already exist at the same or higher severity on the merge-base are
+ *   reported as warnings instead of blocking unrelated lockfile PRs or
+ *   partial audit-bump PRs; explicit `--mode=enforce` / `AUDIT_MODE=enforce`
+ *   (or an unreadable base) fails closed on every finding.
  * - `report`: findings print as GitHub `::warning` annotations and exit 0.
  *   Used on `main` pushes and on changes that leave dependencies alone, so a
  *   newly published advisory does not fail unrelated work. The scheduled
@@ -161,21 +173,120 @@ export function formatAuditMarkdown(findings: Array<AuditFinding>) {
 	return `${lines.join('\n')}\n`
 }
 
-function changedPathsSince(base: string): Array<string> | null {
+function advisoryKey(advisory: { title: string; url: string }) {
+	return advisory.url || advisory.title
+}
+
+/**
+ * Split HEAD findings into those newly introduced (or worsened in severity /
+ * advisories) relative to `baseFindings`, and those already present on base.
+ */
+export function partitionNewAuditFindings(
+	headFindings: Array<AuditFinding>,
+	baseFindings: Array<AuditFinding>,
+): {
+	introduced: Array<AuditFinding>
+	preexisting: Array<AuditFinding>
+} {
+	const baseByName = new Map(
+		baseFindings.map((finding) => [finding.name, finding]),
+	)
+	const introduced: Array<AuditFinding> = []
+	const preexisting: Array<AuditFinding> = []
+	for (const finding of headFindings) {
+		const baseline = baseByName.get(finding.name)
+		if (!baseline) {
+			introduced.push(finding)
+			continue
+		}
+		if (severityRank[finding.severity] > severityRank[baseline.severity]) {
+			introduced.push(finding)
+			continue
+		}
+		const baseAdvisories = new Set(baseline.advisories.map(advisoryKey))
+		const hasNewAdvisory = finding.advisories.some(
+			(advisory) => !baseAdvisories.has(advisoryKey(advisory)),
+		)
+		if (hasNewAdvisory) {
+			introduced.push(finding)
+			continue
+		}
+		preexisting.push(finding)
+	}
+	return { introduced, preexisting }
+}
+
+function resolveMergeBase(base: string): string | null {
 	const mergeBase = spawnSync('git', ['merge-base', base, 'HEAD'], {
 		encoding: 'utf8',
 	})
 	if (mergeBase.status !== 0) return null
-	const diff = spawnSync(
-		'git',
-		['diff', '--name-only', mergeBase.stdout.trim()],
-		{ encoding: 'utf8' },
-	)
+	const sha = mergeBase.stdout.trim()
+	return sha.length > 0 ? sha : null
+}
+
+function changedPathsSinceMergeBase(mergeBase: string): Array<string> | null {
+	const diff = spawnSync('git', ['diff', '--name-only', mergeBase], {
+		encoding: 'utf8',
+	})
 	if (diff.status !== 0) return null
 	return diff.stdout
 		.split('\n')
 		.map((line) => line.trim())
 		.filter((line) => line.length > 0)
+}
+
+function runNpmAudit(options: { cwd?: string; packageLockOnly?: boolean }) {
+	const args = [
+		'audit',
+		'--omit=dev',
+		'--json',
+		'--fetch-timeout=60000',
+		'--fetch-retries=1',
+	]
+	if (options.packageLockOnly) args.push('--package-lock-only')
+	return spawnSync('npm', args, {
+		cwd: options.cwd,
+		encoding: 'utf8',
+		maxBuffer: 64 * 1024 * 1024,
+	})
+}
+
+function auditCommit(commit: string): Array<AuditFinding> | null {
+	const tree = spawnSync('git', ['ls-tree', '-r', '--name-only', commit], {
+		encoding: 'utf8',
+		maxBuffer: 32 * 1024 * 1024,
+	})
+	if (tree.status !== 0) return null
+	const manifests = tree.stdout
+		.split('\n')
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0 && isDependencyManifestPath(line))
+	if (!manifests.includes('package.json')) return null
+	if (
+		!manifests.includes('package-lock.json') &&
+		!manifests.includes('npm-shrinkwrap.json')
+	) {
+		return null
+	}
+	const dir = mkdtempSync(join(tmpdir(), 'audit-gate-base-'))
+	try {
+		for (const manifest of manifests) {
+			const show = spawnSync('git', ['show', `${commit}:${manifest}`], {
+				maxBuffer: 64 * 1024 * 1024,
+			})
+			if (show.status !== 0) return null
+			const target = join(dir, manifest)
+			mkdirSync(dirname(target), { recursive: true })
+			writeFileSync(target, show.stdout)
+		}
+		const audit = runNpmAudit({ cwd: dir, packageLockOnly: true })
+		return parseAuditFindings(JSON.parse(audit.stdout || 'null'))
+	} catch {
+		return null
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
 }
 
 function readFlag(argv: Array<string>, name: string) {
@@ -186,31 +297,21 @@ function readFlag(argv: Array<string>, name: string) {
 function main(argv: Array<string> = process.argv.slice(2)) {
 	const requested = readFlag(argv, 'mode') ?? process.env.AUDIT_MODE
 	const base = process.env.AUDIT_BASE?.trim() || 'origin/main'
+	const isExplicitMode = requested === 'enforce' || requested === 'report'
+	const mergeBase = isExplicitMode ? null : resolveMergeBase(base)
 	const mode = resolveAuditMode({
 		requested,
-		changedPaths:
-			requested === 'enforce' || requested === 'report'
-				? []
-				: changedPathsSince(base),
+		changedPaths: isExplicitMode
+			? []
+			: mergeBase
+				? changedPathsSinceMergeBase(mergeBase)
+				: null,
 	})
 	const markdownPath = readFlag(argv, 'markdown')
 
 	// npm's default 5 minute fetch timeout once stalled the Static job; a slow
 	// registry now fails within a minute (enforce fails, report warns).
-	const audit = spawnSync(
-		'npm',
-		[
-			'audit',
-			'--omit=dev',
-			'--json',
-			'--fetch-timeout=60000',
-			'--fetch-retries=1',
-		],
-		{
-			encoding: 'utf8',
-			maxBuffer: 64 * 1024 * 1024,
-		},
-	)
+	const audit = runNpmAudit({})
 	let findings: Array<AuditFinding>
 	try {
 		findings = parseAuditFindings(JSON.parse(audit.stdout || 'null'))
@@ -237,23 +338,45 @@ function main(argv: Array<string> = process.argv.slice(2)) {
 		return 0
 	}
 
-	for (const finding of findings) {
-		if (mode === 'report') {
+	if (mode === 'report') {
+		for (const finding of findings) {
 			console.log(
 				`::warning title=npm audit (${finding.severity})::${escapeAnnotation(describeFinding(finding))}`,
 			)
-		} else {
-			console.error(describeFinding(finding))
 		}
-	}
-	if (mode === 'report') {
 		console.log(
 			`audit:prod (report): ${findings.length} production advisory finding(s), reported only. Report mode (a main push, a forced AUDIT_MODE, or no dependency manifest change); the scheduled Audit bump workflow opens the fix PR.`,
 		)
 		return 0
 	}
+
+	// In auto-enforce mode (a PR touching dependency manifests), compare against
+	// the merge-base so pre-existing advisories on main do not block unrelated
+	// lockfile PRs or stall partial audit-bump PRs. Explicit `--mode=enforce`
+	// or an unreadable base still fails closed on every finding.
+	const baseFindings =
+		!isExplicitMode && mergeBase ? auditCommit(mergeBase) : null
+	const { introduced, preexisting } =
+		baseFindings !== null
+			? partitionNewAuditFindings(findings, baseFindings)
+			: { introduced: findings, preexisting: [] }
+
+	for (const finding of preexisting) {
+		console.log(
+			`::warning title=npm audit pre-existing (${finding.severity})::${escapeAnnotation(describeFinding(finding))}`,
+		)
+	}
+	if (introduced.length === 0) {
+		console.log(
+			`audit:prod (enforce): ${preexisting.length} pre-existing production advisory finding(s) already on ${base}, 0 newly introduced by this change.`,
+		)
+		return 0
+	}
+	for (const finding of introduced) {
+		console.error(describeFinding(finding))
+	}
 	console.error(
-		`audit:prod (enforce): ${findings.length} moderate-or-worse production advisory finding(s). This change touches dependency manifests, so it must not ship known advisories. Fix with \`npm audit fix\` or a documented override (docs/contributing/dependency-overrides.md).`,
+		`audit:prod (enforce): ${introduced.length} moderate-or-worse production advisory finding(s)${baseFindings !== null ? ' introduced or worsened by this change' : ''}. This change touches dependency manifests, so it must not ship new known advisories. Fix with \`npm audit fix\` or a documented override (docs/contributing/dependency-overrides.md).`,
 	)
 	return 1
 }
