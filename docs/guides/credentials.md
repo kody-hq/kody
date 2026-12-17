@@ -289,10 +289,18 @@ default. Edit existing placement on the credential page.
 
 Without a supplier, ordinary [mapping order](#picking-a-credential) applies.
 
-| `supplier`  | Who maps it                                                      | App code                    |
-| ----------- | ---------------------------------------------------------------- | --------------------------- |
-| `publisher` | Publisher's org default only; no per-person or trigger overrides | `credential("key")`         |
-| `executor`  | Visitor's live Sign in with Kody grant (`need:<key>`)            | `credential.visitor("key")` |
+| `supplier`  | Who maps it                                           | App code                    |
+| ----------- | ----------------------------------------------------- | --------------------------- |
+| `publisher` | Package org default                                   | `credential("key")`         |
+| `executor`  | Visitor's live Sign in with Kody grant (`need:<key>`) | `credential.visitor("key")` |
+
+For a publisher need, Kody tries the org default, then auto-resolution, after
+any qualifying stored legacy overrides. The recorded publisher's own usable
+personal credentials can qualify for the org default or auto-resolution when
+running as that person, except for personal MCP servers. See the
+[selection rules](../contributing/contracts/credential-mappings-api.md#resolution-order)
+and
+[resolver](../../packages/worker/src/credentials/resolve-declared-credential-need.ts).
 
 For setup, start with the [app recipes](#app-credential-recipes). App executor
 selection uses only the visitor's grant mapping and rechecks Use on each call.

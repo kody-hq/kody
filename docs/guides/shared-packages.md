@@ -58,10 +58,10 @@ original run and keeps its credential's fill-placement rules.
 
 ## Name secrets in the manifest
 
-Computed names outside the `kody.credentials` closure fail
-`credential_need_undeclared`. Use caller mappings, `multiple: true`, or a passed
-client. See
-[stamp checks](../../packages/worker/src/credentials/credential-stamp.node.test.ts).
+For a stamped package, a legacy Key placeholder whose resolved name falls
+outside the `kody.credentials` closure fails with `credential_need_undeclared`
+([runtime enforcement test](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)).
+Use caller mappings, `multiple: true`, or a passed client.
 
 ## Related
 
