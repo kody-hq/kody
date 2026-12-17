@@ -15,7 +15,7 @@ import type * as OnboardingChecklist from '#mcp/onboarding-checklist.ts'
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
 const mockModule = vi.hoisted(() => ({
-	readSignupOrgSlugOrNull: vi.fn(async () => 'original-handle'),
+	readSignupOrgSlug: vi.fn(async () => 'original-handle'),
 	readAuthenticatedAppUser: vi.fn(),
 	listMcpServerSettings: vi.fn(),
 	loadMcpClientHubReadSnapshotOrNull: vi.fn(),
@@ -26,7 +26,7 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/orgs/signup-org-slug.ts', () => ({
-	readSignupOrgSlugOrNull: mockModule.readSignupOrgSlugOrNull,
+	readSignupOrgSlug: mockModule.readSignupOrgSlug,
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -133,21 +133,47 @@ test('anonymous onboarding API is publicly cacheable and varies by cookie', asyn
 	)
 	expect(new Headers(response.headers).get('Vary')).toBe('Cookie')
 	const payload = response.payload as OnboardingLoaderData
-	expect(payload).toMatchObject({ ok: true, loggedIn: false })
+	expect(payload).toMatchObject({
+		ok: true,
+		loggedIn: false,
+		personalOrgSlug: null,
+		mcpServerUrl: 'https://example.com/mcp',
+	})
+	expect(mockModule.readSignupOrgSlug).not.toHaveBeenCalled()
 })
 
 test('onboarding binds the MCP URL to the stored personal org rather than the username', async () => {
 	signIn()
 	const { payload } = await fetchApi(makeEnv())
-	expect(mockModule.readSignupOrgSlugOrNull).toHaveBeenCalledWith(
-		undefined,
-		'user-1',
-	)
+	expect(mockModule.readSignupOrgSlug).toHaveBeenCalledWith(undefined, 'user-1')
 	expect(payload).toMatchObject({
 		username: 'u-b',
 		personalOrgSlug: 'original-handle',
 		mcpServerUrl: 'https://example.com/mcp?org=original-handle',
 	})
+})
+
+test('verified onboarding fails when the personal org lookup fails and can be retried', async () => {
+	signIn()
+	const env = makeEnv()
+	const error = new Error('Personal org lookup unavailable')
+	mockModule.readSignupOrgSlug.mockRejectedValueOnce(error)
+
+	await expect(fetchApi(env)).rejects.toBe(error)
+	await expect(fetchApi(env)).resolves.toMatchObject({
+		payload: { mcpServerUrl: 'https://example.com/mcp?org=original-handle' },
+	})
+})
+
+test('unverified onboarding skips the personal org lookup', async () => {
+	signIn(false)
+	const { payload } = await fetchApi(makeEnv())
+	expect(payload).toMatchObject({
+		emailVerified: false,
+		personalOrgSlug: null,
+		mcpServerUrl: '',
+	})
+	expect(mockModule.readSignupOrgSlug).not.toHaveBeenCalled()
 })
 
 test('signed-in /onboarding resumes at the unfinished wizard step', async () => {

@@ -1,6 +1,6 @@
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
-import { readSignupOrgSlugOrNull } from '#worker/orgs/signup-org-slug.ts'
+import { readSignupOrgSlug } from '#worker/orgs/signup-org-slug.ts'
 import {
 	brandPersonKeyedOwner,
 	type OwnerId,
@@ -349,7 +349,7 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 				)
 			: null,
 		loadOnboardingAgentState(env, personId),
-		readSignupOrgSlugOrNull(env.APP_DB, personalOrgId),
+		user.emailVerified ? readSignupOrgSlug(env.APP_DB, personalOrgId) : null,
 	])
 	const onboarding = await loadOnboardingData({
 		env,
