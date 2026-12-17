@@ -192,6 +192,35 @@ probe is for production isolate logs. Workers-unit keeps per-file isolation
 threshold is not a test assertion. Vitest skips the warn so CI load cannot fail
 the console spy.
 
+## Run a bounded local publish workload
+
+From the repository root with Node 26 and the lockfile installed, run twice on
+an otherwise quiet host. Record the revision and the two JSON lines per run
+privately. The Worker test pool uses isolated local storage and synthetic
+principals. The fixture needs no provider credentials.
+
+```sh
+git rev-parse HEAD
+node --version
+VITE_KODY_ORG_LOAD=1 node_modules/.bin/vitest run --project 'workers-unit*' --maxWorkers=1 --reporter=verbose concentrated-publish.workers.test.ts
+```
+
+Each case starts with fresh teams, two built exports and one completed keyed
+call per team. During a four-export batch build and D1/KV write for the busy
+team, issue 24 calls in waves. The busy team has 12 independent keys and eight
+replays of the completed key. The other team has four independent keys. Steady
+waves contain two calls with 25 ms between waves. Burst waves contain six with
+no pause. The caller never retries. The test reads the resulting SQL rows per
+team, then forces a missing import and verifies the previous artifact and call.
+
+Compare elapsed time, overlap, quiet team progress and nearest-rank call
+latencies in milliseconds. With four quiet samples both tail percentiles are the
+maximum. These are local service calls. The test measures the artifact build and
+persistence phase, leaving Git transport, publish orchestration, network
+latency, internal retry counts and provider limits unmeasured. Check those
+separately in an isolated cloud environment before drawing capacity conclusions.
+Shared CI skips the workload.
+
 ## Watch the percentiles
 
 Every invocation surface is metered through `recordUsage()` (see
