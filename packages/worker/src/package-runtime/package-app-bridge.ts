@@ -141,8 +141,12 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		try {
 			const preview = this.ctx.props.preview
 			if (preview) {
-				await this.assertPreviewActive(preview)
 				args = Array.isArray(args) ? args : []
+				const isVisitWorkSettled =
+					method === 'packageRuntimeVisitWork' && args[2] === 'settled'
+				if (!isVisitWorkSettled) {
+					await this.assertPreviewActive(preview)
+				}
 				if (
 					method === 'packageRuntimeRunStart' ||
 					method === 'packageRuntimeRunFinish'
@@ -185,7 +189,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 					}
 					return { ok: true, value: { ok: true } }
 				}
-				if (this.ctx.props.anonymousPreviewShare)
+				if (this.ctx.props.anonymousPreviewShare && !isVisitWorkSettled)
 					throw new Error(
 						'This operation is unavailable on anonymous preview shares.',
 					)
@@ -388,6 +392,7 @@ export class PackageAppRuntimeBridge extends PackageAppEventsBridge {
 		if (state !== 'started' && state !== 'settled') return
 		const visit = await this.requireVisit(ticket, {
 			startWork: state === 'started',
+			skipAuthorize: state === 'settled',
 		})
 		if (visit && state === 'settled') {
 			const update = settlePackageAppVisitWork(this.env.APP_DB, visit.nonce, {
