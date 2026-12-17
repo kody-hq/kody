@@ -4,10 +4,12 @@ import type { RoutingAttempt } from '#worker/execution-contexts/routing.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
 import {
 	decidePublishRoute,
+	prepareBuild,
 	publishRouteDeps,
 	type PublishRouteVia,
 } from './publish-routing.ts'
 
+import { selectBuilder, type RoutedBuild } from './build-contract.ts'
 import { buildProvidersEnabled } from './flag.ts'
 type DurablePublishCloudRouting = {
 	via: PublishRouteVia | 'no_actor' | 'no_source'
@@ -16,10 +18,12 @@ type DurablePublishCloudRouting = {
 	attempts: Array<RoutingAttempt>
 }
 
-export type DurablePublishBuildRoute =
+type Route =
 	| { kind: 'provider'; buildId: string }
 	| { kind: 'context'; buildId: string; contextName: string }
 	| ({ kind: 'cloud' } & DurablePublishCloudRouting)
+
+export type DurablePublishBuildRoute = Route & { build?: RoutedBuild }
 
 /**
  * Where a durable publish run builds, decided inside the run so the call that
@@ -42,7 +46,19 @@ export async function routeDurablePublishBuild(input: {
 }): Promise<DurablePublishBuildRoute> {
 	const request = input.callerContext.request
 	const actor = request?.actor
-	if (input.requestedContext === 'cloud') {
+	const enabled = async () =>
+		Boolean(
+			request &&
+			actor &&
+			request.org.id === input.ownerUserId &&
+			(await buildProvidersEnabled(
+				input.env.APP_DB,
+				actor.userId,
+				request.org.id,
+			)),
+		)
+	const explicitCloud = input.requestedContext === 'cloud'
+	if (explicitCloud && !(await enabled())) {
 		return {
 			kind: 'cloud',
 			via: 'requested',
@@ -73,30 +89,35 @@ export async function routeDurablePublishBuild(input: {
 			attempts: [],
 		}
 	}
+	const prepared =
+		explicitCloud || (await enabled())
+			? await prepareBuild({ ...input, source })
+			: undefined
+	const selected = (route: Route): DurablePublishBuildRoute =>
+		prepared
+			? { ...route, build: selectBuilder(prepared.request, route) }
+			: route
 	if (
+		prepared?.request.assetDirectory &&
 		!input.requestedContext &&
+		!prepared.boundContext &&
 		source.source_root === '/' &&
-		source.manifest_path === 'package.json' &&
-		request.org.id === input.ownerUserId &&
-		(await buildProvidersEnabled(
-			input.env.APP_DB,
-			actor.userId,
-			request.org.id,
-		))
+		source.manifest_path === 'package.json'
 	) {
 		const { dispatchProvider } = await import('./provider-dispatch.ts')
 		const provider = await dispatchProvider({
 			...input,
 			baseUrl: input.callerContext.baseUrl,
 			request,
-			repoId: source.repo_id,
+			buildRequest: prepared.request,
 		})
-		if (provider) return provider
+		if (provider) return selected(provider)
 	}
 	const route = await decidePublishRoute({
 		requestedContext: input.requestedContext,
 		packageRef: input.packageName,
 		deps: publishRouteDeps({
+			...(prepared ? { prepared } : {}),
 			env: input.env,
 			callerContext: input.callerContext,
 			request,
@@ -109,17 +130,17 @@ export async function routeDurablePublishBuild(input: {
 		}),
 	})
 	if (route.kind === 'context') {
-		return {
+		return selected({
 			kind: 'context',
 			buildId: route.buildId,
 			contextName: route.contextName,
-		}
+		})
 	}
-	return {
+	return selected({
 		kind: 'cloud',
 		via: route.via,
 		fellBackToCloud: route.fellBackToCloud,
 		reason: route.reason,
 		attempts: route.attempts,
-	}
+	})
 }

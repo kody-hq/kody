@@ -765,6 +765,21 @@ export default {
 	},
 }`,
 		}
+		const { createPublishBuildPlan } = await import('./build-plan.ts')
+		const { planBuild, selectBuilder, verifyBuildTargets } =
+			await import('./build-contract.ts')
+		const plan = await createPublishBuildPlan({
+			bytes: new TextEncoder().encode(files['package.json']),
+			manifestPath: 'package.json',
+		})
+		const request = await planBuild({ packageId, commit: 'c'.repeat(40) }, plan)
+		const contextBuild = await buildPublishTargets({
+			files: builderFiles(files),
+			rootPackageId: packageId,
+			userId,
+			baseUrl,
+			plan,
+		})
 		const built = await buildPublishTargets({
 			files: builderFiles(files),
 			rootPackageId: packageId,
@@ -793,7 +808,25 @@ export default {
 				entryPoint: 'src/index.ts',
 			}),
 		}
+		await verifyBuildTargets(
+			selectBuilder(request, { kind: 'cloud' }),
+			plan.artifactTargets,
+		)
+		for (const [kind, output] of [
+			['provider', built],
+			['context', contextBuild],
+		] as const) {
+			await verifyBuildTargets(
+				selectBuilder(request, { kind, buildId: kind }),
+				output.targets.map((t) => t.target),
+			)
+		}
 		for (const [bundleKind, cloudBundle] of Object.entries(cloud)) {
+			const context = contextBuild.targets.find(
+				(t) => t.target.bundleKind === bundleKind,
+			)
+			expect(context?.mainModule).toBe(cloudBundle.mainModule)
+			expect(context?.modules).toEqual(cloudBundle.modules)
 			const offload = built.targets.find(
 				(candidate) => candidate.target.bundleKind === bundleKind,
 			)

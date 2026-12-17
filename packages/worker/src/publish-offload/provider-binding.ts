@@ -51,5 +51,10 @@ export async function loadBuildProvider(
 		throw new McpCallerError(
 			'Publish a package declaring kody.buildProvider.id and exporting ./buildProvider.',
 		)
-	return { savedPackage, provider, commit }
+	return {
+		savedPackage,
+		provider,
+		commit,
+		version: manifest.kody.buildProvider?.version ?? 1,
+	}
 }

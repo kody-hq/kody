@@ -1,24 +1,18 @@
-import {
-	outboundTimeoutMs,
-	withDeadline,
-} from '@kody-internal/shared/with-deadline.ts'
+import type { BuildRequestV1 } from '@kody-internal/shared/build-contract.ts'
 import { deployedPublishBuilderDigest } from './builder-artifact.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { publishBuilderVersion } from '@kody-internal/shared/execution-context-protocol/frames.ts'
 import { authorize, packageResource } from '#worker/authorization/authorize.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
-import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import { inheritRequest } from '#worker/request-context/request-context.ts'
 import { runSavedPackageModuleOnce } from '#worker/package-invocations/module-execution.ts'
 import { createPublishBuild, getPublishBuild } from './store.ts'
-import { createPublishBuildPlan } from './build-plan.ts'
 import {
 	builderExport,
 	loadBuildProvider,
 	resolveBuildBinding,
 } from './provider-binding.ts'
 import { isPublishOffloadEnabledFor } from './flag.ts'
-import { parsePublishBinding } from './publish-routing.ts'
 
 // Called inside the non-retrying publish workflow step. Only the sealed ID
 // leaves the step. The provider needs its own checkout of the source commit.
@@ -29,36 +23,15 @@ export async function dispatchProvider(input: {
 	packageId: string
 	packageName: string
 	sourceId: string
-	repoId: string
+	buildRequest: BuildRequestV1
 	commit: string
 }) {
 	const { env, request, packageId, commit } = input
 	const db = env.APP_DB
 	const orgId = request.org.id
-	if (!request.actor) return null
+	if (!request.actor || !input.buildRequest.assetDirectory) return null
 	const binding = await resolveBuildBinding(db, orgId, packageId)
 	if (!binding || binding.provider_package_id === packageId) return null
-	const bytes = await withDeadline(
-		{
-			label: 'artifacts.read_publish_manifest',
-			timeoutMs: outboundTimeoutMs.durableObject,
-		},
-		() =>
-			readArtifactFileAtCommit({
-				env,
-				repoId: input.repoId,
-				commit,
-				filePath: 'package.json',
-			}),
-	)
-	if (!bytes) return null
-	const text = new TextDecoder().decode(bytes)
-	if (parsePublishBinding(text)) return null
-	const plan = await createPublishBuildPlan({
-		manifestPath: 'package.json',
-		bytes,
-	})
-	if (!plan.assetDirectory) return null
 	if (!(await isPublishOffloadEnabledFor(db, request.actor.userId, orgId)))
 		throw new McpCallerError('This build provider needs publish-offload.')
 	const provider = await loadBuildProvider(
@@ -68,6 +41,7 @@ export async function dispatchProvider(input: {
 		binding.provider_package_id,
 	)
 	if (
+		provider.version !== input.buildRequest.version ||
 		provider.provider !== binding.provider_id ||
 		provider.commit !== binding.provider_commit
 	)
@@ -111,7 +85,8 @@ export async function dispatchProvider(input: {
 				packageId,
 				packageName: input.packageName,
 				commit,
-				assetDirectory: plan.assetDirectory,
+				assetDirectory: input.buildRequest.assetDirectory,
+				buildRequest: input.buildRequest,
 				builderVersion: publishBuilderVersion,
 			},
 			idempotencyKey: null,

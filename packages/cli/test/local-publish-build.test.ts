@@ -1205,10 +1205,26 @@ test(
 		})
 		const server = fakeServer()
 		const manifest = readFileSync(join(dir, 'package.json'), 'utf8')
+		const { targetManifest } =
+			await import('@kody-internal/shared/build-contract.ts')
+		const buildRequest = {
+			version: 1 as const,
+			packageId: 'pkg-1',
+			commit,
+			assetDirectory: 'dist',
+			targetsSha256: createHash('sha256')
+				.update(
+					targetManifest([
+						{ kind: 'app', bundleKind: 'app', entryPoint: 'app.ts' },
+					]),
+				)
+				.digest('hex'),
+		}
 		const build = () =>
 			runContextPublishBuild({
 				source: {
 					kind: 'publish-build',
+					buildRequest,
 					packageName: '@probe/site',
 					buildId: 'pb_1',
 					packageId: 'pkg-1',
@@ -1240,6 +1256,33 @@ test(
 			{ path: 'dist/index.html', sha256: sha, size: 5, chunks: [sha] },
 		])
 		assert.equal(server.chunks.get(sha)?.toString(), 'hello')
+		// Run the separate CI upload step against the same Git tree and public output.
+		const { mkdirSync } = await import('node:fs')
+		const { uploadProviderBuild } = await import('../src/provider-upload.js')
+		const ci = fakeServer()
+		mkdirSync(join(dir, 'dist'))
+		writeFileSync(join(dir, 'dist/index.html'), 'hello')
+		await uploadProviderBuild({
+			dir,
+			apiUrl: 'https://kody.test',
+			job: {
+				buildRequest,
+				packageId: 'pkg-1',
+				commit,
+				assetDirectory: 'dist',
+				buildId: 'pb_' + 'a'.repeat(24),
+				ticket: 'kpb_ticket',
+				builderVersion: publishBuilderVersion,
+				expiresAt: new Date(Date.now() + 60000).toISOString(),
+			},
+			fetchFn: async (url, init) =>
+				url instanceof URL
+					? new Response(null, { status: 404 })
+					: ci.fetchFn(url, init),
+		})
+		for (const key of ['files', 'assets', 'targets'])
+			assert.deepEqual(ci.sealed()?.[key], server.sealed()?.[key])
+		rmSync(join(dir, 'dist'), { recursive: true })
 		assert.equal(git(dir, 'status', '--porcelain'), '')
 	},
 )
@@ -1290,6 +1333,22 @@ test('external CI uploads only the declared output for the requested commit', as
 	await assert.rejects(
 		upload({ commit: 'f'.repeat(40) }),
 		/requested build commit/,
+	)
+	await assert.rejects(
+		upload({ buildRequest: { version: 2 } }),
+		/Unsupported or mismatched/,
+	)
+	await assert.rejects(
+		upload({
+			buildRequest: {
+				version: 1,
+				packageId: job.packageId,
+				assetDirectory: 'dist',
+				commit,
+				targetsSha256: '0'.repeat(64),
+			},
+		}),
+		/built targets do not match/,
 	)
 	await assert.rejects(upload({ assetDirectory: '..' }), /committed manifest/)
 	assert.equal(server.sealed(), null)

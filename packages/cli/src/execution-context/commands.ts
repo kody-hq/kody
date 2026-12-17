@@ -12,6 +12,7 @@ import { cpus, platform, totalmem } from 'node:os'
 import {
 	ed25519JwkThumbprint,
 	ecpPublishBuildFeature,
+	ecpAssetBuildFeature,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	apiJson,
@@ -201,13 +202,24 @@ async function hasGit() {
 }
 
 async function localCapabilities() {
+	const features: Array<string> = []
+	if (await hasGit()) {
+		features.push(ecpPublishBuildFeature)
+		if (
+			platform() === 'darwin' &&
+			process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID &&
+			(await import('./command-sandbox.js')).availableSandbox()?.kind ===
+				'seatbelt'
+		)
+			features.push(ecpAssetBuildFeature)
+	}
 	return {
 		runtime: 'workerd',
 		node: process.versions.node,
 		os: platform(),
 		cpuCount: cpus().length,
 		memoryMb: Math.round(totalmem() / (1024 * 1024)),
-		features: (await hasGit()) ? [ecpPublishBuildFeature] : [],
+		features,
 	}
 }
 

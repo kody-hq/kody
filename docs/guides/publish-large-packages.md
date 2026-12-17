@@ -61,6 +61,25 @@ Auto-publish from a `repo.pushed` handler follows the same rules. With the
 experiment off, everything builds on cloud and naming another context is
 refused.
 
+## How Kody checks a build
+
+With `build-providers` on, Kody reads the pushed manifest before routing a
+publish. It makes one versioned request for the package, commit, public output
+directory and expected bundles. The request includes a hash of the bundle list
+so the builder and Kody can check that they agree on what to build.
+
+Kody Cloud uses the same request as a Mac or approved package builder. It builds
+directly from Kody's files and writes to internal storage. It needs no upload
+ticket. Cloud can bundle a package but cannot run a project's
+`kody:build-assets` script. For that, select a Mac or approve a package builder.
+A Mac advertises asset support only with git, Seatbelt and the operator's
+package setting. The daemon checks the exact package before running its script.
+
+Kody checks that all requested bundles were stored before switching the live
+version. A cloud retry can reuse eligible cloud bundles. A new upload must
+supply all bundles, even if a different builder already built that commit.
+Turning the flag off returns new publishes to the existing routing rules.
+
 ## What runs where
 
 | Step                                                        | Where                                           |
@@ -181,11 +200,12 @@ An owner can choose an external builder for apps that declare
 `publish-offload` for the publisher. External builders need their own checkout
 of the same Git commit. They do not need a Kody daemon.
 
-1. Publish a package that declares `kody.buildProvider.id` and exports
-   `./buildProvider`. Give the publisher permission to run it. Review its code
-   and credentials. The provider and its runners can supply executable server
-   code as well as public files. Kody verifies the source and upload hashes but
-   cannot prove the runner compiled that code from the source.
+1. Publish a package that declares `kody.buildProvider.id` and
+   `kody.buildProvider.version` (currently `1`) and exports `./buildProvider`.
+   Give the publisher permission to run it. Review its code and credentials. The
+   provider and its runners can supply executable server code as well as public
+   files. Kody verifies the source and upload hashes but cannot prove the runner
+   compiled that code from the source.
 2. As an owner, call `buildProviderBind` with `provider_package_id` and the
    exact published `provider_commit`. Explicitly grant this authority with
    `approve_executable_builds: true`. Set `target_package_id` to limit it to one
@@ -208,11 +228,14 @@ not take down an already published site.
 
 Kody calls the provider's default export with `buildId`, `packageId`,
 `packageName`, `commit`, `assetDirectory`, `builderVersion`, optional
-`builderDigest`, `ticket` and `expiresAt`. Start the job and return
-`{ accepted: true }` within 30 seconds. Kody waits up to ten minutes for the
-upload. Keep the ticket out of logs, workflow inputs and build scripts. It
-authorizes one upload for this publish. Kody still verifies the commit and
-publishes under the original caller's permissions.
+`builderDigest`, `ticket`, `expiresAt` and `buildRequest`. Check
+`buildRequest.version` before dispatch and pass `buildRequest` through to the
+upload job unchanged. This version describes the request. `builderVersion`
+identifies the bundle format. Start the job and return `{ accepted: true }`
+within 30 seconds. Kody waits up to ten minutes for the upload. Keep the ticket
+out of logs, workflow inputs and build scripts. It authorizes one upload for
+this publish. Kody still verifies the commit and publishes under the original
+caller's permissions.
 
 Build the site in one job. In a separate job check out the same commit, restore
 the generated folder and pipe the original request as JSON to

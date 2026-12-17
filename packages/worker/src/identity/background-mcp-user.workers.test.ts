@@ -42,7 +42,10 @@ import {
 } from '#worker/package-runtime/package-workflows.ts'
 import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.ts'
 import { executionContextsFlagKey } from '#worker/execution-contexts/flag.ts'
-import { publishOffloadFlagKey } from '#universal/feature-flags/registry.ts'
+import {
+	buildProvidersFlagKey,
+	publishOffloadFlagKey,
+} from '#universal/feature-flags/registry.ts'
 import type * as ArtifactFile from '#worker/repo/artifact-file.ts'
 
 vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
@@ -50,7 +53,13 @@ vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
 	readArtifactFileAtCommit: async () =>
 		new TextEncoder().encode(
 			JSON.stringify({
-				kody: { publish: { execution: { context: 'cloud' } } },
+				name: '@fixture/demo',
+				exports: { '.': './index.ts' },
+				kody: {
+					id: 'demo',
+					description: 'Publish fixture',
+					publish: { execution: { context: 'cloud' } },
+				},
 			}),
 		),
 }))
@@ -277,7 +286,10 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 	})
 })
 
-async function expectTeamPublishRoute(offloadEnabled: boolean) {
+async function expectTeamPublishRoute(
+	offloadEnabled: boolean,
+	providersEnabled: boolean,
+) {
 	const db = env.APP_DB
 	await ensureUsersTestSchema({
 		db,
@@ -316,29 +328,29 @@ async function expectTeamPublishRoute(offloadEnabled: boolean) {
 			VALUES (?, ?, 'package', ?, 'repo-1', ?, ?)`)
 			.bind(sourceId, orgId, packageId, now, now),
 	])
-	if (offloadEnabled) {
-		await db.batch([
-			db.prepare(
-				`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT)`,
-			),
-			db.prepare(
-				`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (flag_key TEXT, org_id TEXT, enabled INTEGER)`,
-			),
-			db.prepare(
-				`CREATE TABLE IF NOT EXISTS feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER)`,
-			),
-			db
-				.prepare(`INSERT INTO feature_flag_user_overrides (flag_key, user_id, enabled)
-				SELECT ?, id, 1 FROM users WHERE stable_user_id = ?
-				UNION ALL
-				SELECT ?, id, 1 FROM users WHERE stable_user_id = ?`)
-				.bind(
-					executionContextsFlagKey,
-					personId,
-					publishOffloadFlagKey,
-					personId,
-				),
-		])
+	await db.batch([
+		db.prepare(
+			`CREATE TABLE IF NOT EXISTS feature_flags (key TEXT PRIMARY KEY, enabled INTEGER, rollout_percent INTEGER, audience TEXT)`,
+		),
+		db.prepare(
+			`CREATE TABLE IF NOT EXISTS feature_flag_org_overrides (flag_key TEXT, org_id TEXT, enabled INTEGER)`,
+		),
+		db.prepare(
+			`CREATE TABLE IF NOT EXISTS feature_flag_user_overrides (flag_key TEXT, user_id INTEGER, enabled INTEGER)`,
+		),
+	])
+	for (const flag of [
+		...(offloadEnabled
+			? [executionContextsFlagKey, publishOffloadFlagKey]
+			: []),
+		...(providersEnabled ? [buildProvidersFlagKey] : []),
+	]) {
+		await db
+			.prepare(
+				`INSERT INTO feature_flag_user_overrides (flag_key,user_id,enabled) SELECT ?,id,1 FROM users WHERE stable_user_id=?`,
+			)
+			.bind(flag, personId)
+			.run()
 	}
 	const lineage = requestLineage(
 		deriveRequestContext({
@@ -385,14 +397,27 @@ async function expectTeamPublishRoute(offloadEnabled: boolean) {
 				},
 			},
 		)
+		if (providersEnabled)
+			expect(routed.params?.publish_build_contract).toMatchObject({
+				version: 1,
+				builder: 'cloud',
+				packageId,
+				commit: payload.enqueuedCommit,
+			})
+		else expect(routed.params?.publish_build_contract).toBeUndefined()
 		expect(routed.params?.publish_build_routing).toMatchObject({
 			reason: offloadEnabled ? 'bound_cloud' : 'flags_off',
 		})
 	})
 }
 
-test.each([false, true])(
-	'team publish routes serialized lineage (offload: %s)',
+test.each([
+	[false, false],
+	[true, false],
+	[true, true],
+	[false, true],
+] as const)(
+	'team publish routes serialized lineage (offload: %s, providers: %s)',
 	expectTeamPublishRoute,
 )
 

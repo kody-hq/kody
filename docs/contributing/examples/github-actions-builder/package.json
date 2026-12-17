@@ -9,7 +9,8 @@
     "id": "github-builder",
     "description": "Start the approved site build in a private GitHub repository.",
     "buildProvider": {
-      "id": "github-actions"
+      "id": "github-actions",
+      "version": 1
     },
     "credentials": {
       "dispatch": {

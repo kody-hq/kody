@@ -8,15 +8,12 @@ import { resolveBuildBinding } from './provider-binding.ts'
 
 const mocks = vi.hoisted(() => ({
 	invoke: vi.fn(),
-	read: vi.fn(),
+
 	manifest: vi.fn(),
 	allowed: vi.fn(),
 }))
 vi.mock('#worker/package-invocations/module-execution.ts', () => ({
 	runSavedPackageModuleOnce: mocks.invoke,
-}))
-vi.mock('#worker/repo/artifact-file.ts', () => ({
-	readArtifactFileAtCommit: mocks.read,
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadServingPackageManifestBySourceId: mocks.manifest,
@@ -29,19 +26,9 @@ vi.mock('#worker/authorization/authorize.ts', () => ({
 	packageResource: () => ({}),
 }))
 vi.mock('./flag.ts', () => ({ isPublishOffloadEnabledFor: async () => true }))
-vi.mock('./publish-routing.ts', () => ({ parsePublishBinding: () => null }))
-vi.mock('./build-plan.ts', () => ({
-	createPublishBuildPlan: async ({ bytes }: { bytes: Uint8Array }) => ({
-		assetDirectory: new TextDecoder()
-			.decode(bytes)
-			.includes('kody:build-assets')
-			? 'dist'
-			: null,
-	}),
-}))
 let db: DatabaseSync
 let env: Env
-function run() {
+function run(assetDirectory: string | null = 'dist') {
 	return dispatchProvider({
 		env,
 		baseUrl: 'https://kody.test',
@@ -49,7 +36,13 @@ function run() {
 		packageId: 'app',
 		packageName: 'site',
 		sourceId: 'src-site',
-		repoId: 'repo',
+		buildRequest: {
+			version: 1,
+			assetDirectory,
+			packageId: 'app',
+			commit: 'c'.repeat(40),
+			targetsSha256: 'a'.repeat(64),
+		},
 		commit: 'c'.repeat(40),
 	})
 }
@@ -79,9 +72,6 @@ beforeEach(() => {
 			exports: { './buildProvider': './build.ts' },
 		},
 	})
-	mocks.read.mockResolvedValue(
-		new TextEncoder().encode('{"scripts":{"kody:build-assets":"vite build"}}'),
-	)
 	mocks.invoke.mockImplementation(async () => {
 		db.exec("UPDATE publish_builds SET status='sealed'")
 		return { kind: 'completed', result: { accepted: true } }
@@ -111,6 +101,10 @@ test('only an approved revision gets a one-build ticket, and no ticket is persis
 		expect.objectContaining({
 			sourceRevision: { pinnedCommit: 'approved' },
 			params: expect.objectContaining({
+				buildRequest: expect.objectContaining({
+					version: 1,
+					assetDirectory: 'dist',
+				}),
 				ticket: expect.stringMatching(/^kpb_/),
 				packageId: 'app',
 				commit: 'c'.repeat(40),
@@ -120,8 +114,7 @@ test('only an approved revision gets a one-build ticket, and no ticket is persis
 	expect(mocks.allowed).toHaveBeenCalledOnce()
 })
 test('ordinary packages do not start CI', async () => {
-	mocks.read.mockResolvedValueOnce(new TextEncoder().encode('{}'))
-	expect(await run()).toBeNull()
+	expect(await run(null)).toBeNull()
 	expect(mocks.invoke).not.toHaveBeenCalled()
 })
 test('a changed provider or a publisher without execute access gets no ticket', async () => {

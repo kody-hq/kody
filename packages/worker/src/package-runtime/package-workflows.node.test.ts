@@ -1555,28 +1555,6 @@ test('a durable publish routes its build in its own step and publishes with the 
 	})
 })
 
-test('a durable publish routed to Kody cloud publishes without a build id and forwards fallback routing', async () => {
-	const { run, invoke } = await queuePublishRun({ package_id: 'package-1' })
-	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce({
-		kind: 'cloud',
-		via: 'chain',
-		fellBackToCloud: true,
-		reason: 'jaguar: busy',
-		attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
-	})
-	await run()
-	expect(invoke.mock.calls[0]?.[3]).toEqual({
-		package_id: 'package-1',
-		publish_build_routing: {
-			via: 'chain',
-			fellBackToCloud: true,
-			reason: 'jaguar: busy',
-			attempts: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
-		},
-		expected_head: 'commit-new',
-	})
-})
-
 test('a durable publish with an uploaded build does not route', async () => {
 	const params = { publish_build_id: 'build-uploaded' }
 	const { run, invoke } = await queuePublishRun(params)
@@ -1588,22 +1566,47 @@ test('a durable publish with an uploaded build does not route', async () => {
 	})
 })
 
-test('a durable publish with cloud named skips routing and records requested_cloud', async () => {
-	const params = { context: 'cloud' }
-	const { run, invoke } = await queuePublishRun(params)
-	await run()
-	expect(publishRunMocks.routeDurablePublishBuild).not.toHaveBeenCalled()
-	expect(invoke.mock.calls[0]?.[3]).toEqual({
-		...params,
-		publish_build_routing: {
-			via: 'requested',
-			fellBackToCloud: false,
-			reason: 'requested_cloud',
-			attempts: [],
-		},
-		expected_head: 'commit-new',
-	})
-})
+test.each([true, false])(
+	'a durable cloud publish forwards the selection and optional plan (explicit %s)',
+	async (explicit) => {
+		const params = explicit ? { context: 'cloud' } : { package_id: 'package-1' }
+		const { run, invoke } = await queuePublishRun(params)
+		const build = explicit
+			? {
+					version: 1,
+					builder: 'cloud',
+					packageId: 'package-1',
+					commit: 'commit-new',
+					assetDirectory: null,
+					targetsSha256: 'a'.repeat(64),
+					buildId: 'cloud-1',
+				}
+			: undefined
+		const routing = {
+			via: explicit ? 'requested' : 'chain',
+			fellBackToCloud: !explicit,
+			reason: explicit ? 'requested_cloud' : 'jaguar: busy',
+			attempts: explicit
+				? []
+				: [{ target: 'ec_1', name: 'jaguar', outcome: 'busy' }],
+		}
+		publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce({
+			kind: 'cloud',
+			...routing,
+			build,
+		})
+		await run()
+		expect(publishRunMocks.routeDurablePublishBuild).toHaveBeenCalledWith(
+			expect.objectContaining({ requestedContext: explicit ? 'cloud' : null }),
+		)
+		expect(invoke.mock.calls[0]?.[3]).toEqual({
+			...params,
+			...(build ? { publish_build_contract: build } : {}),
+			publish_build_routing: routing,
+			expected_head: 'commit-new',
+		})
+	},
+)
 
 test('a durable publish whose routing is refused fails once with the refusal and never publishes', async () => {
 	const { created, run, attempts, invoke } = await queuePublishRun({

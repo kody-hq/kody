@@ -1,3 +1,8 @@
+import {
+	checkBuildRequest,
+	targetManifest,
+	type BuildRequestV1,
+} from '@kody-internal/shared/build-contract.ts'
 import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -623,6 +628,7 @@ export async function runLocalPublishBuild(input: {
 	/** Skip the clean-tree check (context builds use a fresh clone). */
 	freshClone?: boolean
 	prebuiltDirectory?: string
+	buildRequest?: BuildRequestV1
 	plan?: PublishBuildPlan
 	loadBuilder?: () => Promise<PublishBuilder>
 	log?: (line: string) => void
@@ -692,6 +698,15 @@ export async function runLocalPublishBuild(input: {
 			baseUrl: input.apiUrl,
 		})
 		.finally(() => builder.close())
+	if (
+		input.buildRequest &&
+		createHash('sha256')
+			.update(targetManifest(built.map((entry) => entry.target)))
+			.digest('hex') !== input.buildRequest.targetsSha256
+	)
+		throw new Error(
+			'The built targets do not match the requested package. Publish again from the requested commit.',
+		)
 	const buildMs = Date.now() - started
 	input.signal?.throwIfAborted()
 	const status = await ticketFetch(fetchFn, input.ticket, '')
@@ -801,6 +816,11 @@ export async function runContextPublishBuild(input: {
 	fetchFn?: typeof fetch
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
+	if (input.source.buildRequest)
+		checkBuildRequest(input.source.buildRequest, {
+			...input.source,
+			assetDirectory: input.source.plan?.assetDirectory ?? null,
+		})
 	if (
 		input.source.builderVersion !== publishBuilderVersion ||
 		!input.source.plan
@@ -830,6 +850,9 @@ export async function runContextPublishBuild(input: {
 			freshClone: true,
 			...(input.signal ? { signal: input.signal } : {}),
 			plan: input.source.plan,
+			...(input.source.buildRequest
+				? { buildRequest: input.source.buildRequest }
+				: {}),
 			apiUrl: input.apiUrl,
 			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 			...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),

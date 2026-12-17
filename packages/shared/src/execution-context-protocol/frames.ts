@@ -1,3 +1,4 @@
+import type { BuildRequestV1 } from '../build-contract.ts'
 /**
  * ECP v1 frame shapes and the signed frame codec. Every frame except the
  * fixed `{"t":"ping"}` keepalive is a signed envelope whose payload is
@@ -216,6 +217,7 @@ export type PublishBuildPlan = {
 }
 
 export type EcpPublishBuildSource = {
+	buildRequest?: BuildRequestV1
 	kind: 'publish-build'
 	buildId: string
 	packageId: string
@@ -259,6 +261,7 @@ export const ecpTypeScriptSourceFeature = 'typescript-source'
  * The daemon has git and can build from Kody's manifest plan.
  */
 export const ecpPublishBuildFeature = 'publish-build-server-plan'
+export const ecpAssetBuildFeature = 'publish-build-assets-v1'
 /**
  * The daemon's run store carries the package-bound runtime services a hosted
  * run store carries (`packageStorage`, `readOnlyPackageStorage`,

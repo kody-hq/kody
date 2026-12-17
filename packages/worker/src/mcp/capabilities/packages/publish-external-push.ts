@@ -1,5 +1,6 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import {
 	resolveUploadedPublishBuildForPublish,
@@ -188,6 +189,18 @@ const inputSchema = z.object({
 	 * on Kody cloud. Stamped by the publish workflow; agents must not set it.
 	 */
 	publish_build_routing: publishBuildRoutingInputSchema.optional(),
+	// The workflow supplies this checkpoint. It grants no access to an upload.
+	publish_build_contract: z
+		.strictObject({
+			version: z.literal(1),
+			builder: z.enum(['cloud', 'context', 'provider']),
+			buildId: z.string().min(1),
+			packageId: z.string().min(1),
+			commit: z.string().min(1),
+			assetDirectory: z.string().nullable(),
+			targetsSha256: z.string().regex(/^[a-f0-9]{64}$/),
+		})
+		.optional(),
 })
 
 const externalPublishRetryDelaysMs = [100, 500] as const
@@ -1160,11 +1173,21 @@ async function runExternalPublishAttempt(input: {
 	approvalViewer: ApprovalViewer | null
 	reportProgress?: McpReportProgress
 	durableReentry?: boolean
+	build?: RoutedBuild
 	/** Publish offload: persist this verified upload instead of rebuilding. */
 	uploadedBuild?: UploadedPublishBuildRef | null
 	/** Durable publish cloud routing metadata (when built on Kody cloud). */
 	cloudRouting?: PublishBuildCloudRouting | null
 }): Promise<Exclude<PublishExternalPushResult, { status: 'dispatched' }>> {
+	if (
+		input.build &&
+		(input.build.packageId !== input.packageId ||
+			input.build.commit !== input.newCommit ||
+			input.build.builder !== (input.uploadedBuild?.origin ?? 'cloud') ||
+			(input.uploadedBuild &&
+				input.build.buildId !== input.uploadedBuild.buildId))
+	)
+		throw new McpCallerError('The routed build no longer matches this publish.')
 	const assertCurrent = (commit: string) =>
 		assertPackagePublishCurrent({
 			env: input.env,
@@ -1261,6 +1284,7 @@ async function runExternalPublishAttempt(input: {
 							try {
 								const rebuild =
 									await rebuildPublishedPackageArtifactsViaRepoSession({
+										...(input.build ? { build: input.build } : {}),
 										env: input.env,
 										rpcSessionId: sessionId,
 										sourceId: input.source.id,
@@ -1563,6 +1587,7 @@ async function runExternalPublishAttempt(input: {
 					async () => {
 						try {
 							await rebuildPublishedPackageArtifactsViaRepoSession({
+								...(input.build ? { build: input.build } : {}),
 								env: input.env,
 								rpcSessionId: sessionId,
 								sourceId: input.source.id,
@@ -1945,6 +1970,9 @@ export const publishExternalPushCapability = defineDomainCapability(
 				approvalViewer: optionalApprovalViewerForCaller(ctx),
 				reportProgress: ctx.reportProgress,
 				durableReentry,
+				...(durableReentry && args.publish_build_contract
+					? { build: args.publish_build_contract }
+					: {}),
 				cloudRouting: durableReentry
 					? (args.publish_build_routing ?? null)
 					: null,
@@ -1970,6 +1998,38 @@ export const publishExternalPushCapability = defineDomainCapability(
 			// The durable run is the only place a publish executes: its step
 			// re-enters this capability with the baseline stamped at dispatch.
 			if (durableReentry) {
+				// --build context supplies a sealed upload before the workflow starts.
+				// Reconstruct its plan from the commit, never from the upload.
+				const upload = publishInput.uploadedBuild
+				if (
+					!publishInput.build &&
+					(upload?.origin === 'context' || upload?.origin === 'provider')
+				) {
+					const { buildProvidersEnabled } =
+						await import('#worker/publish-offload/flag.ts')
+					if (
+						await buildProvidersEnabled(
+							ctx.env.APP_DB,
+							user.userId,
+							requireMcpRequest(ctx.callerContext).org.id,
+						)
+					) {
+						const { prepareBuild } =
+							await import('#worker/publish-offload/publish-routing.ts')
+						const { selectBuilder } =
+							await import('#worker/publish-offload/build-contract.ts')
+						const prepared = await prepareBuild({
+							env: ctx.env,
+							packageId,
+							source,
+							commit: newCommit,
+						})
+						publishInput.build = selectBuilder(prepared.request, {
+							kind: upload.origin,
+							buildId: upload.buildId,
+						})
+					}
+				}
 				return withUnmappableNotice(
 					await runExternalPublishAttempt(publishInput),
 				)

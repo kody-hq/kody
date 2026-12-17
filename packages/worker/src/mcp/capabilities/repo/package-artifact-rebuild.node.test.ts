@@ -1,3 +1,4 @@
+import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
@@ -175,6 +176,7 @@ function setup({
 
 function rebuild(
 	overrides: {
+		build?: RoutedBuild
 		env?: Env
 		uploadedBuild?: {
 			buildId: string
@@ -1123,4 +1125,109 @@ test('uploaded builds never reuse executables by commit alone', async () => {
 		}),
 	)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+})
+
+for (const builder of ['cloud', 'context', 'provider'] as const) {
+	test(
+		builder +
+			' verifies every planned artifact before advancing the serving version',
+		async () => {
+			const { targetDigest } =
+				await import('#worker/publish-offload/build-contract.ts')
+			const build = {
+				builder,
+				buildId: uploadedBuild.buildId,
+				commit: 'commit-1',
+				packageId: 'pkg',
+				version: 1 as const,
+				assetDirectory: null,
+				targetsSha256: await targetDigest(sampleTargets),
+			}
+			const options = {
+				build,
+				...(builder === 'cloud' ? {} : { uploadedBuild }),
+			}
+			const execute = vi.fn(
+				async ({ targets }: { targets: Array<Target> }) => ({
+					ok: true,
+					message: 'ok',
+					results: targets.map((target) => ({
+						target,
+						ok: true,
+						kvKey: 'artifact',
+						message: 'ok',
+					})),
+				}),
+			)
+			const { discard } = setup({ run: execute, persistUploaded: execute })
+			mockModule.stageUploadedPublishBuild.mockResolvedValue({
+				ok: true,
+				stagingKey,
+				targets: sampleTargets.map((target) => ({ target, uploadedBytes: 10 })),
+			})
+			advanceEntitySourceServingCommit.mockClear()
+			await expect(
+				rebuild({
+					...options,
+					build: { ...build, targetsSha256: '0'.repeat(64) },
+				}),
+			).rejects.toThrow(/targets changed/)
+			expect(execute).not.toHaveBeenCalled()
+			execute.mockResolvedValueOnce({
+				ok: true,
+				message: 'incomplete',
+				results: [],
+			})
+			await expect(rebuild(options)).rejects.toThrow(/every requested artifact/)
+			expect(discard).toHaveBeenCalledWith(stagingKey)
+			expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
+			expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
+			await expect(rebuild(options)).resolves.toMatchObject({
+				rebuiltTargetCount: sampleTargets.length,
+			})
+			expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+			expect(mockModule.finishPublishBuild).toHaveBeenCalledTimes(
+				builder === 'cloud' ? 0 : 1,
+			)
+		},
+	)
+}
+
+test('a cloud retry rebuilds previously uploaded code and reuses only verified cloud output', async () => {
+	const { targetDigest } =
+		await import('#worker/publish-offload/build-contract.ts')
+	const targets = sampleTargets.slice(0, 2)
+	const build = {
+		builder: 'cloud' as const,
+		buildId: 'cloud-attempt',
+		commit: 'commit-1',
+		packageId: 'pkg',
+		version: 1 as const,
+		assetDirectory: null,
+		targetsSha256: await targetDigest(targets),
+	}
+	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
+		ok: true,
+		message: 'stored',
+		results: input.targets.map((target) => ({
+			ok: true,
+			kvKey: 'key',
+			target,
+			message: 'ok',
+		})),
+	}))
+	setup({ run, targets })
+	mockModule.publishedBundleArtifactForPackageTarget
+		.mockReturnValueOnce({ row: { builtIn: 'provider' } })
+		.mockReturnValueOnce({ row: { builtIn: 'cloud' } })
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+	await expect(rebuild({ build, publishedCommit: 'other' })).rejects.toThrow(
+		/identity changed/,
+	)
+	await expect(rebuild({ build })).resolves.toMatchObject({
+		rebuiltTargetCount: 1,
+	})
+	expect(run).toHaveBeenCalledWith(
+		expect.objectContaining({ targets: [targets[0]], force: true }),
+	)
 })

@@ -1,3 +1,4 @@
+import { checkBuildRequest } from '@kody-internal/shared/build-contract.ts'
 import { assertTokenSafeApiUrl } from './capability-proxy.js'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -47,10 +48,17 @@ export async function uploadProviderBuild(input: {
 		!(Date.parse(expiresAt) > Date.now())
 	)
 		throw new Error('Expected a current Kody build request on stdin.')
+	if (input.job.buildRequest !== undefined)
+		checkBuildRequest(input.job.buildRequest, {
+			packageId,
+			commit,
+			assetDirectory,
+		})
 	return runLocalPublishBuild({
 		dir: input.dir,
 		apiUrl: input.apiUrl,
 		prebuiltDirectory: assetDirectory,
+		...(input.job.buildRequest ? { buildRequest: input.job.buildRequest } : {}),
 		...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 		ticket: {
 			...(typeof input.job.builderDigest === 'string'

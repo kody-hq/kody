@@ -9,6 +9,10 @@ const publicKey = 'BASE64-SPKI-PUBLIC-KEY'
 // oxlint-disable-next-line import/no-default-export
 export default async function buildProvider(job) {
 	if (
+		job.buildRequest?.version !== 1 ||
+		job.buildRequest.commit !== job.commit ||
+		job.buildRequest.assetDirectory !== job.assetDirectory ||
+		job.buildRequest.packageId !== siteId ||
 		job.packageId !== siteId ||
 		job.assetDirectory !== 'dist' ||
 		!/^[0-9a-f]{40}$/.test(job.commit)

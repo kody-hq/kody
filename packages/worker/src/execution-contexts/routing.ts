@@ -15,6 +15,7 @@ import {
 	ecpLostAfterDeadlineMs,
 	ecpTypeScriptSourceFeature,
 	ecpPublishBuildFeature,
+	ecpAssetBuildFeature,
 	ecpPackageRuntimeStoreFeature,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
@@ -438,8 +439,15 @@ export function packageRuntimeRefusal(
  * {@link ecpPublishBuildFeature} only when it found it (older daemons never
  * do), so a machine without git is skipped instead of failing the publish.
  */
-export function publishBuildSupported(capabilities: EcpCapabilities) {
-	return (capabilities.features ?? []).includes(ecpPublishBuildFeature)
+export function publishBuildSupported(
+	capabilities: EcpCapabilities,
+	needsAssets = false,
+) {
+	const features = capabilities.features ?? []
+	return (
+		features.includes(ecpPublishBuildFeature) &&
+		(!needsAssets || features.includes(ecpAssetBuildFeature))
+	)
 }
 
 /** Why a context cannot take this run, or null when it can. */
@@ -753,6 +761,13 @@ export async function routeExecute(input: {
 			continue
 		}
 		const publishSource = await input.publishBuild?.loadSource()
+		if (
+			publishSource?.plan.assetDirectory &&
+			!publishBuildSupported(parseCapabilities(row), true)
+		) {
+			skip('asset_build_unsupported')
+			continue
+		}
 		const now = Date.now()
 		const surfaceTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
@@ -1121,6 +1136,8 @@ const contextReasonText: Record<string, string> = {
 		'package_runtime_daemon_outdated: this code loads saved packages and its daemon is too old to give them package storage, secrets, and credentials; please update it with `kody daemon update`',
 	operator_left:
 		'operator_left: the person who runs this machine is no longer a member of this org',
+	asset_build_unsupported:
+		'This site needs a Mac with Seatbelt, git and KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID set for the site.',
 	publish_build_unsupported:
 		'publish_build_unsupported: update the Kody CLI on this context. For a released install, run `kody daemon update`. For a source or branch install, update the checkout, rebuild the CLI, and restart the daemon from that build. Make sure git is installed, or publish with `--context cloud`',
 }

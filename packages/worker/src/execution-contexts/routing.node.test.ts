@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import {
 	ecpDefaultGrant,
 	ecpPublishBuildFeature,
+	ecpAssetBuildFeature,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	backgroundExecutorTimeoutMs,
@@ -520,6 +521,15 @@ export default async function main(params) {
 
 test('publish builds require the server-plan capability and say how to upgrade', () => {
 	expect(publishBuildSupported({})).toBe(false)
+	expect(
+		publishBuildSupported({ features: [ecpPublishBuildFeature] }, true),
+	).toBe(false)
+	expect(
+		publishBuildSupported(
+			{ features: [ecpPublishBuildFeature, ecpAssetBuildFeature] },
+			true,
+		),
+	).toBe(true)
 	expect(publishBuildSupported({ features: ['typescript-source'] })).toBe(false)
 	expect(publishBuildSupported({ features: ['publish-build'] })).toBe(false)
 	expect(publishBuildSupported({ features: [ecpPublishBuildFeature] })).toBe(
