@@ -166,37 +166,44 @@ function renderPlanTable(input: {
 	)
 }
 
-export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
+export function renderGrowthStats(signals: AdminInsightsLaunchSignals) {
 	const paidLabel =
 		signals.unpricedPaidSubscribers > 0
 			? `${formatIntegerNumber(signals.paidSubscribers)} paid · ${formatIntegerNumber(signals.unpricedPaidSubscribers)} unpriced`
 			: `${formatIntegerNumber(signals.paidSubscribers)} paid Standard/Pro`
+
+	return (
+		<>
+			<StatCard
+				id="stat-mrr"
+				label="Rough MRR"
+				value={formatUsdFromCents(signals.mrrUsdCents)}
+				sub={paidLabel}
+				color={chartColor.emerald}
+			/>
+			<StatCard
+				id="stat-active"
+				label="Active users"
+				value={formatIntegerNumber(signals.activeUsers.hours24)}
+				sub={`Today and yesterday (UTC) · ${formatIntegerNumber(signals.activeUsers.hours48)} in 3 UTC days · ${formatIntegerNumber(signals.activeUsers.days7)} in 8 UTC days`}
+				color={chartColor.blue}
+				sparkValues={[
+					signals.activeUsers.hours24,
+					signals.activeUsers.hours48,
+					signals.activeUsers.days7,
+				]}
+			/>
+		</>
+	)
+}
+export function renderLaunchSignals(signals: AdminInsightsLaunchSignals) {
 	const sinceOpenSignups =
 		signals.activation.sinceOpen.find((step) => step.step === 'signed_up')
 			?.users ?? 0
 
 	return (
 		<>
-			<StatGrid>
-				<StatCard
-					id="stat-mrr"
-					label="Rough MRR"
-					value={formatUsdFromCents(signals.mrrUsdCents)}
-					sub={paidLabel}
-					color={chartColor.emerald}
-				/>
-				<StatCard
-					id="stat-active"
-					label="Active users"
-					value={formatIntegerNumber(signals.activeUsers.hours24)}
-					sub={`${formatIntegerNumber(signals.activeUsers.hours48)} in 48h · ${formatIntegerNumber(signals.activeUsers.days7)} in 7d · UTC days from last_active_at`}
-					color={chartColor.blue}
-					sparkValues={[
-						signals.activeUsers.hours24,
-						signals.activeUsers.hours48,
-						signals.activeUsers.days7,
-					]}
-				/>
+			<StatGrid columns={2}>
 				<StatCard
 					id="stat-since-open"
 					label="New since open"

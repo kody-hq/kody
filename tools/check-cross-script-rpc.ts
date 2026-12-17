@@ -7,9 +7,12 @@ import { parseJsonc } from './ci/resource-utils.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
 
 const repoRoot = path.resolve(import.meta.dirname, '..')
-const configs = ['worker', 'platform-worker', 'runtime-worker'].map(
-	(worker) => `packages/${worker}/wrangler.jsonc`,
-)
+const configs = [
+	'worker',
+	'platform-worker',
+	'runtime-worker',
+	'jobs-worker',
+].map((worker) => `packages/${worker}/wrangler.jsonc`)
 const manifestRelativePath = 'tools/cross-script-rpc-manifest.json'
 const manifestPath = path.join(repoRoot, manifestRelativePath)
 
@@ -30,7 +33,19 @@ type Config = Bindings & {
 
 type RpcKind = 'durable-object' | 'service'
 
-function findCrossScriptBindings() {
+function matchesScriptName(
+	config: Config,
+	environment: string,
+	targetScript: string,
+) {
+	if (config.name === targetScript) return true
+	if (environment === 'default') return false
+	const envConfig = config.env?.[environment]
+	if (!envConfig) return false
+	return (envConfig.name ?? `${config.name}-${environment}`) === targetScript
+}
+
+export function findCrossScriptBindings() {
 	const scripts = configs.map((configPath) => ({
 		configPath,
 		origin: configPath === configs[0],
@@ -69,10 +84,8 @@ function findCrossScriptBindings() {
 					),
 				]
 				return targets.flatMap((target) => {
-					const owner = scripts.find(
-						(script) =>
-							script.config.name === target.script ||
-							script.config.env?.[environment]?.name === target.script,
+					const owner = scripts.find((script) =>
+						matchesScriptName(script.config, environment, target.script),
 					)
 					if (!owner || owner.config === config) return []
 					const main =

@@ -1,9 +1,5 @@
 import { env, exports } from 'cloudflare:workers'
-import {
-	applyD1Migrations,
-	runInDurableObject,
-	type D1Migration,
-} from 'cloudflare:test'
+import { runInDurableObject } from 'cloudflare:test'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitSession } from '@kody-internal/shared/runtime-worker.ts'
@@ -277,13 +273,6 @@ test('a member removed from the org stops receiving app broadcasts before the ne
 })
 
 test('a member removed from the org stops receiving preview broadcasts before the next recheck', async () => {
-	const { TEST_MIGRATIONS } = env as Env & {
-		TEST_MIGRATIONS: Array<D1Migration>
-	}
-	await applyD1Migrations(
-		env.APP_DB,
-		TEST_MIGRATIONS.filter(({ name }) => name.includes('-package-preview')),
-	)
 	const id = crypto.randomUUID().replaceAll('-', '')
 	const binding = createBinding()
 	const preview = await reservePackagePreview({

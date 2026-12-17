@@ -138,6 +138,7 @@ export async function inspectCandidateTopology(stack: CandidateStack) {
 }
 
 const maxCandidateStderrChars = 2_000
+const maxCandidateStderrLines = 40
 const maxCandidateStderrReadBytes = 8_192
 const sensitiveEnvNamePattern =
 	/(TOKEN|SECRET|KEY|PASSWORD|PASS|AUTH|CREDENTIAL|COOKIE)/i
@@ -177,6 +178,31 @@ function redactCandidateStderr(stderr: string, env: NodeJS.ProcessEnv) {
 	const trimmed = redacted.trim()
 	if (trimmed.length <= maxCandidateStderrChars) return trimmed
 	return `...\n${trimmed.slice(-maxCandidateStderrChars)}`
+}
+
+function formatCandidateDeployDetail(
+	fdTail: string,
+	cause: unknown,
+	env: NodeJS.ProcessEnv,
+) {
+	let raw = fdTail.trim() ? fdTail : ''
+	if (!raw && cause && typeof cause === 'object' && 'stderr' in cause) {
+		const { stderr } = cause as { stderr?: unknown }
+		if (typeof stderr === 'string' && stderr.trim()) {
+			raw = stderr
+		} else if (Buffer.isBuffer(stderr) && stderr.length > 0) {
+			const text = stderr.toString('utf8')
+			if (text.trim()) raw = text
+		}
+	}
+	if (!raw) {
+		raw = cause instanceof Error ? cause.message : String(cause ?? '')
+	}
+	const redacted = redactCandidateStderr(raw, env)
+	if (!redacted) return ''
+	const lines = redacted.split(/\r?\n/)
+	if (lines.length <= maxCandidateStderrLines) return redacted
+	return `...\n${lines.slice(-maxCandidateStderrLines).join('\n')}`
 }
 
 export function runCandidateCommand(
@@ -444,11 +470,28 @@ export async function prepareCandidateStack(input: {
 			],
 		}
 	}
-	function deployBundle(prepared: Awaited<ReturnType<typeof target>>) {
-		execFileSync(prepared.command, prepared.args, {
-			env: prepared.env,
-			stdio: 'ignore',
-		})
+	function deployBundle(
+		prepared: Awaited<ReturnType<typeof target>>,
+		failurePrefix: string,
+	) {
+		const stderrDir = mkdtempSync(path.join(tmpdir(), 'kody-candidate-stderr-'))
+		const stderrFd = openSync(path.join(stderrDir, 'stderr.log'), 'w+')
+		try {
+			execFileSync(prepared.command, prepared.args, {
+				env: prepared.env,
+				stdio: ['ignore', 'ignore', stderrFd],
+			})
+		} catch (cause) {
+			const fdTail = readFdTail(stderrFd, maxCandidateStderrReadBytes)
+			const detail = formatCandidateDeployDetail(fdTail, cause, prepared.env)
+			throw new Error(
+				detail ? `${failurePrefix}: ${detail}` : `${failurePrefix}.`,
+				{ cause },
+			)
+		} finally {
+			closeSync(stderrFd)
+			rmSync(stderrDir, { recursive: true, force: true })
+		}
 	}
 	function deploy(name: string, config: string) {
 		runCandidateCommand([
@@ -515,11 +558,7 @@ export async function prepareCandidateStack(input: {
 			['origin', origin],
 		] as const) {
 			const prepared = await target(worker, config)
-			try {
-				deployBundle(prepared)
-			} catch {
-				throw new Error(`Could not bootstrap candidate ${worker}.`)
-			}
+			deployBundle(prepared, `Could not bootstrap candidate ${worker}`)
 		}
 	}
 	const edge = await cloudflareApiRequest<{
@@ -631,11 +670,10 @@ export async function prepareCandidateStack(input: {
 			if (!pending[index]) continue
 			const name = candidateWorkerName(stack, worker)
 			console.log(`Applying additive Durable Object migrations to ${name}.`)
-			try {
-				deployBundle(targets[worker])
-			} catch {
-				throw new Error(`Could not migrate isolated rehearsal Worker ${name}.`)
-			}
+			deployBundle(
+				targets[worker],
+				`Could not migrate isolated rehearsal Worker ${name}`,
+			)
 		}
 	}
 	return {

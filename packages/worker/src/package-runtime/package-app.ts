@@ -34,6 +34,7 @@ import {
 	type PublishedBundleArtifact,
 	readRawPackageAppWorkerTemplate,
 } from './published-runtime-artifacts.ts'
+import { readTransferArtifactPublication } from './transfer-artifact-publications.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { packageAppCookieNameDroppedLabel } from '@kody-internal/shared/package-app-cookie-name.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -1008,20 +1009,33 @@ export function prefetchPackageAppBuild(input: {
 		}),
 	}
 	if (!hasPublishedRuntimeArtifacts(input.env)) return buildRead
-	const rawAppInput = {
-		env: input.env,
+	const templateIdentity = {
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: input.publishedCommit,
 	}
-	const coloTemplate = input.coloArtifacts?.read('template', (value) =>
-		isRawPackageAppTemplateFor(value, rawAppInput) ? value : null,
+	const publication = readTransferArtifactPublication(
+		input.env.APP_DB,
+		templateIdentity,
 	)
+	const rawAppInput = { env: input.env, ...templateIdentity, publication }
+	const coloArtifacts = input.coloArtifacts
+	const coloTemplate = coloArtifacts
+		? publication.then((transferId) =>
+				transferId === undefined
+					? coloArtifacts.read('template', (value) =>
+							isRawPackageAppTemplateFor(value, templateIdentity)
+								? value
+								: null,
+						)
+					: undefined,
+			)
+		: undefined
 	const rawApp = coloTemplate
 		? coloTemplate.then((cached) =>
-				cached.value ? null : readRawPackageAppWorkerTemplate(rawAppInput),
+				cached?.value ? null : readRawPackageAppWorkerTemplate(rawAppInput),
 			)
 		: readRawPackageAppWorkerTemplate(rawAppInput)
-	rawApp?.catch(() => {}) // Observed by the indexed template reader.
+	rawApp.catch(() => {}) // Observed by the indexed template reader.
 	const indexRead = input.sourceRead?.then((source) => {
 		if (!isPinnedSource(source)) return
 		return prefetchPublishedPackageAppTemplateIndex({
@@ -1050,6 +1064,7 @@ export function prefetchPackageAppBuild(input: {
 				},
 				coloTemplate,
 				rawApp,
+				publication,
 				prefetchedIndex: await indexRead,
 				diagnostics: {
 					warn: (...args: Array<unknown>) =>
@@ -1470,8 +1485,13 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	userId: OwnerId
 	manifest: AuthoredPackageJson
 	savedPackage: { sourceId: string; publishedCommit: string | null }
-	rawApp?: Promise<unknown>
-	coloTemplate?: ReturnType<PackageAppColoArtifacts['read']>
+	rawApp?: Promise<Awaited<
+		ReturnType<typeof readRawPackageAppWorkerTemplate>
+	> | null>
+	coloTemplate?: Promise<
+		Awaited<ReturnType<PackageAppColoArtifacts['read']>> | undefined
+	>
+	publication?: Promise<string | undefined>
 	prefetchedIndex?: ReturnType<typeof prefetchPublishedPackageAppTemplateIndex>
 	diagnostics?: Pick<Console, 'warn' | 'info'>
 }): Promise<{
@@ -1490,6 +1510,7 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 		appEntry,
 		clientEntry: getPackageAppClientEntryPath(input.manifest),
 		...(input.rawApp && { rawApp: input.rawApp }),
+		publication: input.publication,
 		prefetchedIndex: input.prefetchedIndex,
 		diagnostics: input.diagnostics,
 	}
@@ -1497,7 +1518,12 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 	const fromCache = cached?.value
 		? await loadPublishedPackageAppWorkerTemplate({
 				...templateInput,
-				rawApp: Promise.resolve(cached.value),
+				rawApp: Promise.resolve({
+					stored: cached.value,
+					sourceId: templateInput.sourceId,
+					publishedCommit,
+					transferId: undefined,
+				}),
 				requireDigest: true,
 			}).catch((error: unknown) => {
 				console.warn('package-app-cached-template-read-failed', error)
@@ -1516,8 +1542,13 @@ async function readPublishedPackageAppWorkerTemplate(input: {
 				...templateInput,
 				...(cached && { rawApp: Promise.resolve(raw) }),
 			})
-	if (cached && parts.app && isRawPackageAppTemplateFor(raw, templateInput))
-		cached.remember(raw)
+	if (
+		cached &&
+		parts.app &&
+		raw &&
+		isRawPackageAppTemplateFor(raw.stored, templateInput)
+	)
+		cached.remember(raw.stored)
 	const app =
 		parts.app &&
 		!(await isUnrepairablePreBindingArtifact(parts.app, input.diagnostics))

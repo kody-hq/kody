@@ -14,6 +14,7 @@ export function createMemoryKvNamespace(initial?: Record<string, string>) {
 			const raw = store.get(key)
 			if (raw === undefined) return null
 			const type = typeof options === 'string' ? options : options?.type
+			if (type === 'stream') return new Response(raw).body
 			if (type === 'arrayBuffer') {
 				const bytes =
 					typeof raw === 'string' ? new TextEncoder().encode(raw) : raw

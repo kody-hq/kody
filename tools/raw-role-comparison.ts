@@ -136,6 +136,79 @@ function isRoleLiteralList(node: ts.Expression): boolean {
 	)
 }
 
+function hasOptOutComment(
+	node: ts.Node,
+	source: ts.SourceFile,
+	text: string,
+): boolean {
+	let enclosingStatement: ts.Node = node
+	while (
+		enclosingStatement.parent &&
+		!ts.isStatement(enclosingStatement) &&
+		!ts.isSourceFile(enclosingStatement.parent)
+	) {
+		enclosingStatement = enclosingStatement.parent
+	}
+	const statementStart = enclosingStatement.getStart(source)
+	const nodeStartLine = source.getLineAndCharacterOfPosition(
+		node.getStart(source),
+	).line
+	const hasMarker = (ranges: ReadonlyArray<ts.CommentRange> | undefined) =>
+		ranges?.some((range) =>
+			text.slice(range.pos, range.end).includes(rawRoleComparisonOptOutMarker),
+		) ?? false
+
+	let current: ts.Node | undefined = node
+	while (current && !ts.isSourceFile(current)) {
+		const isEnclosingStatement = current === enclosingStatement
+		const currentStartLine = source.getLineAndCharacterOfPosition(
+			current.getStart(source),
+		).line
+		if (isEnclosingStatement || currentStartLine === nodeStartLine) {
+			if (hasMarker(ts.getLeadingCommentRanges(text, current.getFullStart()))) {
+				return true
+			}
+			if (current.getFullStart() >= statementStart) {
+				const inlineBefore = ts.getTrailingCommentRanges(
+					text,
+					current.getFullStart(),
+				)
+				if (
+					inlineBefore?.some(
+						(range) =>
+							range.kind === ts.SyntaxKind.MultiLineCommentTrivia &&
+							source.getLineAndCharacterOfPosition(range.pos).line ===
+								nodeStartLine &&
+							text
+								.slice(range.pos, range.end)
+								.includes(rawRoleComparisonOptOutMarker),
+					)
+				) {
+					return true
+				}
+			}
+		}
+		const end = current.getEnd()
+		const trailingPos = text[end] === ',' ? end + 1 : end
+		const trailing = ts.getTrailingCommentRanges(text, trailingPos)
+		if (
+			trailing?.some(
+				(range) =>
+					source.getLineAndCharacterOfPosition(range.pos).line ===
+						nodeStartLine &&
+					text
+						.slice(range.pos, range.end)
+						.includes(rawRoleComparisonOptOutMarker),
+			)
+		) {
+			return true
+		}
+		if (isEnclosingStatement) break
+		current = current.parent
+	}
+	return false
+}
+
 export async function scanRawRoleComparisons(
 	root: string = process.cwd(),
 ): Promise<Array<RawRoleComparisonViolation>> {
@@ -163,14 +236,10 @@ export async function scanRawRoleComparisons(
 				true,
 				file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
 			)
-			const lines = text.split('\n')
 			const report = (node: ts.Node, operand: string, literal: string) => {
+				if (hasOptOutComment(node, source, text)) return
 				const line =
 					source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
-				const optedOut = [lines[line - 1], lines[line - 2]].some((candidate) =>
-					candidate?.includes(rawRoleComparisonOptOutMarker),
-				)
-				if (optedOut) return
 				violations.push({
 					file,
 					line,
@@ -227,7 +296,7 @@ export async function main(cwd: string = process.cwd()): Promise<void> {
 			`Raw role comparison check failed (${String(actionable.length)} issue(s)).`,
 			'Org access goes through authorize() with an explicit OrgPermission (ADR 0062).',
 			'Role rules live in packages/worker/src/orgs/ and packages/worker/src/authorization/.',
-			`A comparison that is not about an org role may opt out with a "${rawRoleComparisonOptOutMarker}" comment on the same or previous line.`,
+			`A comparison that is not about an org role may opt out with a "${rawRoleComparisonOptOutMarker}" leading comment on the expression/statement or trailing comment on the same line.`,
 			'',
 			...actionable.map(
 				(violation) =>

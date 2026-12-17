@@ -1000,6 +1000,51 @@ export function isR2BucketAlreadyExistsOutput(output: string) {
 	)
 }
 
+export const r2BucketCreateCooldownMaxWaitMs = 90_000
+const r2BucketCreateCooldownDefaultWaitMs = 60_000
+
+export function parseR2BucketCooldownWaitMs(output: string): number | null {
+	if (
+		!/\[code:\s*10073\]/i.test(output) &&
+		!/\bcode\s*[:=]\s*10073\b/i.test(output)
+	) {
+		return null
+	}
+	const minuteSecondMatch =
+		/(\d+)\s*(?:m|min|mins|minute|minutes)\s*(?:and\s*)?(\d+)\s*(?:s|sec|secs|second|seconds)\b/i.exec(
+			output,
+		)
+	if (minuteSecondMatch) {
+		const ms =
+			Number(minuteSecondMatch[1]) * 60_000 +
+			Number(minuteSecondMatch[2]) * 1_000
+		if (Number.isFinite(ms) && ms > 0) {
+			return Math.min(ms, r2BucketCreateCooldownMaxWaitMs)
+		}
+	}
+	const minuteMatch =
+		/(?:wait|retry\s+(?:after|in)|try\s+again\s+in|cooldown(?:\s+of)?)\s+(?:at\s+least\s+|about\s+)?(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)\b/i.exec(
+			output,
+		) ?? /(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)\b/i.exec(output)
+	if (minuteMatch) {
+		const ms = Math.ceil(Number(minuteMatch[1]) * 60_000)
+		if (Number.isFinite(ms) && ms > 0) {
+			return Math.min(ms, r2BucketCreateCooldownMaxWaitMs)
+		}
+	}
+	const secondMatch =
+		/(?:wait|retry\s+(?:after|in)|try\s+again\s+in|cooldown(?:\s+of)?)\s+(?:at\s+least\s+|about\s+)?(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b/i.exec(
+			output,
+		) ?? /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b/i.exec(output)
+	if (secondMatch) {
+		const ms = Math.ceil(Number(secondMatch[1]) * 1_000)
+		if (Number.isFinite(ms) && ms > 0) {
+			return Math.min(ms, r2BucketCreateCooldownMaxWaitMs)
+		}
+	}
+	return r2BucketCreateCooldownDefaultWaitMs
+}
+
 export async function ensureR2Bucket({
 	name,
 	dryRun,
@@ -1062,9 +1107,8 @@ export async function ensureR2Bucket({
 	}
 
 	let existsAfterFailure = false
-	const createResult = await runWranglerWithRetry(
-		['r2', 'bucket', 'create', name],
-		{
+	const attemptCreate = () =>
+		runWranglerWithRetry(['r2', 'bucket', 'create', name], {
 			quiet: true,
 			sleep: wait,
 			maxAttempts,
@@ -1072,18 +1116,45 @@ export async function ensureR2Bucket({
 			now,
 			run,
 			stopAfterFailure: async () => (existsAfterFailure = await bucketExists()),
-		},
-	)
+		})
+	let createResult = await attemptCreate()
 	if (createResult.status === 0) {
 		console.error(`Created R2 bucket: ${name}`)
 		return { name, created: true }
 	}
 
-	const output =
+	let output =
 		`${createResult.stdout}${createResult.stderr} ${createResult.errorMessage ?? ''}`.trim()
 	if (existsAfterFailure || isR2BucketAlreadyExistsOutput(output)) {
 		console.error(`R2 bucket exists: ${name}`)
 		return { name, created: false }
+	}
+
+	const cooldownWaitMs = parseR2BucketCooldownWaitMs(output)
+	if (cooldownWaitMs !== null) {
+		const timeLeft =
+			deadlineMs === undefined
+				? Number.POSITIVE_INFINITY
+				: deadlineMs - (now ?? Date.now)()
+		if (timeLeft > 0) {
+			const delayMs = Math.min(cooldownWaitMs, timeLeft)
+			console.error(
+				`R2 bucket ${name} hit create cooldown (code 10073); waiting ${String(delayMs)}ms and retrying once.`,
+			)
+			await (wait ?? sleep)(delayMs)
+			existsAfterFailure = false
+			createResult = await attemptCreate()
+			if (createResult.status === 0) {
+				console.error(`Created R2 bucket: ${name}`)
+				return { name, created: true }
+			}
+			output =
+				`${createResult.stdout}${createResult.stderr} ${createResult.errorMessage ?? ''}`.trim()
+			if (existsAfterFailure || isR2BucketAlreadyExistsOutput(output)) {
+				console.error(`R2 bucket exists: ${name}`)
+				return { name, created: false }
+			}
+		}
 	}
 
 	if (output) {
@@ -1479,7 +1550,15 @@ async function cloudflareApiRequestOnce<T>(input: CloudflareApiRequestInput) {
 			signal: abortController.signal,
 		})
 		const text = await response.text()
-		const preview = text.trim().slice(0, 200) || '(empty body)'
+		const trimmed = text.trim()
+		if (response.status === 204 || (response.ok && trimmed === '')) {
+			if (input.method && input.method !== 'GET') resourceMutations++
+			return {
+				success: true,
+				result: null,
+			} as CloudflareApiEnvelope<T>
+		}
+		const preview = trimmed.slice(0, 200) || '(empty body)'
 		let parsed: unknown
 		try {
 			parsed = JSON.parse(text)
@@ -1579,7 +1658,15 @@ async function cloudflareRootApiRequestOnce<T>(
 			signal: abortController.signal,
 		})
 		const text = await response.text()
-		const preview = text.trim().slice(0, 200) || '(empty body)'
+		const trimmed = text.trim()
+		if (response.status === 204 || (response.ok && trimmed === '')) {
+			if (input.method && input.method !== 'GET') resourceMutations++
+			return {
+				success: true,
+				result: null,
+			} as CloudflareApiEnvelope<T>
+		}
+		const preview = trimmed.slice(0, 200) || '(empty body)'
 		let parsed: unknown
 		try {
 			parsed = JSON.parse(text)
