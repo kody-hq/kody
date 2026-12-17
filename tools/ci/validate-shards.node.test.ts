@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
+import { binariesPlan } from '../../packages/desktop/scripts/binaries-plan.cjs'
 import { unitJobResult } from './run-unit-job.ts'
 import { classifyValidateNeeds, type Needs } from './validate-gate-verdict.ts'
 
@@ -30,9 +31,9 @@ type Job = {
 	'runs-on': string
 }
 
-function unitShards(job: Job) {
+function shardIndexes(job: Job) {
 	const shards = job.strategy?.matrix.shard
-	if (!Array.isArray(shards)) throw new Error('Expected a static unit matrix')
+	if (!Array.isArray(shards)) throw new Error('Expected a static shard matrix')
 	return shards
 }
 
@@ -152,6 +153,18 @@ test.each(['desktop-binaries-watch', 'desktop-release-watch'])(
 
 const linux = ['static', 'checks', 'node', 'workers', 'e2e', 'ui_verify', 'cli']
 const full = [...linux, 'host_commands_macos', 'cli_windows']
+
+test('Validate and Desktop binaries fit together on GitHub Free for a native PR', () => {
+	// Both workflows fan out after one planning job. The rehearsal, retries
+	// and verdict can only start after their dependencies release runners.
+	const validate = full.reduce((count, id) => {
+		const job = jobs[id]!
+		return count + (job.strategy ? shardIndexes(job).length : 1)
+	}, 0)
+	const installers = binariesPlan('pull_request').include.length
+	expect(validate + installers).toBeLessThanOrEqual(20)
+})
+
 test.each([
 	['pull_request', true, {}, []],
 	['pull_request', false, { native: 'false' }, linux],
@@ -243,7 +256,7 @@ test('every verification job reaches the required gate and a failed job blocks i
 	needs.static!.outputs = { deploy_rehearsal_required: 'true' }
 	needs.cli!.outputs = { dev_runtime: 'success' }
 	needs.workers!.outputs = Object.fromEntries(
-		unitShards(jobs.workers!).map((shard) => [`outcome_${shard}`, 'pass']),
+		shardIndexes(jobs.workers!).map((shard) => [`outcome_${shard}`, 'pass']),
 	)
 	needs.workers_retry = { result: 'skipped' }
 	needs.host_commands_macos_fallback = { result: 'skipped' }
@@ -261,7 +274,7 @@ test('the unit matrices cover all shards, including an explicit outcome per Work
 		['workers', 'WORKERS_TEST_SHARD'],
 	] as const) {
 		const job = jobs[id]!
-		const shards = unitShards(job)
+		const shards = shardIndexes(job)
 		expect(shards).toEqual(
 			Array.from({ length: shards.length }, (_, i) => i + 1),
 		)
@@ -282,7 +295,7 @@ test('the unit matrices cover all shards, including an explicit outcome per Work
 		expect(job.steps.find((step) => step.id === 'attempt')!.run).toBe(
 			'node tools/ci/run-unit-job.ts workers',
 		)
-		for (const shard of unitShards(jobs.workers!)) {
+		for (const shard of shardIndexes(jobs.workers!)) {
 			expect(job.outputs![`outcome_${shard}`]).toBe(
 				`\${{ steps.attempt.outputs.outcome_${shard} }}`,
 			)
