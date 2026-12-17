@@ -1,20 +1,9 @@
-const {
-	githubDelaysMs,
-	runWithRetry,
-	sleepSync,
-} = require('./release-retry.cjs')
+const { githubDelaysMs, runWithRetry } = require('./release-retry.cjs')
 
-// GitHub sometimes never assigns a hosted runner (usually macOS arm64) to a
-// build leg, which cancels it with no steps. The runner watch workflows run
-// this after a Desktop release or Desktop binaries run ends unsuccessfully: it
-// re-runs failed jobs while the only failures are build legs no runner picked
-// up and waits for each attempt. A release fails loudly naming the missing
-// targets when attempts run out or a leg failed for a real reason; for
-// Desktop binaries a real failure is already the red check, so the watch
-// only steps aside.
-
+// GitHub can cancel a hosted build because no runner picked it up. Each
+// workflow_run completion (including retries) handles just that attempt.
+// Never occupy a second runner waiting for the first one to start or finish.
 const maxAttempts = 4
-const pollMs = 60_000
 const notAcquired = /was not acquired by Runner/
 
 const watches = {
@@ -22,8 +11,6 @@ const watches = {
 		workflowFile: 'desktop-release.yml',
 		title: 'Desktop release',
 		isLeg: (name) => name.startsWith('Release '),
-		// Shortages come in bursts, so wait longer before each later attempt.
-		rerunDelaysMs: [5 * 60_000, 15 * 60_000, 30 * 60_000],
 		failOnRealFailure: true,
 		superseded: (newerRun) =>
 			`Desktop release run ${newerRun.id} for newer main ${newerRun.head_sha} supersedes this source; it publishes the next version and removes this draft.`,
@@ -39,8 +26,6 @@ const watches = {
 		// A re-run keeps its ref, so it would cancel a newer run on that ref
 		// (such as a dispatch at the same commit) through the concurrency group.
 		sameShaSupersedes: true,
-		// A pull request waits on this check, so retry sooner.
-		rerunDelaysMs: [60_000, 5 * 60_000, 15 * 60_000],
 		failOnRealFailure: false,
 		superseded: (newerRun) =>
 			`Desktop binaries run ${newerRun.id} for newer ${newerRun.head_sha} on the same branch supersedes this one.`,
@@ -70,6 +55,8 @@ function decideRerun({
 	const real = failed.filter(
 		(job) =>
 			job.conclusion !== 'cancelled' ||
+			job.runner_id ||
+			job.steps?.length ||
 			!(annotations.get(job.id) ?? []).some((message) =>
 				notAcquired.test(message),
 			),
@@ -85,13 +72,15 @@ function decideRerun({
 	return {
 		action: 'rerun',
 		reason: `${names} got no hosted runner on attempt ${attempt}; re-running failed jobs.`,
-		delayMs: watch.rerunDelaysMs[attempt - 1],
 	}
 }
 
 function defaultGh(args) {
 	return runWithRetry('gh', args, {
 		delaysMs: githubDelaysMs,
+		// A lost response to a rerun request may already have started the
+		// next attempt. Only repeat reads without checking the attempt again.
+		attempts: args[0] === 'api' ? undefined : 1,
 		echo: false,
 		label: `gh ${args.slice(0, 2).join(' ')}`,
 	}).result.stdout
@@ -100,83 +89,54 @@ function defaultGh(args) {
 function watchRelease({
 	repo,
 	runId,
+	attempt,
 	watch = watches.release,
 	gh = defaultGh,
-	sleep = sleepSync,
 	log = (line) => process.stdout.write(`${line}\n`),
 }) {
-	const json = (args) => JSON.parse(gh(args))
-	for (;;) {
-		const run = json(['api', `repos/${repo}/actions/runs/${runId}`])
-		if (run.status !== 'completed') {
-			sleep(pollMs)
-			continue
-		}
-		if (run.conclusion === 'success') {
-			log(
-				`${watch.title} run ${runId} succeeded on attempt ${run.run_attempt}.`,
-			)
-			return { action: 'none', attempt: run.run_attempt }
-		}
-		const jobs = json([
-			'api',
-			`repos/${repo}/actions/runs/${runId}/attempts/${run.run_attempt}/jobs?per_page=100`,
-		]).jobs
-		const annotations = new Map(
-			jobs
-				.filter((job) => job.conclusion === 'cancelled')
-				.map((job) => [
-					job.id,
-					json(['api', `repos/${repo}/check-runs/${job.id}/annotations`]).map(
-						(annotation) => annotation.message,
-					),
-				]),
+	if (!Number.isSafeInteger(attempt) || attempt < 1)
+		throw new Error('Expected a positive WATCHED_ATTEMPT.')
+	const api = (path) => JSON.parse(gh(['api', `repos/${repo}/${path}`]))
+	const getRun = () => api(`actions/runs/${runId}`)
+	const isCurrent = (run) =>
+		run.status === 'completed' &&
+		run.run_attempt === attempt &&
+		['cancelled', 'failure'].includes(run.conclusion)
+	const run = getRun()
+	if (!isCurrent(run)) return { action: 'none', attempt }
+
+	const { jobs } = api(
+		`actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`,
+	)
+	const annotations = new Map()
+	for (const job of jobs) {
+		if (!watch.isLeg(job.name) || job.conclusion !== 'cancelled') continue
+		const messages = api(`check-runs/${job.id}/annotations`).map(
+			(annotation) => annotation.message,
 		)
-		const findNewerRun = () =>
-			json([
-				'api',
-				`repos/${repo}/actions/workflows/${watch.workflowFile}/runs?branch=${encodeURIComponent(run.head_branch ?? 'main')}&per_page=20`,
-			]).workflow_runs.find(
-				(other) =>
-					other.id !== run.id &&
-					other.head_repository?.full_name === run.head_repository?.full_name &&
-					(watch.sameShaSupersedes || other.head_sha !== run.head_sha) &&
-					Date.parse(other.created_at) > Date.parse(run.created_at),
-			)
-		const decision = decideRerun({
-			attempt: run.run_attempt,
-			jobs,
-			annotations,
-			newerRun: findNewerRun(),
-			watch,
-		})
-		if (decision.action === 'none') {
-			log(decision.reason)
-			return { action: 'none', attempt: run.run_attempt }
-		}
-		if (decision.action === 'fail') {
-			const error = new Error(decision.reason)
-			error.attempt = run.run_attempt
-			throw error
-		}
-		log(
-			`::warning title=${watch.title} runner shortage::${decision.reason} Waiting ${decision.delayMs / 60_000} min first.`,
-		)
-		sleep(decision.delayMs)
-		// A run that started during the wait replaces this one; re-running this
-		// one would cancel it through the workflow's concurrency group.
-		const newerRun = findNewerRun()
-		if (newerRun) {
-			log(watch.superseded(newerRun))
-			return { action: 'none', attempt: run.run_attempt }
-		}
-		gh(['run', 'rerun', String(runId), '--failed', '--repo', repo])
-		while (
-			json(['api', `repos/${repo}/actions/runs/${runId}`]).run_attempt ===
-			run.run_attempt
-		)
-			sleep(pollMs)
+		annotations.set(job.id, messages)
 	}
+	const branch = encodeURIComponent(run.head_branch ?? 'main')
+	const newerRun = api(
+		`actions/workflows/${watch.workflowFile}/runs?branch=${branch}&per_page=20`,
+	).workflow_runs.find(
+		(other) =>
+			other.id !== run.id &&
+			other.head_repository?.full_name === run.head_repository?.full_name &&
+			(watch.sameShaSupersedes || other.head_sha !== run.head_sha) &&
+			Date.parse(other.created_at) > Date.parse(run.created_at),
+	)
+	const decision = decideRerun({ attempt, jobs, annotations, newerRun, watch })
+	if (decision.action === 'fail') throw new Error(decision.reason)
+	if (decision.action === 'rerun') {
+		// An operator may have already requested a retry during inspection.
+		if (!isCurrent(getRun())) return { action: 'none', attempt }
+		log(`::warning title=${watch.title} runner shortage::${decision.reason}`)
+		gh(['run', 'rerun', String(runId), '--failed', '--repo', repo])
+	} else {
+		log(decision.reason)
+	}
+	return { action: decision.action, attempt }
 }
 
 module.exports = { decideRerun, maxAttempts, watchRelease, watches }
@@ -187,7 +147,8 @@ if (require.main === module) {
 		if (!watch) throw new Error(`Unknown WATCH_KIND ${process.env.WATCH_KIND}.`)
 		watchRelease({
 			repo: process.env.GITHUB_REPOSITORY,
-			runId: process.env.WATCHED_RUN_ID ?? process.env.RELEASE_RUN_ID,
+			runId: process.env.WATCHED_RUN_ID,
+			attempt: Number(process.env.WATCHED_ATTEMPT),
 			watch,
 		})
 	} catch (error) {

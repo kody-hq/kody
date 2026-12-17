@@ -5,11 +5,11 @@
  * runner. This module is the local gate. Suite legs are sized like those
  * jobs (node unit uses 3 workers when `CI=1`). Starting every suite and
  * every worker dry-run together fills a 4-core machine and exhausts a 16GB
- * VM (#3147); an 8-core 31GB VM fails the same way (#4987). Cap those legs there. Larger machines still start every leg
- * together. No check is skipped on either size.
+ * VM (#3147). An 8-core 31GB VM fails the same way (#4987). Larger machines
+ * can run everything together except the two Vite builds.
  */
 
-type ValidateLegWeight = 'suite' | 'build' | 'check'
+type ValidateLegWeight = 'suite' | 'build' | 'check' | 'vite'
 
 export type ValidateLeg = {
 	name: string
@@ -29,8 +29,6 @@ const saturatedSuiteParallelism = 8
  * Cloud Agent VMs with 16GB (#3147) and 31GB (#4987) both failed.
  */
 const saturatedSuiteMemoryBytes = 48 * 1024 * 1024 * 1024
-
-export const serialValidateCommand = 'npm run worker-startup-time:check'
 
 /**
  * Runs before the pools: the cli leg's tests launch Chromium too, and
@@ -58,15 +56,15 @@ const parallelValidateLegs = [
 		command: 'CI=1 KODY_VALIDATE_LOAD=1 npm run test:workers',
 		weight: 'suite',
 	},
-	// The desktop smoke runs after e2e (as on CI E2E shard 1) so it reuses the
+	// Locally the desktop smoke runs after e2e so it reuses the
 	// browser e2e installs and catches fixture drift locally.
 	{
 		name: 'e2e',
 		command:
-			'CI=1 npm run test:e2e:run && npm run test:execution-ui --workspace @kodycodes/desktop',
+			'CI=1 VITE_KODY_PERF_PROBE=1 npm run test:e2e:run && npm run test:execution-ui --workspace @kodycodes/desktop',
 		weight: 'suite',
 	},
-	{ name: 'mcp', command: 'CI=1 npm run test:mcp', weight: 'suite' },
+	{ name: 'mcp', command: 'CI=1 npm run test:mcp', weight: 'vite' },
 	{ name: 'backup-build', command: 'npm run backup:build', weight: 'build' },
 	{ name: 'status-build', command: 'npm run status:build', weight: 'build' },
 	{
@@ -104,7 +102,7 @@ const parallelValidateLegs = [
 	{
 		name: 'startup',
 		command: 'npm run worker-startup-bundles:check',
-		weight: 'build',
+		weight: 'vite',
 	},
 	{
 		name: 'primitives',
@@ -221,13 +219,32 @@ export function validateConcurrency(input: {
 	}
 }
 
-export function validateLegsByWeight(
-	legs: ReadonlyArray<ValidateLeg> = parallelValidateLegs,
-) {
+export function validatePlan(slots: ValidateSlots, bundleDirectory: string) {
+	// Vite locks builds by project, even with different output directories.
+	// Share the existing single suite slot on smaller machines.
+	const groups: Record<ValidateLegWeight, Array<ValidateLeg>> = {
+		suite: [],
+		build: [],
+		check: [],
+		vite: [],
+	}
+	for (const leg of parallelValidateLegs) {
+		const group =
+			leg.weight === 'vite' && slots.suite === 1 ? 'suite' : leg.weight
+		const command =
+			leg.name === 'startup'
+				? `${leg.command} -- --keep-outdir ${bundleDirectory}`
+				: leg.command
+		groups[group].push({ ...leg, command })
+	}
 	return {
-		suite: legs.filter((leg) => leg.weight === 'suite'),
-		build: legs.filter((leg) => leg.weight === 'build'),
-		check: legs.filter((leg) => leg.weight === 'check'),
+		pools: [
+			{ legs: groups.suite, maxProcesses: slots.suite },
+			{ legs: groups.build, maxProcesses: slots.build },
+			{ legs: groups.check, maxProcesses: slots.check },
+			{ legs: groups.vite, maxProcesses: 1 },
+		].filter(({ legs }) => legs.length > 0),
+		startupTime: `npm run worker-startup-time:check -- --origin-build-dir ${bundleDirectory}/origin`,
 	}
 }
 
@@ -239,5 +256,6 @@ export function formatValidatePlan(input: {
 	const memoryMb = Math.round(input.totalMemoryBytes / (1024 * 1024))
 	const slot = (value: number | undefined) =>
 		value === undefined ? 'unbounded' : String(value)
-	return `validate: ${input.availableParallelism} cores, ${memoryMb}MB RAM; suite slots ${slot(input.slots.suite)}, build slots ${slot(input.slots.build)}, check slots ${slot(input.slots.check)}`
+	const vite = input.slots.suite === 1 ? 'shared with suites' : '1'
+	return `validate: ${input.availableParallelism} cores, ${memoryMb}MB RAM; suite slots ${slot(input.slots.suite)}, build slots ${slot(input.slots.build)}, check slots ${slot(input.slots.check)}, Vite builds ${vite}`
 }

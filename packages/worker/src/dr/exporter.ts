@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -48,12 +49,15 @@ import {
 	DrBackupPreconditionFailedError,
 	readDrBackupS3Config,
 	type DrBackupS3Client,
+	type DrBackupS3StreamingClient,
 } from '#worker/dr/backup-s3.ts'
 import { sha256Hex, sha256HexOfStream } from '#worker/dr/sha256.ts'
 import {
 	loadPreviousR2Index,
 	putImmutableOutput,
 	putLinkedChunk,
+	putStorageDump,
+	putStorageDumpChunk,
 	readLinkedChunkBody,
 	readLinkedChunkEntries,
 	resolvePreviousSealedDay,
@@ -1057,12 +1061,16 @@ type StoragePage = {
 
 async function exportStoragePhase(input: {
 	env: Env
-	s3: DrBackupS3Client
+	s3: DrBackupS3StreamingClient
 	session: ProgressSession
 	inventory: Array<StorageInventoryEntry>
 	startedAtMs: number
 	timeBudgetMs: number
-	counts: { storageDumpsCompleted: number; storagePagesProcessed: number }
+	counts: {
+		storageDumpsCompleted: number
+		storagePagesProcessed: number
+		storageBytesProcessed: number
+	}
 }): Promise<boolean> {
 	const { session, inventory, s3, env } = input
 	const { progress } = session
@@ -1166,34 +1174,26 @@ async function exportStoragePhase(input: {
 
 	async function closeStorageDumpPart(
 		item: StorageInventoryEntry,
-		body: string,
-		options: { split: boolean },
+		split: boolean,
+		tail?: Uint8Array,
 	) {
 		const parts = progress.storageDumpParts ?? []
-		const part = parts.length
-		const objectKey = options.split
-			? stagingStorageDumpPartKey(
-					progress.day,
-					item.identity,
-					await sha256Hex(body),
-				)
-			: stagingStorageDumpKey(progress.day, item.identity)
-		const storedBody = await putImmutableOutput({
+		const summary = await putStorageDump({
 			s3,
-			key: objectKey,
-			body,
-			contentType: 'application/x-ndjson',
+			headKey: progress.storageDumpChunkHead,
+			chunkCount: progress.storageDumpChunkCount,
+			tail,
+			objectKey: (sha256) =>
+				split
+					? stagingStorageDumpPartKey(progress.day, item.identity, sha256)
+					: stagingStorageDumpKey(progress.day, item.identity),
 		})
-		const summary = await fileSummary(objectKey, storedBody)
 		progress.storageDumpParts = [
 			...parts,
 			{
 				storageId: item.identity,
-				part,
-				objectKey,
-				entryCount: ndjsonEntryCount(storedBody),
-				bytes: summary.bytes,
-				sha256: summary.sha256,
+				part: parts.length,
+				...summary,
 			},
 		]
 		progress.storageDumpChunkHead = null
@@ -1220,31 +1220,19 @@ async function exportStoragePhase(input: {
 			pageBody += ndjsonLine(dumpEntry)
 			progress.storagePartialEntryCount += 1
 		}
-		const pageBytes = utf8ByteLength(pageBody)
+		const pageBytes = Buffer.byteLength(pageBody)
 		if (
 			progress.storagePartialBytes > 0 &&
 			progress.storagePartialBytes + pageBytes >
 				drExportMaxStorageDumpBufferBytes
 		) {
-			await closeStorageDumpPart(
-				item,
-				await readLinkedChunkBody({
-					s3,
-					headKey: progress.storageDumpChunkHead,
-					chunkCount: progress.storageDumpChunkCount,
-				}),
-				{ split: true },
-			)
+			await closeStorageDumpPart(item, true)
 		}
 		const finalPage = !(page.truncated && page.nextStartAfter)
-		let body: string
-		if (finalPage && progress.storageDumpChunkCount === 0) {
-			// Whole dump in one page: write it directly instead of a chunk
-			// round trip (PUT + GET) that only reassembles the same bytes.
-			body = pageBody
-		} else {
+		input.counts.storageBytesProcessed += pageBytes
+		if (!finalPage) {
 			if (pageBody.length > 0) {
-				progress.storageDumpChunkHead = await putLinkedChunk({
+				progress.storageDumpChunkHead = await putStorageDumpChunk({
 					s3,
 					keyPrefix: stagingStorageDumpChunkKey(progress.day, item.identity),
 					entriesBody: pageBody,
@@ -1253,20 +1241,17 @@ async function exportStoragePhase(input: {
 				progress.storageDumpChunkCount += 1
 				progress.storagePartialBytes += pageBytes
 			}
-			if (!finalPage) {
-				progress.storagePageStartAfter = page.nextStartAfter
-				input.counts.storagePagesProcessed += 1
-				return
-			}
-			body = await readLinkedChunkBody({
-				s3,
-				headKey: progress.storageDumpChunkHead,
-				chunkCount: progress.storageDumpChunkCount,
-			})
+			progress.storagePageStartAfter = page.nextStartAfter
+			input.counts.storagePagesProcessed += 1
+			return
 		}
 		const split = (progress.storageDumpParts?.length ?? 0) > 0
-		if (body.length > 0 || !split) {
-			await closeStorageDumpPart(item, body, { split })
+		if (progress.storageDumpChunkCount > 0 || pageBytes > 0 || !split) {
+			await closeStorageDumpPart(
+				item,
+				split,
+				new TextEncoder().encode(pageBody),
+			)
 		}
 		progress.storagePendingEntries.push(...(progress.storageDumpParts ?? []))
 		if (progress.storagePendingEntries.length >= indexChunkEntryLimit) {
@@ -1606,7 +1591,12 @@ async function exportArtifactsPhase(input: {
 				} else {
 					const bytes = new Uint8Array(snapshot)
 					snapshotSha256 = await sha256Hex(bytes)
-					await putBlobIfAbsent({ s3, sha256: snapshotSha256, bytes, progress })
+					await putBlobIfAbsent({
+						s3,
+						sha256: snapshotSha256,
+						bytes,
+						progress,
+					})
 				}
 			}
 			if (snapshotSha256 === null) {
@@ -1788,7 +1778,7 @@ export async function runDrExportTick(input: {
 	env: Env
 	now?: Date
 	timeBudgetMs?: number
-	s3?: DrBackupS3Client
+	s3?: DrBackupS3StreamingClient
 	/**
 	 * Operator override: resume and finish one specific UTC day's staging
 	 * regardless of the nightly window and catch-up cadence. Resume-only —
@@ -1918,6 +1908,7 @@ export async function runDrExportTick(input: {
 		runLogDumpsCompleted: 0,
 		storageDumpsCompleted: 0,
 		storagePagesProcessed: 0,
+		storageBytesProcessed: 0,
 		r2ObjectsProcessed: 0,
 		artifactsProcessed: 0,
 	}
@@ -2035,7 +2026,11 @@ export async function runDrExportTick(input: {
 		}
 		console.info(
 			'dr_export_tick',
-			JSON.stringify({ ...result, elapsedMs: Date.now() - startedAtMs }),
+			JSON.stringify({
+				...result,
+				storageBytesProcessed: counts.storageBytesProcessed,
+				elapsedMs: Date.now() - startedAtMs,
+			}),
 		)
 		return result
 	} catch (error) {

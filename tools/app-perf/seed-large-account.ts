@@ -10,15 +10,18 @@
  * open `/@<org>/-/activity` once beforehand so the object exists.
  */
 import { spawnSync } from 'node:child_process'
-import { createHash, createHmac } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { buildPublishedCredentialNeedsKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { executeE2eD1Command } from '../../e2e/d1-utils.ts'
+import { isDisposableLocalPersistPath } from '../check-stale-local-migrations.ts'
 import { isExecutedDirectly, resolveLocalBinary } from '../node-runtime.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
+import { localDurableObjectFileName } from '../local-d1-persist.ts'
 import { seedStableUserIdFromEmail } from '../seed-sql.ts'
 
 const usage = `Usage: node tools/app-perf/seed-large-account.ts [--email kody@example.com]
@@ -272,14 +275,6 @@ VALUES (${quoteSqlString(id)}, ${quoteSqlString(input.ownerId)}, ${quoteSqlStrin
 	return statements.join('\n')
 }
 
-/** Miniflare names a Durable Object's SQLite file after `idFromName`. */
-export function localDurableObjectFileName(uniqueKey: string, name: string) {
-	const key = createHash('sha256').update(uniqueKey).digest()
-	const base = createHmac('sha256', key).update(name).digest().subarray(0, 16)
-	const mac = createHmac('sha256', key).update(base).digest().subarray(0, 16)
-	return `${Buffer.concat([base, mac]).toString('hex')}.sqlite`
-}
-
 const surfaces = ['job', 'execute', 'workflow', 'webhook', 'app_fetch'] as const
 
 export function seedRunLog(input: {
@@ -414,6 +409,13 @@ function runSql(input: {
 	persistTo: string
 	wranglerEnv: string
 }) {
+	if (
+		input.binding === 'APP_DB' &&
+		input.wranglerEnv === 'test' &&
+		isDisposableLocalPersistPath(input.persistTo)
+	) {
+		return executeE2eD1Command(input.sql, input.persistTo)
+	}
 	const dir = mkdtempSync(path.join(tmpdir(), 'kody-perf-seed-'))
 	try {
 		const file = path.join(dir, 'seed.sql')

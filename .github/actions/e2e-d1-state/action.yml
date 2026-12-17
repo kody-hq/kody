@@ -1,8 +1,7 @@
 name: 🗄️ E2E D1 state
 description: >
-  Restore the migrated e2e D1 databases, or migrate once and save them, so the
-  Playwright webServer's own migrate:e2e only confirms every migration is
-  applied instead of applying them all from scratch.
+  Restore the migrated E2E D1 databases or migrate once and save them. The
+  Playwright server verifies all three migration ledgers before using them.
 
 inputs:
   no_cache:

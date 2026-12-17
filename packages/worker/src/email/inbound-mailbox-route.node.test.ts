@@ -31,7 +31,9 @@ test('permanent reserved locals cover system locals and inbound aliases', () => 
 	expect(isPermanentlyReservedUsername('news')).toBe(true)
 	for (const local of systemEmailLocals) {
 		expect(isPermanentlyReservedUsername(local)).toBe(true)
-		expect(permanentlyReservedSystemLocals).toContain(local)
+		if (!Object.hasOwn(systemEmailInboundAliases, local)) {
+			expect(permanentlyReservedSystemLocals).toContain(local)
+		}
 	}
 	for (const alias of Object.keys(systemEmailInboundAliases)) {
 		expect(isPermanentlyReservedUsername(alias)).toBe(true)
@@ -119,7 +121,7 @@ test('plus tags on org inbox hosts are never reserved system locals', () => {
 		kind: 'reject',
 		reason: 'This address is reserved for system mail.',
 	})
-	// Inbound-only alias: team@apex stores in the support system inbox.
+	// Inbound alias: team@apex stores in the support system inbox.
 	expect(routeFor(`team@${systemDomain}`)).toEqual({
 		kind: 'system',
 		recipient: `team@${systemDomain}`,

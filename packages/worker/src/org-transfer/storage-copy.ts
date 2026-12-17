@@ -4,6 +4,7 @@ import {
 	type StorageRunnerTransferStub,
 } from '#worker/storage-runner.ts'
 import type {
+	StorageSqlCursor,
 	StorageSqlRowsPage,
 	StorageSqlSchemaObject,
 	StorageSqlStagedTable,
@@ -155,7 +156,7 @@ export async function copyOwnerStorage(input: {
 		for (const object of schema) {
 			if (object.type !== 'table') continue
 			let staged: StorageSqlStagedTable | undefined
-			let cursor: number | null = null
+			let cursor: StorageSqlCursor = null
 			do {
 				const page = normalizeLegacyRowsPage(
 					object,

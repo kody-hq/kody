@@ -9,6 +9,7 @@ import {
 import { AccountMenu, PhoneAccountGroups } from '../components/org-switcher.tsx'
 import { Badge } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
+import { renderCommunityEmptyState } from '../components/community-empty-state.tsx'
 import {
 	NativeAuth,
 	NativeAuthPreview,
@@ -160,6 +161,17 @@ const uiGallerySections: ReadonlyArray<{
 	title: string
 	render: () => ReactNode
 }> = [
+	{
+		id: 'community-empty-state',
+		title: 'Community search miss',
+		render: () =>
+			renderCommunityEmptyState({
+				query: 'reading list digest',
+				installOrg: 'example-team',
+				createPromptOrg: 'example-team',
+				promptOpen: true,
+			}),
+	},
 	{
 		id: 'allowed-packages',
 		title: 'Package access',

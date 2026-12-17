@@ -550,9 +550,9 @@ export function publishBuildUploadUrl(apiUrl: string, path: string) {
 	return new URL(path, apiUrl.endsWith('/') ? apiUrl : `${apiUrl}/`).toString()
 }
 
-async function ticketFetch(
+export async function ticketFetch(
 	fetchFn: typeof fetch,
-	ticket: PublishBuildTicket,
+	ticket: Pick<PublishBuildTicket, 'ticket' | 'uploadUrl'>,
 	suffix: string,
 	init: RequestInit = {},
 ) {
@@ -709,7 +709,28 @@ export async function runLocalPublishBuild(input: {
 		)
 	const buildMs = Date.now() - started
 	input.signal?.throwIfAborted()
-	const status = await ticketFetch(fetchFn, input.ticket, '')
+	const status = await ticketFetch(
+		fetchFn,
+		input.ticket,
+		generated.length ? '?generated=1' : '',
+	)
+	const privateAssets =
+		generated.length > 0 && status.body.private_assets === true
+	if (privateAssets) {
+		const manifestText = tree
+			.find((f) => f.path === 'package.json')!
+			.bytes.toString()
+		const directory = assetBuildDirectory(manifestText)
+		if (!directory) throw new Error('Missing generated asset directory.')
+		const { uploadGeneratedAssets } = await import('./publish-assets.js')
+		await uploadGeneratedAssets(
+			generated,
+			directory,
+			manifestText,
+			input.ticket,
+			fetchFn,
+		)
+	}
 	const uploaded = new Set(
 		Array.isArray(status.body.uploaded_chunks)
 			? (status.body.uploaded_chunks as Array<string>)
@@ -734,7 +755,10 @@ export async function runLocalPublishBuild(input: {
 			chunks,
 		}
 	}
-	const assets = generated.map((file) => ({
+	const privatePaths = new Set(
+		privateAssets ? generated.map((file) => file.path) : [],
+	)
+	const assets = (privateAssets ? [] : generated).map((file) => ({
 		path: file.path,
 		...stageBlob(file.bytes),
 	}))
@@ -765,7 +789,7 @@ export async function runLocalPublishBuild(input: {
 		body: JSON.stringify({
 			builderVersion: builder.publishBuilderVersion,
 			commit: input.ticket.commit,
-			files,
+			files: files.filter((file) => !privatePaths.has(file.path)),
 			...(assets.length ? { assets } : {}),
 			targets,
 			buildMs,

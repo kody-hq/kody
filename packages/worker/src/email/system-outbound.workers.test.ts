@@ -5,7 +5,17 @@ import { isMcpCallerError } from '#worker/errors/caller-error.ts'
 import { consoleInfo, consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createMswWorkerServer } from '#worker/test-support/msw-worker-server.ts'
 import { ensureEmailTestSchema } from './test-schema.ts'
-import { systemEmailDayKey, systemEmailLimits } from './system-email.ts'
+import {
+	ensureSystemEmailInbox,
+	systemEmailDayKey,
+	systemEmailLimits,
+} from './system-email.ts'
+import {
+	createSystemEmailThread,
+	findSystemEmailThreadForInboundMessage,
+	insertSystemEmailMessage,
+	listSystemEmailMessages,
+} from './system-email-graph-store.ts'
 import { systemEmailSentTopic } from './system-email-sent-subscription-event.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +29,7 @@ vi.mock('./system-email-sent-package-subscriptions.ts', () => ({
 
 const {
 	IncidentEmailDeliveryError,
+	replyToSystemEmail,
 	sendSystemEmail,
 	sendNewsletterEmail,
 	sendNewsletterConfirmationEmail,
@@ -508,6 +519,7 @@ test('sendSystemEmail sends from the reserved system sender to external recipien
 			replyTo: 'support@kody.example.com',
 		},
 		{ localPart: 'support', from: 'support@kody.example.com', replyTo: null },
+		{ localPart: 'team', from: 'team@kody.example.com', replyTo: null },
 	] as const
 	for (const { localPart, from, replyTo } of replyToDefaults) {
 		mocks.dispatchSystemEmailSentSubscriptionEvent.mockClear()
@@ -540,8 +552,6 @@ test('sendSystemEmail rejects unusable senders, recipients, and bodies', async (
 		[Partial<Parameters<typeof sendSystemEmail>[0]>, string]
 	> = [
 		[{ localPart: 'marketing' as 'kody' }, 'Unknown system sender "marketing"'],
-		// Inbound-only alias: never a system sender.
-		[{ localPart: 'team' as 'kody' }, 'Unknown system sender "team"'],
 		[
 			{ to: 'not-an-address' },
 			'Invalid recipient email address: not-an-address',
@@ -565,6 +575,213 @@ test('sendSystemEmail rejects unusable senders, recipients, and bodies', async (
 	]
 	for (const [overrides, message] of rejections) {
 		await expect(send(overrides)).rejects.toThrow(message)
+	}
+})
+
+const longReplyReferences = Array.from(
+	{ length: 5 },
+	(_, index) => `<${index}.${'a'.repeat(600)}@example.com>`,
+)
+
+test.each([
+	{
+		name: 'uses Reply-To and the addressed team sender',
+		address: 'team+report@kody.example.com',
+		replyTo: ['replies@example.com'],
+		originalSubject: 'Report',
+		subject: 'Re: Report',
+		to: 'replies@example.com',
+		localPart: undefined,
+		references: ['<root@example.com>', '<parent@example.com>'],
+		expectedReferences: [
+			'<root@example.com>',
+			'<parent@example.com>',
+			'<report@example.com>',
+		],
+	},
+	{
+		name: 'uses From and allows an explicit team sender without doubling Re:',
+		address: 'abuse@kody.example.com',
+		replyTo: [],
+		originalSubject: 'rE: Report',
+		subject: 'rE: Report',
+		to: 'reporter@example.com',
+		localPart: 'team',
+		references: ['<root@example.com>', '<parent@example.com>'],
+		expectedReferences: [
+			'<root@example.com>',
+			'<parent@example.com>',
+			'<report@example.com>',
+		],
+	},
+	{
+		name: 'keeps the root and most recent References under the provider limit',
+		address: 'team@kody.example.com',
+		replyTo: [],
+		originalSubject: 'Long thread',
+		subject: 'Re: Long thread',
+		to: 'reporter@example.com',
+		localPart: undefined,
+		references: ['<root@example.com>', ...longReplyReferences],
+		expectedReferences: [
+			'<root@example.com>',
+			...longReplyReferences.slice(-3),
+			'<report@example.com>',
+		],
+	},
+] as const)('replyToSystemEmail $name', async (testCase) => {
+	await ensureEmailTestSchema(env.APP_DB)
+	const db = env.APP_DB
+	const inbox = await ensureSystemEmailInbox({
+		db,
+		localPart: testCase.localPart ? 'abuse' : 'support',
+		domain: 'kody.example.com',
+	})
+	const thread = await createSystemEmailThread({
+		db,
+		inboxId: inbox!.inbox.id,
+		lastMessageAt: '2026-10-01T00:00:00.000Z',
+	})
+	const original = await insertSystemEmailMessage({
+		db,
+		message: {
+			id: `email-inbound-message:${crypto.randomUUID()}`,
+			inboxId: inbox!.inbox.id,
+			threadId: thread.id,
+			fromAddress: 'reporter@example.com',
+			envelopeFrom: 'bounce@example.com',
+			toAddresses: [testCase.address],
+			replyToAddresses: [...testCase.replyTo],
+			subject: testCase.originalSubject,
+			messageIdHeader: '<report@example.com>',
+			references: [...testCase.references],
+			processingStatus: 'stored',
+		},
+	})
+	const providerMessageId = `<${crypto.randomUUID()}@kody.example.com>`
+	const payloads: Array<unknown> = []
+	using _server = createMswWorkerServer(
+		[
+			http.post(cloudflareEmailApi, async ({ request }) => {
+				payloads.push(await request.json())
+				return HttpResponse.json({
+					success: true,
+					result: { message_id: providerMessageId },
+				})
+			}),
+		],
+		mswOptions,
+	)
+	const now = new Date('2026-10-02T00:00:00.000Z')
+	const input = {
+		env: createSystemEnv(),
+		messageId: original.id,
+		localPart: testCase.localPart,
+		text: 'Thanks for the report.',
+		now,
+	}
+	await expect(
+		replyToSystemEmail({
+			...input,
+			messageId: 'email-inbound-message:unknown',
+		}),
+	).rejects.toThrow(
+		'Inbound system email not found: email-inbound-message:unknown',
+	)
+	await expect(
+		replyToSystemEmail({
+			...input,
+			headers: { references: '<other@example.com>' },
+		}),
+	).rejects.toThrow('In-Reply-To and References come from the stored message')
+	expect(payloads).toHaveLength(0)
+	const result = await replyToSystemEmail(input)
+	expect(result).toEqual({
+		from: 'team@kody.example.com',
+		to: [testCase.to],
+		providerMessageId,
+		messageId: expect.any(String),
+	})
+	expect(payloads).toEqual([
+		expect.objectContaining({
+			from: 'team@kody.example.com',
+			to: testCase.to,
+			subject: testCase.subject,
+			headers: {
+				'In-Reply-To': '<report@example.com>',
+				References: testCase.expectedReferences.join(' '),
+			},
+		}),
+	])
+	const messages = await listSystemEmailMessages({
+		db,
+		inboxId: inbox!.inbox.id,
+		limit: 10,
+	})
+	expect(messages).toContainEqual(
+		expect.objectContaining({
+			direction: 'outbound',
+			id: result.messageId,
+			threadId: thread.id,
+			inboxId: original.inboxId,
+			fromAddress: 'team@kody.example.com',
+			toAddresses: [testCase.to],
+			subject: testCase.subject,
+			messageIdHeader: providerMessageId,
+			inReplyToHeader: '<report@example.com>',
+			references: testCase.expectedReferences,
+			textBody: input.text,
+			processingStatus: 'sent',
+			sentAt: now.toISOString(),
+		}),
+	)
+	expect(
+		await db
+			.prepare('SELECT last_message_at FROM system_email_threads WHERE id = ?')
+			.bind(thread.id)
+			.first('last_message_at'),
+	).toBe(now.toISOString())
+	if (testCase.localPart) {
+		const support = await ensureSystemEmailInbox({
+			db,
+			localPart: 'support',
+			domain: 'kody.example.com',
+		})
+		const findThread = (references: Array<string>) =>
+			findSystemEmailThreadForInboundMessage({
+				db,
+				inboxId: support!.inbox.id,
+				references,
+			})
+		await expect(findThread(['<report@example.com>'])).resolves.toBeNull()
+		await expect(
+			findThread(['<report@example.com>', providerMessageId]),
+		).resolves.toMatchObject({ id: thread.id, inboxId: inbox!.inbox.id })
+		const supportThread = await createSystemEmailThread({
+			db,
+			inboxId: support!.inbox.id,
+		})
+		await insertSystemEmailMessage({
+			db,
+			message: {
+				id: `email-inbound-message:${crypto.randomUUID()}`,
+				inboxId: support!.inbox.id,
+				threadId: supportThread.id,
+				messageIdHeader: '<report@example.com>',
+				processingStatus: 'stored',
+			},
+		})
+		await expect(findThread(['<report@example.com>'])).resolves.toMatchObject({
+			id: supportThread.id,
+		})
+		await expect(
+			findSystemEmailThreadForInboundMessage({
+				db,
+				inboxId: support!.inbox.id,
+				references: ['<report@example.com>', providerMessageId],
+				inReplyToHeader: providerMessageId,
+			}),
+		).resolves.toMatchObject({ id: thread.id, inboxId: inbox!.inbox.id })
 	}
 })
 

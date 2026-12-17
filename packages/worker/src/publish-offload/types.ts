@@ -39,6 +39,7 @@ export type PublishBuildDocument = {
 }
 
 export type UploadedPublishBuildRef = {
+	assetsDigest?: string
 	buildId: string
 	origin: PublishBuildOrigin
 	contextName: string | null

@@ -70,6 +70,12 @@ store the package's own needs and its static dependencies' needs under
 webhook needs from the published manifest when available. A missing closure for
 an existing publish is an error, not a fallback to its own slots.
 
+The
+[closure merge](../../packages/worker/src/credentials/credential-needs.node.test.ts)
+also checks supplier and executor requiredness. An importer can tighten an
+inherited need to `publisher`, but an optional executor declaration cannot
+loosen a required inherited executor need.
+
 For retained versions with missing closures, page through
 `adminCredentialNeedsBackfill` in `dryRun` first. Its
 [backfill](../../packages/worker/src/credentials/credential-needs-backfill.ts)
@@ -77,7 +83,11 @@ counts a version with a source snapshot as backfillable; apply can still fail if
 the snapshot or dependency declarations cannot produce a closure. Start `apply`
 without a cursor and follow that mode's `nextCursor` until null. Use
 `adminCredentialNeedsBackfillIdentify` to distinguish current, serving, held,
-retained-artifact, and pinned versions and inspect their evidence.
+retained-artifact, and pinned versions and inspect their evidence. For targeted
+runs, pass up to 20 `{ ownerId, packageId }` pairs and keep the same targets on
+every page. See the
+[D1 rollout runbook](./architecture/package-app-credential-needs-rollout.md) for
+revision recovery and KV reconciliation.
 
 For obsolete mappings, preview a page of one org with
 [`adminStaleCredentialMappingsCleanup`](../../packages/worker/src/mcp/capabilities/admin/admin-stale-credential-mappings-cleanup.ts).

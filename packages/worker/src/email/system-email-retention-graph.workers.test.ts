@@ -70,6 +70,14 @@ test('system email retention prunes dedicated authority and preserves fresh rows
 			)`,
 		).bind(rawMimeKey, old, old),
 		env.APP_DB.prepare(
+			`INSERT INTO system_email_messages (
+				id, direction, thread_id, from_address, processing_status, created_at, updated_at
+			) VALUES (
+				'retention-old-reply', 'outbound', 'retention-old-thread',
+				'team@example.com', 'sent', ?, ?
+			)`,
+		).bind(old, old),
+		env.APP_DB.prepare(
 			`INSERT INTO system_email_attachments (
 				id, message_id, content_type, size, storage_kind, created_at
 			) VALUES (
@@ -109,7 +117,7 @@ test('system email retention prunes dedicated authority and preserves fresh rows
 	})
 
 	expect(result).toMatchObject({
-		deletedMessages: 2,
+		deletedMessages: 3,
 		deletedThreads: 1,
 		deletedRawMimeBlobs: 1,
 		blobDeleteErrors: 0,

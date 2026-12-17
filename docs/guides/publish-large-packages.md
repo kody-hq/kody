@@ -12,6 +12,43 @@ category: platform
 
 # Publish packages too big for Kody cloud
 
+## Private app assets outside Git
+
+For a private app, build the browser files on your machine. Declare the output
+as `kody.app.assets` in package.json. For example, use `"./dist"` for Vite.
+Ignore the directory in Git. If it is tracked, keep the files on disk and remove
+them from the index before publishing from the package directory.
+
+```sh
+printf '%s\n' '/dist/' >> .gitignore
+git rm -r --cached -- dist
+git add .gitignore package.json
+git commit -m "Keep generated assets outside Git"
+git push
+kody package publish --dry-run
+kody package publish
+```
+
+The dry run reports raw and encoded check bytes and the five largest source
+files without uploading. The 20 MiB Git download limit applies before
+`.kodyignore`. The source snapshot limit is 32 MiB. The check upload limit is 24
+MiB including JSON and base64. Changing the bundler cannot lift these limits.
+
+Run `kody package publish` again after changing a texture or interrupting a
+transfer. Only missing objects upload. Save the printed digest to restore media
+with `kody package publish --params '{"assets_manifest_digest":"<digest>"}'`.
+Republishing a retained commit without local output reuses its most recently
+served manifest. Older immutable chunks remain available for five previous
+releases. Each file can be up to 95 MiB, with 512 MiB and 2,000 files per
+release. Compress or split larger files.
+
+For a local Worker build use `kody package publish --build local`. For an
+execution context push HEAD, then run `kody package publish --build context`
+from the machine with the generated files. Both use that machine's output.
+Contexts do not run Vite. MCP-only publishes can reuse hosted media.
+
+## Cloud bundling limits
+
 Cloud publishes bundle in a Worker isolate (about 128 MB). A large npm graph can
 exhaust memory or CPU, failing with a resource-limit error that links here.
 Before bundling, Kody also stops publishes whose reachable runtime source
@@ -182,9 +219,12 @@ source and run `kody package publish @you/site --build context`.
 
 The daemon installs locked dependencies and runs the script in a fresh macOS
 sandbox. Only the npm registry is reachable through the proxy. The daemon keeps
-the clone and upload keys outside the sandbox. It uploads the public files with
-the app bundle. Kody checks them and saves them with the published version.
-Changing the output requires a new source commit.
+the clone and upload keys outside the sandbox. For a private app, the builder
+uses the same private asset storage as a local publish. It sends only missing
+objects and seals the asset manifest with its own build ticket. Kody checks the
+builder's approval before using that manifest. For an internet-visible app, Kody
+saves verified files with the published source snapshot. Changing those files
+requires a new source commit.
 
 The build has eight minutes and can return up to 1,024 regular files totaling 16
 MiB, with at most 10 MiB per file. This output has its own allowance, separate

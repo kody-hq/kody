@@ -132,6 +132,7 @@
     "ui-audit": "node tools/ui-audit/run.ts"
   },
   "devDependencies": {
+    "@actions/expressions": "^0.3.62",
     "@axe-core/playwright": "^4.13.0",
     "@cloudflare/vite-plugin": "^1.72.1",
     "@cloudflare/vitest-plugin": "^1.10.3",
@@ -177,6 +178,7 @@
     "vite": "^8.3.4",
     "vitest": "^4.1.12",
     "wrangler": "^4.171.0",
+    "yaml": "^2.9.1",
     "yjs": "^13.6.33",
     "zod": "4.6.6"
   },

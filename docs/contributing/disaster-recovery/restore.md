@@ -71,6 +71,16 @@ drill.
 
 ### Graduated production restore
 
+Before execute, put the app in [edge maintenance](./maintenance-mode.md) and
+verify a separate write and dispatch hold. Include other hostnames, queued and
+in-flight work, existing JobManager alarms and the
+[jobs watchdog](../../../packages/jobs-worker/src/watchdog.ts). The watchdog can
+re-arm alarms from `JOBS_DB`. An
+[alarm](../../../packages/jobs-worker/src/manager-do.ts) calls
+`HOST.runDueJobsForUser` directly, outside the redirect. The preflight cannot
+pause any of these paths. If the recovery lead cannot demonstrate the hold
+through cutover, stop before replacing data.
+
 1. **Prepare** —
    [sealed-day validation](../../../packages/backup-control-plane/production-restore.ts)
    verifies the full manifest signature and each referenced paced manifest's
@@ -102,13 +112,158 @@ drill exercises the same plan, import, and verification helpers
 ([paced target restore](../../../packages/backup-control-plane/paced-d1-target-restore.ts))
 against fresh databases in `DRILL_ACCOUNT_ID`.
 
-Put the app in [maintenance mode (edge)](./maintenance-mode.md) before execute.
-After restore: reindex Vectorize (`POST /__maintenance/reindex-capabilities`
-with `{ "force": true }`, omit `phases`, follow `cursor` until `complete`); let
-`kody-jobs` re-arm JobManager Durable Object alarms from restored `JOBS_DB`
-(`jobs.next_run_at` via `JobManager.syncAlarm` and the jobs-worker watchdog —
-APP_DB is not the job schedule store); recreate queues from Wrangler config; and
-expect users to reauthorize OAuth and reconnect MCP servers.
+Keep dispatch held while reindexing Vectorize
+(`POST /__maintenance/reindex-capabilities` with `{ "force": true }`, omit
+`phases`, follow `cursor` until `complete`) and recreating queues from Wrangler
+config. Run the preflight below. Reconcile overdue slots and interrupted
+deliveries before releasing each affected scope. Only after verification and
+cutover approval may `kody-jobs` resume `JobManager.syncAlarm` and watchdog
+scheduling from `JOBS_DB.jobs.next_run_at`. Keep unverified scopes isolated from
+dispatch and redelivery when reopening ingress. Expect users to reauthorize
+OAuth and reconnect MCP servers.
+
+### Offline recovery preflight
+
+Keep ingress, scheduled work and redelivery paused. Check the intended day and
+affected owner set in a trusted workspace. The
+[preflight](../../../tools/disaster-recovery/recovery-preflight.ts) reads up to
+16 MiB of JSON on stdin, makes no network calls and prints aggregate results.
+Keep inputs outside the checkout. Feed existing authorized evidence through a
+private pipe. Never log or retain ledger keys or response bodies.
+
+```sh
+node tools/disaster-recovery/recovery-preflight.ts keyed < "$PRIVATE_OWNER_INPUT"
+node tools/disaster-recovery/recovery-preflight.ts < "$PRIVATE_REHEARSAL_INPUT"
+```
+
+For one owner supply `ownerId`, `stoppedAt` (UTC write freeze), an independent
+`expectedKeys` count, and `before` and `after` from either side of recovery.
+Compare the exact RunLog owner. Each snapshot must be a complete page. Keep an
+owner with an empty ledger in scope. Use `expectedKeys: 0` only when independent
+sender evidence confirms zero keys through the freeze. Both complete snapshots
+must still show zero ledger entries. A missing page cannot establish zero.
+
+- **Personal owner.** In an isolated rehearsal, use the same authorized personal
+  MCP session while writes are frozen. Edge maintenance redirects
+  `https://kody.codes/mcp` with HTTP 302. During that hold a fresh capture
+  through this endpoint is unavailable. Do not lift the redirect to collect
+  evidence. A reachable API hostname alone gives no authority to capture an
+  export. Without an independently authorized read path, keep the scope held. In
+  the rehearsal obtain `accountExportManifest` then call `accountExportSection`
+  once with `{ "section": "run_records", "page_size": 100 }` and no cursor.
+  Supply `{ "manifest": …, "request": …, "page": …, "receivedAt": … }` for each
+  snapshot. Use the manifest member, the exact section arguments, the tagged
+  section result and the UTC time its read finished. The manifest counts runs
+  only. The section contains the ledger. The browser manifest alone cannot
+  verify delivery. Confirm both calls used the same owner because the section
+  has no owner field.
+- **Existing full file.** An already authorized `AccountExportFile` from
+  `createAccountExport` includes `durableObjects.runRecords`. Its manifest
+  counts all returned RunLog phases. Supply that page, the manifest user,
+  schema, generation time and run-record section. Add `receivedAt` alongside
+  `manifest` and `durableObjects` in the private input for each file. Use the
+  independently recorded UTC time the file was received. The producer sets
+  `generatedAt` before reading RunLog. Without a reliable receipt timestamp,
+  coverage is unknown. Never attach a manifest-only count to a full file.
+- **Team owner.** Both account capabilities select the personal owner even in a
+  team context. There is no supported team ledger capture through those calls.
+  Keep team deliveries held for separate owner-scoped reconciliation. Never
+  substitute a member's inventory or relabel a personal export.
+
+A truncated export, missing inventory, or sealed RunLog index alone gives
+**unknown** coverage. The comparison uses the scoped token, package, export and
+key, and checks the same invocation, request hash, timestamps and terminal
+result within retention. It does no writes. Matching terminal failures also
+fence retries and appear in `failed`. Reconcile downstream effects even when the
+caller saw an error.
+
+**Full** applies only to the independently counted frozen scope. **Partial**
+includes an uncovered interval (`gapMs`), extra or changed live rows, expiry,
+pending or staged results and stale verification. For either partial or unknown,
+hold retries and reconcile sender records and downstream receipts through the
+write freeze. An effect between capture and failure can survive even when its
+completion record does not. Preserve newer state, existing claims and staged
+results. Use [whole-object PITR](#durable-object-point-in-time-recovery) only
+after assessing the other tables and keeping the undo bookmark. Never infer
+completion from a run, a success counter or a successful D1 drill.
+
+For a service rehearsal supply these fields together.
+
+- `day`, signed full `manifest`, staging `summary` and isolated paced `drill`
+  progress JSON. Use the drill's materialized row count for `importedRows`. The
+  importer skips superseded base rows. Each table must match the signed count
+  both at import and on the final target scan.
+- `nights` with each exact UTF-8 tip manifest string keyed by configured
+  database ID. For each tip with deltas, follow `prevDay` back to the first
+  all-full night. Include each predecessor string in the same object under its
+  [sealed manifest key](../../../packages/shared/src/backup-d1-paced.ts).
+  Preserve whitespace. The checker verifies the signed tip digest, predecessor
+  hashes and reported chain days. Each database reports `manifestChainVerified`
+  and `minimumUnits`. The minimum includes one base unit for each populated
+  table base. A missing or broken chain leaves the minimum unknown. Keep the
+  drill's independent part verification and restore plan because manifest counts
+  alone cannot establish exact part counts.
+- `checks` keyed by `storageIndex`, `artifactsIndex`, `mailboxIndex`,
+  `runLogIndex`, `email-blobs` and `community-assets`. Supply
+  `{ "indexSha256": "...", "expected": 1, "verified": 1 }` per lane from
+  independent inventories and verified target reads. Count distinct buckets,
+  published snapshots, owners or objects across all parts and ticks. Verify
+  every expected identity and digest before counting it. The
+  [seal checkpoint](../../../packages/backup-control-plane/seal-full-backup.ts)
+  records how far the sealer got checking source blob existence. Its
+  `verifiedCount` cannot establish restored content or replace a target read.
+  Check selected RunLog counters separately because graduated restore has no
+  importer for them. Include the final Mailbox import result as `mailbox`.
+- `expectedOwners` as the stable IDs in scope, `keyed` as their owner inputs,
+  `startedAt` and `verifiedAt` as UTC rehearsal timestamps, and
+  `unresolvedEffects` as the remaining count after checking in-flight
+  deliveries, queues and workflow steps.
+
+If independent records confirm no owner is affected by keyed delivery, supply
+`expectedOwners: []`, `keyed: []` and `verifiedEmptyKeyedScope: true` together.
+Keep the evidence of that decision privately. Never use this case for an
+unavailable inventory or an affected owner with zero keys. For a nonempty scope
+omit the flag. Store checks and effect reconciliation still apply.
+
+The frozen `before` inventory may predate the rehearsal. Its receipt must
+precede the start of `after`. Capture `after` from the recovered object during
+this rehearsal. For either format, require
+`startedAt <= generatedAt <= receivedAt <= verifiedAt`. Use UTC timestamps
+representable exactly in milliseconds. Keep whole seconds or milliseconds as
+recorded. Never round a later receipt down to the verification boundary. Missing
+or out-of-order times leave keyed coverage unknown. A pair of older exports
+cannot verify this recovery. The report gives no elapsed time for an unrelated
+drill day or run ID.
+
+Exit 1 or `stop: true` blocks automatic resumption of affected work. The report
+uses each D1 walk start and the conservative common staging start for other
+stores. A fresh seal cannot refresh old captures. Receipts, timestamps and scope
+require operator verification. The consistency check cannot authenticate the
+drill log, prove inventory completeness or authorize cutover. Continue the
+recovery checks above even on exit 0.
+
+#### When the ledger cannot be recovered
+
+A deleted object, an old freeze or an unavailable owner inventory may leave the
+report stopped indefinitely. Do not move the freeze time, omit owners or turn a
+zero unresolved count into proof of key continuity. Keep automatic redelivery
+off for that scope.
+
+1. Reconcile each operation against independent sender IDs, request identity,
+   in-flight work and destination receipts through the freeze. Use the normal
+   source controls to acknowledge confirmed deliveries without invoking them.
+   Leave ambiguous operations held. An absent receipt alone cannot establish
+   that a side effect never ran.
+2. Before a confirmed unsent operation can use its normal delivery path once,
+   rule out another completing attempt and fence queued, scheduled and sender
+   retries. Preserve the original key and matching request. Never replay the
+   backlog as a batch.
+3. The recovery lead can resume separately isolated new work after verifying its
+   stores and demonstrating that earlier or unclassified requests cannot enter
+   it. Keep that separation for the entire redelivery horizon. If this cannot be
+   enforced, keep the affected ingress paused. Record the scope, evidence,
+   decision and remaining holds privately. Reconciled effects do not change the
+   preflight's historical coverage.
 
 ### Durable Object point-in-time recovery
 
@@ -203,9 +358,19 @@ Returned cursors are authenticated and bound to the day, owner selection,
 conflict policy, and drill flag; repeat the same request with `cursor` until
 `done`.
 
-Keep ingress disabled and complete the signed D1 plus R2 restore first. Select
-specific stable owner ids with an array, or explicitly select every index owner
-with `"all-from-index"`:
+Keep ingress disabled and complete the signed D1 plus R2 restore first. Choose
+the scope before starting the import.
+
+- For the [service preflight](#offline-recovery-preflight), select
+  `"all-from-index"` on an empty target. Supply one final verified result
+  covering every owner in the full Mailbox receipt.
+- For a scoped restore, pass an array of stable owner IDs. Verify that selection
+  separately and keep the whole-service check on hold. Preserve the full index
+  count and any Mailboxes already restored. Do not restart the full import over
+  them or use replacement to clear the check. Use a fresh isolated target for a
+  complete rehearsal.
+
+For a full import, keep the selection and conflict policy fixed across ticks.
 
 ```sh
 set -euo pipefail

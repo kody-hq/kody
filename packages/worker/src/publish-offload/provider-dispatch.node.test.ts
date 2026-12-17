@@ -168,9 +168,13 @@ test('a sealed upload needs the dispatch release and the same live approval on r
 		return { kind: 'completed', result: { accepted: true } }
 	})
 	const result = await run()
+	db.exec(
+		"ALTER TABLE publish_builds ADD COLUMN assets_digest TEXT; ALTER TABLE publish_builds ADD COLUMN assets_sealed INTEGER; UPDATE publish_builds SET assets_sealed=1,assets_digest='private-output'",
+	)
 	if (!result) throw new Error('Expected provider')
 	await expect(consume(result.buildId)).resolves.toMatchObject({
 		origin: 'provider',
+		assetsDigest: 'private-output',
 	})
 	db.exec("UPDATE build_provider_bindings SET approval_id='new'")
 	await expect(consume(result.buildId)).rejects.toThrow(/no current approval/)

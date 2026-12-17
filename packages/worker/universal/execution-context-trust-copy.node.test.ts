@@ -105,7 +105,7 @@ test('register copy, personal and team, names kody login', () => {
 	])
 	expect(team.commands).toEqual([
 		'npm install -g @kodycodes/cli',
-		'kody login',
+		'kody login --org acme',
 		'kody connect --name my-machine --org acme',
 	])
 	for (const copy of [personal, team]) {

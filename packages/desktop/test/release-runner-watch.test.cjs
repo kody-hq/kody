@@ -4,6 +4,7 @@ const {
 	decideRerun,
 	maxAttempts,
 	watchRelease,
+	watches,
 } = require('../scripts/release-runner-watch.cjs')
 
 const repo = 'kody-hq/kody'
@@ -46,6 +47,17 @@ test('a leg that ran and failed is reported, not re-run', () => {
 	}
 })
 
+test('a runner shortage message cannot mask a job that actually started', () => {
+	for (const evidence of [{ runner_id: 42 }, { steps: [{ name: 'Build' }] }]) {
+		const decision = decideRerun({
+			attempt: 1,
+			jobs: [{ ...starvedArm[1], ...evidence }],
+			annotations: new Map([[2, noRunner]]),
+		})
+		assert.equal(decision.action, 'fail')
+	}
+})
+
 test('a publish failure after every leg built is reported, not re-run', () => {
 	const decision = decideRerun({
 		attempt: 1,
@@ -78,84 +90,102 @@ test('a newer main release run supersedes the starved one', () => {
 	assert.equal(decision.action, 'none')
 })
 
-// Attempt 1 starves the arm64 leg, the re-run attempt 2 succeeds.
-function fakeGitHub({ attempts }) {
-	const state = { attempt: 1, reruns: [], sleeps: 0 }
-	const run = () => ({
+function fakeGitHub({
+	status = 'completed',
+	conclusion = 'failure',
+	onInspect,
+} = {}) {
+	const run = {
 		id: 5,
 		head_sha: 'a'.repeat(40),
+		head_branch: 'feature/x',
+		head_repository: { full_name: repo },
 		created_at: '2026-11-13T18:45:32Z',
-		status: 'completed',
-		run_attempt: state.attempt,
-		conclusion: attempts[state.attempt - 1].conclusion,
-	})
-	const gh = (args) => {
-		const path = args[1]
-		if (args[0] === 'run' && args[1] === 'rerun') {
-			state.reruns.push(args.join(' '))
-			state.attempt++
-			return ''
-		}
-		if (path === `repos/${repo}/actions/runs/5`) return JSON.stringify(run())
-		const jobs = path.match(/runs\/5\/attempts\/(\d+)\/jobs/)
-		if (jobs)
-			return JSON.stringify({ jobs: attempts[Number(jobs[1]) - 1].jobs })
-		if (path.startsWith(`repos/${repo}/check-runs/`))
-			return JSON.stringify(noRunner.map((message) => ({ message })))
-		if (path.includes('/workflows/desktop-release.yml/runs'))
-			return JSON.stringify({ workflow_runs: [run()] })
-		throw new Error(`unexpected gh ${args.join(' ')}`)
+		status,
+		run_attempt: 1,
+		conclusion,
 	}
-	return { gh, state }
+	const reruns = []
+	const newer = []
+	const handle = (attempt, watch = watches.release) =>
+		watchRelease({
+			repo,
+			runId: run.id,
+			attempt,
+			watch,
+			log: () => {},
+			gh(args) {
+				const path = args[1]
+				if (args[0] === 'run' && path === 'rerun') {
+					reruns.push(args.join(' '))
+					run.run_attempt++
+					return ''
+				}
+				if (path === `repos/${repo}/actions/runs/5`) return JSON.stringify(run)
+				if (
+					path ===
+					`repos/${repo}/actions/runs/5/attempts/${attempt}/jobs?per_page=100`
+				)
+					return JSON.stringify({
+						jobs: watch === watches.release ? starvedArm : starvedBinaries,
+					})
+				if (path.startsWith(`repos/${repo}/check-runs/`)) {
+					onInspect?.(run)
+					return JSON.stringify(noRunner.map((message) => ({ message })))
+				}
+				if (
+					path ===
+					`repos/${repo}/actions/workflows/${watch.workflowFile}/runs?branch=feature%2Fx&per_page=20`
+				)
+					return JSON.stringify({ workflow_runs: [run, ...newer] })
+				throw new Error(`unexpected gh ${args.join(' ')}`)
+			},
+		})
+	return { handle, reruns, run, newer }
 }
 
-test('watches a re-run through to success', () => {
-	const github = fakeGitHub({
-		attempts: [
-			{ conclusion: 'failure', jobs: starvedArm },
-			{ conclusion: 'success', jobs: [] },
-		],
-	})
-	const result = watchRelease({
-		repo,
-		runId: 5,
-		gh: github.gh,
-		sleep: () => github.state.sleeps++,
-		log: () => {},
-	})
-	assert.deepEqual(result, { action: 'none', attempt: 2 })
-	assert.deepEqual(github.state.reruns, [`run rerun 5 --failed --repo ${repo}`])
-})
-
-test('fails loudly after the last starved attempt', () => {
-	const github = fakeGitHub({
-		attempts: Array.from({ length: maxAttempts }, () => ({
-			conclusion: 'failure',
-			jobs: starvedArm,
-		})),
-	})
+test('each completion requests at most one retry and releases its runner', () => {
+	const { handle, reruns, run } = fakeGitHub()
+	for (let attempt = 1; attempt < maxAttempts; attempt++) {
+		assert.deepEqual(handle(attempt), { action: 'rerun', attempt })
+		assert.equal(reruns.length, attempt)
+		assert.equal(reruns.at(-1), `run rerun 5 --failed --repo ${repo}`)
+		// A duplicate event after a fast retry must not retry the next attempt.
+		assert.equal(handle(attempt).action, 'none')
+		assert.equal(reruns.length, attempt)
+	}
 	assert.throws(
-		() =>
-			watchRelease({
-				repo,
-				runId: 5,
-				gh: github.gh,
-				sleep: () => {},
-				log: () => {},
-			}),
+		() => handle(maxAttempts),
 		/Release mac arm64 got no hosted runner in 4 attempts/,
 	)
-	assert.equal(github.state.reruns.length, maxAttempts - 1)
+	assert.equal(reruns.length, maxAttempts - 1)
+	run.conclusion = 'success'
+	assert.equal(handle(maxAttempts).action, 'none')
 })
 
-const { watches } = require('../scripts/release-runner-watch.cjs')
+test('an in-progress run never gets another retry', () => {
+	const { handle, reruns } = fakeGitHub({ status: 'in_progress' })
+	assert.equal(handle(1).action, 'none')
+	assert.deepEqual(reruns, [])
+})
+
+test('a manual retry during inspection supersedes the completion event', () => {
+	const { handle, reruns } = fakeGitHub({
+		onInspect(run) {
+			run.run_attempt++
+		},
+	})
+	assert.equal(handle(1).action, 'none')
+	assert.deepEqual(reruns, [])
+})
+
 const starvedBinaries = [
 	job(11, 'mac arm64', 'cancelled'),
 	job(12, 'mac x64', 'success'),
 	job(13, 'linux x64', 'success'),
 ]
 
-test('Desktop binaries re-runs a starved leg sooner', () => {
+test('Desktop binaries re-runs a starved leg', () => {
 	const decision = decideRerun({
 		attempt: 1,
 		jobs: starvedBinaries,
@@ -163,7 +193,6 @@ test('Desktop binaries re-runs a starved leg sooner', () => {
 		watch: watches.binaries,
 	})
 	assert.equal(decision.action, 'rerun')
-	assert.equal(decision.delayMs, 60_000)
 	assert.match(decision.reason, /mac arm64 got no hosted runner/)
 })
 
@@ -206,99 +235,19 @@ test('Desktop binaries fails once the starved leg runs out of attempts', () => {
 	assert.match(decision.reason, /mac arm64 got no hosted runner in 4 attempts/)
 })
 
-test('Desktop binaries looks for newer runs on the run’s own branch', () => {
-	const paths = []
-	const gh = (args) => {
-		paths.push(args[1])
-		if (args[1] === `repos/${repo}/actions/runs/7`)
-			return JSON.stringify({
-				id: 7,
-				head_sha: 'a'.repeat(40),
-				head_branch: 'feature/x',
-				created_at: '2026-11-13T18:45:32Z',
-				status: 'completed',
-				run_attempt: 1,
-				conclusion: 'cancelled',
-			})
-		if (args[1].includes('/attempts/1/jobs'))
-			return JSON.stringify({ jobs: [job(13, 'linux x64', 'failure')] })
-		if (args[1].includes('/workflows/desktop-binaries.yml/runs'))
-			return JSON.stringify({ workflow_runs: [] })
-		throw new Error(`unexpected gh ${args.join(' ')}`)
+test('a newer binary run supersedes even the same commit, but only in the same head repository', () => {
+	for (const full_name of [repo, 'another/kody']) {
+		const { handle, reruns, run, newer } = fakeGitHub({
+			conclusion: 'cancelled',
+		})
+		newer.push({
+			...run,
+			id: 9,
+			head_repository: { full_name },
+			created_at: '2026-11-13T18:50:00Z',
+		})
+		const result = handle(1, watches.binaries)
+		assert.equal(result.action, full_name === repo ? 'none' : 'rerun')
+		assert.equal(reruns.length, full_name === repo ? 0 : 1)
 	}
-	const result = watchRelease({
-		repo,
-		runId: 7,
-		watch: watches.binaries,
-		gh,
-		sleep: () => {},
-		log: () => {},
-	})
-	assert.deepEqual(result, { action: 'none', attempt: 1 })
-	assert.ok(
-		paths.includes(
-			`repos/${repo}/actions/workflows/desktop-binaries.yml/runs?branch=feature%2Fx&per_page=20`,
-		),
-	)
-})
-
-test('a newer run that starts during the wait, even at the same commit, stops the re-run', () => {
-	let slept = false
-	const reruns = []
-	const gh = (args) => {
-		if (args[0] === 'run') {
-			reruns.push(args.join(' '))
-			return ''
-		}
-		if (args[1] === `repos/${repo}/actions/runs/8`)
-			return JSON.stringify({
-				id: 8,
-				head_sha: 'a'.repeat(40),
-				head_branch: 'feature/x',
-				created_at: '2026-11-13T18:45:32Z',
-				status: 'completed',
-				run_attempt: 1,
-				conclusion: 'cancelled',
-			})
-		if (args[1].includes('/attempts/1/jobs'))
-			return JSON.stringify({ jobs: starvedBinaries })
-		if (args[1].startsWith(`repos/${repo}/check-runs/`))
-			return JSON.stringify(noRunner.map((message) => ({ message })))
-		if (args[1].includes('/workflows/desktop-binaries.yml/runs'))
-			return JSON.stringify({
-				workflow_runs: slept
-					? [
-							{
-								id: 9,
-								head_sha: 'a'.repeat(40),
-								created_at: '2026-11-13T18:50:00Z',
-							},
-						]
-					: [],
-			})
-		throw new Error(`unexpected gh ${args.join(' ')}`)
-	}
-	const result = watchRelease({
-		repo,
-		runId: 8,
-		watch: watches.binaries,
-		gh,
-		sleep: () => {
-			slept = true
-		},
-		log: () => {},
-	})
-	assert.deepEqual(result, { action: 'none', attempt: 1 })
-	assert.deepEqual(reruns, [])
-})
-
-test('a newer Desktop binaries run at the same commit supersedes the older one', () => {
-	const decision = decideRerun({
-		attempt: 1,
-		jobs: starvedBinaries,
-		annotations: new Map([[11, noRunner]]),
-		newerRun: { id: 10, head_sha: 'a'.repeat(40) },
-		watch: watches.binaries,
-	})
-	assert.equal(decision.action, 'none')
 })

@@ -1,4 +1,6 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
+import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import { Badge, type BadgeTone } from '../components/badge.tsx'
 import { Button } from '../components/button.tsx'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
@@ -768,7 +770,10 @@ export function AccountPackageApproveCapabilitiesRoute({
 					{alreadyApproved ? (
 						<CopyTextButton
 							idleLabel="Copy prompt for your agent"
-							value={approvedCapabilitiesPrompt(payload)}
+							value={orgScopedAgentPrompt(
+								approvedCapabilitiesPrompt(payload),
+								parseListingOwnerUsername(payload.package.name),
+							)}
 						/>
 					) : null}
 					{decisionCount === 1

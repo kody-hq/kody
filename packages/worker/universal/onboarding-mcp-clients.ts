@@ -4,6 +4,8 @@
  * and origin can highlight the same snippets the tabs render.
  */
 
+import { orgScopedKodyCommand } from './org-copy.ts'
+import { stripOrgFromResourceUri } from './org-binding/url.ts'
 import { breakpoints } from '#universal/styles/tokens.ts'
 
 export type McpClientKind =
@@ -636,11 +638,15 @@ export function isDefaultKodyMcpUrl(mcpServerUrl: string) {
 	return normalizeMcpUrl(mcpServerUrl) === defaultKodyMcpUrl
 }
 
+function mcpUrlShellArg(url: string) {
+	return URL.parse(url)?.search ? `'${url.replaceAll("'", "'\\''")}'` : url
+}
+
 export function buildKodyCliInstallCommand(mcpServerUrl: string) {
 	if (isDefaultKodyMcpUrl(mcpServerUrl)) {
 		return 'npx @kodycodes/cli install'
 	}
-	return `npx @kodycodes/cli install --mcp-url ${mcpServerUrl}`
+	return `npx @kodycodes/cli install --mcp-url ${mcpUrlShellArg(mcpServerUrl)}`
 }
 
 export const kodyCliGlobalInstallCommand = 'npm install -g @kodycodes/cli'
@@ -650,10 +656,12 @@ export const kodyCliGlobalInstallCommand = 'npm install -g @kodycodes/cli'
  * computer. Preview and local origins pass `--mcp-url`.
  */
 export function buildKodyCliLoginCommand(mcpServerUrl: string) {
-	if (isDefaultKodyMcpUrl(mcpServerUrl)) {
-		return 'kody login --device'
-	}
-	return `kody login --device --mcp-url ${mcpServerUrl}`
+	const { canonicalResource, orgSlug } = stripOrgFromResourceUri(mcpServerUrl)
+	const url = orgSlug ? canonicalResource : mcpServerUrl
+	const command = isDefaultKodyMcpUrl(url)
+		? 'kody login --device'
+		: `kody login --device --mcp-url ${mcpUrlShellArg(url)}`
+	return orgScopedKodyCommand(command, orgSlug)
 }
 
 function normalizeMcpUrl(mcpServerUrl: string) {
@@ -689,7 +697,7 @@ export function buildClaudeCodeMcpJson(mcpServerUrl: string) {
 }
 
 export function buildClaudeCodeAddCommand(mcpServerUrl: string) {
-	return `claude mcp add --transport http -s user kody ${mcpServerUrl}`
+	return `claude mcp add --transport http -s user kody ${mcpUrlShellArg(mcpServerUrl)}`
 }
 
 /**
@@ -708,7 +716,7 @@ export function buildCodexMcpDeepLink(mcpServerUrl: string) {
 
 /** Codex CLI streamable HTTP add. OAuth may need `codex mcp login kody`. */
 export function buildCodexMcpAddCommand(mcpServerUrl: string) {
-	return `codex mcp add kody --url ${mcpServerUrl}`
+	return `codex mcp add kody --url ${mcpUrlShellArg(mcpServerUrl)}`
 }
 
 export const codexMcpLoginCommand = 'codex mcp login kody'
@@ -721,7 +729,7 @@ export const codexMcpLoginHint = `Run ${codexMcpLoginCommand} if sign-in does no
  * OAuth may need `opencode mcp auth kody`.
  */
 export function buildOpenCodeMcpAddCommand(mcpServerUrl: string) {
-	return `opencode mcp add kody --url ${mcpServerUrl}`
+	return `opencode mcp add kody --url ${mcpUrlShellArg(mcpServerUrl)}`
 }
 
 export const openCodeMcpAuthCommand = 'opencode mcp auth kody'
@@ -731,7 +739,7 @@ export const openCodeMcpAuthCommand = 'opencode mcp auth kody'
  * `openclaw mcp login kody` after the definition is saved.
  */
 export function buildOpenClawMcpAddCommand(mcpServerUrl: string) {
-	return `openclaw mcp add kody --url ${mcpServerUrl} --transport streamable-http --auth oauth`
+	return `openclaw mcp add kody --url ${mcpUrlShellArg(mcpServerUrl)} --transport streamable-http --auth oauth`
 }
 
 export const openClawMcpLoginCommand = 'openclaw mcp login kody'
@@ -743,7 +751,7 @@ const openClawMcpDoctorCommand = 'openclaw mcp doctor kody --probe'
  * the connection probe; without it Hermes asks for a bearer header instead.
  */
 export function buildHermesMcpAddCommand(mcpServerUrl: string) {
-	return `hermes mcp add kody --url ${mcpServerUrl} --auth oauth`
+	return `hermes mcp add kody --url ${mcpUrlShellArg(mcpServerUrl)} --auth oauth`
 }
 
 /** Re-runs Hermes OAuth for a saved server (new machine, expired grant). */
@@ -766,7 +774,7 @@ export function buildVsCodeMcpJson(mcpServerUrl: string) {
 
 /** Copilot CLI one-shot remote HTTP add (writes `~/.copilot/mcp-config.json`). */
 export function buildCopilotCliAddCommand(mcpServerUrl: string) {
-	return `copilot mcp add --transport http kody ${mcpServerUrl}`
+	return `copilot mcp add --transport http kody ${mcpUrlShellArg(mcpServerUrl)}`
 }
 
 /**
@@ -856,7 +864,7 @@ export function buildCodexMcpToml(mcpServerUrl: string) {
 
 /** Grok CLI one-shot remote HTTP add (writes `~/.grok/config.toml`). */
 export function buildGrokCliAddCommand(mcpServerUrl: string) {
-	return `grok mcp add --transport http --scope user kody ${mcpServerUrl}`
+	return `grok mcp add --transport http --scope user kody ${mcpUrlShellArg(mcpServerUrl)}`
 }
 
 /** Grok CLI user config (`~/.grok/config.toml`) streamable HTTP entry. */

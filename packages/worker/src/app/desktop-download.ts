@@ -15,6 +15,12 @@
 export const desktopReleasesLatestUrl =
 	'https://github.com/kody-hq/kody-desktop/releases/latest'
 
+export const desktopWindowsSignerCertUrl =
+	'https://github.com/kody-hq/kody-desktop/releases/latest/download/Kody-win-signer.cer'
+
+export const desktopWindowsSignerTrustCommand =
+	'Import-Certificate -FilePath .\\Kody-win-signer.cer -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople'
+
 const desktopReleaseDownloadBase =
 	'https://github.com/kody-hq/kody-desktop/releases/download'
 

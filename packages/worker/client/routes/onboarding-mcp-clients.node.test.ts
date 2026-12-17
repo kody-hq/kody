@@ -72,6 +72,12 @@ test('onboarding MCP client builders emit the structured configs each host expec
 		'npx @kodycodes/cli install --mcp-url http://localhost:3742/mcp',
 	)
 	expect(buildKodyCliLoginCommand(mcpServerUrl)).toBe('kody login --device')
+	expect(buildKodyCliLoginCommand(`${mcpServerUrl}?org=example-team`)).toBe(
+		'kody login --device --org example-team',
+	)
+	expect(buildCodexMcpAddCommand(`${mcpServerUrl}?org=example-team`)).toBe(
+		`codex mcp add kody --url '${mcpServerUrl}?org=example-team'`,
+	)
 	expect(buildKodyCliLoginCommand('http://localhost:3742/mcp')).toBe(
 		'kody login --device --mcp-url http://localhost:3742/mcp',
 	)

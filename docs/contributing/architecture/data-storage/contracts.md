@@ -91,10 +91,14 @@ compatible and writes additive unless a migration backfills. Migrations are in
   the owning org; not exported.
 - `credential_inventory_runs`, `credential_inventory_items` (`0112`):
   `adminCredentialInventoryScan` results (ids, placement shapes, slot providers,
-  counts, never names or values; failures hold only load errors).
-  `adminCredentialBackfill` needs a complete run without failures (or exact
-  `acknowledgedFailedPackageIds`) and only fills unset `provider` (all slots
-  agree) and `inject_json` (one identical header or query placement).
+  counts, never names or values; failures hold only load errors). Its
+  [request-placement summary](../../../../packages/worker/src/credentials/credential-inventory.ts)
+  counts packages with references in the body, query, path, or URL (including
+  URL-host references). These counts describe source usage, not publish
+  decisions or credential approvals. `adminCredentialBackfill` needs a complete
+  run without failures (or exact `acknowledgedFailedPackageIds`) and only fills
+  unset `provider` (all slots agree) and `inject_json` (one identical header or
+  query placement).
 - `credential_org_grants` (`0116`): personal credential to org; hard-deleted
   when the owner leaves.
 - `credential_mappings` (`0134`): `credential_ids_json` ordered ids (`[]` = none

@@ -4,6 +4,7 @@ const { execFileSync, spawnSync } = require('node:child_process')
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { dirname, join } = require('node:path')
+const { binariesUnchanged } = require('../scripts/binaries-plan.cjs')
 const {
 	compareShipInputs,
 	importSpecifiers,
@@ -209,6 +210,43 @@ function inRepo(dir, fn) {
 		process.chdir(previous)
 	}
 }
+
+test('installer builds skip unrelated shared edits only with a matching release fingerprint', () => {
+	const repo = fixtureRepo()
+	try {
+		const base = repo.commit('base')
+		const unchanged = (...args) =>
+			inRepo(repo.dir, () => binariesUnchanged(...args))
+		repo.write('packages/shared/src/backup.ts', 'export const backup = 2\n')
+		repo.commit('shared server module')
+		assert.equal(unchanged('pull_request'), true)
+		assert.equal(unchanged('push', base), true)
+		assert.equal(unchanged('push', 'unknown'), false)
+		assert.equal(unchanged('workflow_dispatch'), false)
+		repo.write(
+			'packages/shared/src/base-url.ts',
+			"export const base = '/new'\n",
+		)
+		repo.commit('transitive CLI import')
+		assert.equal(unchanged('pull_request'), false)
+		for (const file of [
+			'packages/desktop/test/smoke.cjs',
+			'packages/cli/test/windows-paths.test.ts',
+			'package.json',
+			'.github/workflows/desktop-binaries.yml',
+		]) {
+			repo.write('packages/shared/src/backup.ts', `// ${file}\n`)
+			repo.write(file, '{}\n')
+			repo.commit(file)
+			assert.equal(unchanged('pull_request'), false, file)
+		}
+		repo.write('packages/shared/src/public-urls.ts', "import './missing.ts'\n")
+		repo.commit('unresolved input')
+		assert.equal(unchanged('pull_request'), false)
+	} finally {
+		repo.cleanup()
+	}
+})
 
 test('fixture changes that ship nothing keep the fingerprint', () => {
 	const repo = fixtureRepo()

@@ -26,6 +26,8 @@ import {
 
 const adminSystemEmailListItemFieldNames = [
 	'id',
+	'thread_id',
+	'direction',
 	'inbox_local_part',
 	'from_address',
 	'envelope_from',
@@ -48,6 +50,8 @@ type AdminSystemEmailListItem = Record<
 	unknown
 > & {
 	id: string
+	thread_id: string | null
+	direction: 'inbound' | 'outbound'
 	inbox_local_part: string
 	from_address: string | null
 	envelope_from: string | null
@@ -110,6 +114,8 @@ function readClassification(value: unknown): EmailClassification {
 function toListItem(row: Record<string, unknown>): AdminSystemEmailListItem {
 	return {
 		id: String(row['id']),
+		thread_id: row['thread_id'] == null ? null : String(row['thread_id']),
+		direction: row['direction'] === 'outbound' ? 'outbound' : 'inbound',
 		inbox_local_part: String(row['inbox_local_part'] ?? ''),
 		from_address:
 			row['from_address'] == null ? null : String(row['from_address']),

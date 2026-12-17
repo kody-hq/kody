@@ -4,7 +4,7 @@ import { CredentialRequestRefusedError } from './credential-request.ts'
 const segmentPattern = /^[a-zA-Z0-9_~-][a-zA-Z0-9._~-]{0,127}$/
 const segment = z.string().regex(segmentPattern)
 
-// Allow only one unambiguous segment even after server decoding or normalization.
+/** Rejects values outside the single-segment grammar used by path profiles. */
 export function assertCredentialPathSegment(value: string) {
 	if (!segmentPattern.test(value)) {
 		throw new CredentialRequestRefusedError(

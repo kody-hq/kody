@@ -98,6 +98,7 @@ export function OnboardingRoute({
 	const {
 		loggedIn,
 		mcpServerUrl,
+		personalOrgSlug: orgSlug,
 		discoveryPrompt,
 		hasMcpClient,
 		hasAccessWin,
@@ -317,6 +318,7 @@ export function OnboardingRoute({
 								hasMcpClient,
 								hasAccessWin,
 								discoveryPrompt,
+								orgSlug,
 								featuredPlatformIntegrations,
 								selectedAgentLabel: connectedAgentLabel,
 								connectedAgents,
@@ -334,6 +336,7 @@ export function OnboardingRoute({
 								loggedIn,
 								hasSecondMcpClient,
 								secondAgentGift,
+								orgSlug,
 								connectedAgents,
 								firstAgent,
 								selectedAgent: visibleSelectedAgent,

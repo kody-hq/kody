@@ -65,6 +65,10 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   API mock + Vite with `CLOUDFLARE_ENV=test`) and waits on `/health`. The test
   env keeps jobs and highlight as Vite auxiliary workers; platform/runtime
   auxiliary workers are skipped.
+- The E2E server checks the migration names in all three local D1 databases
+  against their SQL directories. A complete match avoids starting Wrangler again
+  on a restored database. Missing, renamed or unreadable records go through the
+  normal migration and reset checks, as do manual no-cache runs.
 - `tools/e2e-web-server.ts` starts `packages/mock-servers/cloudflare` and points
   the origin worker's `CLOUDFLARE_API_BASE_URL` / `CLOUDFLARE_API_TOKEN` /
   `CLOUDFLARE_ACCOUNT_ID` at it so signup and other transactional mail go
@@ -106,30 +110,28 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   (Friction #1789). `tools/e2e-web-server.ts` refuses to start when a leftover
   `dev:ensure` origin on 3742–3751 is listening but `/health` fails (a
   crash-looping Vite after `npm ci` collides on the inspector port and fails
-  `fetchWorkerExportTypes`). A **healthy** origin can stay up: e2e uses port
-  3847, `.wrangler/state/e2e` (another `PLAYWRIGHT_PORT` gets its own
-  `.wrangler/state/e2e-<port>`, so concurrent local runs do not share D1; when
-  reusing such a server with `PLAYWRIGHT_BASE_URL`, set the same
-  `PLAYWRIGHT_PORT` so spec helpers open its D1), and `KODY_E2E_WEB_SERVER=1`
-  (disables the Vite Cloudflare inspector) so validate does not require killing
-  `dev:ensure` (#3731). Set `PLAYWRIGHT_BASE_URL` to reuse an existing server
-  instead. It also restarts Vite once if the first process exits before
+  `fetchWorkerExportTypes`). A **healthy** origin can stay up. Playwright uses
+  port 3847 and `.wrangler/state/e2e` by default. Each other `PLAYWRIGHT_PORT`
+  gets its own `.wrangler/state/e2e-<port>` so local runs do not share D1. When
+  reusing a server with `PLAYWRIGHT_BASE_URL`, set the same `PLAYWRIGHT_PORT` so
+  spec helpers open its D1. `KODY_E2E_WEB_SERVER=1` disables the Cloudflare
+  inspector and gives Playwright a separate Vite cache and server lock in
+  `node_modules/.vite-e2e` so `dev:ensure` can keep running during validation
+  (#3731). The wrapper restarts Vite once if the first process exits before
   Playwright reaches `/health`, and retries `migrate:e2e` once after resetting
   the disposable persist for the active port (`.wrangler/state/e2e` on 3847,
   `.wrangler/state/e2e-<port>` otherwise) when local D1 returns `SQLITE_BUSY`.
-  On CI, Validate runs Playwright as two `E2E_SHARD=i/2` matrix jobs (each on
-  its own runner / D1 file; `workers: 1` stays). Each shard retries once when
-  `tools/ci/retry-classifiers.ts e2e` matches a webServer start crash
-  (`Process from config.webServer was not able to start`, including Vite
-  `__LOAD__ is not defined` during Cloudflare export-type inspection), a
-  mid-suite death on port 3847, or a recovered workerd crash
-  (`The Workers runtime crashed unexpectedly and is being restarted`). Genuine
-  assertion failures do not retry. `E2E_SHARD` is an Nx env input, separating
-  every shard and unsharded local run. Successful shard cache hits restore
-  `blob-report` for upload and merge; a matching main tree can reuse the PR's
-  result. No-cache benchmark dispatches still bypass Nx cache. Shards upload
-  Playwright `blob` reports; the `🎭 E2E Report` job merges them with
-  `playwright merge-reports` into one HTML artifact. Failed shards also upload
+- Validate runs Playwright on four runners, each with one browser worker and its
+  own D1 file. `tools/e2e-shard-reporter.ts` uses measured durations to
+  distribute specs across the matrix. The large Office spec uses independent
+  users per test, so it can split across runners. Other specs stay together.
+  `tools/ci/e2e-shards.node.test.ts` checks the actual CI matrix against
+  Playwright's unsharded test list.
+- Playwright retries a failing test once on CI. Only a recognized Vite or
+  workerd crash (`tools/ci/retry-classifiers.ts`) retries the whole shard. Nx
+  keys each result by `E2E_SHARD` and `VITE_KODY_PERF_PROBE`. Shards upload
+  Playwright blob reports even on cache hits. On failure, the `🎭 E2E Report`
+  job merges available reports into one HTML artifact. Failed shards also upload
   `logs.local/` as `e2e-wrangler-logs-<shard>`.
 - Ensure the `env.test` section in `packages/worker/wrangler.jsonc` includes
   assets, KV, and durable objects since these are not inherited from top-level
@@ -150,6 +152,10 @@ handled by the static asset fetcher in `packages/worker/src/index.ts`.
 - Use real input values and a happy-path payload.
 - Keep credentials and emails obviously fake and local-only.
 - Avoid hidden fixtures or global state in the Playwright tests.
+- `executeE2eD1Command` writes a fixture in one transaction to the existing
+  APP_DB SQLite file in the disposable E2E directory. Migrations and application
+  requests still go through D1. Set `PLAYWRIGHT_PORT` when reusing a server on
+  another port so both processes use the same directory.
 
 ## Assertions
 

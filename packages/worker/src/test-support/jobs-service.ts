@@ -850,7 +850,12 @@ export function createDatabase(
 									query,
 								)
 							if (entitySourceUpdate?.[1]) {
+								// These assignments derive from stored columns and bind no parameters.
 								const columns = entitySourceUpdate[1]
+									.replace(
+										/^assets_manifest_digest = NULLIF\(COALESCE\(pending_assets_digest, assets_manifest_digest\), ''\), pending_assets_digest = NULL, /,
+										'',
+									)
 									.split(',')
 									.map((assignment) => assignment.replace(/=\s*\?/, '').trim())
 								const id = params[columns.length]

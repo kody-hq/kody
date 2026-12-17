@@ -7,6 +7,8 @@ import {
 	desktopDownloadTargets,
 	desktopPlatformNames,
 	desktopReleasesLatestUrl,
+	desktopWindowsSignerCertUrl,
+	desktopWindowsSignerTrustCommand,
 	resolveDesktopArch,
 	type DesktopArch,
 	type DesktopDownloadTarget,
@@ -22,7 +24,7 @@ import {
 	sectionTitleCss,
 	stackedPageCss,
 } from '#universal/styles/style-primitives.ts'
-import { mq, spacing } from '#universal/styles/tokens.ts'
+import { colors, mq, radius, spacing } from '#universal/styles/tokens.ts'
 import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
 import type { DesktopDownloadPageData } from '../server/desktop-download-page.ts'
@@ -65,6 +67,7 @@ export function DesktopDownloadPage({
 				</p>
 			</header>
 			{platform ? <Recommendation platform={platform} target={target} /> : null}
+			{platform === 'win' ? <WindowsTrustInstructions /> : null}
 			<section css={{ display: 'grid', gap: spacing.sm }}>
 				<h2 css={sectionTitleCss}>All downloads</h2>
 				<ul
@@ -149,6 +152,56 @@ function Recommendation({
 				)}
 			</p>
 		</div>
+	)
+}
+
+function WindowsTrustInstructions() {
+	return (
+		<section
+			css={[cardCss, { minWidth: 0 }]}
+			data-testid="desktop-download-windows-trust"
+		>
+			<h2 css={cardTitleCss}>Before you install on Windows</h2>
+			<p css={descriptionCss}>
+				Current Windows builds are sideload-signed. Windows requires you to
+				trust the Kody signing certificate once before App Installer enables the
+				Install button.
+			</p>
+			<ol
+				css={[
+					descriptionCss,
+					{ paddingInlineStart: spacing.lg, display: 'grid', gap: spacing.sm },
+				]}
+			>
+				<li>
+					Download{' '}
+					<TextLink href={desktopWindowsSignerCertUrl} reloadDocument>
+						Kody-win-signer.cer
+					</TextLink>{' '}
+					from the official Kody release.
+				</li>
+				<li css={{ minWidth: 0 }}>
+					Open PowerShell as Administrator, go to your Downloads folder (or
+					where you saved the certificate), and run:
+					<pre
+						css={{
+							margin: `${spacing.xs} 0 0`,
+							padding: spacing.sm,
+							backgroundColor: colors.background,
+							border: `1px solid ${colors.borderSubtle}`,
+							borderRadius: radius.md,
+							overflowX: 'auto',
+						}}
+					>
+						<code>{desktopWindowsSignerTrustCommand}</code>
+					</pre>
+				</li>
+				<li>
+					Open the downloaded <code>.appinstaller</code> file and click{' '}
+					<strong>Install</strong>.
+				</li>
+			</ol>
+		</section>
 	)
 }
 

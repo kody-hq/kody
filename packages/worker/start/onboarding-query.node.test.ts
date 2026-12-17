@@ -13,6 +13,7 @@ vi.mock('#start/server/onboarding', () => ({ loadOnboarding: vi.fn() }))
 
 test('wizard steps share refreshed progress and isolate it from another actor', async () => {
 	const payload: OnboardingPayload = {
+		personalOrgSlug: null,
 		ok: true,
 		loggedIn: true,
 		username: 'alice',

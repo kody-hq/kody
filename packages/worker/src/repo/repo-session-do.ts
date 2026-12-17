@@ -363,6 +363,7 @@ type RepoExternalRefPublishInput = {
 	requestedByUserId?: string | null
 	publisherRequest?: RequestContext | null
 	deferBundleCheckToRebuild?: boolean
+	assetsDigest?: string
 	uploadedBuildId?: string
 	resumeFinalize?: boolean
 	refuseCredentialNeedsApproval?: boolean
@@ -5778,6 +5779,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				...(input.deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
+				assetsDigest: input.assetsDigest,
 				...(input.uploadedBuildId
 					? { uploadedBuildId: input.uploadedBuildId }
 					: {}),
@@ -5787,6 +5789,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					: {}),
 			}).finally(() => this.clearCheckStep())
 			if (publishResult.status === 'already_published') {
+				if (publishResult.assets_promoted) return publishResult
 				// D1 stays a no-op (overlapping inline + durable escalation). The
 				// snapshot is rewritten only when missing or stale for this tip.
 				let forceArtifactRebuild = false

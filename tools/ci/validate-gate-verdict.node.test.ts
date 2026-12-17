@@ -13,20 +13,21 @@ const success = { result: 'success', outputs: {} }
 function needs(overrides: Needs = {}): Needs {
 	return {
 		tested_tree: { result: 'success', outputs: { skip: 'false' } },
-		static: success,
+		static: {
+			result: 'success',
+			outputs: { deploy_rehearsal_required: 'false' },
+		},
 		node: success,
 		workers: {
 			result: 'success',
-			outputs: { outcome_1: 'pass', outcome_2: 'pass', outcome_3: 'pass' },
+			outputs: { outcome_1: 'pass', outcome_2: 'pass' },
 		},
 		workers_retry: { result: 'skipped', outputs: {} },
-		mcp: success,
+		checks: success,
 		e2e: success,
 		ui_verify: success,
-		cli: success,
+		cli: { result: 'success', outputs: { dev_runtime: 'success' } },
 		cli_windows: success,
-		dev_runtime: success,
-		host_commands: success,
 		host_commands_macos: success,
 		host_commands_macos_fallback: { result: 'skipped', outputs: {} },
 		deploy_rehearsal: { result: 'skipped', outputs: {} },
@@ -50,7 +51,7 @@ test.each(['failure', 'cancelled', 'skipped'])(
 )
 
 test.each(['failure', 'cancelled', 'skipped'])(
-	'UI Verify matrix result %s prevents the gate from passing',
+	'UI verify result %s prevents the gate from passing',
 	(result) => {
 		expect(
 			classifyValidateNeeds(needs({ ui_verify: { result } })).verdict,
@@ -58,7 +59,7 @@ test.each(['failure', 'cancelled', 'skipped'])(
 	},
 )
 
-test('a never-assigned macos-15 job passes only when the Intel fallback runs and passes', () => {
+test('an unassigned macOS job passes only when the other pool runs and passes', () => {
 	const recovered = classifyValidateNeeds(
 		needs({
 			host_commands_macos: { result: 'abandoned' },
@@ -67,7 +68,7 @@ test('a never-assigned macos-15 job passes only when the Intel fallback runs and
 	)
 	expect(recovered.verdict).toBe('pass')
 	expect(renderVerdict(recovered).annotations).toEqual([
-		'::notice title=Recovered: host_commands_macos::macos-15 never assigned a runner; passed on macos-15-intel',
+		'::notice title=Recovered: host_commands_macos::primary pool never assigned a runner; passed on the other macOS pool',
 	])
 
 	const noRunner = classifyValidateNeeds(
@@ -150,10 +151,11 @@ test('allows expected platform skips only on PRs, not queue or nightly runs', ()
 	const skipped = needs({
 		tested_tree: {
 			result: 'success',
-			outputs: { windows: 'false', dev_runtime: 'false' },
+			outputs: { native: 'false', dev_runtime: 'false' },
 		},
 		cli_windows: { result: 'skipped' },
-		dev_runtime: { result: 'skipped' },
+		cli: { result: 'success', outputs: { dev_runtime: 'skipped' } },
+		host_commands_macos: { result: 'skipped' },
 	})
 	expect(
 		classifyValidateNeeds(skipped, { event: 'pull_request' }).verdict,
@@ -175,13 +177,12 @@ test('allows expected platform skips only on PRs, not queue or nightly runs', ()
 
 test('an abandoned job elsewhere is infra, but a real failure still wins', () => {
 	expect(
-		classifyValidateNeeds(needs({ host_commands: { result: 'abandoned' } }))
-			.verdict,
+		classifyValidateNeeds(needs({ checks: { result: 'abandoned' } })).verdict,
 	).toBe('infra')
 	expect(
 		classifyValidateNeeds(
 			needs({
-				host_commands: { result: 'abandoned' },
+				checks: { result: 'abandoned' },
 				cli: { result: 'failure' },
 			}),
 		).verdict,
@@ -190,8 +191,8 @@ test('an abandoned job elsewhere is infra, but a real failure still wins', () =>
 
 test('a Workers shard that hit the budget passes only on its fresh-runner retry', () => {
 	const timedOut = {
-		result: 'failure',
-		outputs: { outcome_1: 'timeout', outcome_2: 'pass', outcome_3: 'pass' },
+		result: 'success',
+		outputs: { outcome_1: 'timeout', outcome_2: 'pass' },
 	}
 	expect(
 		classifyValidateNeeds(
@@ -225,7 +226,7 @@ test('Workers assertion failures never pass through the retry', () => {
 			needs({
 				workers: {
 					result: 'failure',
-					outputs: { outcome_1: 'fail', outcome_2: 'pass', outcome_3: 'pass' },
+					outputs: { outcome_1: 'fail', outcome_2: 'pass' },
 				},
 				workers_retry: { result: 'success', outputs: { outcome_1: 'pass' } },
 			}),
@@ -238,7 +239,7 @@ test('fails closed when a Workers shard reports no outcome', () => {
 		needs({ workers: { result: 'success', outputs: { outcome_1: 'pass' } } }),
 	)
 	expect(result.verdict).toBe('fail')
-	expect(result.jobs.find((job) => job.job === 'workers 2/3')?.detail).toBe(
+	expect(result.jobs.find((job) => job.job === 'workers 2/2')?.detail).toBe(
 		'no outcome reported (workers=success)',
 	)
 })
@@ -307,4 +308,57 @@ test('deploy_rehearsal is skipped quietly when not required and required on depl
 	expect(renderVerdict(forkPr).annotations).toEqual([
 		`::notice title=Not gating fork PR: deploy_rehearsal::${deployRehearsalForkPrDetail}`,
 	])
+})
+
+test('a failed lookup, runtime step or unit job cannot hide behind passing test outputs', () => {
+	for (const result of ['failure', 'cancelled', 'skipped']) {
+		for (const broken of [
+			{ tested_tree: { result } },
+			{ cli: { result: 'success', outputs: { dev_runtime: result } } },
+			{ workers: { ...needs().workers, result } },
+			{
+				workers: {
+					result: 'success',
+					outputs: { outcome_1: 'timeout', outcome_2: 'pass' },
+				},
+				workers_retry: { result, outputs: { outcome_1: 'pass' } },
+			},
+		]) {
+			expect(
+				classifyValidateNeeds(needs(broken), { event: 'pull_request' }).verdict,
+			).toBe('fail')
+		}
+	}
+})
+
+test('the gate fails closed when a required job or decision is missing', () => {
+	for (const job of Object.keys(needs())) {
+		const partial = needs()
+		delete partial[job]
+		expect(
+			classifyValidateNeeds(partial, { event: 'pull_request' }).verdict,
+		).toBe('fail')
+	}
+	for (const job of ['cli', 'static']) {
+		expect(
+			classifyValidateNeeds(needs({ [job]: success }), {
+				event: 'pull_request',
+			}).verdict,
+		).toBe('fail')
+	}
+})
+
+test('nightly and manual runs must run the full suite without a tree lookup', () => {
+	for (const event of ['workflow_dispatch', 'schedule']) {
+		const full = needs({ tested_tree: { result: 'skipped' } })
+		expect(classifyValidateNeeds(full, { event, nightly: true }).verdict).toBe(
+			'pass',
+		)
+		expect(
+			classifyValidateNeeds(
+				{ ...full, host_commands_macos: { result: 'skipped' } },
+				{ event, nightly: true },
+			).verdict,
+		).toBe('fail')
+	}
 })

@@ -578,6 +578,7 @@ export function AccountIntegrationsPage({
 
 			{renderIntegrationsSetupSections(
 				setupIntro,
+				orgSlug,
 				orgSlug ? (
 					<PageSection
 						query={integrationCatalogQuery(actorKey, { orgSlug })}

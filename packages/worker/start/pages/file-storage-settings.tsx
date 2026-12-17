@@ -7,6 +7,7 @@ import { Dialog } from '../components/dialog.tsx'
 import { useRef, useState } from 'react'
 import type { z } from 'zod'
 import type { fileStorageStatusSchema } from '#universal/file-storage.ts'
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import {
 	readFileStorage,
 	readFileStorageCredentials,
@@ -49,7 +50,10 @@ export default function FileStorageSettings({
 	async function copySetup(provider: keyof typeof bucketSetupPrompts) {
 		try {
 			await navigator.clipboard.writeText(
-				`${bucketSetupPrompts[provider]} Have me save the accessKeyId and secretAccessKey as JSON directly in Kody Credentials and approve the bucket endpoint host. Then walk me through entering the endpoint, bucket and region in Files → Storage settings and selecting that credential. Keep the key out of chat.`,
+				orgScopedAgentPrompt(
+					`${bucketSetupPrompts[provider]} Have me save the accessKeyId and secretAccessKey as JSON directly in Kody Credentials and approve the bucket endpoint host. Then walk me through entering the endpoint, bucket and region in Files → Storage settings and selecting that credential. Keep the key out of chat.`,
+					orgSlug,
+				),
 			)
 			setCopyStatus(`${provider} setup prompt copied.`)
 		} catch {

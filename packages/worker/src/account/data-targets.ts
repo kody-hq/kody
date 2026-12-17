@@ -210,8 +210,8 @@ export function getAccountExportExcludedD1Surfaces(): Array<{
  *
  * Order matters for deletion: child tables come before parent tables so the
  * cascade is self-contained even on engines / configs where foreign-key
- * cascades are disabled. Tables with no `user_id` column (e.g. global mock
- * tables) are not represented.
+ * cascades are disabled. Global tables without direct or transitive account
+ * ownership are not represented.
  */
 
 export const accountUserDataTargets: ReadonlyArray<UserScopedDataTarget> = [

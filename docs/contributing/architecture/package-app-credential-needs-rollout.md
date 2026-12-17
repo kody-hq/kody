@@ -36,6 +36,12 @@ potentially older KV closure. If supplier repair reports `pendingRevision`,
 finish that version with credential-needs backfill before retrying supplier
 repair.
 
+To diagnose fast-path read or write failures, look for Sentry events tagged
+`kody.path: credential-needs-d1` and group by `kody.failure_kind`. The
+[telemetry wrapper](../../../packages/worker/src/credentials/credential-needs-d1-telemetry.node.test.ts)
+reports a failure label rather than the D1 error text and preserves the original
+rejection.
+
 The D1 write lease coordinates writes to the shared legacy KV key for 60
 seconds. A retry can acquire an expired lease without manual cleanup. Completion
 requires both the reserved revision and the live lease token. If the lease

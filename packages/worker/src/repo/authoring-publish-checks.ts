@@ -32,6 +32,7 @@ export async function runAuthoringPublishChecks(input: {
 	 * `packageCheck`, which then builds them the way the rebuild does.
 	 */
 	deferBundleCheckToRebuild?: boolean
+	externalAssetDirectory?: string
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
 
@@ -40,6 +41,7 @@ export async function runAuthoringPublishChecks(input: {
 	kodyIgnoredDeclarationFiles?: Array<string>
 }): Promise<RepoCheckRunResult> {
 	return await runRepoChecks({
+		externalAssetDirectory: input.externalAssetDirectory,
 		workspace: input.workspace,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,

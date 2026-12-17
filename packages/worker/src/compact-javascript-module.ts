@@ -149,7 +149,7 @@ function parseWithNormalizedDiagnostics(
 	}
 }
 
-/** Normalize in place; the shared scanner walk then counts Babel cardinality. */
+/** Normalize to Babel-compatible nodes by default; `normalize: false` returns Acorn's AST. */
 export function parseCompactJavaScriptModule(
 	source: string,
 	options?: { normalize?: boolean },

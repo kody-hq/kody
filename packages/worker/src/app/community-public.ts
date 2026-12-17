@@ -1,3 +1,5 @@
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
+import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import {
 	buildForkListingDiffHref,
 	buildListingAheadPrompt,
@@ -180,14 +182,20 @@ export {
 } from '#universal/community-install-prompts.ts'
 
 function buildExistingInstallPrompt(input: { targetName: string }) {
-	return `I have the public package "${input.targetName}" installed in my Kody account. Call packageGet for export and secret metadata (it does not return files). Then open a repo session with repoOpenSession({ target: { kind: "package", kody_id: ${JSON.stringify(input.targetName)} } }), repoReadFile README.md and AGENTS.md, and adapt it to my needs: update the README Intent section, change behavior if needed, and publish the result.`
+	return orgScopedAgentPrompt(
+		`I have the public package "${input.targetName}" installed in my Kody account. Call packageGet for export and secret metadata (it does not return files). Then open a repo session with repoOpenSession({ target: { kind: "package", kody_id: ${JSON.stringify(input.targetName)} } }), repoReadFile README.md and AGENTS.md, and adapt it to my needs: update the README Intent section, change behavior if needed, and publish the result.`,
+		parseListingOwnerUsername(input.targetName),
+	)
 }
 
 function buildExistingAdaptPrompt(input: {
 	targetName: string
 	sourceId: string
 }) {
-	return `I already forked the public package "${input.targetName}" on Kody, but it still needs adaptation before it can be published. The fork is an inert source in my account (source_id: ${input.sourceId}). Open it with repoOpenSession, do a read-only safety review of all files, fix the failing publish checks — re-implement or remove any cross-scope kody:@ imports — rewrite the README Intent section for my goals, then publish with repoPublishSession.`
+	return orgScopedAgentPrompt(
+		`I already forked the public package "${input.targetName}" on Kody, but it still needs adaptation before it can be published. The fork is an inert source in my account (source_id: ${input.sourceId}). Open it with repoOpenSession, do a read-only safety review of all files, fix the failing publish checks (re-implement or remove any cross-scope kody:@ imports), rewrite the README Intent section for my goals, then publish with repoPublishSession.`,
+		parseListingOwnerUsername(input.targetName),
+	)
 }
 
 export function toViewerListingInstall(input: {

@@ -7,6 +7,7 @@ import {
 	readStorageSqlRowsPage,
 	readStorageSqlSchema,
 	stageStorageSqlRows,
+	type StorageSqlCursor,
 	type StorageSqlExec,
 	type StorageSqlStagedTable,
 	type StorageSqlValue,
@@ -40,7 +41,7 @@ function copyAll(
 		if (object.type !== 'table') continue
 		const stagingTable = `kody_staged_${tables.length}`
 		let staged: StorageSqlStagedTable | undefined
-		let cursor: number | null = null
+		let cursor: StorageSqlCursor = null
 		do {
 			const page = readStorageSqlRowsPage(source, {
 				table: object.name,
@@ -436,4 +437,246 @@ test('ignores sqlite_sequence rows for tables without AUTOINCREMENT', () => {
 			({ name }) => name === 'plain',
 		),
 	).not.toHaveProperty('sequence')
+})
+
+test('pages WITHOUT ROWID tables with composite, DESC, and BLOB primary keys by keyset cursor without OFFSET', () => {
+	const sourceDb = new DatabaseSync(':memory:')
+	const targetDb = new DatabaseSync(':memory:')
+	sourceDb.exec(`
+		CREATE TABLE kv_asc (
+			ns TEXT,
+			seq INTEGER,
+			raw BLOB,
+			val TEXT,
+			PRIMARY KEY (ns, seq, raw)
+		) WITHOUT ROWID;
+		CREATE TABLE kv_mixed (
+			ns TEXT,
+			rank INTEGER,
+			code TEXT COLLATE NOCASE,
+			val TEXT,
+			PRIMARY KEY (ns ASC, rank DESC, code ASC)
+		) WITHOUT ROWID;
+	`)
+	const insertAsc = sourceDb.prepare(
+		'INSERT INTO kv_asc (ns, seq, raw, val) VALUES (?, ?, ?, ?)',
+	)
+	for (const ns of ['a', 'b']) {
+		for (const seq of [1, 2]) {
+			for (const b of [1, 2]) {
+				insertAsc.run(ns, seq, new Uint8Array([b, seq]), `${ns}-${seq}-${b}`)
+			}
+		}
+	}
+	const insertMixed = sourceDb.prepare(
+		'INSERT INTO kv_mixed (ns, rank, code, val) VALUES (?, ?, ?, ?)',
+	)
+	for (const [ns, rank, code, val] of [
+		['a', 10, 'alpha', '1'],
+		['a', 10, 'Beta', '2'],
+		['a', 5, 'gamma', '3'],
+		['b', 20, 'delta', '4'],
+		['b', 1, 'epsilon', '5'],
+	] as const) {
+		insertMixed.run(ns, rank, code, val)
+	}
+
+	const queries: Array<string> = []
+	const baseExec = createExec(sourceDb)
+	const trackedExec: StorageSqlExec = (query, ...params) => {
+		if (/^SELECT/i.test(query) && /FROM "(kv_asc|kv_mixed)"/.test(query)) {
+			queries.push(query)
+		}
+		return baseExec(query, ...params)
+	}
+
+	for (const table of ['kv_asc', 'kv_mixed']) {
+		let cursor: StorageSqlCursor = null
+		const seen: Array<Array<StorageSqlValue>> = []
+		let pages = 0
+		do {
+			const page = readStorageSqlRowsPage(trackedExec, {
+				table,
+				cursor,
+				pageSize: 2,
+			})
+			seen.push(...page.rows)
+			pages += 1
+			// Round-trip the continuation cursor through JSON like stage-storage does.
+			cursor =
+				page.nextCursor === null
+					? null
+					: (JSON.parse(JSON.stringify(page.nextCursor)) as StorageSqlCursor)
+		} while (cursor !== null)
+		expect(pages).toBeGreaterThan(2)
+		expect(seen).toHaveLength(table === 'kv_asc' ? 8 : 5)
+	}
+
+	expect(queries.length).toBeGreaterThan(4)
+	for (const query of queries) {
+		expect(query).not.toMatch(/\bOFFSET\b/i)
+	}
+
+	// Verify full copy produces identical rows on the target.
+	copyAll(createExec(sourceDb), targetDb, 2)
+	expect(
+		targetDb
+			.prepare('SELECT ns, seq, raw, val FROM kv_asc ORDER BY ns, seq, raw')
+			.all(),
+	).toEqual(
+		sourceDb
+			.prepare('SELECT ns, seq, raw, val FROM kv_asc ORDER BY ns, seq, raw')
+			.all(),
+	)
+	expect(
+		targetDb
+			.prepare(
+				'SELECT ns, rank, code, val FROM kv_mixed ORDER BY ns ASC, rank DESC, code COLLATE NOCASE ASC',
+			)
+			.all(),
+	).toEqual(
+		sourceDb
+			.prepare(
+				'SELECT ns, rank, code, val FROM kv_mixed ORDER BY ns ASC, rank DESC, code COLLATE NOCASE ASC',
+			)
+			.all(),
+	)
+})
+
+test('WITHOUT ROWID keyset paging preserves non-finite REAL keys, 64-bit integer keys, and legacy numeric offset scans', () => {
+	const db = new DatabaseSync(':memory:')
+	db.exec(`
+		CREATE TABLE real_keys (k REAL PRIMARY KEY, v TEXT) WITHOUT ROWID;
+		INSERT INTO real_keys VALUES (-9e999, 'neg-inf'), (-1.5, 'neg'), (0.0, 'zero'), (9e999, 'pos-inf');
+
+		CREATE TABLE big_int_keys (id INTEGER PRIMARY KEY, label TEXT) WITHOUT ROWID;
+		INSERT INTO big_int_keys VALUES
+			(9007199254740992, 'r0'),
+			(9007199254740993, 'r1'),
+			(9007199254740994, 'r2'),
+			(9007199254740995, 'r3'),
+			(9007199254740996, 'r4'),
+			(9007199254740997, 'r5'),
+			(9007199254740998, 'r6'),
+			(9007199254740999, 'r7'),
+			(9007199254741000, 'r8'),
+			(9007199254741001, 'r9');
+
+		CREATE TABLE legacy_idx (id TEXT PRIMARY KEY, v INTEGER, w INTEGER) WITHOUT ROWID;
+		CREATE INDEX legacy_idx_vw ON legacy_idx (v, w, id);
+		INSERT INTO legacy_idx VALUES ('a', 3, 3), ('b', 2, 2), ('c', 1, 1);
+	`)
+	const exec = createExec(db)
+
+	// 1. Non-finite REAL keys survive JSON round-trip without truncating remaining rows.
+	let cursor: StorageSqlCursor = null
+	const realLabels: Array<StorageSqlValue> = []
+	do {
+		const page = readStorageSqlRowsPage(exec, {
+			table: 'real_keys',
+			cursor,
+			pageSize: 1,
+		})
+		for (const row of page.rows) realLabels.push(row[1]!)
+		cursor =
+			page.nextCursor === null
+				? null
+				: (JSON.parse(JSON.stringify(page.nextCursor)) as StorageSqlCursor)
+	} while (cursor !== null)
+	expect(realLabels).toEqual(['neg-inf', 'neg', 'zero', 'pos-inf'])
+
+	// 2. Large 64-bit integer keys above MAX_SAFE_INTEGER page without skipping rows
+	// even when the SQLite driver rounds returned integer columns to JS number (like DO SQLite).
+	const doRoundingExec: StorageSqlExec = (query, ...params) => {
+		const statement = db.prepare(query)
+		statement.setReadBigInts(true)
+		const rows = statement
+			.all(...(params as Array<SQLInputValue>))
+			.map((row) =>
+				Object.fromEntries(
+					Object.entries(row).map(([key, value]) => [
+						key,
+						typeof value === 'bigint' ? Number(value) : value,
+					]),
+				),
+			) as Array<Record<string, StorageSqlValue>>
+		return {
+			toArray: () => rows,
+			columnNames: rows[0] ? Object.keys(rows[0]) : [],
+		}
+	}
+	cursor = null
+	const bigIntLabels: Array<StorageSqlValue> = []
+	do {
+		const page = readStorageSqlRowsPage(doRoundingExec, {
+			table: 'big_int_keys',
+			cursor,
+			pageSize: 8,
+		})
+		for (const row of page.rows) bigIntLabels.push(row[1]!)
+		cursor =
+			page.nextCursor === null
+				? null
+				: (JSON.parse(JSON.stringify(page.nextCursor)) as StorageSqlCursor)
+	} while (cursor !== null)
+	expect(bigIntLabels).toEqual([
+		'r0',
+		'r1',
+		'r2',
+		'r3',
+		'r4',
+		'r5',
+		'r6',
+		'r7',
+		'r8',
+		'r9',
+	])
+
+	// 3. Legacy numeric offset cursors preserve original unordered scan and numeric cursors.
+	const legacyFirst = db
+		.prepare('SELECT "id", "v", "w" FROM "legacy_idx" LIMIT ? OFFSET ?')
+		.all(1, 0) as Array<{ id: string }>
+	const legacyRest: Array<string> = []
+	let legacyCursor: StorageSqlCursor = 1
+	while (legacyCursor !== null) {
+		const page = readStorageSqlRowsPage(exec, {
+			table: 'legacy_idx',
+			cursor: legacyCursor,
+			pageSize: 1,
+		})
+		for (const row of page.rows) legacyRest.push(String(row[0]))
+		if (page.nextCursor !== null) {
+			expect(typeof page.nextCursor).toBe('number')
+		}
+		legacyCursor = page.nextCursor
+	}
+	expect([legacyFirst[0]!.id, ...legacyRest].sort()).toEqual(['a', 'b', 'c'])
+
+	// 4. Mixed integer and text keys in an affinityless WITHOUT ROWID table:
+	// unary `+` on CAST(? AS INTEGER) strips INTEGER affinity so text `'0'`
+	// is not coerced to numeric `0` when paging past integer `1`.
+	db.exec(`CREATE TABLE mixed_affinity (k PRIMARY KEY, v TEXT) WITHOUT ROWID`)
+	db.prepare('INSERT INTO mixed_affinity (k, v) VALUES (?, ?)').run(1, 'int-1')
+	db.prepare('INSERT INTO mixed_affinity (k, v) VALUES (?, ?)').run(
+		'0',
+		'text-0',
+	)
+	const mixedRows: Array<Array<StorageSqlValue>> = []
+	let mixedCursor: StorageSqlCursor = null
+	for (;;) {
+		const page = readStorageSqlRowsPage(exec, {
+			table: 'mixed_affinity',
+			cursor: mixedCursor,
+			pageSize: 1,
+		})
+		mixedRows.push(...page.rows)
+		if (page.nextCursor === null) break
+		mixedCursor = JSON.parse(
+			JSON.stringify(page.nextCursor),
+		) as StorageSqlCursor
+	}
+	expect(mixedRows).toEqual([
+		[1, 'int-1'],
+		['0', 'text-0'],
+	])
 })

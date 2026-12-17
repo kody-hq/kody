@@ -30,6 +30,8 @@ export type { UploadedPublishBuildRef } from './types.ts'
 
 export type PublishBuildRow = {
 	provider_release_id?: string | null
+	assets_digest?: string | null
+	assets_sealed?: number
 	id: string
 	package_id: string
 	source_id: string
@@ -653,6 +655,11 @@ async function checkUploadedPublishBuild(input: {
 	}
 	return {
 		buildId: row.id,
+		...((row.origin === 'provider' || row.origin === 'context') &&
+		row.assets_sealed &&
+		row.assets_digest
+			? { assetsDigest: row.assets_digest }
+			: {}),
 		origin: row.origin,
 		contextName: row.context_name,
 	}

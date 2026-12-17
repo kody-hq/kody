@@ -19,7 +19,10 @@ import {
 } from './e2e-cloudflare-mock-state.ts'
 import { startMockArtifactsGitServer } from './mock-artifacts-git-server.ts'
 import { isExecutedDirectly } from './node-runtime.ts'
-import { describeChildExit } from './apply-local-app-migrations.ts'
+import {
+	describeChildExit,
+	hasCurrentE2eMigrations,
+} from './apply-local-app-migrations.ts'
 import { spawnChildProcess, stopChildProcessTree } from './dev-process-utils.ts'
 import { workerOriginForPort } from './dev-server.ts'
 import {
@@ -186,6 +189,13 @@ function runSetup(command: string, args: Array<string>) {
 }
 
 function runMigrateE2e(persistTo: string): E2eMigrateRunResult {
+	if (
+		process.env.VALIDATE_NO_CACHE !== 'true' &&
+		hasCurrentE2eMigrations(persistTo)
+	) {
+		console.log('All E2E D1 migrations are applied.')
+		return { status: 0, output: '' }
+	}
 	const result = spawnSync(
 		process.execPath,
 		['tools/apply-local-app-migrations.ts', '--persist-to', persistTo],

@@ -1,3 +1,4 @@
+import { serveExternalAsset } from './package-app-external-assets.ts'
 import { ifNoneMatchMatches } from '@kody-internal/shared/if-none-match.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
@@ -79,6 +80,7 @@ export type PackageAppClientArtifact = {
 }
 
 type PackageAppAssetSavedPackage = {
+	assetsDigest?: string | null
 	id: string
 	kodyId: string
 	sourceId: string
@@ -519,6 +521,25 @@ export async function servePackageAppAssetRequest(input: {
 		input.relativePath,
 		assets.immutablePrefixes,
 	)
+	if (input.savedPackage.assetsDigest) {
+		if (input.publicHistoryOnly || input.publicImmutableAssets)
+			return assetNotFound()
+		return (
+			(await serveExternalAsset({
+				env: input.env,
+				packageId: input.savedPackage.id,
+				owner: input.userId,
+				digest: input.savedPackage.assetsDigest,
+				request: input.request,
+				path: input.relativePath,
+				immutable,
+				appBasePath: input.appBasePath,
+				cacheControl: immutable
+					? clientModuleCacheControl
+					: staticAssetCacheControl,
+			})) ?? assetNotFound()
+		)
+	}
 	const publicAsset =
 		immutable && input.publicImmutableAssets && publishedCommit !== null
 	const serve = async () => {

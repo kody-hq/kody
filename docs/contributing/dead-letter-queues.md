@@ -103,11 +103,13 @@ export default async function main() {
   replayed twice.
 - Parking failures report to Sentry (`dead_letter.stage: park`, queue, message
   id, attempts) and retry with exponential backoff (60 seconds doubling to a
-  45-minute cap) for up to 100 attempts, about 71 hours of APP_DB outage. That
-  stays inside the DLQs' default 4-day Cloudflare message retention, so the
-  final attempt runs (and reports) before the queue could expire the message.
-  The DLQ consumers have no further DLQ, so a message that exhausts them is
-  deleted; the last attempt reports at `fatal` level.
+  45-minute cap) for up to
+  [100 retries after the initial attempt](../../packages/worker/src/dead-letter/consumer.ts),
+  about 71 hours of APP_DB outage. That stays inside the DLQs' default 4-day
+  Cloudflare message retention, so the final attempt runs (and reports) before
+  the queue could expire the message. The DLQ consumers have no further DLQ, so
+  a message that exhausts them is deleted; the last attempt reports at `fatal`
+  level.
 - Alerting is unchanged in spirit: the DLQ depth alert counts parked rows, so a
   DLQ keeps paging (`dlq-depth` fingerprint) until an admin replays, acks, or
   purges its messages.

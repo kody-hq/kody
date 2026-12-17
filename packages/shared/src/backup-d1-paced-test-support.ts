@@ -102,8 +102,33 @@ function sumOf(hashes: Array<string>) {
 	)
 }
 
-export async function buildSealedPacedChain() {
+export async function buildSealedPacedChain(input?: { emptyBaseDay: string }) {
 	const objects = new Map<string, string>()
+	let previous = null
+	if (input) {
+		// Start with a zero-part full base. The next night's two parts now
+		// supply all four rows as delta upserts, without a base restore unit.
+		const day = input.emptyBaseDay
+		const tier = pacedD1RetentionTierForDay(day)
+		const { id } = pacedTestSource
+		const digest = await sha256HexOfText('\n')
+		const hashes = { dataSha256: digest, indexSha256: digest }
+		const empty = JSON.stringify({
+			schemaVersion: pacedD1BackupSchemaVersion,
+			kind: 'paced-d1-parts',
+			partCount: 0,
+			dataPartDigests: [],
+			indexPartDigests: [],
+			...hashes,
+		})
+		objects.set(pacedD1SealedDataKey(tier, id, day, pacedTestTable), empty)
+		objects.set(pacedD1SealedIndexKey(tier, id, day, pacedTestTable), empty)
+		const raw = JSON.stringify(
+			manifestFor(day, null, tableManifest('full', hashes)),
+		)
+		objects.set(pacedD1SealedManifestKey(tier, id, day), raw)
+		previous = { day, sha: await sha256HexOfText(raw) }
+	}
 	const baseTier = pacedD1RetentionTierForDay(pacedTestBaseDay)
 	const rows = await Promise.all([1, 2, 3, 4].map((rowid) => upsert(rowid, 1)))
 	const parts = [rows[0]!.line + rows[1]!.line, rows[2]!.line + rows[3]!.line]
@@ -168,8 +193,14 @@ export async function buildSealedPacedChain() {
 	const baseManifest = JSON.stringify(
 		manifestFor(
 			pacedTestBaseDay,
-			null,
-			tableManifest('full', { count: 4, dataSha256, indexSha256 }),
+			previous,
+			tableManifest(previous ? 'delta' : 'full', {
+				count: rows.length,
+				upserts: rows.length,
+				checksum: sumOf(rows.map(({ hash }) => hash)),
+				dataSha256,
+				indexSha256,
+			}),
 		),
 	)
 	objects.set(

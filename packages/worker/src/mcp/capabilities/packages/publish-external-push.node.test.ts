@@ -300,13 +300,19 @@ const dispatchedHandle = {
 
 function createContext(
 	executionOrigin: 'interactive' | 'background' | 'omit' = 'interactive',
+	retainedDigest?: string,
 ) {
 	return {
 		env: {
 			APP_DB: {
-				prepare: () => ({
+				prepare: (sql: string) => ({
 					bind: () => ({
-						first: async () => ({ username: 'user' }),
+						first: async () =>
+							sql.includes('FROM package_app_asset_releases')
+								? retainedDigest
+									? { assets_manifest_digest: retainedDigest }
+									: null
+								: { username: 'user' },
 						run: async () => ({ meta: {} }),
 					}),
 				}),
@@ -355,6 +361,18 @@ function publish(
 		createContext(executionOrigin),
 	)
 }
+
+test('restoring an older commit finds retained media even after the live app dropped its assets', async () => {
+	setupDefaultMocks({ publish: publishedResult({}) })
+	const digest = 'a'.repeat(64)
+	await publishExternalPushCapability.handler(
+		{ package_id: 'package-1', baseline_published_commit: 'commit-old' },
+		createContext('background', digest),
+	)
+	expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
+		expect.objectContaining({ assetsDigest: digest }),
+	)
+})
 
 test('publish summaries use the checked mount names for the new commit, including an empty declaration', async () => {
 	using annotate = vi.spyOn(

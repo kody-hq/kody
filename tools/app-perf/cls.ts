@@ -1,18 +1,20 @@
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { chromium, type Browser } from 'playwright'
 import {
 	normalizePathname,
 	sessionWindowMaxCls,
 	type LayoutShiftEntry,
 } from './analysis.ts'
-import type { Options } from './run.ts'
 import { readRoutes } from './round-trip-budget.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
 type Dependencies = {
-	readCookie: (file: string, origin: string) => Promise<string>
+	origin: string
+	browser?: Browser
+	readCookie: () => string | Promise<string>
 	requestLabel: (url: URL) => string
 }
 
@@ -221,11 +223,8 @@ function observeLayoutShifts(diagnosticStyle?: string) {
 		document.addEventListener('DOMContentLoaded', observeSizes, { once: true })
 }
 
-export async function runCls(
-	options: Options,
-	argv: Array<string>,
-	dependencies: Dependencies,
-) {
+export async function runCls(argv: Array<string>, dependencies: Dependencies) {
+	const { origin } = dependencies
 	const { values } = parseArgs({
 		args: argv,
 		options: {
@@ -258,11 +257,11 @@ export async function runCls(
 		package: values.package,
 	})
 	const cookie = routes.some((route) => !route.anonymous)
-		? await dependencies.readCookie(options.cookieFile, options.origin)
+		? await dependencies.readCookie()
 		: ''
-	const { chromium } = await import('playwright')
-	const browser = await chromium.launch()
+	const browser = dependencies.browser ?? (await chromium.launch())
 	let failed = false
+	let streamed = false
 	try {
 		for (const viewport of [
 			{ name: 'desktop', width: 1440, height: 3000 },
@@ -272,16 +271,14 @@ export async function runCls(
 				values.viewport === 'all' || viewport.name === values.viewport,
 		)) {
 			for (const routeInfo of routes) {
-				const context = await browser.newContext({
+				await using context = await browser.newContext({
 					viewport: { width: viewport.width, height: viewport.height },
 					javaScriptEnabled: !values['no-js'],
 				})
 				if (!routeInfo.anonymous) {
 					const { playwrightCookiesFromHeader } =
 						await import('../control-kody/browse.ts')
-					await context.addCookies(
-						playwrightCookiesFromHeader(cookie, options.origin),
-					)
+					await context.addCookies(playwrightCookiesFromHeader(cookie, origin))
 				}
 				const page = await context.newPage()
 				await page.addInitScript(
@@ -304,27 +301,28 @@ export async function runCls(
 						)
 					}
 				})
-				await page.route('**/*', async (handler) => {
-					const request = handler.request()
-					if (values['block-fonts'] && request.resourceType() === 'font') {
-						await handler.abort()
-						return
-					}
-					if (
-						values.stream &&
-						request.isNavigationRequest() &&
-						request.resourceType() === 'document'
-					) {
-						await handler.continue({
-							headers: {
-								...request.headers(),
-								'x-kody-perf-stream': '1',
-							},
-						})
-					} else {
-						await handler.continue()
-					}
-				})
+				if (values['block-fonts']) {
+					await page.route('**/*', (route) =>
+						route.request().resourceType() === 'font'
+							? route.abort()
+							: route.continue(),
+					)
+				}
+				// A fresh page's first request is the document. Intercept just
+				// that navigation so Vite's modules load without a trip through Node.
+				if (values.stream) {
+					await page.route(
+						'**/*',
+						(route) =>
+							route.continue({
+								headers: {
+									...route.request().headers(),
+									'x-kody-perf-stream': '1',
+								},
+							}),
+						{ times: 1 },
+					)
+				}
 				let status = 0
 				let finalPath = routeInfo.path
 				let failure: string | undefined
@@ -332,7 +330,7 @@ export async function runCls(
 				let streamedNames: Array<string> = []
 				let settled = true
 				try {
-					const response = await page.goto(options.origin + routeInfo.path, {
+					const response = await page.goto(origin + routeInfo.path, {
 						waitUntil: 'load',
 						timeout: 60_000,
 					})
@@ -352,11 +350,11 @@ export async function runCls(
 								/\bstreamed\b[^,]*\bdesc=(?:"([^"]+)"|([^;,\s]+))/gu,
 							),
 						].map((match) => match[1] ?? match[2] ?? '')
-						const body = await response.text()
+						if (streamedCount > 0) streamed = true
 						if (
 							streamedCount > 0 &&
 							!/<[^>]*(?:data-page-section[^>]*aria-busy="true"|aria-busy="true"[^>]*data-page-section)[^>]*>/u.test(
-								body,
+								await response.text(),
 							)
 						) {
 							failure = 'streamed sections rendered without placeholder'
@@ -474,11 +472,10 @@ export async function runCls(
 				if (status < 200 || status >= 400 || cls > max || failure) {
 					failed = true
 				}
-				await context.close()
 			}
 		}
 	} finally {
-		await browser.close()
+		if (!dependencies.browser) await browser.close()
 	}
-	if (failed) process.exitCode = 1
+	return { failed, streamed }
 }

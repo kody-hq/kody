@@ -77,8 +77,7 @@ Details:
 
 Provider placeholders (a vault item reference written into a secret-aware
 `fetch`, with a `kind: "secret-provider"` slot in `kody.credentials`) are legacy
-compatibility syntax. They still work during migration and publish and runtime
-warn on them. Prefer a vault-backed Key; see
+compatibility syntax. Prefer a vault-backed Key; see
 [Migrating from placeholders](./credential-migration.md#migrating-from-placeholders).
 Existing uses keep these rules:
 
@@ -86,11 +85,10 @@ Existing uses keep these rules:
   each ref needs its own package grant. Ad hoc execute needs no package grant.
 - A saved package declares the provider package in a slot with
   `kind: "secret-provider"` and `package` (the provider package's name). Publish
-  seals the provider, not refs, into the credential stamp, and fails with
-  `unstampable_pattern` when that package is missing or declares no
-  `kody.secretProvider.id`, or when a request site uses an undeclared or
-  computed provider id. At run time the org's binding for that id must be the
-  declared package, or the fetch fails with `credential_need_undeclared`.
+  stamps the manifest's slot keys, not the item refs in source. For a stamped
+  package using this slot form, a fetch whose provider binding does not match a
+  declared provider package fails with `credential_need_undeclared`
+  ([runtime binding test](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts)).
 - A secret-provider slot is never filled by a saved credential, and
   `credential("vault")` does not read it.
 - Angle-bracket markers and the grammar token in help text stay inert. Grammar

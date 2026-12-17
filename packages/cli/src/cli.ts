@@ -648,6 +648,7 @@ async function dispatch(
 	}
 	if (
 		parsed.values['dry-run'] === true &&
+		!(parsed.command === 'package' && parsed.positionals[0] === 'publish') &&
 		parsed.command !== 'dev' &&
 		parsed.command !== 'preview'
 	) {
@@ -2569,6 +2570,32 @@ async function dispatch(
 				throw new Error(
 					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}\n${packageMergeRequestUsage}`,
 				)
+			}
+			if (parsed.values['dry-run']) {
+				const { discoverAssets, sourceSizes } =
+					await import('./publish-assets.js')
+				const { collectPackageCheckFiles } =
+					await import('./package-check-files.js')
+				const assets = await discoverAssets(process.cwd(), true)
+				write(
+					JSON.stringify(
+						{
+							...sourceSizes(await collectPackageCheckFiles(process.cwd())),
+							external_bytes: assets?.tracked ? 0 : (assets?.total ?? 0),
+							asset_largest: assets?.manifest.files
+								.sort((a, b) => b.bytes - a.bytes)
+								.slice(0, 5)
+								.map((file) => [file.path, file.bytes]),
+							tracked_asset_bytes: assets?.tracked ? assets.total : 0,
+							external_files: assets?.tracked
+								? 0
+								: (assets?.manifest.files.length ?? 0),
+						},
+						null,
+						2,
+					) + '\n',
+				)
+				return 0
 			}
 			const params = packagePublishParams({
 				positional: parsed.positionals[1],

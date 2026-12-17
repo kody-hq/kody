@@ -54,7 +54,7 @@ const usage = `Usage: npm run app-perf -- <command> [options]
 Common: --origin http://localhost:3742  --cookie-file .tmp/control-kody-cookie
 ssr needs the dev server started with VITE_KODY_PERF_PROBE=1.`
 
-export type Options = {
+type Options = {
 	origin: string
 	cookieFile: string
 }
@@ -735,7 +735,13 @@ export async function main(argv = process.argv.slice(2)) {
 	if (command === 'ssr') return ssr(options, rest)
 	if (command === 'cls') {
 		const { runCls } = await import('./cls.ts')
-		return runCls(options, rest, { readCookie, requestLabel })
+		const { failed } = await runCls(rest, {
+			origin: options.origin,
+			readCookie: () => readCookie(options.cookieFile, options.origin),
+			requestLabel,
+		})
+		if (failed) process.exitCode = 1
+		return
 	}
 	if (command === 'compare') return compare(rest)
 	if (command === 'nav') return nav(options, rest)

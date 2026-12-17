@@ -173,12 +173,14 @@ kind, including the opt-in types (`url`, `login`, `signing`), is in
   package is named exactly like the need key; `autoPick` names it), `ambiguous`
   (several match and neither a default mapping nor a package-bound Key named for
   the need picks one), or `unbound` (none, or a default maps the need to no
-  credential on purpose). `source` says which: `mine`, `org`, or `auto`.
-  `yourOptions` lists what you could pick (name, `org` or `personal` scope,
-  hosts): the matches plus matching-kind credentials with no provider, which
-  resolve automatically once their provider is set (`credentialUpdate`). Only
-  credentials you can Use are listed, and needs inherited from a dependency
-  carry `from`.
+  credential on purpose). Mapped or automatic picks can report `expired`.
+  `source` says which: `mine`, `org`, or `auto`. An executor need instead
+  reports `status: "executor_supplied"`, `source: "visitor"`, and
+  `autoPick: null`; this is not a check of a visitor's grant. `yourOptions`
+  lists usable provider matches (name, `org` or `personal` scope, hosts). For an
+  automatically resolved need that is unbound, `nearMisses` explains why a
+  same-named credential did not match. Needs inherited from a dependency carry
+  `from`.
 - To choose which credential a need uses, an agent calls
   `credentialMappingPropose` with org defaults, your own defaults, or mappings
   for your instance of a trigger. It writes nothing and returns an approval
@@ -556,9 +558,12 @@ nothing.
 package (or in `kody.secretMounts`) keeps that authority when imported, without
 the importer's own `allowed_packages` grant, while the importer's own code still
 cannot read it (even via `kody.packageSecretGet` / `Has` with the declaring id;
-[Package approval](./secrets-and-values.md#package-approval)). Publish and save
-warn when a package fills a credential whose non-empty `allowed_packages`
-excludes it, since runtime denies that for every package.
+[Package approval](./secrets-and-values.md#package-approval)). The
+[publish and save warning](../../packages/worker/src/credentials/credential-allowed-packages-publish-warning.node.test.ts)
+checks declared untyped or secret needs against user-scope credentials by exact
+name or declared prefix. It warns when a match has a non-empty
+`allowed_packages` list that excludes the package. This is not a source scan or
+a check that the package will actually fill the matched credential.
 
 ### Ambient `storage` is not a `kody:runtime` export
 

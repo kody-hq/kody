@@ -1362,6 +1362,46 @@ test('external CI uploads only the declared output for the requested commit', as
 			chunks: [createHash('sha256').update('hello').digest('hex')],
 		},
 	])
+	const privateServer = fakeServer()
+	const hash = createHash('sha256').update('hello').digest('hex')
+	const sent: Array<string> = []
+	await uploadProviderBuild({
+		job,
+		dir,
+		apiUrl: 'https://kody.test',
+		fetchFn: async (url, init) => {
+			if (url instanceof URL) return new Response(null, { status: 404 })
+			const endpoint = String(url)
+			if (endpoint.endsWith('?generated=1'))
+				return Response.json({ private_assets: true, uploaded_chunks: [] })
+			if (endpoint.includes('/assets/')) {
+				const action = endpoint.split('/').at(-1)!
+				sent.push(action)
+				assert.equal(
+					new Headers(init?.headers).get('authorization'),
+					'Bearer kpb_ticket',
+				)
+				if (action === 'prepare') {
+					assert.deepEqual(JSON.parse(String(init?.body)), {
+						directory: 'dist',
+						immutable: [],
+						files: [{ path: 'index.html', bytes: 5, sha256: hash }],
+					})
+					return Response.json({ missing: [hash] })
+				}
+				if (action === hash)
+					assert.equal(await new Response(init?.body).text(), 'hello')
+				return Response.json({ digest: 'e'.repeat(64) })
+			}
+			return privateServer.fetchFn(url, init)
+		},
+	})
+	assert.deepEqual(sent, ['prepare', hash, 'seal'])
+	assert.equal(privateServer.sealed()?.assets, undefined)
+	assert.doesNotMatch(
+		JSON.stringify(privateServer.sealed()?.files),
+		/dist\/index/,
+	)
 	if (process.platform !== 'win32') {
 		symlinkSync('../package.json', join(dir, 'dist/link'))
 		await assert.rejects(upload({}), /regular build files/)

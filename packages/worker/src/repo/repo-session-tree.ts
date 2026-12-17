@@ -1,3 +1,4 @@
+import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { buildRepoDisallowedPathMessage } from './repo-session-caller-error.ts'
 import type {
 	EntitySourceRow,
@@ -73,7 +74,7 @@ export function resolveRepoWorkspacePath(
 ) {
 	const trimmed = path.trim()
 	if (!trimmed) {
-		throw new Error('A non-empty repo path is required.')
+		throw new McpCallerError('A non-empty repo path is required.')
 	}
 	// User-supplied paths must stay inside the session workspace and out of
 	// git internals. Resolve `.` / `..` first so in-workspace forms such as
@@ -85,7 +86,9 @@ export function resolveRepoWorkspacePath(
 			: `${workspacePrefix}/${trimmed.replace(/^\/+/, '')}`
 	const resolved = resolveWorkspaceRelativeSegments(joined, workspacePrefix)
 	if (!resolved.ok) {
-		throw new Error(buildRepoDisallowedPathMessage(trimmed, resolved.reason))
+		throw new McpCallerError(
+			buildRepoDisallowedPathMessage(trimmed, resolved.reason),
+		)
 	}
 	return resolved.segments.length === 0
 		? workspacePrefix

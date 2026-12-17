@@ -66,7 +66,14 @@ test('video comments persist and seek from the scrubber and discussion list', as
 		.getByRole('combobox', { name: 'New comment', exact: true })
 		.fill('Hold this frame a little longer.')
 	await rail.getByRole('button', { name: 'Post comment' }).click()
-	await expect(rail.getByText('Hold this frame a little longer.')).toBeVisible()
+	const posted = rail
+		.getByRole('article', { name: /^Comment by / })
+		.getByText('Hold this frame a little longer.', { exact: true })
+	await expect(posted).toBeVisible()
+	await expect(
+		rail.getByRole('combobox', { name: 'Reply to discussion' }),
+	).toBeFocused()
+	await posted.click()
 	await page.keyboard.press('Shift+?')
 	await expect(shortcuts.locator('details[open] summary')).toContainText([
 		'Video and audio player',
@@ -80,7 +87,7 @@ test('video comments persist and seek from the scrubber and discussion list', as
 	await page
 		.getByRole('button', { name: 'Jump to comment at 0:00.5', exact: true })
 		.click()
-	await expect(rail.getByText('Hold this frame a little longer.')).toBeVisible()
+	await expect(posted).toBeVisible()
 	await expect(scrubber).toHaveValue('500')
 	await rail.getByRole('button', { name: 'All discussions' }).click()
 	await scrubber.press('Home')

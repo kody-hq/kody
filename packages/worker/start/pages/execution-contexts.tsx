@@ -190,9 +190,7 @@ function EnabledPage(props: {
 		const query = params.toString()
 		return query ? `${listPath}?${query}` : listPath
 	}
-	const register = registerCopy({
-		orgSlug: payload.personalOrg ? null : payload.orgSlug,
-	})
+	const register = registerCopy({ orgSlug: payload.orgSlug })
 
 	if (selected) {
 		return (

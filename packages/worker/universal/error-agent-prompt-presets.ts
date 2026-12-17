@@ -1,3 +1,5 @@
+import { orgScopedKodyCommand } from '#universal/org-copy.ts'
+import { parseListingOwnerUsername } from '#universal/community-links.ts'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import {
 	buildErrorAgentPrompt,
@@ -166,6 +168,7 @@ export function buildPackageAppErrorAgentPrompt(input: {
 	/** Cloudflare ray of the failed visitor request. */
 	rayId?: string | null
 }) {
+	const orgSlug = parseListingOwnerUsername(input.packageName)
 	const titles: Record<PackageAppFailureKindForPrompt, string> = {
 		'host-setup': 'Package app could not be prepared',
 		'package-entrypoint': 'Package app crashed',
@@ -218,7 +221,7 @@ export function buildPackageAppErrorAgentPrompt(input: {
 			'Ask the package owner to republish the package, then reload.',
 		],
 		'not-published': [
-			'Publish the package (`kody package publish <name>` or the package page Publish action).',
+			`Publish the package (\`${orgScopedKodyCommand('kody package publish <name>', orgSlug)}\` or the package page Publish action).`,
 			'Retry the app after packageGet shows a published_commit.',
 		],
 		'publish-pending': [
@@ -233,6 +236,7 @@ export function buildPackageAppErrorAgentPrompt(input: {
 		ids: {
 			packageName: input.packageName,
 			packageKodyId: input.kodyId,
+			orgSlug,
 			path: input.path,
 			runId: input.runtimeRunId,
 			requestId: input.rayId,
@@ -257,6 +261,7 @@ export function buildConnectOauthFailureAgentPrompt(input: {
 	provider?: string | null
 	path?: string | null
 	connectionName?: string | null
+	orgSlug?: string | null
 }) {
 	return buildErrorAgentPrompt({
 		activity: 'Connecting an OAuth integration on /connect/oauth.',
@@ -265,6 +270,7 @@ export function buildConnectOauthFailureAgentPrompt(input: {
 		ids: {
 			provider: input.provider,
 			connectionName: input.connectionName,
+			orgSlug: input.orgSlug,
 			path: input.path ?? '/connect/oauth',
 		},
 		likelyCause:
@@ -286,6 +292,7 @@ export function buildConnectOauthFailureAgentPrompt(input: {
 /** Incomplete /connect/oauth URL (missing authorize/token). */
 export function buildIncompleteConnectOauthAgentPrompt(input: {
 	provider: string
+	orgSlug?: string | null
 }) {
 	const provider = normalizeProviderKey(input.provider) || 'this provider'
 	return buildErrorAgentPrompt({
@@ -295,13 +302,16 @@ export function buildIncompleteConnectOauthAgentPrompt(input: {
 		ids: {
 			provider,
 			path: `/connect/oauth?provider=${encodeURIComponent(provider)}`,
+			orgSlug: input.orgSlug,
 		},
 		likelyCause:
 			'Platform and bring-your-own flows both need authorizeUrl and tokenUrl.',
 		nextSteps: [
 			'Open search({ entity: "guide:oauth" }) and, if a provider guide exists, search({ entity: "guide:provider_<slug>" }).',
 			'Return a complete /connect/oauth URL with provider, authorizeUrl, tokenUrl, and any scopes, flow, and allowedHosts the provider needs.',
-			'For team apps add org=<team-slug>; otherwise saves to the personal org.',
+			input.orgSlug
+				? `Include org=${encodeURIComponent(input.orgSlug)} on the corrected URL.`
+				: 'For team apps add org=<team-slug>; otherwise saves to the personal org.',
 		],
 		kodyTools: [
 			'search({ entity: "guide:oauth" })',

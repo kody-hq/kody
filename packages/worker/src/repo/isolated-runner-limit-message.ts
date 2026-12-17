@@ -16,8 +16,8 @@ const publishLargePackagesDocsUrl =
 	'https://kody.codes/docs/publish-large-packages'
 
 export const publishSourceSizeLimitBuildAdvice =
-	'For cloud build limits, use `--build local` or build on an execution context. ' +
-	`Those options do not bypass source limits. See ${publishLargePackagesDocsUrl}.`
+	'For private apps, keep generated kody.app.assets output in a Git-ignored directory and run `kody package publish` on the machine with the files. ' +
+	`Neither --build local nor an execution context bypasses source limits. See ${publishLargePackagesDocsUrl}.`
 
 /**
  * How to publish when Kody cloud runs out of room: build on this machine or
@@ -52,7 +52,7 @@ export function publishOutsideCloudAdvice() {
 	return (
 		`${publishOutsideCloudAdviceLead} Build it on your machine with ` +
 		`\`${publishLocalBuildCommand}\`, or on an execution context with ` +
-		'`--context <name>`. Kody serves that build as is and ' +
+		'`kody package publish --build context --context <name>`. Kody serves that build as is and ' +
 		'does not build it again. Finalization still runs on Kody under its own compute limits. Both of ' +
 		'those publish commands need the Execution contexts experiment: turn it ' +
 		`on at ${executionContextsExperimentUrl} ` +
@@ -203,7 +203,7 @@ const sourceTreeAdvice =
 	'Move scripts, fixtures, generated or vendored code, and examples out of ' +
 	'the package source root or list them in a `.kodyignore` file next to ' +
 	'package.json (keep README.md, AGENTS.md, and the declared app assets), ' +
-	'then run `kody dev check` again.'
+	'then run `kody dev check` again. For private apps move generated assets out of Git, add their directory to `.gitignore`, and run `kody package publish` with the files.'
 
 const publishSourceFilesAdvice =
 	'Remove files the published package does not need or list them in `.kodyignore` next to ' +
@@ -231,6 +231,10 @@ export function repoCheckStepResourceLimitAdvice(
 	offloadedBuild = false,
 ) {
 	if (
+		step === 'clone' ||
+		step === 'source-walk' ||
+		step === 'package-checks' ||
+		step === 'lint' ||
 		step === 'credentials' ||
 		step === 'notices' ||
 		step === 'source-snapshot' ||

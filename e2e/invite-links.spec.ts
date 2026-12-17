@@ -160,10 +160,16 @@ test('package invite link: create on Collaborators, accept from Invites', async 
 	await login({ email: owner.email, password: owner.password, mode: 'login' })
 	await page.goto(`/@${orgSlug}/${packageName}/collaborators`)
 	await waitForClientHydration(page)
-	await page
-		.locator('[data-page-section="Invite links"]')
-		.scrollIntoViewIfNeeded()
+	// Grant access and Profiles can expand above the invite form while it
+	// scrolls into view. Keep the section in view until it actually loads.
+	const links = page.locator('[data-page-section="Invite links"]')
 	const form = page.getByTestId('package-invite-link-form')
+	await expect
+		.poll(async () => {
+			await links.scrollIntoViewIfNeeded()
+			return form.isVisible()
+		})
+		.toBe(true)
 	await form
 		.getByRole('combobox', { name: 'Access for the invite link' })
 		.selectOption('contribute')

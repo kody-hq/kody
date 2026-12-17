@@ -447,9 +447,8 @@ function capitalize(text: string) {
 
 /**
  * Denials name a resource only to someone who may see it: Owner authority or
- * a non-create permission on it in the denied family (a credential is a
- * secret or an integration, never both). Anyone else gets a generic noun, so
- * a denial never reveals a hidden resource's name or that it exists.
+ * a non-create permission on it in its permission family (the denied
+ * permission's family for credentials). Other denials omit the label.
  */
 function canNameResource(
 	access: EffectivePermissions,
@@ -1149,7 +1148,8 @@ export function getPermissionRequest(): RequestContext | undefined {
 
 /**
  * The one org access check (docs/contributing/architecture/authorization.md).
- * Without `resource` it checks an org-level permission. Throws
+ * Without `resource` it checks whether the permission is held anywhere in
+ * the org. Use `authorizeOrgWide` for org-wide actions. Throws
  * `AuthorizationError` on denial. Site-admin checks are separate.
  */
 export async function authorize(

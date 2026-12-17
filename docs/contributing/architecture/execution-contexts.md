@@ -178,9 +178,9 @@ sequenceDiagram
 Tests: `packages/cli/test/host-commands.test.ts`,
 `packages/cli/test/execution-context.test.ts` (real daemon and workerd against a
 fake ECP server), `execution-contexts/commands.node.test.ts`. PR Validate runs
-the host-command tests on Linux and macOS, plus Windows x64 when the PR touches
-platform inputs. The full queue suite runs all three. Nightly Validate also runs
-the Windows Arm suite and routes failures to the factory.
+the host-command tests on Linux and adds macOS and Windows x64 when the PR
+touches platform inputs. The full queue suite runs all three. Nightly Validate
+also runs the Windows Arm suite and routes failures to the factory.
 
 ### Machine access data model
 

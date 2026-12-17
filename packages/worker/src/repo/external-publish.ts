@@ -1,3 +1,8 @@
+import { readAssetManifest } from '#worker/publish-offload/asset-upload.ts'
+import {
+	getPackageAppAssetsDeclaration,
+	credentialSupplierAliasPublishNotice,
+} from '#worker/package-registry/manifest.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { ApiError } from '#worker/open-api/errors.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
@@ -23,7 +28,6 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
 import { loadPublishedEntityManifest } from './published-source.ts'
-import { credentialSupplierAliasPublishNotice } from '#worker/package-registry/manifest.ts'
 import { buildOidcWebhookPublishNotice } from '#worker/package-registry/oidc-webhook-publish.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
@@ -62,6 +66,7 @@ export type RepoPublishWorkspace = {
 }
 
 export type FinalizePublishedSourceInput = {
+	assetsDigest?: string
 	env: Env
 	source: EntitySourceRow
 	publishedCommit: string
@@ -168,6 +173,7 @@ export async function finalizePublishedEntitySource(
 			userId: input.source.user_id,
 			attempt,
 			expectedCommit: input.source.published_commit,
+			assetsDigest: input.assetsDigest,
 			publishedCommit: input.publishedCommit,
 			manifestPath: input.source.manifest_path,
 			sourceRoot: input.source.source_root,
@@ -253,6 +259,7 @@ export async function finalizePublishedEntitySource(
 				userId: input.source.user_id,
 				attempt,
 				previousCommit: previousPublishedCommit,
+				previousAssetsDigest: input.source.pending_assets_digest,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,
 				externalCheckUntil: input.source.external_check_until,
@@ -474,6 +481,7 @@ export async function publishFromExternalRef(input: {
 	onCheckStep?: (step: RepoCheckStep) => Promise<void>
 	deferBundleCheckToRebuild?: boolean
 	/** Verified build whose typecheck ran before the upload. */
+	assetsDigest?: string
 	uploadedBuildId?: string
 	/**
 	 * Finish the live tip's finalize even when it is sealed (admin repair of a
@@ -490,6 +498,19 @@ export async function publishFromExternalRef(input: {
 			'Plain repos are live-at-HEAD and do not use external publish reconciliation.',
 		)
 	}
+	let assetsDigest =
+		input.assetsDigest ??
+		(source.published_commit === input.newCommit
+			? source.pending_assets_digest
+			: undefined) ??
+		source.assets_manifest_digest
+	const external = assetsDigest
+		? await readAssetManifest(
+				input.env.REPO_SESSION_BLOBS,
+				source.entity_id,
+				assetsDigest,
+			)
+		: null
 	const sameCommitRepublish = source.published_commit === input.newCommit
 	// Publishing the live commit again reconciles an app's profile with what
 	// it needs now: a new publisher, or a credential saved since its publish.
@@ -504,7 +525,7 @@ export async function publishFromExternalRef(input: {
 				packageId: source.entity_id,
 			})
 		)?.hasApp === true
-	if (sameCommitRepublish && input.resumeFinalize !== true) {
+	if (!external && sameCommitRepublish && input.resumeFinalize !== true) {
 		const checksCurrent = await publishedPublishChecksAreCurrent({
 			env: input.env,
 			sourceId: source.id,
@@ -612,6 +633,7 @@ export async function publishFromExternalRef(input: {
 				...(deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
+				externalAssetDirectory: external?.directory,
 				...(input.uploadedBuildId ? { typecheckRanOffWorker: true } : {}),
 			})
 		: await runAuthoringPublishChecks({
@@ -631,6 +653,7 @@ export async function publishFromExternalRef(input: {
 				...(deferBundleCheckToRebuild
 					? { deferBundleCheckToRebuild: true }
 					: {}),
+				externalAssetDirectory: external?.directory,
 				...(input.uploadedBuildId ? { typecheckRanOffWorker: true } : {}),
 			})
 	if (input.work && input.phaseTimings && 'phaseTimings' in checks) {
@@ -649,6 +672,27 @@ export async function publishFromExternalRef(input: {
 	const checkedManifest = checks.manifest
 	if (!checkedManifest) {
 		throw new Error('Publish checks passed without a parsed package.json.')
+	}
+	const declaration = getPackageAppAssetsDeclaration(checkedManifest)
+	if (external && !declaration && !input.assetsDigest) {
+		// An empty pending value explicitly clears the live digest on promotion.
+		assetsDigest = ''
+	} else if (external) {
+		if (
+			!declaration ||
+			declaration.directory !== external.directory ||
+			JSON.stringify([...declaration.immutablePrefixes].sort()) !==
+				JSON.stringify(external.immutable)
+		)
+			throw new McpCallerError(
+				'The asset directory or immutable prefixes changed. Run kody package publish with the current generated output.',
+			)
+		const app = await getSavedPackageById(input.env.APP_DB, {
+			userId: source.user_id,
+			packageId: source.entity_id,
+		})
+		if (!app || app.isInternetVisible)
+			throw new McpCallerError('External assets require a private package app.')
 	}
 	await assertProfileCanPublishImports({
 		env: input.env,
@@ -699,6 +743,60 @@ export async function publishFromExternalRef(input: {
 			? { allowed_packages_publish_notice: allowedPackagesPublishNotice }
 			: {}),
 	}
+	if (
+		sameCommitRepublish &&
+		source.serving_commit === input.newCommit &&
+		!source.held_commit &&
+		assetsDigest &&
+		assetsDigest !== source.assets_manifest_digest
+	) {
+		if (lockedPackage)
+			throw createPackagePublishLockedError({
+				savedPackage: lockedPackage,
+				pendingCommit: input.newCommit,
+				currentPublishedCommit: source.published_commit,
+			})
+		await input.beforeFinalize?.()
+		const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+			id: source.id,
+			userId: source.user_id,
+		})
+		if (attempt === null) throw new PublishSupersededError()
+		await preparePublishedAppPublisher(
+			{
+				env: input.env,
+				source,
+				publishedCommit: input.newCommit,
+				actorUserId: input.requestedByUserId ?? undefined,
+				baseUrl: input.baseUrl,
+				work,
+			},
+			work,
+			attempt,
+		)
+		const promoted =
+			await input.env.APP_DB.prepare(`UPDATE entity_sources SET assets_manifest_digest=?, pending_assets_digest=NULL,published_attempt=?,updated_at=?
+ WHERE id=? AND user_id=? AND published_commit=? AND serving_commit=published_commit AND held_commit IS NULL AND assets_manifest_digest IS ? AND deleted_at IS NULL AND published_attempt=? AND publish_attempt_seq=?`)
+				.bind(
+					assetsDigest,
+					attempt,
+					new Date().toISOString(),
+					source.id,
+					source.user_id,
+					input.newCommit,
+					source.assets_manifest_digest ?? null,
+					source.published_attempt ?? 0,
+					attempt,
+				)
+				.run()
+		if (!promoted.meta.changes) throw new PublishSupersededError()
+		return {
+			status: 'already_published',
+			assets_promoted: true,
+			published_commit: input.newCommit,
+			...publishNotices,
+		}
+	}
 	if (sameCommitRepublish) {
 		// Same tip: the pointer already serves this commit, so skip lock and
 		// approval. Refresh the app profile or finish an interrupted finalize
@@ -713,6 +811,7 @@ export async function publishFromExternalRef(input: {
 				env: input.env,
 				source,
 				publishedCommit: input.newCommit,
+				assetsDigest: assetsDigest ?? undefined,
 				work,
 				baseUrl: input.baseUrl,
 				rebuildPackageArtifacts: input.rebuildPackageArtifacts,
@@ -794,6 +893,7 @@ export async function publishFromExternalRef(input: {
 		env: input.env,
 		source,
 		publishedCommit: input.newCommit,
+		assetsDigest: assetsDigest ?? undefined,
 		work,
 		baseUrl: input.baseUrl,
 		rebuildPackageArtifacts: input.rebuildPackageArtifacts,

@@ -16,6 +16,7 @@ import {
 import {
 	comparePacedD1Key,
 	encodePacedD1Cell,
+	formatPacedD1IndexLine,
 	hashPacedD1RowLine,
 	pacedD1RowLine,
 } from './backup-d1-paced-encode.ts'
@@ -644,6 +645,38 @@ test('delta resume does not emit false deletes for already-scanned keys', async 
 	expect(
 		deltaWriter.data.split('\n').filter((line) => line.startsWith('D\t')),
 	).toHaveLength(0)
+})
+
+test('delta walk yields at the UTF-8 byte budget for a deleted text key', async () => {
+	const sqlite = new DatabaseSync(':memory:')
+	sqlite.exec('CREATE TABLE items (id TEXT PRIMARY KEY) WITHOUT ROWID')
+	const db = asPacedDb(sqlite)
+	const {
+		tables: [table],
+	} = await discoverPacedD1Schema(db)
+	const writer = createMemoryPacedD1TableWriter()
+	const result = await walkPacedD1Table({
+		db,
+		table: table!,
+		mode: 'delta',
+		prev: {
+			schemaHash: table!.schemaHash,
+			openIndex: () =>
+				createMemoryPacedD1IndexReader(
+					formatPacedD1IndexLine({ h: '0'.repeat(64), k: ['界'] }),
+				),
+		},
+		writer,
+		opts: { budgetBytes: 9 },
+	})
+	expect(result).toMatchObject({
+		done: false,
+		yieldReason: 'byte-budget',
+		lastKey: ['界'],
+		deletes: 1,
+		bytesOut: 10,
+	})
+	expect(writer.data).toBe('D\t["界"]\n')
 })
 
 test('delta walk emits deletes when a high rowid disappears', async () => {

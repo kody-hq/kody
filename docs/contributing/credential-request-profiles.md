@@ -14,7 +14,12 @@ for the website flow. The profile JSON describes locations, not secret values.
 - **Path:** Pin the package, HTTPS origin, method, and a path template with one
   credential segment. The
   [path schema](../../packages/worker/src/credentials/path-placement.ts) also
-  supports typed caller parameters (slug, integer, or UUID).
+  supports typed caller parameters (slug, integer, or UUID). Both path and
+  composition profiles validate the inserted Key value as a single segment:
+  1–128 ASCII letters, digits, or `_~.-`, starting with a character other than a
+  dot
+  ([path test](../../packages/worker/src/credentials/path-placement.node.test.ts),
+  [composition test](../../packages/worker/src/credentials/credential-composition.node.test.ts)).
 - **Composition:** Attach multiple credentials to one package, method, and
   endpoint. The
   [composition schema](../../packages/worker/src/credentials/credential-composition.ts)

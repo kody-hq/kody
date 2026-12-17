@@ -126,6 +126,9 @@ test('Repositories page creates a repository and shows the agent start prompt', 
 	await expect(
 		page.getByRole('status').filter({ hasText: 'Copied' }),
 	).toHaveCount(1)
+	const copiedPrompt = await page.evaluate(() => navigator.clipboard.readText())
+	expect(copiedPrompt).toContain(`login --org ${owner.username}`)
+	expect(copiedPrompt).toContain(`?org=${owner.username}`)
 
 	await page.getByRole('button', { name: 'Create another' }).click()
 	await name.fill(repoName)

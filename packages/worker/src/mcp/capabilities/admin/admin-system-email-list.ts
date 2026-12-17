@@ -37,6 +37,8 @@ const inputSchema = z.object({
 
 export const adminSystemEmailListItemSchema = z.object({
 	id: z.string(),
+	thread_id: z.string().nullable(),
+	direction: z.enum(['inbound', 'outbound']),
 	inbox_local_part: z.string(),
 	from_address: z.string().nullable(),
 	envelope_from: z.string().nullable(),

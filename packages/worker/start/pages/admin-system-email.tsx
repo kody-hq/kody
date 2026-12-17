@@ -366,50 +366,54 @@ export function AdminSystemEmailPage({
 														}
 														archivedAt={selectedMessage.archived_at}
 													/>
-													{selectedMessage.classification === 'accepted' ? (
-														<Button
-															type="button"
-															variant="secondary"
-															disabled={pending}
-															onClick={() =>
-																void triageMessage({
-																	messageId: selectedMessage.id,
-																	classification: 'spam',
-																})
-															}
-														>
-															Mark as spam
-														</Button>
-													) : (
-														<Button
-															type="button"
-															variant="secondary"
-															disabled={pending}
-															onClick={() =>
-																void triageMessage({
-																	messageId: selectedMessage.id,
-																	classification: 'accepted',
-																})
-															}
-														>
-															Not spam
-														</Button>
-													)}
-													<Button
-														type="button"
-														variant="secondary"
-														disabled={pending}
-														onClick={() =>
-															void triageMessage({
-																messageId: selectedMessage.id,
-																archived: !selectedMessage.archived_at,
-															})
-														}
-													>
-														{selectedMessage.archived_at
-															? 'Unarchive'
-															: 'Archive'}
-													</Button>
+													{selectedMessage.direction === 'inbound' ? (
+														<>
+															{selectedMessage.classification === 'accepted' ? (
+																<Button
+																	type="button"
+																	variant="secondary"
+																	disabled={pending}
+																	onClick={() =>
+																		void triageMessage({
+																			messageId: selectedMessage.id,
+																			classification: 'spam',
+																		})
+																	}
+																>
+																	Mark as spam
+																</Button>
+															) : (
+																<Button
+																	type="button"
+																	variant="secondary"
+																	disabled={pending}
+																	onClick={() =>
+																		void triageMessage({
+																			messageId: selectedMessage.id,
+																			classification: 'accepted',
+																		})
+																	}
+																>
+																	Not spam
+																</Button>
+															)}
+															<Button
+																type="button"
+																variant="secondary"
+																disabled={pending}
+																onClick={() =>
+																	void triageMessage({
+																		messageId: selectedMessage.id,
+																		archived: !selectedMessage.archived_at,
+																	})
+																}
+															>
+																{selectedMessage.archived_at
+																	? 'Unarchive'
+																	: 'Archive'}
+															</Button>
+														</>
+													) : null}
 													<Button
 														type="button"
 														variant="danger"
@@ -443,7 +447,8 @@ export function AdminSystemEmailPage({
 												message content are audit logged. Spam and archive never
 												delete mail.
 											</p>
-											{blockOfferId === selectedMessage.id &&
+											{selectedMessage.direction === 'inbound' &&
+											blockOfferId === selectedMessage.id &&
 											selectedMessage.classification === 'spam' &&
 											selectedMessage.from_address ? (
 												<div css={blockOfferCss} role="status">

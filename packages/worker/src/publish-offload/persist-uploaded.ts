@@ -568,7 +568,7 @@ export async function addUploadedAssets(
 			row.org_id,
 		)) ||
 		(row.status !== 'sealed' && row.status !== 'committed') ||
-		!document.assets?.length
+		(!document.assets?.length && !(row.assets_sealed && row.assets_digest))
 	) {
 		throw new PublishBuildVerificationError(
 			'Publish this package on a build context that supports kody:build-assets.',
@@ -583,9 +583,22 @@ export async function addUploadedAssets(
 			'The generated assets directory must be empty in Git.',
 		)
 	}
+	if (row.assets_sealed && row.assets_digest) {
+		if (document.assets?.length)
+			throw new PublishBuildVerificationError(
+				'A build cannot supply both private and snapshot assets.',
+			)
+		// The private manifest is checked against the declaration by external-publish.
+		// Only committed source belongs in the snapshot and source hash list.
+		await verifySourceManifest({
+			serverFiles: input.files,
+			claimed: document.files,
+		})
+		return
+	}
 	const generated: Record<string, string> = {}
 	let total = 0
-	for (const entry of document.assets) {
+	for (const entry of document.assets ?? []) {
 		assertGeneratedAssetPath(directory, entry.path)
 		if (entry.size > maxRepoSourceFileBytes)
 			throw new PublishBuildVerificationError(

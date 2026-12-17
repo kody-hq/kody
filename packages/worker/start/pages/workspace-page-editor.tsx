@@ -324,7 +324,12 @@ export function WorkspacePageEditor({
 	const [focus, setFocus] = useState<{ id: string; end?: boolean } | null>(null)
 	const [picker, setPicker] = useState<PickerState | null>(null)
 	const [message, setMessage] = useState('')
-	const [findOpen, setFindOpen] = useState(false)
+	const [findMode, setFindMode] = useState<'find' | 'replace' | null>(null)
+	const findInput = useRef<HTMLInputElement>(null)
+	function openFind(replace: boolean) {
+		setFindMode(replace ? 'replace' : 'find')
+		findInput.current?.select()
+	}
 	const pagePickerId = useId()
 	const headingPickerId = useId()
 	const [linkDraft, setLinkDraft] = useState<{
@@ -676,11 +681,17 @@ export function WorkspacePageEditor({
 		ignoreInputs: false,
 		meta: { name: 'Page word count' },
 	})
-	useHotkey('Mod+F', () => setFindOpen(true), {
+	useHotkey('Mod+F', () => openFind(false), {
 		target: canvas,
 		ignoreInputs: false,
 		enabled: !!editor,
 		meta: { name: 'Find in page' },
+	})
+	useHotkey('Mod+H', () => openFind(true), {
+		target: canvas,
+		ignoreInputs: false,
+		enabled: !!editor && editable,
+		meta: { name: 'Find and replace' },
 	})
 	function openLinkEditor() {
 		if (!editor?.isEditable) return
@@ -1382,13 +1393,18 @@ export function WorkspacePageEditor({
 					</CommentSelectionToolbar>
 				)}
 				<WorkspacePageCanvas canvas={canvas}>
-					{findOpen && editor && (
+					{findMode && editor && (
 						<WorkspacePageFind
+							input={findInput}
+							expanded={editable && findMode === 'replace'}
+							onToggle={() =>
+								setFindMode(findMode === 'find' ? 'replace' : 'find')
+							}
 							editor={editor}
 							editable={editable}
 							onRevealBlock={revealSection}
 							onClose={() => {
-								setFindOpen(false)
+								setFindMode(null)
 								editor.commands.focus()
 							}}
 						/>
@@ -1538,12 +1554,12 @@ export function WorkspacePageEditor({
 					>
 						Word count
 					</Button>
-					{editor && !findOpen && (
+					{editor && !findMode && (
 						<Button
 							variant="ghost"
 							type="button"
 							css={control}
-							onClick={() => setFindOpen(true)}
+							onClick={() => openFind(false)}
 						>
 							Find in page
 						</Button>

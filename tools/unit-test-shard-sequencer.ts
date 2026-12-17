@@ -1,10 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { BaseSequencer, type TestSpecification } from 'vitest/node'
-import {
-	allocateUnitTestShards,
-	unitTestShardWeight,
-} from './unit-test-shard-plan.ts'
+import { allocateTestShards } from './ci-shard.ts'
+import { unitTestShardWeight } from './unit-test-shard-plan.ts'
 
 export class UnitTestShardSequencer extends BaseSequencer {
 	override async shard(files: Array<TestSpecification>) {
@@ -25,7 +23,7 @@ export class UnitTestShardSequencer extends BaseSequencer {
 				'utf8',
 			),
 		) as Record<string, number>
-		return allocateUnitTestShards(
+		return allocateTestShards(
 			files.map((file) => {
 				const key = relative(config.root, file.moduleId).replaceAll('\\', '/')
 				return {

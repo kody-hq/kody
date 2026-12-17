@@ -39,13 +39,19 @@ export function incidentMinutesForDay(
 	const dayStart = utcDayStartMs(day)
 	if (!Number.isFinite(dayStart)) return 0
 	const dayEnd = dayStart + dayMs
-	let overlapMs = 0
-	for (const span of spans) {
-		const end = span.resolvedAt ?? now
-		overlapMs += Math.max(
-			0,
-			Math.min(end, dayEnd) - Math.max(span.startedAt, dayStart),
+	// Clip before ordering so a long history only sorts the intervals that
+	// can contribute to this day. Count the union once for this component.
+	const intervals = spans
+		.filter(
+			(span) => span.startedAt < dayEnd && (span.resolvedAt ?? now) > dayStart,
 		)
+		.sort((a, b) => a.startedAt - b.startedAt)
+	let overlapMs = 0
+	let through = dayStart
+	for (const span of intervals) {
+		const end = Math.min(span.resolvedAt ?? now, dayEnd)
+		overlapMs += Math.max(0, end - Math.max(through, span.startedAt))
+		through = Math.max(through, end)
 	}
 	if (overlapMs <= 0) return 0
 	return Math.max(1, Math.floor(overlapMs / minuteMs))

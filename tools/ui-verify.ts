@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { createServer, connect } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { ensurePlaywrightChromium } from './ensure-playwright-browser.ts'
 import { uiVerifyPaths } from '../e2e/ui-verify/paths.ts'
 import {
 	pinnedBrowserEndpointEnv,
@@ -99,13 +100,10 @@ async function startPinnedBrowser() {
 
 rmSync(uiVerifyPaths.output, { recursive: true, force: true })
 
-for (const setup of [
-	'tools/prepare-e2e-env.ts',
-	'tools/ensure-playwright-browser.ts',
-]) {
-	const result = spawnSync('node', [setup], { stdio: 'inherit' })
-	if (result.status !== 0) process.exit(result.status ?? 1)
-}
+const setup = spawnSync(process.execPath, ['tools/prepare-e2e-env.ts'], {
+	stdio: 'inherit',
+})
+if (setup.status !== 0) process.exit(setup.status ?? 1)
 
 const browser = await startPinnedBrowser()
 if (!browser) {
@@ -116,6 +114,8 @@ if (!browser) {
 		process.exit(1)
 	}
 	console.warn(`\n${visualChecksSkippedNote}\n`)
+	const status = ensurePlaywrightChromium()
+	if (status !== 0) process.exit(status)
 }
 
 const run = spawnSync(

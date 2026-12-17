@@ -348,12 +348,16 @@ const commandHelpTree: Array<CommandHelpNode> = [
 				summary:
 					'Publish the package in this git repo (packagePublishExternalPush)',
 				usage: [
-					'kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
+					'kody package publish [<@owner/leaf|package_id>] [--dry-run] [--build local|context] [--context <name|cloud>] [--org <slug>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--json]',
 				],
 				flags: [
 					[
 						'--build local|context',
 						'Build on this machine or on an execution context',
+					],
+					[
+						'--dry-run',
+						'Show raw source, encoded check and ignored asset sizes without uploading',
 					],
 					[
 						'--context <name|cloud>',

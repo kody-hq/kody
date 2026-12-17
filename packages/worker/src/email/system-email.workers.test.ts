@@ -286,7 +286,7 @@ test('reserved system locals store under the operator-owned system inbox', async
 		expect(await systemInboxNames()).toEqual(inboxes)
 	}
 
-	// Inbound-only alias: team@apex lands in the support inbox and keeps the
+	// Inbound alias: team@apex lands in the support inbox and keeps the
 	// original To; it must not provision a separate team system inbox.
 	const teamTo = `team@${systemDomain}`
 	expect(

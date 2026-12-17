@@ -174,7 +174,6 @@ export async function createWebsiteRepository(
 			origin,
 			owner,
 			name: created.name,
-			personal,
 		}),
 	}
 }
