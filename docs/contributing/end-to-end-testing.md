@@ -110,14 +110,14 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   (Friction #1789). `tools/e2e-web-server.ts` refuses to start when a leftover
   `dev:ensure` origin on 3742–3751 is listening but `/health` fails (a
   crash-looping Vite after `npm ci` collides on the inspector port and fails
-  `fetchWorkerExportTypes`). A **healthy** origin can stay up: e2e uses port
-  3847, `.wrangler/state/e2e` (another `PLAYWRIGHT_PORT` gets its own
-  `.wrangler/state/e2e-<port>`, so concurrent local runs do not share D1; when
-  reusing such a server with `PLAYWRIGHT_BASE_URL`, set the same
-  `PLAYWRIGHT_PORT` so spec helpers open its D1), and `KODY_E2E_WEB_SERVER=1`
-  (disables the Vite Cloudflare inspector) so validate does not require killing
-  `dev:ensure` (#3731). Set `PLAYWRIGHT_BASE_URL` to reuse an existing server
-  instead. It also restarts Vite once if the first process exits before
+  `fetchWorkerExportTypes`). A **healthy** origin can stay up. Playwright uses
+  port 3847 and `.wrangler/state/e2e` by default. Each other `PLAYWRIGHT_PORT`
+  gets its own `.wrangler/state/e2e-<port>` so local runs do not share D1. When
+  reusing a server with `PLAYWRIGHT_BASE_URL`, set the same `PLAYWRIGHT_PORT` so
+  spec helpers open its D1. `KODY_E2E_WEB_SERVER=1` disables the Cloudflare
+  inspector and gives Playwright a separate Vite cache and server lock in
+  `node_modules/.vite-e2e` so `dev:ensure` can keep running during validation
+  (#3731). The wrapper restarts Vite once if the first process exits before
   Playwright reaches `/health`, and retries `migrate:e2e` once after resetting
   the disposable persist for the active port (`.wrangler/state/e2e` on 3847,
   `.wrangler/state/e2e-<port>` otherwise) when local D1 returns `SQLITE_BUSY`.

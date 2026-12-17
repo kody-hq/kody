@@ -190,6 +190,12 @@ export default defineConfig(async ({ command }) => {
 
 	return {
 		base: '/',
+		// Vite stores its dev-server lock with the dependency cache. Playwright
+		// must be able to start alongside the developer's running origin.
+		cacheDir:
+			command === 'serve' && process.env.KODY_E2E_WEB_SERVER === '1'
+				? 'node_modules/.vite-e2e'
+				: undefined,
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),

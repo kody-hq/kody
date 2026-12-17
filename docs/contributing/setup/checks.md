@@ -84,12 +84,14 @@ pushes. See the [setup index](./index.md) for the other setup pages.
   are not aborted on the first failure. Suite legs (typecheck, node unit,
   workers unit, Playwright, MCP) are sized like a dedicated CI job. On a machine
   with at most 8 cores, or with less than 48 GiB of RAM, the gate runs one suite
-  leg and one build leg (worker dry-runs, startup bundles, knip) at a time.
-  Starting all of them together exhausts a 4-core 16GB VM (#3147). Larger
-  machines still start every leg together. `worker-startup-time:check` runs
-  after that phase so the CPU budget measures the bundle, not contention from
-  e2e and Worker builds (#2475, #2759). The unit-test and Playwright legs set
-  `CI=1` so timeouts, worker limits, and Nx cache hashes match GitHub Actions.
+  leg and one build leg (worker dry-runs, knip) at a time. Starting all of them
+  together exhausts a 4-core 16GB VM (#3147). Larger machines run independent
+  checks together. The MCP and production startup builds share Vite's project
+  lock, so they run one at a time on every machine. They share the suite slot on
+  smaller machines. `worker-startup-time:check` reuses the checked production
+  bundle after the other checks finish, keeping CPU measurements free of build
+  contention (#2475, #2759). The unit-test and Playwright legs set `CI=1` so
+  timeouts, worker limits, and Nx cache hashes match GitHub Actions.
 - GitHub Actions requires one `✅ Validate` verdict. To limit demand on free
   runners, lint, typecheck and MCP share a job, and the Linux CLI job covers
   desktop, host commands and any required dev-runtime tests. Windows CLI and
