@@ -2319,6 +2319,7 @@ ${runtimeHelperRuntimePropertySource}
         ? await __kodyRuntimeModule.__kodyRunWithPackageBindings(
             __kodyPackageBindings,
             __kodyRunEntrypoint,
+            typeof __kodyCredentialRuntimeFor === 'function' ? __kodyCredentialRuntimeFor : undefined,
           )
         : await __kodyRunEntrypoint();
     });

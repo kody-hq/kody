@@ -10,6 +10,7 @@ import {
 import { createIntrinsicChangeDetectorSource } from '#worker/package-runtime/intrinsic-change-detector-source.ts'
 import type { PackageAppRunLocation } from '#worker/package-app-public-url.ts'
 import { createGatewayResponseUnwrapSource } from '#mcp/sandbox-rpc-outcome.ts'
+import { createCredentialClientRuntimeSource } from '#mcp/execute-modules/credential-client-source.ts'
 import { KodyToolDispatcher } from '#mcp/kody-tool-dispatcher.ts'
 import { runtimeCallErrorFromWireSource } from '@kody-internal/shared/runtime-call-error.ts'
 import {
@@ -1431,6 +1432,7 @@ function createExecutorModule(input: {
 		'const __kodyStringCaptured = String;',
 		'const __kodyRequestCaptured = Request;',
 		...createPackageBindingSandboxSource(),
+		...(input.shadowGlobalThis ? [] : [createCredentialClientRuntimeSource()]),
 		createGatewayResponseUnwrapSource(),
 		'const __kodyNativeFetch = globalThis.fetch.bind(globalThis);',
 		captureReportedCallerSource,

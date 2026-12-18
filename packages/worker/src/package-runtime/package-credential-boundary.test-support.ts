@@ -5,6 +5,7 @@ import {
 import { env } from 'cloudflare:workers'
 import { vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
+import type { RawFetchHostSink } from '#mcp/raw-fetch-host-nudge.ts'
 import { runBundledModuleWithRegistry } from '#mcp/run-kody-registry.ts'
 import { storePublishedCredentialNeeds } from '#worker/credentials/credential-needs-closure.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
@@ -344,6 +345,8 @@ export async function runModule(
 		entryPoint?: string
 		asPackage?: PublishedPackage
 		attachPublishedArtifacts?: boolean
+		job?: boolean
+		rawFetchHostSink?: RawFetchHostSink
 	} = {},
 ) {
 	const { asPackage } = options
@@ -360,6 +363,10 @@ export async function runModule(
 		undefined,
 		{
 			skipCapabilityRegistry: true,
+			rawFetchHostSink: options.rawFetchHostSink,
+			...(options.job
+				? { runRecord: { surface: 'job', metadata: { trigger: 'scheduled' } } }
+				: {}),
 			...(asPackage
 				? {
 						packageContext: {
