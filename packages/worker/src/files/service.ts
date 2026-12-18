@@ -808,6 +808,18 @@ export async function patchWorkbook(
 		)
 		if (!result.ok) throw new McpCallerError(result.message)
 		content = result.value
+	} else if (
+		typeof __KODY_ORIGIN_ENGINE_LOADER__ !== 'undefined' &&
+		__KODY_ORIGIN_ENGINE_LOADER__
+	) {
+		const { workbookEngine } = await import('./origin-engine-loader.ts')
+		const result = await workbookEngine().patch(
+			file.content,
+			input,
+			source?.content ?? null,
+		)
+		if (!result.ok) throw new McpCallerError(result.message)
+		content = result.value
 	} else {
 		try {
 			const { applyWorkbookPatch } = await import('./workbook-patch.ts')

@@ -199,6 +199,7 @@ export function HyperframesPlayback({
 		}
 	}, [])
 	const load = async () => {
+		if (import.meta.env.SSR) return
 		const target = frame.current?.contentWindow
 		try {
 			const [{ prepareHyperframesComposition }, [runtime, ...scripts]] =

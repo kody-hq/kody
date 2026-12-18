@@ -4,8 +4,22 @@ import {
 	encodeWorkbookSpillReferences,
 } from './workbook-spill-references.ts'
 
+declare const __KODY_ORIGIN_ENGINE_LOADER__: boolean | undefined
+
+async function loadFormulaEngine() {
+	if (
+		typeof __KODY_ORIGIN_ENGINE_LOADER__ !== 'undefined' &&
+		__KODY_ORIGIN_ENGINE_LOADER__
+	) {
+		throw new Error(
+			'Workbook formula reference rewriting runs in the browser or workbook-engine isolate.',
+		)
+	}
+	return import('@univerjs/engine-formula')
+}
+
 export async function loadWorkbookFormulaOffsetter() {
-	const { LexerTreeBuilder } = await import('@univerjs/engine-formula')
+	const { LexerTreeBuilder } = await loadFormulaEngine()
 	const lexer = new LexerTreeBuilder()
 	return (input: string, x: number, y: number) => {
 		if (!x && !y) return input
@@ -16,8 +30,7 @@ export async function loadWorkbookFormulaOffsetter() {
 }
 
 export async function loadWorkbookSheetReferenceRewriter() {
-	const { LexerTreeBuilder, sequenceNodeType } =
-		await import('@univerjs/engine-formula')
+	const { LexerTreeBuilder, sequenceNodeType } = await loadFormulaEngine()
 	const lexer = new LexerTreeBuilder()
 	return function rewriteSheetReferences(
 		input: string,
@@ -75,8 +88,7 @@ type WorkbookRangeMove = {
 }
 
 export async function loadWorkbookRangeMoveReferenceRewriter() {
-	const { LexerTreeBuilder, sequenceNodeType } =
-		await import('@univerjs/engine-formula')
+	const { LexerTreeBuilder, sequenceNodeType } = await loadFormulaEngine()
 	const lexer = new LexerTreeBuilder()
 	return function rewriteMovedReferences(
 		input: string,
@@ -165,8 +177,7 @@ export async function loadWorkbookRangeMoveReferenceRewriter() {
 }
 
 export async function loadWorkbookLineReferenceRewriter() {
-	const { LexerTreeBuilder, sequenceNodeType } =
-		await import('@univerjs/engine-formula')
+	const { LexerTreeBuilder, sequenceNodeType } = await loadFormulaEngine()
 	const lexer = new LexerTreeBuilder()
 	return function rewriteLineReferences(
 		input: string,
@@ -353,8 +364,7 @@ const excelTranslationPattern = new RegExp(
 )
 
 export async function loadWorkbookExcelFormulaRewriter() {
-	const { LexerTreeBuilder, sequenceNodeType } =
-		await import('@univerjs/engine-formula')
+	const { LexerTreeBuilder, sequenceNodeType } = await loadFormulaEngine()
 	const lexer = new LexerTreeBuilder()
 	const excelFilter = '_xlfn._xlws.FILTER'
 	return function rewriteFormula(input: string) {

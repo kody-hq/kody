@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer'
-import { prepareHyperframesComposition } from '#universal/hyperframes-composition.ts'
 import { hyperframesSnapshotDocument } from '#universal/hyperframes-presenter.ts'
 import {
 	hyperframesVendorFiles,
@@ -11,6 +10,31 @@ import {
 	type PresentationAudienceData,
 	type readWorkspacePresentation,
 } from '#universal/workspace-presentation.ts'
+
+async function prepareCompositionForFrame(
+	content: string,
+	slides: ReturnType<typeof readWorkspacePresentation>['slides'] | undefined,
+	runtime: string,
+	data: PresentationAudienceData,
+) {
+	if (
+		typeof __KODY_ORIGIN_ENGINE_LOADER__ !== 'undefined' &&
+		__KODY_ORIGIN_ENGINE_LOADER__
+	) {
+		const { presentationEngine } = await import('./origin-engine-loader.ts')
+		const result = await presentationEngine().prepareHyperframesComposition(
+			content,
+			slides,
+			runtime,
+			data,
+		)
+		if (!result.ok) throw new Error(result.message)
+		return result.value
+	}
+	const { prepareHyperframesComposition } =
+		await import('#universal/hyperframes-composition.ts')
+	return prepareHyperframesComposition(content, slides, runtime, data)
+}
 
 export async function capturePresentationFrame({
 	browser,
@@ -43,7 +67,7 @@ export async function capturePresentationFrame({
 		throw new Error('The presentation renderer is unavailable.')
 	const reveals = presentationRevealIds(slide)
 	const html = hyperframesSnapshotDocument({
-		composition: prepareHyperframesComposition(
+		composition: await prepareCompositionForFrame(
 			timeline ?? nativePresentationComposition({ ...deck, slides: [slide] }),
 			timeline ? [slide] : undefined,
 			runtime,
