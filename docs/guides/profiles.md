@@ -105,7 +105,15 @@ returns `{ profile, token }`; give the sub-agent `token.token` as its
 
 - can only be minted for the calling profile or a sub-profile below it;
 - never outlives the earliest expiry in its chain;
-- works with the Open API, the `api` tool, and the CLI, not `/mcp`.
+- works with the Open API, the `api` tool, and the CLI. The `/mcp` endpoint uses
+  OAuth instead of direct profile API tokens.
+
+To connect an MCP client as a profile, select the organization on the OAuth
+approval page and pick the profile under **Connect as**. The same choice is
+available when approving `kody login --device`. Without a choice, the connection
+acts as your full account in that organization. OAuth refresh keeps the original
+profile. Grant changes apply on the next call, and an inactive profile or parent
+requires reconnecting.
 
 ## What runs as a profile
 
