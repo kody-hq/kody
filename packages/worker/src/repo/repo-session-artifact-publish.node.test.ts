@@ -36,12 +36,11 @@ test('external publish reads the pinned native tree, checks the exact branch tip
 		{ path: '.kodyignore', content: 'art/\n' },
 		{ path: 'package.json', content: demoPackageJson },
 	]
-	const entries = files.map(({ path, content }) => ({
+	const entries = files.map(({ path }) => ({
 		name: path,
-		path,
 		hash: path,
-		type: 'blob',
-		size: content.length,
+		type: 'blob' as const,
+		mode: '100644',
 	}))
 	const objects = {
 		readCommit: vi.fn(async (hash: string) => ({
@@ -50,25 +49,17 @@ test('external publish reads the pinned native tree, checks the exact branch tip
 			parents: [previousCommit],
 		})),
 		readTree: vi.fn(
-			async ({ ref, recursive }: { ref: string; recursive: boolean }) => {
-				expect(ref).toBe(commit)
-				return {
-					treeHash: 'root',
-					path: '',
-					truncated: false,
-					entries: recursive
-						? [
-								...entries,
-								{
-									path: 'art/big.png',
-									name: 'big.png',
-									hash: 'art',
-									type: 'blob',
-									size: 30 * 1024 * 1024,
-								},
-							]
-						: entries,
+			async (hash: string): Promise<Array<ArtifactsTreeEntry> | null> => {
+				if (hash === 'art') {
+					return [
+						{ name: 'big.png', hash: 'big', type: 'blob', mode: '100644' },
+					]
 				}
+				expect(hash).toBe('root')
+				return [
+					...entries,
+					{ name: 'art', hash: 'art', type: 'tree', mode: '040000' },
+				]
 			},
 		),
 		readBlob: vi.fn(
@@ -118,6 +109,8 @@ test('external publish reads the pinned native tree, checks the exact branch tip
 	expect(objects.readCommit).not.toHaveBeenCalled()
 	const result = await repo.runIsolatedExternalRefClone(request)
 	expect(result).toMatchObject({ headCommit: head, isFastForward: true })
+	expect(objects.readCommit).toHaveBeenCalledExactlyOnceWith(commit)
+	expect(objects.readTree.mock.calls).toEqual([['root'], ['root'], ['art']])
 	expect(objects.readBlob).toHaveBeenCalledTimes(2)
 	expect(
 		await loadStagedPublishWorkFiles({ kv, stagingKey: result.stagingKey }),
@@ -138,16 +131,10 @@ test('external publish reads the pinned native tree, checks the exact branch tip
 	expect(objects[Symbol.dispose]).toHaveBeenCalledTimes(3)
 
 	const treeReads = objects.readTree.mock.calls.length
-	objects.readTree.mockImplementation(async () => ({
-		treeHash: 'root',
-		path: '',
-		truncated: false,
-		entries: [],
-		incomplete: true,
-	}))
+	objects.readTree.mockResolvedValue(null)
 	await expect(repo.runIsolatedExternalRefClone(request)).rejects.toThrow(
 		new Error(
-			'Artifacts returned an incomplete or inconsistent Git tree. reason=incomplete_tree recursive=false depth=0 continuation=false',
+			'Artifacts returned an incomplete or inconsistent Git tree. reason=missing_page recursive=false depth=0 continuation=false',
 		),
 	)
 	expect(objects.readTree).toHaveBeenCalledTimes(treeReads + 3)

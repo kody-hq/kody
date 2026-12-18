@@ -8,17 +8,17 @@ import {
 } from './artifacts-git-retry.ts'
 import { buildUnknownRequestedCommitMessage } from './requested-commit-error.ts'
 
-export type ArtifactTreeItem = ArtifactsTreeEntry & {
-	path: string
+type ArtifactTreeChild = ArtifactsTreeEntry & {
 	size?: number
 }
 
-// The generated worker types describe readTree(hash) and omit listRefs.
-// The path/ref overload supplies paginated, recursive listings with blob sizes.
+export type ArtifactTreeItem = ArtifactTreeChild & { path: string }
+
+// The generated worker types omit the paginated listRefs overload.
 // https://developers.cloudflare.com/artifacts/api/workers-api/
 export type ArtifactObjectReader = Pick<
 	ArtifactsRepo,
-	'readBlob' | 'readFile' | 'readCommit' | 'log'
+	'readBlob' | 'readFile' | 'readCommit' | 'readTree' | 'log'
 > & {
 	listRefs(options: {
 		prefix: string
@@ -29,21 +29,6 @@ export type ArtifactObjectReader = Pick<
 		refs: Array<{ name: string; hash: string }>
 		cursor?: string
 	}>
-	readTree(options: {
-		ref: string
-		path: string
-		recursive: boolean
-		maxDepth?: number
-		limit: number
-		cursor?: string
-	}): Promise<{
-		treeHash: string
-		path: string
-		entries: Array<ArtifactTreeItem>
-		truncated: boolean
-		incomplete?: boolean
-		cursor?: string
-	} | null>
 }
 
 export function readArtifactObject<T>(operation: () => Promise<T>) {
@@ -132,110 +117,83 @@ export async function isArtifactAncestor(
 	return false
 }
 
-const maxDepth = 64
+const maxTreeDepth = 256
 
-/** Keep one page of tree metadata in memory. Resume at each depth boundary. */
 export async function* artifactTreeEntries(
 	objects: ArtifactObjectReader,
 	commit: ArtifactsCommitMetadata,
 	options: { directory?: string; recursive?: boolean } = {},
 ) {
-	const root = options.directory ?? ''
-	const pending = [
-		{ directory: root, hash: root ? undefined : commit.treeHash },
-	]
-	while (pending.length) {
-		const { directory, hash } = pending.pop()!
-		for await (const { entry, boundary } of listArtifactSubtree(
-			objects,
-			commit.hash,
-			directory,
-			hash,
-			options.recursive ?? false,
-		)) {
-			if (boundary) pending.push({ directory: entry.path, hash: entry.hash })
-			yield entry
-		}
+	const recursive = options.recursive ?? false
+	const segments = options.directory ? options.directory.split('/') : []
+	let hash = commit.treeHash
+	for (const [depth, segment] of segments.entries()) {
+		if (segment === '.git') return
+		const entries = await readKnownArtifactTree(objects, hash, recursive, depth)
+		const child = entries.find((entry) => entry.name === segment)
+		if (child?.type !== 'tree') return
+		hash = child.hash
 	}
+	yield* walkArtifactTree(
+		objects,
+		hash,
+		options.directory ?? '',
+		recursive,
+		segments.length,
+	)
 }
 
-async function* listArtifactSubtree(
+function readKnownArtifactTree(
 	objects: ArtifactObjectReader,
-	ref: string,
-	directory: string,
-	expectedTreeHash: string | undefined,
+	hash: string,
 	recursive: boolean,
+	depth: number,
 ) {
-	let cursor: string | undefined
-	let reachedDepthLimit = false
-	const cursors = new Set<string>()
-	const depth = directory ? directory.split('/').length : 0
-	do {
-		const page = await readArtifactObject(async () => {
-			const page = await objects.readTree({
-				ref,
-				path: directory,
+	if (depth > maxTreeDepth)
+		throw new Error('Artifacts Git tree exceeds the traversal depth limit.')
+	return readArtifactObject(async () => {
+		const entries: Array<ArtifactTreeChild> | null =
+			await objects.readTree(hash)
+		if (!entries)
+			throw buildArtifactsTreeReadError({
+				reason: 'missing_page',
 				recursive,
-				...(recursive ? { maxDepth } : {}),
-				limit: 1000,
-				...(cursor ? { cursor } : {}),
+				depth,
+				continuation: false,
 			})
-			if (!page && directory && expectedTreeHash === undefined && !cursor)
-				return null
-			const diagnostics = { recursive, depth, continuation: Boolean(cursor) }
-			if (!page)
-				throw buildArtifactsTreeReadError({
-					...diagnostics,
-					reason: 'missing_page',
-				})
-			if (page.path !== directory)
-				throw buildArtifactsTreeReadError({
-					...diagnostics,
-					reason: 'path_mismatch',
-				})
-			if (expectedTreeHash !== undefined && expectedTreeHash !== page.treeHash)
-				throw buildArtifactsTreeReadError({
-					...diagnostics,
-					reason: 'tree_hash_mismatch',
-				})
-			if (page.incomplete === true)
-				throw buildArtifactsTreeReadError({
-					...diagnostics,
-					reason: 'incomplete_tree',
-				})
-			return page
-		})
-		if (!page) return
-		expectedTreeHash = page.treeHash
-		for (const entry of page.entries) {
-			const parts = entry.path.split('/')
+		for (const { name, size } of entries) {
 			if (
-				parts.some((part) => !part || part === '.' || part === '..') ||
-				entry.path.includes('\0') ||
-				entry.name !== parts.at(-1) ||
-				(entry.size !== undefined &&
-					(!Number.isSafeInteger(entry.size) || entry.size < 0))
+				!name ||
+				name === '.' ||
+				name === '..' ||
+				name.includes('/') ||
+				name.includes('\0') ||
+				(size !== undefined && (!Number.isSafeInteger(size) || size < 0))
 			) {
 				throw new Error('Artifacts returned invalid tree metadata.')
 			}
-			const boundary =
-				recursive && entry.type === 'tree' && parts.length === maxDepth
-			if (boundary) reachedDepthLimit = true
-			if (parts.includes('.git')) continue
-			yield {
-				entry: directory
-					? { ...entry, path: directory + '/' + entry.path }
-					: entry,
-				boundary,
-			}
 		}
-		if (!page.truncated) return
-		cursor = page.cursor
-		// Depth truncation has no cursor. The caller visits those trees
-		// separately, verifying each subtree hash against this listing.
-		if (!cursor && reachedDepthLimit) return
-		if (!cursor || cursors.has(cursor))
-			throw new Error('Artifacts returned an incomplete Git tree page.')
-		cursors.add(cursor)
-	} while (cursor)
+		return entries
+	})
+}
+
+async function* walkArtifactTree(
+	objects: ArtifactObjectReader,
+	hash: string,
+	directory: string,
+	recursive: boolean,
+	depth: number,
+): AsyncGenerator<ArtifactTreeItem> {
+	for (const entry of await readKnownArtifactTree(
+		objects,
+		hash,
+		recursive,
+		depth,
+	)) {
+		if (entry.name === '.git') continue
+		const path = directory ? directory + '/' + entry.name : entry.name
+		yield { ...entry, path }
+		if (recursive && entry.type === 'tree')
+			yield* walkArtifactTree(objects, entry.hash, path, recursive, depth + 1)
+	}
 }
