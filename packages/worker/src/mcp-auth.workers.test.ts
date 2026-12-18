@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import type {
@@ -790,6 +791,105 @@ test('mcp request rejects unverified and unidentifiable accounts fail-closed', a
 	expect(fallbackUserSelects[0]).toContain('email_verified_at')
 	expect(fallbackUserSelects[0]).toContain('suspended_at')
 	expect(fallbackUserSelects[0]).toContain('password_changed_at')
+})
+
+test.each([
+	{
+		cause: 'no_props',
+		props: null,
+		tokenUserId: 'token-person',
+		identity: 'token-person',
+	},
+	{
+		cause: 'no_user_id',
+		props: { email: 'fallback@example.com' },
+		tokenUserId: '',
+		identity: 'fallback@example.com',
+	},
+	{ cause: 'no_user_id', props: {}, tokenUserId: '', identity: null },
+	{
+		cause: 'no_org_binding',
+		props: { userId: 'grant-person' },
+		tokenUserId: '',
+		identity: 'grant-person',
+	},
+	{
+		cause: 'user_missing_or_deleted',
+		props: { userId: 'user', orgId: 'user' },
+		tokenUserId: 'token-person',
+		identity: 'token-person',
+	},
+	{
+		cause: 'user_deleting',
+		props: { userId: 'user', orgId: 'user' },
+		tokenUserId: 'user',
+		identity: 'user',
+		deleting: true,
+	},
+	{
+		cause: 'guest_alias_missing',
+		props: { userId: 'user', orgId: 'user', email: 'guest@guest.kody.invalid' },
+		tokenUserId: 'user',
+		identity: 'user',
+	},
+])(
+	'audits unidentified grants with reason $cause and pseudonymous context',
+	async ({ cause, props, tokenUserId, identity, deleting }) => {
+		const clientId = 'c'.repeat(2048) + 'truncated'
+		const token = mcpToken({ clientId, userId: tokenUserId })
+		token.grant.props = props
+		const request = new Request(`${origin}${mcpResourcePath}`, {
+			headers: {
+				Authorization: 'Bearer sample-token',
+				'User-Agent': 'sample-agent',
+			},
+		})
+		const auditInserts: Array<Array<unknown>> = []
+		const userSelects: Array<string> = []
+		const transport = countingFetchMcp()
+		const response = await callMcp(
+			request,
+			tokenEnv(token, {
+				auditInserts,
+				userSelects,
+				accountByStableId: deleting
+					? { ...accountRow(1, 'user@example.com', 'user'), deleting_at: epoch }
+					: null,
+			}),
+			transport.fetchMcp,
+		)
+		expect(response.status).toBe(403)
+		expect(await response.json()).toMatchObject({
+			error: 'email_verification_required',
+		})
+		expect(transport.calls).toBe(0)
+		expect(auditInserts).toEqual([
+			[
+				'auth',
+				'mcp_token_rejected',
+				'failure',
+				identity ? await sha256Hex(identity) : null,
+				null,
+				clientId.slice(0, 2048),
+				mcpResourcePath,
+				`unidentified_grant:${cause}`,
+				expect.any(String),
+			],
+		])
+		expect(userSelects).toHaveLength(
+			['no_props', 'no_user_id', 'no_org_binding'].includes(cause) ? 0 : 1,
+		)
+	},
+)
+
+test('mcp does not audit bearer tokens that fail to unwrap', async () => {
+	const auditInserts: Array<Array<unknown>> = []
+	const response = await callMcp(
+		bearerRequest(),
+		tokenEnv(null, { auditInserts }),
+	)
+	expect(response.status).toBe(401)
+	expect(auditInserts).toEqual([])
 })
 
 test('mcp request rejects access tokens issued before a password reset', async () => {

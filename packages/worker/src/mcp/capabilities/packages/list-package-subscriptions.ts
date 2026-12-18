@@ -111,6 +111,8 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 			'outbound email paused',
 			'auth.denial.burst',
 			'auth denial burst',
+			'auth.login_failure.burst',
+			'password login failure burst',
 			'email.delivery.burst',
 			'email delivery burst',
 			'd1.replica_reads.alert',
@@ -138,7 +140,7 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 				.min(1)
 				.optional()
 				.describe(
-					'Optional exact event topic filter such as "email.message.received", "repo.pushed", "run.error.recorded", "integration.auth.failed", "integration.auth.succeeded", "mcp.server.disconnected", "community.fork.upstream_updated", "follow.published", "follow.pushed", "credential.rotated", "package.updated", "membership.created", "platform.feedback.submitted", "community.activity.recorded", "community.listing.published", "status.incident.opened", "fleet.package_owner_error_spike", "fleet.users_affected.elevated", "fleet.users_affected.resolved", "fleet.entitlement.crossed", "session.stuck_pattern.crossed", "session.category.merged", "auth.denial.burst", "email.delivery.burst", "d1.replica_reads.alert", "ops.alert", "user.created", "user.deleted", "user.guest_claimed", "user.email_verification.failed", "user.email_verification.stalled", "user.email_outbound.paused", or "email.system-message.sent".',
+					'Optional exact event topic filter such as "email.message.received", "repo.pushed", "run.error.recorded", "integration.auth.failed", "integration.auth.succeeded", "mcp.server.disconnected", "community.fork.upstream_updated", "follow.published", "follow.pushed", "credential.rotated", "package.updated", "membership.created", "platform.feedback.submitted", "community.activity.recorded", "community.listing.published", "status.incident.opened", "fleet.package_owner_error_spike", "fleet.users_affected.elevated", "fleet.users_affected.resolved", "fleet.entitlement.crossed", "session.stuck_pattern.crossed", "session.category.merged", "auth.denial.burst", "auth.login_failure.burst", "email.delivery.burst", "d1.replica_reads.alert", "ops.alert", "user.created", "user.deleted", "user.guest_claimed", "user.email_verification.failed", "user.email_verification.stalled", "user.email_outbound.paused", or "email.system-message.sent".',
 				),
 		}),
 		outputSchema: z.object({

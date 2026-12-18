@@ -37,6 +37,7 @@ setup, see [Subscriptions and events](./package-subscriptions.md).
   [stalled verification](https://kody.codes/docs/admin-events#user.email_verification.stalled-admins),
   [outbound pause](https://kody.codes/docs/admin-events#user.email_outbound.paused-admins),
   [auth denials](https://kody.codes/docs/admin-events#auth.denial.burst-admins),
+  [password login failures](https://kody.codes/docs/admin-events#auth.login_failure.burst-admins),
   [email delivery](https://kody.codes/docs/admin-events#email.delivery.burst-admins).
 
 ## Delivery and permissions
@@ -621,8 +622,10 @@ type UserEmailOutboundPausedEvent = {
 ## `auth.denial.burst` (admins)
 
 An hourly check alerts at 50 MCP token rejections or capability denials in the
-last hour, with six-hour cooldown. Use `insights_url` and audit rows for triage.
-The topic omits identities, request data, and capability names, and gives no
+last 60 minutes, with a six-hour cooldown. Use `insights_url` and audit rows for
+triage. The topic sends metadata only: counts, reason labels, and aggregates
+computed from hashed sources and accounts. It never sends the hashes themselves,
+identities, client IDs, emails, request data, or capability names, and gives no
 authority to suspend an account. Best-effort; no Queue or DLQ.
 [Payload builder](../../packages/worker/src/app/auth-denial-subscription-event.ts).
 
@@ -634,8 +637,41 @@ type AuthDenialBurstEvent = {
 	window_minutes: number
 	insights_url: string
 	observed_at: string
+	distinct_sources?: number
+	distinct_accounts?: number
+	distinct_clients?: number
+	reasons?: Array<{ action: string; reason: string | null; count: number }>
+	top_reason?: string | null
+	max_source_count?: number
+	top3_source_share?: number
+	single_hit_sources?: number
+	null_ip_count?: number
+	pattern?: 'one_source' | 'many_one_offs' | 'few_repeating'
 }
 ```
+
+The five most frequent action and reason pairs are reported, with `top_reason`
+from the first pair. Counts of distinct sources and accounts exclude missing
+hashes. Missing IPs form one bucket for the largest-source count and the
+top-three share (a fraction from 0 to 1), and are reported separately in
+`null_ip_count`. `single_hit_sources` counts known sources with at most two
+denials. The pattern is `one_source` if one bucket accounts for at least half of
+all denials, `many_one_offs` if the number of distinct known sources is at least
+half the denial count, and `few_repeating` otherwise.
+
+The check stays quiet without starting the cooldown when the total is under 200,
+at least 90% are unidentified grants (including their sub-causes), every other
+reason has fewer than 10 denials, no source bucket exceeds 10 per hour or 5 in a
+five-minute bucket, and no known client exceeds 10 per hour.
+
+## `auth.login_failure.burst` (admins)
+
+An hourly check alerts at 50 failed password logins in the last 60 minutes. It
+has its own six-hour cooldown and no suppression based on denial reasons. It
+sends the same base fields as `auth.denial.burst`, plus `distinct_sources`,
+`distinct_accounts`, `max_source_count`, and `top3_source_share`. It uses the
+same source-bucket rules and sends no identities, hash values, client IDs,
+emails, or request data. Best-effort; no Queue or DLQ.
 
 ## `d1.replica_reads.alert` (admins)
 
