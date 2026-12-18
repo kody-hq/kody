@@ -1,9 +1,9 @@
 {
-	"commit": "c8e4fee3fea200fa82dd2c0feff988254806269b",
+	"commit": "23d87a6cb57f69b331a6f8e8b959f9831578c8f1",
 	"versions": {
-		"platform": "50ee3246-f724-4a84-a132-0d29ffc299d2",
-		"runtime": "13dd0a94-fd5f-48d2-ab78-6689445b1c6f",
-		"origin": "fbf2f6d9-1d88-402c-b8f5-2893916c1a3b"
+		"platform": "041ecb9d-baa4-446b-b5f2-cb1bf706fe0b",
+		"runtime": "4d9bfea8-d841-4d35-b487-b01b8c10ab9b",
+		"origin": "27e64b74-e992-4bbc-b205-477b06b6d716"
 	},
 	"migrationHead": {
 		"packages/worker/migrations": "16ca3450a56a09a46612b80bae706688ac125ac8:0473-attribution-reconciliation.sql",
