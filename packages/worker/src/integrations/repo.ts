@@ -350,8 +350,28 @@ export async function findOauthAppByAppTuple(input: {
 	tokenExchangeStyle: UserOauthAppRow['token_exchange_style']
 	scopeSeparator: string | null
 	extraAuthorizeParamsJson: string
-	authFailureDetectionJson: string | null
+	authFailureDetectionJson?: string | null
 }): Promise<UserOauthApp | null> {
+	const matchAuthFailure = input.authFailureDetectionJson !== undefined
+	const authFailureClause = matchAuthFailure
+		? '\n\t\t\t\tAND auth_failure_detection_json IS ?'
+		: ''
+	const bindings = [
+		input.userId,
+		input.clientId,
+		input.tokenUrl,
+		input.authorizeUrl,
+		input.deviceAuthorizationUrl,
+		input.apiBaseUrl,
+		input.flow,
+		input.usePkce,
+		resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
+		resolveTokenExchangeStyle(input),
+		input.scopeSeparator,
+		input.extraAuthorizeParamsJson,
+		...(matchAuthFailure ? [input.authFailureDetectionJson] : []),
+		input.preferredSlug ?? null,
+	]
 	const row = await input.db
 		.prepare(
 			`SELECT ${appSelectColumns}
@@ -366,27 +386,11 @@ export async function findOauthAppByAppTuple(input: {
 				AND use_pkce IS ?
 				AND COALESCE(token_exchange_style, ?) = ?
 				AND scope_separator IS ?
-				AND extra_authorize_params_json = ?
-				AND auth_failure_detection_json IS ?${andLiveDeletedAtSql()}
+				AND extra_authorize_params_json = ?${authFailureClause}${andLiveDeletedAtSql()}
 			ORDER BY slug IS ? DESC
 			LIMIT 1`,
 		)
-		.bind(
-			input.userId,
-			input.clientId,
-			input.tokenUrl,
-			input.authorizeUrl,
-			input.deviceAuthorizationUrl,
-			input.apiBaseUrl,
-			input.flow,
-			input.usePkce,
-			resolveTokenExchangeStyle({ tokenUrl: input.tokenUrl }),
-			resolveTokenExchangeStyle(input),
-			input.scopeSeparator,
-			input.extraAuthorizeParamsJson,
-			input.authFailureDetectionJson,
-			input.preferredSlug ?? null,
-		)
+		.bind(...bindings)
 		.first<UserOauthAppRow>()
 	return row ? mapOauthAppRow(row) : null
 }

@@ -559,6 +559,22 @@ test('integrationSave, integrationGet, and integrationList persist and clear aut
 	expect(websiteSaved.slug).toBe('spotify')
 	expect(websiteSaved.authFailureDetection).toEqual(rule)
 
+	// Website save omitting both appSlug and authFailureDetection still reuses the existing app.
+	const websiteReused = await upsertOauthAppWithoutConnection({
+		env,
+		userId: 'user-rule',
+		config: {
+			name: 'spotify-work',
+			tokenUrl: spotifyBase.tokenUrl,
+			apiBaseUrl: spotifyBase.apiBaseUrl,
+			flow: spotifyBase.flow,
+			clientId: spotifyBase.clientId,
+			authorization: spotifyBase.authorization,
+		},
+	})
+	expect(websiteReused.slug).toBe('spotify')
+	expect(websiteReused.authFailureDetection).toEqual(rule)
+
 	// Explicit null clears the rule.
 	const cleared = await integrationSaveCapability.handler(
 		{ name: 'spotify', authFailureDetection: null },

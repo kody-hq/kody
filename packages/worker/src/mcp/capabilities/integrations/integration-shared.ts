@@ -230,9 +230,10 @@ function normalizeIntegrationConfigFields(
 	const authorization = value.authorization
 		? normalizeIntegrationAuthorization(value.authorization)
 		: null
-	const authFailureDetection = normalizeAuthFailureDetectionRule(
-		value.authFailureDetection,
-	)
+	const authFailureDetection =
+		value.authFailureDetection === undefined
+			? undefined
+			: normalizeAuthFailureDetectionRule(value.authFailureDetection)
 	const tokenExchangeStyle = value.tokenExchangeStyle ?? null
 	const deviceAuthorizationUrl = value.deviceAuthorizationUrl?.trim() || null
 	// Store usePkce only when it differs from the flow default so existing
@@ -254,7 +255,7 @@ function normalizeIntegrationConfigFields(
 		...(tokenExchangeStyle ? { tokenExchangeStyle } : {}),
 		...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
 		...(authorization ? { authorization } : {}),
-		...(authFailureDetection ? { authFailureDetection } : {}),
+		...(authFailureDetection !== undefined ? { authFailureDetection } : {}),
 		...(value.usageMode === 'packages'
 			? {
 					usageMode: 'packages' as const,

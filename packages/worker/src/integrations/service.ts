@@ -160,7 +160,9 @@ function toIntegrationConfig(
 		tokenExchangeStyle: app.tokenExchangeStyle,
 		deviceAuthorizationUrl: app.deviceAuthorizationUrl,
 		authorization,
-		authFailureDetection: app.authFailureDetection,
+		...(app.authFailureDetection
+			? { authFailureDetection: app.authFailureDetection }
+			: {}),
 		...usageFields(connection),
 	})
 }
@@ -195,7 +197,9 @@ function toPlatformIntegrationConfig(
 			tokenExchangeStyle: app.tokenExchangeStyle,
 			deviceAuthorizationUrl: app.deviceAuthorizationUrl,
 			authorization,
-			authFailureDetection: app.authFailureDetection,
+			...(app.authFailureDetection
+				? { authFailureDetection: app.authFailureDetection }
+				: {}),
 			...usageFields(connection),
 		}),
 		platform: true,
@@ -1364,7 +1368,9 @@ function oauthAppWriteConfigFromIntegration(
 			? { deviceAuthorizationUrl: config.deviceAuthorizationUrl }
 			: {}),
 		...(config.authorization ? { authorization: config.authorization } : {}),
-		authFailureDetection: config.authFailureDetection ?? null,
+		...(config.authFailureDetection !== undefined
+			? { authFailureDetection: config.authFailureDetection }
+			: {}),
 	}
 }
 
@@ -1503,7 +1509,10 @@ async function findOauthAppMatchingConfig(input: {
 		tokenExchangeStyle: appTupleFields.token_exchange_style,
 		scopeSeparator: appTupleFields.scope_separator,
 		extraAuthorizeParamsJson: appTupleFields.extra_authorize_params_json,
-		authFailureDetectionJson: appTupleFields.auth_failure_detection_json,
+		authFailureDetectionJson:
+			input.config.authFailureDetection === undefined
+				? undefined
+				: appTupleFields.auth_failure_detection_json,
 	})
 }
 
