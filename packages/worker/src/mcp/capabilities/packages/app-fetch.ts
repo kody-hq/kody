@@ -206,8 +206,10 @@ export function encodeAppFetchBody(
 	bytes: Uint8Array,
 	options?: { maxBase64SourceBytes?: number },
 ) {
-	const textual = isTextualResponse(response)
-	if (textual === true || textual === null) {
+	if (
+		isTextualResponse(response) === true ||
+		!response.headers.has('Content-Type')
+	) {
 		const text = decodeUtf8Body(bytes)
 		if (text !== null) {
 			return { body: text, encoding: 'text' as const, base64Truncated: false }

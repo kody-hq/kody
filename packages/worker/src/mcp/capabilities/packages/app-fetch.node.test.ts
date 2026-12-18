@@ -522,3 +522,18 @@ test('appFetch truncates binary bodies to the base64 source cap at default max_b
 		payload,
 	)
 })
+
+test('appFetch encodes responses with an explicitly empty Content-Type as base64', async () => {
+	allowVisit()
+	mockModule.servePackageAppRequest.mockResolvedValueOnce(
+		new Response('hello world', {
+			status: 200,
+			headers: { 'Content-Type': '' },
+		}),
+	)
+	const result = await fetchApp({ app: '@acme/demo-app', path: '/empty-ct' })
+	expect(result.body_encoding).toBe('base64')
+	expect(Buffer.from(result.body, 'base64').toString('utf8')).toBe(
+		'hello world',
+	)
+})
