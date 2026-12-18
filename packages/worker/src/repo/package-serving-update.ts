@@ -139,6 +139,27 @@ export class PackageServingUpdateQueue {
 		return await next
 	}
 
+	private async rescheduleOrExhaust(
+		storage: PackageServingJobSyncStorage,
+		pending: PendingServingJobSync,
+		error: unknown,
+	) {
+		const nextAttempt = pending.attempts + 1
+		if (nextAttempt < servingJobSyncRetryDelaysMs.length) {
+			const delay = servingJobSyncRetryDelaysMs[nextAttempt]!
+			const scheduledAt = this.now() + delay
+			await storage.put(pendingServingJobSyncStorageKey, {
+				...pending,
+				attempts: nextAttempt,
+				scheduledAt,
+			})
+			await storage.setAlarm(scheduledAt)
+		} else {
+			await storage.delete(pendingServingJobSyncStorageKey)
+			reportHandledError('serving-job-sync-recovery-exhausted', error)
+		}
+	}
+
 	/**
 	 * Finish a post-advance job sync that failed after the serving pointer moved,
 	 * scheduled via Durable Object alarm so recovery does not depend on any UI
@@ -162,23 +183,19 @@ export class PackageServingUpdateQueue {
 					commit: pending.commit,
 					actor: pending.actor,
 				})
-				await storage.delete(pendingServingJobSyncStorageKey)
-				return recovered
-			} catch (error) {
-				const nextAttempt = pending.attempts + 1
-				if (nextAttempt < servingJobSyncRetryDelaysMs.length) {
-					const delay = servingJobSyncRetryDelaysMs[nextAttempt]!
-					const scheduledAt = this.now() + delay
-					await storage.put(pendingServingJobSyncStorageKey, {
-						...pending,
-						attempts: nextAttempt,
-						scheduledAt,
-					})
-					await storage.setAlarm(scheduledAt)
-				} else {
+				if (!recovered) {
 					await storage.delete(pendingServingJobSyncStorageKey)
-					reportHandledError('serving-job-sync-recovery-exhausted', error)
+					return null
 				}
+				return { pending, recovered }
+			} catch (error) {
+				console.warn('serving-job-sync-recovery-retry', {
+					sourceId: pending.sourceId,
+					commit: pending.commit,
+					attempt: pending.attempts + 1,
+					error,
+				})
+				await this.rescheduleOrExhaust(storage, pending, error)
 				return null
 			}
 		})
@@ -187,16 +204,67 @@ export class PackageServingUpdateQueue {
 			// The caller awaits `next` below; any retry error is already handled inside.
 			() => {},
 		)
-		const recovered = await next
-		if (recovered) {
+		const outcome = await next
+		if (!outcome) return false
+		const { pending, recovered } = outcome
+		try {
 			const { settleServingCommitProjection } =
 				await import('#worker/package-capabilities/serving-commit-advance.ts')
 			await settleServingCommitProjection(
-				{ env, sourceId: recovered.sourceId, userId: recovered.userId },
+				{
+					env,
+					sourceId: recovered.sourceId,
+					userId: recovered.userId,
+					actor: pending.actor,
+				},
 				recovered.packageId,
 			)
-			return true
+		} catch (error) {
+			console.warn('serving-job-sync-projection-settle-retry', {
+				sourceId: recovered.sourceId,
+				packageId: recovered.packageId,
+				commit: pending.commit,
+				attempt: pending.attempts + 1,
+				error,
+			})
+			const reschedule = this.tail.then(async () => {
+				const current = await storage.get<PendingServingJobSync>(
+					pendingServingJobSyncStorageKey,
+				)
+				if (
+					current &&
+					current.commit === pending.commit &&
+					current.scheduledAt === pending.scheduledAt
+				) {
+					await this.rescheduleOrExhaust(storage, current, error)
+				}
+			})
+			this.tail = reschedule.then(
+				() => {},
+				// The caller awaits `reschedule` below.
+				() => {},
+			)
+			await reschedule
+			return false
 		}
-		return false
+		const finalize = this.tail.then(async () => {
+			const current = await storage.get<PendingServingJobSync>(
+				pendingServingJobSyncStorageKey,
+			)
+			if (
+				current &&
+				current.commit === pending.commit &&
+				current.scheduledAt === pending.scheduledAt
+			) {
+				await storage.delete(pendingServingJobSyncStorageKey)
+			}
+		})
+		this.tail = finalize.then(
+			() => {},
+			// The caller awaits `finalize` below.
+			() => {},
+		)
+		await finalize
+		return true
 	}
 }

@@ -366,15 +366,54 @@ export async function getServedPackageCapabilityApproval(
 
 /**
  * Insert an approval for `row.published_commit` only while that commit is
- * still the source's published commit and has no current matching approval. Batched with
- * the serving-pointer advance so both land together or neither does.
+ * still the source's published commit and the observed latest approval row
+ * (`expectedLatestId`) has not changed. Batched with the serving-pointer
+ * advance so both land together or neither does.
  */
 export function prepareCarriedForwardPackageCapabilityApproval(
 	db: D1Database,
 	row: Omit<PackageCapabilityApprovalRow, 'created_at'> & {
 		source_id: string
 	},
+	expectedLatestId: string | null = null,
 ): D1PreparedStatement {
+	if (expectedLatestId === null) {
+		return db
+			.prepare(
+				`INSERT INTO package_capability_approvals (
+					id, package_id, owner_user_id, published_commit, fingerprint,
+					capability_set_json, dependency_snapshot_json,
+					approved_by_user_id, approved_at, created_at
+				)
+				SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				WHERE EXISTS (
+					SELECT 1 FROM entity_sources
+					WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM package_capability_approvals
+					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+				)`,
+			)
+			.bind(
+				row.id,
+				row.package_id,
+				row.owner_user_id,
+				row.published_commit,
+				row.fingerprint,
+				row.capability_set_json,
+				row.dependency_snapshot_json,
+				row.approved_by_user_id,
+				row.approved_at,
+				row.approved_at,
+				row.source_id,
+				row.owner_user_id,
+				row.published_commit,
+				row.package_id,
+				row.owner_user_id,
+				row.published_commit,
+			)
+	}
 	return db
 		.prepare(
 			`INSERT INTO package_capability_approvals (
@@ -387,17 +426,11 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 				SELECT 1 FROM entity_sources
 				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 			)
-			AND NOT EXISTS (
-				SELECT 1 FROM (
-					SELECT fingerprint, capability_set_json, dependency_snapshot_json
-					FROM package_capability_approvals
-					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-					ORDER BY approved_at DESC LIMIT 1
-				) AS latest
-				WHERE latest.fingerprint = ?
-					AND latest.capability_set_json = ?
-					AND latest.dependency_snapshot_json = ?
-			)`,
+			AND (
+				SELECT id FROM package_capability_approvals
+				WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
+				ORDER BY approved_at DESC, rowid DESC LIMIT 1
+			) = ?`,
 		)
 		.bind(
 			row.id,
@@ -416,9 +449,7 @@ export function prepareCarriedForwardPackageCapabilityApproval(
 			row.package_id,
 			row.owner_user_id,
 			row.published_commit,
-			row.fingerprint,
-			row.capability_set_json,
-			row.dependency_snapshot_json,
+			expectedLatestId,
 		)
 }
 

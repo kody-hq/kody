@@ -128,10 +128,27 @@ export async function recoverServingCommitJobSync(
 }
 
 export async function settleServingCommitProjection(
-	input: { env: Env; sourceId: string; userId: OwnerId },
+	input: {
+		env: Env
+		sourceId: string
+		userId: OwnerId
+		actor?: ServingAdvanceActor
+	},
 	packageId: string,
 ) {
-	await settleProjection(input, packageId)
+	const { refreshSavedPackageProjection } =
+		await import('#worker/package-registry/service.ts')
+	await refreshSavedPackageProjection({
+		env: input.env,
+		baseUrl: getAppBaseUrl({ env: input.env }),
+		userId: input.userId,
+		actorUserId: input.actor?.userId,
+		actorCredential: input.actor?.credential ?? null,
+		packageId,
+		sourceId: input.sourceId,
+		rebuildArtifacts: false,
+		audit: null,
+	})
 }
 
 async function refreshServingApprovalPinIfStale(input: ServingAdvanceInput) {
@@ -574,18 +591,22 @@ async function decideServingAdvance(input: {
 			...advance,
 			carriedApprovedBy: approvedByUserId,
 			carriedAllowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
-			carryForward: prepareCarriedForwardPackageCapabilityApproval(db, {
-				id: crypto.randomUUID(),
-				package_id: savedPackage.id,
-				owner_user_id: savedPackage.userId,
-				source_id: source.id,
-				published_commit: input.commit,
-				fingerprint: computed.capabilitySet.fingerprint,
-				capability_set_json: expectedCapabilitySetJson,
-				dependency_snapshot_json: expectedDependencySnapshotJson,
-				approved_by_user_id: approvedByUserId,
-				approved_at: new Date().toISOString(),
-			}),
+			carryForward: prepareCarriedForwardPackageCapabilityApproval(
+				db,
+				{
+					id: crypto.randomUUID(),
+					package_id: savedPackage.id,
+					owner_user_id: savedPackage.userId,
+					source_id: source.id,
+					published_commit: input.commit,
+					fingerprint: computed.capabilitySet.fingerprint,
+					capability_set_json: expectedCapabilitySetJson,
+					dependency_snapshot_json: expectedDependencySnapshotJson,
+					approved_by_user_id: approvedByUserId,
+					approved_at: new Date().toISOString(),
+				},
+				latest?.id ?? null,
+			),
 		}
 	} catch (error) {
 		// Everyone keeps the approved commit they run now; the owner can
