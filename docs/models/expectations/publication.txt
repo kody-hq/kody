@@ -72,3 +72,8 @@ publish-pointer PublishSeal SealBeforeProjection Invariant NoStaleProjection
 codemod-page RevertChoice RevertChoice
 codemod-page RevertChoice IgnoreExclusion Invariant RespectExclusion
 codemod-page RevertChoice ReplaceReverted Invariant KeepEarlierItem
+desktop-runner RunnerAction RunnerAction
+desktop-runner RunnerAction UseLocalProbe Invariant RightMode
+desktop-runner RunnerAction RetargetAction Invariant RightRegistration
+desktop-runner RunnerAction RestartAfterSwitch Invariant RightRegistration
+desktop-runner RunnerAction ReuseStoppedMode Invariant RightMode

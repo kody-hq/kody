@@ -13,7 +13,7 @@ import {
 } from '#universal/youtube-watch.ts'
 import { withAgentYoutubeVideoIds } from '#universal/with-agents.ts'
 import { listBlogPosts } from '#worker/blog/catalog.ts'
-import { guides } from '#worker/guides/catalog.ts'
+import { importGuideCatalog } from '#worker/guide-catalog-modules.ts'
 
 export async function resolveYoutubeWatchAllowedVideoIds(input: {
 	env: Env
@@ -32,7 +32,7 @@ export async function resolveYoutubeWatchAllowedVideoIds(input: {
 		input.env.YOUTUBE_ALLOWED_VIDEO_IDS,
 	)
 	const loadPlaylists = input.loadPlaylists !== false
-	const [playlistVideoIds, heroVideos] = await Promise.all([
+	const [playlistVideoIds, heroVideos, docVideoIds] = await Promise.all([
 		loadPlaylists
 			? loadPlaylistVideoIds({
 					playlistIds,
@@ -45,13 +45,14 @@ export async function resolveYoutubeWatchAllowedVideoIds(input: {
 					playlistId: landingHeroSourcePlaylistId,
 				})
 			: Promise.resolve([]),
+		bundledDocWatchVideoIds(),
 	])
 	return mergeYoutubeWatchAllowlist({
 		playlistVideoIds,
 		extraVideoIds: [
 			...extraVideoIds,
 			youtubeWatchSampleVideoId,
-			...bundledDocWatchVideoIds(),
+			...docVideoIds,
 			...withAgentYoutubeVideoIds(),
 			...heroVideos.map((video) => video.videoId),
 		],
@@ -64,7 +65,8 @@ export async function resolveYoutubeWatchAllowedVideoIds(input: {
  * Unlisted films are often missing from the public playlist Atom feed, and
  * the thumb proxy 404s without an allowlist hit.
  */
-export function bundledDocWatchVideoIds(): Array<string> {
+export async function bundledDocWatchVideoIds(): Promise<Array<string>> {
+	const { guides } = await importGuideCatalog()
 	const ids: Array<string> = []
 	for (const { body } of [...guides, ...listBlogPosts()]) {
 		for (const embed of listDocWatchEmbeds(body)) {

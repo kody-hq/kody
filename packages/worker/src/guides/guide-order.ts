@@ -1,10 +1,14 @@
-import { listDocsNavSlugs, unadvertisedDocSlugs } from '#universal/docs-nav.ts'
+import {
+	isReservedDocsIndexSlug,
+	listDocsNavSlugs,
+	unadvertisedDocSlugs,
+} from '#universal/docs-nav.ts'
 
 /**
  * Single source of truth for guide ordering: the `/docs` reading order from
  * `#universal/docs-nav.ts`, followed by the unadvertised docs. Both
- * `#worker/guides/catalog.ts` (web catalog, `codingGuideGet` schema
- * description) and `tools/build-guide-catalog-modules.ts` (generated
+ * `#worker/guides/catalog.ts` (authored reference) and
+ * `tools/build-guide-catalog-modules.ts` (generated
  * metadata/full-catalog modules) sort their parsed guides through
  * `sortGuidesByAuthoredOrder` below, so the order can never silently drift
  * between the two.
@@ -30,6 +34,13 @@ const guideOrder: ReadonlyArray<string> = [
 export function sortGuidesByAuthoredOrder<T extends { slug: string }>(
 	guides: ReadonlyArray<T>,
 ): ReadonlyArray<T> {
+	for (const guide of guides) {
+		if (isReservedDocsIndexSlug(guide.slug)) {
+			throw new Error(
+				`Guide slug "${guide.slug}" is reserved for a /docs index route.`,
+			)
+		}
+	}
 	const orderIndexBySlug = new Map(
 		guideOrder.map((slug, index) => [slug, index]),
 	)

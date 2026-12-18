@@ -846,7 +846,7 @@ export function buildAccessRoster(input: {
 	}
 }
 
-export function canOptIntoContext(
+function canOptIntoContext(
 	context: Pick<
 		ExecutionContextListItem,
 		'isOperator' | 'optedIn' | 'canOptIn' | 'status' | 'myPermissions'

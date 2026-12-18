@@ -159,14 +159,14 @@ class DesktopExecution {
 	// runner lock holder, stored registrations, and auto-update. The app and
 	// the CLI share one runner per machine, so the app adopts what is there.
 	async readMachine(force = false) {
-		if (!this.supported) return null
+		if (!this.supported) return
 		const { ecid } = this.read()
 		if (
 			!force &&
 			this.machineReadFor === ecid &&
 			this.machineReadAt > Date.now() - 10_000
 		)
-			return this.machine
+			return
 		const readId = ++this.machineReadId
 		let machine
 		try {
@@ -187,7 +187,15 @@ class DesktopExecution {
 			this.machineReadFor = ecid
 			this.machineReadAt = Date.now()
 		}
-		return machine
+	}
+	// A poll can complete after this command's probe was issued but before
+	// the command acts. Use the newest completed view for this registration.
+	currentMachine(ecid) {
+		if (this.read().ecid !== ecid || this.machineReadFor !== ecid)
+			throw new Error(
+				'The machine registration changed. Refresh and try again.',
+			)
+		return this.machine
 	}
 	view(machine = this.machine) {
 		return runnerView({
@@ -197,7 +205,8 @@ class DesktopExecution {
 		})
 	}
 	async startRunner(ecid) {
-		const view = this.view(await this.readMachine(true))
+		await this.readMachine(true)
+		const view = this.view(this.currentMachine(ecid))
 		if (view.mode === 'service' && view.canStart)
 			await this.runner.command([
 				'daemon',
@@ -210,17 +219,20 @@ class DesktopExecution {
 		await this.readMachine(true)
 	}
 	async stopRunner(ecid) {
-		const view = this.view(await this.readMachine(true))
+		await this.readMachine(true)
+		const view = this.view(this.currentMachine(ecid))
 		if (view.mode === 'desktop') await this.runner.stop()
 		else if (view.canStop)
 			await this.runner.command(['daemon', 'stop', '--context', ecid, '--json'])
 		await this.readMachine(true)
 	}
 	async restartRunner(ecid) {
-		const view = this.view(await this.readMachine(true))
+		await this.readMachine(true)
+		const view = this.view(this.currentMachine(ecid))
 		if (view.mode === 'desktop') {
 			await this.runner.stop()
-			await this.runner.start(ecid)
+			// Stopping can yield to a registration change or a CLI service start.
+			return this.startRunner(ecid)
 		} else if (view.mode === 'service' && view.canRestart)
 			await this.runner.command(['daemon', 'restart', '--context', ecid])
 		else if (view.mode === 'external')
@@ -410,7 +422,7 @@ class DesktopExecution {
 				this.operationActor.send({ type: 'START_OPERATION', command })
 				try {
 					await this.readMachine(true)
-					if (this.machineReadFor !== state.ecid || !this.view().canStop)
+					if (!this.view(this.currentMachine(state.ecid)).canStop)
 						throw new Error('Start the runner before completing setup.')
 				} finally {
 					this.finishOperation()
@@ -548,9 +560,10 @@ class DesktopExecution {
 					)
 				await this.identity(viewer)
 				let next = this.read()
+				if (!next.ecid) await this.readMachine(true)
 				const existing = next.ecid
 					? null
-					: existingRegistration(await this.readMachine(true))
+					: existingRegistration(this.currentMachine(next.ecid))
 				if (existing) {
 					// The kody CLI already registered this machine: reuse it (after the
 					// same server-side ownership check as legacy setups), never a second.

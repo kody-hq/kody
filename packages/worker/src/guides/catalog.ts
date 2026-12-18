@@ -4,13 +4,6 @@ import {
 	rewriteRelativeGuideLinks,
 	type GuideSourceDir,
 } from './rewrite-relative-links.ts'
-import {
-	docsIntroSlug,
-	docsNav,
-	isReservedDocsIndexSlug,
-	visibleDocsNav,
-	type DocsNavSection,
-} from '#universal/docs-nav.ts'
 import accountSecretSetup from '../../../../docs/guides/account-secret-setup.md'
 import ciOidc from '../../../../docs/guides/ci-oidc.md'
 import adminEvents from '../../../../docs/guides/admin-events.md'
@@ -85,10 +78,9 @@ import onboarding from '../../../../docs/guides/onboarding.md'
 import portability from '../../../../docs/guides/portability.md'
 
 /**
- * Static doc sources. The canonical markdown lives in `docs/guides/` (also
- * readable on GitHub); this catalog bundles it so the MCP `guide:{id}`
- * search entity, the `/docs` web pages, and the raw `text/markdown`
- * responses all serve exactly the same deployed content. When adding a doc,
+ * Source catalog for the link checker and parity tests. Keep this out of
+ * Worker imports so the origin ships only the generated guide bodies shared
+ * by web-catalog.ts and MCP. When adding a doc,
  * drop a `.md` file with the frontmatter contract (see
  * `parse-frontmatter.ts`) under `docs/guides/`, add one import + entry
  * here, and place it in `#universal/docs-nav.ts`. Slug = filename minus
@@ -179,11 +171,6 @@ function buildCatalog(): ReadonlyArray<Guide> {
 			throw new Error(`Duplicate guide id "${guide.id}".`)
 		}
 		ids.add(guide.id)
-		if (isReservedDocsIndexSlug(guide.slug)) {
-			throw new Error(
-				`Guide slug "${guide.slug}" is reserved for a /docs index route.`,
-			)
-		}
 	}
 	// Authored bodies keep GitHub-relative links; the bundled copies rewrite
 	// them so every serving surface gets resolvable targets.
@@ -218,94 +205,4 @@ export function getGuideBySlug(slug: string): Guide | null {
 
 export function getGuideById(id: string): Guide | null {
 	return guidesById.get(id) ?? null
-}
-
-/** The introduction article rendered at `/docs`. */
-export function getIntroGuide(): Guide {
-	const intro = guidesBySlug.get(docsIntroSlug)
-	if (!intro) {
-		throw new Error(`Missing introduction doc "${docsIntroSlug}".`)
-	}
-	return intro
-}
-
-type ListGuidesOptions = {
-	/** When true, include admin-only docs. Default is public docs only. */
-	includeAdmin?: boolean
-}
-
-function guideIsAdvertised(guide: Guide, includeAdmin: boolean): boolean {
-	if (guide.unadvertised) return false
-	if (guide.adminOnly && !includeAdmin) return false
-	return true
-}
-
-/**
- * Advertised provider (connection) docs, alphabetically by provider name —
- * the order `/docs/connect` renders.
- */
-export function listProviderGuides(): ReadonlyArray<Guide> {
-	return guides
-		.filter((guide) => !guide.unadvertised && guide.category === 'provider')
-		.toSorted((a, b) => (a.provider ?? '').localeCompare(b.provider ?? ''))
-}
-
-/**
- * Every advertised doc in reading order (sidebar order: platform sections,
- * then providers, then help). Used by sitemap, `llms.txt`, and surfaces that
- * need every advertised doc. Admin-only docs stay out unless `includeAdmin`.
- */
-export function listGuides(options?: ListGuidesOptions): ReadonlyArray<Guide> {
-	const includeAdmin = options?.includeAdmin === true
-	return guides.filter((guide) => guideIsAdvertised(guide, includeAdmin))
-}
-
-export type GuidesBySection = {
-	section: DocsNavSection
-	guides: ReadonlyArray<Guide>
-}
-
-/** Advertised docs grouped by docs-nav section, in reading order. */
-export function listGuidesBySection(
-	options?: ListGuidesOptions,
-): ReadonlyArray<GuidesBySection> {
-	const includeAdmin = options?.includeAdmin === true
-	return visibleDocsNav(includeAdmin).map((section) => ({
-		section,
-		guides: section.items
-			.map((item) => guidesBySlug.get(item.slug))
-			.filter((guide): guide is Guide =>
-				Boolean(guide && guideIsAdvertised(guide, includeAdmin)),
-			),
-	}))
-}
-
-/** Index / API summary shape (no markdown body). */
-export type GuideSummary = {
-	slug: string
-	id: string
-	title: string
-	summary: string
-	category: Guide['category']
-	audience: Guide['audience']
-	section: string | null
-	provider: string | null
-	lastVerified: string | null
-}
-
-export function toGuideSummary(guide: Guide): GuideSummary {
-	const section = docsNav.find((candidate) =>
-		candidate.items.some((item) => item.slug === guide.slug),
-	)
-	return {
-		slug: guide.slug,
-		id: guide.id,
-		title: guide.title,
-		summary: guide.summary,
-		category: guide.category,
-		audience: guide.audience,
-		section: section?.id ?? null,
-		provider: guide.provider,
-		lastVerified: guide.lastVerified,
-	}
 }

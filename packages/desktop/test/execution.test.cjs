@@ -495,6 +495,81 @@ test('completion rechecks an externally stopped service despite a cached running
 	assert.equal(f.execution.busy, false)
 })
 
+function holdFirstStatus(f) {
+	const started = Promise.withResolvers()
+	const response = Promise.withResolvers()
+	const command = f.runner.command
+	f.runner.command = (args) => {
+		assert.deepEqual(args.slice(0, 2), ['daemon', 'status'])
+		f.runner.command = command
+		started.resolve()
+		return response.promise
+	}
+	return {
+		started: started.promise,
+		release: (machine) => response.resolve(JSON.stringify(machine)),
+	}
+}
+
+for (const action of ['start', 'stop', 'restart']) {
+	test(`a newer poll supplies the runner mode for an overlapping ${action}`, async () => {
+		const f = enabledFixture()
+		const probe = holdFirstStatus(f)
+		const pending = f.execution.request(action)
+		await probe.started
+		f.machine({ installed: true, running: action !== 'start' })
+		await f.execution.request('state')
+		probe.release({ installed: false, runner: null })
+		await pending
+		assert.deepEqual(f.calls, [
+			[
+				'daemon',
+				action,
+				'--context',
+				'ec_test',
+				...(action === 'restart' ? [] : ['--json']),
+			],
+		])
+	})
+	test(`${action} cannot act on a replaced registration`, async () => {
+		const f = enabledFixture()
+		const probe = holdFirstStatus(f)
+		const pending = f.execution.request(action)
+		await probe.started
+		f.execution.write({ ...f.state(), ecid: 'ec_new' })
+		probe.release({ installed: true, running: action !== 'start' })
+		await assert.rejects(pending, /registration changed/)
+		assert.deepEqual(f.calls, [])
+		assert.equal(f.state().ecid, 'ec_new')
+		assert.equal(f.execution.busy, false)
+	})
+}
+
+test('a restart cannot start the old registration after waiting for stop', async () => {
+	const f = enabledFixture()
+	f.runner.daemon = {}
+	const stop = f.runner.stop
+	f.runner.stop = async () => {
+		await stop.call(f.runner)
+		f.execution.write({ ...f.state(), ecid: 'ec_new' })
+	}
+	await assert.rejects(f.execution.request('restart'), /registration changed/)
+	assert.deepEqual(f.calls, [['stop']])
+})
+
+test('a desktop restart yields to a service that took over while stopping', async () => {
+	const f = enabledFixture()
+	f.runner.daemon = {}
+	const stop = f.runner.stop
+	f.runner.stop = async () => {
+		await stop.call(f.runner)
+		f.machine({ installed: true, running: true })
+	}
+	await f.execution.request('restart')
+	assert.deepEqual(f.calls, [['stop']])
+	assert.equal(f.runner.daemon, null)
+})
+
 test('a delayed status poll cannot restart a stopped runner or overwrite the final probe', async () => {
 	const f = enabledFixture()
 	f.runner.daemon = {}

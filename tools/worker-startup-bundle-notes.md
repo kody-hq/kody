@@ -17,6 +17,13 @@ ceiling 37_000_000 (enforced in CI). Measured 35_962_873 bytes across 1,904
 modules after moving Univer, `xlsx`, `pptxgenjs`, `re2js`, `parse5`, and
 `postcss` out of the origin server bundle (`wi_d0078c7aa865421f`).
 
+With publish and file recovery changes, origin measured 37_000_941 bytes across
+1,935 modules in
+[CI](https://github.com/kody-hq/kody/actions/runs/50398549250/job/155495631269).
+The web pages and MCP now share one deferred guide catalog. This removes the
+separate imports of 594_741 bytes of raw markdown. Reserve 250_000 bytes of the
+savings by lowering the total ceiling to 36_750_000.
+
 ## platform
 
 Waiting first-use probes (search, memory, execute, package, job, integration,
