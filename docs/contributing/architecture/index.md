@@ -140,12 +140,14 @@ metadata. See [OAuth integrations](./integrations.md).
 - MCP auth checks: `packages/worker/src/mcp-auth.ts`
 - MCP capability catalog: domain modules under
   `packages/worker/src/mcp/capabilities/*/domain.ts`, merged list in
-  `packages/worker/src/mcp/capabilities/builtin-domains.ts` (registry data from
-  the committed `capability-manifest.generated.mjs`, handlers loaded per domain
+  `packages/worker/src/mcp/capabilities/builtin-domains.ts` (sliced registry
+  data from the committed
+  `packages/worker/src/mcp/capabilities/manifest/{index,admin-index,domain-*}.generated.mjs`
+  modules, per-domain schemas hydrated on demand and handlers loaded per domain
   on first call), built by
   `packages/worker/src/mcp/capabilities/build-capability-registry.ts`, memoized
-  for builtins via `getStaticRegistry()` and resolved per request via
-  `getCapabilityRegistryForContext()` in
+  for builtins via `getStaticCapabilityIndexRegistry()` / `getStaticRegistry()`
+  and resolved per request via `getCapabilityRegistryForContext()` in
   `packages/worker/src/mcp/capabilities/registry.ts` (see
   [`../adding-capabilities.md`](../adding-capabilities.md)).
 - Workflow runtime hub:

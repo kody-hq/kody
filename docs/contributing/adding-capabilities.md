@@ -31,15 +31,20 @@ plus lexical), and its `Capability[]`.
    (`define-domain.ts`) validates matching domains and unique names.
 3. **`builtinDomainModuleLoaders`** (`builtin-domains.ts`) lists default
    domains; order sets registry flattening order.
-4. **`capability-manifest.generated.mjs`** commits metadata, JSON Schemas and
-   types for every builtin. Run `npm run capabilities:manifest` after any
+4. **`mcp/capabilities/manifest/*.generated.mjs`** commits sliced metadata, JSON
+   Schemas and types for every builtin: `index.generated.mjs` (lightweight
+   non-admin metadata and precomputed field names), `admin-index.generated.mjs`
+   (admin metadata), and per-domain `domain-<name>.generated.mjs` detail modules
+   (schemas and type definitions). Run `npm run capabilities:manifest` after any
    builtin change; `capability-manifest.node.test.ts` fails on drift.
-5. **`registry.ts`**: `getStaticRegistry()` memoizes
-   `buildCapabilityRegistry(await loadBuiltinDomains())` per isolate from the
-   manifest, so search, listings, docs and access filtering never evaluate a
-   domain module; each handler loads its module on first call.
-   `getCapabilityRegistryForContext()` merges MCP client servers and applies
-   role, permission and flag filtering.
+5. **`registry.ts`**: `getStaticCapabilityIndexRegistry()` memoizes the
+   lightweight manifest index per isolate (excluding `admin` for non-admin
+   callers), and `getCapabilityRegistryForContext()` uses it when merging MCP
+   client servers and applying role, permission and flag filtering. Per-domain
+   schemas and type definitions hydrate on demand via
+   `loadBuiltinCapabilityDetail()`, and each handler loads its domain module on
+   first call. `getStaticRegistry()` stitches all 22 domain slices when full
+   JSON Schemas for every capability are needed (such as OpenAPI generation).
 
 Extra domains merge via
 `buildCapabilityRegistry([...builtinDomains, ...extraDomains])` (snapshot at

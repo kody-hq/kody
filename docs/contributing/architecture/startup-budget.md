@@ -81,10 +81,14 @@ non-library caller to find which of our modules imported it.
 
 1. **Capability domains load lazily.**
    `packages/worker/src/mcp/capabilities/builtin-domains.ts` loads each
-   `{domain}/domain.ts` through dynamic `import()` and `getStaticRegistry()` is
-   async. The registry itself comes from `capability-manifest.generated.mjs`, an
-   allowlisted additional module, so search and listings evaluate no domain
-   module and dispatch loads the called domain on demand. Both loads use
+   `{domain}/domain.ts` through dynamic `import()` and `getStaticRegistry()` /
+   `getStaticCapabilityIndexRegistry()` are async. The registry itself comes
+   from allowlisted sliced manifest modules under
+   `packages/worker/src/mcp/capabilities/manifest/` (`index.generated.mjs`,
+   `admin-index.generated.mjs`, and per-domain `domain-<name>.generated.mjs`
+   detail slices), so search and listings evaluate no domain module, hydrate
+   only the touched domains' schemas, and dispatch loads the called domain on
+   demand. Both loads use
    [isolate memoization](../../../packages/worker/src/isolate-memo.ts), which
    retries rejected loads and pending loads whose owning request has ended.
    Direct Wrangler/esbuild worker builds keep domain code in the same bundle and
