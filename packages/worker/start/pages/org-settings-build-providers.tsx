@@ -70,6 +70,10 @@ export function OrgSettingsBuildProviders({
 	const [removing, setRemoving] = useState<{
 		target: string
 		priority: number | null
+		/** The approval the owner clicked; null clears the whole app list. */
+		approvalId: string | null
+		/** Rows left in this list after the removal. */
+		remaining: number
 	} | null>(null)
 	const unbind = useMutation(
 		orgDomainMutationOptions(
@@ -137,7 +141,14 @@ export function OrgSettingsBuildProviders({
 										type="button"
 										size="xs"
 										variant="ghost"
-										onClick={() => setRemoving({ target, priority: null })}
+										onClick={() =>
+											setRemoving({
+												target,
+												priority: null,
+												approvalId: null,
+												remaining: 0,
+											})
+										}
 									>
 										Use org default
 									</Button>
@@ -195,6 +206,8 @@ export function OrgSettingsBuildProviders({
 																setRemoving({
 																	target,
 																	priority: binding.priority,
+																	approvalId: binding.approval_id,
+																	remaining: bindings.length - 1,
 																})
 															}
 														>
@@ -238,7 +251,9 @@ export function OrgSettingsBuildProviders({
 				description={
 					removing?.target === orgDefault
 						? 'Apps without their own list stop using it on their next publish.'
-						: 'This app goes back to the org default on its next publish.'
+						: removing && removing.remaining > 0
+							? "The app's other providers stay active, so it keeps ignoring the org default."
+							: 'This app goes back to the org default on its next publish.'
 				}
 			>
 				<DialogActions>
@@ -263,6 +278,7 @@ export function OrgSettingsBuildProviders({
 									orgSlug,
 									targetPackageId: removing.target,
 									priority: removing.priority,
+									approvalId: removing.approvalId,
 								},
 								{
 									onSuccess: (result) => {
@@ -271,7 +287,9 @@ export function OrgSettingsBuildProviders({
 											tone: 'info',
 											text: result.removed
 												? 'Provider removed.'
-												: 'Nothing to remove. It was already gone.',
+												: removing.approvalId
+													? 'That approval changed since this page loaded, so nothing was removed. Check the list and try again.'
+													: 'Nothing to remove. It was already gone.',
 										})
 									},
 									onError: (error) => {
@@ -421,7 +439,11 @@ function AddProviderDialog({
 					<Select
 						value={target}
 						disabled={pending}
-						onChange={(event) => setTarget(event.currentTarget.value)}
+						onChange={(event) => {
+							// Consent covers one scope. A new target needs a fresh checkbox.
+							setTarget(event.currentTarget.value)
+							setApproved(false)
+						}}
 					>
 						<option value={orgDefault}>Org default</option>
 						{apps.map((row) => (
@@ -442,7 +464,10 @@ function AddProviderDialog({
 					<Select
 						value={String(priority)}
 						disabled={pending}
-						onChange={(event) => setPriority(Number(event.currentTarget.value))}
+						onChange={(event) => {
+							setPriority(Number(event.currentTarget.value))
+							setApproved(false)
+						}}
 					>
 						{priorities.map((value) => (
 							<option key={value} value={value}>
@@ -469,7 +494,7 @@ function AddProviderDialog({
 							<dd>
 								{review.canProbe
 									? 'Yes. It exports ./canBuild and can pass on apps it cannot build.'
-									: 'No. Without ./canBuild it only takes the jobs it was built for.'}
+									: 'No. Without ./canBuild it takes every generated-assets job in this list and skips regular bundles. Kody does not check whether it suits a particular app.'}
 							</dd>
 						</dl>
 						<Alert tone="error">
@@ -486,7 +511,12 @@ function AddProviderDialog({
 								data-testid="build-providers-approve"
 								onChange={(event) => setApproved(event.currentTarget.checked)}
 							/>
-							I reviewed this commit and trust it to build these apps.
+							I reviewed this commit and trust it to build{' '}
+							{target === orgDefault
+								? 'every app without its own list'
+								: (view.packages.find((row) => row.id === target)?.name ??
+									'this app')}
+							.
 						</label>
 					</Stack>
 				) : null}

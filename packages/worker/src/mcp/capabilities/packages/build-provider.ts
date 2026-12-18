@@ -143,7 +143,9 @@ export const buildProviderListCapability = defineDomainCapability(
 		async handler(_args, ctx) {
 			const { orgId } = await owner(ctx)
 			return {
-				bindings: await listBuildProviderBindings(ctx.env.APP_DB, orgId),
+				bindings: (await listBuildProviderBindings(ctx.env.APP_DB, orgId)).map(
+					({ approval_id: _approvalId, ...row }) => row,
+				),
 			}
 		},
 	},

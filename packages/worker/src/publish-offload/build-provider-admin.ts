@@ -18,6 +18,13 @@ export const maxBuildProviderPriority = 7
 
 export type BuildProviderBindingView = Omit<BuildBinding, 'approval_id'>
 
+function duplicateProviderError(priority: number | null) {
+	const where = priority === null ? 'another priority' : `priority ${priority}`
+	return new McpCallerError(
+		`This provider is already in the list at ${where}. Bind it at that priority, or remove it first.`,
+	)
+}
+
 type OwnerInput = { env: Env; request: RequestContext | null | undefined }
 
 /**
@@ -44,13 +51,14 @@ export async function requireBuildProviderOwner({ env, request }: OwnerInput) {
 	return { orgId: request.org.id, personId: actor.userId, request }
 }
 
+/** Includes approval_id so a removal can name the exact approval it saw. */
 export async function listBuildProviderBindings(db: D1Database, orgId: string) {
 	const rows = await db
 		.prepare(
-			'SELECT priority,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at FROM build_provider_bindings WHERE org_id=? ORDER BY target_package_id,priority',
+			'SELECT priority,approval_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at FROM build_provider_bindings WHERE org_id=? ORDER BY target_package_id,priority',
 		)
 		.bind(orgId)
-		.all<BuildProviderBindingView>()
+		.all<BuildBinding>()
 	return rows.results
 }
 
@@ -110,10 +118,7 @@ export async function bindBuildProvider(input: {
 		)
 		.bind(input.orgId, targetId, input.providerPackageId, input.priority)
 		.first<{ priority: number }>()
-	if (existing)
-		throw new McpCallerError(
-			`This provider is already in the list at priority ${existing.priority}. Bind it at that priority, or remove it first.`,
-		)
+	if (existing) throw duplicateProviderError(existing.priority)
 	const row = {
 		priority: input.priority,
 		target_package_id: targetId,
@@ -123,35 +128,46 @@ export async function bindBuildProvider(input: {
 		approved_by_user_id: input.personId,
 		approved_at: new Date().toISOString(),
 	}
-	await runAppDbBatchWithOrgAudit({
-		appDb: db,
-		audit: input.audit,
-		statements: [
-			db
-				.prepare(
-					`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at,priority)
- VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`,
-				)
-				.bind(
-					input.orgId,
-					targetId,
-					provider,
-					input.providerPackageId,
-					commit,
-					input.personId,
-					row.approved_at,
-					row.priority,
-				),
-		],
-		event: {
-			orgId: input.orgId,
-			action: 'build_provider.bind',
-			details: {
-				...row,
-				approve_executable_builds: input.approveExecutableBuilds,
+	try {
+		await runAppDbBatchWithOrgAudit({
+			appDb: db,
+			audit: input.audit,
+			statements: [
+				db
+					.prepare(
+						`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at,priority)
+	 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`,
+					)
+					.bind(
+						input.orgId,
+						targetId,
+						provider,
+						input.providerPackageId,
+						commit,
+						input.personId,
+						row.approved_at,
+						row.priority,
+					),
+			],
+			event: {
+				orgId: input.orgId,
+				action: 'build_provider.bind',
+				details: {
+					...row,
+					approve_executable_builds: input.approveExecutableBuilds,
+				},
 			},
-		},
-	})
+		})
+	} catch (error) {
+		// A concurrent bind can slip past the check above; name it instead of leaking SQL.
+		if (
+			error instanceof Error &&
+			error.message.includes('UNIQUE constraint failed') &&
+			error.message.includes('provider_package_id')
+		)
+			throw duplicateProviderError(null)
+		throw error
+	}
 	return row
 }
 
@@ -161,17 +177,27 @@ export async function unbindBuildProvider(input: {
 	orgId: string
 	targetPackageId: string
 	priority: number | null
+	/** Remove only while this approval still holds the slot. */
+	approvalId?: string | null
 }) {
 	const { db, orgId, targetPackageId, priority } = input
+	const approvalId = input.approvalId ?? null
 	const { changed } = await runAppDbBatchWithOrgAudit({
 		appDb: db,
 		audit: input.audit,
 		statements: [
 			db
 				.prepare(
-					'DELETE FROM build_provider_bindings WHERE org_id=? AND target_package_id=? AND (? IS NULL OR priority=?)',
+					'DELETE FROM build_provider_bindings WHERE org_id=? AND target_package_id=? AND (? IS NULL OR priority=?) AND (? IS NULL OR approval_id=?)',
 				)
-				.bind(orgId, targetPackageId, priority, priority),
+				.bind(
+					orgId,
+					targetPackageId,
+					priority,
+					priority,
+					approvalId,
+					approvalId,
+				),
 		],
 		onlyIfChanged: true,
 		event: {

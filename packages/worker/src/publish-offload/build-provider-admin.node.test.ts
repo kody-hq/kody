@@ -191,3 +191,55 @@ test('a provider appears once per list', async () => {
 		bind({ targetPackageId: 'site', priority: 4 }),
 	).resolves.toMatchObject({ priority: 4 })
 })
+
+test('a concurrent duplicate bind returns the duplicate message, not SQL', async () => {
+	await bind({ priority: 1 })
+	const real = env.APP_DB
+	// Simulate a second bind that passed the duplicate check before the first wrote.
+	env = {
+		APP_DB: {
+			...real,
+			batch: real.batch.bind(real),
+			prepare(sql: string) {
+				const statement = real.prepare(sql)
+				if (!sql.startsWith('SELECT priority FROM build_provider_bindings'))
+					return statement
+				return {
+					bind: () => ({ first: async () => null }),
+				} as unknown as D1PreparedStatement
+			},
+		} as D1Database,
+	} as Env
+	await expect(bind({ priority: 4 })).rejects.toThrow(
+		'already in the list at another priority',
+	)
+})
+
+test('unbind with an approval id removes only that approval', async () => {
+	await bind({ priority: 2 })
+	const [first] = await listBuildProviderBindings(env.APP_DB, orgId)
+	// Another owner replaces the slot with a new approval.
+	await bind({ priority: 2 })
+	await expect(
+		unbindBuildProvider({
+			db: env.APP_DB,
+			audit,
+			orgId,
+			targetPackageId: '',
+			priority: 2,
+			approvalId: first?.approval_id ?? null,
+		}),
+	).resolves.toEqual({ removed: false })
+	const [current] = await listBuildProviderBindings(env.APP_DB, orgId)
+	expect(current?.approval_id).not.toBe(first?.approval_id)
+	await expect(
+		unbindBuildProvider({
+			db: env.APP_DB,
+			audit,
+			orgId,
+			targetPackageId: '',
+			priority: 2,
+			approvalId: current?.approval_id ?? null,
+		}),
+	).resolves.toEqual({ removed: true })
+})

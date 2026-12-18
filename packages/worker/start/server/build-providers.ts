@@ -134,6 +134,10 @@ export const unbindBuildProviderPackage = createServerFn({ method: 'POST' })
 			orgSlug,
 			targetPackageId: z.string().trim(),
 			priority: priority.nullable(),
+			approvalId: z
+				.string()
+				.regex(/^[a-f0-9]{32}$/)
+				.nullable(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -153,6 +157,7 @@ export const unbindBuildProviderPackage = createServerFn({ method: 'POST' })
 					orgId: owner.orgId,
 					targetPackageId: data.targetPackageId,
 					priority: data.priority,
+					approvalId: data.approvalId,
 				})
 			}),
 		)
