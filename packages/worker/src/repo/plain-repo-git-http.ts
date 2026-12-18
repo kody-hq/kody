@@ -22,6 +22,12 @@ import {
 	readCappedResponseText,
 	repositoryBusyRetryResponse,
 } from '@kody-internal/shared/artifacts-receive-pack-wait.ts'
+import { summarizeUploadPackRequest } from './git-pkt-line.ts'
+import {
+	readStreamWithCap,
+	shallowDiscoveryResponse,
+	streamPrefixThenReader,
+} from './upload-pack-stream.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import {
 	measureReceivePack,
@@ -652,18 +658,29 @@ async function proxyArtifactsGitRequest(input: {
 		method: input.request.method,
 		headers,
 	}
-	if (
-		input.request.method !== 'GET' &&
-		input.request.method !== 'HEAD' &&
-		input.request.body
-	) {
-		init.body = input.request.body
-		;(init as RequestInit & { duplex: 'half' }).duplex = 'half'
+	let shallowDiscovery = false
+	if (input.parsed.kind === 'upload-pack' && input.request.body) {
+		// Only inspect bounded negotiation data. A larger request continues
+		// streaming unchanged, as do protocol v2 commands.
+		const request = await readStreamWithCap(input.request.body, 1024 * 1024)
+		if (request.kind === 'complete') {
+			shallowDiscovery = summarizeUploadPackRequest(
+				request.bytes,
+			).shallowDiscovery
+			init.body = Uint8Array.from(request.bytes)
+		} else {
+			init.body = streamPrefixThenReader(request.prefix, request.reader)
+			;(init as RequestInit & { duplex: 'half' }).duplex = 'half'
+		}
 	}
 
 	const upstream = await fetchWithHeadersTimeout(upstreamUrl, init)
-
-	// Never rewrite successful fetches — accepted packs must pass through.
+	if (upstream.ok && shallowDiscovery) {
+		return shallowDiscoveryResponse(
+			upstream,
+			filterProxiedResponseHeaders(upstream.headers),
+		)
+	}
 	if (upstream.ok || input.request.method === 'HEAD') {
 		return proxiedUpstreamResponse(upstream)
 	}

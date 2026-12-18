@@ -4,6 +4,11 @@ import {
 	isSnapshotOnlyArtifactsRemote,
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
+import { collectArtifactPublishFiles } from './artifact-publish-source.ts'
+import {
+	readArtifactObject,
+	readPinnedArtifactCommit,
+} from './artifact-objects.ts'
 import { readArtifactSourceSnapshot } from './artifact-source-snapshot.ts'
 import {
 	isIsomorphicGitPackfileCorruptionError,
@@ -36,11 +41,7 @@ export async function readArtifactFileAtCommit(input: {
 	return found?.bytes ?? null
 }
 
-/**
- * Reads the first candidate path that exists at the given commit using a
- * single shallow fetch, so callers probing a small set of well-known paths
- * (for example `community-icon.*`) do not pay one fetch per candidate.
- */
+/** Probe well-known files (manifests, icons) without downloading the rest of the commit. */
 export async function readFirstArtifactFileAtCommit(input: {
 	env: Env
 	repoId: string
@@ -51,6 +52,16 @@ export async function readFirstArtifactFileAtCommit(input: {
 	if (!repo) {
 		// oxlint-disable-next-line kody-custom/no-bare-not-found-error -- the id comes from a stored row, not from the caller
 		throw new Error(`Artifact repo "${input.repoId}" was not found.`)
+	}
+	if (repo.objects) {
+		using objects = repo.objects
+		for (const path of input.filePaths) {
+			const file = await readArtifactObject(() =>
+				objects.readFile({ ref: input.commit, path }),
+			)
+			if (file) return { path, bytes: new Uint8Array(await file.arrayBuffer()) }
+		}
+		return null
 	}
 	const info = await withDeadline(
 		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },
@@ -150,20 +161,28 @@ export async function readFirstArtifactFileAtCommit(input: {
 	}
 }
 
-/**
- * Whole-tree read of one Artifacts commit. Production has no KV snapshot for
- * unpublished HEAD, so approve-publish uses this shallow fetch + walk.
- */
+/** Whole-tree read, or the filtered publish snapshot when recovering a published source. */
 export async function readArtifactTreeAtCommit(input: {
 	env: Env
 	repoId: string
 	commit: string
+	publishSourceRoot?: string
 }): Promise<Record<string, string> | null> {
 	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) {
 		throw new ArtifactTreeRepoNotFoundError(
 			`Artifact repo "${input.repoId}" was not found.`,
 		)
+	}
+	if (repo.objects && input.publishSourceRoot !== undefined) {
+		using objects = repo.objects
+		const commit = await readPinnedArtifactCommit(objects, input.commit)
+		const { files } = await collectArtifactPublishFiles({
+			objects,
+			commit,
+			sourceRoot: input.publishSourceRoot,
+		})
+		return files
 	}
 	const info = await withDeadline(
 		{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },

@@ -679,17 +679,27 @@ A publish superseded by a newer push or publish settles as an owner outcome and
 The next scan can dispatch the current HEAD if it still differs from the
 published commit.
 
-### External clone limits
+### External publish source reads
 
-External publish uses a shallow, in-memory checkout rather than the interactive
-repo session's SQLite workspace. The initial clone receives at most 20 MiB of
-upload-pack response data, before `.kodyignore` applies. The
-[streaming pack scanner](../../packages/worker/src/repo/publish-clone-pack-scan.ts)
-can keep reading past that limit to name large tracked files in the error.
-Deepening fetches history separately. A separate 32 MiB cap applies to the
-collected source snapshot. See the
-[clone implementation](../../packages/worker/src/repo/external-publish-clone.ts)
-for checkout, history deepening, and size hints.
+Publish, offloaded build verification, and approval checks use the native
+[Artifacts object reader](../../packages/worker/src/repo/artifact-objects.ts).
+Check the exact branch advertisement against the expected head, pin the
+requested commit, and walk commit metadata across all merge parents. The
+[source reader](../../packages/worker/src/repo/artifact-publish-source.ts) reads
+`.kodyignore` first, pages the tree, and batches retained blob reads. Ignored
+build inputs and previous versions stay out of the Worker. The same reader
+recovers missing published snapshots. Git-only development remotes still use the
+[bounded checkout](../../packages/worker/src/repo/external-publish-clone.ts)
+with a 20 MiB pack budget. Each history fetch replaces the previous pack.
+
+The [source budgets](../../packages/worker/src/repo/publish-source-limits.ts)
+bound what checks and staging materialize. The 32 MiB retained snapshot includes
+paths outside the package root. The root itself is limited to 15 MiB, 2,000
+files, and 10 MiB per file. Separate app assets travel through the
+digest-checked upload path. A check upload can carry their manifest as
+`external_assets`. It verifies metadata against the package declaration and
+stages only source. Only a publish can verify the uploaded bytes and seal an
+asset ticket.
 
 ## Search and discovery
 

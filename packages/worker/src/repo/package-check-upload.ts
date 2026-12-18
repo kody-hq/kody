@@ -1,3 +1,13 @@
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { isGeneratedAssetPath } from '@kody-internal/shared/publish-assets.ts'
+import {
+	getPackageAppAssetsDeclaration,
+	parseAuthoredPackageJson,
+} from '#worker/package-registry/manifest.ts'
+import {
+	canonicalAssets,
+	matchesAssetDeclaration,
+} from '#worker/publish-offload/asset-upload.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	bytesToSnapshotString,
@@ -6,7 +16,8 @@ import {
 import {
 	buildExternalPublishSnapshotTooLargeMessage,
 	externalPublishSnapshotMaxTotalBytes,
-} from './external-publish-clone.ts'
+	repoChecksSourceMaxFiles as packageCheckMaxFiles,
+} from './publish-source-limits.ts'
 import { createIsolatedArtifactRebuildRunner } from './isolated-artifact-rebuild.ts'
 import { normalizeRepoWorkspacePath } from './manifest.ts'
 import {
@@ -22,8 +33,6 @@ import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
-
-const packageCheckMaxFiles = 2_000
 
 export {
 	createPackageCheckUploadId,
@@ -98,7 +107,44 @@ function readManifestName(files: Record<string, string>): string | null {
 	return null
 }
 
+/**
+ * Validate metadata only. Actual asset bytes are uploaded and verified by
+ * digest when publishing. Never stage asset data or trust a bare directory.
+ */
+function checkedAssetDirectory(value: unknown, files: Record<string, string>) {
+	if (value === undefined) return undefined
+	try {
+		const assets = canonicalAssets(value)
+		const manifest = parseAuthoredPackageJson({
+			content: files['package.json'] ?? '',
+		})
+		const declaration = getPackageAppAssetsDeclaration(manifest)
+		if (
+			!isGeneratedAssetPath(assets.directory) ||
+			!matchesAssetDeclaration(assets, declaration)
+		) {
+			throw new PackageCheckUploadError(
+				'The external asset directory and immutable prefixes must match package.json#kody.app.assets.',
+			)
+		}
+		if (
+			Object.keys(files).some(
+				(path) =>
+					path === assets.directory || path.startsWith(assets.directory + '/'),
+			)
+		) {
+			throw new PackageCheckUploadError(
+				'The external asset directory must not also contain uploaded source files.',
+			)
+		}
+		return assets.directory
+	} catch (error) {
+		throw new PackageCheckUploadError(getErrorMessage(error))
+	}
+}
+
 export type ParsedPackageCheckUpload = {
+	externalAssetDirectory?: string
 	tree: PublishWorkTree
 	packageName: string | null
 	manifestContent: string | null
@@ -109,10 +155,10 @@ export type ParsedPackageCheckUpload = {
 }
 
 /**
- * The tree a git-push publish would clone, from an uploaded check body
- * (`{ files, binary_contents }`): paths normalized, binaries decoded into the
+ * The source a git-push publish would read, from an uploaded check body
+ * (`{ files, binary_contents, external_assets? }`): paths normalized, binaries decoded into the
  * snapshot byte for byte, `.kodyignore` applied before anything is counted,
- * then the clone's caps.
+ * then the snapshot cap.
  */
 export function parsePackageCheckUpload(
 	text: string,
@@ -158,6 +204,10 @@ export function parsePackageCheckUpload(
 		}
 		files[path] = bytesToSnapshotString(decodeBinaryContent(path, base64), path)
 	}
+	const externalAssetDirectory = checkedAssetDirectory(
+		record['external_assets'],
+		files,
+	)
 	const tree = createPublishWorkTree({ files, sourceRoot: '' })
 	let totalBytes = 0
 	for (const [path, content] of Object.entries(tree.files)) {
@@ -165,6 +215,7 @@ export function parsePackageCheckUpload(
 	}
 	const fileCount = Object.keys(tree.files).length
 	return {
+		...(externalAssetDirectory ? { externalAssetDirectory } : {}),
 		tree,
 		packageName: readManifestName(files),
 		manifestContent:
@@ -191,6 +242,7 @@ export type PackageCheckPrepareResult =
 	| { ok: false; message: string; packageName: string | null }
 	| {
 			ok: true
+			externalAssetDirectory?: string
 			packageName: string | null
 			manifestContent: string | null
 			fileCount: number
@@ -254,6 +306,9 @@ export async function prepareStagedPackageCheckUpload(input: {
 		: null
 	return {
 		ok: true,
+		...(parsed.externalAssetDirectory
+			? { externalAssetDirectory: parsed.externalAssetDirectory }
+			: {}),
 		packageName: parsed.packageName,
 		manifestContent: parsed.manifestContent,
 		fileCount: parsed.fileCount,

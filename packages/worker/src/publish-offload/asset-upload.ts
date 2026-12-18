@@ -16,7 +16,7 @@ import { inferPackageAppAssetContentType } from '#worker/package-runtime/package
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
-} from '#worker/package-runtime/package-app-client-module-name.ts'
+} from '@kody-internal/shared/package-app-client-module-name.ts'
 import { sha256Hex } from './module-hashes.ts'
 import type { PublishBuildRow } from './store.ts'
 
@@ -71,6 +71,22 @@ export function canonicalAssets(value: unknown) {
 	}
 }
 export type AssetManifest = ReturnType<typeof canonicalAssets>
+
+/** The check upload and a sealed publish ticket must describe the same app surface. */
+export function matchesAssetDeclaration(
+	manifest: Pick<AssetManifest, 'directory' | 'immutable'>,
+	declaration: {
+		directory: string
+		immutablePrefixes: ReadonlyArray<string>
+	} | null,
+) {
+	return (
+		declaration !== null &&
+		declaration.directory === manifest.directory &&
+		JSON.stringify([...declaration.immutablePrefixes].sort()) ===
+			JSON.stringify(manifest.immutable)
+	)
+}
 export function assetPrefix(id: string) {
 	return 'package-assets/v1/' + id + '/'
 }

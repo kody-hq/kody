@@ -1,4 +1,7 @@
-import { readAssetManifest } from '#worker/publish-offload/asset-upload.ts'
+import {
+	matchesAssetDeclaration,
+	readAssetManifest,
+} from '#worker/publish-offload/asset-upload.ts'
 import {
 	getPackageAppAssetsDeclaration,
 	credentialSupplierAliasPublishNotice,
@@ -678,12 +681,7 @@ export async function publishFromExternalRef(input: {
 		// An empty pending value explicitly clears the live digest on promotion.
 		assetsDigest = ''
 	} else if (external) {
-		if (
-			!declaration ||
-			declaration.directory !== external.directory ||
-			JSON.stringify([...declaration.immutablePrefixes].sort()) !==
-				JSON.stringify(external.immutable)
-		)
+		if (!matchesAssetDeclaration(external, declaration))
 			throw new McpCallerError(
 				'The asset directory or immutable prefixes changed. Run kody package publish with the current generated output.',
 			)

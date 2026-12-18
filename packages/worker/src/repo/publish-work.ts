@@ -472,10 +472,10 @@ export type ExternalRefCloneRequest = {
 	userId: OwnerId
 	source: EntitySourceRow
 	commit: string
-	/** Branch to clone instead of the default branch; `expectedHead` is its tip. */
+	/** Branch to resolve instead of the default branch; `expectedHead` is its tip. */
 	branch?: string
 	expectedHead?: string | null
-	/** Published commit to test ancestry against before the clone is dropped. */
+	/** Published commit to test ancestry against. */
 	previousCommit: string | null
 }
 
@@ -487,7 +487,7 @@ export type ExternalRefCloneResult = {
 	phaseTimings: PublishPhaseTimings
 }
 
-/** Clone + collect (`.kodyignore` applied), run wherever the runner runs it. */
+/** Read a pinned tree with `.kodyignore` applied. */
 export type ExternalRefCloneFiles = (
 	request: ExternalRefCloneRequest,
 ) => Promise<{

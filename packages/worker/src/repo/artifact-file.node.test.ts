@@ -209,3 +209,27 @@ test('readArtifactTreeAtCommit returns null when a loopback snapshot is missing'
 	mocks.readArtifactSourceSnapshot.mockResolvedValueOnce({ files: {} })
 	await expect(readTree()).resolves.toEqual({})
 })
+
+test('uses native pinned files for offload routing and icon probes without a Git fetch', async () => {
+	const { readFirstArtifactFileAtCommit } = await import('./artifact-file.ts')
+	const objects = {
+		readFile: vi
+			.fn()
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce(new Blob([pngBytes])),
+		[Symbol.dispose]: vi.fn(),
+	}
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce({ objects })
+	const file = await readFirstArtifactFileAtCommit({
+		env: {} as Env,
+		repoId: 'package-1',
+		commit: treeCommit,
+		filePaths: ['absent', 'icon.png', 'later'],
+	})
+	expect(file).toEqual({ path: 'icon.png', bytes: pngBytes })
+	expect(objects.readFile.mock.calls).toEqual([
+		[{ ref: treeCommit, path: 'absent' }],
+		[{ ref: treeCommit, path: 'icon.png' }],
+	])
+	expect(objects[Symbol.dispose]).toHaveBeenCalledOnce()
+})

@@ -12,6 +12,27 @@ category: platform
 
 # Publish packages too big for Kody cloud
 
+## Keep your build inputs in Git
+
+Keep originals such as artwork, test fixtures, and design files in the repo.
+List the inputs the running package does not need in `.kodyignore` next to
+`package.json`. Publish reads that file at the requested commit, pages through
+the Git tree, and fetches only the files it keeps. A large history or ignored
+art directory does not need to fit in a Worker. Git still transfers the inputs
+when you push or clone.
+
+For example, track `art/` and your Worker in `kody/worker.ts`. Build the browser
+output into `kody/public/` and set `kody.app.assets` to `"./kody/public"`. Put
+`/art/` in `.kodyignore` and `/kody/public/` in `.gitignore`. Commit both ignore
+files. Keep every runtime import and the required package docs in the published
+source.
+
+[Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/platform/limits/)
+allows up to 64 MiB and 50,000 objects per Git push, with a 32 MiB file limit.
+For a large initial import, split changes across pushes. The repository limit is
+1 GB for new repos. A shallow clone such as `git clone --depth 1 <remote>` skips
+older history.
+
 ## App assets outside Git
 
 Public and private apps use the same upload and storage system. Publishing new
@@ -37,9 +58,11 @@ kody package publish
 ```
 
 The dry run reports raw and encoded check bytes and the five largest source
-files without uploading. The 20 MiB Git download limit applies before
-`.kodyignore`. The source snapshot limit is 32 MiB. The check upload limit is 24
-MiB including JSON and base64. Changing the bundler cannot lift these limits.
+files without uploading. The source checks allow 2,000 files, 10 MiB per file
+and 15 MiB total under the source root. The whole retained snapshot can be up to
+32 MiB, including files outside a nested source root. The check upload has a
+separate 24 MiB limit including JSON and base64. These budgets apply across
+builders. Separately uploaded app assets have their own limits.
 
 Run `kody package publish` again after changing a texture or interrupting a
 transfer. Only missing objects upload. Save the printed digest to restore media
@@ -79,8 +102,9 @@ kody package publish @you/big-package --build context
   ([Experiments](https://kody.codes/account/experiments); same switch as
   `--context` and package bindings;
   [try it](./execution-contexts.md#try-publishing-from-a-context)).
-- Try first with `kody dev check --build local`: same build on the working tree,
-  no upload, no experiment needed.
+- Try first with `kody dev check --build local`: it builds the working tree
+  locally and sends the source for online checks. Add `--offline` for local
+  checks alone. Neither command requires the experiment.
 
 ## Where a publish builds
 

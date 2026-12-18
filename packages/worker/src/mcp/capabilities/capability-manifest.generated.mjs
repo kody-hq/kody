@@ -74742,7 +74742,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageGetGitRemote",
 					"domain": "packages",
-					"description": "Mint a short-lived clone credential for `https://<host>/@owner/name.git`. Prefer the scoped name; use package_id only if unknown. For new packages use create: true with @scope/leaf or leaf; clone, edit, push and publish instead of sending file blobs. Run setup_commands to use git_author; never invent an email. Scope defaults to write when allowed, otherwise read. Explicit write without access is denied: use scope: 'read', ask an Owner, or communityFork. Pushes to read remotes fail: this remote is read-only; request scope: 'write'. Write requires a verified restorable snapshot. Pushes are checked per branch. Do not push kody/*, sessions/*, kody-published or kody-source-repair. For protected packages push a topic branch and open a merge request; only website Merge updates the default branch. Files above 10 MiB (10,485,760 stored bytes: UTF-8 or raw) need external hosting and a link/pointer; pushes above ~32 MiB of pack data fail with HTTP 413.",
+					"description": "Mint a short-lived clone credential for `https://<host>/@owner/name.git`. Prefer the scoped name; use package_id only if unknown. For new packages use create: true with @scope/leaf or leaf; clone, edit, push and publish instead of sending file blobs. Run setup_commands to use git_author; never invent an email. Scope defaults to write when allowed, otherwise read. Explicit write without access is denied: use scope: 'read', ask an Owner, or communityFork. Pushes to read remotes fail: this remote is read-only; request scope: 'write'. Write requires a verified restorable snapshot. Pushes are checked per branch. Do not push kody/*, sessions/*, kody-published or kody-source-repair. For protected packages push a topic branch and open a merge request; only website Merge updates the default branch. Artifacts allows 64 MiB and 50,000 objects per push, up to 32 MiB per file. Publish applies .kodyignore before reading blobs. Keep large inputs in Git and exclude them from the 10 MiB per-file, 15 MiB total source checks.",
 					"keywords": [
 						"package",
 						"create",
@@ -79767,7 +79767,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCheck",
 					"domain": "packages",
-					"description": "Dry-run git-push publish without saving, pushing or publishing. Upload first (`POST /v1/packages/check-uploads`, packageCheckUploadCreate), then pass upload_id. Returns { status: \"dispatched\", workflow_id }; poll packageRunResult({ workflow_id }) to terminal status (progress shows phase and chunk counts). Cancel with workflowRunCancel. Checks the tree after .kodyignore, runs publish checks and builds all publish artifacts in throwaway isolates. Does not clone Artifacts: the real publish clone downloads tracked files before ignore rules and has a separate 20 MiB limit. ok: false exposes publish refusals in checks; errored means Kody infrastructure failed. Reusing an active upload returns its existing run. Used by `kody dev check`.",
+					"description": "Dry-run git-push publish without saving, pushing or publishing. Upload first (`POST /v1/packages/check-uploads`, packageCheckUploadCreate), then pass upload_id. Returns { status: \"dispatched\", workflow_id }; poll packageRunResult({ workflow_id }) to terminal status (progress shows phase and chunk counts). Cancel with workflowRunCancel. Checks the tree after .kodyignore, runs publish checks and builds all publish artifacts in throwaway isolates. A real publish also checks the Git ref and history, applying .kodyignore before fetching source blobs. ok: false exposes publish refusals in checks; errored means Kody infrastructure failed. Reusing an active upload returns its existing run. Used by `kody dev check`.",
 					"keywords": [
 						"package",
 						"check",
@@ -79844,7 +79844,7 @@ export const capabilityManifest = {
 				{
 					"name": "packageCheckUploadCreate",
 					"domain": "packages",
-					"description": "Reserve an upload for packageCheck. Over the HTTP API this is `POST /v1/packages/check-uploads`: send the tree as the request body, a JSON object `{ \"files\": { path: utf8 }, \"binary_contents\": { path: base64 } }` with paths relative to the package root, with a Content-Length of at most 25165824 bytes. The API streams the body into short-lived staging without parsing it and answers `{ upload_id }`. Then call packageCheck({ upload_id }). An upload is deleted when its check finishes and expires after one day otherwise. Calling this capability outside the HTTP API reserves an id but uploads nothing.",
+					"description": "Reserve an upload for packageCheck. Over the HTTP API this is `POST /v1/packages/check-uploads`: send the tree as the request body, a JSON object `{ \"files\": { path: utf8 }, \"binary_contents\": { path: base64 } }` with paths relative to the package root, with a Content-Length of at most 25165824 bytes. For a Git-ignored assets directory include optional external_assets { directory, immutable, files: [{ path, bytes, sha256 }] } with relative paths and lowercase SHA-256 hex digests. Check validates this metadata without uploading asset bytes. The API streams the body into short-lived staging without parsing it and answers `{ upload_id }`. Then call packageCheck({ upload_id }). An upload is deleted when its check finishes and expires after one day otherwise. Calling this capability outside the HTTP API reserves an id but uploads nothing.",
 					"keywords": [
 						"package",
 						"check",
@@ -82619,7 +82619,7 @@ export const capabilityManifest = {
 				{
 					"name": "repoGetGitRemote",
 					"domain": "repo",
-					"description": "Mint a short-lived plain-repo git remote. Pushes go live at HEAD; no package publish. Scope defaults to write with org-wide write access, else read. If denied write, use scope: 'read' or ask an Owner. Read push fails: this remote is read-only; request scope: 'write'. Run setup_commands for git_author; never invent an email. Lock contention retries then returns HTTP 503, Retry-After, \"repository busy, retry\". Artifacts rejects packs above ~32 MiB decompressed with HTTP 413.",
+					"description": "Mint a short-lived plain-repo git remote. Pushes go live at HEAD; no package publish. Scope defaults to write with org-wide write access, else read. If denied write, use scope: 'read' or ask an Owner. Read push fails: this remote is read-only; request scope: 'write'. Run setup_commands for git_author; never invent an email. Lock contention retries then returns HTTP 503, Retry-After, \"repository busy, retry\". Artifacts allows 64 MiB and 50,000 objects per push, up to 32 MiB per file. Larger push bodies return HTTP 413.",
 					"keywords": [
 						"repo",
 						"git",
