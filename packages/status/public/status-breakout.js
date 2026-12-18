@@ -20,7 +20,7 @@ if (
 	document.createElement('canvas').getContext('2d')
 ) {
 	const forced = new URLSearchParams(location.search).has('play')
-	function showTrigger() {
+	const showTrigger = () => {
 		const waiting =
 			forced || document.body.dataset.overallStatus !== 'operational'
 		startButton.hidden = !waiting && !!footerStart

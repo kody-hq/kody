@@ -97,14 +97,17 @@ export const statusRefreshScript = `<script>
 		const controller = new AbortController()
 		request = controller
 		const timeout = setTimeout(() => controller.abort(), 15000)
+		let phase = 'request'
 		try {
 			const response = await fetch(link.href, {
 				cache: 'no-store', mode: 'same-origin', redirect: 'error', signal: controller.signal
 			})
+			phase = 'response'
 			// A failed or incomplete workflow can be a valid terminal HTML view.
 			if (!response.headers.get('content-type')?.startsWith('text/html')) throw Error()
 			const text = await response.text()
 			if (controller.signal.aborted) return
+			phase = 'update'
 			const changed = update(new DOMParser().parseFromString(text, 'text/html'))
 			if (changed) announcement.textContent = changed
 			if (!seconds) {
@@ -114,8 +117,11 @@ export const statusRefreshScript = `<script>
 			} else if (manual) notice.textContent = paused ? 'Refreshed. Updates paused.' : 'Refreshed.'
 			else notice.textContent = ''
 		} catch {
-			if (request === controller)
-				notice.textContent = 'Could not refresh. Showing the last available status.'
+			if (request !== controller) return
+			const message = 'Could not refresh. Showing the last available status.'
+			// Fetch errors may contain a recovery URL. Log only the failed phase.
+			console.warn('status_refresh_failed', controller.signal.aborted ? 'timeout' : phase, message)
+			notice.textContent = message
 		} finally {
 			clearTimeout(timeout)
 			// An immediate resume may have started a newer fetch.

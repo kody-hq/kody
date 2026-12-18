@@ -178,6 +178,11 @@ test('the unavailable view recovers in place and keeps focus on its refresh link
 test('resuming immediately replaces an aborted update without losing the next refresh', async ({
 	page,
 }) => {
+	const failures: Array<string> = []
+	page.on('console', (message) => {
+		if (message.text().startsWith('status_refresh_failed'))
+			failures.push(message.text())
+	})
 	await serve(page, publicStatus(false), publicStatus(true))
 	const link = page.getByRole('link', { name: 'Refresh' })
 	await link.focus()
@@ -199,11 +204,17 @@ test('resuming immediately replaces an aborted update without losing the next re
 	await expect(
 		page.getByRole('button', { name: 'Pause updates' }),
 	).toBeVisible()
+	expect(failures).toEqual([])
 })
 
 test('a failed manual refresh announces the error and keeps the last readable incident', async ({
 	page,
 }) => {
+	const warning = page.waitForEvent('console', {
+		predicate: (message) =>
+			message.type() === 'warning' &&
+			message.text().startsWith('status_refresh_failed'),
+	})
 	const requests = await serve(
 		page,
 		publicStatus(false),
@@ -220,5 +231,8 @@ test('a failed manual refresh announces the error and keeps the last readable in
 	).toBeVisible()
 	await expect(link).toBeFocused()
 	await expect(page.locator('#probe-incident-12')).toBeVisible()
+	expect((await warning).text()).toBe(
+		'status_refresh_failed update Could not refresh. Showing the last available status.',
+	)
 	expect(requests).toEqual(['GET /'])
 })

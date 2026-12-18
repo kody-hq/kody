@@ -21,6 +21,8 @@ test.beforeAll(async () => {
 			sheet.cells[cell(99,0)]={input:'The widest column value is far below the initial viewport'}
 			sheet.cells[cell(99,99)]={input:'End of sheet'}
 			sheet.merges=[{id:crypto.randomUUID(),firstRow:rows[47],lastRow:rows[48],firstColumn:columns[3],lastColumn:columns[4]}]
+			sheet.cells[cell(24,18)]={input:'Window-crossing value'}
+			sheet.merges.push({id:crypto.randomUUID(),firstRow:rows[24],lastRow:rows[39],firstColumn:columns[18],lastColumn:columns[28]})
 			const book={version:1,sheets:[sheet],namedRanges:[{name:'Destination',sheetId:sheet.id,firstRow:rows[95],lastRow:rows[95],firstColumn:columns[74],lastColumn:columns[74]},{name:'MergedDestination',sheetId:sheet.id,firstRow:rows[47],lastRow:rows[48],firstColumn:columns[3],lastColumn:columns[4]}]}
 			function render(){
 				root.render(<WorkspaceWorkbookGrid name="Local sheet" content={JSON.stringify(book)}
@@ -120,6 +122,29 @@ test('keyboard jumps keep focus, skip hidden cells and retain frozen panes', asy
 	await expect(cell(page, 'A1')).toBeFocused()
 	await go(page, 'MergedDestination')
 	await expect(cell(page, 'D48')).toBeFocused()
+})
+
+test('a partially visible merge keeps its anchor outside both window edges', async ({
+	page,
+}) => {
+	const anchor = page.locator('[data-workbook-cell="S25"]')
+	await anchor.evaluate((cell) => {
+		const panel = cell.closest('[data-workbook-scroll-sheet]')!
+		const bounds = cell.getBoundingClientRect()
+		const frame = panel.getBoundingClientRect()
+		panel.scrollBy(
+			bounds.left - frame.left + bounds.width * 0.6,
+			bounds.top - frame.top + bounds.height * 0.5,
+		)
+	})
+	// The neighboring column and row have both left the rendered window.
+	await expect(cell(page, 'AD37')).toBeInViewport()
+	await expect(cell(page, 'R37')).toHaveCount(0)
+	await expect(cell(page, 'AD25')).toHaveCount(0)
+	await expect(anchor).toBeInViewport()
+	await expect(anchor).toHaveAttribute('rowspan', '16')
+	await expect(anchor).toHaveAttribute('colspan', '11')
+	await expect(cell(page, 'S25')).toHaveValue('Window-crossing value')
 })
 
 test('an edit survives a remote update, Escape cancels, and range fill reads every keystroke', async ({

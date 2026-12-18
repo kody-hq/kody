@@ -73,7 +73,6 @@ export function CommandDialog({
 	const debounceTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 	const id = useId()
 	const [query, setQuery] = useState('')
-	const [debounced, setDebounced] = useState('')
 	const [slug, setSlug] = useState(
 		() =>
 			session?.organizations?.find(
@@ -89,6 +88,10 @@ export function CommandDialog({
 	const [error, setError] = useState<string | null>(null)
 	const historyKey = `kody:commands:v1:${session?.username ?? 'public'}`
 	const [history, setHistory] = useState(() => readCommandHistory(historyKey))
+	// Pinning re-ranks the visible rows locally. Only change server preferences
+	// on the next search so pinning then pressing Enter keeps the active row.
+	const [debounced, setDebounced] = useState('')
+	const [searchHistory, setSearchHistory] = useState(history)
 	const [favorites, setFavorites] = useState(false)
 	const [includeCommunity, setIncludeCommunity] = useState(
 		() => !session || readIncludeCommunityPackages(session.username),
@@ -97,7 +100,7 @@ export function CommandDialog({
 	const parsed = parseCommandQuery(query)
 	const parsedDebounced = parseCommandQuery(debounced)
 	const org = session?.organizations?.find((org) => org.slug === slug)
-	const preferredIds = Object.entries(history)
+	const preferredIds = Object.entries(searchHistory)
 		.filter(([id, use]) => use.pinned && id.includes(`:${slug}:`))
 		.map(([id]) => id)
 	const kinds = [
@@ -213,6 +216,7 @@ export function CommandDialog({
 			historyRef.current = {}
 			saveCommandHistory(historyKey, {})
 			setHistory({})
+			setSearchHistory({})
 		},
 	}
 	const resourceCommands = useJobCommands(
@@ -313,7 +317,10 @@ export function CommandDialog({
 	function updateQuery(value: string) {
 		setQuery(value)
 		clearTimeout(debounceTimer.current)
-		debounceTimer.current = setTimeout(() => setDebounced(value), 180)
+		debounceTimer.current = setTimeout(() => {
+			setDebounced(value)
+			setSearchHistory(historyRef.current)
+		}, 180)
 		resetSelection()
 		setActions(null)
 		setError(null)
@@ -616,6 +623,7 @@ export function CommandDialog({
 									value={slug ?? ''}
 									onChange={(event) => {
 										setSlug(event.target.value)
+										setSearchHistory(historyRef.current)
 										resetSelection()
 									}}
 									css={compactSelectCss}
