@@ -118,7 +118,7 @@ letting a package in one org subscribe to events emitted in another org its
 runner can access. Access is re-checked right before every delivery, including
 retries, so removing the runner from the source org cuts off delivery
 immediately. Same-org delivery stays the default, cross-org deliveries share the
-existing hop limit, and `listPackageSubscriptions` reports `source_org`.
+existing hop limit, and `packageSubscriptionsList` reports `source_org`.
 
 ### Why it matters
 
@@ -153,14 +153,14 @@ local cold template replays dropped from about 104 ms to about 28 ms. Anonymous
 admission now answers in one round trip (about 80 ms off the median), and warm
 anonymous visits skip writing a visit row to the database until the visit opens
 a credential or starts background work (about 84 ms of a 95 ms warm request).
-Apps can also opt in to `"kody": { "app": { "prewarm": true } }` in
-`package.json` so Kody warms the app runtime when a revision starts serving,
-skipping the 130 to 210 ms cold start without calling your fetch handler (this
-warms the location handling the warmup, not every edge). For latency-sensitive
-throttling, `kody.appRateLimit({ ..., edge: true })` now uses Cloudflare's
-native per-location edge rate limiter for supported profiles (7, 20, or 500
-requests per 60 seconds; `remaining` is always `0` and `resetAt` is
-approximate).
+Approved, internet-visible apps can also opt in to
+`"kody": { "app": { "prewarm": true } }` in `package.json` so Kody warms the app
+runtime on a best-effort basis when a revision starts serving, skipping the 130
+to 210 ms cold start without calling your fetch handler (this warms the location
+handling the warmup, not every edge). For latency-sensitive throttling,
+`kody.appRateLimit({ ..., edge: true })` now uses Cloudflare's native
+per-location edge rate limiter for supported profiles (7, 20, or 500 requests
+per 60 seconds; `remaining` is always `0` and `resetAt` is approximate).
 
 ### Why it matters
 
@@ -261,6 +261,9 @@ without waiting on a source-wide AST credential scan.
 
 ```json
 {
+	"kind": "composition",
+	"packageId": "my-package-id",
+	"entryCredentialId": "hookToken",
 	"method": "POST",
 	"endpoint": "https://api.example.com/hooks/:credential",
 	"sites": [
@@ -287,10 +290,10 @@ Docs: [Credentials](https://kody.codes/docs/credentials) · PRs:
 ## More updates
 
 - **Dashboard:** Adds compact Find and keyboard-driven Replace (`Cmd/Ctrl+H`) to
-  the Files editor with match counts, case and whole-word toggles, narrow-screen
-  support, and Find-only mode on read-only pages, while speeding up Files folder
-  loads by deferring workbook and chart bundles.
-  ([#6450](https://github.com/kody-hq/kody/pull/6450),
+  the Files editor (for workspaces with Files enabled) with match counts, case
+  and whole-word toggles, narrow-screen support, and Find-only mode on read-only
+  pages, while speeding up Files folder loads by deferring workbook and chart
+  bundles. ([#6450](https://github.com/kody-hq/kody/pull/6450),
   [#6302](https://github.com/kody-hq/kody/pull/6302),
   [#6297](https://github.com/kody-hq/kody/pull/6297))
 - **Community:** Includes public community packages in global workspace search
