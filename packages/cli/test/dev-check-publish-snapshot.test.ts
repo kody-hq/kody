@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { runDevCheck } from '../src/dev-command.js'
+import { discoverAssets } from '../src/publish-assets.js'
 import {
 	formatUnpublishedBundleInputMessage,
 	listPackageCheckPaths,
@@ -70,6 +72,98 @@ function capture() {
 	}
 }
 
+for (const directory of ['public', 'kody/public', '.output/public']) {
+	test(`dev check sends only a manifest for ignored ${directory} in the working tree`, async (t) => {
+		const root = await mkdtemp(join(tmpdir(), 'kody-check-assets-'))
+		t.after(() => rm(root, { recursive: true, force: true }))
+		await git(root, 'init')
+		await writeFile(join(root, '.gitignore'), `/${directory}/\n`)
+		await writeFile(join(root, 'README.md'), '# App')
+		await writeFile(join(root, 'AGENTS.md'), '# Guide')
+		await writeFile(
+			join(root, 'app.ts'),
+			'export default {fetch(){return new Response("ok")}}',
+		)
+		await writeFile(join(root, 'package.json'), '{}')
+		await git(root, 'add', '.')
+		await git(root, 'commit', '-m', 'base')
+		const nested = directory.includes('/')
+		await writeFile(
+			join(root, 'package.json'),
+			JSON.stringify({
+				name: '@local/game',
+				kody: {
+					id: 'game',
+					app: {
+						entry: './app.ts',
+						assets: nested
+							? { directory: './' + directory + '/', immutable: ['./images/'] }
+							: './public',
+					},
+				},
+			}),
+		)
+		const output = join(root, directory)
+		const check = async (failure?: RegExp) => {
+			const out = capture()
+			let calls = 0
+			const code = await runDevCheck({
+				target: 'mock',
+				cwd: root,
+				io: out.io,
+				runPublishChecks: async ({
+					files,
+					binaryFiles,
+					binaryContents,
+					externalAssets,
+				}) => {
+					calls++
+					assert.ok(
+						!Object.keys(files).some((path) =>
+							path.startsWith(directory + '/'),
+						),
+					)
+					assert.deepEqual(binaryFiles, {})
+					assert.deepEqual(binaryContents, {})
+					assert.deepEqual(externalAssets, {
+						directory,
+						immutable: nested ? ['images'] : [],
+						files: [
+							{
+								path: 'images/game.png',
+								bytes: png.length,
+								sha256: createHash('sha256').update(png).digest('hex'),
+							},
+						],
+					})
+					return {
+						ok: true,
+						checks: [{ kind: 'bundle', ok: true, message: 'ok' }],
+					}
+				},
+			})
+			assert.equal(code, failure ? 1 : 0, out.stdout)
+			assert.equal(calls, failure ? 0 : 1)
+			if (failure) assert.match(out.stdout, failure)
+		}
+		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff])
+		await check(/No publishable files/)
+		await mkdir(join(output, 'images'), { recursive: true })
+		await check(/No publishable files/)
+		await writeFile(join(output, 'images/game.png'), png)
+		await check()
+		await assert.rejects(discoverAssets(root), /Commit package.json/)
+		for (const file of ['__version.json', 'client.1234567890123456.js']) {
+			await writeFile(join(output, file), 'bad')
+			await check(/Reserved or unsafe/)
+			await rm(join(output, file))
+		}
+		await git(root, 'add', '-f', directory)
+		await writeFile(join(root, '.kodyignore'), directory + '/\n')
+		await check(/also contains tracked files|No publishable files/)
+	})
+}
+
 test('listPackageCheckPaths omits gitignored files', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'kody-check-paths-'))
 	try {
@@ -128,6 +222,39 @@ test('formatUnpublishedBundleInputMessage says to move a file imported from outs
 	assert.equal(
 		formatUnpublishedBundleInputMessage('../shared/greet.ts'),
 		'../shared/greet.ts is imported from outside the package folder, and a package only bundles files inside its own folder (the one with its package.json). Move or copy it into the package and import it from there.',
+	)
+})
+
+test('check bundles a retained file link by its published path but never uploads untracked Git-ignored targets', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'kody-check-link-'))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	await writeGeneratedImportPackage(root)
+	await git(root, 'init')
+	await writeFile(join(root, '.gitignore'), 'local.js\n')
+	await writeFile(join(root, '.kodyignore'), 'art/\n')
+	await mkdir(join(root, 'art'))
+	await writeFile(join(root, 'art/value.js'), 'export const value = 5\n')
+	await rm(join(root, 'src/generated.js'))
+	await symlink('../art/value.js', join(root, 'src/generated.js'))
+	await git(root, 'add', '.')
+	const out = capture()
+	const code = await runDevCheck({
+		target: 'mock',
+		cwd: root,
+		io: out.io,
+		runPublishChecks: async ({ files }) => {
+			assert.equal(files['src/generated.js'], 'export const value = 5\n')
+			assert.ok(!Object.hasOwn(files, 'art/value.js'))
+			return { ok: true, checks: [] }
+		},
+	})
+	assert.equal(code, 0, out.stdout)
+	await writeFile(join(root, 'local.js'), 'private\n')
+	await rm(join(root, 'src/generated.js'))
+	await symlink('../local.js', join(root, 'src/generated.js'))
+	await assert.rejects(
+		listPackageCheckPaths(root),
+		/Tracked symlink .* is missing from the package/,
 	)
 })
 

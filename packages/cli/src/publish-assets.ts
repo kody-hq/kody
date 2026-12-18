@@ -12,11 +12,16 @@ import { existsSync, constants } from 'node:fs'
 import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
+	isExternalAssetDirectory,
 	normalizePackageAppAssetsPath,
 	readPackageAppAssetsDirectoryValue,
 } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
-	collectPackageCheckFiles,
+	packageAppClientModuleNamePattern,
+	packageAppVersionAssetName,
+} from '@kody-internal/shared/package-app-client-module-name.ts'
+import {
+	packageCheckBody,
 	type PackageCheckFiles,
 } from './package-check-files.js'
 import { publishBuildUploadUrl, ticketFetch } from './local-publish-build.js'
@@ -35,12 +40,7 @@ export function sourceSizes(tree: PackageCheckFiles) {
 	}).sort((a, b) => Number(b[1]) - Number(a[1]))
 	return {
 		raw_bytes: files.reduce((sum, [, bytes]) => sum + Number(bytes), 0),
-		encoded_bytes: Buffer.byteLength(
-			JSON.stringify({
-				files: tree.files,
-				binary_contents: tree.binaryContents,
-			}),
-		),
+		encoded_bytes: Buffer.byteLength(JSON.stringify(packageCheckBody(tree))),
 		largest: files.slice(0, 5),
 	}
 }
@@ -109,68 +109,26 @@ async function openAsset(path: string, bytes: number) {
 		throw error
 	}
 }
-export async function discoverAssets(cwd: string, sizesOnly = false) {
-	const pkg = join(cwd, 'package.json')
-	if (!existsSync(pkg)) return null
-	const json = JSON.parse(await readFile(pkg, 'utf8'))
-	// A provider builds this output from the requested commit. Never attach
-	// a second, potentially stale local directory to the same publish.
-	if (!sizesOnly && Object.hasOwn(json.scripts ?? {}, assetBuildScript))
-		return null
-	const declaration = json.kody?.app?.assets
-	const raw = readPackageAppAssetsDirectoryValue(declaration)
-	if (!raw) return null
-	const directory = normalizePackageAppAssetsPath(raw)
-	if (
-		!directory ||
-		directory
-			.split('/')
-			.some((segment) => segment === 'node_modules' || segment === '.git') ||
-		/[\r\n]/.test(directory)
-	)
-		throw new Error('Use a dedicated package asset directory.')
-	const root = join(await realpath(cwd), directory)
-	if (!existsSync(root)) return null
-	if ((await realpath(root)) !== resolve(await realpath(cwd), directory))
-		throw new Error('Asset directories cannot use symlinks.')
-	const git = (...args: Array<string>) =>
-		exec('git', args, { cwd, maxBuffer: 16 * mib })
-	if (
-		(await git('rev-parse', '--is-inside-work-tree')).stdout.trim() !== 'true'
-	)
-		throw new Error('Publish generated assets from a Git checkout.')
-	const tracked = (await git('ls-tree', '-r', '-z', 'HEAD', '--', directory))
-		.stdout
-	const ignored = await git('check-ignore', '--', directory + '/').then(
-		() => true,
-		(error: NodeJS.ErrnoException) => {
-			if (Number(error.code) === 1) return false
-			throw error
-		},
-	)
-	if (!ignored && !tracked) return null
-	const { files, total } = await scanAssets(root, {
-		sizesOnly: Boolean(tracked) || sizesOnly,
-	})
-	if (tracked && !sizesOnly) {
-		if (total > 5 * mib || files.some((f) => f.bytes > mib) || ignored)
-			throw new Error(
-				'Tracked source includes ' +
-					total +
-					' asset bytes. Local builds cannot avoid cloning them.\n' +
-					JSON.stringify(sourceSizes(await collectPackageCheckFiles(cwd))) +
-					'\n' +
-					migrationCommands(directory),
-			)
-		return null
-	}
-	if (!files.length) return null
-	const immutable: Array<string> = (declaration.immutable ?? []).map(
-		normalizePackageAppAssetsPath,
-	)
+
+/** Use the working tree, including a new or edited manifest, for dev check. */
+export async function discoverCheckAssets(
+	cwd: string,
+	snapshotPaths: ReadonlySet<string>,
+) {
+	return (await discoverAssetDirectory(cwd, 'check', snapshotPaths))?.manifest
+}
+
+/** Sizes only. The fixed-length placeholder hashes must never be uploaded. */
+export function discoverAssetSizes(cwd: string) {
+	return discoverAssetDirectory(cwd, 'dry-run')
+}
+
+export async function discoverAssets(cwd: string) {
+	const assets = await discoverAssetDirectory(cwd, 'publish')
+	if (!assets) return null
+	const git = (...args: Array<string>) => exec('git', args, { cwd })
 	const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
 	if (
-		!sizesOnly &&
 		(
 			await git(
 				'status',
@@ -182,12 +140,115 @@ export async function discoverAssets(cwd: string, sizesOnly = false) {
 		).stdout.trim()
 	)
 		throw new Error('Commit package.json before publishing generated assets.')
+	return { ...assets, commit }
+}
+
+async function discoverAssetDirectory(
+	cwd: string,
+	mode: 'publish' | 'dry-run' | 'check',
+	snapshotPaths?: ReadonlySet<string>,
+) {
+	const pkg = join(cwd, 'package.json')
+	if (!existsSync(pkg)) return null
+	const json = JSON.parse(await readFile(pkg, 'utf8'))
+	// A provider builds this output from the requested commit. Never attach
+	// a second, potentially stale local directory to the same publish.
+	if (mode === 'publish' && Object.hasOwn(json.scripts ?? {}, assetBuildScript))
+		return null
+	const declaration = json.kody?.app?.assets
+	const raw = readPackageAppAssetsDirectoryValue(declaration)
+	if (!raw) return null
+	const directory = normalizePackageAppAssetsPath(raw)
+	if (!directory || !isExternalAssetDirectory(directory))
+		throw new Error('Use a dedicated package asset directory.')
+	const inSource =
+		snapshotPaths &&
+		[...snapshotPaths].some((path) => path.startsWith(directory + '/'))
+	const missing = () => {
+		if (mode === 'check')
+			throw new Error(
+				`No publishable files under "${directory}". Generate the declared app assets, or include the source files in the publish snapshot.`,
+			)
+		return null
+	}
+	const root = join(await realpath(cwd), directory)
+	if (!existsSync(root)) return missing()
+	if ((await realpath(root)) !== resolve(await realpath(cwd), directory))
+		throw new Error('Asset directories cannot use symlinks.')
+	const git = (...args: Array<string>) =>
+		exec('git', args, { cwd, maxBuffer: 16 * mib })
+	const inGit = await git('rev-parse', '--is-inside-work-tree').then(
+		({ stdout }) => stdout.trim() === 'true',
+		() => false,
+	)
+	if (!inGit) {
+		// A plain folder has no Git-ignored output. The source walk handles it.
+		if (mode === 'dry-run' || inSource) return null
+		if (mode === 'check') return missing()
+		throw new Error('Publish generated assets from a Git checkout.')
+	}
+	const list =
+		mode === 'publish'
+			? ['ls-tree', '-r', '-z', 'HEAD']
+			: ['ls-files', '--cached', '-z']
+	const tracked =
+		(await git('--literal-pathspecs', ...list, '--', directory)).stdout.length >
+		0
+	// Without --no-index Git hides the ignore rule when a tracked file
+	// (often a placeholder) is already present beneath this directory.
+	const ignored = await git(
+		'check-ignore',
+		'--no-index',
+		'--',
+		directory + '/',
+	).then(
+		() => true,
+		(error: NodeJS.ErrnoException) => {
+			if (Number(error.code) === 1) return false
+			throw error
+		},
+	)
+	if (tracked) {
+		// A rule added after staging the assets does not untrack them. Reject
+		// mixed output only if it really contains ignored public files.
+		const mixed =
+			ignored &&
+			(
+				await git(
+					'--literal-pathspecs',
+					'ls-files',
+					'--others',
+					'--ignored',
+					'--exclude-standard',
+					'-z',
+					'--',
+					directory,
+				)
+			).stdout
+				.split('\0')
+				.some((path) => isGeneratedAssetPath(path.slice(directory.length + 1)))
+		if (mixed)
+			throw new Error(
+				'The ignored asset directory also contains tracked files. Keep the directory in source or move all generated files outside Git.\n' +
+					migrationCommands(directory),
+			)
+		if (mode !== 'dry-run') return inSource ? null : missing()
+	}
+	if (inSource) return null
+	if (!ignored && !tracked) return missing()
+	const { files, total } = await scanAssets(root, {
+		sizesOnly: mode === 'dry-run',
+	})
+	if (!files.length) return missing()
+	const immutable: Array<string> = (declaration.immutable ?? []).map(
+		normalizePackageAppAssetsPath,
+	)
+	if (immutable.some((path) => !path))
+		throw new Error('Invalid immutable app asset prefix.')
 	return {
 		root,
-		tracked: Boolean(tracked),
+		tracked,
 		total,
-		commit,
-
 		manifest: { directory, immutable, files },
 	}
 }
@@ -296,9 +357,14 @@ async function scanAssets(
 			const bytes = stat.size
 			total += bytes
 			const hash = createHash('sha256')
-			if (!sizesOnly && entry.name.includes('\\'))
-				throw new Error('Invalid asset path: ' + path)
 			if (!sizesOnly) {
+				if (
+					!isGeneratedAssetPath(path) ||
+					path.length > 512 ||
+					path === packageAppVersionAssetName ||
+					packageAppClientModuleNamePattern.test(path)
+				)
+					throw new Error('Reserved or unsafe asset path: ' + path)
 				if (bytes > maxGeneratedAssetFileBytes)
 					throw new Error(
 						path +

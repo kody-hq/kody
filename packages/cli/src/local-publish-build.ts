@@ -4,6 +4,7 @@ import {
 	type BuildRequestV1,
 } from '@kody-internal/shared/build-contract.ts'
 import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
+import { resolvePinnedGitFiles } from '@kody-internal/shared/pinned-git-file.ts'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -12,6 +13,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { cliApiHeaders } from './client-telemetry.js'
+import {
+	createKodyIgnoreMatcher,
+	listPackageCheckPaths,
+} from './package-check-files.js'
 import {
 	extractPublishBuilder,
 	resolvePublishBuilderArtifact,
@@ -513,23 +518,85 @@ async function assertCleanCheckoutAt(dir: string, commit: string) {
 	}
 }
 
-/** Every file in `commit`'s tree with its raw bytes. */
-async function readCommitTree(dir: string, commit: string) {
-	const listing = (await git(dir, ['ls-tree', '-r', '-z', commit]))
+/** Filter the pinned tree before materializing blobs. A context running the
+ * asset script still needs all build inputs, including ignored originals. */
+async function readCommitTree(
+	dir: string,
+	commit: string,
+	options: {
+		sourceRoot: string
+		includeBuildInputs: boolean
+		prebuiltDirectory?: string
+	},
+) {
+	const listing = (await git(dir, ['ls-tree', '-rltz', commit]))
 		.toString('utf8')
 		.split('\0')
 		.filter(Boolean)
-	const files: Array<{ path: string; bytes: Buffer }> = []
+	type Entry = { path: string; type: string; object: string; size?: number }
+	const entries = new Map<string, Entry>()
 	for (const line of listing) {
 		const tab = line.indexOf('\t')
-		const [mode, type, object] = line.slice(0, tab).split(' ')
-		if (type !== 'blob' || mode === '120000' || !object) continue
-		files.push({
-			path: line.slice(tab + 1),
-			bytes: await git(dir, ['cat-file', 'blob', object]),
+		const [mode, type, object, size] = line.slice(0, tab).split(/ +/)
+		const file = line.slice(tab + 1)
+		if (
+			options.prebuiltDirectory &&
+			file.startsWith(options.prebuiltDirectory + '/')
+		)
+			throw new Error(
+				'Expected an untracked assets directory matching the committed manifest.',
+			)
+		if (!object || !type) throw new Error('Invalid Git tree listing.')
+		entries.set(file, {
+			path: file,
+			type:
+				mode === '120000' ? 'symlink' : type === 'commit' ? 'gitlink' : type,
+			object,
+			...(size && size !== '-' ? { size: Number(size) } : {}),
 		})
 	}
-	return files
+	async function read(entry: Entry) {
+		const [resolved] = await resolvePinnedGitFiles([entry], {
+			lookup: async () => entries,
+			readTarget: async (link) =>
+				new Blob([
+					Uint8Array.from(await git(dir, ['cat-file', 'blob', link.object])),
+				]),
+			invalid: (message) => new Error(message),
+		})
+		return git(dir, ['cat-file', 'blob', resolved!.object])
+	}
+	const root = options.sourceRoot.replace(/^(?:\.\/|\/)+|\/+$/g, '')
+	const prefix = root && root !== '.' ? root + '/' : ''
+	const ignorePath = prefix + '.kodyignore'
+	const ignoreEntry = entries.get(ignorePath)
+	const ignore =
+		ignoreEntry &&
+		(ignoreEntry.type === 'blob' || ignoreEntry.type === 'symlink')
+			? await read(ignoreEntry)
+			: null
+	const ignored = createKodyIgnoreMatcher(ignore?.toString('utf8'))
+	const files: Array<{ path: string; bytes: Buffer }> = []
+	const buildInputs: Array<{ path: string; readBytes: () => Promise<Buffer> }> =
+		[]
+	for (const [file, entry] of entries) {
+		if (entry.type !== 'blob' && entry.type !== 'symlink') continue
+		if (file.startsWith(prefix) && ignored?.(file.slice(prefix.length))) {
+			// The asset sandbox needs ignored originals, but the source builder
+			// never needs their bytes or a second, base64-encoded copy.
+			if (options.includeBuildInputs && entry.type === 'blob')
+				buildInputs.push({
+					path: file,
+					readBytes: () => git(dir, ['cat-file', 'blob', entry.object]),
+				})
+			continue
+		}
+		files.push({
+			path: file,
+			bytes: file === ignorePath && ignore ? ignore : await read(entry),
+		})
+	}
+	return { files, buildInputs }
 }
 
 function splitChunks(bytes: Uint8Array) {
@@ -644,14 +711,25 @@ export async function runLocalPublishBuild(input: {
 		await assertCleanCheckoutAt(input.dir, input.ticket.commit)
 	}
 	const started = Date.now()
-	const tree = await readCommitTree(input.dir, input.ticket.commit)
+	const { files: tree, buildInputs } = await readCommitTree(
+		input.dir,
+		input.ticket.commit,
+		{
+			sourceRoot: input.ticket.sourceRoot ?? '/',
+			includeBuildInputs: Boolean(
+				input.freshClone &&
+				input.plan?.assetDirectory &&
+				!input.prebuiltDirectory,
+			),
+			prebuiltDirectory: input.prebuiltDirectory,
+		},
+	)
 	if (
 		input.prebuiltDirectory &&
-		(assetBuildDirectory(
+		assetBuildDirectory(
 			tree.find((file) => file.path === 'package.json')?.bytes.toString() ??
 				'{}',
-		) !== input.prebuiltDirectory ||
-			tree.some((file) => file.path.startsWith(input.prebuiltDirectory + '/')))
+		) !== input.prebuiltDirectory
 	)
 		throw new Error(
 			'Expected an untracked assets directory matching the committed manifest.',
@@ -715,7 +793,7 @@ export async function runLocalPublishBuild(input: {
 				await import('./execution-context/build-assets.js')
 			).buildContextAssets({
 				...(input.signal ? { signal: input.signal } : {}),
-				tree,
+				tree: [...tree, ...buildInputs],
 				manifestSha256: input.plan!.manifestSha256,
 				directory,
 				packageId: input.ticket.packageId,
@@ -847,6 +925,10 @@ export async function runContextPublishBuild(input: {
 			[
 				'-c',
 				'credential.helper=',
+				// This direct Artifacts fetch bypasses Kody's HTTP proxy. V2
+				// avoids the extra pack in Artifacts' v0/v1 shallow discovery.
+				'-c',
+				'protocol.version=2',
 				'fetch',
 				'--quiet',
 				'--depth=1',
@@ -904,18 +986,7 @@ export async function buildWorkingTreeLocally(input: {
 	offline?: boolean
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
-	const paths = (
-		await git(input.dir, [
-			'ls-files',
-			'-z',
-			'--cached',
-			'--others',
-			'--exclude-standard',
-		])
-	)
-		.toString('utf8')
-		.split('\0')
-		.filter(Boolean)
+	const paths = await listPackageCheckPaths(input.dir)
 	const files: Array<{ path: string; base64: string }> = []
 	for (const file of paths) {
 		try {

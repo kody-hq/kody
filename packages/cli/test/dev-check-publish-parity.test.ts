@@ -192,7 +192,7 @@ test('kody dev check sends binary file bytes and sizes so binary-only app assets
 		})
 		assert.match(
 			out.stdout,
-			/Not run: cloning the pushed commit from Artifacts/,
+			/Git push, remote commit and history checks, and asset uploads/,
 		)
 	})
 })

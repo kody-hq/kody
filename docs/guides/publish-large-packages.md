@@ -57,12 +57,34 @@ kody package publish --dry-run
 kody package publish
 ```
 
-The dry run reports raw and encoded check bytes and the five largest source
-files without uploading. The source checks allow 2,000 files, 10 MiB per file
-and 15 MiB total under the source root. The whole retained snapshot can be up to
-32 MiB, including files outside a nested source root. The check upload has a
-separate 24 MiB limit including JSON and base64. These budgets apply across
-builders. Separately uploaded app assets have their own limits.
+`kody package publish --dry-run` computes these sizes locally without pushing or
+publishing.
+
+- `git` describes the committed tip, including paths matched by `.kodyignore`.
+  `depth_one_pack_bytes` and `depth_one_objects` measure a self-contained pack
+  of HEAD, without its ancestors. Compare these with `push_limit_bytes` and
+  `push_limit_objects` for a first import. Actual pushes depend on history and
+  the objects the remote already has. `publish_pack_bytes` is zero because Kody
+  reads the filtered tree directly. With no commit, `git` is null. If local
+  objects are missing, `git.unavailable` explains why the estimate is absent. A
+  dry run does not fetch missing objects.
+- `raw_bytes` and `largest` describe the working tree's filtered source.
+  `encoded_bytes` includes JSON, base64, and the generated asset manifest.
+- `external_files` and `external_bytes` count generated files under the
+  Git-ignored output directory. `tracked_asset_bytes` reports app assets already
+  in Git.
+
+Build the app assets before running `kody dev check --build local`. For an
+ignored output directory, the CLI sends the directory, immutable prefixes, file
+paths, byte lengths, and SHA-256 hashes. Publish uploads the actual files and
+verifies each digest. Keep original inputs such as `art/` outside the output
+directory so that the app does not serve them as public assets.
+
+The source checks allow 2,000 files, 10 MiB per file and 15 MiB total under the
+source root. The whole retained snapshot can be up to 32 MiB, including files
+outside a nested source root. The check upload has a separate 24 MiB limit
+including JSON and base64. These budgets apply across builders. Separately
+uploaded app assets have their own limits.
 
 Run `kody package publish` again after changing a texture or interrupting a
 transfer. Only missing objects upload. Save the printed digest to restore media

@@ -116,7 +116,9 @@ export async function receiveBuildAssets(
 	}
 }
 
-type File = { path: string; bytes: Buffer }
+type File =
+	| { path: string; bytes: Buffer }
+	| { path: string; readBytes: () => Promise<Buffer> }
 export async function buildContextAssets(input: {
 	signal?: AbortSignal
 	upload: (root: string) => Promise<void>
@@ -139,6 +141,7 @@ export async function buildContextAssets(input: {
 	const manifest = input.tree.find((file) => file.path === 'package.json')
 	if (
 		!manifest ||
+		!('bytes' in manifest) ||
 		createHash('sha256').update(manifest.bytes).digest('hex') !==
 			input.manifestSha256 ||
 		assetBuildDirectory(manifest.bytes.toString()) !== input.directory
@@ -174,7 +177,13 @@ export async function buildContextAssets(input: {
 				throw new Error('Use a clean Git tree without generated assets.')
 			const dest = join(cwd, file.path)
 			await mkdir(dirname(dest), { recursive: true })
-			await writeFile(dest, file.bytes, { flag: 'wx' })
+			// Materialize ignored build inputs one at a time after validating
+			// the destination and before letting package code run.
+			await writeFile(
+				dest,
+				'bytes' in file ? file.bytes : await file.readBytes(),
+				{ flag: 'wx' },
+			)
 		}
 		const bin = dirname(process.execPath)
 		if (dirname(bin) === '/')

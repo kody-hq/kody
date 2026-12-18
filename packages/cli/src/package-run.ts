@@ -9,7 +9,10 @@ import {
 	openApiRequest,
 	type OpenApiClientInput,
 } from './open-api-client.js'
-import type { PackageCheckFiles } from './package-check-files.js'
+import {
+	packageCheckBody,
+	type PackageCheckFiles,
+} from './package-check-files.js'
 
 const terminalRunStatuses = new Set([
 	'complete',
@@ -215,7 +218,7 @@ export async function runDurablePackageCheck(
 			...client,
 			method: 'POST',
 			path: '/v1/packages/check-uploads',
-			body: { files: tree.files, binary_contents: tree.binaryContents },
+			body: packageCheckBody(tree),
 		}),
 	)
 	if (typeof upload?.upload_id !== 'string') {
