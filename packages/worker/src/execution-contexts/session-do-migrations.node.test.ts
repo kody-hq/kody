@@ -30,7 +30,14 @@ function expectCurrentSchema(db: DatabaseSync) {
 		]),
 	)
 	expect(tableColumnNames(sql, 'queued_failures')).toEqual(
-		new Set(['run_id', 'run_record_json', 'message', 'name', 'reason']),
+		new Set([
+			'run_id',
+			'run_record_json',
+			'message',
+			'name',
+			'reason',
+			'ended_at',
+		]),
 	)
 	expect(tableColumnNames(sql, 'pending_aborts')).toEqual(
 		new Set(['run_id', 'sid']),
@@ -60,6 +67,21 @@ test('a fresh session object gets the current schema and ledger', () => {
 	expect(applyDoMigrations(doSqlFromSqlite(db), sessionDoMigrations)).toEqual(
 		[],
 	)
+})
+
+test('an interrupted preview settlement survives adding the outcome time', () => {
+	using db = new DatabaseSync(':memory:')
+	const sql = doSqlFromSqlite(db)
+	applyDoMigrations(sql, sessionDoMigrations.slice(0, 6))
+	db.exec(
+		"INSERT INTO queued_failures VALUES ('a', NULL, 'box paused', 'Unavailable', 'paused')",
+	)
+	expect(applyDoMigrations(sql, sessionDoMigrations)).toEqual(
+		migrationIds.slice(6),
+	)
+	expect(
+		db.prepare('SELECT run_id, reason, ended_at FROM queued_failures').all(),
+	).toEqual([{ run_id: 'a', reason: 'paused', ended_at: null }])
 })
 
 test('a session object from before the ledger keeps its rows and gains missing columns', () => {

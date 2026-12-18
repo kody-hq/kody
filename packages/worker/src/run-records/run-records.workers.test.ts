@@ -23,6 +23,7 @@ import {
 	ensureRunRecordStarted,
 	finishPackageInvocationRecord,
 	finishRunRecord,
+	getJobRunObservability,
 	getRunRecord,
 	getRunRecordByIdempotencyKey,
 	getSqlBillingStats,
@@ -35,6 +36,7 @@ import {
 	recordRunExternalWrite,
 	updateRunErrorTriage,
 	updateRunningRunRecordMetadata,
+	upsertJobRunObservability,
 } from './service.ts'
 import {
 	runRecordMaxLogEntriesPerRun,
@@ -695,6 +697,137 @@ test('summarizeRunRecords returns totals and per-surface error counts', async ()
 	)
 })
 
+test('replayable finishes accept missing and running rows and preserve the first terminal write', async () => {
+	const userId = uniqueUserId('queued-replay')
+	const start = Date.now() - 5_000
+	for (const kind of ['missing', 'running', 'scheduled'] as const) {
+		const handle = handleFor(
+			userId,
+			kind,
+			{
+				jobId: kind,
+				idempotencyKey:
+					kind === 'scheduled' ? `scheduled-job:${kind}:${iso(start)}` : null,
+			},
+			start,
+		)
+		const input = {
+			env,
+			handle,
+			skipIfTerminal: true,
+			skipErrorSubscriptions: true,
+		}
+		if (kind === 'running') {
+			expect(await ensureRunRecordStarted({ env, handle })).toBe(true)
+		} else {
+			expect(
+				await finishRunRecord({
+					...input,
+					status: 'error',
+					onlyIfRunning: true,
+				}),
+			).toBe(false)
+		}
+		const status = kind === 'running' ? 'success' : 'error'
+		expect(
+			await finishRunRecord({
+				...input,
+				status,
+				onlyIfRunning: kind === 'running',
+				finishedAt: iso(start + 500),
+				logs: ['original'],
+			}),
+		).toBe(true)
+		expect(
+			await finishRunRecord({
+				...input,
+				status: 'error',
+				error: new Error('replayed failure'),
+				logs: ['replayed'],
+			}),
+		).toBe(false)
+		const saved = await getRun(userId, handle.id)
+		expect(saved?.run).toMatchObject({
+			status,
+			finishedAt: iso(start + 500),
+			durationMs: 500,
+		})
+		expect(saved?.logs.map((log) => log.message)).toEqual(['original'])
+		expect(
+			await getJobRunObservability({ env, userId, jobId: kind }),
+		).toMatchObject({
+			runCount: 1,
+			lastRunStatus: status,
+		})
+	}
+})
+
+test('delayed job finishes count once without replacing newer outcomes or resolving later errors', async () => {
+	const userId = uniqueUserId('job-finish-order')
+	const jobId = 'job-a'
+	const start = Date.now() - 60_000
+	const finish = (id: string, offset: number, status: 'success' | 'error') =>
+		finishRunRecord({
+			env,
+			handle: handleFor(userId, id, { jobId }, start),
+			status,
+			finishedAt: iso(start + offset),
+			error: status === 'error' ? new Error(id) : undefined,
+			skipIfTerminal: true,
+			skipErrorSubscriptions: true,
+		})
+	const observed = () => getJobRunObservability({ env, userId, jobId })
+	await finish('earlier error', 100, 'error')
+	await finish('later error', 400, 'error')
+	await finish('delayed success', 200, 'success')
+	await finish('tied success', 400, 'success')
+	expect(await observed()).toMatchObject({
+		lastRunAt: iso(start + 400),
+		lastRunStatus: 'error',
+		lastRunError: 'later error',
+		lastDurationMs: 400,
+		updatedAt: iso(start + 400),
+		runCount: 4,
+		successCount: 2,
+		errorCount: 2,
+	})
+	expect((await getRun(userId, 'earlier error'))?.run.errorTriage).toBe(
+		'resolved',
+	)
+	expect((await getRun(userId, 'later error'))?.run.errorTriage).toBeNull()
+
+	await finish('latest success', 700, 'success')
+	await finish('delayed error', 500, 'error')
+	expect(await finish('delayed error', 500, 'error')).toBe(false)
+	expect(await observed()).toMatchObject({
+		lastRunAt: iso(start + 700),
+		lastRunStatus: 'success',
+		lastRunError: null,
+		lastDurationMs: 700,
+		updatedAt: iso(start + 700),
+		runCount: 6,
+		successCount: 3,
+		errorCount: 3,
+	})
+
+	// The scheduler must still recognize a synthetic slot on a subsequent retry.
+	await upsertJobRunObservability({
+		env,
+		userId,
+		outcome: {
+			jobId,
+			status: 'error',
+			ranAt: iso(start),
+			error: 'missed slot',
+		},
+	})
+	expect(await observed()).toMatchObject({
+		lastRunAt: iso(start),
+		lastRunError: 'missed slot',
+		runCount: 7,
+	})
+})
+
 test('later job success soft-resolves prior open errors for only that job', async () => {
 	const userId = uniqueUserId('auto-resolve-job')
 	const baseMs = Date.now() - 60_000
@@ -712,6 +845,7 @@ test('later job success soft-resolves prior open errors for only that job', asyn
 				{ surface: 'job', jobId, name: 'recurring-job' },
 				baseMs + offset,
 			),
+			finishedAt: iso(baseMs + offset + 10),
 			status: errorMessage ? 'error' : 'success',
 			error: errorMessage ? new Error(errorMessage) : undefined,
 		})

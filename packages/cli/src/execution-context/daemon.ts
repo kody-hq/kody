@@ -1624,9 +1624,13 @@ async function reconnectLoop(
 	let attempt = 0
 	let offlineMs = 0
 	const maxOfflineMs = input.maxOfflineMs ?? Number.POSITIVE_INFINITY
-	// A drain still reconnects to report runs a dropped socket left behind.
+	// Keep the same update hold between sockets as on a live connection.
+	// A background command can outlive its run and the run's result ack.
 	const holding = () =>
-		state.runs.size > 0 || state.executing.size > 0 || pruneResults(state) > 0
+		state.runs.size > 0 ||
+		state.executing.size > 0 ||
+		pruneResults(state) > 0 ||
+		(input.drainSignal?.aborted && input.drainHold?.())
 	const stopping = () =>
 		input.signal?.aborted || (input.drainSignal?.aborted && !holding())
 	while (!stopping()) {

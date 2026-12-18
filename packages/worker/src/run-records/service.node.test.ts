@@ -240,6 +240,37 @@ test('finishRunRecord dispatches run.error.recorded only for persisted non-subsc
 	)
 })
 
+test('a replayable finish uses the original terminal time and skips notifications on a no-op', async () => {
+	mocks.dispatchRunErrorSubscriptionEvents.mockClear()
+	mocks.finishRun.mockResolvedValueOnce({ ok: true, wrote: false })
+	const handle: RunRecordHandle = {
+		id: 'replayed-error',
+		userId: ownerIdFromStored('user-1'),
+		startedAt: '2026-01-01T00:00:00.000Z',
+		persistence: 'eager',
+		context: { surface: 'job', jobId: 'daily' },
+	}
+	expect(
+		await finishRunRecord({
+			env: createEnv(),
+			handle,
+			status: 'error',
+			error: new Error('queue expired'),
+			finishedAt: '2026-01-01T00:00:01.250Z',
+			skipIfTerminal: true,
+		}),
+	).toBe(false)
+	expect(mocks.finishRun).toHaveBeenLastCalledWith({
+		run: expect.objectContaining({
+			finishedAt: '2026-01-01T00:00:01.250Z',
+			durationMs: 1_250,
+		}),
+		logs: [],
+		skipIfTerminal: true,
+	})
+	expect(mocks.dispatchRunErrorSubscriptionEvents).not.toHaveBeenCalled()
+})
+
 test('finishRunRecord leaves run.error.recorded to the parent of a child run', async () => {
 	consoleWarn.mockImplementation(() => {})
 	mocks.dispatchRunErrorSubscriptionEvents.mockClear()

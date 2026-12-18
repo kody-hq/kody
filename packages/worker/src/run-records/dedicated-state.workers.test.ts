@@ -891,11 +891,13 @@ test('finishRun updates job observability for success/error and ignores replay',
 	})
 
 	const errorHandle = beginRunRecord({ env, userId, context })
+	const errorAt = new Date(Date.now() + 1).toISOString()
 	const finishError = (message: string) =>
 		finishRunRecord({
 			env,
 			handle: errorHandle,
 			status: 'error',
+			finishedAt: errorAt,
 			error: new Error(message),
 		})
 	await finishError('job blew up')

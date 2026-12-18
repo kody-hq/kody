@@ -155,6 +155,27 @@ export function createPackageJobManifestText(
 ) {
 	return JSON.stringify(createPackageJobManifest(input))
 }
+
+function latestJobRunFields(
+	current: Record<string, unknown> | null,
+	finishedAt: unknown,
+	status: unknown,
+	updatedAt: unknown,
+) {
+	const newer =
+		typeof finishedAt === 'string' &&
+		finishedAt > String(current?.['last_run_at'] ?? '')
+	const previousUpdate = current?.['updated_at']
+	return {
+		last_run_at: newer ? finishedAt : (current?.['last_run_at'] ?? null),
+		last_run_status: newer ? status : (current?.['last_run_status'] ?? null),
+		updated_at:
+			typeof previousUpdate === 'string' && previousUpdate > String(updatedAt)
+				? previousUpdate
+				: updatedAt,
+	}
+}
+
 export function createDatabase(
 	initialRows: {
 		users?: Array<Record<string, unknown>>
@@ -723,9 +744,8 @@ export function createDatabase(
 							}
 							if (
 								query.startsWith('UPDATE jobs SET') &&
-								query.includes(
-									'last_run_at = ?, last_run_status = ?, updated_at = ?,',
-								)
+								query.includes('(last_run_at, last_run_status) = (') &&
+								query.includes('WHEN schedule_json = ? AND timezone = ? THEN ?')
 							) {
 								const existingJob = selectOne(
 									'jobs',
@@ -746,9 +766,12 @@ export function createDatabase(
 										existing['user_id'] === params[7],
 									{
 										...existingJob,
-										last_run_at: params[0],
-										last_run_status: params[1],
-										updated_at: params[2],
+										...latestJobRunFields(
+											existingJob,
+											params[0],
+											params[1],
+											params[2],
+										),
 										next_run_at: sameSchedule
 											? params[5]
 											: existingJob['next_run_at'],
@@ -808,9 +831,12 @@ export function createDatabase(
 									kill_switch_enabled: params[9],
 									expires_at: params[10],
 									caller_context_json: params[11],
-									updated_at: params[12],
-									last_run_at: params[13],
-									last_run_status: params[14],
+									...latestJobRunFields(
+										existingJob,
+										params[13],
+										params[14],
+										params[12],
+									),
 									next_run_at: params[15],
 									disabled_reason: params[16] ?? null,
 									created_at: existingJob?.['created_at'] ?? params[12],

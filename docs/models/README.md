@@ -53,17 +53,28 @@ opt-in.
   reproduces a stale start, a lost start or a lost outcome.
 - [Offer release](./dispatch/OfferRelease.tla) follows a retry that shares its
   predecessor's run ID. The session records an abort for the original socket,
-  arms a retry alarm and flushes it before a retry. The CLI drains verified
-  frames queued before a reconnectable close. A replacement daemon ends that
-  reporting path, so the old one stands down. Removing any of those four guards
-  fails. Progress assumes that a pending send and queued verification eventually
-  run within the close budget. With no fairness, both checkers report a stalled
-  trace.
+  arms a retry alarm and flushes it before a retry. If scheduling rejects, the
+  session still sends the abort. The CLI drains verified frames queued before a
+  reconnectable close. A replacement daemon ends that reporting path, so the old
+  one stands down. Each guard has a negative control. The model checks a failed
+  alarm or a reset separately. Progress assumes a pending send and queued
+  verification eventually run within the close budget. Without fairness both
+  checkers report a stalled trace.
+- [Host drain](./host-drain/HostDrain.tla) checks the final background process
+  slot. A pending start reserves capacity and a stop request retains it until
+  the process exits. An update waits across a socket drop. The progress check
+  assumes the process exits and the daemon can finish draining. Explicit
+  shutdown and the update deadline can still preempt the wait.
+- [Completion report](./host-drain/CompletionReport.tla) checks that a command
+  report rejected by the old connection after a reconnect can use the new one.
+  It assumes space in the 256-entry backlog and a successful replacement
+  connection.
 - [Failure replay](./dispatch/FailureReplay.tla) checks that a late automation
-  parent receives the original queue error and that replay of an older failure
-  cannot replace a newer job result. The model assumes the parent eventually
-  attaches and the record and job writes can finish. The controls try a generic
-  error, a new timestamp on retry and an unconditional job update.
+  parent receives the original queue error. A later job can succeed before the
+  first write or between that write and a retry. The session preserves the time
+  of the terminal decision. RunLog preserves the first finish on replay and D1
+  advances only at a later finish time. The model assumes the parent eventually
+  attaches and the record and job writes can finish.
 - [Inbound storage](./inbound-storage/InboundStorage.tla) checks
   `claimSystemInboundDeliveryStorage`. The guarded model passes. Without
   checking the lease on readback, a delayed worker adopts its retry's lease.

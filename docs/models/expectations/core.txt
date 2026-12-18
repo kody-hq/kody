@@ -45,3 +45,12 @@ dispatch FailureReplay FailureReplay
 dispatch FailureReplay GenericFallback Invariant OriginalReason
 dispatch FailureReplay ReplayAsNow Invariant NewerWins
 dispatch FailureReplay UncheckedReplay Invariant NewerWins
+dispatch FailureReplay DelayedInitialWrite Invariant NewerWins
+dispatch FailureReplay ReplaceTerminal Invariant NewerWins
+dispatch OfferRelease AbortOnAlarmOnly Invariant SlotRecoverable
+host-drain HostDrain HostDrain
+host-drain HostDrain UnreservedStart Invariant Capacity
+host-drain HostDrain SignalIsExit Invariant Capacity
+host-drain HostDrain DrainOnDrop Invariant WaitForExit
+host-drain CompletionReport CompletionReport
+host-drain CompletionReport QueueAfterFlush Invariant NoStrandedResult

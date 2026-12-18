@@ -1617,6 +1617,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		)
 		// This can itself run in the alarm that consumed the last wake-up.
 		const task = this.#ensureAlarm(Date.now() + queuedRetryMs)
+			.catch((error: unknown) => {
+				// A retry wake is a fallback for a reset during signing. Failure to
+				// schedule it must not strand the offer on a still-open socket.
+				reportHandledError('execution-context-abort-alarm', error)
+			})
 			.then(() => this.#send(ws, 'run.abort', { runId }))
 			.then(() => {
 				// A send failure closes the socket, releasing its uncommitted holds.
@@ -1683,19 +1688,20 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	) {
 		this.ctx.storage.transactionSync(() => {
 			this.ctx.storage.sql.exec(
-				`INSERT INTO queued_failures (run_id, run_record_json, message, name, reason)
-				 SELECT run_id, run_record_json, ?, ?, ? FROM queued WHERE run_id = ?
+				`INSERT INTO queued_failures (run_id, run_record_json, message, name, reason, ended_at)
+				 SELECT run_id, run_record_json, ?, ?, ?, ? FROM queued WHERE run_id = ?
 				 ON CONFLICT(run_id) DO NOTHING`,
 				message,
 				name,
 				reason,
+				Date.now(),
 				runId,
 			)
 			this.ctx.storage.sql.exec('DELETE FROM queued WHERE run_id = ?', runId)
 		})
 	}
 
-	// Scheduled records reject a second finish, including a retry after a
+	// Replayed records reject a second finish, including a retry after a
 	// reset between the remote write and local acknowledgement.
 	async #terminalRecord(handle: RunRecordHandle) {
 		const record = await withDeadline(
@@ -1724,8 +1730,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				name: string
 				message: string
 				reason: string | null
+				ended_at: number | null
 			}>(
-				'SELECT run_record_json, name, message, reason FROM queued_failures WHERE run_id = ?',
+				'SELECT run_record_json, name, message, reason, ended_at FROM queued_failures WHERE run_id = ?',
 				runId,
 			)
 			.toArray()[0]
@@ -1737,6 +1744,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		try {
 			// Keep a durable wake while either record is being written.
 			await this.#ensureAlarm(Date.now() + queuedRetryMs)
+			// Settlement may be retried well after a more recent occurrence has
+			// finished. Older preview rows have no end time, so use the handle's
+			// start as a conservative lower bound rather than stamp them as new.
+			const finishedAt =
+				row.ended_at === null ? undefined : new Date(row.ended_at).toISOString()
 			const error = Object.assign(new Error(row.message), { name: row.name })
 			const metadataForFailure = (metadata: Record<string, unknown>) =>
 				row.reason ? markQueuedAttemptExpired(metadata, row.reason) : metadata
@@ -1750,6 +1762,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					handle,
 					status: 'error',
 					error,
+					skipIfTerminal: true,
+					finishedAt: finishedAt ?? handle.startedAt,
 				})
 				if (!finished && !(await this.#terminalRecord(handle))) return
 				this.ctx.storage.sql.exec(
@@ -1760,7 +1774,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			if (
 				(await this.#finishAttachedParentRunRecord(
 					runId,
-					{ status: 'error', error },
+					{ status: 'error', error, skipIfTerminal: true, finishedAt },
 					metadataForFailure,
 				)) &&
 				!this.#attachedParentRunRecord(runId)
@@ -2624,8 +2638,21 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		return JSON.parse(run.result_json ?? '{}').timing
 	}
 
+	#runFinishedAt(runId: string) {
+		// The RunRow passed to settlement was read before #finishRun. Read
+		// the time committed with the state, including for late attachments.
+		const endedAt = this.ctx.storage.sql
+			.exec<{ ended_at: number | null }>(
+				'SELECT ended_at FROM runs WHERE run_id = ?',
+				runId,
+			)
+			.toArray()[0]?.ended_at
+		return endedAt == null ? undefined : new Date(endedAt).toISOString()
+	}
+
 	async #finishRunRecord(run: RunRow, result: RunRecordOutcome) {
 		const outcome = this.#runRecordInputForResult(result, run)
+		outcome.input.finishedAt = this.#runFinishedAt(run.run_id)
 		const updateMetadata = outcome.timing
 			? (metadata: Record<string, unknown>) =>
 					withRunTiming(metadata, outcome.timing!)
@@ -2795,8 +2822,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		// before attachment arrived: finish the parent record as an error so it
 		// never stays stuck in `running`.
 		const historyRow = this.ctx.storage.sql
-			.exec<{ error_summary: string | null; cancel_reason: string | null }>(
-				`SELECT error_summary, cancel_reason FROM history WHERE run_id = ? ORDER BY attempt DESC LIMIT 1`,
+			.exec<{
+				error_summary: string | null
+				cancel_reason: string | null
+				ended_at: number | null
+			}>(
+				`SELECT error_summary, cancel_reason, ended_at FROM history WHERE run_id = ? ORDER BY attempt DESC LIMIT 1`,
 				input.runId,
 			)
 			.toArray()[0]
@@ -2807,6 +2838,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				: 'Execution context run ended before its terminal result could be attached.')
 		const settled = await this.#finishAttachedParentRunRecord(input.runId, {
 			status: 'error',
+			finishedAt:
+				historyRow?.ended_at == null
+					? input.parentRunRecord.startedAt
+					: new Date(historyRow.ended_at).toISOString(),
 			error: Object.assign(new Error(message), {
 				name: 'ExecutionContextRunFailed',
 			}),
@@ -2841,14 +2876,18 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		let finished = false
 		let status = input.status
-		let finishedAt = new Date().toISOString()
+		let finishedAt =
+			input.finishedAt ??
+			(input.skipIfTerminal ? undefined : this.#runFinishedAt(runId)) ??
+			parentHandle.startedAt
 		try {
 			finished = await finishRunRecord({
 				env: this.env,
 				handle: parentHandle,
 				...input,
+				finishedAt,
 			})
-			if (!finished && this.#settlingQueueFailures.has(runId)) {
+			if (!finished && input.skipIfTerminal) {
 				const recorded = await this.#terminalRecord(parentHandle)
 				if (recorded) {
 					status = recorded.status

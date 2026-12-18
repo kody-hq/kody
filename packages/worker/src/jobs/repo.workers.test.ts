@@ -11,6 +11,7 @@ import {
 	jobExecutionLeaseMs,
 	listDueJobRows,
 	maxDueJobsPerAlarm,
+	recordDeferredJobTerminalStatusRow,
 	recordJobRunNowOutcomeRow,
 	refreshPackageJobRowIdentity,
 	renewClaimedJobRow,
@@ -344,6 +345,134 @@ test('job writes retain D1 run anchors and default RunLog-owned fields', async (
 			lastDurationMs: undefined,
 			...runLogDefaults,
 		},
+	})
+})
+
+test('an older scheduled replay still releases its claim and advances the schedule', async () => {
+	await ensureJobsSchema()
+	const userId = ownerIdFromStored('user-scheduled-replay')
+	const jobId = 'scheduled-replay'
+	const scheduledFor = '2026-04-20T12:00:00.000Z'
+	const replayedAt = '2026-04-20T12:01:00.000Z'
+	const finishedAt = '2026-04-20T12:02:00.000Z'
+	const nextRunAt = '2026-04-20T13:00:00.000Z'
+	await insertJob({ id: jobId, userId, nextRunAt: scheduledFor })
+	const row = await claim(userId, jobId, new Date(scheduledFor), 'claim')
+	if (!row) throw new Error('Expected job claim.')
+	await recordDeferredJobTerminalStatusRow({
+		db: env.APP_DB,
+		userId,
+		jobId,
+		lastRunAt: finishedAt,
+		lastRunStatus: 'success',
+		updatedAt: finishedAt,
+	})
+	expect(
+		await finalizeClaimedJobRow({
+			db: env.APP_DB,
+			userId,
+			job: {
+				...row.record,
+				lastRunAt: replayedAt,
+				lastRunStatus: 'error',
+				updatedAt: replayedAt,
+				nextRunAt,
+			},
+			claimToken: 'claim',
+			scheduledFor,
+		}),
+	).toBe(true)
+	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+		last_run_at: finishedAt,
+		last_run_status: 'success',
+		updated_at: finishedAt,
+		claim_token: null,
+		last_completed_scheduled_for: scheduledFor,
+		next_run_at: nextRunAt,
+	})
+
+	// A later dispatch is not a completion when the context owns the finish.
+	const next = await claim(userId, jobId, new Date(nextRunAt), 'next')
+	if (!next) throw new Error('Expected next claim.')
+	await finalizeClaimedJobRow({
+		db: env.APP_DB,
+		userId,
+		job: {
+			...next.record,
+			lastRunAt: nextRunAt,
+			lastRunStatus: 'error',
+			updatedAt: nextRunAt,
+			nextRunAt: '2026-04-20T14:00:00.000Z',
+		},
+		claimToken: 'next',
+		scheduledFor: nextRunAt,
+		preserveLastRun: true,
+	})
+	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+		last_run_at: finishedAt,
+		last_run_status: 'success',
+		updated_at: nextRunAt,
+		last_completed_scheduled_for: nextRunAt,
+		claim_token: null,
+	})
+})
+
+test('Run now and edits preserve a concurrent finish even on a tie or a missing timestamp', async () => {
+	await ensureJobsSchema()
+	const userId = ownerIdFromStored('user-run-now-order')
+	const jobId = 'run-now-order'
+	const finishedAt = '2026-04-20T12:02:00.000Z'
+	await insertJob({
+		id: jobId,
+		userId,
+		nextRunAt: '2026-04-20T12:00:00.000Z',
+		expiresAt: '2026-04-21T12:00:00.000Z',
+	})
+	const before = await getJobRowById(env.APP_DB, userId, jobId)
+	if (!before) throw new Error('Expected job.')
+	const key = { db: env.APP_DB, userId, jobId }
+	await recordDeferredJobTerminalStatusRow({
+		...key,
+		lastRunAt: finishedAt,
+		lastRunStatus: 'success',
+		updatedAt: finishedAt,
+	})
+	const latest = { last_run_at: finishedAt, last_run_status: 'success' }
+	for (const [lastRunAt, preserveLastRun] of [
+		['2026-04-20T12:01:00.000Z', false],
+		[finishedAt, false],
+		['2026-04-20T12:03:00.000Z', true],
+	] as const) {
+		const nextRunAt = new Date(Date.parse(lastRunAt) + 3_600_000).toISOString()
+		await recordJobRunNowOutcomeRow({
+			...key,
+			scheduleJson: before.schedule_json,
+			timezone: before.timezone,
+			nextRunAt,
+			lastRunAt,
+			lastRunStatus: 'error',
+			updatedAt: lastRunAt,
+			preserveLastRun,
+		})
+		expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+			...latest,
+			next_run_at: nextRunAt,
+			updated_at: preserveLastRun ? lastRunAt : finishedAt,
+		})
+	}
+	// The edit predates the first completion. Its missing run fields must
+	// not erase that outcome, but the explicit expiry reset still applies.
+	await updateJobRow({
+		db: env.APP_DB,
+		userId,
+		callerContextJson: before.callerContextJson,
+		job: { ...before.record, name: 'Edited', expiresAt: null },
+	})
+	expect(await getJobRowById(env.APP_DB, userId, jobId)).toMatchObject({
+		...latest,
+		name: 'Edited',
+		expires_at: null,
+		updated_at: '2026-04-20T12:03:00.000Z',
 	})
 })
 

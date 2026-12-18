@@ -312,6 +312,39 @@ test('a recording finishing during drain cannot close ahead of another run resul
 	}
 })
 
+test('an update drain keeps its background hold across a dropped socket', async () => {
+	const drain = new AbortController()
+	let holding = true
+	const { kody, stop, stopped } = await startDaemon(1, {
+		drainSignal: drain.signal,
+		drainHold: () => holding,
+		drainHoldPollMs: 20,
+	})
+	try {
+		const welcomed = (index: number) =>
+			kody.sockets[index]?.sentTypes().includes('hello') === true
+		await until(() => welcomed(0), 'first connection')
+		// The starting run has already finished. Only the command holds the drain.
+		drain.abort()
+		const first = kody.sockets[0]!
+		await until(() => first.sentTypes().includes('status'), 'draining')
+		first.drop()
+		await until(() => welcomed(1), 'reconnected during the hold')
+		const second = kody.sockets[1]!
+		assert.equal(second.closed, null)
+		assert.deepEqual(
+			second.frames.find((frame) => frame.t === 'hello')?.body.status,
+			{ running: 0, maxConcurrent: 1, acceptingRuns: false },
+		)
+		holding = false
+		await until(() => second.closed !== null, 'hold released')
+		assert.equal(await stopped, 'shutdown')
+		assert.equal(kody.sockets.length, 2)
+	} finally {
+		await stop()
+	}
+})
+
 test('a socket drop mid-run keeps the daemon up and reports the result over the next connection', async () => {
 	const { kody, runs, lines, stop } = await startDaemon()
 	kody.onConnect((socket) => {

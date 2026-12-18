@@ -227,6 +227,102 @@ test(
 )
 
 test(
+	'pending starts and a command handling TERM keep their background slots',
+	posixOnly,
+	async () => {
+		const { commands, finished } = enabledCommands()
+		const { run } = runContext()
+		// Only one child. Reserve the other slots in the preparation step.
+		const { commandId } = await commands.start(
+			{
+				file: process.execPath,
+				args: [
+					'-e',
+					"process.on('SIGTERM', () => {}); console.log('ready'); setTimeout(() => {}, 30000)",
+				],
+			},
+			run,
+		)
+		const pendingRun = runContext({
+			authorize: async () => {
+				throw new Error('stopped before spawn')
+			},
+		}).run
+		try {
+			await waitFor(() =>
+				commands.output(commandId, run).stdout.includes('ready'),
+			)
+			// All start calls below reserve their slots before the first await.
+			const starts = Array.from({ length: 15 }, () =>
+				assert.rejects(
+					commands.start('true', pendingRun),
+					/stopped before spawn/,
+				),
+			)
+			commands.kill(commandId, run)
+			assert.equal(commands.runningBackground(), 16)
+			assert.equal(commands.output(commandId, run).done, false)
+			const denied = assert.rejects(
+				commands.start('true', pendingRun),
+				/already runs 16/,
+			)
+			commands.killAll('shutdown')
+			await Promise.all([...starts, denied])
+		} finally {
+			commands.killAll('shutdown')
+			await commands.idle()
+		}
+		assert.equal(commands.runningBackground(), 0)
+		assert.equal(finished.length, 1)
+		assert.equal(finished[0]?.reason, 'killed')
+		assert.equal(finished[0]?.signal, 'SIGKILL')
+	},
+)
+
+test(
+	'a late report failure goes to the already connected reporter',
+	posixOnly,
+	async () => {
+		const { commands } = enabledCommands()
+		const { run } = runContext()
+		let rejectReport!: (error: Error) => void
+		const sending = new Promise<void>((_, reject) => {
+			rejectReport = reject
+		})
+		const reports: Array<HostCommandFinished> = []
+		commands.setReporter(() => sending)
+		await commands.call('run', { command: 'echo done' }, run)
+		commands.setReporter((entry) => {
+			reports.push(entry)
+		})
+		rejectReport(new Error('old connection closed'))
+		await new Promise<void>((resolve) => setImmediate(resolve))
+		assert.equal(reports.length, 1)
+		assert.equal(reports[0]?.exitCode, 0)
+		commands.setReporter((entry) => {
+			reports.push(entry)
+		})
+		assert.equal(reports.length, 1)
+	},
+)
+
+test('a start awaiting a reply cannot launch after daemon shutdown', async () => {
+	const { commands, finished } = enabledCommands()
+	const { run } = runContext({
+		authorize: async () => {
+			assert.equal(commands.runningBackground(), 1)
+			commands.killAll('shutdown')
+		},
+	})
+	await assert.rejects(
+		commands.start({ file: process.execPath, args: ['-e', '0'] }, run),
+		/daemon is stopping/,
+	)
+	assert.equal(commands.runningBackground(), 0)
+	assert.deepEqual(finished, [])
+})
+
+test(
 	'a background job outlives its run, and turning commands off kills it',
 	posixOnly,
 	async () => {

@@ -139,4 +139,12 @@ export const sessionDoMigrations: ReadonlyArray<DoMigration> = [
 			)`)
 		},
 	},
+	{
+		// Preview sessions may already have queued failures from before we
+		// preserved the original outcome time across settlement retries.
+		id: '0007-queued-failure-ended-at',
+		up(sql) {
+			addColumnIfMissing(sql, 'queued_failures', 'ended_at', 'INTEGER')
+		},
+	},
 ]
