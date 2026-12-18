@@ -5,7 +5,7 @@ import {
 	type BuiltCapabilityRegistry,
 } from './build-capability-registry.ts'
 import {
-	callerHasRole,
+	callerCanAccessCapability,
 	filterCapabilityRegistryForCaller,
 	resolveCallerFeatureFlags,
 	type CallerFeatureFlags,
@@ -164,7 +164,10 @@ export async function getCapabilityRegistryForContext(input: {
 	// ready servers; synthesizing from personal left kody.mcp showing
 	// connected servers with no callable capabilities.
 	const ownerId = input.callerContext.request?.org.id ?? null
-	const includeAdmin = callerHasRole(input.callerContext, 'admin')
+	const includeAdmin = callerCanAccessCapability(input.callerContext, {
+		name: 'admin',
+		requiredRole: 'admin',
+	})
 	// Flag evaluation does not depend on MCP server refs or hub snapshots.
 	// Start it with the lightweight static index registry so those reads overlap
 	// the flag D1 round trips without loading schema/type slices.
