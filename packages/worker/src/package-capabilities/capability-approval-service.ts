@@ -17,7 +17,6 @@ import {
 	casInsertRefreshedPackageCapabilityApproval,
 	findPackageCapabilityApprovalByFingerprint,
 	getLatestPackageCapabilityApproval,
-	getServedPackageCapabilityApproval,
 	insertPackageCapabilityApproval,
 	isCapabilityApprovalPinStale,
 	isEmptyDependencySnapshotJson,
@@ -485,10 +484,10 @@ export async function clearInternetVisible(input: {
 
 /**
  * Refresh a stale capability approval pin for a commit whose capability
- * fingerprint is already approved (empty snapshot, drifted lockfile or
- * serialized capability entries, or a missing commit-scoped pin when the
- * served approval already has the same fingerprint). Never widens capabilities
- * and never requires the owner to re-approve.
+ * fingerprint is already approved (empty snapshot, drifted lockfile, or
+ * drifted serialized capability entries). Never widens capabilities, never
+ * invents an approval for an unapproved commit, and never requires the owner
+ * to re-approve.
  * Permanent: dependency lockfiles and serialized capability metadata can drift
  * independently of the approved capability fingerprint.
  */
@@ -611,77 +610,6 @@ export async function refreshStaleCapabilityApprovalPin(input: {
 				ownerUserId: input.ownerUserId,
 				publishedCommit: input.publishedCommit,
 			}),
-		}
-	}
-
-	if (!latest) {
-		const source = await getEntitySourceById(db, input.sourceId)
-		if (
-			!source ||
-			source.user_id !== input.ownerUserId ||
-			source.serving_commit !== input.publishedCommit
-		) {
-			return { refreshed: false, approval: null }
-		}
-		const served = await getServedPackageCapabilityApproval(db, {
-			packageId: savedPackage.id,
-			ownerUserId: input.ownerUserId,
-			sourceId: input.sourceId,
-		})
-		if (served && served.fingerprint === computed.capabilitySet.fingerprint) {
-			try {
-				const { applyApprovedPackageAppProfileGrants } =
-					await import('#worker/package-runtime/package-app-profile-publish.ts')
-				const grantResult = await applyApprovedPackageAppProfileGrants({
-					env: input.env,
-					orgId: input.ownerUserId,
-					packageId: savedPackage.id,
-					commit: input.publishedCommit,
-					approvedByUserId: served.approvedByUserId,
-					allowedGrants: extractAllowedProfileGrants(computed.capabilitySet),
-				})
-				if (grantResult.status === 'unavailable') {
-					return { refreshed: false, approval: null }
-				}
-			} catch (error) {
-				reportHandledError('stale-pin-refresh-profile-grants-failed', error)
-				return { refreshed: false, approval: null }
-			}
-			const inserted = await casInsertRefreshedPackageCapabilityApproval(
-				db,
-				{
-					id: crypto.randomUUID(),
-					package_id: savedPackage.id,
-					owner_user_id: input.ownerUserId,
-					source_id: input.sourceId,
-					published_commit: input.publishedCommit,
-					fingerprint: computed.capabilitySet.fingerprint,
-					capability_set_json: expectedCapabilitySetJson,
-					dependency_snapshot_json: expectedDependencySnapshotJson,
-					approved_by_user_id: served.approvedByUserId,
-					approved_at: now,
-				},
-				null,
-			)
-			if (!inserted) {
-				return {
-					refreshed: false,
-					approval: await getLatestPackageCapabilityApproval(db, {
-						packageId: savedPackage.id,
-						ownerUserId: input.ownerUserId,
-						publishedCommit: input.publishedCommit,
-					}),
-				}
-			}
-			invalidateApprovedCommit(savedPackage.id)
-			return {
-				refreshed: true,
-				approval: await getLatestPackageCapabilityApproval(db, {
-					packageId: savedPackage.id,
-					ownerUserId: input.ownerUserId,
-					publishedCommit: input.publishedCommit,
-				}),
-			}
 		}
 	}
 
