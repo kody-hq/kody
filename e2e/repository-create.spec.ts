@@ -1,4 +1,6 @@
+import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { createPreviewPackage } from '../tools/control-kody/package-create.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
 import {
 	createRequestGate,
 	expect,
@@ -67,6 +69,105 @@ test('Repositories are usable while job and webhook badges load', async ({
 	} finally {
 		badgeGate.resolve()
 	}
+})
+
+test('Repositories shows open merge request badges and a cross-package tab', async ({
+	page,
+	seedE2eUser,
+	login,
+}, testInfo) => {
+	test.setTimeout(process.env.CI ? 120_000 : 90_000)
+	const runId = Date.now()
+	const owner = await seedE2eUser({
+		email: `repo-requests-${runId}@example.com`,
+		username: `repo-requests-${runId}`,
+		password: 'repo-requests-password',
+	})
+	await login({ ...owner, mode: 'login' })
+	const repoHref = `/@${owner.username}/-/repositories`
+	const requestTab = page.getByRole('tab', { name: 'Open Merge Requests' })
+	const requestPanel = page.getByRole('tabpanel', {
+		name: 'Open Merge Requests',
+	})
+	const repositoriesTab = page.getByRole('tab', { name: 'Repositories' })
+	await page.goto(repoHref)
+	await waitForClientHydration(page)
+	await requestTab.click()
+	await expect(requestPanel).toHaveText(
+		'No open merge requests in this workspace.',
+	)
+
+	const email = quoteSqlString(owner.email)
+	for (const slug of ['notes', 'planner', 'tracker']) {
+		executeE2eD1Command(`
+			INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
+			SELECT 'package-${runId}-${slug}', personal_org_id, '@${owner.username}/${slug}',
+				'${slug}', 'Example package', 'source-${runId}-${slug}'
+			FROM users WHERE email = ${email}
+		`)
+	}
+	for (const [slug, id, title, status] of [
+		['notes', 'note-sorting', 'Improve note sorting', 'open'],
+		['notes', 'note-labels', 'Add note labels', 'open'],
+		['planner', 'calendar-layout', 'Update calendar layout', 'open'],
+		['tracker', 'resolved', 'Resolved request', 'merged'],
+	] as const) {
+		executeE2eD1Command(`
+			INSERT INTO package_merge_requests (
+				id, package_id, owner_user_id, branch, base_commit, head_commit,
+				title, requested_by_user_id, status, created_at
+			)
+			SELECT '${runId}-${id}', 'package-${runId}-${slug}', personal_org_id, '${id}',
+				'base', 'head', ${quoteSqlString(title)}, stable_user_id, '${status}', CURRENT_TIMESTAMP
+			FROM users WHERE email = ${email}
+		`)
+	}
+
+	await page.goto(repoHref + '?q=notes')
+	await waitForClientHydration(page)
+	const repositoryPanel = page.getByRole('tabpanel', { name: 'Repositories' })
+	await expect(
+		repositoryPanel.getByText('2 open merge requests', { exact: true }),
+	).toBeVisible()
+	await expect(
+		repositoryPanel.getByRole('link', { name: `@${owner.username}/planner` }),
+	).toHaveCount(0)
+	await repositoriesTab.focus()
+	await page.keyboard.press('ArrowRight')
+	await expect(requestTab).toBeFocused()
+	await expect(requestTab).toHaveAttribute('aria-selected', 'true')
+	await expect(page).toHaveURL(repoHref + '?q=notes&tab=open-merge-requests')
+	await expect(requestPanel.getByRole('link')).toHaveCount(3)
+	await expect(
+		requestPanel.getByRole('link', { name: /Improve note sorting/ }),
+	).toHaveAttribute(
+		'href',
+		`/@${owner.username}/notes/merge-requests/${runId}-note-sorting`,
+	)
+	await expect(
+		requestPanel.getByRole('link', { name: /Update calendar layout/ }),
+	).toHaveAttribute(
+		'href',
+		`/@${owner.username}/planner/merge-requests/${runId}-calendar-layout`,
+	)
+	await expect(requestPanel.getByText('Resolved request')).toHaveCount(0)
+	await page.reload()
+	await expect(requestPanel.getByRole('link')).toHaveCount(3)
+	await page.screenshot({
+		path: testInfo.outputPath('open-merge-requests.png'),
+	})
+	await page.goto(repoHref)
+	await expect(
+		repositoryPanel.getByText('1 open merge request', { exact: true }),
+	).toBeVisible()
+	const tracker = repositoryPanel
+		.getByRole('listitem')
+		.filter({ hasText: `@${owner.username}/tracker` })
+	await expect(tracker).toBeVisible()
+	await expect(tracker.getByText(/open merge requests?/)).toHaveCount(0)
+	await page.screenshot({
+		path: testInfo.outputPath('repository-tile-badges.png'),
+	})
 })
 
 test('Repositories page creates a repository and shows the agent start prompt', async ({

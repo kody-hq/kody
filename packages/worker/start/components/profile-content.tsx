@@ -5,6 +5,7 @@ import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { loadOrgRepositoryCounts } from '#start/server/org-management'
 import { createPageQuery } from '../page-query.ts'
 import { stackCss } from './layout.tsx'
+import { Badge } from './badge.tsx'
 import { Button } from './button.tsx'
 import { TextLink } from './text-link.tsx'
 import { SiteLink } from './site-link.tsx'
@@ -73,6 +74,7 @@ export type ProfileContentProps = {
 	/** Server already applied `q` (capped inventory). Do not AND-filter again. */
 	queryAppliedByLoader?: boolean
 	repositoryCounts?: { orgSlug: string; actorKey: string | null }
+	openMergeRequestCounts?: ReadonlyMap<string, number>
 }
 
 /**
@@ -438,6 +440,9 @@ export function ProfileContent(props: ProfileContentProps) {
 				) : (
 					<ul css={packageListCss}>
 						{shownPackages.map((pkg) => {
+							const openMergeRequestCount = pkg.hasPackage
+								? (props.openMergeRequestCounts?.get(pkg.kodyId) ?? 0)
+								: 0
 							const packageHref =
 								pkg.canOpenDetail !== false
 									? routes.communityPackage.href({
@@ -489,6 +494,17 @@ export function ProfileContent(props: ProfileContentProps) {
 											})}
 										</div>
 									</div>
+									{openMergeRequestCount > 0 ? (
+										<div>
+											<Badge tone="accent">
+												{countNoun(
+													openMergeRequestCount,
+													'open merge request',
+													'open merge requests',
+												)}
+											</Badge>
+										</div>
+									) : null}
 									{pkg.description ? (
 										<p css={descriptionCss}>{pkg.description}</p>
 									) : null}

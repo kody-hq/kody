@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { insertPackageMergeRequest } from '#worker/package-capabilities/merge-requests-repo.ts'
 
 const mocks = vi.hoisted(() => ({
 	readAuthenticatedAppUser: vi.fn(),
@@ -303,6 +304,94 @@ test('repository badges include only requested packages visible to the member', 
 		}),
 	).resolves.toEqual([{ kodyId: 'shared', jobCount: 2, webhookCount: 0 }])
 	expect(countJobsBySourceId).toHaveBeenCalledTimes(1)
+})
+
+test('the workspace overview lists open requests only from readable packages, independent of repository filters', async () => {
+	const env = createEnv()
+	for (const [packageSlug, ownerUserId, createdAt] of [
+		['shared', teamId, '2026-01-01T00:00:00.000Z'],
+		['secret', teamId, '2026-01-03T00:00:00.000Z'],
+		['run', teamId, '2026-01-04T00:00:00.000Z'],
+		['listed', teamId, '2026-01-04T00:00:00.000Z'],
+		['mine', memberId, '2026-01-05T00:00:00.000Z'],
+		['deleted', teamId, '2026-01-06T00:00:00.000Z'],
+		['closed', teamId, '2026-01-07T00:00:00.000Z'],
+		['newer', teamId, '2026-01-02T00:00:00.000Z'],
+	] as const) {
+		const kodyId = ['closed', 'newer'].includes(packageSlug)
+			? 'shared'
+			: packageSlug
+		if (kodyId === 'deleted') {
+			await env.APP_DB.prepare(
+				`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id, deleted_at)
+				 VALUES (?, ?, ?, ?, '', ?, ?)`,
+			)
+				.bind('pkg-deleted', teamId, 'Deleted', 'deleted', 'src-deleted', now)
+				.run()
+		}
+		await insertPackageMergeRequest(env.APP_DB, {
+			id: `request-${packageSlug}`,
+			ownerUserId,
+			packageId: `pkg-${kodyId}`,
+			branch: `review/${packageSlug}`,
+			baseCommit: 'base',
+			headCommit: 'head',
+			title: `Review ${packageSlug}`,
+			description: '',
+			requestedByUserId: ownerId,
+			now: createdAt,
+		})
+	}
+	await env.APP_DB.prepare(
+		`UPDATE package_merge_requests SET status = 'closed' WHERE id = ?`,
+	)
+		.bind('request-closed')
+		.run()
+
+	const load = async (personId: string, includeOpenMergeRequests = true) => {
+		const binding = await loadOrgBindingForSlug(
+			env.APP_DB,
+			personId as never,
+			'acme',
+		)
+		if (!binding) throw new Error('Missing test membership')
+		return loadOrgRepositoriesData({
+			env,
+			user: { mcpUser: { userId: personId, username: personId } as never },
+			binding,
+			query: 'plain-notes',
+			limit: 1,
+			includeSignifierCounts: false,
+			includeOpenMergeRequests,
+		})
+	}
+
+	const member = await load(memberId)
+	expect(member.packages).toEqual([])
+	expect(member.openMergeRequests).toEqual([
+		{
+			id: 'request-newer',
+			title: 'Review newer',
+			kodyId: 'shared',
+			packageName: '@acme/shared',
+		},
+		{
+			id: 'request-shared',
+			title: 'Review shared',
+			kodyId: 'shared',
+			packageName: '@acme/shared',
+		},
+	])
+	const owner = await load(ownerId)
+	expect(owner.packages.map(({ kodyId }) => kodyId)).toEqual(['plain-notes'])
+	expect(owner.openMergeRequests?.map(({ id }) => id)).toEqual([
+		'request-run',
+		'request-listed',
+		'request-secret',
+		'request-newer',
+		'request-shared',
+	])
+	expect(await load(ownerId, false)).not.toHaveProperty('openMergeRequests')
 })
 
 test('app inventory includes an app-only grant without exposing the package link', async () => {

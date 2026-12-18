@@ -28,6 +28,7 @@ export function ProfileRoute({
 	basePath,
 	orgHomeHref,
 	repositoryCountsOrg,
+	openMergeRequestCounts,
 }: {
 	data: ProfileLoaderData
 	currentHref: string
@@ -35,6 +36,7 @@ export function ProfileRoute({
 	/** Set for members viewing their team org's public page. */
 	orgHomeHref?: string | null
 	repositoryCountsOrg?: string
+	openMergeRequestCounts?: ReadonlyMap<string, number>
 }) {
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const pendingProfile = usePendingProfile(actorKey)
@@ -130,6 +132,7 @@ export function ProfileRoute({
 					dir={filters.dir}
 					isSelf={readyShell?.isSelf === true}
 					queryAppliedByLoader={queryAppliedByLoader}
+					openMergeRequestCounts={openMergeRequestCounts}
 					repositoryCounts={
 						repositoryCountsOrg
 							? { orgSlug: repositoryCountsOrg, actorKey }

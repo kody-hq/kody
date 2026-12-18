@@ -265,6 +265,35 @@ export async function listPackageMergeRequests(
 	return results.map(mapRow)
 }
 
+export async function listOrgOpenPackageMergeRequests(
+	db: D1Database,
+	ownerUserId: string,
+) {
+	const { results } = await db
+		.prepare(
+			`SELECT mr.id, mr.title, p.id AS packageId, p.kody_id AS kodyId,
+				p.name AS packageName
+			FROM package_merge_requests AS mr
+			JOIN saved_packages AS p
+				ON p.id = mr.package_id AND p.user_id = mr.owner_user_id
+			LEFT JOIN entity_sources AS es
+				ON es.id = p.source_id AND es.user_id = p.user_id
+				AND es.entity_kind = 'package' AND es.entity_id = p.id
+			WHERE mr.owner_user_id = ? AND mr.status = 'open'
+				AND p.deleted_at IS NULL AND (es.id IS NULL OR es.deleted_at IS NULL)
+			ORDER BY mr.created_at DESC, mr.id DESC`,
+		)
+		.bind(ownerUserId)
+		.all<{
+			id: string
+			title: string
+			packageId: string
+			kodyId: string
+			packageName: string
+		}>()
+	return results
+}
+
 export async function getPackageMergeRequestForBranch(
 	db: D1Database,
 	input: { packageId: string; ownerUserId: string; branch: string },
