@@ -9,6 +9,15 @@ import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { buildCliClientIdMetadataDocument } from '#worker/cli-client-metadata.ts'
 import { seedAccount } from '#worker/test-support/workers-seed.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { insertProfile } from '#worker/profiles/store.ts'
+import { authenticateApiRequest } from '#worker/open-api/authenticate.ts'
+import {
+	checkPermission,
+	computeEffectivePermissions,
+} from '#worker/authorization/authorize.ts'
+import { mintCliLoginDeviceToken } from '#worker/api-tokens/cli-login-device-token.ts'
+import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
+import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
 import { originWorkerHandler } from '../origin-handler.ts'
 import { deviceCodeGrantType } from './device-grant.ts'
 import {
@@ -262,6 +271,178 @@ test('approved device gets provider tokens once; a reused device_code is refused
 	const reused = await poll(started.device_code)
 	expect(reused.status).toBe(400)
 	expect(reused.body.error).toBe('invalid_grant')
+}, 60_000)
+
+test('profile approval survives device exchange and refresh, with live authorization on local execute', async () => {
+	serveCliMetadata()
+	const person = await seedPerson()
+	const foreign = await seedPerson()
+	const now = new Date().toISOString()
+	const rootId = crypto.randomUUID()
+	const profileId = crypto.randomUUID()
+	const foreignProfileId = crypto.randomUUID()
+	const expiredId = crypto.randomUUID()
+	const wrongOrgId = crypto.randomUUID()
+	async function insert(
+		id: string,
+		name: string,
+		parentId: string | null,
+		options: {
+			personId?: string
+			orgId?: string
+			expiresAt?: string
+		} = {},
+	) {
+		const orgId = options.orgId ?? person.personId
+		await insertProfile(env.APP_DB, {
+			row: {
+				id,
+				name,
+				org_id: orgId,
+				owner_kind: 'person',
+				acting_user_id: options.personId ?? person.personId,
+				parent_profile_id: parentId,
+				depth: parentId ? 2 : 1,
+				expires_at: options.expiresAt ?? null,
+				revoked_at: null,
+				revoked_by_user_id: null,
+				created_by_user_id: person.personId,
+				created_by_profile_id: null,
+				created_at: now,
+				updated_at: now,
+			},
+			grants: [
+				{
+					resourceType: 'org',
+					resourceId: orgId,
+					permissions: ['org:read', 'org:execute', 'search:read'],
+				},
+			],
+		})
+	}
+	await insert(rootId, 'automation', null)
+	await insert(profileId, 'release', rootId)
+	await insert(foreignProfileId, 'foreign', null, {
+		personId: foreign.personId,
+	})
+	await insert(wrongOrgId, 'wrong-org', null, { orgId: foreign.personId })
+	await insert(expiredId, 'expired', null, { expiresAt: now })
+	const started = await startDevice()
+	const input = {
+		request: verificationRequest(),
+		env,
+		user: person,
+		userCode: started.user_code,
+	}
+	expect(await lookupDeviceAuthorization(input)).toMatchObject({
+		kind: 'found',
+		request: {
+			orgs: [
+				{
+					profiles: [
+						{ id: rootId, depth: 0, grantCount: 1 },
+						{ id: profileId, depth: 1, grantCount: 1 },
+					],
+				},
+			],
+		},
+	})
+	for (const invalid of [foreignProfileId, wrongOrgId, expiredId]) {
+		await expect(
+			decideDeviceAuthorizationForPerson({
+				...input,
+				decision: 'approve',
+				orgSlug: null,
+				profileId: invalid,
+			}),
+		).resolves.toMatchObject({ kind: 'profile_error' })
+	}
+	await expect(
+		decideDeviceAuthorizationForPerson({
+			...input,
+			decision: 'approve',
+			orgSlug: null,
+			profileId,
+		}),
+	).resolves.toEqual({ kind: 'approved' })
+	const issued = await poll(started.device_code)
+	expect(issued.status).toBe(200)
+	const refreshed = await postForm('/oauth/token', {
+		grant_type: 'refresh_token',
+		refresh_token: String(issued.body.refresh_token),
+		client_id: cliClientId,
+		resource,
+	})
+	expect(refreshed.status).toBe(200)
+	const tokens = [
+		String(issued.body.access_token),
+		String((await refreshed.json<{ access_token: string }>()).access_token),
+	]
+	const helpers = await resolveOAuthHelpers<OAuthHelpers>(env, {
+		requestUrl: origin,
+	})
+	expect((await helpers?.listUserGrants(person.personId))?.items).toEqual([
+		expect.objectContaining({
+			metadata: expect.objectContaining({
+				orgId: person.personId,
+				personId: person.personId,
+				profileId,
+			}),
+		}),
+	])
+	const auth = (token: string) =>
+		authenticateApiRequest({
+			request: new Request(`${origin}/v1/capability-proxy/session`, {
+				headers: { Authorization: `Bearer ${token}` },
+			}),
+			env,
+			appOrigin: origin,
+			allowMcpOauth: true,
+			waitUntil: () => {},
+		})
+	for (const token of tokens) {
+		const ctx = await auth(token)
+		expect(ctx.callerContext.request?.credential).toMatchObject({
+			profileId,
+			profileChain: [rootId, profileId],
+		})
+		const access = await computeEffectivePermissions({
+			env,
+			request: ctx.callerContext.request!,
+		})
+		expect(checkPermission(access, 'search:read').allowed).toBe(true)
+		expect(checkPermission(access, 'org:execute').allowed).toBe(true)
+		expect(checkPermission(access, 'token:read').allowed).toBe(false)
+	}
+	const accessToken = tokens[1]!
+	const device = await mintCliLoginDeviceToken({
+		ctx: await auth(accessToken),
+		lifetime: 'short',
+	})
+	expect(device).toMatchObject({ profile_id: profileId, org_binding: 'org' })
+	await env.APP_DB.prepare(
+		'UPDATE grants SET deleted_at = ? WHERE subject_id = ?',
+	)
+		.bind(now, rootId)
+		.run()
+	const next = await auth(accessToken)
+	const nextAccess = await computeEffectivePermissions({
+		env,
+		request: next.callerContext.request!,
+	})
+	expect(checkPermission(nextAccess, 'search:read').allowed).toBe(false)
+	expect(checkPermission(nextAccess, 'org:execute').allowed).toBe(false)
+	await env.APP_DB.prepare('UPDATE profiles SET expires_at = ? WHERE id = ?')
+		.bind(now, rootId)
+		.run()
+	await expect(auth(accessToken)).rejects.toThrow(/"release".*Reconnect/)
+	await env.APP_DB.prepare(
+		'UPDATE profiles SET expires_at = NULL, revoked_at = ? WHERE id = ?',
+	)
+		.bind(now, rootId)
+		.run()
+	await expect(auth(accessToken)).rejects.toThrow(/"release".*Reconnect/)
+	await expect(auth(device.token)).rejects.toThrow(/"release".*Reconnect/)
 }, 60_000)
 
 test('user code guesses are rate limited per person, and misses keep their slot', async () => {

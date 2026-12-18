@@ -11,6 +11,7 @@ export type DevicePageError =
 	| 'rate_limited'
 	| 'email_unverified'
 	| 'org_error'
+	| 'profile_error'
 	| 'confirm_required'
 
 export type DevicePageData =
@@ -46,6 +47,7 @@ const devicePageErrors = new Set<DevicePageError>([
 	'rate_limited',
 	'email_unverified',
 	'org_error',
+	'profile_error',
 	'confirm_required',
 ])
 

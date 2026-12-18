@@ -29,6 +29,7 @@ export type DeviceAuthorizationRow = {
 	last_polled_at: number | null
 	user_id: string | null
 	org_id: string | null
+	profile_id: string | null
 	decided_at: number | null
 	consumed_at: number | null
 	/**
@@ -192,14 +193,20 @@ export async function recordDevicePoll(
 export async function decideDeviceAuthorization(
 	db: D1Database,
 	input:
-		| { id: string; decision: 'approved'; userId: string; orgId: string }
+		| {
+				id: string
+				decision: 'approved'
+				userId: string
+				orgId: string
+				profileId?: string | null
+		  }
 		| { id: string; decision: 'denied'; userId: string },
 	now = nowSeconds(),
 ) {
 	const result = await db
 		.prepare(
 			`UPDATE ${table}
-			SET status = ?, user_id = ?, org_id = ?, decided_at = ?
+			SET status = ?, user_id = ?, org_id = ?, profile_id = ?, decided_at = ?
 			WHERE id = ? AND status IN ${decisionGuard} AND expires_at > ?
 				AND kind = 'cli'`,
 		)
@@ -207,6 +214,7 @@ export async function decideDeviceAuthorization(
 			input.decision,
 			input.userId,
 			input.decision === 'approved' ? input.orgId : null,
+			input.decision === 'approved' ? (input.profileId ?? null) : null,
 			now,
 			input.id,
 			now,

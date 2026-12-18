@@ -204,6 +204,7 @@ async function createDatabase(
 		emailVerifiedAt?: string | null
 		ownedClientIds?: ReadonlyArray<string>
 		passwordChangedAt?: string | null
+		profile?: { id: string; revokedAt?: string }
 		/** When true, inline OAuth password login challenges through /verify. */
 		twoFactorEnabled?: boolean
 		writes?: Array<{ query: string; bound: Array<unknown> }>
@@ -269,6 +270,25 @@ async function createDatabase(
 					return statement
 				},
 				async all() {
+					if (query.includes('WITH RECURSIVE chain(')) {
+						const profile = options.profile
+						return {
+							results:
+								profile && bound[0] === profile.id && bound[1] === stableUserId
+									? [
+											{
+												id: profile.id,
+												name: 'Automation',
+												owner_kind: 'person',
+												acting_user_id: stableUserId,
+												parent_profile_id: null,
+												revoked_at: profile.revokedAt ?? null,
+												expires_at: null,
+											},
+										]
+									: [],
+						}
+					}
 					if (isRolesQuery || isRevokedSessionQuery) {
 						return { results: [], meta: { changes: 0, last_row_id: 0 } }
 					}
@@ -290,6 +310,7 @@ async function createDatabase(
 					}
 				},
 				async first() {
+					if (query.includes('guest_expires_at IS NOT NULL')) return null
 					if (isVerificationsQuery) return twoFactorRow
 					if (isRevokedSessionQuery) return null
 					if (isOwnedClientQuery) {
@@ -2756,6 +2777,80 @@ test('silent authorization reuses consent only for the redirect URI it was grant
 	expect(loopback.searchParams.get('code')).toBeNull()
 	expect(loopback.searchParams.get('state')).toBe('loopback')
 })
+
+test.each([
+	{ requested: null, granted: 'profile-a', allowed: false },
+	{ requested: 'profile-a', granted: null, allowed: false },
+	{ requested: 'profile-a', granted: 'profile-b', allowed: false },
+	{ requested: 'profile-a', granted: 'profile-a', allowed: true },
+	{
+		requested: 'profile-a',
+		granted: 'profile-a',
+		allowed: false,
+		revoked: true,
+	},
+])(
+	'silent authorization requires the same active profile binding: $requested vs $granted (allowed: $allowed)',
+	async ({ requested, granted, allowed, revoked }) => {
+		const userId = testStableUserIdFromEmail('user@example.com')
+		const completeAuthorization = completingWith(
+			'https://example.com/callback?code=silent-code',
+		)
+		const helpers = createHelpers({
+			parseAuthRequest: async () => ({ ...baseAuthRequest, scope: ['openid'] }),
+			completeAuthorization,
+			listUserGrants: async () => ({
+				items: [
+					{
+						id: 'existing-grant',
+						clientId: baseClient.clientId,
+						userId,
+						redirectUri: callbackUri,
+						scope: ['openid'],
+						metadata: {
+							orgId: userId,
+							personId: userId,
+							...(granted === null ? {} : { profileId: granted }),
+						},
+						createdAt: 0,
+					},
+				],
+			}),
+		})
+		const url = new URL(
+			exampleOAuthUrl('authorize', { ...baseAuthorizeParams, scope: 'openid' }),
+		)
+		url.searchParams.set('prompt', 'none')
+		if (requested !== null) url.searchParams.set('profile_id', requested)
+		const silent = await tryHandleSilentOidcAuthorize(
+			new Request(url, { headers: { Cookie: await sessionCookie() } }),
+			createEnv(
+				helpers,
+				await createDatabase('password123', {
+					profile: {
+						id: 'profile-a',
+						...(revoked ? { revokedAt: new Date(0).toISOString() } : {}),
+					},
+				}),
+			),
+		)
+		expect(silent?.status).toBe(302)
+		if (allowed) {
+			expect(completeAuthorization).toHaveBeenCalledWith(
+				expect.objectContaining({
+					props: expect.objectContaining({ profileId: requested }),
+					metadata: expect.objectContaining({ profileId: requested }),
+				}),
+			)
+			return
+		}
+		expectRedirect(silent?.headers.get('Location') ?? '', callbackUri, {
+			error: 'consent_required',
+			state: 'demo',
+		})
+		expect(completeAuthorization).not.toHaveBeenCalled()
+	},
+)
 
 test('silent authorization requires fresh consent for a grant without a stored redirect URI', async () => {
 	const userId = testStableUserIdFromEmail('user@example.com')

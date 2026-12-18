@@ -21,6 +21,12 @@ import {
 import { isOrgAuthorizeError } from '#worker/orgs/authorize-error.ts'
 import { listOrgsForPerson } from '#worker/orgs/repo.ts'
 import {
+	addOAuthConsentProfiles,
+	canApproveOAuthProfile,
+	unavailableOAuthProfileMessage,
+} from '#worker/profiles/oauth-binding.ts'
+import type { OAuthAuthorizeConsentOrg } from '#universal/loader-data.ts'
+import {
 	checkRateLimit,
 	releaseRateLimit,
 	type RateLimitConfig,
@@ -58,19 +64,13 @@ export type DeviceVerificationUser = {
 	email: string
 }
 
-export type DeviceVerificationOrg = {
-	slug: string
-	displayName: string | null
-	role: string | null
-}
-
 export type DeviceVerificationRequest = {
 	userCode: string
 	clientName: string
 	clientId: string
 	scopes: Array<string>
 	expiresAt: number
-	orgs: Array<DeviceVerificationOrg>
+	orgs: Array<OAuthAuthorizeConsentOrg>
 	selectedOrgSlug: string | null
 	requestedOrgSlug: string | null
 	/** The CLI asked for an org this person cannot use. */
@@ -98,6 +98,7 @@ export type DeviceDecisionResult =
 				| 'confirm_required'
 	  }
 	| { kind: 'org_error'; message: string }
+	| { kind: 'profile_error'; message: string }
 	| { kind: 'rate_limited'; retryAfterSeconds: number }
 
 function rateLimitKeys(request: Request, user: DeviceVerificationUser) {
@@ -218,7 +219,14 @@ export async function lookupDeviceAuthorization(input: {
 	const consent = selectConsentOrgsForLoader(accessible, row.requested_org_slug)
 	// A sign-in started for an org this person cannot use must not fall back to
 	// their sole org on the consent screen; approve would refuse it anyway.
-	const orgs = requestedOrgUnavailable ? [] : consent.orgs
+	const orgs = requestedOrgUnavailable
+		? []
+		: await addOAuthConsentProfiles(
+				input.env.APP_DB,
+				consent.orgs,
+				accessible,
+				input.user.personId,
+			)
 	const selectedOrgSlug = requestedOrgUnavailable
 		? null
 		: consent.selectedOrgSlug
@@ -245,6 +253,7 @@ export async function decideDeviceAuthorizationForPerson(input: {
 	userCode: string | null
 	decision: 'approve' | 'deny'
 	orgSlug: string | null
+	profileId?: string | null
 	/** The approver ticked "I am signing a browser in to my full account". */
 	confirmFullAccount?: boolean
 }): Promise<DeviceDecisionResult> {
@@ -320,11 +329,22 @@ export async function decideDeviceAuthorizationForPerson(input: {
 		}
 		throw error
 	}
+	if (
+		input.profileId != null &&
+		!(await canApproveOAuthProfile(input.env.APP_DB, {
+			orgId,
+			personId,
+			profileId: input.profileId,
+		}))
+	) {
+		return { kind: 'profile_error', message: unavailableOAuthProfileMessage }
+	}
 	const approved = await decideDeviceAuthorization(input.env.APP_DB, {
 		id: row.id,
 		decision: 'approved',
 		userId: personId,
 		orgId,
+		profileId: input.profileId ?? null,
 	})
 	deferAuditEvent({
 		db: auditDatabaseFromEnv(input.env),

@@ -15,6 +15,7 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
+import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import { AuthorizationUnavailableError } from './authorization-unavailable.ts'
 import {
 	compiledAccessExpired,
@@ -404,7 +405,9 @@ function loadEffectivePermissions(input: {
 			request: input.request,
 		})
 		const [profile, locks] = await Promise.all([
-			loadProfileChainAccess(input.env, input.request),
+			input.request.credential.profileId
+				? runOnD1Primary(() => loadProfileChainAccess(input.env, input.request))
+				: null,
 			loadUnmappableCredentialLocks(input.env, compiled, input.request),
 		])
 		const effective = toEffective(compiled, input.request, profile, locks)

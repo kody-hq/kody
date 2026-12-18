@@ -4,18 +4,36 @@
  * (ADR 0064). `personId` names the person the grant acts as without relying
  * on `userId` doubling as the personal org id.
  */
-export function grantBindingFields(input: {
+type GrantBinding = {
 	orgId: string
 	personId: string
-}): {
-	props: { orgId: string; personId: string }
-	metadata: { orgId: string; personId: string }
+	profileId?: string
+}
+
+export function grantBindingFields(
+	input: Omit<GrantBinding, 'profileId'> & {
+		profileId?: string | null
+	},
+): {
+	props: GrantBinding
+	metadata: GrantBinding
 } {
-	const binding = { orgId: input.orgId, personId: input.personId }
+	const binding: GrantBinding = {
+		orgId: input.orgId,
+		personId: input.personId,
+		...(input.profileId ? { profileId: input.profileId } : {}),
+	}
 	return {
 		props: { ...binding },
 		metadata: { ...binding },
 	}
+}
+
+export function readGrantProfileId(value: unknown): string | null {
+	if (!value || typeof value !== 'object' || !('profileId' in value))
+		return null
+	// An invalid stamped value must not be treated as a full-account grant.
+	return typeof value.profileId === 'string' ? value.profileId : ''
 }
 
 function readOrgIdField(value: unknown, key: 'orgId'): string | null {
