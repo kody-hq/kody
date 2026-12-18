@@ -91,7 +91,9 @@ type DecisionResult =
 			body: ApprovalBundleDecisionResponse
 	  }
 
-type ApproveOutcome = { ok: true } | { ok: false; error: string }
+type ApproveOutcome =
+	| { ok: true; publishWorkflowId?: string }
+	| { ok: false; error: string }
 
 function failure(
 	status: 400 | 404 | 409,
@@ -520,6 +522,9 @@ export async function decideApprovalBundleItem(input: {
 		status: 200,
 		body: {
 			ok: true,
+			...(outcome.publishWorkflowId
+				? { publishWorkflowId: outcome.publishWorkflowId }
+				: {}),
 			item: finalized
 				? await loadApprovalItemView(viewer, ref, {
 						itemKey,

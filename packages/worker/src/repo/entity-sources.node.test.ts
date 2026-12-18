@@ -58,6 +58,8 @@ function entitySourcesSqlite() {
 			entity_id TEXT NOT NULL,
 			repo_id TEXT NOT NULL,
 			published_commit TEXT,
+			serving_commit TEXT,
+			held_commit TEXT,
  assets_manifest_digest TEXT, pending_assets_digest TEXT,
 			indexed_commit TEXT,
 			manifest_path TEXT NOT NULL,
@@ -391,6 +393,9 @@ test('revertEntitySourcePublishedCommitTo only reverts its publish attempt', asy
 			userId: ownerIdFromStored('user-1'),
 			attempt: 3,
 			previousCommit: null,
+			previousServingCommit: null,
+			previousHeldCommit: null,
+			previousServedAssetsDigest: null,
 			manifestPath: 'previous/package.json',
 			sourceRoot: '/previous',
 			externalCheckUntil: null,
@@ -425,6 +430,9 @@ test('revertEntitySourcePublishedCommitTo only reverts its publish attempt', asy
 			userId: ownerIdFromStored('user-1'),
 			attempt: 3,
 			previousCommit: 'commit-previous',
+			previousServingCommit: null,
+			previousHeldCommit: null,
+			previousServedAssetsDigest: null,
 			manifestPath: 'previous/package.json',
 			sourceRoot: '/previous',
 			externalCheckUntil: null,
@@ -753,60 +761,73 @@ test('listEntitySourcesByIdsForUser scopes by user_id and skips other users', as
 	).toBe(3)
 })
 
-test('restoring an interrupted publish keeps its pending media until the build serves', async () => {
-	const sqlite = entitySourcesSqlite()
-	sqlite.exec(`
- ALTER TABLE entity_sources ADD COLUMN serving_commit TEXT;
- ALTER TABLE entity_sources ADD COLUMN held_commit TEXT;
- INSERT INTO entity_sources(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,assets_manifest_digest,pending_assets_digest,manifest_path,source_root,created_at,updated_at,published_attempt)
- VALUES('s','org','package','app','repo','C','A','D0','D2','package.json','/','now','now',3);
+test.each([false, true])(
+	'restoring an interrupted publish restores its serving state (artifacts advanced: %s)',
+	async (advanced) => {
+		const sqlite = entitySourcesSqlite()
+		sqlite.exec(`
+ INSERT INTO entity_sources(id,user_id,entity_kind,entity_id,repo_id,published_commit,serving_commit,held_commit,assets_manifest_digest,pending_assets_digest,manifest_path,source_root,created_at,updated_at,published_attempt)
+ VALUES('s','org','package','app','repo','C','A','B','D0','D2','package.json','/','now','now',3);
  `)
-	const db = createD1FromSqlite(sqlite)
-	const source = { id: 's', userId: ownerIdFromStored('org') }
-	expect(
-		await revertEntitySourcePublishedCommitTo(db, {
-			...source,
-			attempt: 3,
-			previousCommit: 'B',
-			previousAssetsDigest: 'D1',
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-			externalCheckUntil: null,
-		}),
-	).toBe(true)
-	expect(await readEntitySourceById(db, 's')).toMatchObject({
-		serving_commit: 'A',
-		assets_manifest_digest: 'D0',
-		published_commit: 'B',
-		pending_assets_digest: 'D1',
-	})
-	expect(
-		await advanceEntitySourceServingCommit(db, { ...source, commit: 'B' }),
-	).toBe(true)
-	expect(await readEntitySourceById(db, 's')).toMatchObject({
-		serving_commit: 'B',
-		assets_manifest_digest: 'D1',
-	})
-	sqlite.exec(
-		"UPDATE entity_sources SET published_commit='no-media',pending_assets_digest=''",
-	)
-	expect(
-		await advanceEntitySourceServingCommit(db, {
-			...source,
-			commit: 'no-media',
-		}),
-	).toBe(true)
-	expect(
-		(await readEntitySourceById(db, 's'))?.assets_manifest_digest,
-	).toBeUndefined()
-	sqlite.close()
-})
+		const db = createD1FromSqlite(sqlite)
+		const source = { id: 's', userId: ownerIdFromStored('org') }
+		if (advanced) {
+			expect(
+				await advanceEntitySourceServingCommit(db, { ...source, commit: 'C' }),
+			).toBe(true)
+			expect(await readEntitySourceById(db, 's')).toMatchObject({
+				serving_commit: 'C',
+				held_commit: null,
+				assets_manifest_digest: 'D2',
+			})
+		}
+		expect(
+			await revertEntitySourcePublishedCommitTo(db, {
+				...source,
+				attempt: 3,
+				previousCommit: 'B',
+				previousAssetsDigest: 'D1',
+				previousServingCommit: 'A',
+				previousHeldCommit: 'B',
+				previousServedAssetsDigest: 'D0',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+				externalCheckUntil: null,
+			}),
+		).toBe(true)
+		expect(await readEntitySourceById(db, 's')).toMatchObject({
+			serving_commit: 'A',
+			held_commit: 'B',
+			assets_manifest_digest: 'D0',
+			published_commit: 'B',
+			pending_assets_digest: 'D1',
+		})
+		expect(
+			await advanceEntitySourceServingCommit(db, { ...source, commit: 'B' }),
+		).toBe(true)
+		expect(await readEntitySourceById(db, 's')).toMatchObject({
+			serving_commit: 'B',
+			assets_manifest_digest: 'D1',
+		})
+		sqlite.exec(
+			"UPDATE entity_sources SET published_commit='no-media',pending_assets_digest=''",
+		)
+		expect(
+			await advanceEntitySourceServingCommit(db, {
+				...source,
+				commit: 'no-media',
+			}),
+		).toBe(true)
+		expect(
+			(await readEntitySourceById(db, 's'))?.assets_manifest_digest,
+		).toBeUndefined()
+		sqlite.close()
+	},
+)
 
 test('reverting a failed publish only moves the pointer while the failed commit still holds it', async () => {
 	const sqlite = entitySourcesSqlite()
 	sqlite.exec(`
-		ALTER TABLE entity_sources ADD COLUMN serving_commit TEXT;
-		ALTER TABLE entity_sources ADD COLUMN held_commit TEXT;
 		INSERT INTO entity_sources (
 			id, user_id, entity_kind, entity_id, repo_id, published_commit,
 			manifest_path, source_root, created_at, updated_at

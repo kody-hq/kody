@@ -405,6 +405,9 @@ export async function revertEntitySourcePublishedCommitTo(
 		userId: OwnerId
 		attempt: number
 		previousAssetsDigest?: string | null
+		previousServedAssetsDigest: string | null
+		previousServingCommit: string | null
+		previousHeldCommit: string | null
 		previousCommit: string | null
 		manifestPath: string
 		sourceRoot: string
@@ -415,13 +418,17 @@ export async function revertEntitySourcePublishedCommitTo(
 		db
 			.prepare(
 				`UPDATE entity_sources
-			SET pending_assets_digest = ?, published_commit = ?, manifest_path = ?, source_root = ?,
+			SET pending_assets_digest = ?, published_commit = ?, serving_commit = ?, held_commit = ?,
+				assets_manifest_digest = ?, manifest_path = ?, source_root = ?,
 				external_check_until = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND published_attempt = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(
 				input.previousAssetsDigest ?? null,
 				input.previousCommit,
+				input.previousServingCommit,
+				input.previousHeldCommit,
+				input.previousServedAssetsDigest,
 				input.manifestPath,
 				input.sourceRoot,
 				input.externalCheckUntil,

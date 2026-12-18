@@ -621,6 +621,15 @@ async function changePackageCapabilityApproval(
 				approved.status,
 			)
 		}
+		if (
+			'publishWorkflowId' in approved &&
+			typeof approved.publishWorkflowId === 'string'
+		) {
+			return packageMutationResult(
+				{ ok: true, packageId, publishWorkflowId: approved.publishWorkflowId },
+				202,
+			)
+		}
 		return accepted()
 	}
 

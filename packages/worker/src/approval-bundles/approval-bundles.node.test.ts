@@ -50,6 +50,8 @@ import {
 } from '#worker/package-capabilities/dependency-snapshot.ts'
 import { assertSelfPublishedPackageResolvesNothing } from '#worker/credentials/self-published-package-guard.ts'
 import { approveCredentialNeedsRequest } from '#app/account-package-approval-requests.ts'
+import { createWorkflowBinding } from '#worker/test-support/package-workflows.ts'
+import { createFakeRunLogNamespace } from '#worker/test-support/run-kody-registry.ts'
 
 function bundleItems(view: ApprovalBundleView) {
 	return view.groups.flatMap((group) => group.items)
@@ -191,6 +193,11 @@ test('a newly declared credential pauses an approved public app before publish a
 		stamp.mockRestore()
 	}
 	const publishFromExternalRef = t.mockRepoSession()
+	const workflow = createWorkflowBinding({ existing: null })
+	Object.assign(t.env, {
+		DYNAMIC_CALLABLE_WORKFLOWS: workflow.workflow,
+		RUN_LOG: createFakeRunLogNamespace().namespace,
+	})
 	await expect(
 		approveCredentialNeedsRequest({
 			env: t.env,
@@ -200,12 +207,12 @@ test('a newly declared credential pauses an approved public app before publish a
 			actorUserId: t.people.bea.stableUserId,
 			requestId: approval.requestId,
 		}),
-	).resolves.toEqual({ ok: true })
-	expect(publishFromExternalRef).toHaveBeenCalledOnce()
+	).resolves.toEqual({ ok: true, publishWorkflowId: expect.any(String) })
+	expect(publishFromExternalRef).not.toHaveBeenCalled()
+	expect(workflow.create).toHaveBeenCalledOnce()
 	await expect(getEntitySourceById(t.db, source.id)).resolves.toMatchObject({
-		published_commit: 'commit-credential',
+		published_commit: 'commit-1',
 		serving_commit: 'commit-1',
-		held_commit: 'commit-credential',
 	})
 })
 

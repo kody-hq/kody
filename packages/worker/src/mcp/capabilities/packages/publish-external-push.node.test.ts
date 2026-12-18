@@ -11,6 +11,9 @@ import type * as HeldForApprovalPublishStatusModule from './held-for-approval-pu
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
+import type * as ApprovalRequestsRepoModule from '#worker/package-capabilities/approval-requests-repo.ts'
+import { credentialNeedsApprovalCredentialId } from '#worker/credentials/durable-credential-needs-approval.ts'
+import { buildArtifactsHeadChangedBeforePublishMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 
 // These fixtures have no owner or package rows, so no profile package exists.
 vi.mock('#worker/package-app-profile-host.ts', () => ({
@@ -31,6 +34,8 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 })
 
 const mockModule = vi.hoisted(() => ({
+	getPackageApprovalRequest: vi.fn(),
+	resolvePackageApprovalRequest: vi.fn(),
 	notePackageAppPublishRequester: vi.fn(async (_input: unknown) => {}),
 	loadHeldForApproval: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
@@ -61,6 +66,17 @@ const mockModule = vi.hoisted(() => ({
 		throw new Error('published source unavailable in unit test')
 	}),
 }))
+
+vi.mock(
+	'#worker/package-capabilities/approval-requests-repo.ts',
+	async (importOriginal) => ({
+		...(await importOriginal<typeof ApprovalRequestsRepoModule>()),
+		getPackageApprovalRequest: (...args: Array<unknown>) =>
+			mockModule.getPackageApprovalRequest(...args),
+		resolvePackageApprovalRequest: (...args: Array<unknown>) =>
+			mockModule.resolvePackageApprovalRequest(...args),
+	}),
+)
 
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: (...args: Array<unknown>) =>
@@ -1017,6 +1033,112 @@ test('durable re-entry rejects a Git HEAD different from the enqueued commit', a
 	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
 })
 
+test.each([
+	'published',
+	'checks_failed',
+	'untrusted',
+	'moved HEAD',
+	'HEAD race',
+])(
+	'approved external publish settles the approval only after its durable attempt (%s)',
+	async (scenario) => {
+		setupDefaultMocks({
+			head: scenario === 'moved HEAD' ? 'commit-other' : 'commit-new',
+			publish:
+				scenario === 'checks_failed'
+					? {
+							status: 'checks_failed',
+							failed_checks: [],
+							manifest: null,
+							run_id: 'checks',
+						}
+					: publishedResult(),
+		})
+		const ctx = createContext('background')
+		if (scenario === 'HEAD race') {
+			mockModule.publishFromExternalRef.mockRejectedValueOnce(
+				new Error(
+					buildArtifactsHeadChangedBeforePublishMessage(
+						'commit-new',
+						'commit-other',
+					),
+				),
+			)
+		}
+		if (scenario !== 'untrusted' && ctx.callerContext.request) {
+			ctx.callerContext.request.credential.kind = 'session'
+			ctx.callerContext.request.credential.id =
+				credentialNeedsApprovalCredentialId('approval-1')
+		}
+		mockModule.getPackageApprovalRequest.mockResolvedValue({
+			id: 'approval-1',
+			reason: 'credential_needs_changed',
+			status: 'pending',
+			baseCommit: 'commit-old',
+			pendingCommit: 'commit-new',
+			requestedByUserId: 'person-publisher',
+			details: {
+				externalPublish: {
+					allowForce: true,
+					destructiveOverwriteConfirmed: true,
+				},
+			},
+		})
+		const attempt = publishExternalPushCapability.handler(
+			{
+				package_id: 'package-1',
+				baseline_published_commit: 'commit-old',
+				expected_head: 'commit-new',
+				credential_needs_approval_request_id: 'approval-1',
+			},
+			ctx,
+		)
+		if (
+			scenario === 'untrusted' ||
+			scenario === 'moved HEAD' ||
+			scenario === 'HEAD race'
+		) {
+			await expect(attempt).rejects.toThrow(
+				scenario === 'untrusted'
+					? 'credential approval is no longer available'
+					: 'Artifacts HEAD moved',
+			)
+			expect(mockModule.publishFromExternalRef).toHaveBeenCalledTimes(
+				scenario === 'HEAD race' ? 1 : 0,
+			)
+		} else {
+			await expect(attempt).resolves.toMatchObject({ status: scenario })
+			expect(mockModule.publishFromExternalRef).toHaveBeenCalledWith(
+				expect.objectContaining({
+					expectedHead: 'commit-new',
+					expectedPublishedCommit: 'commit-old',
+					credentialNeedsApproved: true,
+					requestedByUserId: 'person-publisher',
+					allowForce: true,
+					destructiveOverwriteConfirmed: true,
+					rebuildPackageArtifacts: false,
+				}),
+			)
+		}
+		if (
+			scenario === 'published' ||
+			scenario === 'moved HEAD' ||
+			scenario === 'HEAD race'
+		) {
+			expect(mockModule.resolvePackageApprovalRequest).toHaveBeenCalledWith(
+				ctx.env.APP_DB,
+				{
+					id: 'approval-1',
+					status: scenario === 'published' ? 'approved' : 'superseded',
+					resolvedByUserId: 'user-1',
+				},
+			)
+		} else {
+			expect(mockModule.resolvePackageApprovalRequest).not.toHaveBeenCalled()
+		}
+	},
+)
+
 test('an external publish superseded during artifact rebuild cannot report success', async () => {
 	setupDefaultMocks({ publish: publishedResult(), targets: [moduleTarget] })
 	mockModule.rebuildPublishedPackageArtifact.mockImplementationOnce(
@@ -1115,193 +1237,222 @@ test('durable re-entry remaps RepoSession already_published to published when ti
 	)
 })
 
-test('durable re-entry finalizes an uploaded build without the upload bucket binding', async () => {
-	setupDefaultMocks({
-		publish: { status: 'already_published', published_commit: 'commit-new' },
-	})
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue(
-		sourceRow('commit-new'),
-	)
-	const uploadedTargets = ['src/a.ts', 'src/b.ts'].map((entryPoint) => ({
-		kind: 'module',
-		bundleKind: 'module',
-		artifactName: `./${entryPoint}`,
-		entryPoint,
-	}))
-	mockModule.stageUploadedPublishBuild.mockResolvedValue({
-		ok: true,
-		stagingKey: 'repo-artifact-rebuild-staging:v1:user-1:stage',
-		targets: uploadedTargets.map((target, index) => ({
-			target,
-			uploadedBytes: (index + 1) * 400_000,
-		})),
-	})
-	mockModule.runIsolatedUploadedBuildPersist.mockImplementation(
-		async (input: { targets: Array<unknown> }) => ({
+test.each(['normal', 'approved', 'approved with legacy org requester'])(
+	'durable re-entry finalizes a team upload without the upload bucket binding (%s)',
+	async (scenario) => {
+		setupDefaultMocks({
+			publish: { status: 'already_published', published_commit: 'commit-new' },
+		})
+		mockModule.getEntitySourceByIdForUser.mockResolvedValue(
+			sourceRow('commit-new'),
+		)
+		const uploadedTargets = ['src/a.ts', 'src/b.ts'].map((entryPoint) => ({
+			kind: 'module',
+			bundleKind: 'module',
+			artifactName: `./${entryPoint}`,
+			entryPoint,
+		}))
+		mockModule.stageUploadedPublishBuild.mockResolvedValue({
 			ok: true,
-			message: 'stored',
-			results: input.targets.map((target) => ({
+			stagingKey: 'repo-artifact-rebuild-staging:v1:user-1:stage',
+			targets: uploadedTargets.map((target, index) => ({
+				target,
+				uploadedBytes: (index + 1) * 400_000,
+			})),
+		})
+		mockModule.runIsolatedUploadedBuildPersist.mockImplementation(
+			async (input: { targets: Array<unknown> }) => ({
 				ok: true,
 				message: 'stored',
-				target,
-			})),
-		}),
-	)
-
-	const ctx = createContext('background')
-	Object.assign(ctx.env, {
-		REPO_SESSION: {
-			idFromName: (name: string) => ({ name }),
-			get: () => ({
-				runIsolatedUploadedBuildPersist: (...args: Array<unknown>) =>
-					mockModule.runIsolatedUploadedBuildPersist(...args),
+				results: input.targets.map((target) => ({
+					ok: true,
+					message: 'stored',
+					target,
+				})),
 			}),
-		},
-		BUNDLE_ARTIFACTS_KV: {
-			get: async () => null,
-			put: async () => {},
-			delete: async () => {},
-		},
-	})
-	const prepare = ctx.env.APP_DB.prepare
-	vi.spyOn(ctx.env.APP_DB, 'prepare').mockImplementation((sql) => {
-		let row: unknown
-		if (sql.includes('FROM publish_builds')) {
-			row = {
-				id: 'pb_demo',
-				org_id: 'user-1',
-				package_id: 'package-1',
-				source_id: 'source-1',
-				requester_user_id: 'user-1',
-				commit_sha: 'commit-new',
-				status: 'sealed',
-				document_sha256: 'a'.repeat(64),
-				origin: 'cli',
-				context_name: null,
-			}
-		} else if (sql.includes('SELECT id FROM users')) {
-			row = { id: 1 }
-		} else if (sql.includes('FROM feature_flag_user_overrides')) {
-			row = { enabled: 1 }
-		} else if (
-			sql.includes('FROM feature_flags') ||
-			sql.includes('FROM feature_flag_org_overrides') ||
-			sql.includes('FROM published_bundle_artifacts')
-		) {
-			row = null
-		} else if (sql.includes('experiments_opt_in')) {
-			row = { experiments_opt_in: 0 }
-		} else {
-			return prepare(sql)
+		)
+
+		const ctx = createContext('background')
+		const request = ctx.callerContext.request
+		if (!request?.actor) throw new Error('Missing request actor')
+		request.actor.userId = personIdFromStored(
+			scenario === 'normal' ? 'person-publisher' : 'person-approver',
+		)
+		if (scenario !== 'normal') {
+			request.credential.kind = 'session'
+			request.credential.id = credentialNeedsApprovalCredentialId('approval-1')
+			mockModule.getPackageApprovalRequest.mockResolvedValue({
+				id: 'approval-1',
+				reason: 'credential_needs_changed',
+				status: 'pending',
+				baseCommit: 'commit-old',
+				pendingCommit: 'commit-new',
+				requestedByUserId:
+					scenario === 'approved' ? 'person-publisher' : 'user-1',
+				details: { externalPublish: { uploadedBuildId: 'pb_demo' } },
+			})
 		}
-		return {
-			bind: () => ({
-				first: async () => row,
-				all: async () => ({ results: row ? [row] : [] }),
-			}),
-		} as unknown as D1PreparedStatement
-	})
-	// The publish-offload flag is read as one batch.
-	ctx.env.APP_DB.batch = (async (
-		statements: Array<{ all: () => Promise<unknown> }>,
-	) =>
-		await Promise.all(
-			statements.map((statement) => statement.all()),
-		)) as unknown as D1Database['batch']
+		Object.assign(ctx.env, {
+			REPO_SESSION: {
+				idFromName: (name: string) => ({ name }),
+				get: () => ({
+					runIsolatedUploadedBuildPersist: (...args: Array<unknown>) =>
+						mockModule.runIsolatedUploadedBuildPersist(...args),
+				}),
+			},
+			BUNDLE_ARTIFACTS_KV: {
+				get: async () => null,
+				put: async () => {},
+				delete: async () => {},
+			},
+		})
+		const prepare = ctx.env.APP_DB.prepare
+		vi.spyOn(ctx.env.APP_DB, 'prepare').mockImplementation((sql) => {
+			let row: unknown
+			if (sql.includes('FROM publish_builds')) {
+				row = {
+					id: 'pb_demo',
+					org_id: 'user-1',
+					package_id: 'package-1',
+					source_id: 'source-1',
+					requester_user_id: 'person-publisher',
+					commit_sha: 'commit-new',
+					status: 'sealed',
+					document_sha256: 'a'.repeat(64),
+					origin: 'cli',
+					context_name: null,
+				}
+			} else if (sql.includes('SELECT id FROM users')) {
+				row = { id: 1 }
+			} else if (sql.includes('FROM feature_flag_user_overrides')) {
+				row = { enabled: 1 }
+			} else if (
+				sql.includes('FROM feature_flags') ||
+				sql.includes('FROM feature_flag_org_overrides') ||
+				sql.includes('FROM published_bundle_artifacts')
+			) {
+				row = null
+			} else if (sql.includes('experiments_opt_in')) {
+				row = { experiments_opt_in: 0 }
+			} else {
+				return prepare(sql)
+			}
+			return {
+				bind: () => ({
+					first: async () => row,
+					all: async () => ({ results: row ? [row] : [] }),
+				}),
+			} as unknown as D1PreparedStatement
+		})
+		// The publish-offload flag is read as one batch.
+		ctx.env.APP_DB.batch = (async (
+			statements: Array<{ all: () => Promise<unknown> }>,
+		) =>
+			await Promise.all(
+				statements.map((statement) => statement.all()),
+			)) as unknown as D1Database['batch']
 
-	const result = await publishExternalPushCapability.handler(
-		{
-			package_id: 'package-1',
-			baseline_published_commit: 'commit-old',
-			publish_build_id: 'pb_demo',
-		},
-		ctx,
-	)
+		const result = await publishExternalPushCapability.handler(
+			{
+				package_id: 'package-1',
+				baseline_published_commit: 'commit-old',
+				publish_build_id: 'pb_demo',
+				...(scenario === 'normal'
+					? {}
+					: {
+							expected_head: 'commit-new',
+							credential_needs_approval_request_id: 'approval-1',
+						}),
+			},
+			ctx,
+		)
 
-	expect(result).toMatchObject({
-		status: 'published',
-		previous_commit: 'commit-old',
-		published_commit: 'commit-new',
-		build_origin: { origin: 'cli' },
-	})
-	expect(mockModule.stageUploadedPublishBuild).toHaveBeenCalledWith({
-		sourceId: 'source-1',
-		userId: 'user-1',
-		publishedCommit: 'commit-new',
-		buildId: 'pb_demo',
-	})
-	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenCalledWith(
-		expect.objectContaining({
-			buildId: 'pb_demo',
+		expect(result).toMatchObject({
+			status: 'published',
+			previous_commit: 'commit-old',
+			published_commit: 'commit-new',
+			build_origin: { origin: 'cli' },
+		})
+		expect(mockModule.stageUploadedPublishBuild).toHaveBeenCalledWith({
+			sourceId: 'source-1',
+			userId: 'user-1',
 			publishedCommit: 'commit-new',
-			baseUrl: 'https://kody.test',
-			targets: uploadedTargets,
-		}),
-	)
-	expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
+			buildId: 'pb_demo',
+		})
+		expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenCalledWith(
+			expect.objectContaining({
+				buildId: 'pb_demo',
+				publishedCommit: 'commit-new',
+				baseUrl: 'https://kody.test',
+				targets: uploadedTargets,
+			}),
+		)
+		expect(mockModule.rebuildPublishedPackageArtifact).not.toHaveBeenCalled()
 
-	mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
-		new TypeError("Cannot read properties of undefined (reading 'get')"),
-	)
-	await expect(
-		publishExternalPushCapability.handler(
-			{
-				package_id: 'package-1',
-				baseline_published_commit: 'commit-old',
-				publish_build_id: 'pb_demo',
-			},
-			ctx,
-		),
-	).rejects.toThrow(
-		"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')",
-	)
+		request.actor.userId = personIdFromStored('person-publisher')
+		mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(
+			new TypeError("Cannot read properties of undefined (reading 'get')"),
+		)
+		await expect(
+			publishExternalPushCapability.handler(
+				{
+					package_id: 'package-1',
+					baseline_published_commit: 'commit-old',
+					publish_build_id: 'pb_demo',
+				},
+				ctx,
+			),
+		).rejects.toThrow(
+			"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')",
+		)
 
-	const reset = new Error(
-		'Durable Object exceeded its CPU time limit and was reset',
-	)
-	mockModule.runIsolatedUploadedBuildPersist.mockClear()
-	mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(reset)
-	await expect(
-		publishExternalPushCapability.handler(
-			{
-				package_id: 'package-1',
-				baseline_published_commit: 'commit-old',
-				publish_build_id: 'pb_demo',
-			},
-			ctx,
-		),
-	).resolves.toMatchObject({ status: 'published' })
-	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenCalledTimes(3)
-	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenNthCalledWith(
-		2,
-		expect.objectContaining({ targets: [uploadedTargets[0]] }),
-	)
-	expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenNthCalledWith(
-		3,
-		expect.objectContaining({ targets: [uploadedTargets[1]] }),
-	)
+		const reset = new Error(
+			'Durable Object exceeded its CPU time limit and was reset',
+		)
+		mockModule.runIsolatedUploadedBuildPersist.mockClear()
+		mockModule.runIsolatedUploadedBuildPersist.mockRejectedValueOnce(reset)
+		await expect(
+			publishExternalPushCapability.handler(
+				{
+					package_id: 'package-1',
+					baseline_published_commit: 'commit-old',
+					publish_build_id: 'pb_demo',
+				},
+				ctx,
+			),
+		).resolves.toMatchObject({ status: 'published' })
+		expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenCalledTimes(3)
+		expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ targets: [uploadedTargets[0]] }),
+		)
+		expect(mockModule.runIsolatedUploadedBuildPersist).toHaveBeenNthCalledWith(
+			3,
+			expect.objectContaining({ targets: [uploadedTargets[1]] }),
+		)
 
-	mockModule.runIsolatedUploadedBuildPersist
-		.mockRejectedValueOnce(reset)
-		.mockRejectedValueOnce(reset)
-	await expect(
-		publishExternalPushCapability.handler(
-			{
-				package_id: 'package-1',
-				baseline_published_commit: 'commit-old',
-				publish_build_id: 'pb_demo',
-			},
-			ctx,
-		),
-	).rejects.toSatisfy((error: Error) => {
-		expect(error.message).toContain('Finalization still runs on Kody')
-		expect(error.message).toContain('This target hit the limit on its own')
-		expect(error.message).toContain('`src/a.ts (module)` (391 KiB)')
-		expect(error.message).not.toContain('`src/b.ts (module)`')
-		expect(error.message).not.toContain('--build local')
-		return true
-	})
-})
+		mockModule.runIsolatedUploadedBuildPersist
+			.mockRejectedValueOnce(reset)
+			.mockRejectedValueOnce(reset)
+		await expect(
+			publishExternalPushCapability.handler(
+				{
+					package_id: 'package-1',
+					baseline_published_commit: 'commit-old',
+					publish_build_id: 'pb_demo',
+				},
+				ctx,
+			),
+		).rejects.toSatisfy((error: Error) => {
+			expect(error.message).toContain('Finalization still runs on Kody')
+			expect(error.message).toContain('This target hit the limit on its own')
+			expect(error.message).toContain('`src/a.ts (module)` (391 KiB)')
+			expect(error.message).not.toContain('`src/b.ts (module)`')
+			expect(error.message).not.toContain('--build local')
+			return true
+		})
+	},
+)
 
 test('durable escalation keys team-org publishes to the owning org, not the actor personal org', async () => {
 	const teamOrgId = ownerIdFromStored('org-kody')

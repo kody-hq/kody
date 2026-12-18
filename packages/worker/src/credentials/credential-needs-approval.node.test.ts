@@ -1,5 +1,5 @@
-import type * as IsolatedArtifactRebuildModule from '#worker/repo/isolated-artifact-rebuild.ts'
 import type * as CapabilityApprovalServiceModule from '#worker/package-capabilities/capability-approval-service.ts'
+import type * as OrgsRepoModule from '#worker/orgs/repo.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -8,6 +8,10 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
+import { createFakeRunLogNamespace } from '#worker/test-support/run-kody-registry.ts'
+import { createWorkflowBinding } from '#worker/test-support/package-workflows.ts'
+import { listWorkflowRunsForUser } from '#worker/package-runtime/package-workflows.ts'
+import { upsertWorkflowProjection } from '#worker/run-records/service.ts'
 import type * as NeedsClosure from './credential-needs-closure.ts'
 import type { CredentialNeed } from './credential-needs.ts'
 
@@ -17,9 +21,6 @@ const mocks = vi.hoisted(() => ({
 	computeError: null as Error | null,
 	source: null as EntitySourceRow | null,
 	publishFromExternalRef: vi.fn(),
-	stageUploadedPublishBuild: vi.fn(),
-	persistUploaded: vi.fn(),
-	advanceServingCommit: vi.fn(),
 	publishSession: vi.fn(),
 	liveSessionIds: new Set<string>(),
 	loadCapabilityApprovalSummary: vi.fn(),
@@ -54,28 +55,20 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 	repoSessionRpc: () => ({
 		publishFromExternalRef: (...args: Array<unknown>) =>
 			mocks.publishFromExternalRef(...args),
-		stageUploadedPublishBuild: (...args: Array<unknown>) =>
-			mocks.stageUploadedPublishBuild(...args),
 		publishSession: (...args: Array<unknown>) => mocks.publishSession(...args),
 	}),
 }))
 
-vi.mock(
-	'#worker/repo/isolated-artifact-rebuild.ts',
-	async (importOriginal) => ({
-		...(await importOriginal<typeof IsolatedArtifactRebuildModule>()),
-		createIsolatedArtifactRebuildRunner: () => ({
-			persistUploaded: (...args: Array<unknown>) =>
-				mocks.persistUploaded(...args),
-			touch: async () => {},
-			discard: async () => {},
-		}),
+vi.mock('#worker/orgs/repo.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof OrgsRepoModule>()),
+	loadOrgBindingForOrg: async (
+		_db: unknown,
+		_actor: string,
+		orgId: string,
+	) => ({
+		org: { id: orgId, slug: 'acme' },
+		role: 'owner',
 	}),
-)
-
-vi.mock('#worker/package-capabilities/serving-commit-advance.ts', () => ({
-	advanceServingCommit: (...args: Array<unknown>) =>
-		mocks.advanceServingCommit(...args),
 }))
 
 vi.mock(
@@ -123,11 +116,22 @@ function need(key: string, overrides: Partial<CredentialNeed> = {}) {
 	}
 }
 
-async function setup(options?: { internetVisible?: boolean }) {
+async function setup(options?: {
+	internetVisible?: boolean
+	queueError?: Error
+}) {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
-	const env = { APP_DB: db } as unknown as Env
+	const binding = createWorkflowBinding({
+		existing: null,
+		createThrows: options?.queueError,
+	})
+	const env = {
+		APP_DB: db,
+		RUN_LOG: createFakeRunLogNamespace().namespace,
+		DYNAMIC_CALLABLE_WORKFLOWS: binding.workflow,
+	} as unknown as Env
 	const packageId = 'package-mailer'
 	const now = '2026-10-13T00:00:00.000Z'
 	const internetVisible = options?.internetVisible !== false
@@ -172,7 +176,7 @@ async function setup(options?: { internetVisible?: boolean }) {
 			files: { 'package.json': manifestContent },
 			requestedByUserId: 'person-bea',
 		})
-	return { db, env, packageId, source, gate }
+	return { db, env, packageId, source, gate, binding }
 }
 
 beforeEach(() => {
@@ -180,9 +184,6 @@ beforeEach(() => {
 	mocks.after = []
 	mocks.computeError = null
 	mocks.publishFromExternalRef.mockReset()
-	mocks.stageUploadedPublishBuild.mockReset()
-	mocks.persistUploaded.mockReset()
-	mocks.advanceServingCommit.mockReset()
 	mocks.publishSession.mockReset()
 	mocks.liveSessionIds.clear()
 	mocks.loadCapabilityApprovalSummary.mockReset()
@@ -480,11 +481,6 @@ test('approving needs on a private package does not pin internet-visible capabil
 		details: { changes: [] },
 		requestedByUserId: null,
 	})
-	mocks.publishFromExternalRef.mockResolvedValueOnce({
-		status: 'published',
-		previous_commit: 'commit-old',
-		published_commit: 'commit-new',
-	})
 	await expect(
 		approveCredentialNeedsRequest({
 			env: t.env,
@@ -494,7 +490,7 @@ test('approving needs on a private package does not pin internet-visible capabil
 			actorUserId: 'person-bea',
 			requestId: request.id,
 		}),
-	).resolves.toEqual({ ok: true })
+	).resolves.toMatchObject({ ok: true, publishWorkflowId: expect.any(String) })
 	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
 })
 
@@ -528,11 +524,6 @@ test('approving a public package’s credential needs does not approve its other
 		},
 		requestedByUserId: null,
 	})
-	mocks.publishFromExternalRef.mockResolvedValueOnce({
-		status: 'published',
-		previous_commit: 'commit-old',
-		published_commit: 'commit-new',
-	})
 	const approve = () =>
 		approveCredentialNeedsRequest({
 			env: t.env,
@@ -542,8 +533,11 @@ test('approving a public package’s credential needs does not approve its other
 			actorUserId: 'person-bea',
 			requestId: request.id,
 		})
-	await expect(approve()).resolves.toEqual({ ok: true })
-	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(1)
+	await expect(approve()).resolves.toMatchObject({
+		ok: true,
+		publishWorkflowId: expect.any(String),
+	})
+	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
 	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
 	await expect(
 		getPackageApprovalRequest(t.db, {
@@ -551,228 +545,150 @@ test('approving a public package’s credential needs does not approve its other
 			packageId: t.packageId,
 			ownerUserId: ownerId,
 		}),
-	).resolves.toMatchObject({ status: 'approved' })
+	).resolves.toMatchObject({ status: 'pending' })
 })
 
-test('approving publishes the paused commit past the pause; a moved base supersedes it', async () => {
-	const t = await setup({ internetVisible: true })
-	const savedPackage = {
-		id: t.packageId,
-		userId: ownerId,
-		sourceId: 'source-mailer',
-		isInternetVisible: true,
-	} as SavedPackageRecord
-	const enqueue = (pendingCommit: string) =>
-		enqueuePackageApprovalRequest(t.db, {
+test.each([undefined, 'pb_local'])(
+	'approval records a durable publish and preserves the optional sealed upload (%s)',
+	async (uploadedBuildId) => {
+		const t = await setup()
+		const request = await enqueuePackageApprovalRequest(t.db, {
 			packageId: t.packageId,
 			ownerUserId: ownerId,
 			reason: 'credential_needs_changed',
-			pendingCommit,
+			pendingCommit: 'commit-new',
 			baseCommit: 'commit-old',
-			details: { changes: [] },
-			requestedByUserId: null,
+			details: { externalPublish: { uploadedBuildId } },
+			requestedByUserId: 'person-publisher',
 		})
-	const approve = (requestId: string) =>
-		approveCredentialNeedsRequest({
-			env: t.env,
-			request: new Request('https://kody.test/approve'),
-			savedPackage,
-			ownerUserId: ownerId,
-			actorUserId: 'person-bea',
-			requestId,
-		})
-	const request = await enqueue('commit-new')
-	mocks.publishFromExternalRef.mockResolvedValueOnce({
-		status: 'checks_failed',
-		failed_checks: [],
-		manifest: null,
-		run_id: 'run-1',
-	})
-	await expect(approve(request.id)).resolves.toMatchObject({
-		ok: false,
-		status: 400,
-	})
-	mocks.publishFromExternalRef.mockResolvedValueOnce({
-		status: 'published',
-		previous_commit: 'commit-old',
-		published_commit: 'commit-new',
-	})
-	await expect(approve(request.id)).resolves.toEqual({ ok: true })
-	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
-		expect.objectContaining({
-			newCommit: 'commit-new',
-			expectedHead: 'commit-new',
-			allowForce: false,
-			destructiveOverwriteConfirmed: false,
-			credentialNeedsApproved: true,
-			rebuildPackageArtifacts: true,
-			deferBundleCheckToRebuild: true,
-		}),
-	)
-	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
-	expect(
-		(
-			await getPackageApprovalRequest(t.db, {
-				id: request.id,
-				packageId: t.packageId,
+		const approve = () =>
+			approveCredentialNeedsRequest({
+				env: t.env,
+				request: new Request('https://kody.test/approve'),
+				savedPackage: {
+					id: t.packageId,
+					kodyId: 'mailer',
+					sourceId: t.source.id,
+				} as SavedPackageRecord,
 				ownerUserId: ownerId,
+				actorUserId: 'person-approver',
+				requestId: request.id,
 			})
-		)?.status,
-	).toBe('approved')
-	// A repeat click after the page timed out succeeds without republishing
-	// or pinning again.
-	const publishCalls = mocks.publishFromExternalRef.mock.calls.length
-	const pinCalls = mocks.approvePackageCapabilitySet.mock.calls.length
-	await expect(approve(request.id)).resolves.toEqual({ ok: true })
-	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(publishCalls)
-	expect(mocks.approvePackageCapabilitySet).toHaveBeenCalledTimes(pinCalls)
+		const queued = await approve()
+		expect(queued).toEqual({ ok: true, publishWorkflowId: expect.any(String) })
+		expect(await approve()).toEqual(queued)
+		expect(t.binding.create).toHaveBeenCalledOnce()
+		expect(t.binding.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				params: expect.objectContaining({
+					enqueuedCommit: 'commit-new',
+					params: {
+						package_id: t.packageId,
+						baseline_published_commit: 'commit-old',
+						credential_needs_approval_request_id: request.id,
+						...(uploadedBuildId
+							? { publish_build_id: uploadedBuildId }
+							: { context: 'cloud' }),
+					},
+				}),
+			}),
+		)
+		const listRuns = () =>
+			listWorkflowRunsForUser({
+				env: t.env,
+				userId: ownerId,
+				refreshStatus: false,
+			})
+		const runs = await listRuns()
+		expect(runs).toMatchObject([
+			{
+				workflowName: 'packagePublishExternalPush',
+				packageId: t.packageId,
+				enqueuedCommit: 'commit-new',
+				status: 'queued',
+			},
+		])
+		const [run] = runs
+		if (!run) throw new Error('Missing approval workflow')
+		await upsertWorkflowProjection({
+			env: t.env,
+			userId: ownerId,
+			projection: {
+				...run,
+				status: 'errored',
+				lastError: 'Publish checks failed.',
+			},
+		})
+		await expect(
+			getPackageApprovalRequest(t.db, request),
+		).resolves.toMatchObject({ status: 'pending' })
+		const retried = await approve()
+		expect(retried).toEqual({ ok: true, publishWorkflowId: expect.any(String) })
+		expect(retried).not.toEqual(queued)
+		expect(t.binding.create).toHaveBeenCalledTimes(2)
+		expect(await listRuns()).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: run.id, status: 'errored' }),
+				expect.objectContaining({ status: 'queued' }),
+			]),
+		)
+		expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
+	},
+)
 
-	const stale = await enqueue('commit-two')
-	mocks.source = { ...t.source, published_commit: 'commit-codemod' }
-	mocks.publishFromExternalRef.mockClear()
-	await expect(approve(stale.id)).resolves.toMatchObject({
-		ok: false,
-		status: 409,
-		error: expect.stringContaining('Publish again'),
-	})
-	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
-	await expect(approve('missing')).resolves.toMatchObject({ status: 404 })
-
-	mocks.source = t.source
-	const overtaken = await enqueue('commit-three')
-	mocks.publishFromExternalRef.mockRejectedValueOnce(
-		new Error(
-			'The package\'s Artifacts HEAD moved from "commit-three" to "commit-four" while publishing. Retry the publish (or re-run so the newest pushed commit publishes).',
-		),
-	)
-	await expect(approve(overtaken.id)).resolves.toMatchObject({
-		ok: false,
-		status: 409,
-		error: expect.stringContaining('Publish again'),
-	})
-	await expect(
-		getPackageApprovalRequest(t.db, {
-			id: overtaken.id,
+test.each(['queue failure', 'moved base', 'missing'])(
+	'an approval leaves no publish run on %s',
+	async (scenario) => {
+		const t = await setup({
+			queueError:
+				scenario === 'queue failure'
+					? new Error('workflow queue unavailable')
+					: undefined,
+		})
+		const request = await enqueuePackageApprovalRequest(t.db, {
 			packageId: t.packageId,
 			ownerUserId: ownerId,
-		}),
-	).resolves.toMatchObject({ status: 'superseded' })
-
-	const forced = await enqueuePackageApprovalRequest(t.db, {
-		packageId: t.packageId,
-		ownerUserId: ownerId,
-		reason: 'credential_needs_changed',
-		pendingCommit: 'commit-orphan',
-		baseCommit: 'commit-old',
-		details: {
-			changes: [],
-			externalPublish: {
-				allowForce: true,
-				destructiveOverwriteConfirmed: true,
-			},
-		},
-		requestedByUserId: null,
-	})
-	mocks.publishFromExternalRef.mockResolvedValueOnce({
-		status: 'published',
-		previous_commit: 'commit-old',
-		published_commit: 'commit-orphan',
-	})
-	await expect(approve(forced.id)).resolves.toEqual({ ok: true })
-	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
-		expect.objectContaining({
-			newCommit: 'commit-orphan',
-			allowForce: true,
-			destructiveOverwriteConfirmed: true,
-		}),
-	)
-})
-
-test('approval resumes the sealed upload for a paused commit instead of rebuilding on Kody', async () => {
-	const t = await setup()
-	mocks.after = [need('NEW')]
-	const pauseInput = {
-		env: t.env,
-		source: t.source,
-		pendingCommit: 'commit-paused',
-		files: { 'package.json': manifestContent },
-		requestedByUserId: 'person-publisher',
-	}
-	const cloudPause = await requireCredentialNeedsApproval(pauseInput)
-	const offloadPause = await requireCredentialNeedsApproval({
-		...pauseInput,
-		pausedExternalPublish: {
-			allowForce: false,
-			destructiveOverwriteConfirmed: false,
-			uploadedBuildId: 'pb_local',
-		},
-	})
-	expect(offloadPause?.requestId).toBe(cloudPause?.requestId)
-	mocks.publishFromExternalRef
-		.mockResolvedValueOnce({
-			status: 'published',
-			published_commit: 'commit-paused',
+			reason: 'credential_needs_changed',
+			pendingCommit: 'commit-new',
+			baseCommit: 'commit-old',
+			requestedByUserId: null,
+			details: { changes: [] },
 		})
-		.mockResolvedValueOnce({
-			status: 'already_published',
-			published_commit: 'commit-paused',
+		if (scenario === 'moved base') {
+			mocks.source = { ...t.source, published_commit: 'commit-other' }
+		}
+		await expect(
+			approveCredentialNeedsRequest({
+				env: t.env,
+				request: new Request('https://kody.test/approve'),
+				savedPackage: {
+					id: t.packageId,
+					sourceId: t.source.id,
+				} as SavedPackageRecord,
+				ownerUserId: ownerId,
+				actorUserId: 'person-approver',
+				requestId: scenario === 'missing' ? 'missing' : request.id,
+			}),
+		).resolves.toMatchObject({
+			ok: false,
+			status:
+				scenario === 'moved base' ? 409 : scenario === 'missing' ? 404 : 503,
 		})
-	const uploadedTarget = {
-		kind: 'module',
-		bundleKind: 'module',
-		artifactName: '.',
-		entryPoint: 'src/index.ts',
-	}
-	mocks.stageUploadedPublishBuild.mockResolvedValue({
-		ok: true,
-		stagingKey: 'repo-artifact-rebuild-staging:v1:owner:stage',
-		targets: [{ target: uploadedTarget, uploadedBytes: 1 }],
-	})
-	mocks.persistUploaded
-		.mockRejectedValueOnce(new Error('artifact storage unavailable'))
-		.mockResolvedValueOnce({
-			ok: true,
-			message: 'stored',
-			results: [{ ok: true, message: 'stored', target: uploadedTarget }],
+		await expect(
+			getPackageApprovalRequest(t.db, request),
+		).resolves.toMatchObject({
+			status: scenario === 'moved base' ? 'superseded' : 'pending',
 		})
-	const approve = () =>
-		approveCredentialNeedsRequest({
-			env: t.env,
-			request: new Request('https://kody.test/approve'),
-			savedPackage: {
-				id: t.packageId,
-				sourceId: t.source.id,
-				isInternetVisible: true,
-			} as SavedPackageRecord,
-			ownerUserId: ownerId,
-			actorUserId: 'person-approver',
-			requestId: offloadPause!.requestId,
-		})
-	await expect(approve()).rejects.toThrow('artifact storage unavailable')
-	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
-	expect(mocks.advanceServingCommit).not.toHaveBeenCalled()
-	mocks.source = { ...t.source, published_commit: 'commit-paused' }
-
-	await expect(approve()).resolves.toEqual({ ok: true })
-	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
-		expect.objectContaining({
-			rebuildPackageArtifacts: false,
-			uploadedBuildId: 'pb_local',
-			expectedHead: 'commit-paused',
-			requestedByUserId: 'person-publisher',
-		}),
-	)
-	expect(mocks.stageUploadedPublishBuild).toHaveBeenLastCalledWith(
-		expect.objectContaining({
-			buildId: 'pb_local',
-			publishedCommit: 'commit-paused',
-			sourceId: t.source.id,
-		}),
-	)
-	expect(mocks.advanceServingCommit).toHaveBeenCalledWith(
-		expect.objectContaining({ commit: 'commit-paused' }),
-	)
-})
+		expect(
+			await listWorkflowRunsForUser({
+				env: t.env,
+				userId: ownerId,
+				refreshStatus: false,
+			}),
+		).toEqual([])
+		expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
+	},
+)
 
 test('approving a paused session publish re-runs that session at the paused commit', async () => {
 	const t = await setup({ internetVisible: true })

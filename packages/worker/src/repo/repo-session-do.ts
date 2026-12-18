@@ -355,6 +355,7 @@ type RepoExternalRefPublishInput = {
 	/** Branch holding `newCommit` when it is not on the default branch. */
 	branch?: string
 	expectedHead?: string | null
+	expectedPublishedCommit?: string | null
 	allowForce?: boolean
 	destructiveOverwriteConfirmed?: boolean
 	baseUrl?: string
@@ -5744,6 +5745,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				sourceId: source.id,
 				userId: input.userId,
 				newCommit: input.newCommit,
+				expectedPublishedCommit: input.expectedPublishedCommit,
 				runId,
 				isFastForward: async ({ previousCommit }) => {
 					// Ancestry was settled in the clone isolate against the published
