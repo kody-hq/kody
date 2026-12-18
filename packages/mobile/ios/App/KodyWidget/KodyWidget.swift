@@ -24,8 +24,11 @@ struct KodyProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<KodyEntry>) -> Void) {
         Task {
-            let entry = KodyEntry(date: .now, state: await loadWidgetState())
-            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(15 * 60))))
+            let state = await loadWidgetState()
+            // Retry sooner after a failure; WidgetKit still budgets refreshes.
+            var retry: TimeInterval = 15 * 60
+            if case .failed = state { retry = 5 * 60 }
+            completion(Timeline(entries: [KodyEntry(date: .now, state: state)], policy: .after(.now.addingTimeInterval(retry))))
         }
     }
 }
