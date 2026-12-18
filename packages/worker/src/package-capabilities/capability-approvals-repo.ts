@@ -198,7 +198,7 @@ export async function casBackfillEmptyApprovalSnapshot(
 				AND id = (
 					SELECT id FROM package_capability_approvals
 					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-					ORDER BY approved_at DESC LIMIT 1
+					ORDER BY approved_at DESC, rowid DESC LIMIT 1
 				)`,
 		)
 		.bind(
@@ -232,7 +232,7 @@ export async function casInsertRefreshedPackageCapabilityApproval(
 			? `WHERE (
 					SELECT id FROM package_capability_approvals
 					WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
-					ORDER BY approved_at DESC LIMIT 1
+					ORDER BY approved_at DESC, rowid DESC LIMIT 1
 				) = ?`
 			: `WHERE NOT EXISTS (
 					SELECT 1 FROM package_capability_approvals

@@ -226,11 +226,18 @@ async function applyCarriedForwardProfileGrants(
 	input: ServingAdvanceInput,
 	carried: {
 		packageId: string
+		carriedApprovalId: string
 		approvedByUserId: string
 		allowedGrants?: ReturnType<typeof extractAllowedProfileGrants>
 	},
 ) {
 	try {
+		const latest = await getLatestPackageCapabilityApproval(input.env.APP_DB, {
+			packageId: carried.packageId,
+			ownerUserId: input.userId,
+			publishedCommit: input.commit,
+		})
+		if (latest?.id !== carried.carriedApprovalId) return
 		const { applyApprovedPackageAppProfileGrants } =
 			await import('#worker/package-runtime/package-app-profile-publish.ts')
 		const applied = await applyApprovedPackageAppProfileGrants({
@@ -282,18 +289,12 @@ async function advanceToServing(
 		invalidateApprovedCommit(decision.packageId)
 	}
 	if (advanced && decision?.carriedApprovedBy && decision.carriedApprovalId) {
-		const latest = await getLatestPackageCapabilityApproval(input.env.APP_DB, {
+		await applyCarriedForwardProfileGrants(input, {
 			packageId: decision.packageId,
-			ownerUserId: input.userId,
-			publishedCommit: input.commit,
+			carriedApprovalId: decision.carriedApprovalId,
+			approvedByUserId: decision.carriedApprovedBy,
+			allowedGrants: decision.carriedAllowedGrants,
 		})
-		if (latest?.id === decision.carriedApprovalId) {
-			await applyCarriedForwardProfileGrants(input, {
-				packageId: decision.packageId,
-				approvedByUserId: decision.carriedApprovedBy,
-				allowedGrants: decision.carriedAllowedGrants,
-			})
-		}
 	}
 	// Jobs switch with the code. A sync that fails here throws with the commit
 	// already serving; a retry of this advance runs the sync again.
