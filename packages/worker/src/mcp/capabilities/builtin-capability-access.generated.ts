@@ -1451,6 +1451,18 @@ export const builtinCapabilityAccess: ReadonlyMap<
 		{ domain: 'account', readOnly: true, contextRuns: 'deny' },
 	],
 	[
+		'buildProviderBind',
+		{ domain: 'packages', readOnly: false, contextRuns: 'deny' },
+	],
+	[
+		'buildProviderList',
+		{ domain: 'packages', readOnly: true, contextRuns: 'deny' },
+	],
+	[
+		'buildProviderUnbind',
+		{ domain: 'packages', readOnly: false, contextRuns: 'deny' },
+	],
+	[
 		'cliCredentialBootstrap',
 		{ domain: 'meta', readOnly: false, contextRuns: 'deny' },
 	],

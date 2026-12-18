@@ -4,11 +4,19 @@ import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
 	decidePublishRoute: vi.fn(),
+	enabled: vi.fn(async () => false),
+	provider: vi.fn(),
+	prepare: vi.fn(),
 	publishRouteDeps: vi.fn((input: unknown) => input),
 	getEntitySourceByIdForUser: vi.fn(),
 }))
 
+vi.mock('./flag.ts', () => ({ buildProvidersEnabled: mockModule.enabled }))
+vi.mock('./provider-dispatch.ts', () => ({
+	dispatchProvider: mockModule.provider,
+}))
 vi.mock('./publish-routing.ts', () => ({
+	prepareBuild: mockModule.prepare,
 	decidePublishRoute: (...args: Array<unknown>) =>
 		mockModule.decidePublishRoute(...args),
 	publishRouteDeps: (input: unknown) => mockModule.publishRouteDeps(input),
@@ -52,6 +60,17 @@ function route(input: {
 }
 
 function reset() {
+	mockModule.enabled.mockResolvedValue(false)
+	mockModule.prepare.mockReset().mockResolvedValue({
+		request: {
+			version: 1,
+			packageId: 'package-1',
+			commit: 'commit-new',
+			assetDirectory: 'dist',
+			targetsSha256: 'a'.repeat(64),
+		},
+		boundContext: null,
+	})
 	mockModule.decidePublishRoute.mockReset()
 	mockModule.publishRouteDeps.mockClear()
 	mockModule.getEntitySourceByIdForUser.mockReset()
@@ -134,4 +153,79 @@ test('a routing refusal reaches the run', async () => {
 	await expect(route({ requestedContext: 'laptop' })).rejects.toThrow(
 		'that context is not available',
 	)
+})
+
+test('only opted-in publishes reach the provider and explicit context selection wins', async () => {
+	reset()
+	mockModule.provider.mockResolvedValue({ kind: 'provider', buildId: 'pb_1' })
+	mockModule.enabled.mockResolvedValue(true)
+	expect(await route({ requestedContext: null })).toMatchObject({
+		build: { builder: 'provider', version: 1, buildId: 'pb_1' },
+		kind: 'provider',
+		buildId: 'pb_1',
+	})
+	expect(mockModule.decidePublishRoute).not.toHaveBeenCalled()
+	mockModule.decidePublishRoute.mockResolvedValue({
+		kind: 'context',
+		buildId: 'local',
+		contextName: 'mac',
+	})
+	expect(await route({ requestedContext: 'mac' })).toMatchObject({
+		build: { builder: 'context', version: 1, buildId: 'local' },
+		kind: 'context',
+		buildId: 'local',
+		contextName: 'mac',
+	})
+	mockModule.enabled.mockResolvedValue(false)
+	await route({ requestedContext: null })
+	expect(mockModule.provider).toHaveBeenCalledOnce()
+})
+
+test('opted-in cloud publishes use the same plan and reject unsupported scripts before publishing', async () => {
+	reset()
+	mockModule.enabled.mockResolvedValue(true)
+	mockModule.decidePublishRoute.mockResolvedValue({
+		kind: 'cloud',
+		via: 'requested',
+		fellBackToCloud: false,
+		reason: 'requested_cloud',
+		attempts: [],
+	})
+	await expect(route({ requestedContext: 'cloud' })).rejects.toThrow(
+		/cannot run kody:build-assets/,
+	)
+	mockModule.prepare.mockResolvedValueOnce({
+		request: {
+			version: 1,
+			packageId: 'package-1',
+			commit: 'commit-new',
+			assetDirectory: null,
+			targetsSha256: 'a'.repeat(64),
+		},
+		boundContext: null,
+	})
+	const result = await route({ requestedContext: 'cloud' })
+	expect(result).toMatchObject({
+		kind: 'cloud',
+		build: {
+			builder: 'cloud',
+			version: 1,
+			assetDirectory: null,
+			buildId: expect.any(String),
+			commit: 'commit-new',
+		},
+	})
+	expect(JSON.stringify(result)).not.toContain('ticket')
+})
+test('a manifest context wins over the package provider even when it fails', async () => {
+	reset()
+	mockModule.provider.mockClear()
+	mockModule.enabled.mockResolvedValue(true)
+	mockModule.prepare.mockResolvedValueOnce({
+		request: { assetDirectory: 'dist' },
+		boundContext: 'mac',
+	})
+	mockModule.decidePublishRoute.mockRejectedValueOnce(new Error('mac offline'))
+	await expect(route({ requestedContext: null })).rejects.toThrow('mac offline')
+	expect(mockModule.provider).not.toHaveBeenCalled()
 })

@@ -467,6 +467,8 @@ type PublishWorkRequestFor<Op extends PublishWorkOp> = Extract<
 type PublishWorkResult<Op extends PublishWorkOp> = PublishWorkOps[Op]['result']
 
 export type ExternalRefCloneRequest = {
+	checkOnly?: true
+	uploadedBuildId?: string
 	userId: OwnerId
 	source: EntitySourceRow
 	commit: string

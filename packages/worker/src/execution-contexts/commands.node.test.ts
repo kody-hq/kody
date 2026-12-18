@@ -261,6 +261,27 @@ test('the operator may run commands on their own context and each start is audit
 	])
 })
 
+test('command_started records how the machine sandboxed the command, and ignores anything else', async () => {
+	const s = setup({ commands: true })
+	await authorizeContextCommand(s.runCtx(operator), {
+		...s.args,
+		sandbox: 'seatbelt',
+	})
+	await authorizeContextCommand(s.runCtx(operator), {
+		...s.args,
+		sandbox: 'off',
+	})
+	await authorizeContextCommand(s.runCtx(operator), {
+		...s.args,
+		sandbox: 'docker',
+	})
+	expect(
+		s.audits.map(
+			(audit) => (audit.detail as { sandbox?: string }).sandbox ?? null,
+		),
+	).toEqual(['seatbelt', 'off', null])
+})
+
 test('command_started names the saved packages Kody served to the run, and nothing for ad hoc code', async () => {
 	const s = setup({ commands: true })
 	const entries = Array.from({ length: 10 }, (_, i) => `pkg_entry_${i}`)

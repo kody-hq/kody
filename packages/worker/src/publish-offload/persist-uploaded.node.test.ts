@@ -27,20 +27,31 @@ const jsonModuleTarget = {
 		'data.json': { sha256: chunkSha, size: 16, chunks: [chunkSha] },
 	},
 }
-const state: { document: Record<string, unknown> } = {
+const state: {
+	sealedAssets?: boolean
+	origin: string
+	document: Record<string, unknown>
+} = {
+	origin: 'cli',
 	document: documentWith(jsonModuleTarget),
 }
 beforeEach(() => {
+	state.sealedAssets = false
+	state.origin = 'cli'
 	state.document = documentWith(jsonModuleTarget)
 	finished.mockClear()
 })
 
+vi.mock('./flag.ts', () => ({ buildProvidersEnabled: async () => true }))
 vi.mock('./store.ts', () => ({
 	getPublishBuild: async () => ({
 		id: 'pb_1',
 		source_id: 'src_1',
 		commit_sha: commit,
-		origin: 'cli',
+		origin: state.origin,
+		assets_sealed: state.sealedAssets ? 1 : 0,
+		assets_digest: state.sealedAssets ? 'digest' : null,
+		status: 'sealed',
 		context_name: null,
 		document_sha256: 'e'.repeat(64),
 	}),
@@ -296,5 +307,72 @@ test.each([false, true])(
 			expect(persistTargets.mock.calls[0]?.[0].targets).toEqual(batch)
 		}
 		expect(finished).not.toHaveBeenCalled()
+	},
+)
+
+test('requires a sealed asset release on the selected build and keeps generated files out of source', async () => {
+	const { verifyUploadedAssets } = await import('./persist-uploaded.ts')
+	const files: Record<string, string> = {
+		'package.json': JSON.stringify({
+			scripts: { 'kody:build-assets': 'vite build' },
+			kody: { app: { assets: 'dist' } },
+		}),
+	}
+	const check = () =>
+		verifyUploadedAssets({
+			env: { APP_DB: {} } as never,
+			buildId: 'pb_1',
+			source: { id: 'src_1' } as never,
+			publishedCommit: commit,
+			files,
+		})
+	state.origin = 'context'
+	await expect(check()).rejects.toThrow(/build context/)
+	state.sealedAssets = true
+	await check()
+	expect(Object.keys(files)).toEqual(['package.json'])
+	files['dist/index.html'] = 'stale'
+	await expect(check()).rejects.toThrow(/empty in Git/)
+})
+
+test('a generated file cannot supply a server entry point', async () => {
+	const { verifyUploadedPublishBuild } = await import('./persist-uploaded.ts')
+	state.sealedAssets = true
+	const result = await verifyUploadedPublishBuild({
+		env: { APP_DB: {} } as never,
+		buildId: 'pb_1',
+		userId: 'user_1',
+		source: { id: 'src_1' } as never,
+		publishedCommit: commit,
+		sourceFiles: {},
+		targets: [{ kind: 'app', bundleKind: 'app', entryPoint: 'dist/server.js' }],
+	})
+	expect(result).toMatchObject({
+		ok: false,
+		message: expect.stringContaining('tracked in the pushed commit'),
+	})
+})
+
+test.each([
+	['src/client', 'src/client.ts'],
+	['src//client.ts', 'src/client.ts'],
+	['src/client', 'src/client/index.ts'],
+	['dist/client', 'dist/client.ts'],
+])(
+	'resolves %s to %s before deciding if an entry is generated',
+	async (entryPoint, resolved) => {
+		state.document = documentWith({ ...jsonModuleTarget, entryPoint })
+		const { verifyUploadedPublishBuild } = await import('./persist-uploaded.ts')
+		state.sealedAssets = true
+		const result = await verifyUploadedPublishBuild({
+			env: { APP_DB: {} } as never,
+			buildId: 'pb_1',
+			userId: 'user_1',
+			source: { id: 'src_1' } as never,
+			publishedCommit: commit,
+			sourceFiles: resolved.startsWith('dist/') ? {} : { [resolved]: 'x' },
+			targets: [{ kind: 'app-client', bundleKind: 'app-client', entryPoint }],
+		})
+		expect(result.ok).toBe(!resolved.startsWith('dist/'))
 	},
 )

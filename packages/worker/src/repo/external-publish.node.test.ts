@@ -354,6 +354,42 @@ function publish(
 	})
 }
 
+test.each([false, true])(
+	'public assets require rollout permission even on a resumed publish (pending=%s)',
+	async (pending) => {
+		mockModule.claimEntitySourcePublishAttempt.mockClear()
+		setupPublish(pending ? { pending_assets_digest: 'next' } : {})
+		mockModule.runRepoChecks.mockResolvedValueOnce({
+			...passingChecks,
+			manifest: {
+				...manifest,
+				kody: {
+					...manifest.kody,
+					app: { entry: './src/index.ts', assets: './dist' },
+				},
+			},
+		})
+		mockModule.getSavedPackageById.mockResolvedValueOnce({
+			isInternetVisible: true,
+		})
+		const env = {
+			APP_DB: {},
+			REPO_SESSION_BLOBS: {
+				get: async () => ({
+					json: async () => ({ directory: 'dist', immutable: [] }),
+				}),
+			},
+		} as unknown as Env
+		await expect(
+			publish({
+				env,
+				...(pending ? { newCommit: 'commit-old' } : { assetsDigest: 'next' }),
+			}),
+		).rejects.toThrow(/Public asset uploads require build-providers/)
+		expect(mockModule.claimEntitySourcePublishAttempt).not.toHaveBeenCalled()
+	},
+)
+
 test('platform external publishes can keep app capability gaps advisory', async () => {
 	setupPublish()
 	mockModule.runRepoChecks.mockImplementation(async (input) =>

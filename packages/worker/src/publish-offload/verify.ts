@@ -1,3 +1,4 @@
+import { buildTargetKey as targetKey } from '@kody-internal/shared/build-contract.ts'
 import {
 	bundledWasmModulePath,
 	packageWasmModuleMaxBytes,
@@ -109,20 +110,6 @@ export async function verifySourceManifest(input: {
 				)}${extra.length > 5 ? ` and ${extra.length - 5} more` : ''}.`,
 		)
 	}
-}
-
-function targetKey(target: {
-	kind: string
-	bundleKind: string
-	artifactName: string | null
-	entryPoint: string
-}) {
-	return JSON.stringify([
-		target.kind,
-		target.bundleKind,
-		target.artifactName ?? null,
-		target.entryPoint,
-	])
 }
 
 /** Exactly the targets the server derives from the manifest, no more. */

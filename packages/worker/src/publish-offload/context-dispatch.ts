@@ -1,3 +1,7 @@
+import type { BuildRequestV1 } from '@kody-internal/shared/build-contract.ts'
+import type { PublishBuildPlan } from '@kody-internal/shared/execution-context-protocol/frames.ts'
+import { planBuild } from './build-contract.ts'
+import type { PreparedBuild } from './publish-routing.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
@@ -16,6 +20,7 @@ import {
 } from '@kody-internal/shared/with-deadline.ts'
 import { resolveArtifactSourceRepo } from '#worker/repo/artifacts.ts'
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
+import { buildProvidersEnabled } from './flag.ts'
 import { createPublishBuildPlan } from './build-plan.ts'
 import {
 	publishBuildCloneTokenTtlSeconds,
@@ -79,6 +84,7 @@ export async function dispatchContextPublishBuild(input: {
 	commit: string
 	sourceRoot: string
 	manifestPath: string
+	prepared?: PreparedBuild
 	readManifest?: () => Promise<Uint8Array | null>
 	context: string | null
 	/** Follow the chain to Kody cloud instead of failing (default publish). */
@@ -124,33 +130,56 @@ export async function dispatchContextPublishBuild(input: {
 					filePath: input.manifestPath,
 				}),
 			))
-	let plan: ReturnType<typeof createPublishBuildPlan> | undefined
+	let prepared:
+		| Promise<{ plan: PublishBuildPlan; request?: BuildRequestV1 }>
+		| undefined
+	const prepare = async () => {
+		if (input.prepared) return input.prepared
+		const plan = await createPublishBuildPlan({
+			manifestPath: input.manifestPath,
+			bytes: await readManifest(),
+		})
+		if (
+			input.request.actor &&
+			(await buildProvidersEnabled(
+				input.env.APP_DB,
+				input.request.actor.userId,
+				input.request.org.id,
+			))
+		)
+			return { plan, request: await planBuild(input, plan) }
+		if (plan.assetDirectory)
+			throw new McpCallerError('Static asset builds are disabled.')
+		return { plan }
+	}
 	const builderDigest = deployedPublishBuilderDigest()
 	const routed = await routePublishBuild({
 		env: input.env,
 		request: input.request,
 		apiUrl: input.callerContext.baseUrl,
 		context: input.context,
-		loadSource: async () => ({
-			kind: 'publish-build',
-			buildId: input.buildId,
-			packageId: input.packageId,
-			packageName: input.packageName,
-			commit: input.commit,
-			builderVersion: publishBuilderVersion,
-			...(builderDigest ? { builderDigest } : {}),
-			plan: await (plan ??= readManifest().then((bytes) =>
-				createPublishBuildPlan({ manifestPath: input.manifestPath, bytes }),
-			)),
-			sourceRoot: input.sourceRoot,
-			manifestPath: input.manifestPath,
-			clone: {
-				remote: info.remote,
-				token: token.plaintext,
-				expiresAt: token.expiresAt,
-			},
-			upload: { path: input.uploadPath, ticket: input.ticket },
-		}),
+		loadSource: async () => {
+			const { request, plan } = await (prepared ??= prepare())
+			return {
+				kind: 'publish-build',
+				buildId: input.buildId,
+				packageId: input.packageId,
+				packageName: input.packageName,
+				commit: input.commit,
+				builderVersion: publishBuilderVersion,
+				...(builderDigest ? { builderDigest } : {}),
+				...(request ? { buildRequest: request } : {}),
+				plan,
+				sourceRoot: input.sourceRoot,
+				manifestPath: input.manifestPath,
+				clone: {
+					remote: info.remote,
+					token: token.plaintext,
+					expiresAt: token.expiresAt,
+				},
+				upload: { path: input.uploadPath, ticket: input.ticket },
+			}
+		},
 		limits: {
 			timeoutMs: publishOffloadLimits.contextTimeoutMs,
 			memoryMb: publishOffloadLimits.contextMemoryMb,

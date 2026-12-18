@@ -338,6 +338,12 @@ const commandHelpTree: Array<CommandHelpNode> = [
 		usage: ['kody package <command> [flags]'],
 		subcommands: [
 			{
+				name: 'upload-build',
+				summary:
+					'Upload static files from a provider build. Read the temporary build request from stdin.',
+				usage: ['kody package upload-build [--api-url <url>]'],
+			},
+			{
 				name: 'publish',
 				summary:
 					'Publish the package in this git repo (packagePublishExternalPush)',
@@ -908,7 +914,7 @@ const commandHelpTree: Array<CommandHelpNode> = [
 							'kody context capability add lan <file.json> [--json]',
 						],
 						notes: [
-							'command: {"name", "exec": ["program", "fixed args"], "args": [["word", {"pattern": "[a-z0-9-]+"}]], "cwd"?, "background"?, "timeoutMs"?, "description"?}. A call must match one "args" entry exactly. A pattern is a JavaScript regular expression that must match the whole argument; [[]] allows a call with no arguments. Guide: https://kody.codes/docs/execution-contexts#define-a-named-command',
+							'command: {"name", "exec": ["program", "fixed args"], "args": [["word", {"pattern": "[a-z0-9-]+"}]], "cwd"?, "background"?, "timeoutMs"?, "description"?, "sandbox"?}. "sandbox" sets what the command may do for runs that are not your personal work: {"write": [...], "network": ["registry.npmjs.org"], "localhost": true}, or false to run it unsandboxed. A call must match one "args" entry exactly. A pattern is a JavaScript regular expression that must match the whole argument; [[]] allows a call with no arguments. Guide: https://kody.codes/docs/execution-contexts#define-a-named-command',
 							'lan: {"name", "hosts": ["192.168.1.10", "10.0.0.0/24"], "ports": [443]}.',
 						],
 						flags: [jsonFlag],
@@ -922,6 +928,21 @@ const commandHelpTree: Array<CommandHelpNode> = [
 						],
 						flags: [jsonFlag],
 					},
+				],
+			},
+			{
+				name: 'sandbox',
+				summary:
+					'Run a program in the sandbox host commands get for runs that are not your personal work',
+				usage: [
+					'kody context sandbox exec [--name <command> | --file <sandbox.json>] -- <program> [args...]',
+				],
+				notes: [
+					'Runs in the current folder: it and a temp folder are writable, credentials are hidden, the network is off unless allowed. --file takes a sandbox object ({"write", "read", "network", "localhost", "env", "writeGit"}); --name borrows a named command\'s. For the untrusted step of a script whose named command sets "sandbox": false. Guide: https://kody.codes/docs/execution-contexts#sandbox-a-named-command',
+				],
+				flags: [
+					['--name <command>', "Use a named command's sandbox declaration"],
+					['--file <sandbox.json>', 'Use the sandbox object in this file'],
 				],
 			},
 			{

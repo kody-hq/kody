@@ -98,6 +98,7 @@ function fixture(
 				env: {
 					APP_DB: {
 						prepare: (sql: string) =>
+							sql.includes('JOIN package_capability_approvals') ||
 							sql.includes('FROM committed_org_transfer_artifact_publications')
 								? { bind: () => ({ first: async () => null }) }
 								: { bind },
@@ -320,4 +321,100 @@ test('edge stores and reuses only public immutable GETs and keys by the full URL
 	await serve('chunks/chunk.js', true, 'GET', '?key=2')
 	expect(loadSourceFiles).toHaveBeenCalledTimes(1)
 	expect(put).toHaveBeenCalledTimes(2)
+})
+
+test('external releases check audience, approval and digest before the shared cache and never serve private history anonymously', async () => {
+	const { DatabaseSync } = await import('node:sqlite')
+	const { createD1FromSqlite } =
+		await import('#worker/test-support/create-d1-from-sqlite.ts')
+	const db = new DatabaseSync(':memory:')
+	db.exec(`CREATE TABLE saved_packages(id TEXT,user_id TEXT,source_id TEXT,is_internet_visible INTEGER,has_app INTEGER,deleted_at TEXT);
+ CREATE TABLE entity_sources(id TEXT,entity_id TEXT,user_id TEXT,entity_kind TEXT,deleted_at TEXT,serving_commit TEXT,assets_manifest_digest TEXT);
+ CREATE TABLE package_capability_approvals(package_id TEXT,owner_user_id TEXT,published_commit TEXT);
+ CREATE TABLE package_app_asset_releases(package_id TEXT,assets_manifest_digest TEXT,was_public INTEGER,served_at TEXT);
+ INSERT INTO saved_packages VALUES('app','owner','src',1,1,NULL);
+ INSERT INTO entity_sources VALUES('src','app','owner','package',NULL,'head','first');
+ INSERT INTO package_capability_approvals VALUES('app','owner','head');
+ INSERT INTO package_app_asset_releases VALUES('app','secret',0,'today'),('app','old',1,'yesterday');`)
+	const entries = new Map<string, Response>()
+	const match = vi.fn(async (key: Request) => entries.get(key.url)?.clone())
+	vi.stubGlobal('caches', {
+		default: {
+			match,
+			put: async (key: Request, response: Response) =>
+				entries.set(key.url, response),
+		},
+	})
+	const get = vi.fn(async (key: string) => {
+		const id = key.split('/').at(-1)!
+		const path =
+			id === 'secret' ? 'secret.js' : id === 'old' ? 'old.js' : 'current.js'
+		return {
+			json: async () => ({
+				immutable: ['chunks'],
+				files: [
+					{
+						path: 'chunks/' + path,
+						sha256: id,
+						bytes: id.length,
+						type: 'text/javascript',
+					},
+				],
+			}),
+			body: id,
+		}
+	})
+	const serve = (digest: string, name = 'current.js', anonymous = true) =>
+		servePackageAppAssetRequest({
+			request: new Request('https://example.test/_assets/chunks/' + name),
+			env: {
+				APP_DB: createD1FromSqlite(db),
+				REPO_SESSION_BLOBS: { get },
+			} as unknown as Env,
+			userId: 'owner',
+			manifest: manifest(),
+			savedPackage: {
+				id: 'app',
+				sourceId: 'src',
+				kodyId: 'app',
+				assetsDigest: digest,
+				publishedCommit: 'head',
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			},
+			loadSourceFiles: async () => {
+				throw new Error('Unexpected source load')
+			},
+			publicHistoryOnly: anonymous,
+			publicImmutableAssets: anonymous,
+			relativePath: 'chunks/' + name,
+			appBasePath: '/app',
+			hostedUrl: 'https://example.test/app',
+		})
+	try {
+		const first = await serve('first')
+		expect(first.headers.get('Cache-Control')).toBe(publicImmutable)
+		expect(await first.text()).toBe('first')
+		expect((await serve('first', 'secret.js')).status).toBe(404)
+		expect((await serve('first', 'secret.js', false)).status).toBe(404)
+		expect(await (await serve('first', 'old.js')).text()).toBe('old')
+		expect(get.mock.calls.some(([key]) => key.endsWith('/secret'))).toBe(false)
+		db.exec("UPDATE entity_sources SET assets_manifest_digest='second'")
+		expect((await serve('first')).status).toBe(404)
+		expect(await (await serve('second')).text()).toBe('second')
+		db.exec("UPDATE entity_sources SET assets_manifest_digest='first'")
+		expect(await (await serve('first')).text()).toBe('first')
+		match.mockClear()
+		db.exec('UPDATE saved_packages SET is_internet_visible=0')
+		expect((await serve('first')).status).toBe(404)
+		const member = await serve('first', 'current.js', false)
+		expect(member.headers.get('Cache-Control')).toBe(privateImmutable)
+		db.exec(
+			'UPDATE saved_packages SET is_internet_visible=1; DELETE FROM package_capability_approvals',
+		)
+		expect((await serve('first')).status).toBe(404)
+		expect(match).not.toHaveBeenCalled()
+	} finally {
+		db.close()
+	}
 })

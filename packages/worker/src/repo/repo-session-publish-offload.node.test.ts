@@ -1206,3 +1206,31 @@ test('a push the remote never confirms publishes nothing, reports failed in last
 		(await repoSession(env, state).getSessionInfo(session)).last_publish,
 	).toMatchObject({ state: 'interrupted' })
 })
+
+test('a retry cannot reuse staged output for a different upload of the same commit', async () => {
+	const { isolatedArtifactRebuildStagingKeyForUser } =
+		await import('./isolated-artifact-rebuild.ts')
+	const { putStagedJson } = await import('./chunked-kv-staging.ts')
+	const { env } = createIsolateEnv()
+	const stagingKey = isolatedArtifactRebuildStagingKeyForUser(session.userId)
+	await putStagedJson({
+		kv: env.BUNDLE_ARTIFACTS_KV,
+		key: stagingKey,
+		value: { sourceFiles: {}, buildId: 'previous', publishedCommit: 'same' },
+		expirationTtl: 300,
+	})
+	const result = await repoSession(env).runIsolatedUploadedBuildPersist({
+		stagingKey,
+		userId: session.userId,
+		sourceId: 'source',
+		publishedCommit: 'same',
+		buildId: 'replacement',
+		baseUrl: 'https://kody.test',
+		targets: [{ kind: 'module', bundleKind: 'module', entryPoint: 'index.ts' }],
+	})
+	expect(result).toMatchObject({
+		ok: false,
+		message: expect.stringContaining('another build'),
+		results: [{ ok: false }],
+	})
+})

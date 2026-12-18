@@ -310,6 +310,52 @@ and what Kody has for each context. A command runs only when both are on.
 else `/bin/sh`) on macOS and Linux, and PowerShell on Windows (`pwsh` if
 installed, else Windows PowerShell; pass `shell: 'cmd'` for `cmd.exe`).
 
+### The sandbox for runs that are not your personal work
+
+When the `build-providers` flag is enabled for you, commands you start in your
+personal workspace run without a sandbox. Other runs use an OS sandbox. That
+covers runs in a team org you belong to (a build a team package's trigger
+starts, even when you started it), and other people's runs using a named command
+you shared. The sandbox is Seatbelt (`sandbox-exec`) on macOS and bubblewrap
+(`bwrap`) on Linux. It costs nothing while nothing runs: no VM, no container.
+
+Inside the sandbox a command:
+
+- writes only to its working folder, its own temp folder (`$TMPDIR`), and
+  folders you declare. The working folder is never writable when it is your home
+  folder or above it, and `.git` inside it stays read-only, because a later step
+  outside the sandbox may run git there.
+- cannot read or write credential locations: the Kody CLI login and context
+  keys, `~/.ssh`, `~/.gnupg`, git and package-manager credential files, cloud
+  CLI logins, the OS keychain, browser profiles, Mail and Messages. It cannot
+  read the clipboard or open apps.
+- has no network unless you allow it, and no `localhost` unless you allow it.
+- starts with a clean environment: `PATH`, `HOME`, locale, and its own temp and
+  cache folders, nothing else from the daemon (no tokens, no SSH agent).
+
+A shell command from a team-org run (`kody.command.run({ command })`) runs in
+its own temp folder, or in `cwd`. It may write `cwd` only inside a host folder
+you allow read-write. A nested read-only folder stays read-only even when the
+command starts in its parent. For anything more, define a named command with a
+`sandbox` declaration (see the
+[guide](../guides/execution-contexts.md#sandbox-a-named-command)). A named
+command with `"sandbox": false` runs unsandboxed. The daemon log says so, and
+the `command_started` audit entry records `sandbox: off`.
+
+With the sandbox rollout enabled, a team run can list, read or stop only
+background jobs started by the same requester in that team. This also applies to
+named commands with `"sandbox": false`. Personal jobs stay separate.
+
+Results and `kody.command.status` include `sandbox: "seatbelt"`, `"bubblewrap"`
+or `"off"` when the run was one that gets the sandbox. A host the sandbox
+refused is named at the end of the command's stderr.
+
+A machine with no sandbox refuses these commands with `sandbox_unavailable`:
+Linux without bubblewrap (`apt install bubblewrap`), and Windows. On Linux a
+writable project needs explicit `writeGit: true`. Only macOS honors `localhost`.
+Linux isolates loopback with the network off and shares the host network with
+all access enabled. Named commands with `"sandbox": false` still run there.
+
 ### macOS app control
 
 Commands that control other apps on a Mac (sending iMessages with `osascript`,

@@ -691,8 +691,26 @@ export async function publishFromExternalRef(input: {
 			userId: source.user_id,
 			packageId: source.entity_id,
 		})
-		if (!app || app.isInternetVisible)
-			throw new McpCallerError('External assets require a private package app.')
+		if (!app) throw new McpCallerError('Asset package not found.')
+		if (
+			app.isInternetVisible &&
+			assetsDigest !== source.assets_manifest_digest
+		) {
+			const actor = input.publisherRequest?.actor
+			const { buildProvidersEnabled } =
+				await import('#worker/publish-offload/flag.ts')
+			if (
+				!actor ||
+				!(await buildProvidersEnabled(
+					input.env.APP_DB,
+					actor.userId,
+					source.user_id,
+				))
+			)
+				throw new McpCallerError(
+					'Public asset uploads require build-providers.',
+				)
+		}
 	}
 	await assertProfileCanPublishImports({
 		env: input.env,

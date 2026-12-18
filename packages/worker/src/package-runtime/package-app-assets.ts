@@ -521,28 +521,60 @@ export async function servePackageAppAssetRequest(input: {
 		input.relativePath,
 		assets.immutablePrefixes,
 	)
-	if (input.savedPackage.assetsDigest) {
-		if (input.publicHistoryOnly || input.publicImmutableAssets)
-			return assetNotFound()
-		return (
-			(await serveExternalAsset({
+	const publicAsset =
+		immutable && input.publicImmutableAssets && publishedCommit !== null
+	const digest = input.savedPackage.assetsDigest
+	// Check the live audience before even looking in the shared cache. An
+	// earlier approval or another asset release can refer to the same commit.
+	if (digest && (input.publicHistoryOnly || input.publicImmutableAssets)) {
+		const current = await input.env.APP_DB.prepare(`
+ SELECT 1 FROM saved_packages p
+ JOIN entity_sources s ON s.id=p.source_id AND s.entity_id=p.id AND s.user_id=p.user_id
+ JOIN package_capability_approvals a ON a.package_id=p.id AND a.owner_user_id=p.user_id AND a.published_commit=s.serving_commit
+ WHERE p.id=? AND p.user_id=? AND p.source_id=? AND p.deleted_at IS NULL
+ AND p.is_internet_visible=1 AND p.has_app=1 AND s.deleted_at IS NULL AND s.entity_kind='package'
+ AND s.serving_commit=? AND s.assets_manifest_digest=?`)
+			.bind(
+				input.savedPackage.id,
+				input.userId,
+				input.savedPackage.sourceId,
+				publishedCommit,
+				digest,
+			)
+			.first()
+		if (!current) return assetNotFound()
+	}
+	let currentObject = false
+	const cacheControl = !publishedCommit
+		? 'no-store'
+		: publicAsset
+			? publicImmutableAssetCacheControl
+			: immutable
+				? clientModuleCacheControl
+				: staticAssetCacheControl
+	const serve = async () => {
+		if (digest) {
+			const response = await serveExternalAsset({
 				env: input.env,
 				packageId: input.savedPackage.id,
 				owner: input.userId,
-				digest: input.savedPackage.assetsDigest,
+				digest,
 				request: input.request,
 				path: input.relativePath,
 				immutable,
 				appBasePath: input.appBasePath,
-				cacheControl: immutable
-					? clientModuleCacheControl
-					: staticAssetCacheControl,
-			})) ?? assetNotFound()
-		)
-	}
-	const publicAsset =
-		immutable && input.publicImmutableAssets && publishedCommit !== null
-	const serve = async () => {
+				cacheControl,
+				publicHistoryOnly:
+					input.publicHistoryOnly || input.publicImmutableAssets,
+				onCurrent: () => {
+					currentObject = true
+				},
+			})
+			if (!response) return assetNotFound()
+			return publicAsset
+				? markPublicImmutablePackageAppAsset(response)
+				: response
+		}
 		const sourceFiles = await input.loadSourceFiles()
 		const currentContent = sourceFiles[sourcePath]
 		let asset =
@@ -573,13 +605,7 @@ export async function servePackageAppAssetRequest(input: {
 						'Service-Worker-Allowed': `${input.appBasePath.replace(/\/+$/, '')}/`,
 					}
 				: undefined,
-			cacheControl: !publishedCommit
-				? 'no-store'
-				: publicAsset
-					? publicImmutableAssetCacheControl
-					: immutable
-						? clientModuleCacheControl
-						: staticAssetCacheControl,
+			cacheControl,
 			etag: asset.commit
 				? `"${asset.commit}:${asset.path.replaceAll('"', '_')}"`
 				: null,
@@ -589,10 +615,14 @@ export async function servePackageAppAssetRequest(input: {
 	if (!publicAsset) return serve()
 	return serveCachedImmutablePackageAppAsset({
 		request: input.request,
-		servingVersion: `v2:${input.savedPackage.sourceId}:${publishedCommit}`,
+		servingVersion: digest
+			? `r2:${input.savedPackage.id}:${input.savedPackage.sourceId}:${digest}`
+			: `v2:${input.savedPackage.sourceId}:${publishedCommit}`,
 		shouldStore: (response) =>
-			response.headers.get('ETag') ===
-			`"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`,
+			digest
+				? currentObject
+				: response.headers.get('ETag') ===
+					`"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`,
 		serve,
 	})
 }

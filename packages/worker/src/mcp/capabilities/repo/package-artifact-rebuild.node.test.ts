@@ -1,3 +1,4 @@
+import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type * as EntitySourcesModule from '#worker/repo/entity-sources.ts'
@@ -175,6 +176,7 @@ function setup({
 
 function rebuild(
 	overrides: {
+		build?: RoutedBuild
 		env?: Env
 		uploadedBuild?: {
 			buildId: string
@@ -858,12 +860,11 @@ function stageManyExports() {
 	})
 }
 
-function storedResults(targets: Array<ManyExportTarget>, skipped = false) {
+function storedResults(targets: Array<ManyExportTarget>) {
 	return targets.map((target) => ({
 		ok: true,
 		message: 'stored',
-		...(skipped ? { skipped: true } : {}),
-		kvKey: skipped ? null : `kv:${target.entryPoint}`,
+		kvKey: `kv:${target.entryPoint}`,
 		target,
 	}))
 }
@@ -1041,12 +1042,11 @@ test('an upload above the batch byte budget is tried in its own isolate', async 
 	)
 })
 
-test('a failed uploaded-build batch keeps the commit off serving, and a retry resumes after the stored batches', async () => {
-	const stored = new Set<string>()
-	const storedPerCall: Array<Array<ManyExportTarget>> = []
+test('a failed uploaded-build batch keeps the commit off serving, and a replacement upload rewrites all batches', async () => {
+	const stored = new Map<string, string>()
 	let failOnCall: number | null = 3
 	const persistUploaded = vi.fn(
-		async (input: { targets: Array<ManyExportTarget> }) => {
+		async (input: { buildId: string; targets: Array<ManyExportTarget> }) => {
 			if (persistUploaded.mock.calls.length === failOnCall) {
 				const message = 'Writing uploaded artifacts failed: KV unavailable'
 				return {
@@ -1059,17 +1059,12 @@ test('a failed uploaded-build batch keeps the commit off serving, and a retry re
 					})),
 				}
 			}
-			// Mirrors the throwaway isolate: targets stored for this commit skip.
-			const pending = input.targets.filter(
-				(target) => !stored.has(JSON.stringify(target)),
-			)
-			const done = input.targets.filter((target) => !pending.includes(target))
-			for (const target of pending) stored.add(JSON.stringify(target))
-			storedPerCall.push(pending)
+			for (const target of input.targets)
+				stored.set(JSON.stringify(target), input.buildId)
 			return {
 				ok: true,
 				message: 'stored',
-				results: [...storedResults(done, true), ...storedResults(pending)],
+				results: storedResults(input.targets),
 			}
 		},
 	)
@@ -1083,29 +1078,25 @@ test('a failed uploaded-build batch keeps the commit off serving, and a retry re
 	expect(persistUploaded).toHaveBeenCalledTimes(4)
 	expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
 	expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
-	const storedBeforeRetry = new Set(stored)
-	expect(storedBeforeRetry.size).toBeGreaterThan(0)
-	expect(storedBeforeRetry.size).toBeLessThan(manyExportTargets.length)
-
+	expect(stored.size).toBeGreaterThan(0)
+	expect(stored.size).toBeLessThan(manyExportTargets.length)
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
+		async ({ target }: { target: ManyExportTarget }) =>
+			stored.has(JSON.stringify(target)),
+	)
 	failOnCall = null
-	persistUploaded.mockClear()
-	storedPerCall.length = 0
-	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+	await expect(
+		rebuild({ uploadedBuild: { ...uploadedBuild, buildId: 'replacement' } }),
+	).resolves.toEqual({
 		rebuiltTargetCount: manyExportTargets.length,
 	})
 	expect(stored.size).toBe(manyExportTargets.length)
-	const storedOnRetry = storedPerCall.flat()
-	expect(storedOnRetry).toHaveLength(
-		manyExportTargets.length - storedBeforeRetry.size,
-	)
-	for (const target of storedOnRetry) {
-		expect(storedBeforeRetry.has(JSON.stringify(target))).toBe(false)
-	}
+	expect(new Set(stored.values())).toEqual(new Set(['replacement']))
 	expect(mockModule.finishPublishBuild).toHaveBeenCalledTimes(1)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
 })
 
-test('uploaded build skips already-stored targets before fanning out to throwaway isolates', async () => {
+test('uploaded builds never reuse executables by commit alone', async () => {
 	const persistUploaded = vi.fn(
 		async (input: { targets: Array<ManyExportTarget> }) => ({
 			ok: true,
@@ -1118,9 +1109,14 @@ test('uploaded build skips already-stored targets before fanning out to throwawa
 	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
 
 	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
-		rebuiltTargetCount: 0,
+		rebuiltTargetCount: manyExportTargets.length,
 	})
-	expect(persistUploaded).not.toHaveBeenCalled()
+	expect(
+		persistUploaded.mock.calls.flatMap(([input]) => input.targets),
+	).toEqual(manyExportTargets)
+	expect(
+		mockModule.isPublishedPackageArtifactBuiltForCommit,
+	).not.toHaveBeenCalled()
 	expect(discard).toHaveBeenCalledWith(stagingKey)
 	expect(mockModule.finishPublishBuild).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -1129,19 +1125,109 @@ test('uploaded build skips already-stored targets before fanning out to throwawa
 		}),
 	)
 	expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+})
 
-	// Partial: only unbuilt targets are persisted in throwaway isolates.
-	persistUploaded.mockClear()
-	const missingTarget = manyExportTargets[0]!
-	mockModule.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
-		async ({ target }: { target: ManyExportTarget }) =>
-			target.entryPoint !== missingTarget.entryPoint ||
-			target.bundleKind !== missingTarget.bundleKind,
+for (const builder of ['cloud', 'context', 'provider'] as const) {
+	test(
+		builder +
+			' verifies every planned artifact before advancing the serving version',
+		async () => {
+			const { targetDigest } =
+				await import('#worker/publish-offload/build-contract.ts')
+			const build = {
+				builder,
+				buildId: uploadedBuild.buildId,
+				commit: 'commit-1',
+				packageId: 'pkg',
+				version: 1 as const,
+				assetDirectory: null,
+				targetsSha256: await targetDigest(sampleTargets),
+			}
+			const options = {
+				build,
+				...(builder === 'cloud' ? {} : { uploadedBuild }),
+			}
+			const execute = vi.fn(
+				async ({ targets }: { targets: Array<Target> }) => ({
+					ok: true,
+					message: 'ok',
+					results: targets.map((target) => ({
+						target,
+						ok: true,
+						kvKey: 'artifact',
+						message: 'ok',
+					})),
+				}),
+			)
+			const { discard } = setup({ run: execute, persistUploaded: execute })
+			mockModule.stageUploadedPublishBuild.mockResolvedValue({
+				ok: true,
+				stagingKey,
+				targets: sampleTargets.map((target) => ({ target, uploadedBytes: 10 })),
+			})
+			advanceEntitySourceServingCommit.mockClear()
+			await expect(
+				rebuild({
+					...options,
+					build: { ...build, targetsSha256: '0'.repeat(64) },
+				}),
+			).rejects.toThrow(/targets changed/)
+			expect(execute).not.toHaveBeenCalled()
+			execute.mockResolvedValueOnce({
+				ok: true,
+				message: 'incomplete',
+				results: [],
+			})
+			await expect(rebuild(options)).rejects.toThrow(/every requested artifact/)
+			expect(discard).toHaveBeenCalledWith(stagingKey)
+			expect(advanceEntitySourceServingCommit).not.toHaveBeenCalled()
+			expect(mockModule.finishPublishBuild).not.toHaveBeenCalled()
+			await expect(rebuild(options)).resolves.toMatchObject({
+				rebuiltTargetCount: sampleTargets.length,
+			})
+			expect(advanceEntitySourceServingCommit).toHaveBeenCalledTimes(1)
+			expect(mockModule.finishPublishBuild).toHaveBeenCalledTimes(
+				builder === 'cloud' ? 0 : 1,
+			)
+		},
 	)
+}
 
-	await expect(rebuild({ uploadedBuild })).resolves.toEqual({
+test('a cloud retry rebuilds previously uploaded code and reuses only verified cloud output', async () => {
+	const { targetDigest } =
+		await import('#worker/publish-offload/build-contract.ts')
+	const targets = sampleTargets.slice(0, 2)
+	const build = {
+		builder: 'cloud' as const,
+		buildId: 'cloud-attempt',
+		commit: 'commit-1',
+		packageId: 'pkg',
+		version: 1 as const,
+		assetDirectory: null,
+		targetsSha256: await targetDigest(targets),
+	}
+	const run = vi.fn(async (input: { targets: Array<Target> }) => ({
+		ok: true,
+		message: 'stored',
+		results: input.targets.map((target) => ({
+			ok: true,
+			kvKey: 'key',
+			target,
+			message: 'ok',
+		})),
+	}))
+	setup({ run, targets })
+	mockModule.publishedBundleArtifactForPackageTarget
+		.mockReturnValueOnce({ row: { builtIn: 'provider' } })
+		.mockReturnValueOnce({ row: { builtIn: 'cloud' } })
+	mockModule.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(true)
+	await expect(rebuild({ build, publishedCommit: 'other' })).rejects.toThrow(
+		/identity changed/,
+	)
+	await expect(rebuild({ build })).resolves.toMatchObject({
 		rebuiltTargetCount: 1,
 	})
-	expect(persistUploaded).toHaveBeenCalledTimes(1)
-	expect(persistUploaded.mock.calls[0]?.[0]?.targets).toEqual([missingTarget])
+	expect(run).toHaveBeenCalledWith(
+		expect.objectContaining({ targets: [targets[0]], force: true }),
+	)
 })

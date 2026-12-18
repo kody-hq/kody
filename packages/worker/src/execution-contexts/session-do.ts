@@ -46,6 +46,7 @@ import {
 	ecpGrantMaximums,
 	ecpRunReadyWindowMs,
 	ecpRunStartAckFeature,
+	ecpSandboxFeature,
 	ecpCancelTimingFeature,
 	ecpMaxConcurrentRunsCap,
 	ecpCancelReasons,
@@ -86,6 +87,7 @@ import {
 	type ExecuteRequirement,
 	contextRunTimeoutMs,
 	grantRefusal,
+	hostCommandSandbox,
 	markQueuedAttemptExpired,
 	markQueuedAttemptRan,
 	queuedProfileRefusal,
@@ -261,6 +263,7 @@ type SocketAttachment = {
 	welcomed?: boolean
 	/** The daemon starts a run on `run.start`, after its `run.ready`. */
 	startAck?: boolean
+	sandboxHostCommands?: boolean
 	cancelTiming?: boolean
 	/** When getStatus last wrote last_seen_at; survives hibernation. */
 	lastSeenWrittenAt?: number
@@ -933,6 +936,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					?.features
 				attachment.control =
 					Array.isArray(features) && features.includes(daemonControlFeature)
+				attachment.sandboxHostCommands =
+					Array.isArray(features) && features.includes(ecpSandboxFeature)
 				attachment.startAck =
 					Array.isArray(features) && features.includes(ecpRunStartAckFeature)
 				attachment.cancelTiming =
@@ -1227,6 +1232,13 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (!live) {
 			record('offline')
 			return { outcome: 'offline' }
+		}
+		if (
+			input.request.sandboxHostCommands &&
+			live.attachment.sandboxHostCommands !== true
+		) {
+			record('rejected')
+			return { outcome: 'rejected', code: 'sandbox_daemon_outdated' }
 		}
 		if (
 			this.#snapshot()?.grant.egress.mode === 'public-and-lan' &&
@@ -1612,6 +1624,20 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				`${row.name} reconnected, but its grant no longer allows this run (${refusal}), so it did not run (context_not_usable).`,
 				'ExecutionContextNotUsable',
 			)
+		}
+		if (request.source.kind === 'code') {
+			const sandbox = await hostCommandSandbox(
+				this.env.APP_DB,
+				row,
+				{ orgId: lease.orgId, userId: lease.requester.userId },
+				request.sandboxHostCommands === true,
+			)
+			if (sandbox === 'outdated')
+				return await fail(
+					'Update this daemon to support sandboxed team commands.',
+					'ExecutionContextNotUsable',
+				)
+			if (sandbox === 'required') request.sandboxHostCommands = true
 		}
 		if (!this.#stillQueued(queued.run_id)) return 'done'
 		this.#assertQueuedTransition(queued.run_id, 'starting')

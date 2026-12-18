@@ -242,6 +242,9 @@ export const orgTransferTables: Record<string, OrgTransferTableDisposition> = {
 	execution_context_notices: keep(
 		'Notices are about a person and a context that stays in the owning org; nothing to move.',
 	),
+	build_provider_bindings: keep(
+		'Build approvals stay with the org that granted them. The receiving org must approve its own builder.',
+	),
 	publish_build_chunks: keep(
 		'Publish build chunk rows count one upload job toward its limits and go away with the build.',
 	),

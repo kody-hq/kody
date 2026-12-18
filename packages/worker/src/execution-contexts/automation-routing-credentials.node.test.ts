@@ -47,7 +47,8 @@ function setup() {
 		features: [ecpPackageRuntimeStoreFeature],
 	})
 	sqlite.exec(`
-		INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
+		INSERT INTO users (username,email,password_hash,stable_user_id) VALUES ('operator','operator@example.com','unused','${operator}');
+ INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
 			VALUES ('${orgId}', 'acme', 0, '${now}', '${now}');
 		INSERT INTO org_memberships (org_id, user_id, role, created_at)
 			VALUES ('${orgId}', '${operator}', 'member', '${now}');

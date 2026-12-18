@@ -2602,7 +2602,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		payload: DynamicCallableWorkflowPayload,
 		typedStep: DynamicCallableWorkflowStep,
 	): Promise<DynamicCallableWorkflowPayload> {
-		if (payload.sourceType !== 'inline' || !isPublishWorkflow(payload)) {
+		if (
+			payload.sourceType !== 'inline' ||
+			!isPublishWorkflow(payload) ||
+			!isDurablePublishWorkflowCode(payload.code)
+		) {
 			return payload
 		}
 		const { packageContext, enqueuedCommit, params } = payload
@@ -2611,7 +2615,10 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		if (params?.['publish_build_id']) {
 			return payload
 		}
-		if (requestedContext === 'cloud') {
+		if (
+			requestedContext === 'cloud' &&
+			(!payload.lineage.actor || !packageContext?.sourceId || !enqueuedCommit)
+		) {
 			return {
 				...payload,
 				params: {
@@ -2669,12 +2676,16 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			routed &&
 			typeof routed === 'object' &&
 			'kind' in routed &&
-			routed.kind === 'context' &&
+			(routed.kind === 'context' || routed.kind === 'provider') &&
 			typeof routed.buildId === 'string'
 		) {
 			return {
 				...payload,
-				params: { ...params, publish_build_id: routed.buildId },
+				params: {
+					...params,
+					publish_build_id: routed.buildId,
+					...(routed.build ? { publish_build_contract: routed.build } : {}),
+				},
 			}
 		}
 		if (
@@ -2687,6 +2698,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				...payload,
 				params: {
 					...params,
+					...(routed.build ? { publish_build_contract: routed.build } : {}),
 					publish_build_routing: {
 						via: routed.via,
 						fellBackToCloud: routed.fellBackToCloud,

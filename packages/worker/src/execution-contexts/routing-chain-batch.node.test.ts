@@ -9,7 +9,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createCountingD1 } from '#worker/test-support/counting-d1.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { routeExecute } from './routing.ts'
+import { ecpSandboxFeature } from '@kody-internal/shared/execution-context-protocol/frames.ts'
+import { setFeatureFlagGlobalState } from '#worker/feature-flags/service.ts'
+import { hostCommandSandbox, routeExecute } from './routing.ts'
 import { writeChain } from './store.ts'
 
 const orgId = 'org_acme'
@@ -33,7 +35,8 @@ function setup() {
 	})
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	sqlite.exec(`
-		INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
+		INSERT INTO users (username,email,password_hash,stable_user_id) VALUES ('operator','operator@example.com','unused','${operator}');
+ INSERT INTO orgs (id, slug, access_epoch, created_at, updated_at)
 			VALUES ('${orgId}', 'acme', 0, '${now}', '${now}'),
 			       ('${foreignOrgId}', 'home', 0, '${now}', '${now}');
 		INSERT INTO org_memberships (org_id, user_id, role, created_at)
@@ -487,4 +490,43 @@ test('a caller that gives up on a context run settles only after the context dro
 		reason: 'caller_cancelled',
 	})
 	expect(outcome.kind).toBe('ran')
+})
+
+test('named commands without shell access and queued work use current policy, preserving stricter requests', async () => {
+	const { sqlite, env } = setup()
+	const db = env.APP_DB
+	const row = {
+		operator_user_id: operator,
+		capabilities_json: JSON.stringify({ features: [ecpSandboxFeature] }),
+	} as Parameters<typeof hostCommandSandbox>[1]
+	const request = { orgId, userId: member }
+	expect(await hostCommandSandbox(db, row, request)).toBe('off')
+	expect(await hostCommandSandbox(db, row, request, true)).toBe('required')
+	await setFeatureFlagGlobalState(db, {
+		key: 'build-providers',
+		enabled: true,
+		updatedBy: 1,
+		rolloutPercent: null,
+	})
+	expect(await hostCommandSandbox(db, row, request)).toBe('required')
+	expect(await hostCommandSandbox(db, row, { orgId, userId: operator })).toBe(
+		'required',
+	)
+	sqlite
+		.prepare('UPDATE users SET personal_org_id=? WHERE stable_user_id=?')
+		.run(foreignOrgId, operator)
+	expect(
+		await hostCommandSandbox(db, row, {
+			orgId: foreignOrgId,
+			userId: operator,
+		}),
+	).toBe('off')
+	row.capabilities_json = '{}'
+	expect(await hostCommandSandbox(db, row, request)).toBe('outdated')
+	sqlite
+		.prepare('UPDATE users SET deleted_at=? WHERE stable_user_id=?')
+		.run(now, operator)
+	await expect(hostCommandSandbox(db, row, request)).rejects.toThrow(
+		/active user/,
+	)
 })

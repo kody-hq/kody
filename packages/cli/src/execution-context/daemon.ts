@@ -16,6 +16,7 @@ import {
 	importEd25519PublicKey,
 	ecpDefaultGrant,
 	ecpMaxConcurrentRunsCap,
+	ecpSandboxFeature,
 	ecpHostOperatorOnlyFeature,
 	ecpTypeScriptSourceFeature,
 	ecpPackageRuntimeStoreFeature,
@@ -825,10 +826,12 @@ export async function runDaemonConnection(
 				...base.filter(
 					(feature) =>
 						feature !== 'fs' &&
+						feature !== ecpSandboxFeature &&
 						feature !== ecpHostOperatorOnlyFeature &&
 						feature !== ecpTypeScriptSourceFeature &&
 						feature !== ecpPackageRuntimeStoreFeature,
 				),
+				ecpSandboxFeature,
 				ecpHostOperatorOnlyFeature,
 				ecpTypeScriptSourceFeature,
 				ecpPackageRuntimeStoreFeature,

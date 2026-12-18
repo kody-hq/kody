@@ -211,6 +211,7 @@ async function listUploadedChunks(
 
 function referencedChunks(document: PublishBuildDocument) {
 	const chunks = new Set<string>()
+
 	for (const target of document.targets) {
 		for (const module of Object.values(target.modules)) {
 			for (const chunk of module.chunks) chunks.add(chunk)

@@ -46,6 +46,7 @@ export function validatePackageAppAssetsDirectory(input: {
 	sourceFiles: Record<string, string>
 	/** Whether the manifest declares `kody.app.client`. */
 	clientDeclared?: boolean
+	generated?: boolean
 }): { ok: true; message: string } | { ok: false; message: string } {
 	const { assetsDirectory } = input
 	if (assetsDirectory == null) {
@@ -63,6 +64,11 @@ export function validatePackageAppAssetsDirectory(input: {
 	}
 	const assetFiles = listPackageAppAssetFiles(input)
 	if (assetFiles.length === 0) {
+		if (input.generated)
+			return {
+				ok: false,
+				message: `This check needs generated files in "${assetsDirectory}". Keep that directory out of Git. Publish with an approved build provider or --build context to run kody:build-assets.`,
+			}
 		return {
 			ok: false,
 			message: `package.json#kody.app.assets points at "${assetsDirectory}", but no files exist under that directory. Add the static files or remove the field.`,

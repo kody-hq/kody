@@ -1,3 +1,4 @@
+import type { BuildRequestV1 } from '../build-contract.ts'
 /**
  * ECP v1 frame shapes and the signed frame codec. Every frame except the
  * fixed `{"t":"ping"}` keepalive is a signed envelope whose payload is
@@ -167,6 +168,7 @@ export const ecpGrantMaximums = {
 } as const
 
 export type EcpCapabilities = {
+	assetBuildPackageId?: string
 	runtime?: string
 	node?: string
 	os?: string
@@ -208,6 +210,7 @@ export type PublishBuildTypecheckTarget = {
 }
 
 export type PublishBuildPlan = {
+	assetDirectory?: string
 	manifestSha256: string
 	rootManifest: Record<string, unknown>
 	artifactTargets: Array<PublishBuildArtifactTarget>
@@ -215,6 +218,7 @@ export type PublishBuildPlan = {
 }
 
 export type EcpPublishBuildSource = {
+	buildRequest?: BuildRequestV1
 	kind: 'publish-build'
 	buildId: string
 	packageId: string
@@ -238,6 +242,7 @@ export type EcpPublishBuildSource = {
  * when its daemon does not advertise it (older daemons mount them for all).
  */
 export const ecpHostOperatorOnlyFeature = 'host-operator-only'
+export const ecpSandboxFeature = 'sandbox-host-commands'
 /**
  * The daemon starts a committed run only after Kody confirms it heard the
  * daemon was ready (`run.commit` with `startAck`, then `run.ready`, then
@@ -257,6 +262,7 @@ export const ecpTypeScriptSourceFeature = 'typescript-source'
  * The daemon has git and can build from Kody's manifest plan.
  */
 export const ecpPublishBuildFeature = 'publish-build-server-plan'
+export const ecpAssetBuildFeature = 'publish-build-assets-v1'
 /**
  * The daemon's run store carries the package-bound runtime services a hosted
  * run store carries (`packageStorage`, `readOnlyPackageStorage`,
@@ -291,6 +297,8 @@ export type EcpRunRequestBody = {
 	 * local network destinations Kody says they were granted.
 	 */
 	sharedRun?: boolean
+	/** Server opt-in for a non-personal run on a sandbox-aware daemon. */
+	sandboxHostCommands?: boolean
 }
 
 export type EcpRunResultBody = {

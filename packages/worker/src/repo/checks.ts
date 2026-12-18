@@ -1,3 +1,4 @@
+import { assetBuildScript } from '@kody-internal/shared/publish-assets.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
@@ -1919,6 +1920,10 @@ export async function runRepoChecks(input: {
 		/\/+$/,
 		'',
 	)
+	const generatesAssets =
+		input.manifestPath === 'package.json' &&
+		sourceRoot === '' &&
+		Object.hasOwn(JSON.parse(manifestContent)?.scripts ?? {}, assetBuildScript)
 	await input.onStep?.('source-walk')
 	const kodyIgnoredDeclarationFiles = [
 		...(input.kodyIgnoredDeclarationFiles ?? []),
@@ -1926,6 +1931,7 @@ export async function runRepoChecks(input: {
 	const sourceWalk = await (async () => {
 		const collected: Record<string, string> = {}
 		const sourceSizeLimitAdvice = `List files publish does not need in \`.kodyignore\` next to package.json or remove them from git. ${publishSourceSizeLimitBuildAdvice}`
+
 		let fileCount = 0
 		let totalBytes = 0
 		for await (const [path, content, fileBytes] of workspaceFilesForSnapshot({
@@ -1937,7 +1943,8 @@ export async function runRepoChecks(input: {
 				}
 			},
 		})) {
-			fileCount += 1
+			fileCount++
+			totalBytes += fileBytes
 			if (fileCount > repoChecksSourceMaxFiles) {
 				return {
 					ok: false as const,
@@ -1953,7 +1960,6 @@ export async function runRepoChecks(input: {
 					})} ${sourceSizeLimitAdvice}`,
 				}
 			}
-			totalBytes += fileBytes
 			if (totalBytes > repoChecksSourceMaxTotalBytes) {
 				return {
 					ok: false as const,
@@ -2048,6 +2054,7 @@ export async function runRepoChecks(input: {
 	// heavy phases so a misconfigured manifest fails fast with one message.
 	const packageAppSurfaceChecks = [
 		validatePackageAppAssetsDirectory({
+			generated: generatesAssets,
 			assetsDirectory:
 				getPackageAppAssetsDirectory(manifest) === input.externalAssetDirectory
 					? null

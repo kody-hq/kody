@@ -122,6 +122,7 @@ import {
 	loadPublishedSourceSnapshot,
 	writePublishedSourceSnapshot,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import type { StagedCredentialImport } from '#worker/package-runtime/module-graph-workspace.ts'
 import {
 	loadStagedTransferPackages,
@@ -3548,6 +3549,29 @@ class RepoSessionBase extends DurableObject<Env> {
 		const collected = await publishClone.collectFiles({
 			sourceRoot: request.source.source_root,
 		})
+		const manifest = collected.files['package.json']
+		if (
+			!request.checkOnly &&
+			request.source.entity_kind === 'package' &&
+			request.source.manifest_path === 'package.json' &&
+			request.source.source_root === '/' &&
+			manifest &&
+			assetBuildDirectory(manifest)
+		) {
+			if (!request.uploadedBuildId)
+				throw new McpCallerError(
+					'This package needs generated assets. Protected merges and preview promotion cannot generate them. Publish the commit with an approved build provider or --build context.',
+				)
+			const { verifyUploadedAssets } =
+				await import('#worker/publish-offload/persist-uploaded.ts')
+			await verifyUploadedAssets({
+				env: this.env,
+				source: request.source,
+				publishedCommit: request.commit,
+				buildId: request.uploadedBuildId,
+				files: collected.files,
+			})
+		}
 		const tree: PublishWorkTree = {
 			files: collected.files,
 			kodyIgnoredDeclarationFiles: publishWorkIgnoredDeclarationFiles(
@@ -3937,7 +3961,11 @@ class RepoSessionBase extends DurableObject<Env> {
 		await putStagedJson({
 			kv: this.env.BUNDLE_ARTIFACTS_KV,
 			key: stagingKey,
-			value: { sourceFiles, publishedCommit: input.publishedCommit },
+			value: {
+				sourceFiles,
+				buildId: input.buildId,
+				publishedCommit: input.publishedCommit,
+			},
 			expirationTtl: isolatedArtifactRebuildStagingTtlSeconds,
 		})
 		return { ok: true, stagingKey, targets: verified.targets }
@@ -3946,9 +3974,9 @@ class RepoSessionBase extends DurableObject<Env> {
 	/**
 	 * Pure-compute entrypoint for one batch of an uploaded build's commit,
 	 * invoked on a throwaway Durable Object id like
-	 * `runIsolatedArtifactRebuild`. Targets already stored for this commit
-	 * (an earlier attempt of the same publish) are skipped, so a retry
-	 * resumes instead of starting over.
+	 * `runIsolatedArtifactRebuild`.
+	 * A retry may use a different approved builder for the same Git commit.
+	 * Write every target from this verified upload, even after a partial publish.
 	 */
 	async runIsolatedUploadedBuildPersist(
 		input: IsolatedUploadedBuildPersistRequest,
@@ -3978,15 +4006,9 @@ class RepoSessionBase extends DurableObject<Env> {
 				results: failTargets(input.targets, message),
 			}
 		}
-		const { results, remaining } = await this.skipTargetsBuiltForCommit(input)
-		if (remaining.length === 0) {
-			return {
-				ok: true,
-				message: 'Uploaded build targets already stored for this commit.',
-				results,
-			}
-		}
+		const results: Array<IsolatedArtifactRebuildTargetResult> = []
 		const staged = await getStagedJson<{
+			buildId?: string
 			sourceFiles?: Record<string, string>
 			publishedCommit?: string
 		}>({
@@ -3995,11 +4017,12 @@ class RepoSessionBase extends DurableObject<Env> {
 		})
 		if (
 			!staged?.sourceFiles ||
+			staged.buildId !== input.buildId ||
 			staged.publishedCommit !== input.publishedCommit
 		) {
 			const message =
-				'Uploaded build staging data expired or is missing; publish again to store the build.'
-			results.push(...failTargets(remaining, message))
+				'Uploaded build staging data is missing or belongs to another build. Publish again.'
+			results.push(...failTargets(input.targets, message))
 			return { ok: false, message, results }
 		}
 		const source = await this.resolvePublishSource({
@@ -4034,7 +4057,7 @@ class RepoSessionBase extends DurableObject<Env> {
 			savedPackage,
 			publishedCommit: input.publishedCommit,
 			sourceFiles: staged.sourceFiles,
-			targets: remaining,
+			targets: input.targets,
 		})
 		if (!persisted.ok) {
 			if ('retrySmallerBatch' in persisted) {
@@ -4045,7 +4068,7 @@ class RepoSessionBase extends DurableObject<Env> {
 					retrySmallerBatch: true,
 				}
 			}
-			results.push(...failTargets(remaining, persisted.message, true))
+			results.push(...failTargets(input.targets, persisted.message, true))
 			return { ok: false, message: persisted.message, results }
 		}
 		for (const outcome of persisted.results) {
@@ -5534,6 +5557,7 @@ class RepoSessionBase extends DurableObject<Env> {
 		// Clone and checks each run on a throwaway isolate, never here.
 		const runner = this.publishWorkRunner()
 		const cloned = await runner.cloneExternalRef({
+			checkOnly: true,
 			userId: input.userId,
 			source,
 			commit: input.commit,
@@ -5691,6 +5715,9 @@ class RepoSessionBase extends DurableObject<Env> {
 			userId: input.userId,
 			source,
 			commit: input.newCommit,
+			...(input.uploadedBuildId
+				? { uploadedBuildId: input.uploadedBuildId }
+				: {}),
 			...(input.branch ? { branch: input.branch } : {}),
 			expectedHead: input.expectedHead,
 			previousCommit: source.published_commit,
