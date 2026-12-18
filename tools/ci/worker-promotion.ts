@@ -14,14 +14,14 @@ export type PromotionOperations = {
 	pause?: (ms: number) => Promise<void>
 }
 
-export async function runWorkerPromotion(operations: PromotionOperations) {
-	const pause = operations.pause ?? wait
-	const standardPauseMs = 2_000
-	const starting = await operations.readLive()
+// Uploads are inert. Drain the entire batch before promoting or cleaning up.
+export async function uploadWorkerVersions(
+	upload: (worker: ReleaseWorker) => Promise<string>,
+) {
 	const uploads = await Promise.allSettled(
-		releaseWorkers.map((worker) => operations.upload(worker, starting[worker])),
+		releaseWorkers.map(async (worker) => upload(worker)),
 	)
-	const candidate = { ...starting }
+	const candidate = {} as VersionTuple
 	for (const [index, worker] of releaseWorkers.entries()) {
 		const upload = uploads[index]
 		if (!upload || upload.status === 'rejected') {
@@ -31,6 +31,16 @@ export async function runWorkerPromotion(operations: PromotionOperations) {
 		}
 		candidate[worker] = upload.value
 	}
+	return candidate
+}
+
+export async function runWorkerPromotion(operations: PromotionOperations) {
+	const pause = operations.pause ?? wait
+	const standardPauseMs = 2_000
+	const starting = await operations.readLive()
+	const candidate = await uploadWorkerVersions((worker) =>
+		operations.upload(worker, starting[worker]),
+	)
 	await operations.probe('before', candidate)
 	const attempted: Array<ReleaseWorker> = []
 	try {

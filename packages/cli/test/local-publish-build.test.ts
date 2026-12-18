@@ -96,6 +96,8 @@ const fakeBuilder = async () => ({
 })
 
 function fakeServer(alreadyUploaded: Array<string> = []) {
+	const assetFiles = new Map<string, Buffer>()
+	let assetManifest: unknown
 	const puts: Array<string> = []
 	const chunks = new Map<string, Buffer>()
 	let sealed: Record<string, unknown> | null = null
@@ -104,6 +106,21 @@ function fakeServer(alreadyUploaded: Array<string> = []) {
 			new Headers(init?.headers).get('authorization'),
 			'Bearer kpb_ticket',
 		)
+		if (url.includes('/assets/')) {
+			if (url.endsWith('/prepare')) {
+				const manifest = JSON.parse(String(init?.body))
+				assetManifest = manifest
+				return Response.json({
+					missing: manifest.files.map((f: { sha256: string }) => f.sha256),
+				})
+			}
+			if (init?.method === 'PUT')
+				assetFiles.set(
+					url.split('/').at(-1)!,
+					Buffer.from(await new Response(init.body).arrayBuffer()),
+				)
+			return Response.json({ digest: 'e'.repeat(64) })
+		}
 		if (!init?.method) {
 			return Response.json({ uploaded_chunks: alreadyUploaded })
 		}
@@ -116,7 +133,14 @@ function fakeServer(alreadyUploaded: Array<string> = []) {
 		sealed = JSON.parse(String(init.body))
 		return Response.json({ ok: true, status: 'sealed' })
 	}) as typeof fetch
-	return { fetchFn, puts, chunks, sealed: () => sealed }
+	return {
+		fetchFn,
+		puts,
+		chunks,
+		assetFiles,
+		assetManifest: () => assetManifest,
+		sealed: () => sealed,
+	}
 }
 
 const ticket = (commit: string) => ({
@@ -1167,4 +1191,394 @@ test('postPublishBuilderRequest streams NDJSON targets with binary Wasm bytes an
 	} finally {
 		await new Promise<void>((resolve) => server.close(() => resolve()))
 	}
+})
+
+test(
+	'context builds upload generated assets without credentials or a Git change',
+	{ skip: process.platform !== 'darwin' },
+	async (t) => {
+		const { dir, commit } = repo({
+			'package.json': JSON.stringify({
+				name: '@probe/site',
+				version: '1.0.0',
+				scripts: { 'kody:build-assets': 'node build.cjs' },
+				kody: {
+					id: 'site',
+					description: 'Static site.',
+					app: { entry: './app.ts', assets: './dist' },
+				},
+			}),
+			'package-lock.json': JSON.stringify({
+				name: 'site',
+				version: '1.0.0',
+				lockfileVersion: 3,
+				packages: { '': { name: 'site', version: '1.0.0' } },
+			}),
+			'app.ts': 'export default {fetch(){return new Response("ok")}}',
+			'build.cjs': `const fs=require('node:fs')
+ if(process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID || process.env.KODY_SANDBOX!=='seatbelt') throw Error('unsafe environment')
+ fs.mkdirSync('dist')
+ fs.writeFileSync('dist/index.html','hello')
+ fs.writeFileSync('dist/large.bin',Buffer.alloc(17*1024*1024,7))`,
+		})
+		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+		t.after(() => {
+			rmSync(dir, { recursive: true, force: true })
+			if (previous === undefined)
+				delete process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+			else process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = previous
+		})
+		const server = fakeServer()
+		const manifest = readFileSync(join(dir, 'package.json'), 'utf8')
+		const { targetManifest } =
+			await import('@kody-internal/shared/build-contract.ts')
+		const buildRequest = {
+			version: 1 as const,
+			packageId: 'pkg-1',
+			commit,
+			assetDirectory: 'dist',
+			targetsSha256: createHash('sha256')
+				.update(
+					targetManifest([
+						{ kind: 'app', bundleKind: 'app', entryPoint: 'app.ts' },
+					]),
+				)
+				.digest('hex'),
+		}
+		const build = () =>
+			runContextPublishBuild({
+				source: {
+					kind: 'publish-build',
+					buildRequest,
+					packageName: '@probe/site',
+					buildId: 'pb_1',
+					packageId: 'pkg-1',
+					commit,
+					builderVersion: publishBuilderVersion,
+					clone: { remote: dir, token: 'synthetic-clone', expiresAt: '' },
+					upload: { path: '/v1/publish-builds/pb_1', ticket: 'kpb_ticket' },
+					plan: {
+						assetDirectory: 'dist',
+						manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+						rootManifest: JSON.parse(manifest),
+						artifactTargets: [
+							{ kind: 'app', bundleKind: 'app', entryPoint: 'app.ts' },
+						],
+						typecheckTargets: [],
+					},
+				},
+				userId: 'user',
+				apiUrl: 'https://kody.test',
+				fetchFn: server.fetchFn,
+				loadBuilder: () => loadPublishBuilder(),
+			})
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'different'
+		await assert.rejects(build, /context operator/)
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'pkg-1'
+		await build()
+		const sha = createHash('sha256').update('hello').digest('hex')
+		assert.equal(server.sealed()?.assets, undefined)
+		assert.equal(server.assetFiles.get(sha)?.toString(), 'hello')
+		assert.equal(
+			[...server.assetFiles.values()].some(
+				(file) => file.length === 17 * 1024 * 1024,
+			),
+			true,
+		)
+		// Run the separate CI upload step against the same Git tree and public output.
+		const { mkdirSync } = await import('node:fs')
+		const { uploadProviderBuild } = await import('../src/provider-upload.js')
+		const ci = fakeServer()
+		mkdirSync(join(dir, 'dist'))
+		writeFileSync(join(dir, 'dist/index.html'), 'hello')
+		writeFileSync(
+			join(dir, 'dist/large.bin'),
+			Buffer.alloc(17 * 1024 * 1024, 7),
+		)
+		await uploadProviderBuild({
+			dir,
+			apiUrl: 'https://kody.test',
+			job: {
+				buildRequest,
+				packageId: 'pkg-1',
+				commit,
+				assetDirectory: 'dist',
+				buildId: 'pb_' + 'a'.repeat(24),
+				ticket: 'kpb_ticket',
+				builderVersion: publishBuilderVersion,
+				expiresAt: new Date(Date.now() + 60000).toISOString(),
+			},
+			fetchFn: async (url, init) =>
+				url instanceof URL
+					? new Response(null, { status: 404 })
+					: ci.fetchFn(url, init),
+		})
+		assert.deepEqual(ci.assetManifest(), server.assetManifest())
+		for (const key of ['files', 'targets'])
+			assert.deepEqual(ci.sealed()?.[key], server.sealed()?.[key])
+		rmSync(join(dir, 'dist'), { recursive: true })
+		assert.equal(git(dir, 'status', '--porcelain'), '')
+	},
+)
+
+test('external CI uploads only the declared output for the requested commit', async (t) => {
+	const { uploadProviderBuild } = await import('../src/provider-upload.js')
+	const { mkdirSync, symlinkSync } = await import('node:fs')
+	const { dir, commit } = repo({
+		'package.json': JSON.stringify({
+			name: '@probe/site',
+			version: '1.0.0',
+			scripts: { 'kody:build-assets': 'vite build' },
+			kody: {
+				id: 'site',
+				description: 'Static site.',
+				app: { entry: './app.ts', assets: './dist' },
+			},
+		}),
+		'app.ts': 'export default {fetch(){return new Response("ok")}}',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	mkdirSync(join(dir, 'dist'))
+	writeFileSync(join(dir, 'dist/index.html'), 'hello')
+	const job = {
+		commit,
+		buildId: 'pb_' + 'a'.repeat(24),
+		ticket: 'kpb_ticket',
+		packageId: 'pkg-1',
+		builderVersion: publishBuilderVersion,
+		assetDirectory: 'dist',
+		expiresAt: new Date(Date.now() + 60000).toISOString(),
+	}
+	const server = fakeServer()
+	await assert.rejects(
+		uploadProviderBuild({ job, dir, apiUrl: 'http://kody.test' }),
+		/use https/,
+	)
+	const upload = (patch: Record<string, unknown>) =>
+		uploadProviderBuild({
+			job: { ...job, ...patch },
+			dir,
+			apiUrl: 'https://kody.test',
+			fetchFn: async (url, init) =>
+				url instanceof URL
+					? new Response(null, { status: 404 })
+					: server.fetchFn(url, init),
+		})
+	await assert.rejects(
+		upload({ commit: 'f'.repeat(40) }),
+		/requested build commit/,
+	)
+	await assert.rejects(
+		upload({ buildRequest: { version: 2 } }),
+		/Unsupported or mismatched/,
+	)
+	await assert.rejects(
+		upload({
+			buildRequest: {
+				version: 1,
+				packageId: job.packageId,
+				assetDirectory: 'dist',
+				commit,
+				targetsSha256: '0'.repeat(64),
+			},
+		}),
+		/built targets do not match/,
+	)
+	await assert.rejects(upload({ assetDirectory: '..' }), /committed manifest/)
+	assert.equal(server.sealed(), null)
+	await upload({})
+	assert.equal(server.sealed()?.commit, commit)
+	const hash = createHash('sha256').update('hello').digest('hex')
+	assert.deepEqual(server.assetManifest(), {
+		directory: 'dist',
+		immutable: [],
+		files: [{ path: 'index.html', bytes: 5, sha256: hash }],
+	})
+	assert.equal(server.assetFiles.get(hash)?.toString(), 'hello')
+	assert.equal(server.sealed()?.assets, undefined)
+	assert.doesNotMatch(JSON.stringify(server.sealed()?.files), /dist\/index/)
+	if (process.platform !== 'win32') {
+		symlinkSync('../package.json', join(dir, 'dist/link'))
+		await assert.rejects(upload({}), /regular build files/)
+	}
+})
+
+test(
+	'cancelling a context asset build stops the process group and clears scratch files',
+	{ skip: process.platform !== 'darwin', timeout: 15000 },
+	async (t) => {
+		const { buildContextAssets } =
+			await import('../src/execution-context/build-assets.js')
+		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+		const previousTmp = process.env.TMPDIR
+		const root = mkdtempSync(join(tmpdir(), 'kody-cancel-test-'))
+		process.env.TMPDIR = root
+		t.after(() => {
+			if (previousTmp === undefined) delete process.env.TMPDIR
+			else process.env.TMPDIR = previousTmp
+			rmSync(root, { recursive: true, force: true })
+		})
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'cancel-test'
+		t.after(() => {
+			if (previous === undefined)
+				delete process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+			else process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = previous
+		})
+		const manifest = JSON.stringify({
+			name: 'cancel-test',
+			version: '1.0.0',
+			scripts: { 'kody:build-assets': 'node wait.cjs' },
+			kody: { app: { assets: 'dist' } },
+		})
+		const controller = new AbortController()
+		const promise = buildContextAssets({
+			upload: async () => assert.fail('Cancelled output must not upload'),
+			signal: controller.signal,
+			packageId: 'cancel-test',
+			directory: 'dist',
+			manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+			tree: [
+				{ path: 'package.json', bytes: Buffer.from(manifest) },
+				{
+					path: 'package-lock.json',
+					bytes: Buffer.from(
+						JSON.stringify({
+							name: 'cancel-test',
+							version: '1.0.0',
+							lockfileVersion: 3,
+							packages: { '': { name: 'cancel-test', version: '1.0.0' } },
+						}),
+					),
+				},
+				{
+					path: 'wait.cjs',
+					bytes: Buffer.from(
+						"require('node:fs').writeFileSync('ready-cancel-test',String(process.pid));setTimeout(()=>{},10000)",
+					),
+				},
+			],
+		})
+		const rejected = assert.rejects(promise, { name: 'AbortError' })
+		try {
+			for (let i = 0; i < 150; i++) {
+				for (const dir of readdirSync(tmpdir()).filter((name) =>
+					name.startsWith('kody-assets-'),
+				)) {
+					const cwd = join(tmpdir(), dir)
+					if (!readdirSync(cwd).includes('ready-cancel-test')) continue
+					const pid = Number(
+						readFileSync(join(cwd, 'ready-cancel-test'), 'utf8'),
+					)
+					controller.abort()
+					await rejected
+					assert.throws(() => readdirSync(cwd), { code: 'ENOENT' })
+					assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+					return
+				}
+				await delay(50)
+			}
+			assert.fail('Build did not reach the waiting script')
+		} finally {
+			controller.abort()
+			await rejected
+		}
+	},
+)
+
+test('a provider can upload a regular app from a clean checkout with no assets', async (t) => {
+	const { uploadProviderBuild } = await import('../src/provider-upload.js')
+	const { targetManifest } =
+		await import('@kody-internal/shared/build-contract.ts')
+	const { dir, commit } = repo({
+		'package.json': JSON.stringify({
+			name: '@probe/site',
+			version: '1.0.0',
+			kody: {
+				id: 'site',
+				description: 'Regular app',
+				app: { entry: './app.ts' },
+			},
+		}),
+		'app.ts': 'export default {fetch(){return new Response("ok")}}',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const server = fakeServer()
+	const buildRequest = {
+		version: 1,
+		packageId: 'pkg-1',
+		commit,
+		assetDirectory: null,
+		targetsSha256: createHash('sha256')
+			.update(
+				targetManifest([
+					{ kind: 'app', bundleKind: 'app', entryPoint: 'app.ts' },
+				]),
+			)
+			.digest('hex'),
+	}
+	const job = {
+		...buildRequest,
+		buildRequest,
+		buildId: 'pb_' + 'a'.repeat(24),
+		ticket: 'kpb_ticket',
+		builderVersion: publishBuilderVersion,
+		expiresAt: new Date(Date.now() + 60000).toISOString(),
+	}
+	await uploadProviderBuild({
+		job,
+		dir,
+		apiUrl: 'https://kody.test',
+		fetchFn: async (url, init) =>
+			url instanceof URL
+				? new Response(null, { status: 404 })
+				: server.fetchFn(url, init),
+	})
+	assert.equal(server.sealed()?.commit, commit)
+})
+
+test('sandbox output is bounded and cannot select a host destination', async (t) => {
+	const { receiveBuildAssets } =
+		await import('../src/execution-context/build-assets.js')
+	const { existsSync } = await import('node:fs')
+	const root = mkdtempSync(join(tmpdir(), 'kody-receive-'))
+	t.after(() => rmSync(root, { recursive: true, force: true }))
+	const header = (path: string, size: number) =>
+		Buffer.from(JSON.stringify([path, size]) + '\n')
+	const receive = (...chunks: Array<Buffer>) =>
+		receiveBuildAssets(
+			(async function* () {
+				yield* chunks
+			})(),
+			root,
+			'dist',
+		)
+	for (const path of [
+		'dist/../outside',
+		'dist/.env',
+		'dist/node_modules/a',
+		'/tmp/other',
+		'dist/a\\b',
+	]) {
+		await assert.rejects(receive(header(path, 0)), /public files/)
+	}
+	assert.equal(existsSync(join(root, 'outside')), false)
+	await assert.rejects(
+		receive(header('dist/large', 96 * 1024 * 1024)),
+		/oversized/,
+	)
+	await assert.rejects(
+		receive(header('dist/short', 4), Buffer.from('ab')),
+		/Truncated/,
+	)
+	await assert.rejects(receive(Buffer.alloc(8193, 65)), /header/)
+	const data = Buffer.concat([
+		header('dist/empty', 0),
+		header('dist/nested/file', 3),
+		Buffer.from('abc'),
+	])
+	await receive(data.subarray(0, 2), data.subarray(2, -1), data.subarray(-1))
+	await assert.rejects(receive(header('dist/nested/file', 0)), {
+		code: 'EEXIST',
+	})
+	assert.equal(readFileSync(join(root, 'dist/nested/file'), 'utf8'), 'abc')
 })

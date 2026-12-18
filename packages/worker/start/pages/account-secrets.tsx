@@ -420,6 +420,7 @@ export function AccountSecretsPage({
 			})
 		return renderPackageSecretApprovalPage({
 			currentHref,
+			orgSlug,
 			approval,
 			approvalError: pageApprovalError,
 			packagesById,

@@ -7,6 +7,7 @@
  * "Credential values stay on Kody" depends on `kody.oauthClientCredentials`
  * returning only a handle (decision 10).
  */
+import { orgScopedKodyCommand } from './org-copy.ts'
 import {
 	type ExecutionContextGrantSummary,
 	type ExecutionContextPreset,
@@ -184,10 +185,8 @@ export function registerCopy(input: { orgSlug: string | null }): RegisterCopy {
 		body: 'Registration happens from the CLI because the context key is generated on the machine and never leaves it. On the machine that should run code:',
 		commands: [
 			'npm install -g @kodycodes/cli',
-			'kody login',
-			input.orgSlug
-				? `kody connect --name my-machine --org ${input.orgSlug}`
-				: 'kody connect --name my-machine',
+			orgScopedKodyCommand('kody login', input.orgSlug),
+			orgScopedKodyCommand('kody connect --name my-machine', input.orgSlug),
 		],
 		trust: [
 			'Code sent to this context runs on that machine, under the account that runs kody daemon.',

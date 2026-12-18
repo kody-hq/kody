@@ -127,7 +127,8 @@ export function toDbRowInput(input: {
 		dependenciesJson: JSON.stringify(input.dependencies),
 		builtIn: input.builtIn === null ? null : (input.builtIn?.origin ?? 'cloud'),
 		builtContextName:
-			input.builtIn?.origin === 'context'
+			input.builtIn?.origin === 'context' ||
+			input.builtIn?.origin === 'provider'
 				? (input.builtIn.contextName ?? null)
 				: null,
 		bundleSha256: input.bundleSha256,

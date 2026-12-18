@@ -58,8 +58,17 @@ export async function runValidatePool(input: {
 		},
 	)
 	try {
-		await result
-		return { ok: true, failed: [] }
+		// concurrently reports Ctrl+C as exit 0 and omits queued commands.
+		// Only a complete run may certify the tree for pre-push.
+		const completed = new Set(
+			(await result)
+				.filter((event) => !event.killed && event.exitCode === 0)
+				.map((event) => event.command.name),
+		)
+		const failed = input.legs
+			.filter(({ name }) => !completed.has(name))
+			.map(({ name }) => `${name} (interrupted)`)
+		return { ok: failed.length === 0, failed }
 	} catch (events: unknown) {
 		return { ok: false, failed: failedValidateLegNames(events) }
 	}

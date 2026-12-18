@@ -292,7 +292,7 @@ export function ConnectSecretsPlacementApproval({
 							activity:
 								'Allowing a credential placement from a /connect/secrets approval link.',
 							errorMessage: message ?? error ?? '',
-							ids: { path: '/connect/secrets' },
+							ids: { path: '/connect/secrets', orgSlug },
 						})}
 					/>
 				</section>

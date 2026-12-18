@@ -39,11 +39,12 @@ export async function runContextRun(input: {
 }) {
 	const source = input.request.source
 	if (source.kind === 'publish-build') {
-		// Not user code: the CLI's own builder, with no credentials, host
-		// folders, or host commands. The upload ticket is the only token.
+		// Only the daemon gets clone and upload tokens. An opted-in package
+		// builds public assets separately in a sandbox before Kody bundles it.
 		const { runContextPublishBuild } = await import('../local-publish-build.js')
 		try {
 			const built = await runContextPublishBuild({
+				signal: input.signal,
 				source,
 				userId: input.request.requestedBy.userId,
 				apiUrl: input.apiUrl,
@@ -104,6 +105,14 @@ export async function runContextRun(input: {
 							signal: input.signal,
 							authorize: call.authorize,
 							...(input.request.sharedRun === true ? { namedOnly: true } : {}),
+							// The server checks the rollout and personal org (ADR 0108).
+							...(!input.request.sandboxHostCommands
+								? {}
+								: {
+										sandbox: 'required' as const,
+										requesterOrgId: input.request.requestedBy.orgId,
+										hostMounts: () => input.hostFs?.().mounts ?? [],
+									}),
 						}),
 				}
 			: {}),

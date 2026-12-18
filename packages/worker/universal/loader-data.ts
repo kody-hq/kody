@@ -253,6 +253,7 @@ export type CommunityIndexLoaderData = {
 	 * viewer's personal org, including when the requested org was rejected.
 	 */
 	installOrg?: string | null
+	createPromptOrg?: string | null
 }
 
 export type CommunityDetailLoaderData = {
@@ -1264,6 +1265,8 @@ export type AdminInsightsLoaderData = {
 
 type AdminSystemEmailListItem = {
 	id: string
+	thread_id: string | null
+	direction: 'inbound' | 'outbound'
 	inbox_local_part: string
 	from_address: string | null
 	envelope_from: string | null
@@ -1839,6 +1842,7 @@ export type OnboardingLoaderData = {
 	loggedIn: boolean
 	/** Signed-in package scope owner; null for public onboarding payloads. */
 	username: string | null
+	personalOrgSlug: string | null
 	mcpServerUrl: string
 	/** Highlight tokens for MCP tab snippets, keyed by highlightSnippetKey. */
 	mcpHighlights?: Record<string, HighlightedCode>

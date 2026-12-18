@@ -46,6 +46,7 @@ import { resolveArtifactSourceHead } from '#worker/repo/artifacts.ts'
 import { resolveOwnedPackageSource } from './resolve-package-source.ts'
 
 const inputSchema = z.object({
+	assets_only: z.boolean().optional(),
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
 	name: z.string().min(1).optional().describe(packageNameLookupDescription),
 	kody_id: packageKodyIdOptionalInput(),
@@ -172,7 +173,7 @@ export const publishBuildCreateCapability = defineDomainCapability(
 		walletGuard: 'publish',
 		contextRuns: 'deny',
 		orgPermission: 'package:write',
-		description: `Prepare an off-cloud build of the package's pushed Artifacts HEAD. Prefer \`kody package publish --build local|context\`. Requires the publish-offload flag. \`origin: cli\` returns a ticket for uploading and sealing the build. \`origin: context\` waits for a context you operate to build and seal it. Pass \`package_id\` and the sealed \`publish_build_id\` to \`packagePublishExternalPush\` to verify and publish the build. Details: ${publishLargePackagesDocsUrl}`,
+		description: `Prepare an off-cloud build of the package's pushed Artifacts HEAD. Prefer \`kody package publish --build local|context\`. Bundle uploads require the publish-offload flag. The CLI uses assets_only to prepare app assets independently. \`origin: cli\` returns a ticket for uploading and sealing the build. \`origin: context\` waits for a context you operate to build and seal it. Pass \`package_id\` and the sealed \`publish_build_id\` to \`packagePublishExternalPush\` to verify and publish the build. Details: ${publishLargePackagesDocsUrl}`,
 		keywords: [
 			'package',
 			'publish',
@@ -205,6 +206,7 @@ async function createBuild(
 	const user = requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
 	if (
+		!(args.assets_only && args.origin === 'cli') &&
 		!(await isPublishOffloadEnabledFor(
 			ctx.env.APP_DB,
 			user.userId,

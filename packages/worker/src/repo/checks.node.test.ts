@@ -1277,3 +1277,27 @@ test('runRepoChecks refuses a declared credential without a description', async 
 		'kody.credentials.api.description',
 	)
 })
+
+test('a provider cannot bypass Git source size limits with a generated directory', async () => {
+	const site = manifest(
+		'built-site',
+		{ app: { entry: './src/app.ts', assets: './dist' } },
+		{ scripts: { 'kody:build-assets': 'vite build' } },
+	)
+	const chunk = 'a'.repeat(8 * 1024 * 1024)
+	const files = packageFiles(site, {
+		'src/app.ts': 'export default {fetch(){return new Response("ok")}}',
+		'dist/a.txt': chunk,
+		'dist/b.txt': chunk,
+	})
+	const options = {
+		typecheckRanOffWorker: true,
+		deferBundleCheckToRebuild: true,
+	}
+	const { result } = await runChecks(files, options)
+	expect(findCheck(result, 'bundle')?.message).toContain('publish check limit')
+	files.delete('dist/a.txt')
+	files.set('dist/b.txt', 'a'.repeat(maxRepoSourceFileBytes + 1))
+	const large = await runChecks(files, options)
+	expect(findCheck(large.result, 'bundle')?.message).toContain('per-file limit')
+})

@@ -294,6 +294,7 @@ export type RepoSessionRpc = {
 		enforceAppCapabilities?: boolean
 		requestedByUserId?: string | null
 		deferBundleCheckToRebuild?: boolean
+		assetsDigest?: string
 		uploadedBuildId?: string
 		resumeFinalize?: boolean
 		publisherRequest?: RequestContext | null

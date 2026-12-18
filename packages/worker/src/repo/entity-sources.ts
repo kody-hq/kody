@@ -1,3 +1,7 @@
+import {
+	withDeadline,
+	outboundTimeoutMs,
+} from '@kody-internal/shared/with-deadline.ts'
 import { memoizeReadPerRequest } from '#worker/request-context.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -37,6 +41,12 @@ export function mapEntitySourceRow(
 			row['published_commit'] == null ? null : String(row['published_commit']),
 		publish_attempt_seq: Number(row['publish_attempt_seq'] ?? 0),
 		published_attempt: Number(row['published_attempt'] ?? 0),
+		...(row['assets_manifest_digest']
+			? { assets_manifest_digest: row['assets_manifest_digest'] }
+			: {}),
+		...(row['pending_assets_digest'] != null
+			? { pending_assets_digest: row['pending_assets_digest'] }
+			: {}),
 		serving_commit:
 			row['serving_commit'] == null ? null : String(row['serving_commit']),
 		held_commit: row['held_commit'] == null ? null : String(row['held_commit']),
@@ -349,6 +359,7 @@ export async function moveEntitySourcePublishedCommit(
 		id: string
 		userId: OwnerId
 		attempt: number
+		assetsDigest?: string | null
 		expectedCommit: string | null
 		publishedCommit: string
 		manifestPath: string
@@ -360,13 +371,14 @@ export async function moveEntitySourcePublishedCommit(
 		db
 			.prepare(
 				`UPDATE entity_sources
-				SET published_commit = ?, manifest_path = ?, source_root = ?,
+				SET pending_assets_digest = COALESCE(?, assets_manifest_digest), published_commit = ?, manifest_path = ?, source_root = ?,
 					external_check_until = CASE WHEN ? THEN ? ELSE external_check_until END,
 					published_attempt = ?, updated_at = ?
 				WHERE id = ? AND user_id = ? AND published_commit IS ?
 					AND published_attempt < ? AND publish_attempt_seq = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(
+				input.assetsDigest ?? null,
 				input.publishedCommit,
 				input.manifestPath,
 				input.sourceRoot,
@@ -392,6 +404,7 @@ export async function revertEntitySourcePublishedCommitTo(
 		id: string
 		userId: OwnerId
 		attempt: number
+		previousAssetsDigest?: string | null
 		previousCommit: string | null
 		manifestPath: string
 		sourceRoot: string
@@ -402,11 +415,12 @@ export async function revertEntitySourcePublishedCommitTo(
 		db
 			.prepare(
 				`UPDATE entity_sources
-			SET published_commit = ?, manifest_path = ?, source_root = ?,
+			SET pending_assets_digest = ?, published_commit = ?, manifest_path = ?, source_root = ?,
 				external_check_until = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND published_attempt = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(
+				input.previousAssetsDigest ?? null,
 				input.previousCommit,
 				input.manifestPath,
 				input.sourceRoot,
@@ -440,7 +454,7 @@ export async function revertEntitySourcePublishedCommit(
 		db
 			.prepare(
 				`UPDATE entity_sources
-			SET published_commit = COALESCE(held_commit, serving_commit), updated_at = ?
+			SET pending_assets_digest = assets_manifest_digest, published_commit = COALESCE(held_commit, serving_commit), updated_at = ?
 			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 				AND COALESCE(held_commit, serving_commit) IS NOT NULL
 				AND serving_commit IS NOT published_commit
@@ -485,7 +499,7 @@ export async function advanceEntitySourceServingCommit(
 	const advance = db
 		.prepare(
 			`UPDATE entity_sources
-			SET serving_commit = ?, held_commit = ?, updated_at = ?
+			SET assets_manifest_digest = NULLIF(COALESCE(pending_assets_digest, assets_manifest_digest), ''), pending_assets_digest = NULL, serving_commit = ?, held_commit = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
@@ -682,6 +696,7 @@ export async function listEntitySourcesForExternalReconcile(
 
 export async function deleteEntitySource(
 	env: {
+		REPO_SESSION_BLOBS?: R2Bucket
 		APP_DB: D1Database
 		BUNDLE_ARTIFACTS_KV?: KVNamespace
 	} & Partial<RepoSessionIndexEnv>,
@@ -690,6 +705,8 @@ export async function deleteEntitySource(
 		userId: OwnerId
 	},
 ): Promise<boolean> {
+	const bucket = env.REPO_SESSION_BLOBS
+	const source = bucket ? await getEntitySourceById(env.APP_DB, input.id) : null
 	const kv = env.BUNDLE_ARTIFACTS_KV
 	if (kv && typeof kv.list === 'function') {
 		const claimed = await env.APP_DB.prepare(
@@ -722,6 +739,25 @@ export async function deleteEntitySource(
 			userId: input.userId,
 			sourceId: input.id,
 		})
+	}
+	if (
+		bucket &&
+		source?.entity_kind === 'package' &&
+		source.user_id === input.userId
+	) {
+		const prefix = 'package-assets/v1/' + source.entity_id + '/'
+		for (;;) {
+			const page = await withDeadline(
+				{ label: 'package_assets.list', timeoutMs: outboundTimeoutMs.r2 },
+				() => bucket.list({ prefix }),
+			)
+			if (page.objects.length)
+				await withDeadline(
+					{ label: 'package_assets.delete', timeoutMs: outboundTimeoutMs.r2 },
+					() => bucket.delete(page.objects.map((item) => item.key)),
+				)
+			if (!page.truncated) break
+		}
 	}
 	const result = await env.APP_DB.prepare(
 		`DELETE FROM entity_sources WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,

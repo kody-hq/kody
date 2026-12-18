@@ -95,6 +95,7 @@ Usage:
   kody context cancel-run <name|ec id> <run id> [--org <slug>] [--json]
   kody context policy [show] | allow <path> [--mode ro|rw] | remove <path> [--json]
   kody context capability [list] | add command|lan <file.json> | remove command|lan <name> [--json]
+  kody context sandbox exec [--name <command> | --file <sandbox.json>] -- <program> [args...]
   kody context grant [show] | allow <path> [--mode ro|rw] | remove <path> | lan on|off [--context <name|ec id>] [--json]
   kody chain show | add <name> | remove <name> [--org <slug>] [--json]
   kody connect --name <name> [--org <slug>] [--no-install] [--key-storage keyring|file] [--yes]

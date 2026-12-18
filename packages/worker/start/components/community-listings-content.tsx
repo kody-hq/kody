@@ -58,6 +58,7 @@ export type CommunityListingsContentProps = {
 	category?: CommunityListingCategory | null
 	/** Org whose installs the badges show; links keep it as `?org=`. */
 	installOrg?: string | null
+	createPromptOrg?: string | null
 }
 
 function formatCount(count: number, noun: string) {
@@ -376,7 +377,13 @@ export function CommunityListingsContent(props: CommunityListingsContentProps) {
 				installOrg,
 			})}
 			{listings.length === 0 ? (
-				renderCommunityEmptyState(query, sort, category, installOrg)
+				renderCommunityEmptyState({
+					query,
+					sort,
+					category,
+					installOrg,
+					createPromptOrg: props.createPromptOrg,
+				})
 			) : groups != null && groups.length > 0 ? (
 				<div data-testid="community-listings-overview" css={overviewCss}>
 					{groups.map((group) => {

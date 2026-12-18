@@ -1050,6 +1050,7 @@ export default async function main(p) {
 	assert.deepEqual(
 		(hello?.body.capabilities as { features?: unknown }).features,
 		[
+			'sandbox-host-commands',
 			'host-operator-only',
 			'typescript-source',
 			'package-runtime-store',
@@ -1061,6 +1062,7 @@ export default async function main(p) {
 	assert.deepEqual(
 		(update?.body.capabilities as { features?: unknown }).features,
 		[
+			'sandbox-host-commands',
 			'host-operator-only',
 			'typescript-source',
 			'package-runtime-store',

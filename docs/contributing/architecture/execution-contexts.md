@@ -205,6 +205,14 @@ defines capabilities; Kody stores who may use them.
   `resolveMachineCommand` returns the `execFile` call or refuses with
   `machine_command_args_refused`. A network entry is IPs or CIDRs plus ports.
   Executable paths stay on the machine.
+- **Sandbox
+  ([ADR 0108](../decisions/0108-host-commands-sandboxed-unless-personal.md)):**
+  with `build-providers` enabled for the operator, routing requests
+  `sandboxHostCommands` for non-personal runs and skips older daemons when host
+  commands are enabled. `command-sandbox.ts` plans the paths and builds the
+  Seatbelt profile or bubblewrap arguments, `sandbox-proxy.ts` holds the
+  per-command domain allowlist, and `host-commands.ts` wraps the launch and
+  reports `sandbox` to the authorize hop for the audit row.
 - **Reporting:** `POST /v1/execution-contexts/capabilities`, signed with the
   context key (like the host commands opt-in) so only the machine adds or
   widens. Full set (kind, name, description, summary of argument shapes or hosts

@@ -1,0 +1,355 @@
+import {
+	maxGeneratedAssetBytes,
+	maxGeneratedAssetFileBytes,
+	maxGeneratedAssets,
+	isGeneratedAssetPath,
+	assetBuildScript,
+} from '@kody-internal/shared/publish-assets.ts'
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { existsSync, constants } from 'node:fs'
+import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import {
+	normalizePackageAppAssetsPath,
+	readPackageAppAssetsDirectoryValue,
+} from '@kody-internal/shared/package-app-assets-declaration.ts'
+import {
+	collectPackageCheckFiles,
+	type PackageCheckFiles,
+} from './package-check-files.js'
+import { publishBuildUploadUrl, ticketFetch } from './local-publish-build.js'
+
+const exec = promisify(execFile)
+const mib = 1024 * 1024
+export function sourceSizes(tree: PackageCheckFiles) {
+	const files = Object.entries({
+		...Object.fromEntries(
+			Object.entries(tree.files).map(([path, text]) => [
+				path,
+				Buffer.byteLength(text),
+			]),
+		),
+		...tree.binaryFiles,
+	}).sort((a, b) => Number(b[1]) - Number(a[1]))
+	return {
+		raw_bytes: files.reduce((sum, [, bytes]) => sum + Number(bytes), 0),
+		encoded_bytes: Buffer.byteLength(
+			JSON.stringify({
+				files: tree.files,
+				binary_contents: tree.binaryContents,
+			}),
+		),
+		largest: files.slice(0, 5),
+	}
+}
+
+function quote(path: string) {
+	return "'" + path.replaceAll("'", "'\\''") + "'"
+}
+export function checkSizeAdvice(tree: PackageCheckFiles) {
+	const raw = tree.files['package.json']
+	if (!raw) return ''
+	let pkg
+	try {
+		pkg = JSON.parse(raw)
+	} catch {
+		return ' Check the package.json syntax.'
+	}
+	const assets = readPackageAppAssetsDirectoryValue(pkg?.kody?.app?.assets)
+	const dir = assets && normalizePackageAppAssetsPath(assets)
+	return dir &&
+		Object.keys({ ...tree.files, ...tree.binaryFiles }).some((path) =>
+			path.startsWith(dir + '/'),
+		)
+		? '\n' + migrationCommands(dir)
+		: ''
+}
+function migrationCommands(directory: string) {
+	return [
+		`printf '%s\\n' ${quote('/' + directory + '/')} >> .gitignore`,
+		`git rm -r --cached -- ${quote(directory)}`,
+		'git add .gitignore package.json',
+		"git commit -m 'Keep generated assets outside Git'",
+		'git push',
+		'kody package publish',
+	].join('\n')
+}
+
+type Asset = { path: string; bytes: number; sha256: string }
+async function checkedPath(path: string, directory: boolean) {
+	const stat = await lstat(path)
+	if (
+		(directory ? !stat.isDirectory() : !stat.isFile()) ||
+		(await realpath(path)) !== path
+	)
+		throw new Error('Asset paths cannot use symlinks: ' + path)
+	return stat
+}
+async function openAsset(path: string, bytes: number) {
+	const stat = await checkedPath(path, false)
+	const handle = await open(
+		path,
+		constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+	)
+	try {
+		const current = await handle.stat()
+		if (
+			current.nlink !== 1 ||
+			current.dev !== stat.dev ||
+			current.ino !== stat.ino ||
+			current.size !== bytes ||
+			!current.isFile()
+		)
+			throw new Error('Asset changed during publish: ' + path)
+		return handle
+	} catch (error) {
+		await handle.close()
+		throw error
+	}
+}
+export async function discoverAssets(cwd: string, sizesOnly = false) {
+	const pkg = join(cwd, 'package.json')
+	if (!existsSync(pkg)) return null
+	const json = JSON.parse(await readFile(pkg, 'utf8'))
+	// A provider builds this output from the requested commit. Never attach
+	// a second, potentially stale local directory to the same publish.
+	if (!sizesOnly && Object.hasOwn(json.scripts ?? {}, assetBuildScript))
+		return null
+	const declaration = json.kody?.app?.assets
+	const raw = readPackageAppAssetsDirectoryValue(declaration)
+	if (!raw) return null
+	const directory = normalizePackageAppAssetsPath(raw)
+	if (
+		!directory ||
+		directory
+			.split('/')
+			.some((segment) => segment === 'node_modules' || segment === '.git') ||
+		/[\r\n]/.test(directory)
+	)
+		throw new Error('Use a dedicated package asset directory.')
+	const root = join(await realpath(cwd), directory)
+	if (!existsSync(root)) return null
+	if ((await realpath(root)) !== resolve(await realpath(cwd), directory))
+		throw new Error('Asset directories cannot use symlinks.')
+	const git = (...args: Array<string>) =>
+		exec('git', args, { cwd, maxBuffer: 16 * mib })
+	if (
+		(await git('rev-parse', '--is-inside-work-tree')).stdout.trim() !== 'true'
+	)
+		throw new Error('Publish generated assets from a Git checkout.')
+	const tracked = (await git('ls-tree', '-r', '-z', 'HEAD', '--', directory))
+		.stdout
+	const ignored = await git('check-ignore', '--', directory + '/').then(
+		() => true,
+		(error: NodeJS.ErrnoException) => {
+			if (Number(error.code) === 1) return false
+			throw error
+		},
+	)
+	if (!ignored && !tracked) return null
+	const { files, total } = await scanAssets(root, {
+		sizesOnly: Boolean(tracked) || sizesOnly,
+	})
+	if (tracked && !sizesOnly) {
+		if (total > 5 * mib || files.some((f) => f.bytes > mib) || ignored)
+			throw new Error(
+				'Tracked source includes ' +
+					total +
+					' asset bytes. Local builds cannot avoid cloning them.\n' +
+					JSON.stringify(sourceSizes(await collectPackageCheckFiles(cwd))) +
+					'\n' +
+					migrationCommands(directory),
+			)
+		return null
+	}
+	if (!files.length) return null
+	const immutable: Array<string> = (declaration.immutable ?? []).map(
+		normalizePackageAppAssetsPath,
+	)
+	const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+	if (
+		!sizesOnly &&
+		(
+			await git(
+				'status',
+				'--porcelain',
+				'--untracked-files=all',
+				'--',
+				'package.json',
+			)
+		).stdout.trim()
+	)
+		throw new Error('Commit package.json before publishing generated assets.')
+	return {
+		root,
+		tracked: Boolean(tracked),
+		total,
+		commit,
+
+		manifest: { directory, immutable, files },
+	}
+}
+
+export async function uploadAssets(
+	assets: NonNullable<Awaited<ReturnType<typeof discoverAssets>>>,
+	apiUrl: string,
+	created: { upload_ticket: string; upload_path: string },
+	fetchFn = fetch,
+) {
+	const ticket = {
+		ticket: created.upload_ticket,
+		uploadUrl: publishBuildUploadUrl(apiUrl, created.upload_path),
+	}
+	return uploadAssetDirectory(assets, ticket, fetchFn)
+}
+type AssetDirectory = Pick<
+	NonNullable<Awaited<ReturnType<typeof discoverAssets>>>,
+	'manifest' | 'root'
+>
+async function uploadAssetDirectory(
+	assets: AssetDirectory,
+	ticket: { ticket: string; uploadUrl: string },
+	fetchFn: typeof fetch,
+	signal?: AbortSignal,
+) {
+	const { manifest } = assets
+	const call = (path: string, init: RequestInit) =>
+		ticketFetch(fetchFn, ticket, '/assets/' + path, {
+			...init,
+			...(signal ? { signal } : {}),
+		})
+	const prepared = await call('prepare', {
+		method: 'POST',
+		body: JSON.stringify(manifest),
+		headers: { 'content-type': 'application/json' },
+	})
+	const missing = new Set(prepared.body.missing as Array<string>)
+	let uploaded = 0
+	for (const file of manifest.files) {
+		if (!missing.delete(file.sha256)) continue
+		for (let attempt = 0; ; attempt++) {
+			try {
+				const handle = await openAsset(join(assets.root, file.path), file.bytes)
+				try {
+					const init: RequestInit & { duplex: 'half' } = {
+						method: 'PUT',
+						duplex: 'half',
+						headers: { 'content-length': String(file.bytes) },
+						body: file.bytes
+							? (handle.readableWebStream() as ReadableStream<Uint8Array>)
+							: null,
+					}
+					await call(file.sha256, init)
+				} finally {
+					await handle.close()
+				}
+
+				break
+			} catch (error) {
+				signal?.throwIfAborted()
+				if (attempt >= 2) throw error
+				process.stderr.write('Retrying asset upload: ' + file.path + '\n')
+			}
+		}
+		uploaded++
+	}
+	const sealed = await call('seal', { method: 'POST' })
+	return { uploaded, digest: sealed.body.digest }
+}
+
+async function scanAssets(
+	root: string,
+	{
+		sizesOnly,
+		strict,
+		signal,
+	}: { sizesOnly?: boolean; strict?: boolean; signal?: AbortSignal },
+) {
+	const files: Array<Asset> = []
+	let total = 0
+	async function walk(folder: string) {
+		await checkedPath(resolve(root, folder), true)
+		for (const entry of await readdir(join(root, folder), {
+			withFileTypes: true,
+		})) {
+			signal?.throwIfAborted()
+			const path = folder + entry.name
+			if (strict && !isGeneratedAssetPath(path))
+				throw new Error(
+					'Generated files must be public files inside kody.app.assets.',
+				)
+			if (entry.name.startsWith('.') && entry.name !== '.well-known') continue
+			if (entry.isDirectory()) {
+				await walk(path + '/')
+				continue
+			}
+			if (!entry.isFile())
+				throw new Error(
+					'Use regular build files in the asset directory: ' + path,
+				)
+			const full = join(root, path)
+			const stat = await checkedPath(full, false)
+			if (strict && stat.nlink !== 1)
+				throw new Error('Use regular build files without links.')
+			const bytes = stat.size
+			total += bytes
+			const hash = createHash('sha256')
+			if (!sizesOnly && entry.name.includes('\\'))
+				throw new Error('Invalid asset path: ' + path)
+			if (!sizesOnly) {
+				if (bytes > maxGeneratedAssetFileBytes)
+					throw new Error(
+						path +
+							' is ' +
+							bytes +
+							' bytes. Compress or split it below 95 MiB.',
+					)
+				if (
+					total > maxGeneratedAssetBytes ||
+					files.length >= maxGeneratedAssets
+				)
+					throw new Error('Reduce assets to 512 MiB and 2,000 files.')
+				const handle = await openAsset(full, bytes)
+				try {
+					for await (const chunk of handle.createReadStream({
+						autoClose: false,
+						...(signal ? { signal } : {}),
+					}))
+						hash.update(chunk)
+				} finally {
+					await handle.close()
+				}
+			}
+			files.push({ path, bytes, sha256: hash.digest('hex') })
+		}
+	}
+	await walk('')
+	return { files, total }
+}
+
+export async function uploadGeneratedAssets(
+	cwd: string,
+	directory: string,
+	manifestText: string,
+	ticket: { ticket: string; uploadUrl: string },
+	fetchFn: typeof fetch,
+	signal?: AbortSignal,
+) {
+	const root = join(await realpath(cwd), directory)
+	const { files } = await scanAssets(root, {
+		strict: true,
+		...(signal ? { signal } : {}),
+	})
+	if (!files.length) throw new Error('Expected generated assets.')
+	const immutable = (
+		JSON.parse(manifestText).kody.app.assets.immutable ?? []
+	).map(normalizePackageAppAssetsPath)
+	return uploadAssetDirectory(
+		{ root, manifest: { directory, immutable, files } },
+		ticket,
+		fetchFn,
+		signal,
+	)
+}

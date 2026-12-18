@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
 import { PageSection } from '../components/page-section.tsx'
+import { orgScopedMcpUrl } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import { useQuery } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
@@ -116,7 +117,7 @@ export function AccountConnectionsPage({
 				usageState,
 				usageQuery,
 				connectedAgents,
-				mcpServerUrl: payload.mcpServerUrl,
+				mcpServerUrl: orgScopedMcpUrl(payload.mcpServerUrl, orgSlug),
 			})}
 		</AccountManagementShell>
 	)

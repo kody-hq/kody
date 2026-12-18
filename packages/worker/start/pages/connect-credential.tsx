@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { Button } from '../components/button.tsx'
 import type { SaveSecretInput } from '#universal/secret-mutations.ts'
 import { saveSecret } from '#start/server/account-mutations'
@@ -548,7 +549,10 @@ export function ConnectCredentialRoute({
 								{message}
 							</p>
 							<CopyTextButton
-								value={input.prompt(message)}
+								value={orgScopedAgentPrompt(
+									input.prompt(message),
+									input.orgSlug,
+								)}
 								idleLabel="Copy prompt for your agent"
 							/>
 						</div>
@@ -658,7 +662,10 @@ export function ConnectCredentialRoute({
 							}}
 						>
 							<CopyTextButton
-								value={credentialCreateStartPrompt({ orgSlug, pageUrl })}
+								value={orgScopedAgentPrompt(
+									credentialCreateStartPrompt({ orgSlug, pageUrl }),
+									orgSlug,
+								)}
 								idleLabel="Copy prompt"
 								variant="primary"
 							/>

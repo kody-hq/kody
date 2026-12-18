@@ -1,3 +1,4 @@
+import { discoverAssets, uploadAssets } from './publish-assets.js'
 import { createInterface } from 'node:readline/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -33,6 +34,12 @@ function packageRef(target: Record<string, unknown>) {
 
 export function isResourceLimitRefusal(result: unknown) {
 	const text = JSON.stringify(result ?? null)
+	if (
+		/clone limit|cloning the package repo|source snapshot|staging the package files|source check|check upload|reading the package source tree|the package checks \(credential|the lint check|source limits/i.test(
+			text,
+		)
+	)
+		return false
 	return (
 		text.includes(publishLargePackagesDocsUrl) ||
 		text.includes(executionContextPublishDocsUrl)
@@ -61,6 +68,7 @@ async function askBuildHere(writeErr: (text: string) => void) {
 }
 
 async function buildThenPublish(input: {
+	pushedCommit?: string
 	origin: 'cli' | 'context'
 	target: Record<string, unknown>
 	call: Call
@@ -72,8 +80,9 @@ async function buildThenPublish(input: {
 }) {
 	const log = (line: string) => input.writeErr(`${line}\n`)
 	// 8B: never build a commit Kody cannot see.
-	const pushed =
-		input.origin === 'cli'
+	const pushed = input.pushedCommit
+		? { head: input.pushedCommit }
+		: input.origin === 'cli'
 			? await pushHeadForPublish(
 					input.cwd,
 					async () =>
@@ -85,9 +94,10 @@ async function buildThenPublish(input: {
 					log,
 				)
 			: null
+	const { assets_build_id: _assetTicket, ...buildTarget } = input.target
 	const createBuild = async () =>
 		(await input.call('packagePublishBuildCreate', {
-			...input.target,
+			...buildTarget,
 			origin: input.origin,
 			...(pushed ? { expected_commit: pushed.head } : {}),
 		})) as {
@@ -200,8 +210,44 @@ export async function runPublishWithBuild(input: {
 			'--context names an execution context, so it cannot be combined with --build local.',
 		)
 	}
+	const assets = input.target.assets_manifest_digest
+		? null
+		: await discoverAssets(input.cwd)
+	if (assets) {
+		if (input.build === 'local')
+			await pushHeadForPublish(
+				input.cwd,
+				async () =>
+					(await input.call('packageGetGitRemote', {
+						...packageRef(input.target),
+						scope: 'write',
+						ttl_seconds: publishPushRemoteTtlSeconds,
+					})) as PublishPushRemote,
+				input.writeErr,
+			)
+		const created = (await input.call('packagePublishBuildCreate', {
+			...packageRef(input.target),
+			origin: 'cli',
+			assets_only: true,
+			expected_commit: assets.commit,
+		})) as { upload_path: string; upload_ticket: string; build_id: string }
+		const result = await uploadAssets(
+			assets,
+			input.apiUrl,
+			created,
+			input.fetchFn,
+		)
+		input.writeErr(
+			`Assets: ${result.uploaded} objects uploaded, ${assets.total} bytes in release, digest ${result.digest}\n`,
+		)
+		input = {
+			...input,
+			target: { ...input.target, assets_build_id: created.build_id },
+		}
+	}
 	if (input.build) {
 		return await buildThenPublish({
+			pushedCommit: input.build === 'local' ? assets?.commit : undefined,
 			...input,
 			target:
 				context && input.build === 'context'

@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { TextLink } from '../components/text-link.tsx'
 import { Field } from '../components/field.tsx'
 import { Button } from '../components/button.tsx'
@@ -402,6 +403,7 @@ export function renderSuccessCard(input: {
 	connectionHref: string
 	config: ConnectOauthConfig
 	nextSteps: ConnectOauthNextSteps | null
+	orgSlug: string | null | undefined
 }) {
 	return (
 		<section css={cardCss}>
@@ -413,13 +415,14 @@ export function renderSuccessCard(input: {
 				<p css={descriptionCss}>Not sure what to do next? Ask your agent:</p>
 				<CopyCard
 					label="Prompt"
-					value={
+					value={orgScopedAgentPrompt(
 						input.nextSteps?.prompt ??
-						buildConnectOauthWhatsNextPrompt({
-							service: input.config.providerKey,
-							connectionName: input.config.providerKey,
-						})
-					}
+							buildConnectOauthWhatsNextPrompt({
+								service: input.config.providerKey,
+								connectionName: input.config.providerKey,
+							}),
+						input.orgSlug,
+					)}
 					copyLabel="Copy prompt"
 				/>
 			</div>

@@ -1,3 +1,9 @@
+import {
+	checkBuildRequest,
+	targetManifest,
+	type BuildRequestV1,
+} from '@kody-internal/shared/build-contract.ts'
+import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -544,9 +550,9 @@ export function publishBuildUploadUrl(apiUrl: string, path: string) {
 	return new URL(path, apiUrl.endsWith('/') ? apiUrl : `${apiUrl}/`).toString()
 }
 
-async function ticketFetch(
+export async function ticketFetch(
 	fetchFn: typeof fetch,
-	ticket: PublishBuildTicket,
+	ticket: Pick<PublishBuildTicket, 'ticket' | 'uploadUrl'>,
 	suffix: string,
 	init: RequestInit = {},
 ) {
@@ -614,23 +620,43 @@ async function uploadPublishBuildChunks(
  * registry when the publish runs with this build id.
  */
 export async function runLocalPublishBuild(input: {
+	signal?: AbortSignal
 	dir: string
 	ticket: PublishBuildTicket
 	apiUrl: string
 	fetchFn?: typeof fetch
 	/** Skip the clean-tree check (context builds use a fresh clone). */
 	freshClone?: boolean
+	prebuiltDirectory?: string
+	buildRequest?: BuildRequestV1
 	plan?: PublishBuildPlan
 	loadBuilder?: () => Promise<PublishBuilder>
 	log?: (line: string) => void
 }): Promise<LocalPublishBuildResult> {
 	const fetchFn = input.fetchFn ?? fetch
 	const log = input.log ?? (() => {})
-	if (!input.freshClone) {
+	if (input.prebuiltDirectory) {
+		if (
+			(await gitText(input.dir, ['rev-parse', 'HEAD'])) !== input.ticket.commit
+		)
+			throw new Error('Check out the requested build commit before uploading.')
+	} else if (!input.freshClone) {
 		await assertCleanCheckoutAt(input.dir, input.ticket.commit)
 	}
 	const started = Date.now()
 	const tree = await readCommitTree(input.dir, input.ticket.commit)
+	if (
+		input.prebuiltDirectory &&
+		(assetBuildDirectory(
+			tree.find((file) => file.path === 'package.json')?.bytes.toString() ??
+				'{}',
+		) !== input.prebuiltDirectory ||
+			tree.some((file) => file.path.startsWith(input.prebuiltDirectory + '/')))
+	)
+		throw new Error(
+			'Expected an untracked assets directory matching the committed manifest.',
+		)
+	input.signal?.throwIfAborted()
 	log(`Building ${tree.length} files at ${input.ticket.commit.slice(0, 12)}…`)
 	const builder = await (input.loadBuilder?.() ??
 		loadPublishBuilder({
@@ -656,7 +682,48 @@ export async function runLocalPublishBuild(input: {
 			baseUrl: input.apiUrl,
 		})
 		.finally(() => builder.close())
+	if (
+		input.buildRequest &&
+		createHash('sha256')
+			.update(targetManifest(built.map((entry) => entry.target)))
+			.digest('hex') !== input.buildRequest.targetsSha256
+	)
+		throw new Error(
+			'The built targets do not match the requested package. Publish again from the requested commit.',
+		)
+	const directory =
+		input.prebuiltDirectory ??
+		(input.freshClone ? input.plan?.assetDirectory : null)
+	if (directory) {
+		const manifest = tree
+			.find((file) => file.path === 'package.json')!
+			.bytes.toString()
+		const { uploadGeneratedAssets } = await import('./publish-assets.js')
+		const upload = async (root: string) => {
+			await uploadGeneratedAssets(
+				root,
+				directory,
+				manifest,
+				input.ticket,
+				fetchFn,
+				input.signal,
+			)
+		}
+		if (input.prebuiltDirectory) await upload(input.dir)
+		else
+			await (
+				await import('./execution-context/build-assets.js')
+			).buildContextAssets({
+				...(input.signal ? { signal: input.signal } : {}),
+				tree,
+				manifestSha256: input.plan!.manifestSha256,
+				directory,
+				packageId: input.ticket.packageId,
+				upload,
+			})
+	}
 	const buildMs = Date.now() - started
+	input.signal?.throwIfAborted()
 	const status = await ticketFetch(fetchFn, input.ticket, '')
 	const uploaded = new Set(
 		Array.isArray(status.body.uploaded_chunks)
@@ -665,6 +732,23 @@ export async function runLocalPublishBuild(input: {
 	)
 	const pending = new Map<string, Uint8Array>()
 	let reusedChunks = 0
+	function stageBlob(bytes: Uint8Array) {
+		const chunks = []
+		for (const chunk of splitChunks(bytes)) {
+			const sha = sha256Hex(chunk)
+			chunks.push(sha)
+			if (uploaded.has(sha) || pending.has(sha)) {
+				reusedChunks += 1
+				continue
+			}
+			pending.set(sha, chunk)
+		}
+		return {
+			sha256: sha256Hex(bytes),
+			size: bytes.byteLength,
+			chunks,
+		}
+	}
 	const targets = []
 	for (const entry of built) {
 		const modules: Record<
@@ -672,21 +756,7 @@ export async function runLocalPublishBuild(input: {
 			{ sha256: string; size: number; chunks: Array<string> }
 		> = {}
 		for (const [modulePath, bytes] of Object.entries(entry.modules)) {
-			const chunks = []
-			for (const chunk of splitChunks(bytes)) {
-				const sha = sha256Hex(chunk)
-				chunks.push(sha)
-				if (uploaded.has(sha) || pending.has(sha)) {
-					reusedChunks += 1
-					continue
-				}
-				pending.set(sha, chunk)
-			}
-			modules[modulePath] = {
-				sha256: sha256Hex(bytes),
-				size: bytes.byteLength,
-				chunks,
-			}
+			modules[modulePath] = stageBlob(bytes)
 		}
 		targets.push({
 			kind: entry.target.kind,
@@ -697,7 +767,9 @@ export async function runLocalPublishBuild(input: {
 			modules,
 		})
 	}
+	input.signal?.throwIfAborted()
 	await uploadPublishBuildChunks(fetchFn, input.ticket, pending)
+	input.signal?.throwIfAborted()
 	const sealed = await ticketFetch(fetchFn, input.ticket, '/seal', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -747,12 +819,18 @@ export function contextCloneGitEnv(token: string) {
  * from the run request (never the operator's CLI login), build, upload.
  */
 export async function runContextPublishBuild(input: {
+	signal?: AbortSignal
 	source: EcpPublishBuildSource
 	userId: string
 	apiUrl: string
 	fetchFn?: typeof fetch
 	loadBuilder?: () => Promise<PublishBuilder>
 }) {
+	if (input.source.buildRequest)
+		checkBuildRequest(input.source.buildRequest, {
+			...input.source,
+			assetDirectory: input.source.plan?.assetDirectory ?? null,
+		})
 	if (
 		input.source.builderVersion !== publishBuilderVersion ||
 		!input.source.plan
@@ -780,7 +858,11 @@ export async function runContextPublishBuild(input: {
 		return await runLocalPublishBuild({
 			dir,
 			freshClone: true,
+			...(input.signal ? { signal: input.signal } : {}),
 			plan: input.source.plan,
+			...(input.source.buildRequest
+				? { buildRequest: input.source.buildRequest }
+				: {}),
 			apiUrl: input.apiUrl,
 			...(input.fetchFn ? { fetchFn: input.fetchFn } : {}),
 			...(input.loadBuilder ? { loadBuilder: input.loadBuilder } : {}),

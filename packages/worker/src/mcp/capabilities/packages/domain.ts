@@ -1,3 +1,8 @@
+import {
+	buildProviderBindCapability,
+	buildProviderUnbindCapability,
+	buildProviderListCapability,
+} from './build-provider.ts'
 import { defineDomain } from '#mcp/capabilities/define-domain.ts'
 import { capabilityDomainNames } from '../domain-metadata.ts'
 import { approvalBundleCreateCapability } from './approval-bundle-create.ts'
@@ -85,6 +90,9 @@ export const packagesDomain = defineDomain({
 		packagePreviewShareCapability,
 		packagePreviewPromoteCapability,
 		publishExternalPushCapability,
+		buildProviderBindCapability,
+		buildProviderUnbindCapability,
+		buildProviderListCapability,
 		publishBuildCreateCapability,
 		packageCheckCapability,
 		packageCheckUploadCreateCapability,

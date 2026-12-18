@@ -1,5 +1,6 @@
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
-import { expect, test } from './playwright-utils.ts'
+import { executeE2eD1Command } from './d1-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 test('admin documents render their first panel for a signed-in admin', async ({
 	page,
@@ -48,4 +49,54 @@ test('admin documents render their first panel for a signed-in admin', async ({
 		body: JSON.stringify(results, null, 2),
 		contentType: 'application/json',
 	})
+})
+
+test('only inbound system email offers spam and archive actions', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	const admin = await seedE2eUser({ admin: true })
+	await login({ ...admin, mode: 'login' })
+	const inbound = crypto.randomUUID()
+	const outbound = crypto.randomUUID()
+	executeE2eD1Command(`
+		INSERT INTO system_email_messages
+			(id, direction, from_address, subject, processing_status, created_at, updated_at)
+		VALUES
+			('${inbound}', 'inbound', 'sender@example.com', 'Incoming message', 'stored', datetime('now'), datetime('now')),
+			('${outbound}', 'outbound', 'team@example.com', 'Sent reply', 'sent', datetime('now'), datetime('now'));
+	`)
+	try {
+		await page.goto(`/admin/system-email?view=all&messageId=${inbound}`)
+		// SSR exposes the link while Vite is still compiling the admin client.
+		// Exercise the hydrated navigation before tearing down this page.
+		await waitForClientHydration(page)
+		await expect(
+			page.getByRole('button', { name: 'Mark as spam' }),
+		).toBeVisible()
+		await expect(
+			page.getByRole('button', { name: 'Archive', exact: true }),
+		).toBeVisible()
+
+		await page.getByRole('link', { name: /Sent reply/ }).click()
+		await waitForClientHydration(page)
+		await expect(
+			page.getByRole('heading', { name: 'Sent reply' }),
+		).toBeVisible()
+		await expect(
+			page.getByRole('button', { name: 'Mark as spam' }),
+		).toHaveCount(0)
+		await expect(page.getByRole('button', { name: 'Not spam' })).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Archive', exact: true }),
+		).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Delete message "Sent reply"' }),
+		).toBeVisible()
+	} finally {
+		executeE2eD1Command(
+			`DELETE FROM system_email_messages WHERE id IN ('${inbound}', '${outbound}');`,
+		)
+	}
 })

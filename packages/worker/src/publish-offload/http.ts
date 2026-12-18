@@ -1,3 +1,4 @@
+import { assetUpload } from './asset-upload.ts'
 import { ApiError, invalidRequest } from '#worker/open-api/errors.ts'
 import { decodeJsonRequestBody } from '#worker/decode-request-body.ts'
 import {
@@ -44,6 +45,7 @@ const retryableR2Error = /\((?:10001|10043|10054|10058)\)$/u
 const chunkPutMaxAttempts = 3
 
 type ParsedRoute =
+	| { kind: 'asset'; buildId: string; action: string }
 	| { kind: 'status'; buildId: string }
 	| { kind: 'blob'; buildId: string; sha256: string }
 	| { kind: 'seal'; buildId: string }
@@ -53,6 +55,14 @@ function parseRoute(method: string, pathname: string): ParsedRoute | null {
 	const parts = pathname.slice(basePath.length).split('/')
 	const buildId = parts[0] ?? ''
 	if (!buildIdPattern.test(buildId)) return null
+	const action = parts[2] ?? ''
+	if (
+		parts.length === 3 &&
+		parts[1] === 'assets' &&
+		((method === 'POST' && ['prepare', 'seal'].includes(action)) ||
+			(method === 'PUT' && sha256Pattern.test(action)))
+	)
+		return { kind: 'asset', buildId, action }
 	if (parts.length === 1 && method === 'GET') return { kind: 'status', buildId }
 	if (parts.length === 2 && parts[1] === 'seal' && method === 'POST') {
 		return { kind: 'seal', buildId }
@@ -201,6 +211,7 @@ async function listUploadedChunks(
 
 function referencedChunks(document: PublishBuildDocument) {
 	const chunks = new Set<string>()
+
 	for (const target of document.targets) {
 		for (const module of Object.values(target.modules)) {
 			for (const chunk of module.chunks) chunks.add(chunk)
@@ -266,6 +277,8 @@ async function runPublishBuildRoute(input: {
 	})
 	if (!row) return { kind: 'invalid_ticket' }
 	const bucket = input.env.REPO_SESSION_BLOBS
+	if (route.kind === 'asset')
+		return assetUpload(input.env, row, input.request, route.action)
 	if (route.kind === 'status') {
 		return json({
 			build_id: row.id,

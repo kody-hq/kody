@@ -648,6 +648,7 @@ async function dispatch(
 	}
 	if (
 		parsed.values['dry-run'] === true &&
+		!(parsed.command === 'package' && parsed.positionals[0] === 'publish') &&
 		parsed.command !== 'dev' &&
 		parsed.command !== 'preview'
 	) {
@@ -796,6 +797,9 @@ async function dispatch(
 						? { cancelRuns: true }
 						: {}),
 					...(parsed.values.remote === true ? { remote: true } : {}),
+					...(typeof parsed.values.file === 'string'
+						? { file: parsed.values.file }
+						: {}),
 					...(parsed.values['no-unregister'] === true
 						? { unregister: false }
 						: parsed.values.unregister === true
@@ -984,7 +988,9 @@ async function dispatch(
 			if (action === 'use') {
 				const slugArg = parsed.positionals[1]
 				if (slugArg) {
-					const next = useOrg(slugArg, mcpUrl, undefined, undefined, { apiUrl })
+					const next = useOrg(slugArg, mcpUrl, undefined, undefined, {
+						apiUrl,
+					})
 					write(`Active org is now ${next.activeOrg}.\n`)
 					return 0
 				}
@@ -2483,6 +2489,21 @@ async function dispatch(
 			const action = parsed.positionals[0]
 			const apiUrl = destination.apiUrl
 			const tokenValues = tokenFlagValues(parsed.values)
+			if (action === 'upload-build') {
+				if (process.stdin.isTTY)
+					throw new Error(
+						'Pipe the provider build request to kody package upload-build.',
+					)
+				const { uploadProviderBuild } = await import('./provider-upload.js')
+				const job = await readParamsFlags({ 'params-file': '-' })
+				const built = await uploadProviderBuild({
+					job: job ?? {},
+					dir: process.cwd(),
+					apiUrl,
+				})
+				write(JSON.stringify(built) + '\n')
+				return 0
+			}
 			if (isPackageCollaboratorAction(action)) {
 				const plan = parsePackageCollaboratorCommand({
 					action,
@@ -2549,6 +2570,32 @@ async function dispatch(
 				throw new Error(
 					`Usage: kody package publish [<@owner/leaf|package_id>] [--build local|context] [--context <name|cloud>] [--params <json> | --params-file <path|->] [--token <token>] [--api-url <url>] [--org <slug>]\n${packageCollaboratorUsage}\n${packageMergeRequestUsage}`,
 				)
+			}
+			if (parsed.values['dry-run']) {
+				const { discoverAssets, sourceSizes } =
+					await import('./publish-assets.js')
+				const { collectPackageCheckFiles } =
+					await import('./package-check-files.js')
+				const assets = await discoverAssets(process.cwd(), true)
+				write(
+					JSON.stringify(
+						{
+							...sourceSizes(await collectPackageCheckFiles(process.cwd())),
+							external_bytes: assets?.tracked ? 0 : (assets?.total ?? 0),
+							asset_largest: assets?.manifest.files
+								.sort((a, b) => b.bytes - a.bytes)
+								.slice(0, 5)
+								.map((file) => [file.path, file.bytes]),
+							tracked_asset_bytes: assets?.tracked ? assets.total : 0,
+							external_files: assets?.tracked
+								? 0
+								: (assets?.manifest.files.length ?? 0),
+						},
+						null,
+						2,
+					) + '\n',
+				)
+				return 0
 			}
 			const params = packagePublishParams({
 				positional: parsed.positionals[1],
@@ -3101,7 +3148,10 @@ function verifiedLegacyRunnerLogin(
 		const { discoverLoginIdentity } =
 			await import('./discover-login-identity.js')
 		const { accessToken } = await ensureOpenApiCredentials(target)
-		const { personId } = await discoverLoginIdentity({ ...target, accessToken })
+		const { personId } = await discoverLoginIdentity({
+			...target,
+			accessToken,
+		})
 		if (personId !== operator)
 			throw new Error('The saved legacy login does not belong to this runner.')
 		return accessToken

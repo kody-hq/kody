@@ -46,6 +46,8 @@ export const publishBuildDocumentSchema = z.object({
 	builderVersion: z.number().int(),
 	commit: z.string(),
 	files: z.array(fileEntry),
+	// Old inline asset documents must not silently lose their output.
+	assets: z.never().optional(),
 	targets: z.array(targetEntry),
 	buildMs: z.number().optional(),
 }) satisfies z.ZodType<PublishBuildDocument>

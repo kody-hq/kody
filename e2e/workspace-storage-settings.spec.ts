@@ -57,3 +57,51 @@ test('opening storage settings keeps the Files toolbar and dialog frame steady w
 		gate.resolve()
 	}
 })
+
+test('Files storage setup prompts target the org whose settings are open', async ({
+	page,
+	seedE2eUser,
+	login,
+}) => {
+	test.setTimeout(process.env.CI ? 120_000 : 60_000)
+	const suffix = randomUUID().slice(0, 8)
+	const username = `storage-${suffix}`
+	const orgSlug = `storage-team-${suffix}`
+	const owner = await seedE2eUser({
+		username,
+		email: `${username}@example.com`,
+	})
+	await login({ ...owner, mode: 'login' })
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+	await page.goto('/account/organizations/new')
+	await waitForClientHydration(page)
+	await page.getByLabel('Name').fill(`Storage Team ${suffix}`)
+	await expect(page.getByLabel('Handle')).toHaveValue(orgSlug)
+	await page
+		.getByRole('button', { name: 'Create organization', exact: true })
+		.click()
+	await page.getByRole('button', { name: 'Yes, create organization' }).click()
+	await expect(page).toHaveURL(new RegExp(`/@${orgSlug}/-/overview$`))
+	await page.goto(`/@${orgSlug}/-/files`)
+	await waitForClientHydration(page)
+	await page
+		.getByRole('button', { name: 'Storage settings', exact: true })
+		.click()
+	const dialog = page.getByRole('dialog', { name: 'File storage' })
+	for (const [label, provider] of [
+		['R2', 'Cloudflare R2'],
+		['S3', 'Amazon S3'],
+	]) {
+		await dialog
+			.getByRole('button', { name: `Copy ${label} setup prompt` })
+			.click()
+		await expect(
+			dialog.getByText(`${provider} setup prompt copied.`),
+		).toBeVisible()
+		const prompt = await page.evaluate(() => navigator.clipboard.readText())
+		expect(prompt).toContain(`Do this in the Kody org @${orgSlug}.`)
+		expect(prompt).toContain(`?org=${orgSlug}`)
+		expect(prompt).not.toContain(`?org=${username}`)
+		expect(prompt).toContain(provider)
+	}
+})

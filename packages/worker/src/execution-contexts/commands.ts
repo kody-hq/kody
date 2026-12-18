@@ -108,6 +108,8 @@ type AuthorizeArgs = {
 	/** A command the machine defines by name. Absent for the shell. */
 	capability?: unknown
 	args?: unknown
+	/** How the machine sandboxed it (ADR 0108): `seatbelt`, `bubblewrap`, or `off`. */
+	sandbox?: unknown
 }
 
 export async function authorizeContextCommand(
@@ -197,6 +199,11 @@ export async function authorizeContextCommand(
 					envKeys,
 					background: args.background === true,
 					...(capabilityId ? { capability, capabilityId } : {}),
+					...(args.sandbox === 'seatbelt' ||
+					args.sandbox === 'bubblewrap' ||
+					args.sandbox === 'off'
+						? { sandbox: args.sandbox }
+						: {}),
 					...runPackagesAuditDetail(principal.packages),
 					...(cut ? { truncated: true as const } : {}),
 				}),
@@ -731,6 +738,7 @@ type CommandStartedDetail = {
 	background: boolean
 	capability?: string
 	capabilityId?: string
+	sandbox?: 'seatbelt' | 'bubblewrap' | 'off'
 	entryPackageIds?: Array<string>
 	packageCount?: number
 	truncated?: true

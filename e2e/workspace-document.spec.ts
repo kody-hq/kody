@@ -237,6 +237,56 @@ test('word count distinguishes the page from the current selection', async ({
 	await expect(selectionCount.getByText('16 characters')).toBeVisible()
 })
 
+test('find shortcuts preserve the query and replacement across modes', async ({
+	page,
+}) => {
+	const editor = page.getByRole('textbox', { name: 'Page content' })
+	await editor.press('ControlOrMeta+f')
+	const panel = page.getByRole('region', { name: 'Find in page' })
+	const query = panel.getByRole('searchbox')
+	const replace = panel.getByRole('textbox', { name: 'Replace with' })
+	const count = panel.getByRole('status')
+	await expect(replace).toBeHidden()
+	await query.fill('TE')
+	await query.press('Shift+Enter')
+	await expect(count).toHaveText('2 of 2')
+	await query.press('Alt+c')
+	await expect(
+		panel.getByRole('button', { name: 'Match case' }),
+	).toHaveAttribute('aria-pressed', 'true')
+	await expect(count).toHaveText('No results')
+	await query.press('Alt+c')
+	await query.press('Alt+w')
+	await expect(count).toHaveText('No results')
+	await query.press('Alt+w')
+	await expect(count).toHaveText('1 of 2')
+	await query.press('ControlOrMeta+h')
+	await replace.fill('XX')
+	await page.setViewportSize({ width: 320, height: 720 })
+	await expect(
+		panel.getByRole('button', { name: 'Replace all' }),
+	).toBeInViewport({ ratio: 1 })
+	await panel.getByRole('button', { name: 'Hide replace' }).click()
+	await expect(replace).toBeHidden()
+	await editor.press('ControlOrMeta+h')
+	await expect(query).toBeFocused()
+	await expect(query).toHaveValue('TE')
+	await expect(replace).toHaveValue('XX')
+	await panel.getByRole('button', { name: 'Replace', exact: true }).click()
+	await expect(editor).toContainText('NoXXs for the team.')
+	await replace.press('ControlOrMeta+f')
+	await expect(query).toBeFocused()
+	await expect(replace).toBeHidden()
+	await query.press('Escape')
+	await expect(panel).toBeHidden()
+	await page.getByRole('button', { name: 'Toggle readonly' }).click()
+	await page.getByRole('button', { name: 'Find in page' }).click()
+	await expect(query).toBeFocused()
+	await expect(panel.getByRole('button', { name: 'Show replace' })).toHaveCount(
+		0,
+	)
+})
+
 test('find highlights matches and replace all is a single undo', async ({
 	page,
 }) => {
@@ -253,7 +303,7 @@ test('find highlights matches and replace all is a single undo', async ({
 	const wholeWords = find.getByRole('button', { name: 'Whole words' })
 	await wholeWords.click()
 	await expect(wholeWords).toHaveAttribute('aria-pressed', 'true')
-	await expect(find.getByRole('status')).toHaveText('No matches')
+	await expect(find.getByRole('status')).toHaveText('No results')
 	await expect(find.getByRole('button', { name: 'Next match' })).toBeDisabled()
 	await query.fill('team')
 	await expect(find.getByRole('status')).toHaveText('1 of 1')
@@ -271,6 +321,7 @@ test('find highlights matches and replace all is a single undo', async ({
 	await query.fill('te')
 	await find.getByRole('button', { name: 'Previous match' }).click()
 	await expect(find.getByRole('status')).toHaveText('2 of 2')
+	await find.getByRole('button', { name: 'Show replace' }).click()
 	await find.getByRole('textbox', { name: 'Replace with' }).fill('XX')
 	await find.getByRole('button', { name: 'Replace all' }).click()
 	await expect(editor).toContainText('NoXXs for the XXam.')
@@ -285,7 +336,9 @@ test('find highlights matches and replace all is a single undo', async ({
 	await page.keyboard.press('Tab')
 	await page.keyboard.press('Tab')
 	await expect(wholeWords).toBeFocused()
-	await expect(page.getByText('Whole words', { exact: true })).toBeVisible()
+	await expect(
+		page.getByText('Whole words (Alt+W)', { exact: true }),
+	).toBeVisible()
 	await wholeWords.press('Escape')
 	await expect(find).toBeHidden()
 	await expect(editor).toBeFocused()

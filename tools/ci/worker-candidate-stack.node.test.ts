@@ -1,8 +1,10 @@
 import * as childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { writeSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { parseEnv } from 'node:util'
+import { inspect, parseEnv } from 'node:util'
 import { expect, test, vi } from 'vitest'
 import { planPreviewOriginQueues } from './preview-queue-plan.ts'
 import {
@@ -30,16 +32,35 @@ import * as releaseBundles from './worker-release-bundles.ts'
 import { releaseWorkerNames, releaseWorkers } from './worker-release-bundles.ts'
 import {
 	createPrRehearsalStateCommit,
-	hasPrRehearsalMigrationChanges,
+	planPrRehearsal,
+	prepareRehearsalFleets,
 	runPrRehearsal,
 } from './worker-release-rehearsal.ts'
 
 vi.mock('node:child_process', async (importOriginal) => {
 	const actual = await importOriginal<typeof childProcess>()
-	return { ...actual, execFileSync: vi.fn(actual.execFileSync) }
+	return { ...actual, spawn: vi.fn(actual.spawn) }
 })
 
 const { execFileSync } = childProcess
+
+function stubCandidateCommands(
+	run: (args: Array<string>) => string | { stderr: string; status: number },
+) {
+	return vi.spyOn(childProcess, 'spawn').mockImplementation(((
+		_command: string,
+		args: Array<string>,
+		options: childProcess.SpawnOptions,
+	) => {
+		const child = new EventEmitter()
+		const output = run(args)
+		const ok = typeof output === 'string'
+		const fd = options.stdio?.[ok ? 1 : 2]
+		if (typeof fd === 'number') writeSync(fd, ok ? output : output.stderr)
+		queueMicrotask(() => child.emit('close', ok ? 0 : output.status, null))
+		return child
+	}) as typeof childProcess.spawn)
+}
 
 test('PR rehearsal state records the tuple without copying PR workflows or history', async () => {
 	const cwd = await mkdtemp(path.join(os.tmpdir(), 'rehearsal-state-'))
@@ -96,20 +117,22 @@ test('PR rehearsal state records the tuple without copying PR workflows or histo
 	}
 })
 
-test('candidate commands can complete without buffering migration output', () => {
-	expect(() =>
+test('candidate commands can complete without buffering migration output', async () => {
+	await expect(
 		runCandidateCommand([
 			'-e',
 			'require("node:fs").writeSync(1, "x".repeat(2 ** 21)); require("node:fs").writeSync(2, "y".repeat(2 ** 21))',
 		]),
-	).not.toThrow()
+	).resolves.toBe('')
 	expect(
-		runCandidateCommand(['-p', '"binding=example"'], { captureOutput: true }),
+		await runCandidateCommand(['-p', '"binding=example"'], {
+			captureOutput: true,
+		}),
 	).toBe('binding=example\n')
-	expect(() => runCandidateCommand(['-e', 'process.exit(1)'])).toThrow(
-		'Isolated candidate command failed',
+	await expect(runCandidateCommand(['-e', 'process.exit(1)'])).rejects.toThrow(
+		'Isolated candidate command failed: -e process.exit(1) (exit 1)',
 	)
-	expect(() =>
+	await expect(
 		runCandidateCommand(
 			[
 				'-e',
@@ -122,12 +145,12 @@ test('candidate commands can complete without buffering migration output', () =>
 				},
 			},
 		),
-	).toThrow(
+	).rejects.toThrow(
 		/Cloudflare API 503 with token \[REDACTED\] and Bearer \[REDACTED\]/,
 	)
 	const longSecret = 'cf-boundary-secret-'.padEnd(64, 'x')
 	try {
-		runCandidateCommand(
+		await runCandidateCommand(
 			[
 				'-e',
 				'process.stderr.write(process.env.CLOUDFLARE_API_TOKEN + "\\n".repeat(8160)); process.exit(1)',
@@ -147,12 +170,48 @@ test('candidate commands can complete without buffering migration output', () =>
 	}
 })
 
+test('a failed spawn cannot leak child arguments through its cause', async () => {
+	const secret = 'private-command-argument'
+	const result = await runCandidateCommand(['arg', secret], {
+		command: path.join(os.tmpdir(), 'nonexistent-candidate-command', secret),
+		env: { API_TOKEN: secret },
+	}).catch((error: unknown) => error)
+	expect(result).toBeInstanceOf(Error)
+	expect(inspect(result)).toContain('ENOENT')
+	expect(inspect(result)).not.toContain(secret)
+})
+
+test.each([
+	['tools/ci/worker-release-rehearsal.ts', true, false],
+	['tools/ci/worker-candidate-stack.ts', true, false],
+	['tools/ci/preview-resources.ts', true, false],
+	['tools/ci/package-app-release.ts', true, true],
+	['packages/worker/src/package-app-front.ts', true, true],
+	['tools/ci/lint-warning-summary.ts', false, false],
+] as const)(
+	'chooses the rehearsal and canary for %s',
+	(file, isolated, probeAppFront) => {
+		const plan = planPrRehearsal('head', (...args) => {
+			expect(args.slice(0, 6)).toEqual([
+				'diff',
+				'--name-only',
+				'--no-renames',
+				'head^1',
+				'head',
+				'--',
+			])
+			return args.includes(file) ? file : ''
+		})
+		expect(plan).toEqual({ isolated, probeAppFront })
+	},
+)
+
 test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal', async () => {
 	const base = [{ tag: 'main', new_sqlite_classes: ['Main'] }]
 	const branch = [...base, { tag: 'feature', new_sqlite_classes: ['Feature'] }]
 	const config = 'packages/platform-worker/wrangler.jsonc'
 	const changed = (paths: string, migrations = base) =>
-		hasPrRehearsalMigrationChanges('head', (command, at) =>
+		planPrRehearsal('head', (command, at) =>
 			command === 'diff'
 				? paths
 				: JSON.stringify({
@@ -163,7 +222,7 @@ test('a migration PR cannot leave its tag or D1 state for an unrelated rehearsal
 						},
 						vars: { feature: at === `head:${config}` },
 					}),
-		)
+		).isolated
 	expect(changed(config, branch)).toBe(true)
 	expect(
 		changed(config, [{ tag: 'main', new_sqlite_classes: ['Other'] }]),
@@ -282,6 +341,89 @@ test('a failed cleanup blocks isolated provisioning', async () => {
 	expect(rehearse).not.toHaveBeenCalled()
 })
 
+test.each(['success', 'gate', 'target', 'both', 'limited capacity'])(
+	'temporary fleets finish all started work before cleanup (%s)',
+	async (scenario) => {
+		const stacks = resolvePrRehearsalStacks('refs/pull/42/merge', true)
+		const events: Array<string> = []
+		try {
+			vi.stubEnv('CLOUDFLARE_ENV', 'preview')
+			vi.stubEnv('CI_CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+			vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ci-account')
+			vi.stubEnv('CLOUDFLARE_API_TOKEN', 'fixture')
+			const remaining = scenario === 'limited capacity' ? 79 : 80
+			using _headroom = vi
+				.spyOn(cloudflare, 'assertDurableObjectNamespaceHeadroom')
+				.mockResolvedValue({
+					count: 500 - remaining,
+					remaining,
+					required: 40,
+					limit: 500,
+				})
+			const gate = async () => {
+				events.push('start gate')
+				if (scenario === 'target')
+					await new Promise<void>((resolve) => setImmediate(resolve))
+				else await Promise.resolve()
+				events.push('end gate')
+				if (!['success', 'target'].includes(scenario))
+					throw new Error('gate failed')
+				return 'probe'
+			}
+			const target = async () => {
+				events.push('start target')
+				if (scenario !== 'target')
+					await new Promise<void>((resolve) => setImmediate(resolve))
+				events.push('end target')
+				if (scenario === 'target' || scenario === 'both')
+					throw new Error('target failed')
+				return 'stack'
+			}
+			const preparation = prepareRehearsalFleets(stacks, gate, target)
+			if (scenario === 'success') {
+				await expect(preparation).resolves.toEqual({
+					gate: 'probe',
+					target: 'stack',
+				})
+			} else if (scenario === 'both') {
+				await expect(preparation).rejects.toMatchObject({
+					errors: [new Error('gate failed'), new Error('target failed')],
+				})
+			} else {
+				await expect(preparation).rejects.toThrow(
+					scenario === 'target' ? 'target failed' : 'gate failed',
+				)
+			}
+			if (scenario === 'limited capacity')
+				expect(events).toEqual(['start gate', 'end gate'])
+			else
+				expect(events).toEqual([
+					'start gate',
+					'start target',
+					...(scenario === 'target'
+						? ['end target', 'end gate']
+						: ['end gate', 'end target']),
+				])
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	},
+)
+
+test('a failed shared gate leaves the existing rehearsal target untouched', async () => {
+	const target = vi.fn(async () => 'existing')
+	await expect(
+		prepareRehearsalFleets(
+			resolvePrRehearsalStacks('refs/pull/42/merge', false),
+			async () => {
+				throw new Error('gate probe failed')
+			},
+			target,
+		),
+	).rejects.toThrow('gate probe failed')
+	expect(target).not.toHaveBeenCalled()
+})
+
 test('candidate jobs bootstrap keeps the generated config suffix', async () => {
 	const directory = await mkdtemp(path.join(os.tmpdir(), 'candidate-jobs-'))
 	try {
@@ -290,7 +432,7 @@ test('candidate jobs bootstrap keeps the generated config suffix', async () => {
 			directory,
 			'wrangler-candidate-bootstrap.generated.json',
 		)
-		const outputs = runCandidateCommand(
+		const outputs = await runCandidateCommand(
 			[
 				'tools/ci/jobs-worker-resources.ts',
 				'ensure',
@@ -360,17 +502,15 @@ test('a rehearsal after a rejected upload carries the dedicated token on its new
 		vi.stubEnv('CLOUDFLARE_API_TOKEN', 'deploy')
 		vi.stubEnv('CLOUDFLARE_ARTIFACTS_API_TOKEN', 'unexpected')
 		vi.stubEnv('CLOUDFLARE_PREVIEW_ARTIFACTS_API_TOKEN', 'artifacts')
-		using commands = vi
-			.spyOn(childProcess, 'execFileSync')
-			.mockImplementation(((_file: string, [script]: Array<string>) => {
-				if (script === 'tools/ci/sync-worker-secrets.ts')
-					throw new Error('Cloudflare 10215: latest version is not deployed')
-				if (script === 'tools/ci/preview-resources.ts')
-					return 'origin_deploy_mode=steady\norigin_entry=slim\njobs_d1_database_name=jobs\nrepo_session_blobs_bucket_name=repo'
-				if (script === 'tools/ci/jobs-worker-resources.ts')
-					return 'jobs_wrangler_config=jobs.json'
-				return ''
-			}) as typeof execFileSync)
+		using commands = stubCandidateCommands(([script]) => {
+			if (script === 'tools/ci/sync-worker-secrets.ts')
+				throw new Error('Cloudflare 10215: latest version is not deployed')
+			if (script === 'tools/ci/preview-resources.ts')
+				return 'origin_deploy_mode=steady\norigin_entry=slim\njobs_d1_database_name=jobs\nrepo_session_blobs_bucket_name=repo'
+			if (script === 'tools/ci/jobs-worker-resources.ts')
+				return 'jobs_wrangler_config=jobs.json'
+			return ''
+		})
 		using _bundles = vi
 			.spyOn(releaseBundles, 'readReleaseBundles')
 			.mockResolvedValue(
@@ -626,20 +766,16 @@ test('bootstrap failure propagates redacted last 40 lines of Wrangler stderr wit
 			...Array.from({ length: 50 }, (_, index) => `wrangler line ${index + 1}`),
 			'✘ [ERROR] Failed with token cf-deploy-secret-token-99999 and artifacts cf-artifacts-secret-token-88888 and Bearer header-secret-123456',
 		]
-		const rootCause = Object.assign(new Error('Command failed: wrangler'), {
-			stderr: wranglerLines.join('\n'),
+		using _commands = stubCandidateCommands((args) => {
+			const script = args[0]
+			if (script === 'tools/ci/preview-resources.ts')
+				return 'origin_deploy_mode=fresh\norigin_entry=slim\njobs_d1_database_name=jobs\nrepo_session_blobs_bucket_name=repo'
+			if (script === 'tools/ci/jobs-worker-resources.ts')
+				return 'jobs_wrangler_config=jobs.json\njobs_wrangler_bootstrap_config=jobs-bootstrap.json'
+			if (script === 'deploy')
+				return { stderr: wranglerLines.join('\n'), status: 7 }
+			return ''
 		})
-		using _commands = vi
-			.spyOn(childProcess, 'execFileSync')
-			.mockImplementation(((_file: string, args: Array<string>) => {
-				const script = args[0]
-				if (script === 'tools/ci/preview-resources.ts')
-					return 'origin_deploy_mode=fresh\norigin_entry=slim\njobs_d1_database_name=jobs\nrepo_session_blobs_bucket_name=repo'
-				if (script === 'tools/ci/jobs-worker-resources.ts')
-					return 'jobs_wrangler_config=jobs.json\njobs_wrangler_bootstrap_config=jobs-bootstrap.json'
-				if (script === 'deploy') throw rootCause
-				return ''
-			}) as typeof execFileSync)
 		using _bundles = vi
 			.spyOn(releaseBundles, 'readReleaseBundles')
 			.mockResolvedValue(
@@ -668,14 +804,16 @@ test('bootstrap failure propagates redacted last 40 lines of Wrangler stderr wit
 		}
 		expect(caught).toBeInstanceOf(Error)
 		const err = caught as Error & { cause?: unknown }
-		expect(err.cause).toBe(rootCause)
-		expect(err.message).toMatch(/^Could not bootstrap candidate platform: /)
+		expect(err.cause).toMatchObject({ status: 7 })
+		expect(err.message).toMatch(
+			/^Could not bootstrap candidate platform \(exit 7\):/,
+		)
 		expect(err.message).toContain(
 			'Failed with token [REDACTED] and artifacts [REDACTED] and Bearer [REDACTED]',
 		)
-		expect(err.message).not.toContain('cf-deploy-secret-token-99999')
-		expect(err.message).not.toContain('cf-artifacts-secret-token-88888')
-		expect(err.message).not.toContain('header-secret-123456')
+		expect(inspect(err)).not.toContain('cf-deploy-secret-token-99999')
+		expect(inspect(err)).not.toContain('cf-artifacts-secret-token-88888')
+		expect(inspect(err)).not.toContain('header-secret-123456')
 		expect(err.message).toContain('wrangler line 50')
 		expect(err.message).toContain('wrangler line 12')
 		expect(err.message.split('\n').length).toBeLessThanOrEqual(42)

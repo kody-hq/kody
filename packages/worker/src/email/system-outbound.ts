@@ -1,5 +1,6 @@
 import { resolveTransactionalSenderReplyTo } from '@kody-internal/shared/transactional-sender-reply-to.ts'
 import {
+	cloudflareCustomHeaderMaxValueBytes,
 	cloudflareCustomHeaderProblem,
 	cloudflareRequestRejectionMessage,
 	sendCloudflareEmail,
@@ -10,12 +11,19 @@ import {
 	isNotificationEnabled,
 } from '#worker/notifications/preferences.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import { normalizeAddrSpec, normalizeHeaderMailbox } from './address.ts'
+import {
+	normalizeAddrSpec,
+	normalizeHeaderMailbox,
+	splitEmailLocalPart,
+} from './address.ts'
 import {
 	loadRecipientSuppression,
 	recipientSuppressedMessage,
 } from './recipient-suppression.ts'
-import { getSystemEmailDomain } from './platform-address.ts'
+import {
+	getAcceptedSystemEmailDomains,
+	getSystemEmailDomain,
+} from './platform-address.ts'
 import {
 	consumeSystemEmailDailySend,
 	isSystemEmailLocal,
@@ -35,6 +43,10 @@ import {
 	recordSystemEmailSends,
 	systemEmailOperatorSendKind,
 } from './system-email-sends.ts'
+import {
+	getSystemEmailMessageById,
+	insertSystemEmailMessage,
+} from './system-email-graph-store.ts'
 
 type SystemOutboundEnv = Pick<
 	Env,
@@ -44,7 +56,10 @@ type SystemOutboundEnv = Pick<
 	| 'CLOUDFLARE_ACCOUNT_ID'
 	| 'CLOUDFLARE_API_BASE_URL'
 	| 'CLOUDFLARE_API_TOKEN'
-> & { SYSTEM_EMAIL_DOMAIN?: string | null }
+> & {
+	SYSTEM_EMAIL_DOMAIN?: string | null
+	LEGACY_SYSTEM_EMAIL_DOMAINS?: string | null
+}
 
 /**
  * Ceiling on recipients per operator send. System mail is transactional
@@ -58,6 +73,7 @@ export type SystemOutboundResult = {
 	from: string
 	to: Array<string>
 	providerMessageId: string | null
+	messageId?: string
 	/** True when an idempotency key matched a finished send and nothing was sent. */
 	replayed?: boolean
 }
@@ -179,6 +195,142 @@ export async function sendSystemEmail(
 		)
 			throw new IncidentEmailDeliveryError('failed')
 		throw error
+	}
+}
+
+function systemReplyReferences(values: Array<unknown>, parent: string) {
+	const prior = [
+		...new Set(
+			values.filter(
+				(value): value is string =>
+					typeof value === 'string' && value !== parent,
+			),
+		),
+	]
+	const encoder = new TextEncoder()
+	const references = [parent]
+	let bytes = encoder.encode(parent).byteLength
+	const root = prior[0]
+	if (!root) return references
+	const rootBytes = encoder.encode(root).byteLength + 1
+	const keepRoot = bytes + rootBytes <= cloudflareCustomHeaderMaxValueBytes
+	if (keepRoot) bytes += rootBytes
+	for (let index = prior.length - 1; index > 0; index--) {
+		const reference = prior[index]!
+		bytes += encoder.encode(reference).byteLength + 1
+		if (bytes > cloudflareCustomHeaderMaxValueBytes) break
+		references.push(reference)
+	}
+	if (keepRoot) references.push(root)
+	return references.reverse()
+}
+
+export async function replyToSystemEmail(
+	input: Omit<
+		SystemEmailInput,
+		'to' | 'subject' | 'idempotencyKey' | 'kind' | 'incidentDelivery'
+	> & { messageId: string },
+): Promise<SystemOutboundResult> {
+	const db = input.env.APP_DB
+	const original = await getSystemEmailMessageById({
+		db,
+		messageId: input.messageId,
+	})
+	if (!original || original.direction !== 'inbound') {
+		throw new McpCallerError(
+			`Inbound system email not found: ${input.messageId}`,
+		)
+	}
+	if (!original.inboxId || !original.threadId || !original.messageIdHeader) {
+		throw new McpCallerError(
+			'A threaded reply requires a stored inbox, thread, and original Message-ID.',
+		)
+	}
+	const recipient = original.replyToAddresses[0] ?? original.fromAddress
+	if (typeof recipient !== 'string' || !normalizeAddrSpec(recipient)) {
+		throw new McpCallerError('The original message has no valid reply address.')
+	}
+	if (
+		Object.keys(input.headers ?? {}).some((name) =>
+			['in-reply-to', 'references'].includes(name.toLowerCase()),
+		)
+	) {
+		throw new McpCallerError(
+			'In-Reply-To and References come from the stored message in reply mode.',
+		)
+	}
+	const envelopeTo = original.toAddresses[0]
+	const [local, recipientDomain] =
+		typeof envelopeTo === 'string' ? envelopeTo.split('@') : []
+	const addressedLocal =
+		local &&
+		recipientDomain &&
+		getAcceptedSystemEmailDomains(input.env).includes(recipientDomain)
+			? splitEmailLocalPart(local).base
+			: null
+	const localPart =
+		input.localPart ??
+		transactionalSystemEmailLocals.find((sender) => sender === addressedLocal)
+	const originalSubject = original.subject?.trim() || '(no subject)'
+	const subject = /^re:/iu.test(originalSubject)
+		? originalSubject
+		: `Re: ${originalSubject}`
+	const references = systemReplyReferences(
+		original.references,
+		original.messageIdHeader,
+	)
+	const headers = {
+		...input.headers,
+		'In-Reply-To': original.messageIdHeader,
+		References: references.join(' '),
+	}
+	const now = input.now ?? new Date()
+	const result = await sendSystemEmail({
+		...input,
+		localPart,
+		to: recipient,
+		subject,
+		headers,
+		now,
+	})
+	const text = input.text?.trim() || null
+	const replyTo = resolveTransactionalSenderReplyTo({
+		from: result.from,
+		replyTo: input.replyTo ? normalizeHeaderMailbox(input.replyTo) : null,
+	})
+	try {
+		const stored = await insertSystemEmailMessage({
+			db,
+			direction: 'outbound',
+			message: {
+				inboxId: original.inboxId,
+				threadId: original.threadId,
+				fromAddress: result.from,
+				toAddresses: result.to,
+				replyToAddresses: replyTo ? [replyTo] : [],
+				subject,
+				messageIdHeader:
+					result.providerMessageId &&
+					/^<[^<>\s@]+@[^<>\s@]+>$/u.test(result.providerMessageId)
+						? result.providerMessageId
+						: null,
+				inReplyToHeader: original.messageIdHeader,
+				references,
+				headers: Object.fromEntries(
+					Object.entries(headers).map(([key, value]) => [key, [value]]),
+				),
+				textBody: text,
+				htmlBody: input.html?.trim() || htmlFromText(text ?? ''),
+				processingStatus: 'sent',
+				sentAt: now.toISOString(),
+			},
+		})
+		return { ...result, messageId: stored.id }
+	} catch (error) {
+		reportHandledError('system-email-reply-record-failed', error)
+		throw new Error(
+			'The provider accepted the reply, but recording it in the system inbox failed. Do not resend.',
+		)
 	}
 }
 

@@ -215,7 +215,7 @@ test('creates through repoCreate bound to the chosen owner and returns the agent
 	expect(result.prompt).toContain('ask me before you write any code')
 })
 
-test('personal repos skip the --org flag', async () => {
+test('personal repo prompts explicitly select the personal org', async () => {
 	const result = await createWebsiteRepository({
 		...context(),
 		ownerSlug: 'jane',
@@ -223,9 +223,10 @@ test('personal repos skip the --org flag', async () => {
 	})
 	if (!result.ok) throw new Error('expected success')
 	expect(result.personal).toBe(true)
-	expect(result.prompt).not.toContain('--org')
-	expect(result.prompt).not.toContain('?org=')
-	expect(result.prompt).toContain('package publish @jane/notes`')
+	expect(result.prompt).toContain('Do this in the Kody org @jane.')
+	expect(result.prompt).toContain('login --org jane')
+	expect(result.prompt).toContain('https://kody.test/mcp?org=jane')
+	expect(result.prompt).toContain('package publish @jane/notes --org jane`')
 })
 
 test('owners the viewer is not in, or lacks package:create for, are refused', async () => {

@@ -10,6 +10,7 @@ import { listDisconnectedOnboardingFeaturedMcpServers } from '#universal/onboard
 import type { ConnectedMcpAgent } from '#universal/connected-mcp-agents.ts'
 import type { PlatformIntegrationCatalogItem } from '#universal/oauth-connect.ts'
 import { hasSecondConnectedMcpClient } from '#universal/onboarding-agent-ecosystems.ts'
+import { orgScopedMcpUrl } from '#universal/org-copy.ts'
 import type {
 	OnboardingChecklistLoaderData,
 	OnboardingCustomMcpServer,
@@ -67,6 +68,7 @@ export function loadPublicOnboardingData(input: {
 		ok: true,
 		loggedIn: false,
 		username: null,
+		personalOrgSlug: null,
 		mcpServerUrl: buildMcpServerUrl({
 			env: input.env,
 			requestUrl: input.requestUrl,
@@ -153,6 +155,7 @@ export async function loadOnboardingData(input: {
 	requestUrl: string | URL
 	personId: OwnerId
 	username: string
+	personalOrgSlug?: string | null
 	emailVerified: boolean
 	/**
 	 * Featured starter packages loaded by the handler (which has the full
@@ -194,17 +197,22 @@ export async function loadOnboardingData(input: {
 	const needsOnboarding = !input.emailVerified || !hasMcpClient
 	// Keep MCP URL/setup out of unverified responses so SSR and JSON clients
 	// cannot push users into the authorize → 403 loop before verification.
+	const personalOrgSlug = input.personalOrgSlug ?? null
 	const mcpServerUrl = input.emailVerified
-		? buildMcpServerUrl({
-				env: input.env,
-				requestUrl: input.requestUrl,
-			})
+		? orgScopedMcpUrl(
+				buildMcpServerUrl({
+					env: input.env,
+					requestUrl: input.requestUrl,
+				}),
+				personalOrgSlug,
+			)
 		: ''
 	const setupPrompt = input.emailVerified ? buildOnboardingSetupPrompt() : ''
 	return {
 		ok: true,
 		loggedIn: true,
 		username: input.username,
+		personalOrgSlug,
 		mcpServerUrl,
 		setupPrompt,
 		// The discovery prompt needs no MCP connection or verified email, so it

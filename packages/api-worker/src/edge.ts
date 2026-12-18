@@ -454,6 +454,25 @@ async function routeApiEdgeRequest(
 		)
 	}
 
+	if (
+		request.method === 'PUT' &&
+		/^\/v1\/publish-builds\/pb_[a-f0-9]{24}\/assets\/[a-f0-9]{64}$/.test(
+			url.pathname,
+		)
+	) {
+		if (declaredContentLength(request.headers) > 95 * 1024 * 1024)
+			return errorResponse(
+				413,
+				'payload_too_large',
+				'Asset exceeds 95 MiB. Compress or split it.',
+			)
+		const init: RequestInit & { duplex?: 'half' } = {
+			method: 'PUT',
+			headers: buildForwardHeaders(request.headers),
+			...(request.body && { body: request.body, duplex: 'half' }),
+		}
+		return fetchOrigin(env, new Request(url.toString(), init), requestId)
+	}
 	if (isCapabilityProxyGatewayFetchRequest(request.method, url.pathname)) {
 		if (gatewayFetchDeclaredBodyExceedsUploadLimit(request.headers)) {
 			return errorResponse(

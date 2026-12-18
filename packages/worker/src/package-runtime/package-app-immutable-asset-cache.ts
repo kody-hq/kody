@@ -23,7 +23,11 @@ export async function serveCachedImmutablePackageAppAsset(input: {
 	}
 	const cache = workerDefaultCache()
 	if (!cache) return serve()
-	const key = new Request(request.url)
+	// Two releases can share a URL and Git commit. Keep their cache entries
+	// separate, including when rolling back to an earlier manifest.
+	const url = new URL(request.url)
+	url.searchParams.append('__kody_release', input.servingVersion)
+	const key = new Request(url)
 	const cached = await cache.match(key).catch((error: unknown) => {
 		reportHandledError('package-app-immutable-asset-cache-match', error)
 		return undefined
@@ -44,6 +48,9 @@ export async function serveCachedImmutablePackageAppAsset(input: {
 		response.status === 200 &&
 		response.headers.get('Cache-Control') ===
 			publicImmutableAssetCacheControl &&
+		// Awaiting cache.put buffers the unread half of a cloned stream.
+		// Stream large files straight to the client instead.
+		Number(response.headers.get('Content-Length')) <= 8 * 1024 * 1024 &&
 		input.shouldStore(response)
 	) {
 		const entry = response.clone()

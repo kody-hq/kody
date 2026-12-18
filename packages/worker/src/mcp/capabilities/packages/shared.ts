@@ -379,7 +379,7 @@ export const packageDetailSchema =
 	packageSummaryWithCommunityProvenanceSchema.extend({
 		build_origin: z
 			.object({
-				origin: z.enum(['cloud', 'cli', 'context']),
+				origin: z.enum(['cloud', 'cli', 'context', 'provider']),
 				context_name: z.string().nullable(),
 			})
 			.optional()
@@ -394,7 +394,9 @@ export const packageDetailSchema =
 						kind: z.string(),
 						name: z.string().nullable(),
 						entry_point: z.string(),
-						built_in: z.enum(['cloud', 'cli', 'context']).nullable(),
+						built_in: z
+							.enum(['cloud', 'cli', 'context', 'provider'])
+							.nullable(),
 						context_name: z.string().nullable(),
 						bundle_sha256: z.string().nullable(),
 					}),

@@ -1,3 +1,4 @@
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { buildIncompleteConnectOauthAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
 import { buildConnectOauthHref } from '#universal/oauth-connect.ts'
@@ -61,10 +62,12 @@ export function formatOauthScopeSummary(input: {
 
 export function buildIncompleteConnectOauthPrompt(input: {
 	provider: string
+	orgSlug?: string | null
 }): string {
 	const providerKey = normalizeProviderKey(input.provider)
 	return buildIncompleteConnectOauthAgentPrompt({
 		provider: providerKey || 'this provider',
+		orgSlug: input.orgSlug,
 	})
 }
 
@@ -73,7 +76,7 @@ export function buildChangeIntegrationScopesPrompt(input: {
 	platform: boolean
 	currentScopes: ReadonlyArray<string> | null | undefined
 	allowedScopes?: ReadonlyArray<string> | null
-	/** Team org that owns the connection; omit for the personal org. */
+	/** Org that owns the connection, when known. */
 	orgSlug?: string | null
 	memberAppSlug?: string | null
 }): string {
@@ -91,13 +94,16 @@ export function buildChangeIntegrationScopesPrompt(input: {
 			orgSlug,
 			mode: 'personal',
 		})
-		return [
-			`Add the missing scopes to my connection${input.name.trim() ? ` "${name}"` : ''} through the "${input.memberAppSlug}" OAuth app in ${orgSlug}. This is my own connection, not the shared org connection.`,
-			`It currently requests: ${currentList}.`,
-			`Check the provider's documentation for the least-privilege scopes the failing API requires. Do not call integrationSave or change the shared connection or OAuth app.`,
-			`Send me ${href} with a scopes query parameter containing the URL-encoded additional scopes separated by spaces. Keep mode=personal and app unchanged.`,
-			`I must choose Reconnect and approve the request at the provider. The current token is unchanged until then.`,
-		].join(' ')
+		return orgScopedAgentPrompt(
+			[
+				`Add the missing scopes to my connection${input.name.trim() ? ` "${name}"` : ''} through the "${input.memberAppSlug}" OAuth app in ${orgSlug}. This is my own connection, not the shared org connection.`,
+				`It currently requests: ${currentList}.`,
+				`Check the provider's documentation for the least-privilege scopes the failing API requires. Do not call integrationSave or change the shared connection or OAuth app.`,
+				`Send me ${href} with a scopes query parameter containing the URL-encoded additional scopes separated by spaces. Keep mode=personal and app unchanged.`,
+				`I must choose Reconnect and approve the request at the provider. The current token is unchanged until then.`,
+			].join(' '),
+			orgSlug,
+		)
 	}
 	const reconnectHref = `/connect/oauth?provider=${encodeURIComponent(name)}${orgSlug ? `&org=${encodeURIComponent(orgSlug)}` : ''}`
 	if (input.platform) {
@@ -106,24 +112,30 @@ export function buildChangeIntegrationScopesPrompt(input: {
 			allowed.length > 0
 				? allowed.map((scope) => `\`${scope}\``).join(', ')
 				: 'none listed'
-		return [
-			`Change the scopes on the "${name}" connection. It is a built-in (platform) connection and stays built-in.`,
-			`It currently requests: ${currentList}. Scopes this built-in supports: ${allowedList}.`,
-			`Call integrationGet first. Then call integrationSave with name and authorization (the current authorizeUrl plus the full scope list this connection should request). You can add or remove scopes, but only supported ones, and at least one.`,
-			`This changes only this connection. The built-in defaults and every other connection keep their scopes.`,
-			`The current token keeps its old access until I reconnect. Tell me that in plain words and ask whether I want to reconnect at ${reconnectHref}, where the provider asks me to approve the new scopes.`,
-			`After I reconnect, integrationGet shows grantedScopes: what the provider actually granted, with missing and extra scopes versus the request. If either list is not empty, tell me. Do not say the scopes changed when the grant did not.`,
-		].join(' ')
+		return orgScopedAgentPrompt(
+			[
+				`Change the scopes on the "${name}" connection. It is a built-in (platform) connection and stays built-in.`,
+				`It currently requests: ${currentList}. Scopes this built-in supports: ${allowedList}.`,
+				`Call integrationGet first. Then call integrationSave with name and authorization (the current authorizeUrl plus the full scope list this connection should request). You can add or remove scopes, but only supported ones, and at least one.`,
+				`This changes only this connection. The built-in defaults and every other connection keep their scopes.`,
+				`The current token keeps its old access until I reconnect. Tell me that in plain words and ask whether I want to reconnect at ${reconnectHref}, where the provider asks me to approve the new scopes.`,
+				`After I reconnect, integrationGet shows grantedScopes: what the provider actually granted, with missing and extra scopes versus the request. If either list is not empty, tell me. Do not say the scopes changed when the grant did not.`,
+			].join(' '),
+			orgSlug,
+		)
 	}
-	return [
-		`Add the scopes I need to the "${name}" OAuth integration.`,
-		`authorization.scopes is reconnect metadata — the list the next /connect/oauth visit will request — not the current access token.`,
-		`It currently requests: ${currentList}.`,
-		`Open search({ entity: "guide:oauth" }) and, if a provider guide exists, search({ entity: "guide:provider_<slug>" }).`,
-		`Call integrationGet / integrationList first. Scopes are per connection; sibling accounts that share an OAuth app keep their own scope lists.`,
-		`Use integrationSave to widen authorization.scopes on this connection only.`,
-		`Then tell me in plain language that the saved integration now requests those scopes but existing tokens do not, and ask whether I want to reconnect this account (and any other accounts I name) at ${reconnectHref}.`,
-	].join(' ')
+	return orgScopedAgentPrompt(
+		[
+			`Add the scopes I need to the "${name}" OAuth integration.`,
+			`authorization.scopes is reconnect metadata (the list the next /connect/oauth visit will request), not the current access token.`,
+			`It currently requests: ${currentList}.`,
+			`Open search({ entity: "guide:oauth" }) and, if a provider guide exists, search({ entity: "guide:provider_<slug>" }).`,
+			`Call integrationGet / integrationList first. Scopes are per connection; sibling accounts that share an OAuth app keep their own scope lists.`,
+			`Use integrationSave to widen authorization.scopes on this connection only.`,
+			`Then tell me in plain language that the saved integration now requests those scopes but existing tokens do not, and ask whether I want to reconnect this account (and any other accounts I name) at ${reconnectHref}.`,
+		].join(' '),
+		orgSlug,
+	)
 }
 
 /**

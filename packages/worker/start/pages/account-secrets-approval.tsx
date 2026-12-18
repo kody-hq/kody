@@ -347,6 +347,7 @@ export function readPackageSecretApprovalView(input: {
 
 export function renderPackageSecretApprovalPage(props: {
 	currentHref: string
+	orgSlug: string | null
 	approval: ApprovalView | null
 	approvalError: string | null
 	packagesById: ReadonlyMap<string, { kodyId: string; name: string }>
@@ -422,6 +423,7 @@ export function renderPackageSecretApprovalPage(props: {
 							ids: {
 								packageKodyId: packageLabel,
 								path: '/account/secrets/approve',
+								orgSlug: props.orgSlug,
 							},
 						})}
 					/>
@@ -440,6 +442,7 @@ export function renderPackageSecretApprovalPage(props: {
 								ids: {
 									packageKodyId: packageLabel,
 									path: '/account/secrets/approve',
+									orgSlug: props.orgSlug,
 								},
 							})}
 						/>

@@ -58,6 +58,7 @@ export function ConnectWebhookApplyRoute({
 	const invalidatePages = usePageInvalidation(mutationResources)
 	const { pageLocation } = useMatchedPageScope()
 	const href = pageLocation.pathname + pageLocation.searchStr
+	const { orgSlug } = connectWebhookInput(pageLocation.searchStr)
 	const data = initialData
 	const [message, setMessage] = useState<string | null>(null)
 	const queryClient = useQueryClient()
@@ -155,6 +156,7 @@ export function ConnectWebhookApplyRoute({
 									packageKodyId:
 										payload && payload.ok ? payload.packageKodyId : null,
 									path: '/connect/webhook-apply',
+									orgSlug,
 								},
 							})}
 						/>
@@ -172,7 +174,7 @@ export function ConnectWebhookApplyRoute({
 							activity:
 								'Approving an outbound webhook destination in the browser.',
 							errorMessage: payload.error,
-							ids: { path: '/connect/webhook-apply' },
+							ids: { path: '/connect/webhook-apply', orgSlug },
 						})}
 					/>
 				</section>

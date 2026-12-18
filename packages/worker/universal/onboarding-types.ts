@@ -16,6 +16,7 @@ export type OnboardingPayload = {
 	ok: true
 	loggedIn: boolean
 	username: string | null
+	personalOrgSlug: string | null
 	mcpServerUrl: string
 	mcpHighlights?: Record<string, HighlightedCode>
 	setupPrompt: string

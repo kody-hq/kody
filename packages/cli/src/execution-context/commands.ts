@@ -12,6 +12,7 @@ import { cpus, platform, totalmem } from 'node:os'
 import {
 	ed25519JwkThumbprint,
 	ecpPublishBuildFeature,
+	ecpAssetBuildFeature,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
 	apiJson,
@@ -94,6 +95,7 @@ import {
 import {
 	describeMachineCommandArgs,
 	parseMachineCommandDefinition,
+	type MachineCommandDefinition,
 	parseMachineLanDefinition,
 	advertisedMachineCapabilities,
 	machineLanCovers,
@@ -166,6 +168,8 @@ export type ExecutionContextCommandInput = {
 		reason?: string
 		cancelRuns?: boolean
 		remote?: boolean
+		/** `kody context sandbox exec --file <sandbox.json>`. */
+		file?: string
 	}
 	apiUrl: string
 	org?: string
@@ -198,13 +202,29 @@ async function hasGit() {
 }
 
 async function localCapabilities() {
+	const features: Array<string> = []
+	if (await hasGit()) {
+		features.push(ecpPublishBuildFeature)
+		if (
+			platform() === 'darwin' &&
+			process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID &&
+			(await import('./command-sandbox.js')).availableSandbox()?.kind ===
+				'seatbelt'
+		)
+			features.push(ecpAssetBuildFeature)
+	}
 	return {
 		runtime: 'workerd',
+		...(features.includes(ecpAssetBuildFeature)
+			? {
+					assetBuildPackageId: process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID!,
+				}
+			: {}),
 		node: process.versions.node,
 		os: platform(),
 		cpuCount: cpus().length,
 		memoryMb: Math.round(totalmem() / (1024 * 1024)),
-		features: (await hasGit()) ? [ecpPublishBuildFeature] : [],
+		features,
 	}
 }
 
@@ -243,6 +263,18 @@ async function runCommand(
 	}
 	if (input.command === 'context' && sub === 'capability') {
 		return await runCapabilityCommand(input, rest)
+	}
+	if (input.command === 'context' && sub === 'sandbox') {
+		const { runSandboxCommand } = await import('./sandbox-command.js')
+		return await runSandboxCommand(
+			{
+				values: {
+					...(input.values.name ? { name: input.values.name } : {}),
+					...(input.values.file ? { file: input.values.file } : {}),
+				},
+			},
+			rest,
+		)
 	}
 	if (input.command === 'context' && sub === 'policy') {
 		return await runPolicyCommand(input, rest)
@@ -811,6 +843,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 				(await readLocalPolicy()).capabilities?.commands.find(
 					(command) => command.name === name,
 				),
+			log,
 		})
 		const commandsPolicyPath = localPolicyPath()
 		const onCommandsPolicyChange = () => {
@@ -1340,7 +1373,7 @@ Run \`kody daemon\` in a terminal, or fix that and run: kody daemon install --co
 		return stayStoppedExitCode
 	}
 	throw new Error(
-		'Usage: kody context register --name <name> [--org <slug>] | kody context list | kody context revoke <name> | kody context delete <name> | kody context cancel-run <name> <run id> | kody context policy [show | allow <path> [--mode ro|rw] | remove <path>] | kody context capability [list | add command|lan <file.json> | remove command|lan <name>] | kody context grant [show | allow <path> [--mode ro|rw] | remove <path> | lan on|off] [--context <name>] | kody context commands [status | on | off] [--context <name>] | kody chain show | add <name> | remove <name> | kody connect --name <name> | kody daemon [--context <ec id>] | kody daemon install | status | health | logs | restart | start | stop | uninstall | auto-update [on | off | status] | kody update',
+		'Usage: kody context register --name <name> [--org <slug>] | kody context list | kody context revoke <name> | kody context delete <name> | kody context cancel-run <name> <run id> | kody context policy [show | allow <path> [--mode ro|rw] | remove <path>] | kody context capability [list | add command|lan <file.json> | remove command|lan <name>] | kody context grant [show | allow <path> [--mode ro|rw] | remove <path> | lan on|off] [--context <name>] | kody context commands [status | on | off] [--context <name>] | kody context sandbox exec [--name <command> | --file <sandbox.json>] -- <program> [args...] | kody chain show | add <name> | remove <name> | kody connect --name <name> | kody daemon [--context <ec id>] | kody daemon install | status | health | logs | restart | start | stop | uninstall | auto-update [on | off | status] | kody update',
 	)
 }
 
@@ -1601,6 +1634,17 @@ function goneContextLine(apiUrl: string, ecid: string) {
 	return `  ${name ? `${name} (${ecid})` : ecid}: Kody revoked or deleted it, so it was skipped. Remove it from this machine with: kody daemon uninstall --context ${ecid}`
 }
 
+function describeSandbox(sandbox: MachineCommandDefinition['sandbox']) {
+	if (sandbox === false) return 'off (runs as you, unsandboxed)'
+	const network = sandbox?.network ?? 'none'
+	return [
+		`writes its cwd and temp folder${sandbox?.write?.length ? ` plus ${sandbox.write.join(', ')}` : ''}`,
+		`network ${Array.isArray(network) ? network.join(', ') : network}`,
+		...(sandbox?.localhost ? ['localhost'] : []),
+		...(sandbox?.read?.length ? [`reads ${sandbox.read.join(', ')}`] : []),
+	].join('; ')
+}
+
 const capabilityUsage =
 	'Usage: kody context capability [list] | kody context capability add command|lan <file.json> | kody context capability remove command|lan <name> [--json]'
 
@@ -1626,6 +1670,7 @@ async function runCapabilityCommand(
 				...describeMachineCommandArgs(command).map(
 					(shape) => `    allows ${shape}`,
 				),
+				`    sandbox (runs that are not your personal work): ${describeSandbox(command.sandbox)}`,
 			]),
 			...lan.map(
 				(entry) =>

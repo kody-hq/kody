@@ -129,16 +129,60 @@ async function deniedRoots(paths: ReadonlyArray<string>) {
 	return [...roots].sort()
 }
 
+function isDenyCaseInsensitive(platform: NodeJS.Platform) {
+	return platform === 'win32' || platform === 'darwin'
+}
+
 export function isDeniedPath(
 	path: string,
 	denied: ReadonlyArray<string>,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return denied.some((root) => isWithin(path, root, platform))
+	const caseInsensitive = isDenyCaseInsensitive(platform)
+	return denied.some((root) => isWithin(path, root, platform, caseInsensitive))
+}
+
+function containsDeniedPath(
+	path: string,
+	denied: ReadonlyArray<string>,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const caseInsensitive = isDenyCaseInsensitive(platform)
+	return denied.some((root) => isWithin(root, path, platform, caseInsensitive))
+}
+
+function isInsideReadOnlyMount(
+	path: string,
+	mounts: ReadonlyArray<FsMount>,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const caseInsensitive = isDenyCaseInsensitive(platform)
+	const deepest = mounts
+		.filter((candidate) =>
+			isWithin(path, candidate.path, platform, caseInsensitive),
+		)
+		.sort((a, b) => b.path.length - a.path.length)[0]
+	return deepest?.mode === 'ro' ? deepest : undefined
+}
+
+function containsReadOnlyMount(
+	path: string,
+	mounts: ReadonlyArray<FsMount>,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const caseInsensitive = isDenyCaseInsensitive(platform)
+	return mounts.find(
+		(candidate) =>
+			candidate.mode === 'ro' &&
+			isWithin(candidate.path, path, platform, caseInsensitive),
+	)
 }
 
 const deniedMessage = (path: string) =>
 	`${path} holds credentials (the Kody CLI login and context keys, SSH, GPG, git, cloud CLI or package-manager logins, or the OS keyring), so runs can never use it, even inside a host folder.`
+
+const containsDeniedMessage = (path: string) =>
+	`${path} contains a protected credential path, so runs cannot remove, rename, or replace it.`
 
 export function localPolicyPath(configDir: string = cliConfigDir()) {
 	return join(configDir, 'execution-context-policy.json')
@@ -193,16 +237,18 @@ export function samePath(
 	a: string,
 	b: string,
 	platform: NodeJS.Platform = process.platform,
+	caseInsensitive: boolean = platform === 'win32',
 ) {
-	return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+	return caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
 export function isWithin(
 	child: string,
 	parent: string,
 	platform: NodeJS.Platform = process.platform,
+	caseInsensitive: boolean = platform === 'win32',
 ) {
-	if (platform === 'win32') {
+	if (caseInsensitive) {
 		child = child.toLowerCase()
 		parent = parent.toLowerCase()
 	}
@@ -567,11 +613,21 @@ export async function effectiveFs(
 ): Promise<EffectiveFs> {
 	const denied = await deniedRoots(denylist)
 	const names = folderCapabilityNames(policy)
+	// A missing read-only rule can narrow an existing writable mount, but
+	// must never create a new mount or grant access on its own.
+	const missingReadOnly = new Set<string>()
+	async function rememberRestriction(path: string) {
+		const plain = plainPath(path)
+		if (isAbsolute(plain) && !hasDotSegments(plain)) {
+			missingReadOnly.add(await resolveExisting(normalize(plain), true))
+		}
+	}
 	const rules: Array<FsMount> = []
 	for (const [index, rule] of policy.entries()) {
 		const path = await canonicalize(rule.path).catch(() => null)
 		if (path)
 			rules.push({ path, mode: rule.mode, name: names[index] as string })
+		else if (rule.mode === 'ro') await rememberRestriction(rule.path)
 	}
 	const mounts = new Map<string, FsMode>()
 	const refused: Array<FsRefusal> = []
@@ -590,6 +646,7 @@ export async function effectiveFs(
 		grantRoots.add(normalize(grantPath))
 		const path = await realpath(grantPath).catch(() => null)
 		if (!path) {
+			if (mode === 'ro') await rememberRestriction(grantPath)
 			refused.push({
 				path: entry.path,
 				layer: 'local_policy',
@@ -618,6 +675,10 @@ export async function effectiveFs(
 				reason: "this machine's local policy does not allow it",
 			})
 		}
+	}
+	for (const restriction of missingReadOnly) {
+		if ([...mounts.keys()].some((root) => isWithin(restriction, root)))
+			mounts.set(restriction, 'ro')
 	}
 	for (const path of mounts.keys()) {
 		if (!isDeniedPath(path, denied)) continue
@@ -659,7 +720,8 @@ async function resolveExisting(
 	try {
 		return await realpath(path)
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+		const code = (error as NodeJS.ErrnoException).code
+		if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
 		const parent = dirname(path)
 		if (parent === path) return path
 		const resolvedParent = await resolveExisting(parent, true)
@@ -679,6 +741,16 @@ async function resolveExisting(
 		}
 		return entry
 	}
+}
+
+export function deepestMount<T extends Pick<FsMount, 'path' | 'mode'>>(
+	mounts: ReadonlyArray<T>,
+	path: string,
+	platform: NodeJS.Platform = process.platform,
+) {
+	return mounts
+		.filter((candidate) => isWithin(path, candidate.path, platform))
+		.sort((a, b) => b.path.length - a.path.length)[0]
 }
 
 /**
@@ -705,9 +777,7 @@ export async function resolveHostPath(
 	) {
 		throw new FsAccessError('EACCES', deniedMessage(path))
 	}
-	const mount = effective.mounts
-		.filter((candidate) => isWithin(real, candidate.path))
-		.sort((a, b) => b.path.length - a.path.length)[0]
+	const mount = deepestMount(effective.mounts, real)
 	if (!mount) {
 		const granted = effective.grantRoots.some(
 			(root) => isWithin(lexical, root) || isWithin(real, root),
@@ -719,25 +789,55 @@ export async function resolveHostPath(
 				: `${path} is outside this execution context's server grant (grant.fs). Someone with Contribute or Manage on the context can add the folder with \`kody context grant allow <folder> --mode ro|rw\` (or executionContextUpdate grant.fs); the machine's local policy must also allow it.`,
 		)
 	}
+	if (
+		access === 'write' &&
+		!options.allowMountRoot &&
+		(containsDeniedPath(lexical, effective.denied) ||
+			containsDeniedPath(real, effective.denied))
+	) {
+		throw new FsAccessError('EACCES', containsDeniedMessage(path))
+	}
+	const denyCaseInsensitive = isDenyCaseInsensitive(process.platform)
 	await effective.authorize?.(mount)
 	if (access === 'write') {
 		// Moving or removing a folder also takes every allowed folder inside it.
 		for (const inner of effective.mounts) {
-			if (inner !== mount && isWithin(inner.path, real)) {
+			if (
+				inner !== mount &&
+				(isWithin(inner.path, lexical, process.platform, denyCaseInsensitive) ||
+					isWithin(inner.path, real, process.platform, denyCaseInsensitive))
+			) {
 				await effective.authorize?.(inner)
 			}
 		}
 	}
-	if (access === 'write' && mount.mode === 'ro') {
-		throw new FsAccessError(
-			'EROFS',
-			`${path} is read-only in this execution context: ${mount.path} is mounted ro (the narrower of the server grant and this machine's local policy).`,
-		)
+	if (access === 'write') {
+		const roMount =
+			(mount.mode === 'ro' ? mount : undefined) ??
+			isInsideReadOnlyMount(lexical, effective.mounts) ??
+			isInsideReadOnlyMount(real, effective.mounts)
+		if (roMount) {
+			throw new FsAccessError(
+				'EROFS',
+				`${path} is read-only in this execution context: ${roMount.path} is mounted ro (the narrower of the server grant and this machine's local policy).`,
+			)
+		}
+	}
+	if (access === 'write' && !options.allowMountRoot) {
+		const roChild =
+			containsReadOnlyMount(lexical, effective.mounts) ??
+			containsReadOnlyMount(real, effective.mounts)
+		if (roChild) {
+			throw new FsAccessError(
+				'EROFS',
+				`${path} contains a read-only mount (${roChild.path}), so runs cannot remove, rename, or replace it.`,
+			)
+		}
 	}
 	if (
 		access === 'write' &&
 		!options.allowMountRoot &&
-		samePath(real, mount.path)
+		samePath(real, mount.path, process.platform, denyCaseInsensitive)
 	) {
 		throw new FsAccessError(
 			'EACCES',

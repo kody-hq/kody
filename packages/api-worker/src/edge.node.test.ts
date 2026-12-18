@@ -715,3 +715,21 @@ test('execution context connect is rate limited per context and IP', async () =>
 	expect(response.status).toBe(429)
 	expect(forwarded).toHaveLength(0)
 })
+
+test('asset PUT streams past the JSON limit only on a ticket upload route', async () => {
+	const { env, forwarded } = createEnv()
+	const request = new Request(
+		'https://api.kody.codes/v1/publish-builds/pb_' +
+			'a'.repeat(24) +
+			'/assets/' +
+			'b'.repeat(64),
+		{
+			method: 'PUT',
+			headers: { authorization: 'Bearer ' + token },
+			body: new Uint8Array(maxApiRequestBodyBytes + 1),
+		},
+	)
+	const response = await handleApiEdgeRequest(request, env)
+	expect(response.status).toBe(200)
+	expect(forwarded[0]?.bodyUsed).toBe(false)
+})

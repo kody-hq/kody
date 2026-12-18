@@ -9,13 +9,14 @@ import {
 	onboardingStep2Prompt,
 } from '#universal/onboarding-process.ts'
 import { colors, typography, spacing } from '#universal/styles/tokens.ts'
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 
-export function OnboardingStep2Prompt() {
+export function OnboardingStep2Prompt({ orgSlug }: { orgSlug: string | null }) {
 	return (
 		<div data-testid="onboarding-step-2-prompt" css={listCss}>
 			<CopyCard
 				label="Step 2 prompt"
-				value={onboardingStep2Prompt}
+				value={orgScopedAgentPrompt(onboardingStep2Prompt, orgSlug)}
 				copyLabel={onboardingCopyStep2PromptLabel}
 			/>
 			<p css={guidePointerCss} data-testid="onboarding-guide-pointer">

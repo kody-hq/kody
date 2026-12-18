@@ -1,4 +1,5 @@
 /** @jsxImportSource @emotion/react */
+import { orgScopedAgentPrompt } from '#universal/org-copy.ts'
 import { layoutMaxWidths } from '#universal/styles/style-primitives.ts'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -115,7 +116,11 @@ function credentialsAgentPrompt(input: { pageUrl: string; message: string }) {
 		'Help me find out why. Do not ask me to paste any credential value into chat.',
 	].join('\n')
 }
-function renderCredentialsError(input: { pageUrl: string; message: string }) {
+function renderCredentialsError(input: {
+	pageUrl: string
+	message: string
+	orgSlug: string
+}) {
 	return (
 		<div
 			data-testid="credentials-error"
@@ -125,7 +130,10 @@ function renderCredentialsError(input: { pageUrl: string; message: string }) {
 				{input.message}
 			</AccountManagementMessage>
 			<CopyTextButton
-				value={credentialsAgentPrompt(input)}
+				value={orgScopedAgentPrompt(
+					credentialsAgentPrompt(input),
+					input.orgSlug,
+				)}
 				idleLabel="Copy prompt for your agent"
 			/>
 		</div>
@@ -431,6 +439,7 @@ export function AccountCredentialsRoute({
 			/>
 			{selectedMissing
 				? renderCredentialsError({
+						orgSlug,
 						message:
 							'That credential was not found in this org. It may have been deleted, or it belongs to another org.',
 						pageUrl,

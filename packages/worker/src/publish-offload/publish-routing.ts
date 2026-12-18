@@ -1,3 +1,5 @@
+import type { PublishBuildPlan } from '@kody-internal/shared/execution-context-protocol/frames.ts'
+import type { BuildRequestV1 } from '@kody-internal/shared/build-contract.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
@@ -264,8 +266,48 @@ export function parsePublishBinding(manifestText: string | null) {
 	return result.success ? (result.data.execution?.context ?? null) : null
 }
 
+export type PreparedBuild = {
+	request: BuildRequestV1
+	plan: PublishBuildPlan
+	boundContext: string | null
+}
+export async function prepareBuild(input: {
+	env: Env
+	packageId: string
+	commit: string
+	source: { repo_id: string; manifest_path: string }
+}): Promise<PreparedBuild> {
+	const { createPublishBuildPlan } = await import('./build-plan.ts')
+	const { planBuild } = await import('./build-contract.ts')
+	const bytes = await withDeadline(
+		{
+			label: 'artifacts.read_publish_manifest',
+			timeoutMs: outboundTimeoutMs.durableObject,
+		},
+		() =>
+			readArtifactFileAtCommit({
+				env: input.env,
+				repoId: input.source.repo_id,
+				commit: input.commit,
+				filePath: input.source.manifest_path,
+			}),
+	)
+	const plan = await createPublishBuildPlan({
+		bytes,
+		manifestPath: input.source.manifest_path,
+	})
+	return {
+		plan,
+		request: await planBuild(input, plan),
+		boundContext: parsePublishBinding(
+			bytes ? new TextDecoder().decode(bytes) : null,
+		),
+	}
+}
+
 /** The real dependencies for {@link decidePublishRoute}. */
 export function publishRouteDeps(input: {
+	prepared?: PreparedBuild
 	env: Env
 	callerContext: McpCallerContext
 	request: RequestContext
@@ -313,6 +355,7 @@ export function publishRouteDeps(input: {
 			return contexts && offload
 		},
 		readBoundContext: async () => {
+			if (input.prepared) return input.prepared.boundContext
 			const bytes = await readManifest()
 			return parsePublishBinding(bytes ? new TextDecoder().decode(bytes) : null)
 		},
@@ -355,6 +398,7 @@ export function publishRouteDeps(input: {
 				sourceRoot: input.source.source_root,
 				manifestPath: input.source.manifest_path,
 				readManifest,
+				...(input.prepared ? { prepared: input.prepared } : {}),
 				context,
 				fallbackToCloud,
 			})

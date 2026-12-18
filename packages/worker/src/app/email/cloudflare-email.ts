@@ -282,7 +282,7 @@ const platformControlledHeaders = new Set([
 	'cfbl-feedback-id',
 ])
 
-const maxHeaderValueBytes = 2048
+export const cloudflareCustomHeaderMaxValueBytes = 2048
 
 /**
  * Cloudflare rejects the whole send for a custom header that belongs to an
@@ -311,8 +311,11 @@ export function cloudflareCustomHeaderProblem(
 		if (/[\r\n]/u.test(value)) {
 			return `Header "${name}" value must not contain line breaks.`
 		}
-		if (new TextEncoder().encode(value).byteLength > maxHeaderValueBytes) {
-			return `Header "${name}" value exceeds ${maxHeaderValueBytes} bytes.`
+		if (
+			new TextEncoder().encode(value).byteLength >
+			cloudflareCustomHeaderMaxValueBytes
+		) {
+			return `Header "${name}" value exceeds ${cloudflareCustomHeaderMaxValueBytes} bytes.`
 		}
 	}
 	return null

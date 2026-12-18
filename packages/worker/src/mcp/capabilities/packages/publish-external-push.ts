@@ -1,5 +1,6 @@
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import type { RoutedBuild } from '#worker/publish-offload/build-contract.ts'
 import { showBuildOrigin } from '#worker/publish-offload/policy.ts'
 import {
 	resolveUploadedPublishBuildForPublish,
@@ -149,6 +150,15 @@ const publishBuildRoutingInputSchema = z.object({
 type PublishBuildCloudRouting = z.infer<typeof publishBuildRoutingInputSchema>
 
 const inputSchema = z.object({
+	assets_build_id: z
+		.string()
+		.regex(/^pb_[a-f0-9]{24}$/)
+		.optional(),
+	assets_manifest_digest: z
+		.string()
+		.regex(/^[a-f0-9]{64}$/)
+		.optional()
+		.describe('Restore a previously served asset manifest for this package.'),
 	package_id: z.string().min(1).optional().describe(packageIdLookupDescription),
 	name: z.string().min(1).optional().describe(packageNameLookupDescription),
 	kody_id: packageKodyIdOptionalInput(),
@@ -188,13 +198,25 @@ const inputSchema = z.object({
 	 * on Kody cloud. Stamped by the publish workflow; agents must not set it.
 	 */
 	publish_build_routing: publishBuildRoutingInputSchema.optional(),
+	// The workflow supplies this checkpoint. It grants no access to an upload.
+	publish_build_contract: z
+		.strictObject({
+			version: z.literal(1),
+			builder: z.enum(['cloud', 'context', 'provider']),
+			buildId: z.string().min(1),
+			packageId: z.string().min(1),
+			commit: z.string().min(1),
+			assetDirectory: z.string().nullable(),
+			targetsSha256: z.string().regex(/^[a-f0-9]{64}$/),
+		})
+		.optional(),
 })
 
 const externalPublishRetryDelaysMs = [100, 500] as const
 
 const publishBuildOriginSchema = z
 	.object({
-		origin: z.enum(['cloud', 'cli', 'context']),
+		origin: z.enum(['cloud', 'cli', 'context', 'provider']),
 		context_name: z.string().nullable(),
 		fell_back_to_cloud: z.boolean().optional(),
 		fallback_reason: z.string().nullable().optional(),
@@ -1103,6 +1125,9 @@ export type ExternalPublishSemanticInput = {
 	newCommit: string
 	allowForce: boolean
 	destructiveOverwriteConfirmed: boolean
+	assetsDigest?: string
+	previousAssetsDigest?: string | null
+	previousAssetAttempt?: number
 	publishBuildId?: string
 	context?: string
 }
@@ -1130,6 +1155,7 @@ export function buildExternalPublishIdempotencyParts(
 }
 
 async function runExternalPublishAttempt(input: {
+	assetsDigest?: string
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
@@ -1160,11 +1186,21 @@ async function runExternalPublishAttempt(input: {
 	approvalViewer: ApprovalViewer | null
 	reportProgress?: McpReportProgress
 	durableReentry?: boolean
+	build?: RoutedBuild
 	/** Publish offload: persist this verified upload instead of rebuilding. */
 	uploadedBuild?: UploadedPublishBuildRef | null
 	/** Durable publish cloud routing metadata (when built on Kody cloud). */
 	cloudRouting?: PublishBuildCloudRouting | null
 }): Promise<Exclude<PublishExternalPushResult, { status: 'dispatched' }>> {
+	if (
+		input.build &&
+		(input.build.packageId !== input.packageId ||
+			input.build.commit !== input.newCommit ||
+			input.build.builder !== (input.uploadedBuild?.origin ?? 'cloud') ||
+			(input.uploadedBuild &&
+				input.build.buildId !== input.uploadedBuild.buildId))
+	)
+		throw new McpCallerError('The routed build no longer matches this publish.')
 	const assertCurrent = (commit: string) =>
 		assertPackagePublishCurrent({
 			env: input.env,
@@ -1205,6 +1241,7 @@ async function runExternalPublishAttempt(input: {
 						sessionId,
 						sourceId: input.source.id,
 						userId: input.ownerUserId,
+						assetsDigest: input.assetsDigest,
 						newCommit: input.newCommit,
 						expectedHead: input.newCommit,
 						allowForce: input.allowForce,
@@ -1233,10 +1270,12 @@ async function runExternalPublishAttempt(input: {
 				// the durable step may have advanced the tip after this
 				// request's baseline. Agents use already_published to skip
 				// dependent republishes — only a true pre-request no-op qualifies.
-				const tipMoved = publishTipMovedRelativeToBaseline({
-					baselinePublishedCommit: input.baselinePublishedCommit,
-					publishedCommit,
-				})
+				const tipMoved =
+					result.assets_promoted ||
+					publishTipMovedRelativeToBaseline({
+						baselinePublishedCommit: input.baselinePublishedCommit,
+						publishedCommit,
+					})
 				const forceRebuild = result.force_artifact_rebuild === true
 				await reportCapabilityProgress(input.reportProgress, {
 					progress: maxAttempts + 1,
@@ -1259,8 +1298,11 @@ async function runExternalPublishAttempt(input: {
 						},
 						async () => {
 							try {
+								if (result.assets_promoted)
+									return { ok: true as const, rebuiltTargetCount: 0 }
 								const rebuild =
 									await rebuildPublishedPackageArtifactsViaRepoSession({
+										...(input.build ? { build: input.build } : {}),
 										env: input.env,
 										rpcSessionId: sessionId,
 										sourceId: input.source.id,
@@ -1563,6 +1605,7 @@ async function runExternalPublishAttempt(input: {
 					async () => {
 						try {
 							await rebuildPublishedPackageArtifactsViaRepoSession({
+								...(input.build ? { build: input.build } : {}),
 								env: input.env,
 								rpcSessionId: sessionId,
 								sourceId: input.source.id,
@@ -1815,7 +1858,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'package:write',
 		description:
-			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
+			'Publish pushed Artifacts HEAD after packageGetGitRemote clone/edit/push. Apps reuse published assets. For new generated files run kody package publish on the machine with the ignored directory. Pass assets_manifest_digest to restore a retained release. Non-fast-forward requires explicit destructive overwrite confirmation and a verified restorable backup. Bundle validation runs during artifact rebuild; failure returns checks_failed. The durable call returns dispatched with workflow_id; poll packageRunResult({ workflow_id }) to terminal status for the full result. Calls dedupe by caller and complete semantic input (including force/overwrite); active and published runs dedupe, but retrying a terminal failure starts a new workflow. checks_failed, not_fast_forward, locked, approval_required and held_for_approval end errored with last_error. locked and approval_required block before publish; held_for_approval builds but keeps serving_commit live until the owner approves held_commit at approval_url (ADR 0069). already_published means HEAD matched the pre-request tip; missing or stale checker stamps still rerun checks and set checks_rerun. If the tip moved, even on durable retry, status is published and previous_commit is the original tip. Success or hold reports any hosted_app_url and bounded dependent metadata; inspect stale kody:@ snapshots or republish dependents yourself. See packageRunResult and the result schema for artifacts_rebuilt and phase_timings.',
 		keywords: ['package', 'publish', 'git', 'artifacts', 'external', 'push'],
 		readOnly: false,
 		idempotent: true,
@@ -1921,8 +1964,50 @@ export const publishExternalPushCapability = defineDomainCapability(
 			// A dispatch never builds: the durable run routes its own build, so
 			// this call returns its workflow id without waiting on a context.
 			const publishBuildId = args.publish_build_id
+			let assetsDigest = args.assets_manifest_digest
+			if (args.assets_build_id) {
+				const sealed = await ctx.env.APP_DB.prepare(
+					"SELECT assets_digest FROM publish_builds WHERE id=? AND package_id=? AND owner_user_id=? AND requester_user_id=? AND commit_sha=? AND source_id=? AND org_id=? AND origin='cli' AND status='uploading' AND assets_sealed=1 AND expires_at>?",
+				)
+					.bind(
+						args.assets_build_id,
+						packageId,
+						userId,
+						publishRequesterPersonId(ctx.callerContext),
+						newCommit,
+						source.id,
+						requireMcpRequest(ctx.callerContext).org.id,
+						new Date().toISOString(),
+					)
+					.first<{ assets_digest: string }>()
+				if (!sealed)
+					throw new McpCallerError(
+						'Asset ticket expired or HEAD changed. Run kody package publish again.',
+					)
+				assetsDigest = sealed.assets_digest
+			} else if (assetsDigest) {
+				if (
+					!(await ctx.env.APP_DB.prepare(
+						'SELECT 1 FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND assets_manifest_digest=?',
+					)
+						.bind(packageId, userId, assetsDigest)
+						.first())
+				)
+					throw new McpCallerError(
+						'Choose a retained asset digest from this package.',
+					)
+			} else if (newCommit !== source.published_commit) {
+				assetsDigest = (
+					await ctx.env.APP_DB.prepare(
+						'SELECT assets_manifest_digest FROM package_app_asset_releases WHERE package_id=? AND EXISTS (SELECT 1 FROM saved_packages WHERE id=package_app_asset_releases.package_id AND user_id=? AND deleted_at IS NULL AND (is_internet_visible=0 OR was_public=1)) AND published_commit=? ORDER BY served_at DESC,rowid DESC LIMIT 1',
+					)
+						.bind(packageId, userId, newCommit)
+						.first<{ assets_manifest_digest: string }>()
+				)?.assets_manifest_digest
+			}
 
 			const publishInput = {
+				assetsDigest,
 				env: ctx.env,
 				baseUrl: ctx.callerContext.baseUrl,
 				ownerUserId: owner.ownerUserId,
@@ -1945,6 +2030,9 @@ export const publishExternalPushCapability = defineDomainCapability(
 				approvalViewer: optionalApprovalViewerForCaller(ctx),
 				reportProgress: ctx.reportProgress,
 				durableReentry,
+				...(durableReentry && args.publish_build_contract
+					? { build: args.publish_build_contract }
+					: {}),
 				cloudRouting: durableReentry
 					? (args.publish_build_routing ?? null)
 					: null,
@@ -1970,12 +2058,68 @@ export const publishExternalPushCapability = defineDomainCapability(
 			// The durable run is the only place a publish executes: its step
 			// re-enters this capability with the baseline stamped at dispatch.
 			if (durableReentry) {
+				// --build context supplies a sealed upload before the workflow starts.
+				// Reconstruct its plan from the commit, never from the upload.
+				const upload = publishInput.uploadedBuild
+				if (
+					!publishInput.build &&
+					(upload?.origin === 'context' || upload?.origin === 'provider')
+				) {
+					const { buildProvidersEnabled } =
+						await import('#worker/publish-offload/flag.ts')
+					if (
+						await buildProvidersEnabled(
+							ctx.env.APP_DB,
+							user.userId,
+							requireMcpRequest(ctx.callerContext).org.id,
+						)
+					) {
+						const { prepareBuild } =
+							await import('#worker/publish-offload/publish-routing.ts')
+						const { selectBuilder } =
+							await import('#worker/publish-offload/build-contract.ts')
+						const prepared = await prepareBuild({
+							env: ctx.env,
+							packageId,
+							source,
+							commit: newCommit,
+						})
+						publishInput.build = selectBuilder(prepared.request, {
+							kind: upload.origin,
+							buildId: upload.buildId,
+						})
+					}
+				}
+				if (upload?.assetsDigest) {
+					if (args.assets_build_id || args.assets_manifest_digest)
+						throw new McpCallerError(
+							'The selected builder generates assets. Remove the separate asset ticket or digest and publish again.',
+						)
+					if (
+						!publishInput.build?.assetDirectory ||
+						publishInput.build.buildId !== upload.buildId
+					)
+						throw new McpCallerError(
+							'Build assets require a matching generated asset plan.',
+						)
+					publishInput.assetsDigest = upload.assetsDigest
+				} else if (publishInput.build?.assetDirectory)
+					throw new McpCallerError(
+						'The selected builder did not seal the requested assets.',
+					)
 				return withUnmappableNotice(
 					await runExternalPublishAttempt(publishInput),
 				)
 			}
 
 			const semanticInput = {
+				...(assetsDigest || source.assets_manifest_digest
+					? {
+							assetsDigest,
+							previousAssetsDigest: source.assets_manifest_digest ?? null,
+							previousAssetAttempt: source.published_attempt ?? 0,
+						}
+					: {}),
 				ownerUserId: owner.ownerUserId,
 				packageId,
 				newCommit,
@@ -1985,6 +2129,11 @@ export const publishExternalPushCapability = defineDomainCapability(
 				...(args.context ? { context: args.context } : {}),
 			} satisfies ExternalPublishSemanticInput
 			const durableParams = {
+				...(args.assets_build_id
+					? { assets_build_id: args.assets_build_id }
+					: args.assets_manifest_digest
+						? { assets_manifest_digest: args.assets_manifest_digest }
+						: {}),
 				...(args.package_id ? { package_id: args.package_id } : {}),
 				...(nameInput
 					? { name: nameInput }
@@ -2029,7 +2178,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 					await notePackageAppPublishRequester({
 						db: ctx.env.APP_DB,
 						scope: { orgId: owner.ownerUserId, packageId },
-						personId: user.userId,
+						personId: publishRequesterPersonId(ctx.callerContext),
 						commit: newCommit,
 					})
 					return {

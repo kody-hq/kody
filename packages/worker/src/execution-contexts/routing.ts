@@ -1,3 +1,5 @@
+import { contextBuilder } from '#worker/publish-offload/suitability.ts'
+import { buildProvidersEnabled } from '#worker/publish-offload/flag.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { defaultExecutorTimeoutMs } from '#mcp/executor-budgets.ts'
 import { contextRunCancelledSummary } from '#mcp/execution-timeout-next-step.ts'
@@ -9,10 +11,12 @@ import {
 	type EcpRunRequestBody,
 	sha256Base64Url,
 	ecpDefaultGrant,
+	ecpSandboxFeature,
 	ecpHostOperatorOnlyFeature,
 	ecpLostAfterDeadlineMs,
 	ecpTypeScriptSourceFeature,
 	ecpPublishBuildFeature,
+	ecpAssetBuildFeature,
 	ecpPackageRuntimeStoreFeature,
 } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import {
@@ -26,6 +30,7 @@ import {
 	type EffectivePermissions,
 } from '#worker/authorization/authorize.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
+import { loadPersonalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { loadJavaScriptParser } from '#worker/codemode-normalize-load.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type {
@@ -435,8 +440,15 @@ export function packageRuntimeRefusal(
  * {@link ecpPublishBuildFeature} only when it found it (older daemons never
  * do), so a machine without git is skipped instead of failing the publish.
  */
-export function publishBuildSupported(capabilities: EcpCapabilities) {
-	return (capabilities.features ?? []).includes(ecpPublishBuildFeature)
+export function publishBuildSupported(
+	capabilities: EcpCapabilities,
+	needsAssets = false,
+) {
+	const features = capabilities.features ?? []
+	return (
+		features.includes(ecpPublishBuildFeature) &&
+		(!needsAssets || features.includes(ecpAssetBuildFeature))
+	)
 }
 
 /** Why a context cannot take this run, or null when it can. */
@@ -452,6 +464,29 @@ export function grantRefusal(input: {
 		requirementRefusal(input.grant, input.requires, input.capabilities) ??
 		sharedRunHostRefusal(input)
 	)
+}
+
+// Named commands are independent of shell opt-in. Command grants can also
+// change while a run waits, so decide this for every code run at dispatch.
+export async function hostCommandSandbox(
+	db: D1Database,
+	row: ExecutionContextRow,
+	requester: { orgId: string; userId: string },
+	previouslyRequired = false,
+) {
+	const operator = row.operator_user_id
+	const enabled = await buildProvidersEnabled(db, operator, requester.orgId)
+	if (
+		!previouslyRequired &&
+		(!enabled ||
+			(operator === requester.userId &&
+				(await loadPersonalOrgIdForPerson(db, operator as PersonId)) ===
+					requester.orgId))
+	)
+		return 'off'
+	return parseCapabilities(row).features?.includes(ecpSandboxFeature)
+		? 'required'
+		: 'outdated'
 }
 
 function noContext(attempts: Array<RoutingAttempt>, message: string): never {
@@ -727,6 +762,19 @@ export async function routeExecute(input: {
 			continue
 		}
 		const publishSource = await input.publishBuild?.loadSource()
+		if (
+			publishSource &&
+			!contextBuilder(parseCapabilities(row)).canBuild(
+				publishSource.buildRequest ?? {
+					packageId: publishSource.packageId,
+					version: 1,
+					assetDirectory: publishSource.plan.assetDirectory ?? null,
+				},
+			)
+		) {
+			skip('asset_build_unsupported')
+			continue
+		}
 		const now = Date.now()
 		const surfaceTimeoutMs =
 			input.publishBuild?.limits.timeoutMs ??
@@ -768,6 +816,13 @@ export async function routeExecute(input: {
 				? { enablementId: input.request.enablementId }
 				: {}),
 		}
+		const sandbox = input.publishBuild
+			? 'off'
+			: await hostCommandSandbox(db, row, input.request)
+		if (sandbox === 'outdated') {
+			skip('sandbox_daemon_outdated')
+			continue
+		}
 		const request: EcpRunRequestBody = {
 			runId: input.runId,
 			deadline,
@@ -803,6 +858,7 @@ export async function routeExecute(input: {
 			grantVersion: row.grant_version,
 			apiUrl: input.apiUrl,
 			...(lease.sharedRun ? { sharedRun: true } : {}),
+			...(sandbox === 'required' ? { sandboxHostCommands: true } : {}),
 		}
 		const stub = sessionStub(input.env, row.id)
 		if (input.runRecord) {
@@ -1074,6 +1130,8 @@ const contextReasonText: Record<string, string> = {
 		"no_local_fs: its server grant lists host folders, but the machine's local policy allows none of them; the machine owner can allow one there with `kody context policy allow <folder>`",
 	no_lan:
 		'no_lan: its server grant does not allow the local network (grant.egress is not public-and-lan); someone with Contribute or Manage on it can turn it on with `kody context grant lan on --context {name}`',
+	sandbox_daemon_outdated:
+		'Update this daemon to support sandboxed team commands.',
 	fs_operator_only:
 		"fs_operator_only: host folders are only for the operator's own runs",
 	fs_daemon_outdated:
@@ -1085,6 +1143,8 @@ const contextReasonText: Record<string, string> = {
 		'package_runtime_daemon_outdated: this code loads saved packages and its daemon is too old to give them package storage, secrets, and credentials; please update it with `kody daemon update`',
 	operator_left:
 		'operator_left: the person who runs this machine is no longer a member of this org',
+	asset_build_unsupported:
+		'This site needs a Mac with Seatbelt, git and KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID set for the site.',
 	publish_build_unsupported:
 		'publish_build_unsupported: update the Kody CLI on this context. For a released install, run `kody daemon update`. For a source or branch install, update the checkout, rebuild the CLI, and restart the daemon from that build. Make sure git is installed, or publish with `--context cloud`',
 }

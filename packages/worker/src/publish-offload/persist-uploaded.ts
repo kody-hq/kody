@@ -1,3 +1,7 @@
+import { resolveWorkspaceSourceFilePath } from '#worker/package-runtime/module-graph-paths.ts'
+import { assetBuildDirectory } from '@kody-internal/shared/publish-assets.ts'
+import { buildProvidersEnabled } from './flag.ts'
+
 import {
 	publishedPackageArtifactBuildKey,
 	type PublishedPackageArtifactBuildTarget,
@@ -33,6 +37,7 @@ import {
 } from './policy.ts'
 import {
 	finishPublishBuild,
+	assertProviderRelease,
 	getPublishBuild,
 	readPublishBuildDocument,
 	publishBuildBlobKey,
@@ -66,7 +71,7 @@ function uploadedTargetBytes(target: PublishBuildTargetEntry) {
 	)
 }
 
-async function readModule(input: {
+async function readBlob(input: {
 	bucket: R2Bucket
 	buildId: string
 	entry: PublishBuildModuleEntry
@@ -102,6 +107,10 @@ async function readModule(input: {
 		joined.set(part, offset)
 		offset += part.byteLength
 	}
+	return joined
+}
+async function readModule(input: Parameters<typeof readBlob>[0]) {
+	const joined = await readBlob(input)
 	// Mirrors workerLoaderModuleBytes: `<kind>\0<content>`.
 	const separator = joined.indexOf(0)
 	if (separator < 0) {
@@ -252,6 +261,8 @@ async function loadSealedUpload(input: {
 			'the sealed build does not match this publish.',
 		)
 	}
+	if (row.origin === 'provider')
+		await assertProviderRelease(input.env.APP_DB, row)
 	assertSupportedBuilderVersion(document)
 	return { row, document }
 }
@@ -306,11 +317,23 @@ export async function verifyUploadedPublishBuild(input: {
 		buildId: input.buildId,
 	})
 	try {
-		const { document } = await loadSealedUpload(input)
+		const { row, document } = await loadSealedUpload(input)
 		await verifySourceManifest({
 			serverFiles: input.sourceFiles,
 			claimed: document.files,
 		})
+		if (row.assets_sealed) {
+			for (const target of input.targets) {
+				const entry = resolveWorkspaceSourceFilePath({
+					files: input.sourceFiles,
+					path: target.entryPoint,
+				})
+				if (!entry || !Object.hasOwn(input.sourceFiles, entry))
+					throw new PublishBuildVerificationError(
+						'Executable entry points must be tracked in the pushed commit.',
+					)
+			}
+		}
 		const matched = matchUploadedTargets({
 			expected: input.targets,
 			uploaded: document.targets,
@@ -512,4 +535,45 @@ export async function persistUploadedPublishBuildTargets(input: {
 		}
 		throw error
 	}
+}
+
+// A generated release must be sealed on the same ticket as the source bundle.
+export async function verifyUploadedAssets(
+	input: Parameters<typeof loadSealedUpload>[0] & {
+		files: Record<string, string>
+	},
+) {
+	const manifest = input.files['package.json']
+	if (!manifest) return
+	const directory = assetBuildDirectory(manifest)
+	if (!directory) return
+	const { row, document } = await loadSealedUpload(input)
+	if (
+		(row.origin !== 'context' && row.origin !== 'provider') ||
+		!(await buildProvidersEnabled(
+			input.env.APP_DB,
+			row.requester_user_id,
+			row.org_id,
+		)) ||
+		(row.status !== 'sealed' && row.status !== 'committed') ||
+		!row.assets_sealed ||
+		!row.assets_digest
+	) {
+		throw new PublishBuildVerificationError(
+			'Publish this package on a build context that supports kody:build-assets.',
+		)
+	}
+	if (
+		Object.keys(input.files).some(
+			(path) => path === directory || path.startsWith(directory + '/'),
+		)
+	) {
+		throw new PublishBuildVerificationError(
+			'The generated assets directory must be empty in Git.',
+		)
+	}
+	await verifySourceManifest({
+		serverFiles: input.files,
+		claimed: document.files,
+	})
 }

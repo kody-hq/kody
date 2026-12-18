@@ -16,9 +16,10 @@ even for system-like tags; `to_addresses` preserves the tag. Reserved and
 unknown handles fail.
 
 Apex mail is system-only: `kody@<apex>` replies to `support@<apex>` by default;
-`team@<apex>` is inbound-only and aliases support. See `systemEmailLocals` for
-other system locals. Outbound uses the acting person's verified, provisioned
-address even in team orgs; `from` may be that address or a plus alias
+`team@<apex>` can send system mail, and inbound mail still routes to the support
+inbox. See `systemEmailLocals` for other system locals. Outbound uses the acting
+person's verified, provisioned address even in team orgs; `from` may be that
+address or a plus alias
 ([validator](../../packages/worker/src/mcp/capabilities/email/email-reply.ts)).
 Replies use the addressed owned alias or base address; legacy domains map to
 canonical. Plus From defaults Reply-To to that alias unless `emailSend.reply_to`
@@ -135,10 +136,17 @@ receives. Contact the operator for review. Inspect delivery outcomes and SMTP
 details with `emailDeliveryEventList`.
 
 System mail has separate fixed send/receive caps, admin-only inboxes, and 90-day
-inbound retention. `adminSystemEmailSend` is audited and does not use a user
-mailbox or entitlement. `adminMarketingEmailSend` sends from `news@` to one
-recipient using a separate counter; the newsletter preference is opt-in, with
-admin-only list, send, and consent changes.
+inbox retention. `adminSystemEmailSend` is audited and does not use a user
+mailbox or entitlement. To reply to a stored system inbox message, call
+`adminSystemEmailSend({ reply_to_message_id, from_local: 'team', text })`. Omit
+`to` and `subject`: the reply uses the original Reply-To or From and preserves
+the thread in both email headers and the system inbox. If you omit `from_local`,
+the reply uses the address that received the original when that address can send
+operator mail, otherwise `kody@`.
+
+`adminMarketingEmailSend` sends from `news@` to one recipient using a separate
+counter; the newsletter preference is opt-in, with admin-only list, send, and
+consent changes.
 
 Stored mail is the source for package subscriptions. Handlers use ordinary
 package storage and capability approvals. They receive metadata and load content

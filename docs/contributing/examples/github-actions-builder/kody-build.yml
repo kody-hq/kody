@@ -1,0 +1,107 @@
+name: Build for Kody
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        required: true
+        type: string
+      sealed:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          repository: YOUR-ACCOUNT/SOURCE-MIRROR
+          token: ${{ secrets.MIRROR_READ_TOKEN }}
+          ref: ${{ fromJSON(inputs.request).commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run kody:build-assets
+      - name: Stage regular public files only
+        run: |
+          node --input-type=module <<'JS'
+          import { lstatSync, mkdirSync, readdirSync, copyFileSync, constants } from 'node:fs'
+          import { join } from 'node:path'
+          const stage = join(process.env.RUNNER_TEMP, 'public-site')
+          let count = 0, bytes = 0
+          function copy(src, dest) {
+            const stat = lstatSync(src)
+            if (stat.isDirectory()) {
+              mkdirSync(dest)
+              for (const name of readdirSync(src)) {
+                if ((name.startsWith('.') && name !== '.well-known') ||
+                    name === 'node_modules' || /[\\\p{Cc}]/u.test(name)) {
+                  throw Error('Unexpected non-public output path')
+                }
+                copy(join(src, name), join(dest, name))
+              }
+              return
+            }
+            if (!stat.isFile() || stat.nlink !== 1 || stat.size > 10 * 1024 * 1024 || ++count > 1024 ||
+                (bytes += stat.size) > 16 * 1024 * 1024) {
+              throw Error('Expected regular public files within Kody limits')
+            }
+            copyFileSync(src, dest, constants.COPYFILE_EXCL)
+          }
+          if (!lstatSync('dist').isDirectory()) throw Error('Expected dist directory')
+          copy('dist', stage)
+          JS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: site
+          path: ${{ runner.temp }}/public-site/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install a reviewed Kody CLI version
+        env:
+          CLI_VERSION: ${{ vars.KODY_CLI_VERSION }}
+        run:
+          npm install --global "@kodycodes/cli@${CLI_VERSION:?Set
+          KODY_CLI_VERSION}"
+      - uses: actions/checkout@v6.0.2
+        with:
+          repository: YOUR-ACCOUNT/SOURCE-MIRROR
+          token: ${{ secrets.MIRROR_READ_TOKEN }}
+          ref: ${{ fromJSON(inputs.request).commit }}
+          persist-credentials: false
+          path: source
+      - uses: actions/download-artifact@v6
+        with:
+          name: site
+          path: output
+      - name: Upload the exact commit and generated files
+        env:
+          REQUEST: ${{ inputs.request }}
+          SEALED: ${{ inputs.sealed }}
+          PRIVATE_KEY: ${{ secrets.KODY_BUILD_PRIVATE_KEY }}
+        run: |
+          set -eo pipefail
+          test ! -e source/dist
+          test ! -L source/dist
+          mv output source/dist
+          node --input-type=module <<'JS' | (unset PRIVATE_KEY SEALED REQUEST; cd source; kody package upload-build)
+          import { privateDecrypt } from 'node:crypto'
+          const { PRIVATE_KEY, REQUEST, SEALED } = process.env
+          const ticket = privateDecrypt({
+            key: PRIVATE_KEY, oaepHash: 'sha256', oaepLabel: Buffer.from(REQUEST)
+          }, Buffer.from(SEALED, 'base64')).toString()
+          process.stdout.write(JSON.stringify({ ...JSON.parse(REQUEST), ticket }))
+          JS

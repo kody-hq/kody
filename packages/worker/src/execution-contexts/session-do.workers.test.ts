@@ -14,6 +14,7 @@ import {
 	ecpLostAfterDeadlineMs,
 	ecpRunReadyWindowMs,
 	ecpRunStartAckFeature,
+	ecpSandboxFeature,
 	importEd25519PrivateKey,
 	parseEnvelope,
 	decodeEnvelopePayload,
@@ -215,6 +216,9 @@ async function seedRunnableContext(ecid: string, contextName?: string) {
 			`INSERT OR IGNORE INTO users (username, email, password_hash, stable_user_id)
 			 VALUES (?, ?, 'test-password-hash', ?)`,
 		).bind(requester, `${requester}@example.com`, requester),
+		env.APP_DB.prepare(
+			`INSERT OR IGNORE INTO users (username,email,password_hash,stable_user_id) VALUES (?,?,'test-password-hash',?)`,
+		).bind(operatorUserId, `${operatorUserId}@example.com`, operatorUserId),
 		env.APP_DB.prepare(
 			`INSERT OR IGNORE INTO feature_flag_user_overrides (flag_key, user_id, enabled)
 			 SELECT ?, id, 1 FROM users WHERE stable_user_id = ?`,
@@ -650,11 +654,13 @@ test('an unanswered run offer reads the context offline until its next heartbeat
 	ws.close()
 }, 60_000)
 
-test('a run queued behind an unanswered offer is rechecked soon and redispatched once heartbeats resume', async () => {
+test('a run queued behind an unanswered offer is rechecked soon and redispatched once heartbeats resume', async ({
+	onTestFinished,
+}) => {
 	const ecid = 'ec_unanswered_queue'
 	await seedRunnableContext(ecid)
 	const { stub, next, send, ws } = await connect(ecid, {
-		capabilities: { features: [ecpRunStartAckFeature] },
+		capabilities: { features: [ecpRunStartAckFeature, ecpSandboxFeature] },
 	})
 	expect(
 		await stub.dispatch({
@@ -685,6 +691,19 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 		expect(alarm ?? Infinity).toBeLessThan(before + 60_000)
 	})
 	await new Promise((resolve) => setTimeout(resolve, 5))
+	onTestFinished(async () => {
+		await env.APP_DB.prepare(
+			`DELETE FROM feature_flag_user_overrides WHERE flag_key='build-providers' AND user_id=(SELECT id FROM users WHERE stable_user_id=?)`,
+		)
+			.bind(snapshot(ecid).operatorUserId)
+			.run()
+	})
+	// Roll out while the request is already queued, with shell access off.
+	await env.APP_DB.prepare(
+		`INSERT INTO feature_flag_user_overrides (flag_key,user_id,enabled) SELECT 'build-providers',id,1 FROM users WHERE stable_user_id=?`,
+	)
+		.bind(snapshot(ecid).operatorUserId)
+		.run()
 	ws.send(ecpPingFrame)
 	await expect
 		.poll(async () => (await stub.getStatus()).online, {
@@ -696,7 +715,10 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 		await instance.alarm()
 	})
 	const offered = await next('run.request')
-	expect(offered.body).toMatchObject({ runId: 'run_waiting' })
+	expect(offered.body).toMatchObject({
+		runId: 'run_waiting',
+		sandboxHostCommands: true,
+	})
 	await send('run.accept', { runId: 'run_waiting' }, { re: offered.seq })
 	await drained
 	// A queued run has no waiting caller to send it elsewhere, so there is
@@ -2480,4 +2502,18 @@ test('session DO creates indexes for hot alarm, nonce, ticket, and pruning queri
 			expect(plan).not.toMatch(/\bSCAN\b/)
 		}
 	})
+})
+
+test('a stale capability record cannot send a sandboxed run to an older live daemon', async () => {
+	const ecid = 'ec_sandbox_old'
+	const { stub, ws } = await connect(ecid)
+	expect(
+		await stub.dispatch({
+			request: { ...runRequest('old'), sandboxHostCommands: true },
+			lease: lease(ecid, 'old'),
+			runRecord: null,
+			position: 1,
+		}),
+	).toEqual({ outcome: 'rejected', code: 'sandbox_daemon_outdated' })
+	ws.close()
 })

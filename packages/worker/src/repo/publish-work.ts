@@ -356,6 +356,7 @@ export type PublishWorkChecksInput = {
 	 */
 	mode: 'authoring' | 'session'
 	deferBundleCheckToRebuild?: boolean
+	externalAssetDirectory?: string
 	typecheckRanOffWorker?: boolean
 	requirePackageDocs?: boolean
 
@@ -466,6 +467,8 @@ type PublishWorkRequestFor<Op extends PublishWorkOp> = Extract<
 type PublishWorkResult<Op extends PublishWorkOp> = PublishWorkOps[Op]['result']
 
 export type ExternalRefCloneRequest = {
+	checkOnly?: true
+	uploadedBuildId?: string
 	userId: OwnerId
 	source: EntitySourceRow
 	commit: string
@@ -560,6 +563,7 @@ export function createInlinePublishHeavyWork(input: {
 			const phaseTimings: PublishPhaseTimings = {}
 			const common = {
 				workspace,
+				externalAssetDirectory: checksInput.externalAssetDirectory,
 				manifestPath: checksInput.manifestPath,
 				sourceRoot: checksInput.sourceRoot,
 				env,

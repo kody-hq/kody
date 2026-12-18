@@ -341,6 +341,14 @@ like a Button.
 - `getBadgeCss(tone)` gives the same box to an element that must stay a link or
   button (for example the fork "outdated" control). Keep its focus ring.
 
+## Community search miss
+
+`start/components/community-empty-state.tsx`
+
+The search-miss state offers a package creation prompt. The prompt can target a
+personal or team org without changing the org filter used by the clear-search
+link. The gallery shows the prompt with its disclosure open.
+
 ## PackageSecurityAuditReport
 
 `start/components/package-security-audit-report.tsx`

@@ -1722,6 +1722,9 @@ test('durable publish failures keep platform attribution and report current publ
 	runRecordMocks.resetProjections()
 	const binding = createStatefulWorkflowBinding()
 	const db = createWorkflowRunsDatabase({
+		users: [
+			{ email: 'publisher@example.com', plan: 'pro', stable_user_id: 'user-1' },
+		],
 		savedPackage: {
 			id: syntheticPublishContext.packageId,
 			user_id: 'user-1',
@@ -1777,6 +1780,9 @@ async function failDurablePublishWithCapabilityError(
 	runRecordMocks.resetProjections()
 	const binding = createStatefulWorkflowBinding()
 	const db = createWorkflowRunsDatabase({
+		users: [
+			{ email: 'publisher@example.com', plan: 'pro', stable_user_id: 'user-1' },
+		],
 		savedPackage: {
 			id: syntheticPublishContext.packageId,
 			user_id: 'user-1',

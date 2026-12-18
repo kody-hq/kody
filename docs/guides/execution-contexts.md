@@ -418,6 +418,8 @@ with 4 MB per output stream. Only the starter can read or kill one.
 | `execution_context_commands_off`             | Enable commands on the machine             |
 | `execution_context_command_not_granted`      | Check the context grant and token scope    |
 | `execution_context_command_requires_context` | Route to a machine, not cloud or local CLI |
+| `sandbox_unavailable`                        | Install bubblewrap, or `"sandbox": false`  |
+| `sandbox_invalid`                            | Fix the named command's `sandbox` paths    |
 
 For process permissions on macOS, see
 [macOS app control](../use/execution-contexts.md#macos-app-control).
@@ -457,6 +459,82 @@ no shell (on Windows, a `.cmd` or `.bat` program runs through `cmd.exe`).
   allows `kody.command.start`), `timeoutMs` (the ceiling a call can ask for,
   1000 to 3600000, default 120000; `kody.command.run` still stops at 15
   minutes), and `description`.
+
+### Sandbox a named command
+
+With `build-providers` enabled for the operator, non-personal runs use the
+[OS sandbox](../use/execution-contexts.md#the-sandbox-for-runs-that-are-not-your-personal-work):
+its `cwd` and a temp folder writable, no network, no credentials. Widen it with
+`sandbox` in the definition:
+
+```json
+{
+	"name": "site-build",
+	"exec": ["/bin/bash", "-c", "pnpm install --frozen-lockfile && pnpm build"],
+	"args": [[]],
+	"cwd": "/Users/me/builds/site",
+	"sandbox": {
+		"network": ["registry.npmjs.org"],
+		"localhost": true,
+		"write": ["~/builds/pnpm-store"],
+		"env": { "PNPM_HOME": "~/builds/pnpm-store" }
+	}
+}
+```
+
+The sandbox protects the program and recognizes direct script arguments like
+`node ./tools/build.js` and `sh ./build.sh`. Other arguments can be writable
+files. It follows simple `env`, `nice`, `nohup`, `time` and `timeout` commands.
+For `env`, use assignments, `-i` or `-u`. Other options such as `-S` and `-C`
+are refused. Keep scripts loaded through other wrappers, inline code or custom
+interpreters outside writable folders.
+
+A read-only folder inside a writable folder stays protected even if someone
+deletes it before the run. Linux refuses the run if it cannot mount a protected
+path read-only. It also hides host runtime sockets under `/run`, `/var/run` and
+`XDG_RUNTIME_DIR`.
+
+- `network`: `"none"` (default), `"all"`, or host names (`"*.example.com"` for
+  subdomains, `"host:8443"` for a port other than 80 and 443). Host names go
+  through a proxy in the daemon that never connects to private or local
+  addresses. Host names are macOS only; on Linux use `"none"` or `"all"`.
+- `localhost`: allow local servers on macOS. Linux ignores this setting. With
+  network off it uses a private loopback. With all network access it shares host
+  loopback.
+- `write`: more folders or files to write, absolute or `~/`. Never your home
+  folder, anything above it, or a credential location.
+- `read`: credential locations to read anyway (for example `~/.npmrc` for a
+  private registry). Use this sparingly.
+- `env`: fixed variables. Without one, package managers cache in the command's
+  temp folder, which goes away after each run.
+- `writeGit`: let it write `.git` in its folders (off by default). Linux refuses
+  writable project folders unless a named command explicitly allows this. Use a
+  disposable checkout there.
+- `"sandbox": false` runs the command as you, unsandboxed, for every run. Use it
+  only for a script you trust with your logins.
+
+**Trusted step and untrusted step.** A build that pushes or publishes needs your
+logins, and its install and build steps run code from the repository. Split the
+script. Set `"sandbox": false` on the named command, keep git and
+`kody package publish` in the script, and run the untrusted part with
+`kody context sandbox exec`:
+
+```bash
+set -euo pipefail
+cd ~/builds/site
+git fetch origin main
+git reset --hard origin/main
+kody context sandbox exec --file ~/builds/site-sandbox.json -- \
+  /bin/bash -c 'pnpm install --frozen-lockfile && pnpm build'
+git add -A dist && git commit -m "Build" && git push
+```
+
+`--file` takes the same object as `sandbox` above, and `--name <command>`
+borrows a named command's declaration. macOS cannot start a sandbox inside
+another one (`sandbox_apply: Operation not permitted`), so a command that
+sandboxes its own steps, with this or with `sandbox-exec`, needs
+`"sandbox": false`. Inside a Kody sandbox, `kody context sandbox exec` runs the
+program under the sandbox already in force and says so.
 
 A named command does not use the `execution_context:command` grant. The operator
 can use it, anyone else needs it shared with

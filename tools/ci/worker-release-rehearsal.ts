@@ -6,13 +6,16 @@ import { defaultKnownMigrationDirectories } from '../check-migrations.ts'
 import { isExecutedDirectly } from '../node-runtime.ts'
 import { seedCandidateProbe } from './candidate-package-fixture.ts'
 import { runPackageProbes } from './deploy-package-probe.ts'
+import { packageAppRehearsalPaths } from './pr-deploy-rehearsal-filter.ts'
 import {
-	cleanupPreviewResources,
 	prRehearsalStackNames,
 	prRehearsalStackPattern,
 } from './preview-resources.ts'
 import { readLedgerTuple } from './production-worker-ledger.ts'
-import { parseJsonc } from './resource-utils.ts'
+import {
+	assertDurableObjectNamespaceHeadroom,
+	parseJsonc,
+} from './resource-utils.ts'
 import {
 	candidateAccount,
 	candidateStack,
@@ -22,9 +25,14 @@ import {
 	rehearsalProbeStack,
 	rehearsalStack,
 	resolvePrRehearsalStacks,
+	runCandidateCommand,
 } from './worker-candidate-stack.ts'
 import { releaseWorkers } from './worker-release-bundles.ts'
-import { runWorkerPromotion, type VersionTuple } from './worker-promotion.ts'
+import {
+	runWorkerPromotion,
+	uploadWorkerVersions,
+	type VersionTuple,
+} from './worker-promotion.ts'
 
 const shaPattern = /^[a-f0-9]{40}$/
 const runIdPattern = /^\d+$/
@@ -44,6 +52,13 @@ const migrationConfigs = [
 	'packages/push-queue-worker/wrangler.jsonc',
 ]
 
+// Changes to provisioning or teardown need to exercise both in the PR.
+const temporaryFleetScripts = [
+	'tools/ci/worker-release-rehearsal.ts',
+	'tools/ci/worker-candidate-stack.ts',
+	'tools/ci/preview-resources.ts',
+]
+
 function migrationHistories(source: string) {
 	type Config = { migrations?: unknown }
 	const { migrations, env } = parseJsonc<
@@ -59,7 +74,7 @@ function migrationHistories(source: string) {
 	}
 }
 
-export function hasPrRehearsalMigrationChanges(commit: string, runGit = git) {
+export function planPrRehearsal(commit: string, runGit = git) {
 	const base = `${commit}^1`
 	const paths = runGit(
 		'diff',
@@ -68,22 +83,31 @@ export function hasPrRehearsalMigrationChanges(commit: string, runGit = git) {
 		base,
 		commit,
 		'--',
+		...packageAppRehearsalPaths,
+		...temporaryFleetScripts,
 		...migrationConfigs,
 		...defaultKnownMigrationDirectories,
 	).split('\n')
-	return paths.some((path) => {
-		if (path.endsWith('.sql')) return true
-		if (!migrationConfigs.includes(path)) return false
-		return !isDeepStrictEqual(
-			migrationHistories(runGit('show', `${base}:${path}`)),
-			migrationHistories(runGit('show', `${commit}:${path}`)),
-		)
-	})
+	const probeAppFront = paths.some((path) =>
+		packageAppRehearsalPaths.includes(path),
+	)
+	const isolated =
+		probeAppFront ||
+		paths.some((path) => {
+			if (path.endsWith('.sql') || temporaryFleetScripts.includes(path))
+				return true
+			if (!migrationConfigs.includes(path)) return false
+			return !isDeepStrictEqual(
+				migrationHistories(runGit('show', `${base}:${path}`)),
+				migrationHistories(runGit('show', `${commit}:${path}`)),
+			)
+		})
+	return { probeAppFront, isolated }
 }
 
 export async function runPrRehearsal(
 	ref: string,
-	migrationChanges: boolean,
+	isolated: boolean,
 	rehearse: (
 		stacks: ReturnType<typeof resolvePrRehearsalStacks>,
 		isolated: boolean,
@@ -92,7 +116,7 @@ export async function runPrRehearsal(
 		stacks: ReturnType<typeof resolvePrRehearsalStacks>,
 	) => Promise<void>,
 ) {
-	if (!migrationChanges) {
+	if (!isolated) {
 		try {
 			return await rehearse(resolvePrRehearsalStacks(ref, false), false)
 		} catch (error) {
@@ -164,23 +188,67 @@ async function cleanupPrRehearsalStacks(
 	const names = Object.values(stacks)
 	if (names.some((name) => !prRehearsalStackPattern.test(name)))
 		throw new Error('Expected temporary PR rehearsal fleets.')
-	const account = candidateAccount()
+	candidateAccount()
+	// Each cleanup invokes blocking Wrangler commands. Use one process per
+	// fleet while keeping the dependency order inside each cleanup.
+	const started = performance.now()
 	const outcomes = await Promise.allSettled(
 		names.map((workerName) =>
-			cleanupPreviewResources({ ...account, workerName, dryRun: false }),
+			runCandidateCommand([
+				'tools/ci/preview-resources.ts',
+				'cleanup',
+				'--worker-name',
+				workerName,
+			]),
 		),
 	)
 	for (const outcome of outcomes)
 		if (outcome.status === 'rejected') console.error(outcome.reason)
 	if (outcomes.some(({ status }) => status === 'rejected'))
 		throw new Error('Could not clean up temporary PR rehearsal fleets.')
+	console.log(
+		`Cleaned both temporary PR fleets in ${Math.round((performance.now() - started) / 1000)}s.`,
+	)
 }
 
 async function deployGate(input: Parameters<typeof prepareCandidateStack>[0]) {
 	const stack = await prepareCandidateStack(input)
+	const versions = await uploadWorkerVersions(stack.upload)
 	for (const worker of releaseWorkers)
-		await stack.promote(worker, await stack.upload(worker))
+		await stack.promote(worker, versions[worker])
 	return stack
+}
+
+// Only fresh, disposable fleets can bootstrap together. Keep the shared
+// target untouched until the gate has passed, including on rollback drills.
+export async function prepareRehearsalFleets<Gate, Target>(
+	stacks: ReturnType<typeof resolvePrRehearsalStacks>,
+	prepareGate: () => Promise<Gate>,
+	prepareTarget: () => Promise<Target>,
+) {
+	if (
+		prRehearsalStackPattern.test(stacks.target) &&
+		stacks.gate === `${stacks.target}-gate`
+	) {
+		const { remaining, required } =
+			await assertDurableObjectNamespaceHeadroom(candidateAccount())
+		if (remaining >= 2 * required) {
+			// A failed lane must not race cleanup against the other lane.
+			const [gate, target] = await Promise.allSettled([
+				Promise.resolve().then(prepareGate),
+				Promise.resolve().then(prepareTarget),
+			])
+			if (gate.status === 'rejected' && target.status === 'rejected')
+				throw new AggregateError(
+					[gate.reason, target.reason],
+					'Both temporary rehearsal fleets failed.',
+				)
+			if (gate.status === 'rejected') throw gate.reason
+			if (target.status === 'rejected') throw target.reason
+			return { gate: gate.value, target: target.value }
+		}
+	}
+	return { gate: await prepareGate(), target: await prepareTarget() }
 }
 
 async function run(mode: string, root: string) {
@@ -274,24 +342,10 @@ async function run(mode: string, root: string) {
 	if (mode === 'pr') {
 		if (event !== 'pull_request' || !ref)
 			throw new Error('PR rehearsal requires a pull request merge ref.')
-		const probeAppFront = Boolean(
-			git(
-				'diff',
-				'--name-only',
-				`${commit}^1`,
-				commit,
-				'--',
-				'tools/ci/package-app-release.ts',
-				'tools/build-app-front.ts',
-				'packages/worker/src/package-app-front.ts',
-				'packages/worker/src/package-app-http.ts',
-				'packages/worker/src/app-compute-worker.ts',
-				'packages/worker/src/app-compute-binding.ts',
-			),
-		)
+		const { probeAppFront, isolated } = planPrRehearsal(commit)
 		await runPrRehearsal(
 			ref,
-			probeAppFront || hasPrRehearsalMigrationChanges(commit),
+			isolated,
 			async (stacks) => {
 				await rehearse({ stacks, mode, root, tree, commit, id, probeAppFront })
 			},
@@ -331,29 +385,33 @@ async function rehearse({
 	probeAppFront?: boolean
 }) {
 	const isNormalDeploy = mode === 'normal' || mode === 'pr'
-	const gateTarget = await deployGate({
-		stack: stacks.gate,
-		root,
-		tree,
-		commit,
-		migrateRehearsal: isNormalDeploy,
-	})
-	let gate = await seedCandidateProbe({ ...gateTarget, broken: false })
-	if (mode === 'broken-package') {
-		await runPackageProbes(gate)
-		gate = await seedCandidateProbe({ ...gateTarget, broken: true })
-	} else if (isNormalDeploy) {
-		await runPackageProbes(gate)
-		if (probeAppFront) await gateTarget.probePackageAppFront()
-	}
-	const target = await prepareCandidateStack({
-		stack: stacks.target,
-		root,
-		tree,
-		commit,
-		requireExisting: !isNormalDeploy,
-		migrateRehearsal: isNormalDeploy,
-	})
+	const release = { root, tree, commit, migrateRehearsal: isNormalDeploy }
+	const { gate, target } = await prepareRehearsalFleets(
+		stacks,
+		async () => {
+			const gateTarget = await deployGate({ ...release, stack: stacks.gate })
+			const started = performance.now()
+			const probe = await seedCandidateProbe({ ...gateTarget, broken: false })
+			if (mode === 'broken-package') {
+				await runPackageProbes(probe)
+				return seedCandidateProbe({ ...gateTarget, broken: true })
+			}
+			if (isNormalDeploy) {
+				await runPackageProbes(probe)
+				if (probeAppFront) await gateTarget.probePackageAppFront()
+				console.log(
+					`Seeded and probed ${stacks.gate} in ${Math.round((performance.now() - started) / 1000)}s.`,
+				)
+			}
+			return probe
+		},
+		() =>
+			prepareCandidateStack({
+				...release,
+				stack: stacks.target,
+				requireExisting: !isNormalDeploy,
+			}),
+	)
 	const starting = await target.readLive()
 	let live: Awaited<ReturnType<typeof seedCandidateProbe>> | undefined
 	let promoted = 0
@@ -369,6 +427,7 @@ async function rehearse({
 					failedAfter++
 					throw new Error('Injected rehearsal post-promotion failure.')
 				}
+				const started = performance.now()
 				try {
 					const probe =
 						phase === 'before'
@@ -381,6 +440,10 @@ async function rehearse({
 				} catch (error) {
 					if (phase === 'before') failedBefore = true
 					throw error
+				} finally {
+					console.log(
+						`Rehearsal probes ${phase} promotion took ${Math.round((performance.now() - started) / 1000)}s.`,
+					)
 				}
 			},
 			async promote(worker, version) {

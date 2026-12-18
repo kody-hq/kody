@@ -192,6 +192,15 @@ export const featureFlagDefinitions = [
 		},
 	},
 	{
+		key: 'build-providers',
+		defaultEnabled: false,
+		reviewBy: '2027-03-01',
+		removeWhen:
+			'Remove after build providers and sandboxed team commands are generally available.',
+		description:
+			'Owner-approved build providers, static asset uploads and sandboxed host commands for non-personal execution context runs.',
+	},
+	{
 		key: 'publish-offload',
 		removeWhen:
 			'Publish offload ships to everyone; delete the flag and gate sites.',
@@ -253,6 +262,7 @@ export const mcpEventsExtensionFlagKey =
 export const executionContextsFlagKey =
 	'execution-contexts' satisfies FeatureFlagKey
 
+export const buildProvidersFlagKey = 'build-providers' satisfies FeatureFlagKey
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
 
 export const ciOidcExchangeFlagKey = 'ci-oidc-exchange' satisfies FeatureFlagKey
