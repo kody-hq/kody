@@ -23,6 +23,15 @@ PR previews, candidates, and rehearsals require the repository Actions secret
 Artifacts Read and Artifacts Write on the CI account. Do not put the preview
 credential in the production environment or attach the rehearsal job to it.
 
+[Validate](../../.github/workflows/validate.yml) queues one deploy rehearsal at
+a time. The [rehearsal script](../../tools/ci/worker-release-rehearsal.ts) waits
+for the gate probes before preparing the shared target. It uses two temporary PR
+fleets for migration changes, incompatible migration history, package app
+canaries, and changes to the scripts that provision or clean up the fleets. With
+enough Durable Object capacity, both start together on the same runner. Target
+promotion still waits for both gate probes. Check the job log for fleet setup,
+probe, and cleanup times. GitHub shows the wait for the job separately.
+
 Before merging, add one label at a time to a same-repository PR:
 `release-rehearsal:normal:<validate-run-id>`,
 `release-rehearsal:broken-package:<validate-run-id>`, or

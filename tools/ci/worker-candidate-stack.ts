@@ -1,14 +1,8 @@
-import { execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import {
-	closeSync,
-	fstatSync,
-	mkdtempSync,
-	openSync,
-	readSync,
-	rmSync,
-} from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { fstatSync, readSync } from 'node:fs'
+import { mkdtempDisposable, open, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -175,76 +169,64 @@ function redactCandidateStderr(stderr: string, env: NodeJS.ProcessEnv) {
 	for (const value of secretValues) {
 		redacted = redacted.replaceAll(value, '[REDACTED]')
 	}
-	const trimmed = redacted.trim()
-	if (trimmed.length <= maxCandidateStderrChars) return trimmed
-	return `...\n${trimmed.slice(-maxCandidateStderrChars)}`
-}
-
-function formatCandidateDeployDetail(
-	fdTail: string,
-	cause: unknown,
-	env: NodeJS.ProcessEnv,
-) {
-	let raw = fdTail.trim() ? fdTail : ''
-	if (!raw && cause && typeof cause === 'object' && 'stderr' in cause) {
-		const { stderr } = cause as { stderr?: unknown }
-		if (typeof stderr === 'string' && stderr.trim()) {
-			raw = stderr
-		} else if (Buffer.isBuffer(stderr) && stderr.length > 0) {
-			const text = stderr.toString('utf8')
-			if (text.trim()) raw = text
-		}
-	}
-	if (!raw) {
-		raw = cause instanceof Error ? cause.message : String(cause ?? '')
-	}
-	const redacted = redactCandidateStderr(raw, env)
-	if (!redacted) return ''
+	redacted = redacted.trim()
+	if (redacted.length > maxCandidateStderrChars)
+		redacted = `...\n${redacted.slice(-maxCandidateStderrChars)}`
 	const lines = redacted.split(/\r?\n/)
 	if (lines.length <= maxCandidateStderrLines) return redacted
 	return `...\n${lines.slice(-maxCandidateStderrLines).join('\n')}`
 }
 
-export function runCandidateCommand(
+// The two temporary fleets can be provisioning at the same time. Stream
+// diagnostics to separate files so even large migration logs stay bounded.
+export async function runCandidateCommand(
 	args: Array<string>,
-	{ env = process.env, captureOutput = false } = {},
+	{
+		env = process.env,
+		captureOutput = false,
+		command = process.execPath,
+		failurePrefix,
+	}: {
+		env?: NodeJS.ProcessEnv
+		captureOutput?: boolean
+		command?: string
+		failurePrefix?: string
+	} = {},
 ) {
-	const stderrDir = mkdtempSync(path.join(tmpdir(), 'kody-candidate-stderr-'))
-	const stderrFd = openSync(path.join(stderrDir, 'stderr.log'), 'w+')
+	await using directory = await mkdtempDisposable(
+		path.join(tmpdir(), 'kody-candidate-'),
+	)
+	await using stderr = await open(path.join(directory.path, 'stderr.log'), 'w+')
+	const output = path.join(directory.path, 'stdout.log')
+	await using stdout = captureOutput ? await open(output, 'w') : null
+	let cause: Error
 	try {
-		return execFileSync(process.execPath, args, {
+		const child = spawn(command, args, {
 			env,
-			encoding: 'utf8',
-			stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', stderrFd],
+			stdio: ['ignore', stdout?.fd ?? 'ignore', stderr.fd],
 		})
+		const [status, signal] = await once(child, 'close')
+		if (status === 0) return captureOutput ? await readFile(output, 'utf8') : ''
+		cause = Object.assign(
+			new Error(signal ? `signal ${signal}` : `exit ${status}`),
+			{ status, signal },
+		)
 	} catch (error) {
-		const summary = args.slice(0, args[1] === 'd1' ? 5 : 2).join(' ')
-		const failed = error as {
-			status?: number | null
-			signal?: string | null
-		}
-		const detail = redactCandidateStderr(
-			readFdTail(stderrFd, maxCandidateStderrReadBytes),
-			env,
-		)
-		const exitInfo =
-			typeof failed.status === 'number'
-				? `exit ${failed.status}`
-				: failed.signal
-					? `signal ${failed.signal}`
-					: ''
-		if (detail) {
-			throw new Error(
-				`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}:\n${detail}`,
-			)
-		}
-		throw new Error(
-			`Isolated candidate command failed: ${summary}${exitInfo ? ` (${exitInfo})` : ''}.`,
-		)
-	} finally {
-		closeSync(stderrFd)
-		rmSync(stderrDir, { recursive: true, force: true })
+		// Spawn errors can include unredacted arguments in their own properties.
+		const message = error instanceof Error ? error.message : String(error)
+		cause = new Error(redactCandidateStderr(message, env))
 	}
+	const detail = redactCandidateStderr(
+		readFdTail(stderr.fd, maxCandidateStderrReadBytes),
+		env,
+	)
+	const summary = args
+		.slice(0, args[1] === 'd1' ? 5 : args[2] === '--worker-name' ? 4 : 2)
+		.join(' ')
+	const prefix =
+		failurePrefix ?? `Isolated candidate command failed: ${summary}`
+	const message = `${redactCandidateStderr(prefix, env)} (${cause.message})`
+	throw new Error(detail ? `${message}:\n${detail}` : `${message}.`, { cause })
 }
 
 function outputs(stdout: string) {
@@ -359,6 +341,7 @@ export async function prepareCandidateStack(input: {
 	migrateRehearsal?: boolean
 }) {
 	const { stack, root, tree, commit } = input
+	const started = performance.now()
 	assertCandidateStack(stack)
 	if (input.migrateRehearsal && stack === candidateStack)
 		throw new Error('Automatic migrations are only allowed for rehearsals.')
@@ -371,7 +354,7 @@ export async function prepareCandidateStack(input: {
 	const platform = `packages/platform-worker/wrangler-${stack}.generated.json`
 	const bootstrap = `packages/platform-worker/wrangler-${stack}-bootstrap.generated.json`
 	const resources = outputs(
-		runCandidateCommand(
+		await runCandidateCommand(
 			[
 				'tools/ci/preview-resources.ts',
 				'ensure',
@@ -401,7 +384,7 @@ export async function prepareCandidateStack(input: {
 		['runtime', runtime, 'platform'],
 		['platform', platform, 'runtime'],
 	] as const) {
-		runCandidateCommand([
+		await runCandidateCommand([
 			`tools/ci/${worker}-worker-config.ts`,
 			'generate',
 			'--env',
@@ -422,7 +405,7 @@ export async function prepareCandidateStack(input: {
 		])
 	}
 	for (const binding of ['APP_DB', 'AUDIT_DB'])
-		runCandidateCommand([
+		await runCandidateCommand([
 			'wrangler-env.ts',
 			'd1',
 			'migrations',
@@ -474,27 +457,14 @@ export async function prepareCandidateStack(input: {
 		prepared: Awaited<ReturnType<typeof target>>,
 		failurePrefix: string,
 	) {
-		const stderrDir = mkdtempSync(path.join(tmpdir(), 'kody-candidate-stderr-'))
-		const stderrFd = openSync(path.join(stderrDir, 'stderr.log'), 'w+')
-		try {
-			execFileSync(prepared.command, prepared.args, {
-				env: prepared.env,
-				stdio: ['ignore', 'ignore', stderrFd],
-			})
-		} catch (cause) {
-			const fdTail = readFdTail(stderrFd, maxCandidateStderrReadBytes)
-			const detail = formatCandidateDeployDetail(fdTail, cause, prepared.env)
-			throw new Error(
-				detail ? `${failurePrefix}: ${detail}` : `${failurePrefix}.`,
-				{ cause },
-			)
-		} finally {
-			closeSync(stderrFd)
-			rmSync(stderrDir, { recursive: true, force: true })
-		}
+		return runCandidateCommand(prepared.args, {
+			command: prepared.command,
+			env: prepared.env,
+			failurePrefix,
+		})
 	}
 	function deploy(name: string, config: string) {
-		runCandidateCommand([
+		return runCandidateCommand([
 			'wrangler-env.ts',
 			'deploy',
 			'--name',
@@ -510,7 +480,7 @@ export async function prepareCandidateStack(input: {
 	if (!jobsDatabase || !repoBucket)
 		throw new Error('Missing isolated candidate data bindings.')
 	const jobs = outputs(
-		runCandidateCommand(
+		await runCandidateCommand(
 			[
 				'tools/ci/jobs-worker-resources.ts',
 				'ensure',
@@ -530,7 +500,7 @@ export async function prepareCandidateStack(input: {
 	)
 	const jobsConfig = jobs.get('jobs_wrangler_config')
 	if (!jobsConfig) throw new Error('Missing candidate jobs configuration.')
-	runCandidateCommand([
+	await runCandidateCommand([
 		'wrangler-env.ts',
 		'd1',
 		'migrations',
@@ -545,12 +515,18 @@ export async function prepareCandidateStack(input: {
 	const edgeName = `${stack}-api`
 	const edgeConfig = `packages/api-worker/wrangler-${stack}.generated.json`
 	if (mode === 'fresh') {
-		deploy(`${stack}-highlight`, 'packages/highlight-worker/wrangler.jsonc')
-		deploy(`${stack}-push-queue`, 'packages/push-queue-worker/wrangler.jsonc')
+		await deploy(
+			`${stack}-highlight`,
+			'packages/highlight-worker/wrangler.jsonc',
+		)
+		await deploy(
+			`${stack}-push-queue`,
+			'packages/push-queue-worker/wrangler.jsonc',
+		)
 		const jobsBootstrap = jobs.get('jobs_wrangler_bootstrap_config')
 		if (!jobsBootstrap)
 			throw new Error('Missing candidate jobs bootstrap configuration.')
-		deploy(`${stack}-jobs`, jobsBootstrap)
+		await deploy(`${stack}-jobs`, jobsBootstrap)
 		for (const [worker, config] of [
 			['platform', bootstrap],
 			['runtime', runtime],
@@ -558,7 +534,7 @@ export async function prepareCandidateStack(input: {
 			['origin', origin],
 		] as const) {
 			const prepared = await target(worker, config)
-			deployBundle(prepared, `Could not bootstrap candidate ${worker}`)
+			await deployBundle(prepared, `Could not bootstrap candidate ${worker}`)
 		}
 	}
 	const edge = await cloudflareApiRequest<{
@@ -580,7 +556,7 @@ export async function prepareCandidateStack(input: {
 		throw error
 	})
 	if (!edge.result) {
-		deploy(`${stack}-jobs`, jobsConfig)
+		await deploy(`${stack}-jobs`, jobsConfig)
 		const env = {
 			...artifacts.env,
 			CANDIDATE_COOKIE_SECRET: randomBytes(32).toString('hex'),
@@ -588,7 +564,7 @@ export async function prepareCandidateStack(input: {
 			CANDIDATE_APP_ORIGIN: origins.origin,
 		}
 		for (const worker of releaseWorkers)
-			runCandidateCommand(
+			await runCandidateCommand(
 				[
 					'tools/ci/sync-worker-secrets.ts',
 					'--env',
@@ -612,7 +588,7 @@ export async function prepareCandidateStack(input: {
 				],
 				{ env },
 			)
-		runCandidateCommand([
+		await runCandidateCommand([
 			'tools/ci/api-worker-config.ts',
 			'--worker-name',
 			edgeName,
@@ -623,7 +599,7 @@ export async function prepareCandidateStack(input: {
 			'--out-config',
 			edgeConfig,
 		])
-		deploy(edgeName, edgeConfig)
+		await deploy(edgeName, edgeConfig)
 	}
 	const settings = await cloudflareApiRequest<{
 		bindings: Array<{
@@ -670,12 +646,15 @@ export async function prepareCandidateStack(input: {
 			if (!pending[index]) continue
 			const name = candidateWorkerName(stack, worker)
 			console.log(`Applying additive Durable Object migrations to ${name}.`)
-			deployBundle(
+			await deployBundle(
 				targets[worker],
 				`Could not migrate isolated rehearsal Worker ${name}`,
 			)
 		}
 	}
+	console.log(
+		`Prepared ${mode} fleet ${stack} in ${Math.round((performance.now() - started) / 1000)}s.`,
+	)
 	return {
 		...origins,
 		config: origin,

@@ -851,6 +851,7 @@ async function ensurePreviewResources(options: CliOptions) {
 	const queueClient = {
 		accountId: accountId ?? 'dry-run-account',
 		apiToken: apiToken ?? 'dry-run-token',
+		queueNames: queuePlan.queueNames,
 		dryRun: options.dryRun,
 	}
 	// Refuse to provision more Workers when the account is near the Durable
@@ -1164,6 +1165,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 	const queueClient = {
 		accountId: accountId ?? 'dry-run-account',
 		apiToken: apiToken ?? 'dry-run-token',
+		queueNames: queuePlan.queueNames,
 		dryRun: options.dryRun,
 		fetcher: options.fetcher,
 		...retry,
@@ -1196,18 +1198,27 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 	// Independent leftovers (R2 / KV / D1 / Artifacts) run after that chain so
 	// a Worker 504 cannot strand them. Permanent failures are recorded and the
 	// rest of the sweep continues.
-	for (const name of queuePlan.queueNames) {
-		await attempt(
-			`queue consumers ${name}`,
-			async () => {
-				await removePreviewQueueConsumers({
-					...queueClient,
-					name,
-				})
-			},
-			`queue ${name}`,
-		)
+	// List this fleet's queues once per phase, only if cleanup owns a queue.
+	// Refresh after deleting Workers to pick up changes during the teardown.
+	async function cleanQueues(phase: 'consumers' | 'queues') {
+		const remove =
+			phase === 'consumers' ? removePreviewQueueConsumers : deletePreviewQueue
+		let inventory: ReturnType<typeof listCloudflareQueues> | undefined
+		for (const name of queuePlan.queueNames) {
+			const key = `queue ${name}`
+			await attempt(
+				phase === 'consumers' ? `queue consumers ${name}` : key,
+				async () => {
+					const existingQueues = options.dryRun
+						? []
+						: await (inventory ??= listCloudflareQueues(queueClient))
+					await remove({ ...queueClient, name, existingQueues })
+				},
+				key,
+			)
+		}
 	}
+	await cleanQueues('consumers')
 	for (const workerName of workerNames) {
 		await attempt(`worker ${workerName}`, async () => {
 			await deletePreviewWorkerScript({
@@ -1217,14 +1228,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 			})
 		})
 	}
-	for (const name of queuePlan.queueNames) {
-		await attempt(`queue ${name}`, async () => {
-			await deletePreviewQueue({
-				...queueClient,
-				name,
-			})
-		})
-	}
+	await cleanQueues('queues')
 	for (const name of [
 		communityAssetsBucketName,
 		emailBlobsBucketName,

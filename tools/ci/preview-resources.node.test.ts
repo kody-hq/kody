@@ -624,31 +624,57 @@ test('already-missing preview resources are successful and idempotent', async ()
 	)
 })
 
-test('cleanup preserves queue-consumer then worker then queue order', async () => {
+test('cleanup lists each page once per phase and refreshes queue IDs after Workers', async () => {
 	consoleError.mockImplementation(() => {})
 	const events: Array<string> = []
-	using _cloudflare = stubCloudflare(async (input) => {
-		if (String(input).includes('/queues?')) events.push('list-queues')
+	using _cloudflare = stubCloudflare(async (input, init) => {
+		const url = new URL(String(input))
+		if (url.pathname.endsWith('/queues')) {
+			expect(url.searchParams.getAll('name')).toEqual(
+				planPreviewOriginQueues('kody-pr-9').queueNames,
+			)
+			const page = url.searchParams.get('page')
+			events.push(`list ${page}`)
+			const id = events.includes('workers') ? 'refreshed' : 'original'
+			return Response.json({
+				success: true,
+				result:
+					page === '1'
+						? [{ queue_name: 'kody-webhook-dispatch', queue_id: 'unrelated' }]
+						: [{ queue_name: 'kody-pr-9-webhook-dispatch', queue_id: id }],
+				result_info: { total_pages: 2 },
+			})
+		}
+		if (url.pathname.includes('/queues/')) {
+			events.push(`${init?.method} ${url.pathname.split('/queues/')[1]}`)
+			if (url.pathname.endsWith('/consumers'))
+				return Response.json({
+					success: true,
+					result: [{ consumer_id: 'consumer' }],
+				})
+		}
 		return emptyQueueListResponse()
 	})
 	spawnSync.mockImplementation((_command, args) => {
 		const argv = args as Array<string>
-		if (argv[0] === 'delete') events.push(`delete-worker ${argv[1]}`)
-		if (argv[0] === 'r2') events.push(`delete-r2 ${argv[3]}`)
-		if (argv[0] === 'd1' && argv[1] === 'list') events.push('list-d1')
+		if (argv[0] === 'delete' && events.at(-1) !== 'workers')
+			events.push('workers')
+		if (argv[0] === 'r2' && events.at(-1) !== 'r2') events.push('r2')
 		return alreadyMissingWrangler(argv)
 	})
 
 	await cleanup('kody-pr-9')
-	const firstWorker = events.indexOf('delete-worker kody-pr-9-runtime')
-	const firstQueueList = events.indexOf('list-queues')
-	const firstR2 = events.findIndex((event) => event.startsWith('delete-r2 '))
-	expect(firstQueueList).toBeGreaterThanOrEqual(0)
-	expect(firstWorker).toBeGreaterThan(firstQueueList)
-	expect(firstR2).toBeGreaterThan(firstWorker)
-	expect(events.filter((event) => event === 'list-queues').length).toBe(
-		planPreviewOriginQueues('kody-pr-9').queueNames.length * 2,
-	)
+	expect(events).toEqual([
+		'list 1',
+		'list 2',
+		'GET original/consumers',
+		'DELETE original/consumers/consumer',
+		'workers',
+		'list 1',
+		'list 2',
+		'DELETE refreshed',
+		'r2',
+	])
 })
 
 test('non-empty preview R2 buckets are emptied then deleted', async () => {
