@@ -42,8 +42,10 @@ import {
 	type OrgProfileVisibilityChoice,
 } from '../components/org-visibility-fieldset.tsx'
 import { loadOrgSettingsCustomDomains } from '#start/server/org-management'
+import { readBuildProviders } from '#start/server/build-providers'
 import { createPageQuery } from '../page-query.ts'
 import { PageSection } from '../components/page-section.tsx'
+import { OrgSettingsBuildProviders } from './org-settings-build-providers.tsx'
 import { OrgSettingsCustomDomains } from './org-settings-custom-domains.tsx'
 import { OrgSettingsMemberCreation } from './org-settings-member-creation.tsx'
 import { OrgSettingsSessionAnalytics } from './org-settings-session-analytics.tsx'
@@ -71,6 +73,11 @@ const customDomainsQuery = createPageQuery(
 	loadOrgSettingsCustomDomains,
 )
 
+const buildProvidersQuery = createPageQuery(
+	'readBuildProviders',
+	readBuildProviders,
+)
+
 function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 	const { actorKey } = useRouteContext({ from: '__root__' })
 	const domains = customDomainsQuery(actorKey, { slug: data.org.slug })
@@ -88,6 +95,28 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 						domains={result}
 						slug={data.org.slug}
 						queryKey={domains.queryKey}
+					/>
+				)
+			}
+		</PageSection>
+	) : null
+	const providers = buildProvidersQuery(actorKey, { orgSlug: data.org.slug })
+	// canManageDomains is org:write in personal and team orgs. The read itself
+	// returns null unless the viewer owns the org and build-providers is on.
+	const buildProvidersSection = data.canManageDomains ? (
+		<PageSection
+			query={providers}
+			label="Build providers"
+			loadWhenVisible
+			minBlockSize="2rem"
+			placeholder={null}
+		>
+			{(result) =>
+				result && (
+					<OrgSettingsBuildProviders
+						view={result}
+						orgSlug={data.org.slug}
+						queryKey={providers.queryKey}
 					/>
 				)
 			}
@@ -211,6 +240,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 						</p>
 					</AccountManagementPanel>
 					{domainsSection}
+					{buildProvidersSection}
 					<OrgSettingsUsageWarnings
 						key={`usage-warnings:${data.org.slug}`}
 						data={data}
@@ -358,6 +388,7 @@ function OrgSettingsEditor({ data, queryKey }: OrgSettingsProps) {
 						queryKey={queryKey}
 					/>
 					{domainsSection}
+					{buildProvidersSection}
 					<OrgSettingsUsageWarnings
 						key={`usage-warnings:${data.org.slug}`}
 						data={data}

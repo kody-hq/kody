@@ -1,0 +1,184 @@
+import {
+	isAuthorizedOwner,
+	isLivePersonRequest,
+} from '#worker/authorization/authorize.ts'
+import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { McpCallerError } from '#worker/errors/caller-error.ts'
+import {
+	runAppDbBatchWithOrgAudit,
+	type OrgAuditWriter,
+} from '#worker/orgs/org-audit.ts'
+import { getSavedPackageById } from '#worker/package-registry/repo.ts'
+import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
+import { buildProvidersEnabled } from './flag.ts'
+import { loadBuildProvider, type BuildBinding } from './provider-binding.ts'
+
+export const maxBuildProviderPriority = 7
+
+export type BuildProviderBindingView = Omit<BuildBinding, 'approval_id'>
+
+type OwnerInput = { env: Env; request: RequestContext | null | undefined }
+
+/**
+ * Only a signed-in person who owns the org, outside package code, with
+ * build-providers on, may manage builders. Shared by the MCP capabilities and
+ * the website so both enforce the same rule.
+ */
+export async function requireBuildProviderOwner({ env, request }: OwnerInput) {
+	const actor = request?.actor
+	if (
+		!request ||
+		!actor ||
+		getSecretAuthorityScope()?.currentPackageId ||
+		request.credential.profileId ||
+		request.attribution.kind !== 'user' ||
+		!isLivePersonRequest(request) ||
+		!(await isAuthorizedOwner({ env, request }, 'org:write'))
+	)
+		throw new McpCallerError(
+			'Only a signed-in org owner can manage build providers.',
+		)
+	if (!(await buildProvidersEnabled(env.APP_DB, actor.userId, request.org.id)))
+		throw new McpCallerError('Build providers are disabled.')
+	return { orgId: request.org.id, personId: actor.userId, request }
+}
+
+export async function listBuildProviderBindings(db: D1Database, orgId: string) {
+	const rows = await db
+		.prepare(
+			'SELECT priority,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at FROM build_provider_bindings WHERE org_id=? ORDER BY target_package_id,priority',
+		)
+		.bind(orgId)
+		.all<BuildProviderBindingView>()
+	return rows.results
+}
+
+/** The provider id and commit an owner must review before binding. */
+export async function reviewBuildProvider(input: {
+	env: Env
+	baseUrl: string
+	orgId: OwnerId
+	providerPackageId: string
+}) {
+	const { provider, commit, version, canProbe } = await loadBuildProvider(
+		input.env,
+		input.baseUrl,
+		input.orgId,
+		input.providerPackageId,
+	)
+	return { providerId: provider, commit, version, canProbe }
+}
+
+export async function bindBuildProvider(input: {
+	env: Env
+	baseUrl: string
+	audit: OrgAuditWriter
+	orgId: OwnerId
+	personId: string
+	providerPackageId: string
+	providerCommit: string
+	targetPackageId: string
+	priority: number
+	approveExecutableBuilds: true
+}): Promise<BuildProviderBindingView> {
+	const db = input.env.APP_DB
+	const targetId = input.targetPackageId
+	if (
+		targetId &&
+		(targetId === input.providerPackageId ||
+			!(await getSavedPackageById(db, {
+				userId: input.orgId,
+				packageId: targetId,
+			})))
+	)
+		throw new McpCallerError('Choose another app in this org.')
+	const { provider, commit } = await loadBuildProvider(
+		input.env,
+		input.baseUrl,
+		input.orgId,
+		input.providerPackageId,
+	)
+	if (commit !== input.providerCommit)
+		throw new McpCallerError(
+			'Review the currently published provider commit before enabling it.',
+		)
+	// A provider appears once per list. Re-approving it at its own priority is fine.
+	const existing = await db
+		.prepare(
+			'SELECT priority FROM build_provider_bindings WHERE org_id=? AND target_package_id=? AND provider_package_id=? AND priority<>?',
+		)
+		.bind(input.orgId, targetId, input.providerPackageId, input.priority)
+		.first<{ priority: number }>()
+	if (existing)
+		throw new McpCallerError(
+			`This provider is already in the list at priority ${existing.priority}. Bind it at that priority, or remove it first.`,
+		)
+	const row = {
+		priority: input.priority,
+		target_package_id: targetId,
+		provider_id: provider,
+		provider_package_id: input.providerPackageId,
+		provider_commit: commit,
+		approved_by_user_id: input.personId,
+		approved_at: new Date().toISOString(),
+	}
+	await runAppDbBatchWithOrgAudit({
+		appDb: db,
+		audit: input.audit,
+		statements: [
+			db
+				.prepare(
+					`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at,priority)
+ VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`,
+				)
+				.bind(
+					input.orgId,
+					targetId,
+					provider,
+					input.providerPackageId,
+					commit,
+					input.personId,
+					row.approved_at,
+					row.priority,
+				),
+		],
+		event: {
+			orgId: input.orgId,
+			action: 'build_provider.bind',
+			details: {
+				...row,
+				approve_executable_builds: input.approveExecutableBuilds,
+			},
+		},
+	})
+	return row
+}
+
+export async function unbindBuildProvider(input: {
+	db: D1Database
+	audit: OrgAuditWriter
+	orgId: string
+	targetPackageId: string
+	priority: number | null
+}) {
+	const { db, orgId, targetPackageId, priority } = input
+	const { changed } = await runAppDbBatchWithOrgAudit({
+		appDb: db,
+		audit: input.audit,
+		statements: [
+			db
+				.prepare(
+					'DELETE FROM build_provider_bindings WHERE org_id=? AND target_package_id=? AND (? IS NULL OR priority=?)',
+				)
+				.bind(orgId, targetPackageId, priority, priority),
+		],
+		onlyIfChanged: true,
+		event: {
+			orgId,
+			action: 'build_provider.unbind',
+			details: { target_package_id: targetPackageId, priority },
+		},
+	})
+	return { removed: changed }
+}
