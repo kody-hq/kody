@@ -3,6 +3,7 @@ import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { collectArtifactPublishFiles } from './artifact-publish-source.ts'
 import {
+	artifactTreeEntries,
 	isArtifactAncestor,
 	readArtifactBranchHead,
 	readPinnedArtifactCommit,
@@ -369,6 +370,8 @@ test('fails closed on inconsistent or incomplete listings and missing or truncat
 		{ ...page, truncated: true },
 	]) {
 		objects.readTree.mockResolvedValueOnce(bad)
+		if (!bad || 'incomplete' in bad)
+			objects.readTree.mockResolvedValueOnce(bad).mockResolvedValueOnce(bad)
 		await expect(collect()).rejects.toThrow(/incomplete/)
 	}
 	objects.readTree
@@ -381,6 +384,115 @@ test('fails closed on inconsistent or incomplete listings and missing or truncat
 	await expect(collect()).rejects.toThrow(/inconsistent Git blob/)
 	await expect(collect()).rejects.toThrow(/inconsistent Git blob/)
 })
+
+test.each([
+	[false, 'missing_page'],
+	[false, 'incomplete_tree'],
+	[true, 'missing_page'],
+	[true, 'incomplete_tree'],
+] as const)(
+	'recovers a pinned tree page (continuation=%s, reason=%s)',
+	async (continuation, reason) => {
+		const { objects, collect, entries } = fixture([
+			{ path: 'a.ts', data: 'a' },
+			{ path: 'b.ts', data: 'b' },
+		])
+		const readTree = objects.readTree.getMockImplementation()!
+		const cursor = 'next'
+		let failed = false
+		objects.readTree.mockImplementation(async (query) => {
+			if (!query.recursive) return readTree(query)
+			const page = (await readTree({ ...query, cursor: undefined }))!
+			const retryPage = continuation ? query.cursor === cursor : !query.cursor
+			if (retryPage && !failed) {
+				failed = true
+				return reason === 'missing_page' ? null : { ...page, incomplete: true }
+			}
+			if (!continuation) return page
+			return query.cursor
+				? { ...page, entries: [entries[1]!] }
+				: { ...page, entries: [entries[0]!], truncated: true, cursor }
+		})
+		expect((await collect()).files).toEqual({ 'a.ts': 'a', 'b.ts': 'b' })
+		const calls = objects.readTree.mock.calls
+			.map(([query]) => query)
+			.filter((query) => query.recursive)
+		expect(calls).toHaveLength(continuation ? 3 : 2)
+		expect(calls.at(-1)).toEqual(calls.at(-2))
+		expect(calls.at(-1)?.cursor).toBe(continuation ? cursor : undefined)
+		expect(objects.readBlob).toHaveBeenCalledTimes(2)
+	},
+)
+
+test.each(['missing_page', 'incomplete_tree'] as const)(
+	'exhausts %s retries with only safe diagnostics',
+	async (reason) => {
+		const { objects } = fixture([])
+		const directory = 'example/nested'
+		const treeHash = 'example-hash'
+		const cursor = 'example-cursor'
+		const page = {
+			path: directory,
+			treeHash,
+			entries: [],
+			truncated: true,
+			cursor,
+		}
+		objects.readTree
+			.mockResolvedValueOnce(page)
+			.mockResolvedValue(
+				reason === 'missing_page' ? null : { ...page, incomplete: true },
+			)
+		const listing = artifactTreeEntries(objects, commit, {
+			directory,
+			recursive: true,
+		})
+		await expect(listing.next()).rejects.toThrow(
+			new Error(
+				`Artifacts returned an incomplete or inconsistent Git tree. reason=${reason} recursive=true depth=2 continuation=true`,
+			),
+		)
+		expect(objects.readTree).toHaveBeenCalledTimes(4)
+		for (const [request] of objects.readTree.mock.calls.slice(1))
+			expect(request).toEqual({
+				ref: commit.hash,
+				path: directory,
+				recursive: true,
+				maxDepth: 64,
+				limit: 1000,
+				cursor,
+			})
+	},
+)
+
+test('does not retry a missing non-root directory with no expected hash', async () => {
+	const { objects } = fixture([])
+	objects.readTree.mockResolvedValue(null)
+	const listing = artifactTreeEntries(objects, commit, { directory: 'absent' })
+	await expect(listing.next()).resolves.toMatchObject({ done: true })
+	expect(objects.readTree).toHaveBeenCalledTimes(1)
+})
+
+test.each(['path_mismatch', 'tree_hash_mismatch'] as const)(
+	'fails closed without retry on %s',
+	async (reason) => {
+		const { objects, entries } = fixture([{ path: 'a.ts', data: 'a' }])
+		objects.readTree.mockResolvedValue({
+			path: reason === 'path_mismatch' ? 'wrong' : '',
+			treeHash: reason === 'tree_hash_mismatch' ? 'wrong' : commit.treeHash,
+			entries,
+			truncated: false,
+			incomplete: true,
+		})
+		const listing = artifactTreeEntries(objects, commit)
+		await expect(listing.next()).rejects.toThrow(
+			new Error(
+				`Artifacts returned an incomplete or inconsistent Git tree. reason=${reason} recursive=false depth=0 continuation=false`,
+			),
+		)
+		expect(objects.readTree).toHaveBeenCalledTimes(1)
+	},
+)
 
 test('pins the exact commit and walks every merge parent across partial first-parent log pages', async () => {
 	const { objects } = fixture([])
