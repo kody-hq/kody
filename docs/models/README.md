@@ -78,6 +78,10 @@ opt-in.
   of the terminal decision. RunLog preserves the first finish on replay and D1
   advances only at a later finish time. The model assumes the parent eventually
   attaches and the record and job writes can finish.
+- [Settlement wake](./dispatch/SettlementWake.tla) checks a retry alarm or
+  parent arriving while another event writes a queued failure. Both leave an
+  alarm for any remaining work. The model assumes an alarm can be set and the
+  next write can complete.
 - [Late attachment](./dispatch/LateAttachment.tla) lets a parent arrive after
   queue cleanup. The original failure time still orders the job outcome
   correctly until queued history expires.

@@ -33,6 +33,7 @@ import testKeys from '@kody-internal/shared/execution-context-protocol/vectors/t
 import {
 	consoleError,
 	consoleInfo,
+	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -3071,6 +3072,99 @@ test.each([true, false])(
 		})
 	},
 	60_000,
+)
+
+test.each(['retry alarm', 'late attachment'])(
+	'a %s during a queued failure write leaves a durable wake for remaining work',
+	async (overlap) => {
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName('ec_queued_wake_' + overlap),
+		)
+		const userId = ownerIdFromStored('user_requester')
+		const parent = (jobId: string) => {
+			const handle = createRunRecordHandle({
+				env,
+				userId,
+				context: { surface: 'job', jobId },
+			})
+			if (!handle) throw new Error('Missing parent run record')
+			return handle
+		}
+		const first = parent('job-first')
+		const target = overlap === 'retry alarm' ? first : parent('job-late')
+		if (overlap === 'retry alarm') consoleWarn.mockImplementation(() => {})
+		const runId = 'queued_failure_overlap'
+		await runInDurableObject(stub, async (instance, state) => {
+			const sql = state.storage.sql
+			const endedAt = Date.now()
+			sql.exec(
+				'INSERT INTO queued_failures (run_id, message, name, reason, ended_at) VALUES (?, ?, ?, ?, ?)',
+				runId,
+				'Queue expired',
+				'ExecutionContextQueueExpired',
+				'queue_expired',
+				endedAt,
+			)
+			const runtime = instance as unknown as { env: Env }
+			const original = runtime.env
+			const updates: Array<unknown> = []
+			try {
+				runtime.env = {
+					...original,
+					JOBS: {
+						async recordDeferredJobTerminalStatus(input: unknown) {
+							updates.push(input)
+							if (updates.length === 1) {
+								// The original wake is consumed while the job write
+								// is awaiting its response. No other work is due.
+								await state.storage.deleteAlarm()
+								if (overlap === 'retry alarm') {
+									await instance.alarm()
+									throw new Error('Temporary job write failure')
+								}
+								await instance.attachParentRunRecord({
+									runId,
+									parentRunRecord: target,
+								})
+							}
+							return true
+						},
+					} as unknown as Env['JOBS'],
+				}
+				await instance.attachParentRunRecord({ runId, parentRunRecord: first })
+				expect(updates).toHaveLength(1)
+				if (overlap === 'retry alarm') {
+					expect(consoleWarn).toHaveBeenCalledExactlyOnceWith(
+						'execution-context-parent-job-status-update-failed',
+						expect.objectContaining({
+							jobId: 'job-first',
+							runId,
+							error: 'Temporary job write failure',
+						}),
+					)
+				}
+				expect(
+					sql.exec('SELECT run_id FROM queued_failures').toArray(),
+				).toEqual([{ run_id: runId }])
+				expect(await state.storage.getAlarm()).not.toBeNull()
+				await instance.alarm()
+				expect(updates).toHaveLength(2)
+				expect(updates[1]).toMatchObject({
+					jobId: target.context.jobId,
+					lastRunAt: new Date(endedAt).toISOString(),
+					lastRunStatus: 'error',
+				})
+				expect(
+					sql.exec('SELECT run_id FROM queued_failures').toArray(),
+				).toEqual([])
+				expect(
+					sql.exec('SELECT run_id FROM parent_run_records').toArray(),
+				).toEqual([])
+			} finally {
+				runtime.env = original
+			}
+		})
+	},
 )
 
 test('a parent attaching after a reset gets the staged error even without a queue row', async () => {

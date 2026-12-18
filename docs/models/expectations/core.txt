@@ -64,3 +64,6 @@ host-drain ProcessGroup ProcessGroup
 host-drain ProcessGroup ClearOnParentExit Invariant CanEscalate
 host-drain ProcessGroup FreeOnParentExit Invariant CountSurvivor
 host-drain ProcessGroup IgnoreClosedGroup Invariant NoOrphan
+dispatch SettlementWake SettlementWake
+dispatch SettlementWake ConsumeAlarm Invariant Recoverable
+dispatch SettlementWake JoinWithoutWake Invariant Recoverable

@@ -1742,7 +1742,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	#settlingQueueFailures = new Set<string>()
 
 	async #settleQueuedFailure(runId: string) {
-		if (this.#settlingQueueFailures.has(runId)) return
+		if (this.#settlingQueueFailures.has(runId)) {
+			// An alarm can fire or a parent can join after the active write
+			// read its handle. Keep a wake for any work it leaves behind.
+			await this.#ensureAlarm(Date.now() + queuedRetryMs)
+			return
+		}
 		const row = this.ctx.storage.sql
 			.exec<{
 				run_record_json: string | null
