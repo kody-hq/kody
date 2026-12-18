@@ -297,6 +297,11 @@ export async function updateSavedPackage(
 			commit: string
 			attempt: number
 		}
+		/** Match the live source's serving commit (allowing a newer held publish). */
+		expectedServingCommit?: {
+			sourceId: string
+			commit: string
+		}
 		/**
 		 * Audits visibility, internet visible, and listing changes. Required so
 		 * a new settings write path cannot skip the audit; metadata refreshes
@@ -372,6 +377,14 @@ export async function updateSavedPackage(
 				AND s.published_attempt = ? AND s.held_commit IS NULL${andLiveDeletedAtSql('s')}
 		)`
 		: ''
+	const servingCommit = input.expectedServingCommit
+	const expectedServingCommitClause = servingCommit
+		? ` AND EXISTS (
+			SELECT 1 FROM entity_sources s WHERE s.id = saved_packages.source_id
+				AND s.id = ? AND s.user_id = saved_packages.user_id
+				AND s.serving_commit = ?${andLiveDeletedAtSql('s')}
+		)`
+		: ''
 	const bindValues = [
 		...values,
 		input.packageId,
@@ -380,6 +393,7 @@ export async function updateSavedPackage(
 		...(revision
 			? [revision.sourceId, revision.commit, revision.commit, revision.attempt]
 			: []),
+		...(servingCommit ? [servingCommit.sourceId, servingCommit.commit] : []),
 		...(listingId ? [listingId] : []),
 	]
 
@@ -387,7 +401,7 @@ export async function updateSavedPackage(
 		.prepare(
 			`UPDATE saved_packages
 			SET ${assignments.join(', ')}
-			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}${expectedRevisionClause}${listingClause}`,
+			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}${expectedRevisionClause}${expectedServingCommitClause}${listingClause}`,
 		)
 		.bind(...bindValues)
 	// Visibility decides who may open the app, so it moves the org access

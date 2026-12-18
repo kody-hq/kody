@@ -71,6 +71,7 @@ import { cleanupArtifactReposForPackage } from '#worker/repo/artifact-repo-clean
 import {
 	deleteEntitySource,
 	getEntitySourceByIdForUser,
+	readEntitySourceById,
 } from '#worker/repo/entity-sources.ts'
 import {
 	assertWithinEntitlement,
@@ -319,6 +320,25 @@ export async function refreshSavedPackageProjection(input: {
 			ownerId: input.userId,
 			env: input.env,
 			async write() {
+				const existing = await getSavedPackageById(input.env.APP_DB, {
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				if (input.expectedServingCommit) {
+					const liveSource = await readEntitySourceById(
+						input.env.APP_DB,
+						input.sourceId,
+					)
+					if (
+						!existing ||
+						!liveSource ||
+						liveSource.user_id !== input.userId ||
+						liveSource.serving_commit !== input.expectedServingCommit
+					)
+						throw new PackageProjectionSupersededError(
+							'The recovered commit no longer owns the serving package projection.',
+						)
+				}
 				const shouldRebuildArtifacts = input.rebuildArtifacts ?? true
 				const loaded = input.sourceFiles
 					? await loadPackageSourceFromFiles({
@@ -339,11 +359,10 @@ export async function refreshSavedPackageProjection(input: {
 								baseUrl: input.baseUrl,
 								userId: input.userId,
 								sourceId: input.sourceId,
+								...(input.expectedServingCommit && {
+									commit: input.expectedServingCommit,
+								}),
 							})
-				const existing = await getSavedPackageById(input.env.APP_DB, {
-					userId: input.userId,
-					packageId: input.packageId,
-				})
 				const revision = input.expectedServingRevision
 				if (
 					revision &&
@@ -355,14 +374,6 @@ export async function refreshSavedPackageProjection(input: {
 				)
 					throw new PackageProjectionSupersededError(
 						'The restored publish no longer owns the package projection.',
-					)
-				if (
-					input.expectedServingCommit &&
-					(!existing ||
-						loaded.source.serving_commit !== input.expectedServingCommit)
-				)
-					throw new PackageProjectionSupersededError(
-						'The recovered commit no longer owns the serving package projection.',
 					)
 				const loadedFilesForSkills: Record<string, string> | null =
 					input.sourceFiles ??
@@ -438,11 +449,19 @@ export async function refreshSavedPackageProjection(input: {
 								sourceId: input.sourceId,
 							},
 						}),
+						...(input.expectedServingCommit && {
+							expectedServingCommit: {
+								sourceId: input.sourceId,
+								commit: input.expectedServingCommit,
+							},
+						}),
 						audit: null,
 					})
-					if (revision && !changed)
+					if ((revision || input.expectedServingCommit) && !changed)
 						throw new PackageProjectionSupersededError(
-							'The restored publish no longer owns the package projection.',
+							revision
+								? 'The restored publish no longer owns the package projection.'
+								: 'The recovered commit no longer owns the serving package projection.',
 						)
 					// The name leaf is the second half of the package's canonical URL,
 					// so renaming the package moves that URL. Retire the old slug here
