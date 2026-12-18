@@ -4,6 +4,7 @@ import { useLocation, useRouter } from '@tanstack/react-router'
 import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
+import { renderIcon } from '../components/icon.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { routes } from '#universal/routes.ts'
@@ -34,7 +35,12 @@ import {
 	PublishChecksPanel,
 	usePublishCommitChecks,
 } from './account-package-publish-checks.tsx'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
 
 function packageHref(username: string, kodyId: string) {
 	return `/@${encodeURIComponent(username)}/${encodeURIComponent(kodyId)}`
@@ -90,26 +96,37 @@ export function PackageMergeRequestListRoute(props: {
 				currentHref={currentHref}
 			/>
 			<section data-testid="package-merge-requests-list" css={listCss}>
-				<h2 css={sectionHeadingCss}>Open</h2>
-				{openRequests.length === 0 ? (
-					<p data-testid="package-merge-requests-empty" css={mutedTextCss}>
-						There are no open merge requests.
-					</p>
-				) : (
-					openRequests.map((request) => (
-						<MergeRequestListItem
-							key={request.id}
-							request={request}
-							href={withInstallOrg(
-								requestHref(props.username, props.kodyId, request.id),
-								installOrg,
-							)}
-						/>
-					))
-				)}
+				<section aria-labelledby="open-merge-requests" css={openWorkspaceCss}>
+					<h2 id="open-merge-requests" css={sectionHeadingCss}>
+						Open
+					</h2>
+					{openRequests.length === 0 ? (
+						<div
+							data-testid="package-merge-requests-empty"
+							css={emptyWorkspaceCss}
+						>
+							<span css={emptyWorkspaceIconCss}>{renderIcon('check')}</span>
+							<p css={sectionHeadingCss}>You're all caught up!</p>
+							<p css={mutedTextCss}>There are no open merge requests.</p>
+						</div>
+					) : (
+						openRequests.map((request) => (
+							<MergeRequestListItem
+								key={request.id}
+								request={request}
+								href={withInstallOrg(
+									requestHref(props.username, props.kodyId, request.id),
+									installOrg,
+								)}
+							/>
+						))
+					)}
+				</section>
 				{resolvedRequests.length > 0 ? (
-					<>
-						<h2 css={sectionHeadingCss}>Recently resolved</h2>
+					<section aria-labelledby="resolved-merge-requests" css={historyCss}>
+						<h2 id="resolved-merge-requests" css={historyHeadingCss}>
+							Recently resolved
+						</h2>
 						{resolvedRequests.map((request) => (
 							<MergeRequestListItem
 								key={request.id}
@@ -120,7 +137,7 @@ export function PackageMergeRequestListRoute(props: {
 								)}
 							/>
 						))}
-					</>
+					</section>
 				) : null}
 				{props.data.branchesWithoutRequests.length > 0 ? (
 					<div css={pendingBranchesCss}>
@@ -245,7 +262,7 @@ function MergeRequestListItem(props: {
 		<article
 			data-testid="package-merge-request-item"
 			data-status={props.request.status}
-			css={requestItemCss}
+			css={props.request.status === 'open' ? requestItemCss : historyItemCss}
 		>
 			<div css={requestItemTitleCss}>
 				<SiteLink href={props.href}>{props.request.title}</SiteLink>
@@ -694,7 +711,54 @@ function errorMessage(error: unknown, fallback: string) {
 
 const listCss = {
 	display: 'grid',
+	gap: spacing.xl,
+}
+
+const openWorkspaceCss = {
+	display: 'grid',
 	gap: spacing.md,
+	padding: spacing.lg,
+	border: `1px solid ${colors.border}`,
+	borderRadius: radius.md,
+	backgroundColor: colors.primarySoftest,
+}
+
+const emptyWorkspaceCss = {
+	display: 'grid',
+	justifyItems: 'center',
+	gap: spacing.xs,
+	paddingBlock: spacing.lg,
+	textAlign: 'center' as const,
+}
+
+const emptyWorkspaceIconCss = {
+	display: 'grid',
+	placeItems: 'center',
+	padding: spacing.sm,
+	marginBlockEnd: spacing.xs,
+	borderRadius: radius.full,
+	color: colors.primaryText,
+	backgroundColor: colors.primarySoft,
+}
+
+const historyCss = {
+	display: 'grid',
+}
+
+const historyHeadingCss = {
+	margin: 0,
+	marginBlockEnd: spacing.xs,
+	fontSize: typography.fontSize.sm,
+	fontWeight: typography.fontWeight.semibold,
+	color: colors.textMuted,
+}
+
+const historyItemCss = {
+	display: 'grid',
+	gap: spacing.xs,
+	padding: `${spacing.xs} ${spacing.sm}`,
+	borderBlockStart: `1px solid ${colors.border}`,
+	fontSize: typography.fontSize.sm,
 }
 
 const pendingBranchesCss = {
@@ -763,6 +827,7 @@ const requestItemCss = {
 	padding: spacing.sm,
 	border: `1px solid ${colors.border}`,
 	borderRadius: '0.55rem',
+	backgroundColor: colors.surface,
 }
 
 const requestItemTitleCss = {

@@ -100,6 +100,9 @@ export default async function main(input) {
 	await expect(page.getByTestId('package-merge-requests-empty')).toBeVisible({
 		timeout: 15_000,
 	})
+	await expect(page.getByTestId('package-merge-requests-empty')).toContainText(
+		"You're all caught up!",
+	)
 	const installOrgQuery = '?org=example-team'
 	await page.goto(repoHref + installOrgQuery)
 	await expect(mergeRequestsTab).toHaveAttribute(
@@ -300,6 +303,10 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	await page.getByRole('link', { name: 'Back to merge requests' }).click()
 	const requestLink = page.getByRole('link', { name: `Changes from ${branch}` })
 	await expect(requestLink).toBeVisible()
+	const openWorkspace = page.getByRole('region', { name: 'Open', exact: true })
+	await expect(
+		openWorkspace.getByRole('link', { name: `Changes from ${branch}` }),
+	).toBeVisible()
 	await expect(branchForm).toHaveCount(0)
 
 	await test.step('shows merge progress, recovers from an error, and reports success', async () => {
@@ -356,6 +363,17 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		await result.scrollIntoViewIfNeeded()
 		await page.screenshot({ path: testInfo.outputPath('merge-success.png') })
 	})
+
+	await page.goto(listHref)
+	await expect(openWorkspace).toContainText('There are no open merge requests.')
+	await expect(openWorkspace.locator('article')).toHaveCount(0)
+	const history = page.getByRole('region', { name: 'Recently resolved' })
+	await expect(
+		history.getByRole('link', { name: `Changes from ${branch}` }),
+	).toBeVisible()
+	await expect(history.getByText('Merged', { exact: true })).toBeVisible()
+	await page.getByTestId('package-merge-requests-list').scrollIntoViewIfNeeded()
+	await page.screenshot({ path: testInfo.outputPath('merge-request-list.png') })
 
 	const approval = await page.goto(
 		`/@${user.username}/${kodyId}/approve-publish`,
