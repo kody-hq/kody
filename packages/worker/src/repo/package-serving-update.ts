@@ -43,6 +43,7 @@ export type PackageServingUpdate = {
 			packageId: string
 			baseUrl: string
 			actor?: ServingAdvanceActor
+			expectedServingCommit?: string
 	  }
 )
 
@@ -77,15 +78,23 @@ export class PackageServingUpdateQueue {
 
 	private async schedulePendingJobSync(
 		update: Extract<PackageServingUpdate, { kind: 'advance' }>,
+		servingCommit: string,
 	) {
 		if (!this.storage) return
 		try {
+			const existing = await this.storage.get<PendingServingJobSync>(
+				pendingServingJobSyncStorageKey,
+			)
+			const actor =
+				existing && existing.commit === servingCommit
+					? existing.actor
+					: update.actor
 			const scheduledAt = this.now() + servingJobSyncRetryDelaysMs[0]
 			const pending: PendingServingJobSync = {
 				sourceId: update.sourceId,
 				userId: update.userId,
-				commit: update.commit,
-				...(update.actor ? { actor: update.actor } : {}),
+				commit: servingCommit,
+				...(actor ? { actor } : {}),
 				attempts: 0,
 				scheduledAt,
 			}
@@ -116,9 +125,20 @@ export class PackageServingUpdateQueue {
 					return result
 				} catch (error) {
 					if (error instanceof ServingJobSyncFailedError) {
-						await this.schedulePendingJobSync(update)
+						await this.schedulePendingJobSync(update, error.servingCommit)
 					}
 					throw error
+				}
+			}
+			if (update.expectedServingCommit) {
+				const { readEntitySourceById } = await import('./entity-sources.ts')
+				const source = await readEntitySourceById(env.APP_DB, update.sourceId)
+				if (
+					!source ||
+					source.user_id !== update.userId ||
+					source.serving_commit !== update.expectedServingCommit
+				) {
+					return { advanced: false }
 				}
 			}
 			const { syncPublishedPackageJobs } =
@@ -222,7 +242,7 @@ export class PackageServingUpdateQueue {
 					sourceId: recovered.sourceId,
 					userId: recovered.userId,
 					actor: pending.actor,
-					expectedServingRevision: recovered.servingRevision,
+					expectedServingCommit: recovered.servingCommit,
 				},
 				recovered.packageId,
 			)

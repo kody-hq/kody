@@ -88,9 +88,11 @@ export async function advanceServingCommit(
 /** Raised when job rebinding fails after the serving pointer has already moved. */
 export class ServingJobSyncFailedError extends Error {
 	override readonly name = 'ServingJobSyncFailedError'
+	readonly servingCommit: string
 
-	constructor(message: string, options?: ErrorOptions) {
+	constructor(message: string, servingCommit: string, options?: ErrorOptions) {
 		super(message, options)
+		this.servingCommit = servingCommit
 	}
 }
 
@@ -113,7 +115,7 @@ export async function recoverServingCommitJobSync(
 	sourceId: string
 	userId: OwnerId
 	packageId: string
-	servingRevision: { commit: string; attempt: number }
+	servingCommit: string
 } | null> {
 	const source = await readEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
@@ -130,10 +132,7 @@ export async function recoverServingCommitJobSync(
 		sourceId: source.id,
 		userId: input.userId,
 		packageId: source.entity_id,
-		servingRevision: {
-			commit: source.serving_commit,
-			attempt: source.published_attempt ?? 0,
-		},
+		servingCommit: source.serving_commit,
 	}
 }
 
@@ -143,7 +142,7 @@ export async function settleServingCommitProjection(
 		sourceId: string
 		userId: OwnerId
 		actor?: ServingAdvanceActor
-		expectedServingRevision?: { commit: string; attempt: number }
+		expectedServingCommit?: string
 	},
 	packageId: string,
 ) {
@@ -158,7 +157,7 @@ export async function settleServingCommitProjection(
 			actorCredential: input.actor?.credential ?? null,
 			packageId,
 			sourceId: input.sourceId,
-			expectedServingRevision: input.expectedServingRevision,
+			expectedServingCommit: input.expectedServingCommit,
 			rebuildArtifacts: false,
 			audit: null,
 		})
@@ -400,7 +399,7 @@ async function checkJobsOfCommit(input: ServingAdvanceInput) {
  * projection does. A source that has never served is left to that projection.
  */
 async function syncJobsToServingCommit(input: ServingAdvanceInput) {
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	const source = await readEntitySourceById(input.env.APP_DB, input.sourceId)
 	if (
 		!source ||
 		source.user_id !== input.userId ||
@@ -442,7 +441,9 @@ async function syncJobs(
 	}).catch((error: unknown) => {
 		const message = `Failed while rebinding package jobs: ${getErrorMessage(error)}`
 		if (!target.checkOnly) {
-			throw new ServingJobSyncFailedError(message, { cause: error })
+			throw new ServingJobSyncFailedError(message, target.commit, {
+				cause: error,
+			})
 		}
 		throw new Error(message, { cause: error })
 	})

@@ -279,6 +279,8 @@ export async function refreshSavedPackageProjection(input: {
 	sourceId: string
 	/** Fence a rollback refresh to the restored serving revision. */
 	expectedServingRevision?: { commit: string; attempt: number }
+	/** Fence a recovery refresh to the commit that is still serving. */
+	expectedServingCommit?: string
 	rebuildArtifacts?: boolean
 	/**
 	 * When the caller already holds the published file set (one-click install
@@ -353,6 +355,14 @@ export async function refreshSavedPackageProjection(input: {
 				)
 					throw new PackageProjectionSupersededError(
 						'The restored publish no longer owns the package projection.',
+					)
+				if (
+					input.expectedServingCommit &&
+					(!existing ||
+						loaded.source.serving_commit !== input.expectedServingCommit)
+				)
+					throw new PackageProjectionSupersededError(
+						'The recovered commit no longer owns the serving package projection.',
 					)
 				const loadedFilesForSkills: Record<string, string> | null =
 					input.sourceFiles ??
@@ -665,12 +675,15 @@ export async function refreshSavedPackageProjection(input: {
 				// build starts serving (`advanceServingCommit`), never before.
 				const { updatePackageServing } =
 					await import('#worker/repo/package-serving-update.ts')
+				const expectedServingCommit =
+					input.expectedServingCommit ?? revision?.commit
 				await updatePackageServing(input.env, {
 					kind: 'refresh-jobs',
 					userId: input.userId,
 					baseUrl: input.baseUrl,
 					packageId: input.packageId,
 					sourceId: input.sourceId,
+					...(expectedServingCommit ? { expectedServingCommit } : {}),
 					actor: {
 						userId: input.actorUserId,
 						credential: input.actorCredential ?? null,
