@@ -7,7 +7,7 @@ export async function buildOrgHost() {
 		bundle: true,
 		platform: 'browser',
 		conditions: ['workerd', 'worker'],
-		external: ['cloudflare:workers', 'node:buffer'],
+		external: ['cloudflare:workers'],
 		target: 'es2022',
 		format: 'esm',
 		minify: true,
