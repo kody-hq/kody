@@ -45,6 +45,7 @@ function checkSkew(input: {
 				AVAILABLE: String(input.available ?? true),
 			},
 			input: `
+unset KODY_DEV_RUNTIME_BUILD
 git() {
   case "$1 $2" in
     "worktree add") mkdir -p "$4"; printf '%s' "$5" > "$4/sha" ;;
@@ -64,6 +65,7 @@ npm() {
 node() {
   case "$1" in
     tools/check-worker-startup-bundles.ts)
+      [[ "\${KODY_DEV_RUNTIME_BUILD:-}" == 1 ]] || return 3
       echo "build $KODY_APP_COMMIT_SHA"
       if [[ "$CHECK_FAILURE" == true ]]; then
         echo '  ▲ [WARNING] Could not resolve "./optional"' >&2
@@ -84,7 +86,9 @@ node() {
     --input-type=module)
       echo "read production health" >&2
       echo "$DEPLOYED" ;;
-    tools/ci/worker-skew.ts) echo "compare against $(cat "$3/sha")" ;;
+    tools/ci/worker-skew.ts)
+      [[ -z "\${KODY_DEV_RUNTIME_BUILD:-}" ]] || return 3
+      echo "compare against $(cat "$3/sha")" ;;
     *) return 3 ;;
   esac
 }
