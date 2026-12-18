@@ -2,13 +2,13 @@ import type { McpToolNames } from './mcp-tools.ts'
 import { withLanding } from '../secrets/echo-redaction.ts'
 import { createDynamicWorkerCompatibilityOptions } from '../dynamic-worker-compatibility.ts'
 import { createStableDynamicWorkerId } from '../mcp/dynamic-worker-id.ts'
-import {
-	orgHostUsageTailLoaderIdSuffix,
-	type DynamicWorkerUsageTailProps,
-} from '../usage/dynamic-worker-cpu.ts'
+import type { DynamicWorkerUsageTailProps } from '../usage/dynamic-worker-cpu.ts'
 import type { OrgHost } from './worker.ts'
 
 declare const __KODY_ORG_HOST_SOURCE__: string
+
+/** Loader id suffix for per-org `org-host` isolates that carry a CPU tail. */
+const orgHostUsageTailLoaderIdSuffix = '-cpu1'
 
 type UsageTailLoopback = {
 	DynamicWorkerUsageTail?: (options: {

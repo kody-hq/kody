@@ -28,12 +28,6 @@ export const dynamicWorkerUsageTailLoaderIdSuffix = '-cpu1'
 export const packageAppUsageTailLoaderIdSuffix = '-cpus1'
 
 /**
- * Loader id suffix for per-org `org-host` isolates that report
- * `capability_proxy_cpu` into the org's rolling CPU budget.
- */
-export const orgHostUsageTailLoaderIdSuffix = '-cpu1'
-
-/**
  * Diagnostics channel the package-app wrapper publishes on for a sampled
  * request (`{ cold, requestId }`). The tail records only invocations that
  * carry it, so unsampled requests cost one in-isolate check and no write.
