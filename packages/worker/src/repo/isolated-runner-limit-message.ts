@@ -255,12 +255,9 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 	switch (step) {
 		case 'clone':
 			return (
-				'The clone holds every file git tracks at the commit in memory, ' +
-				'and `.kodyignore` applies only after the clone, so large tracked ' +
-				'files (media, build output, vendored dependencies, data files) ' +
-				'are the usual cause. List them with ' +
-				'`git ls-tree -r -l HEAD | sort -k4 -n | tail`, remove the ones ' +
-				'the package does not need from git, and push again.'
+				'List large files with `git ls-tree -r -l HEAD | sort -k4 -n | tail`. ' +
+				'On Kody, add files publish does not need to `.kodyignore` next to package.json and push again. ' +
+				'Git-only remotes transfer the pack before filtering. For those remotes, remove unnecessary files from the Git tip or use Kody’s Artifacts binding.'
 			)
 		case 'staging':
 			return `Kody stages the published source files for the publish steps. ${publishSourceFilesAdvice}`

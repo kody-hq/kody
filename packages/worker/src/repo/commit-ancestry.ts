@@ -6,6 +6,7 @@ import {
 	buildAuthenticatedArtifactsRemote,
 	resolveExistingArtifactSourceRepo,
 } from './artifacts.ts'
+import { isArtifactAncestor, readArtifactObject } from './artifact-objects.ts'
 import { runArtifactsGitWithRetry } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
@@ -105,6 +106,29 @@ export async function checkSourceRepoCommitAncestry(input: {
 			input.env,
 			input.repoId,
 		)
+		if (repo?.objects) {
+			using objects = repo.objects
+			const { ancestor, descendant } = unavailable
+			const unknownCommits: Array<string> = []
+			const commits = new Map<string, ArtifactsCommitMetadata>()
+			for (const oid of new Set([ancestor, descendant])) {
+				const commit = await readArtifactObject(() => objects.readCommit(oid))
+				if (commit?.hash === oid) commits.set(oid, commit)
+				else unknownCommits.push(oid)
+			}
+			if (unknownCommits.length)
+				return { ...unavailable, result: 'unknown_commit', unknownCommits }
+			const isAncestor = await isArtifactAncestor(
+				objects,
+				commits.get(descendant)!,
+				ancestor,
+			)
+			return {
+				...unavailable,
+				result: isAncestor ? 'ancestor' : 'not_ancestor',
+				isAncestor,
+			}
+		}
 		const info = repo
 			? await withDeadline(
 					{ label: 'artifacts.info', timeoutMs: outboundTimeoutMs.artifacts },

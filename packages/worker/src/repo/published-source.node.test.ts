@@ -1,3 +1,4 @@
+import type * as ArtifactFileModule from './artifact-file.ts'
 import type * as PublishedRuntimeArtifactsModule from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -26,7 +27,7 @@ vi.mock('./artifact-source-snapshot.ts', () => ({
 }))
 
 vi.mock('./artifact-file.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./artifact-file.ts')>()),
+	...(await importOriginal<typeof ArtifactFileModule>()),
 	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
 		mockModule.readArtifactTreeAtCommit(...args),
 }))
@@ -172,6 +173,7 @@ test('loadPublishedEntitySource heals a KV miss from the Artifacts git tip', asy
 
 	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledWith({
 		env,
+		publishSourceRoot: '/',
 		repoId: 'repo-1',
 		commit: 'commit-1',
 	})
@@ -260,6 +262,7 @@ test('composed credential verification falls back for a missing Git revision, no
 	await expect(verify()).resolves.toBe(false)
 	expect(mockModule.readArtifactTreeAtCommit).toHaveBeenCalledWith({
 		env,
+		publishSourceRoot: '/',
 		repoId: 'repo-1',
 		commit: 'historical-commit',
 	})

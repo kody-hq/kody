@@ -10,7 +10,6 @@ import {
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import {
 	createIsomorphicGitFs,
-	isGitObjectNotFoundError,
 	isMissingFileError,
 } from './isomorphic-git-fs.ts'
 import { loadIsomorphicGit, type IsomorphicGit } from './isomorphic-git-lazy.ts'
@@ -190,9 +189,9 @@ export async function writeAndPushPublishGitNote(input: {
 	const remoteName = input.remoteName ?? 'source'
 	const onAuth = () => buildArtifactsGitAuth({ token: input.token })
 	const { git, http } = await loadIsomorphicGit()
-	// External publish may release the ephemeral clone's `.git` before checks
-	// to free pack memory. Notes then run on a fresh workspace and must init
-	// plus fetch the published commit before addNote can resolve the oid.
+	// A notes tree names the annotated object by its full oid. Only the
+	// notes ref must be local. Fetching the target would download the whole
+	// published tree, including every ignored blob, into the coordinator.
 	const gitDirExists = await input.filesystem
 		.stat(`${input.dir}/.git`)
 		.then(() => true)
@@ -214,36 +213,6 @@ export async function writeAndPushPublishGitNote(input: {
 			url: input.remote,
 		})
 	}
-	let hasCommit = true
-	try {
-		await git.readCommit({
-			fs,
-			dir: input.dir,
-			oid: input.commitOid,
-		})
-	} catch (error) {
-		if (!isGitObjectNotFoundError(error)) {
-			reportHandledError('publish-git-notes-read-commit', error)
-		}
-		hasCommit = false
-	}
-	if (!hasCommit) {
-		await withDeadline(
-			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
-			() =>
-				git.fetch({
-					fs,
-					http,
-					dir: input.dir,
-					remote: remoteName,
-					url: input.remote,
-					ref: input.commitOid,
-					depth: 1,
-					singleBranch: true,
-					onAuth,
-				}),
-		)
-	}
 	try {
 		const fetched = await withDeadline(
 			{ label: 'git.fetch', timeoutMs: outboundTimeoutMs.git },
@@ -255,6 +224,8 @@ export async function writeAndPushPublishGitNote(input: {
 					remote: remoteName,
 					url: input.remote,
 					ref: kodyPublishGitNotesRef,
+					singleBranch: true,
+					tags: false,
 					onAuth,
 				}),
 		)
@@ -404,6 +375,8 @@ export async function readPublishGitNoteFromArtifactsRepo(input: {
 					dir: workspace.dir,
 					remote: 'origin',
 					ref: kodyPublishGitNotesRef,
+					singleBranch: true,
+					tags: false,
 					onAuth() {
 						return auth
 					},

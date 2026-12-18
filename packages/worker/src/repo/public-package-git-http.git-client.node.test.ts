@@ -383,6 +383,18 @@ async function gittyUploadPackResponse(body: Uint8Array) {
 		.filter((line) => line.startsWith('have '))
 		.map((line) => line.slice('have '.length).trim())
 	const hasDone = lines.includes('done')
+	if (lines.some((line) => line.startsWith('deepen '))) {
+		// Live gitty also appends NAK and a pack on the initial shallow
+		// discovery POST. Reproduce it with Git's actual pack and boundaries.
+		const probe = !hasDone && haves.length === 0
+		const { stdout } = await runGit(
+			['upload-pack', '--stateless-rpc', bareRepo],
+			{
+				input: probe ? Buffer.concat([body, Buffer.from('0009done\n')]) : body,
+			},
+		)
+		return stdout
+	}
 	let common: string | null = null
 	const knownHaves: Array<string> = []
 	for (const have of haves) {
@@ -1106,6 +1118,178 @@ test.skipIf(!gitAvailable)(
 	},
 )
 
+function createGitProxyServer() {
+	return http.createServer(async (req, res) => {
+		try {
+			const chunks: Array<Buffer> = []
+			for await (const chunk of req) chunks.push(chunk as Buffer)
+			const body = Buffer.concat(chunks)
+			if (
+				req.method === 'POST' &&
+				(req.url ?? '').includes('/git-upload-pack')
+			) {
+				const encodingHeader = req.headers['content-encoding']
+				const contentEncoding = Array.isArray(encodingHeader)
+					? encodingHeader.join(',')
+					: (encodingHeader ?? null)
+				clientUploadRequests.push({
+					contentEncoding,
+					bodyBytes: body.byteLength,
+					gzipMagic:
+						body.byteLength >= 2 && body[0] === 0x1f && body[1] === 0x8b,
+				})
+			}
+			const headers = new Headers()
+			for (const [key, value] of Object.entries(req.headers)) {
+				if (value === undefined) continue
+				if (
+					key === 'host' ||
+					key === 'connection' ||
+					key === 'content-length' ||
+					key === 'transfer-encoding'
+				) {
+					continue
+				}
+				if (Array.isArray(value)) {
+					for (const entry of value) headers.append(key, entry)
+				} else {
+					headers.set(key, value)
+				}
+			}
+			const request = new Request(`https://kody.codes${req.url ?? '/'}`, {
+				method: req.method,
+				headers,
+				body:
+					req.method === 'GET' || req.method === 'HEAD'
+						? undefined
+						: new Uint8Array(body),
+			})
+			const response = await handlePublicPackageGitHttpRequest(
+				request,
+				envStub(),
+			)
+			if (!response) {
+				res.writeHead(404)
+				res.end('Not Found')
+				return
+			}
+			const payload = Buffer.from(await response.arrayBuffer())
+			const responseHeaders: Record<string, string> = {}
+			response.headers.forEach((value, key) => {
+				responseHeaders[key] = value
+			})
+			res.writeHead(response.status, responseHeaders)
+			res.end(payload)
+		} catch (error) {
+			res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+			res.end(error instanceof Error ? error.message : 'git proxy failed')
+		}
+	})
+}
+
+test.skipIf(!gitAvailable)(
+	'real git discovers shallow boundaries, deepens both merge parents and unshallows through smart HTTP',
+	async () => {
+		installHandlerMocks()
+		access.canRead = true
+		access.canWrite = false
+		const home = await mkdtemp(path.join(tmpdir(), 'kody-git-shallow-'))
+		const env = gitEnv(home)
+		bareRepo = path.join(home, 'bare.git')
+		const server = createGitProxyServer()
+		using _msw = createMswNodeServer(upstreamHandlers())
+		try {
+			await runGit(['init', '--bare', '-b', 'main', bareRepo], { env })
+			const repository = async (...args: Array<string>) =>
+				(await runGit(['--git-dir', bareRepo, ...args], { env })).stdout
+					.toString()
+					.trim()
+			const makeCommit = async (label: string, ...parents: Array<string>) => {
+				const withInput = async (args: Array<string>, input: string) =>
+					(
+						await runGit(['--git-dir', bareRepo, ...args], { env, input })
+					).stdout
+						.toString()
+						.trim()
+				const blob = await withInput(
+					['hash-object', '-w', '--stdin'],
+					label + '\n',
+				)
+				const tree = await withInput(
+					['mktree'],
+					`100644 blob ${blob}\tfile.txt\n`,
+				)
+				return repository(
+					'commit-tree',
+					tree,
+					'-m',
+					label,
+					...parents.flatMap((parent) => ['-p', parent]),
+				)
+			}
+			const root = await makeCommit('root')
+			const left = await makeCommit('left', root)
+			const right = await makeCommit('right', root)
+			const merge = await makeCommit('merge', left, right)
+			const port = await listen(server)
+			for (const mode of ['gitty', 'compliant'] as const) {
+				upstreamMode = mode
+				for (const [tip, protocol, authenticated] of [
+					[left, '0', false],
+					[merge, '2', true],
+				] as const) {
+					publishedCommit = tip
+					await repository('update-ref', 'refs/heads/main', tip)
+					const dest = path.join(home, mode + protocol)
+					const git = async (...args: Array<string>) =>
+						(
+							await runGit(clientArgs(protocol, ['-C', dest, ...args]), { env })
+						).stdout
+							.toString()
+							.trim()
+					await runGit(
+						clientArgs(protocol, [
+							'clone',
+							'--depth',
+							'1',
+							'--single-branch',
+							'--branch',
+							'main',
+							'--no-tags',
+							cloneUrl(port, authenticated),
+							dest,
+						]),
+						{ env },
+					)
+					expect(await git('rev-list', 'HEAD')).toBe(tip)
+					expect(await git('show', 'HEAD:file.txt')).toBe(
+						tip === merge ? 'merge' : 'left',
+					)
+					expect(await git('rev-parse', '--is-shallow-repository')).toBe('true')
+					if (tip === merge) {
+						await git('fetch', '--deepen=1', 'origin')
+						expect((await git('rev-list', 'HEAD')).split('\n').sort()).toEqual(
+							[merge, left, right].sort(),
+						)
+					}
+					await git('fetch', '--unshallow', 'origin')
+					expect(await git('rev-parse', '--is-shallow-repository')).toBe(
+						'false',
+					)
+					expect(await git('rev-list', '--max-parents=0', 'HEAD')).toBe(root)
+					expect(await git('show', root + ':file.txt')).toBe('root')
+					await git('fsck', '--full')
+				}
+			}
+		} finally {
+			bareRepo = ''
+			await new Promise<void>((resolve) => server.close(() => resolve()))
+			await rm(home, { recursive: true, force: true })
+		}
+	},
+	60_000,
+)
+
 test.skipIf(!gitAvailable)(
 	'real git clone, fetch, and pull work for gitty and compliant upstreams',
 	async () => {
@@ -1116,72 +1300,7 @@ test.skipIf(!gitAvailable)(
 		const bare = path.join(home, 'bare.git')
 		const env = gitEnv(home)
 		bareRepo = bare
-		const server = http.createServer(async (req, res) => {
-			try {
-				const chunks: Array<Buffer> = []
-				for await (const chunk of req) chunks.push(chunk as Buffer)
-				const body = Buffer.concat(chunks)
-				if (
-					req.method === 'POST' &&
-					(req.url ?? '').includes('/git-upload-pack')
-				) {
-					const encodingHeader = req.headers['content-encoding']
-					const contentEncoding = Array.isArray(encodingHeader)
-						? encodingHeader.join(',')
-						: (encodingHeader ?? null)
-					clientUploadRequests.push({
-						contentEncoding,
-						bodyBytes: body.byteLength,
-						gzipMagic:
-							body.byteLength >= 2 && body[0] === 0x1f && body[1] === 0x8b,
-					})
-				}
-				const headers = new Headers()
-				for (const [key, value] of Object.entries(req.headers)) {
-					if (value === undefined) continue
-					if (
-						key === 'host' ||
-						key === 'connection' ||
-						key === 'content-length' ||
-						key === 'transfer-encoding'
-					) {
-						continue
-					}
-					if (Array.isArray(value)) {
-						for (const entry of value) headers.append(key, entry)
-					} else {
-						headers.set(key, value)
-					}
-				}
-				const request = new Request(`https://kody.codes${req.url ?? '/'}`, {
-					method: req.method,
-					headers,
-					body:
-						req.method === 'GET' || req.method === 'HEAD'
-							? undefined
-							: new Uint8Array(body),
-				})
-				const response = await handlePublicPackageGitHttpRequest(
-					request,
-					envStub(),
-				)
-				if (!response) {
-					res.writeHead(404)
-					res.end('Not Found')
-					return
-				}
-				const payload = Buffer.from(await response.arrayBuffer())
-				const responseHeaders: Record<string, string> = {}
-				response.headers.forEach((value, key) => {
-					responseHeaders[key] = value
-				})
-				res.writeHead(response.status, responseHeaders)
-				res.end(payload)
-			} catch (error) {
-				res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-				res.end(error instanceof Error ? error.message : 'git proxy failed')
-			}
-		})
+		const server = createGitProxyServer()
 		using _msw = createMswNodeServer(upstreamHandlers())
 		try {
 			await runGit(['init', '--bare', '-b', 'main', bare], { env })

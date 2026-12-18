@@ -536,6 +536,55 @@ test('packs are chunked under the per-value storage cap and deleted after the pu
 	expect(chunks.size).toBe(0)
 })
 
+test('a 64 MiB push streams from storage and an extra byte is refused before sending', async () => {
+	const block = new Uint8Array(1024 * 1024)
+	const push = (extra: number) =>
+		pushRequest(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					for (let i = 0; i < 64; i++) controller.enqueue(block)
+					if (extra) controller.enqueue(new Uint8Array(extra))
+					controller.close()
+				},
+			}),
+		)
+	let stored = 0
+	let reads = 0
+	let received = 0
+	const queue = new RepoPushQueue({
+		store: {
+			async putChunk(_id, _index, bytes) {
+				stored += bytes.byteLength
+			},
+			async getChunk() {
+				reads++
+				return block
+			},
+			async sync() {},
+			async deleteEntry() {
+				stored = 0
+			},
+		},
+		fetch: async (_url, init) => {
+			expect(stored).toBe(64 * 1024 * 1024)
+			// Only the command prefix may have been read ahead of the fetch.
+			expect(reads).toBeLessThan(4)
+			const reader = new Response(init.body).body!.getReader()
+			for (;;) {
+				const { value, done } = await reader.read()
+				if (done) break
+				received += value.byteLength
+			}
+			return new Response('ok')
+		},
+	})
+	expect((await queue.handle(push(0))).status).toBe(200)
+	expect(stored).toBe(0)
+	expect((await queue.handle(push(1))).status).toBe(413)
+	expect(stored).toBe(0)
+	expect(received).toBe(64 * 1024 * 1024)
+})
+
 test('oversized packs get 413 and a full queue gets a retryable 503', async () => {
 	const { store, chunks } = createMemoryStore()
 	const queue = new RepoPushQueue({

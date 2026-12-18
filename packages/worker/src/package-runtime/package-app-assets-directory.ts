@@ -3,7 +3,7 @@ import { normalizeRepoWorkspacePath } from '#worker/repo/manifest.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
-} from './package-app-client-module-name.ts'
+} from '@kody-internal/shared/package-app-client-module-name.ts'
 
 /**
  * Pure helpers for `package.json#kody.app.assets`: the static directory the

@@ -227,6 +227,7 @@ export type UploadPackRequestSummary = {
 	ackMode: UploadPackAckMode
 	hasDone: boolean
 	hasHaves: boolean
+	shallowDiscovery: boolean
 }
 
 function stripPktNewline(packet: string) {
@@ -243,12 +244,18 @@ export function summarizeUploadPackRequest(
 ): UploadPackRequestSummary {
 	const parsed = splitGitPktLines(body)
 	if (!parsed.ok) {
-		return { ackMode: 'single', hasDone: false, hasHaves: false }
+		return {
+			ackMode: 'single',
+			hasDone: false,
+			hasHaves: false,
+			shallowDiscovery: false,
+		}
 	}
 	let ackMode: UploadPackAckMode = 'single'
 	let hasDone = false
 	let hasHaves = false
 	let sawWant = false
+	let depthRequested = false
 	for (const packet of parsed.packets) {
 		if (packet === null) continue
 		const line = stripPktNewline(packet)
@@ -257,13 +264,27 @@ export function summarizeUploadPackRequest(
 			const capabilities = line.split(' ').slice(2)
 			if (capabilities.includes('multi_ack_detailed')) ackMode = 'detailed'
 			else if (capabilities.includes('multi_ack')) ackMode = 'multi'
+		} else if (/^deepen(?:-since|-not)? /.test(line)) {
+			depthRequested = true
 		} else if (line === 'done') {
 			hasDone = true
 		} else if (line.startsWith('have ')) {
 			hasHaves = true
 		}
 	}
-	return { ackMode, hasDone, hasHaves }
+	return {
+		ackMode,
+		hasDone,
+		hasHaves,
+		// The first stateless RPC ends at the want-list flush. Subsequent
+		// RPCs repeat that list, then send haves or done and need the full reply.
+		shallowDiscovery:
+			sawWant &&
+			depthRequested &&
+			!hasDone &&
+			!hasHaves &&
+			parsed.packets.indexOf(null) === parsed.packets.length - 1,
+	}
 }
 
 const plainAckPattern = /^ACK ([0-9a-fA-F]{40})$/

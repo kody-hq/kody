@@ -112,6 +112,7 @@ async function loadSourceSnapshotFromArtifacts(input: {
 		const files = await readArtifactTreeAtCommit({
 			env: input.env,
 			repoId: input.source.repo_id,
+			publishSourceRoot: input.source.source_root,
 			commit: publishedCommit,
 		})
 		if (files && Object.keys(files).length > 0) {

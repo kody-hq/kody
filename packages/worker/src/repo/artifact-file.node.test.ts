@@ -8,6 +8,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
 	addRemote: vi.fn(),
+	cloneExternalPublishWorkspace: vi.fn(),
 	fetch: vi.fn(),
 	init: vi.fn(),
 	readBlob: vi.fn(),
@@ -20,6 +21,9 @@ const mocks = vi.hoisted(() => ({
 	readArtifactSourceSnapshot: vi.fn(),
 }))
 
+vi.mock('./external-publish-clone.ts', () => ({
+	cloneExternalPublishWorkspace: mocks.cloneExternalPublishWorkspace,
+}))
 vi.mock('./isomorphic-git-lazy.ts', () => ({
 	loadIsomorphicGit: async () => ({
 		git: {
@@ -200,6 +204,38 @@ test('readArtifactTreeAtCommit walks the fetched commit tree', async () => {
 	)
 })
 
+test('publish reads filter the nested root on Git-only and snapshot-only remotes', async () => {
+	mockArtifactRepo()
+	const input = {
+		env: {} as Env,
+		repoId: 'package-1',
+		commit: treeCommit,
+		publishSourceRoot: '/pkg',
+	}
+	const files = {
+		'pkg/.kodyignore': 'art/',
+		'pkg/index.ts': 'ok',
+		'art/other.jpg': 'kept',
+	}
+	const collectFiles = vi.fn(async () => ({ files }))
+	const releaseGitObjects = vi.fn()
+	mocks.cloneExternalPublishWorkspace.mockResolvedValueOnce({
+		collectFiles,
+		releaseGitObjects,
+	})
+	await expect(readArtifactTreeAtCommit(input)).resolves.toEqual(files)
+	expect(mocks.cloneExternalPublishWorkspace).toHaveBeenCalledWith(
+		expect.objectContaining({ branch: 'main', checkoutCommit: treeCommit }),
+	)
+	expect(releaseGitObjects).toHaveBeenCalledBefore(collectFiles)
+	expect(collectFiles).toHaveBeenCalledWith({ sourceRoot: '/pkg' })
+	mocks.isSnapshotOnlyArtifactsRemote.mockReturnValueOnce(true)
+	mocks.readArtifactSourceSnapshot.mockResolvedValueOnce({
+		files: { ...files, 'pkg/art/original.png': 'ignored' },
+	})
+	await expect(readArtifactTreeAtCommit(input)).resolves.toEqual(files)
+})
+
 test('readArtifactTreeAtCommit returns null when a loopback snapshot is missing', async () => {
 	mocks.isSnapshotOnlyArtifactsRemote.mockReturnValue(true)
 	mockArtifactRepo('http://127.0.0.1/package.git')
@@ -208,4 +244,28 @@ test('readArtifactTreeAtCommit returns null when a loopback snapshot is missing'
 
 	mocks.readArtifactSourceSnapshot.mockResolvedValueOnce({ files: {} })
 	await expect(readTree()).resolves.toEqual({})
+})
+
+test('uses native pinned files for offload routing and icon probes without a Git fetch', async () => {
+	const { readFirstArtifactFileAtCommit } = await import('./artifact-file.ts')
+	const objects = {
+		readFile: vi
+			.fn()
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce(new Blob([pngBytes])),
+		[Symbol.dispose]: vi.fn(),
+	}
+	mocks.resolveExistingArtifactSourceRepo.mockResolvedValueOnce({ objects })
+	const file = await readFirstArtifactFileAtCommit({
+		env: {} as Env,
+		repoId: 'package-1',
+		commit: treeCommit,
+		filePaths: ['absent', 'icon.png', 'later'],
+	})
+	expect(file).toEqual({ path: 'icon.png', bytes: pngBytes })
+	expect(objects.readFile.mock.calls).toEqual([
+		[{ ref: treeCommit, path: 'absent' }],
+		[{ ref: treeCommit, path: 'icon.png' }],
+	])
+	expect(objects[Symbol.dispose]).toHaveBeenCalledOnce()
 })
