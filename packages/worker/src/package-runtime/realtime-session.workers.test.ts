@@ -1096,3 +1096,178 @@ test('package realtime builds a team-org app as its runs-as person and refuses w
 		PackageAppRunsAsUnavailableError,
 	)
 })
+
+test('realtime session completes client-initiated and worker-initiated WebSocket close handshakes cleanly on default and named facets', async () => {
+	const binding = createBinding({
+		userId: memberConnect.visitSession.stableUserId,
+		packageId: `package-${crypto.randomUUID()}`,
+	})
+	const disconnectEvents: Array<{
+		facet: string
+		close?: { code: number; reason: string; wasClean: boolean }
+	}> = []
+
+	await runInDurableObject(
+		getStub(binding),
+		async (instance: PackageRealtimeSession) => {
+			const anyInstance = instance as unknown as {
+				resolveRealtimeHookResult: (input: {
+					payload: {
+						event: string
+						facet: string
+						message?: { json?: Record<string, unknown> | null }
+						close?: { code: number; reason: string; wasClean: boolean }
+					}
+				}) => Promise<Array<unknown>>
+				closeRevokedMembers: () => Promise<Set<string>>
+				recordSessionUsage: () => void
+			}
+			anyInstance.closeRevokedMembers = async () => new Set()
+			anyInstance.resolveRealtimeHookResult = async ({ payload }) => {
+				if (payload.event === 'connect') {
+					return [{ type: 'send', data: { ready: true, facet: payload.facet } }]
+				}
+				if (payload.event === 'message') {
+					const parsed = payload.message?.json ?? null
+					if (parsed?.closeByWorker === true) {
+						return [{ type: 'close', code: 1000, reason: 'worker-done' }]
+					}
+					return [
+						{ type: 'send', data: { echo: parsed, facet: payload.facet } },
+					]
+				}
+				if (payload.event === 'disconnect') {
+					disconnectEvents.push({
+						facet: payload.facet,
+						close: payload.close,
+					})
+				}
+				return []
+			}
+			anyInstance.recordSessionUsage = () => undefined
+		},
+	)
+
+	const openAndCollect = async (facet: string) => {
+		const path = facet === 'main' ? '/ws' : `/ws/${facet}`
+		const response = await packageRealtimeSessionRpc(binding).connect(
+			new Request(`https://kentcdodds.kody.run${path}`, {
+				headers: { Upgrade: 'websocket' },
+			}),
+			facet,
+			memberConnect,
+		)
+		expect(response.status).toBe(101)
+		const socket = response.webSocket
+		expect(socket).toBeTruthy()
+		const messages: Array<unknown> = []
+		let onMessageResolve: (() => void) | null = null
+		socket!.addEventListener('message', (event) => {
+			messages.push(JSON.parse(String(event.data)))
+			onMessageResolve?.()
+			onMessageResolve = null
+		})
+		const closePromise = new Promise<{
+			code: number
+			reason: string
+			wasClean: boolean
+		}>((resolve) => {
+			socket!.addEventListener('close', (event) => {
+				resolve({
+					code: event.code,
+					reason: event.reason,
+					wasClean: event.wasClean,
+				})
+			})
+		})
+		socket!.accept()
+		const nextMessage = async (label: string) => {
+			if (messages.length === 0) {
+				await Promise.race([
+					new Promise<void>((resolve) => {
+						onMessageResolve = resolve
+					}),
+					new Promise<never>((_, reject) =>
+						setTimeout(
+							() => reject(new Error(`timed out waiting for ${label}`)),
+							5000,
+						),
+					),
+				])
+			}
+			return messages.shift()
+		}
+		return { socket: socket!, nextMessage, closePromise }
+	}
+
+	for (const facet of ['main', 'watch-sample']) {
+		// Client-initiated close with explicit code and reason.
+		const client = await openAndCollect(facet)
+		expect(await client.nextMessage(`ready (${facet})`)).toEqual({
+			ready: true,
+			facet,
+		})
+		client.socket.send(JSON.stringify({ ping: facet }))
+		expect(await client.nextMessage(`echo (${facet})`)).toEqual({
+			echo: { ping: facet },
+			facet,
+		})
+		client.socket.close(1000, 'done')
+		const clientClose = await Promise.race([
+			client.closePromise,
+			new Promise<never>((_, reject) =>
+				setTimeout(() => reject(new Error('client close timed out')), 2000),
+			),
+		])
+		expect(clientClose).toEqual({
+			code: 1000,
+			reason: 'done',
+			wasClean: true,
+		})
+
+		// Client-initiated close with no code (1005 on server -> empty close frame).
+		const emptyClose = await openAndCollect(facet)
+		expect(await emptyClose.nextMessage(`empty ready (${facet})`)).toEqual({
+			ready: true,
+			facet,
+		})
+		emptyClose.socket.close()
+		const emptyResult = await Promise.race([
+			emptyClose.closePromise,
+			new Promise<never>((_, reject) =>
+				setTimeout(() => reject(new Error('empty close timed out')), 2000),
+			),
+		])
+		expect(emptyResult.wasClean).toBe(true)
+
+		// Worker-initiated close with code 1000.
+		const worker = await openAndCollect(facet)
+		expect(await worker.nextMessage(`worker ready (${facet})`)).toEqual({
+			ready: true,
+			facet,
+		})
+		worker.socket.send(JSON.stringify({ closeByWorker: true }))
+		const workerClose = await Promise.race([
+			worker.closePromise,
+			new Promise<never>((_, reject) =>
+				setTimeout(() => reject(new Error('worker close timed out')), 2000),
+			),
+		])
+		expect(workerClose).toEqual({
+			code: 1000,
+			reason: 'worker-done',
+			wasClean: true,
+		})
+	}
+
+	await expect
+		.poll(() =>
+			disconnectEvents.filter(
+				(entry) =>
+					entry.close?.code === 1000 &&
+					entry.close?.reason === 'done' &&
+					entry.close?.wasClean === true,
+			),
+		)
+		.toHaveLength(2)
+})

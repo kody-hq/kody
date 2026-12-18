@@ -446,11 +446,35 @@ function toPlainHeaders(headers: Headers) {
 // header instead.
 const packageRealtimeConnectHeaderName = 'X-Kody-Realtime-Connect'
 
+function isSendableCloseCode(code: number): boolean {
+	if (!Number.isInteger(code)) return false
+	if (code === 1004 || code === 1005 || code === 1006 || code === 1015) {
+		return false
+	}
+	return (code >= 1000 && code <= 1014) || (code >= 3000 && code <= 4999)
+}
+
 function closeSocket(socket: WebSocket, code: number, reason: string) {
 	try {
 		socket.close(code, reason)
 	} catch {
 		// Ignore sockets that are already closing.
+	}
+}
+
+function echoCloseFrame(socket: WebSocket, code: number, reason: string) {
+	try {
+		if (isSendableCloseCode(code)) {
+			socket.close(code, reason)
+		} else {
+			socket.close()
+		}
+	} catch {
+		try {
+			socket.close()
+		} catch {
+			// Ignore sockets that are already closing or closed.
+		}
 	}
 }
 
@@ -2211,18 +2235,22 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 
 	webSocketClose(
 		ws: WebSocket,
-		_code: number,
+		code: number,
 		reason: string,
 		wasClean: boolean,
 	): void | Promise<void> {
+		this.loadSessionId(ws)
+		echoCloseFrame(ws, code, reason)
 		return this.handleDisconnect(ws, {
-			code: _code,
+			code,
 			reason,
 			wasClean,
 		})
 	}
 
 	webSocketError(ws: WebSocket, error: unknown): void | Promise<void> {
+		this.loadSessionId(ws)
+		closeSocket(ws, 1011, 'error')
 		return this.handleDisconnect(ws, {
 			code: 1011,
 			reason: error instanceof Error ? error.message : String(error ?? 'error'),
