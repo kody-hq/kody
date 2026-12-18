@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempDisposableSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
@@ -533,6 +535,43 @@ test('only same-repo PRs can stamp a tree and deploy rechecks the freeze before 
 	})
 	expect(deploy[wait + 2]?.name).toBe('Resolve tested Worker bundle')
 })
+
+test.each([
+	[0, false],
+	[1, false],
+	[0, true],
+	[2, true],
+] as const)(
+	'lint keeps exit %i and annotations when summary failure is %s',
+	(status, brokenReporter) => {
+		using directory = mkdtempDisposableSync(join(tmpdir(), 'lint-report-'))
+		const summary = join(directory.path, 'summary')
+		const annotation =
+			'::warning file=app.ts,line=1,col=2,title=no-debugger::app.ts:1:2: Unexpected debugger'
+		const lint = jobs.checks!.steps.find((step) => step.name === '🔍 Lint')!
+		const script = [
+			'npm() { echo "$ANNOTATION"; return "$LINT_STATUS"; }',
+			brokenReporter ? 'node() { return 134; }' : '',
+			lint.run,
+		].join('\n')
+		const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
+			encoding: 'utf8',
+			env: {
+				...process.env,
+				ANNOTATION: annotation,
+				LINT_STATUS: String(status),
+				GITHUB_STEP_SUMMARY: summary,
+			},
+		})
+		expect(result.status).toBe(status)
+		expect(result.stdout.split('\n')).toContain(annotation)
+		if (brokenReporter) {
+			expect(result.stdout).toContain('::warning::Could not summarize')
+		} else {
+			expect(readFileSync(summary, 'utf8')).toContain('warning `no-debugger`')
+		}
+	},
+)
 
 test('browser jobs run the full CI checks and keep their diagnostics', () => {
 	for (const [job, script] of [
