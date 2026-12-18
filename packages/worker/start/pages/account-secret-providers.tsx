@@ -91,7 +91,7 @@ export function AccountSecretProvidersPage({
 	const [revokeArmed, setRevokeArmed] = useState<string | null>(null)
 
 	const [message, setMessage] = useState<string | null>(null)
-	const [bindProvider, setBindProvider] = useState('1password')
+	const [bindProvider, setBindProvider] = useState('')
 	const [bindPackageId, setBindPackageId] = useState('')
 	const [bindDoorSecret, setBindDoorSecret] = useState('')
 	const [bindConfig, setBindConfig] = useState('')
@@ -191,6 +191,13 @@ export function AccountSecretProvidersPage({
 	const disabled = status === 'saving'
 
 	const approval = payload.approval
+	const requestedBinding = new URL(
+		currentHref,
+		'https://kody.local',
+	).searchParams.get('binding')
+	const selectedBinding =
+		payload.bindings.find((binding) => binding.id === requestedBinding)?.id ??
+		payload.bindings[0]?.id
 	return (
 		<AccountManagementShell
 			layout="detail"
@@ -200,7 +207,7 @@ export function AccountSecretProvidersPage({
 			<AccountPageHeader
 				entity="secret-providers"
 				title="Secret providers"
-				description="Bind a saved package to a provider id such as 1password, and grant other packages use of canonical item refs. Values never appear here."
+				description="Connect external vaults, create Keys for individual item fields, and manage package grants. Vault values never appear here."
 				currentHref={currentHref}
 			/>
 			{message ? (
@@ -285,7 +292,10 @@ export function AccountSecretProvidersPage({
 					)}
 				</section>
 			) : null}
-			<AccountManagementPanel title="Bindings">
+			<AccountManagementPanel
+				title="Bindings"
+				description="Each provider connection uses an unlock token to access the external vault. The binding's fill placement settings under Credentials are vault-wide defaults for values fetched directly from that vault."
+			>
 				{payload.bindings.length === 0 ? (
 					<p css={pageDescriptionCss}>No providers are bound yet.</p>
 				) : (
@@ -308,7 +318,8 @@ export function AccountSecretProvidersPage({
 							>
 								<strong css={{ color: colors.text }}>{binding.provider}</strong>
 								<p css={pageDescriptionCss}>
-									Package {binding.kodyId}. Door key {binding.doorSecretName}.
+									Package {binding.kodyId}. Unlock token{' '}
+									{binding.doorSecretName}.
 								</p>
 								<Button
 									type="button"
@@ -337,11 +348,20 @@ export function AccountSecretProvidersPage({
 				)}
 			</AccountManagementPanel>
 			{payload.bindings.length ? (
-				<AccountManagementPanel title="Create a vault-backed Key">
+				<AccountManagementPanel
+					id="create-vault-key"
+					title="Create a vault-backed Key"
+				>
 					<p css={pageDescriptionCss}>
-						Choose a binding and enter the vault item ID and field. The saved
-						Key can be mapped by ID; each package also needs a grant for the
-						item field.
+						Choose a binding, enter one vault item ID and field, and list the
+						approved hosts. After creating the Key, open its detail page under
+						Credentials and edit Fill placement in Advanced settings. This
+						changes placement for the Key only, not the vault-wide defaults.
+					</p>
+					<p css={pageDescriptionCss}>
+						The saved Key can be mapped by ID. Each package using it also needs
+						a grant for the specific vault item field, which an owner can allow
+						from the package's approval link.
 					</p>
 					<form
 						css={{ display: 'grid', gap: spacing.md }}
@@ -371,7 +391,12 @@ export function AccountSecretProvidersPage({
 						}}
 					>
 						<Field label="Provider binding">
-							<Select name="binding" required>
+							<Select
+								key={selectedBinding}
+								name="binding"
+								defaultValue={selectedBinding}
+								required
+							>
 								{payload.bindings.map((binding) => (
 									<option key={binding.id} value={binding.id}>
 										{binding.provider}
@@ -479,13 +504,13 @@ export function AccountSecretProvidersPage({
 				/>
 				<ProviderBindingPicker
 					kind="door-secret"
-					label="Door-key secret"
+					label="Unlock token"
 					placeholder="Select a user secret"
 					value={bindDoorSecret}
 					onChange={setBindDoorSecret}
 					disabled={disabled}
 				/>
-				<Field label="Optional config JSON (non-secret, for example a Connect base URL)">
+				<Field label="Optional config JSON (non-secret, for example a provider base URL)">
 					<Input
 						onInput={(event) => {
 							setBindConfig(event.currentTarget.value)

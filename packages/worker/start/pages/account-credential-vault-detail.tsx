@@ -39,6 +39,8 @@ export function renderVaultCredentialDetail(input: {
 }) {
 	const { binding } = input
 	const name = binding.provider ?? binding.providerId
+	const providersHref = orgResourcePath(input.orgSlug, 'secret-providers')
+	const createKeySearch = new URLSearchParams({ binding: binding.id })
 	const localReads =
 		input.localReads?.credentialId === binding.id ? input.localReads : null
 	return (
@@ -47,14 +49,12 @@ export function renderVaultCredentialDetail(input: {
 				<p css={mutedCss}>Custom secret provider · Org</p>
 				<h1 css={pageTitleCss}>{name}</h1>
 				<p css={descriptionCss}>
-					Unlocked by <strong>{binding.doorSecretName}</strong> in{' '}
-					{input.packageName}.
+					Provider connection: The unlock token{' '}
+					<strong>{binding.doorSecretName}</strong> in {input.packageName}{' '}
+					unlocks access to the external vault.
 				</p>
 				<div>
-					<Button
-						href={orgResourcePath(input.orgSlug, 'secret-providers')}
-						variant="secondary"
-					>
+					<Button href={providersHref} variant="secondary">
 						Manage secret providers
 					</Button>
 				</div>
@@ -64,16 +64,32 @@ export function renderVaultCredentialDetail(input: {
 				<div css={fieldCss} id={fillPlacementAnchor}>
 					<span css={fieldLabelCss}>Fill placement</span>
 					<div css={{ display: 'grid', gap: spacing.xs }}>
+						<p css={mutedCss}>
+							<strong>Vault-wide defaults:</strong> Widening fill placement here
+							widens permissions for every value fetched directly from this
+							vault. Only an owner can widen it here; code can only narrow it.
+						</p>
+						<p css={mutedCss}>
+							<strong>Individual vault-backed Keys:</strong> If only one item
+							needs a different placement, such as request body fill, create a
+							Key instead. A Key pins one vault item field to approved hosts and
+							has its own fill placement. Each package also needs a grant for
+							that item field.
+						</p>
+						<div>
+							<Button
+								href={`${providersHref}?${createKeySearch}#create-vault-key`}
+								variant="secondary"
+							>
+								Create a vault-backed Key
+							</Button>
+						</div>
 						<CredentialFillPlacementEditor
 							key={`${binding.id}:placement`}
 							credentialId={binding.id}
 							placement={binding.placement}
 							orgSlug={input.orgSlug}
 						/>
-						<p css={mutedCss}>
-							Applies to every request that uses a value from this vault. Only
-							an owner can widen it here; code can only narrow it.
-						</p>
 					</div>
 				</div>
 			</CredentialSection>
