@@ -93,3 +93,23 @@ mailbox DeliveryPoll DeliveryPoll
 mailbox DeliveryPoll AbortOnly Temporal property Progress
 mailbox DeliveryPoll StopBeforeNavigate Temporal property Progress
 mailbox DeliveryPoll LateFeedback Invariant CurrentOnly
+follow-window PushFailures PushFailures
+follow-window PushFailures AcceptSibling Invariant Complete
+follow-window PushFailures CompleteOnError Invariant Complete
+follow-window PushFailures PermanentBlock Temporal property Progress
+follow-window PushFailures StaleFailure Invariant Owned
+community-reports Relisting Relisting
+community-reports Relisting AllPastDecisions Invariant KeepOld
+community-reports Relisting TakeNewDelist Invariant Own
+community-reports Relisting RestoreOverNew Invariant HonorNew
+follow-window OtherSetting OtherSetting
+follow-window OtherSetting CancelOnPushEdit Invariant StillWanted
+follow-window OtherSetting ReuseOnReturn Invariant NoResurrection
+follow-window OtherSetting ClockInsteadOfRevision Invariant NoResurrection
+newsletter SettingsNotice SettingsNotice
+newsletter SettingsNotice LoseSettings Temporal property Current
+newsletter SettingsNotice WriteBeforeNotice Invariant OneDecision
+newsletter SettingsNotice OnlyCheckQueue Invariant NoStaleNotice
+newsletter OriginalChoice OriginalChoice
+newsletter OriginalChoice RewriteAccount Invariant AccountChoice
+newsletter OriginalChoice IgnoreInherited Invariant SignupChoice

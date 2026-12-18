@@ -127,9 +127,10 @@ type PlatformFeedbackSubmittedEvent = {
 
 Use this outbox topic to sync a newsletter ledger. It fires for confirmed
 `/newsletter` signup, first email verification including guests and admin
-verification (choice or `opted_in: null`), verified email change, and
-`adminMarketingOptInSet` source `admin`. Source `email_link` reports an existing
-choice with `occurred_at` and does not emit.
+verification (choice or `opted_in: null`), verified email change, a verified
+account's newsletter choice in Notifications (including the Tips & news switch),
+and `adminMarketingOptInSet` source `admin`. Source `email_link` reports an
+existing choice with `occurred_at` and does not emit.
 
 The Queue carries the row ID; dispatch loads the current recipient and drops
 deleted recipients. `stable_user_id` is the account or newsletter signup ID.

@@ -23,6 +23,7 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		loadPackageSourceBySourceId: vi.fn(),
 		getCommunityBan: vi.fn(),
 		getCommunityListingByOwnerAndPackage: vi.fn(),
+		countResolvedListingReports: vi.fn(async () => 0),
 		getCommunityListingByOwnerAndKodyId: vi.fn(),
 		getCommunityListingById: vi.fn(),
 		listCommunityListingCandidates: vi.fn(),
@@ -157,6 +158,7 @@ vi.mock('./repo.ts', async (importOriginal) => {
 		...pickMocks(
 			'getCommunityBan',
 			'getCommunityListingByOwnerAndPackage',
+			'countResolvedListingReports',
 			'getCommunityListingByOwnerAndKodyId',
 			'getCommunityListingById',
 			'listCommunityListingCandidates',
@@ -547,6 +549,7 @@ test('a failed publish gives the listing it displaced its page back', async () =
 	mockModule.getCommunityListingByOwnerAndKodyId.mockResolvedValue(
 		sampleListing({ id: 'listing-stranded', packageId: 'package-gone' }),
 	)
+	mockModule.countResolvedListingReports.mockResolvedValueOnce(2)
 	mockModule.updateCommunityListing.mockResolvedValue(true)
 	mockModule.insertCommunityListing.mockRejectedValue(new Error('d1 down'))
 
@@ -559,12 +562,13 @@ test('a failed publish gives the listing it displaced its page back', async () =
 		expect.objectContaining({
 			listingId: 'listing-stranded',
 			status: 'delisted',
+			expectedResolvedReports: 2,
 		}),
 		expect.objectContaining({
 			listingId: 'listing-stranded',
 			status: 'active',
 			requireStatus: 'delisted',
-			requireUnmoderated: true,
+			expectedResolvedReports: 2,
 		}),
 	])
 })

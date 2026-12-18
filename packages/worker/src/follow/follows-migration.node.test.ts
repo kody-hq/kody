@@ -102,6 +102,19 @@ test('follow push revision, generation and successor migrations preserve existin
 	).toEqual({ after_commit: 'b', successor_json: null, delivery_started: 0 })
 })
 
+test('a push edit preserves the publication revision until published delivery changes', () => {
+	const sqlite = migratedPushWindows()
+	const read = () => sqlite.prepare('SELECT published_since FROM follows').get()
+	expect(read()).toEqual({ published_since: null })
+	sqlite.exec(
+		`UPDATE follows SET pushed_enabled = 0, updated_at = '2026-10-15T00:00:00.000Z'`,
+	)
+	expect(read()).toEqual({ published_since: '2026-10-14T23:55:00.000Z' })
+	sqlite.exec(`UPDATE follows SET pushed_enabled = 1, published_enabled = 0,
+		updated_at = '2026-10-15T00:01:00.000Z'`)
+	expect(read()).toEqual({ published_since: null })
+})
+
 function mixedPushWorkers() {
 	const sqlite = migratedPushWindows()
 	const db = createD1FromSqlite(sqlite)

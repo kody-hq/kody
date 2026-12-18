@@ -94,6 +94,7 @@ import {
 	getCommunityListingPresence,
 	getCommunityListingAndArtifactPublicationById,
 	getCommunityListingsByIds as getCommunityListingsByIdsFromDb,
+	countResolvedListingReports,
 	getCommunityListingByOwnerAndKodyId,
 	getCommunityListingByOwnerAndPackage,
 	listCommunityForksByListingAndUser,
@@ -498,7 +499,7 @@ async function releaseContestedCommunityPackageUrl(input: {
 	ownerUserId: string
 	packageId: string
 	kodyId: string
-}): Promise<string | null> {
+}): Promise<{ listingId: string; expectedResolvedReports: number } | null> {
 	const competing = await getCommunityListingByOwnerAndKodyId(
 		input.env.APP_DB,
 		{ ownerUserId: input.ownerUserId, kodyId: input.kodyId },
@@ -518,8 +519,15 @@ async function releaseContestedCommunityPackageUrl(input: {
 		)
 	}
 
-	const released = await updateCommunityListing(input.env.APP_DB, {
+	const release = {
 		listingId: competing.id,
+		expectedResolvedReports: await countResolvedListingReports(
+			input.env.APP_DB,
+			competing.id,
+		),
+	}
+	const released = await updateCommunityListing(input.env.APP_DB, {
+		...release,
 		ownerUserId: input.ownerUserId,
 		status: 'delisted',
 		requireStatus: 'active',
@@ -527,7 +535,7 @@ async function releaseContestedCommunityPackageUrl(input: {
 	})
 	if (!released) return null
 	invalidateCommunityPublicCache()
-	return competing.id
+	return release
 }
 
 /**
@@ -538,18 +546,17 @@ async function releaseContestedCommunityPackageUrl(input: {
 async function restoreReleasedCommunityPackageUrl(input: {
 	env: Env
 	ownerUserId: string
-	listingId: string | null
+	release: Awaited<ReturnType<typeof releaseContestedCommunityPackageUrl>>
 }) {
-	if (!input.listingId) return
+	if (!input.release) return
 	try {
 		// Another request can moderate the listing while it is temporarily
 		// delisted. Check for pending and completed actions in the same write.
 		const restored = await updateCommunityListing(input.env.APP_DB, {
-			listingId: input.listingId,
+			...input.release,
 			ownerUserId: input.ownerUserId,
 			status: 'active',
 			requireStatus: 'delisted',
-			requireUnmoderated: true,
 		})
 		if (restored) invalidateCommunityPublicCache()
 	} catch (restoreError) {
@@ -644,7 +651,7 @@ export async function publishCommunityListing(input: {
 	})
 
 	const listingId = existingListing?.id ?? crypto.randomUUID()
-	const releasedListingId = await releaseContestedCommunityPackageUrl({
+	const release = await releaseContestedCommunityPackageUrl({
 		env: input.env,
 		ownerUserId: input.userId,
 		packageId: input.packageId,
@@ -735,7 +742,7 @@ export async function publishCommunityListing(input: {
 		await restoreReleasedCommunityPackageUrl({
 			env: input.env,
 			ownerUserId: input.userId,
-			listingId: releasedListingId,
+			release,
 		})
 		throw publishError
 	}

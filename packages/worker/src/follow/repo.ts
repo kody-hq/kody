@@ -27,8 +27,10 @@ const resumeGuard = sqlSourcesOf(followState, 'REAUTHORIZE', ['paused'])
 const nextFollowUpdateSql = `MAX(?, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))`
 // A leased push belongs to the captured audience. A published-only setting
 // change carries that audience forward even if delivery is already in flight.
-// Unleased calls (including published events) must still match their read.
-const deliveryOwnershipSql = `((updated_at = COALESCE(?, updated_at) AND ? IS NULL)
+// An in-flight publication survives only edits that left it enabled.
+const deliveryOwnershipSql = `((? IS NULL AND COALESCE(?, updated_at) BETWEEN
+	CASE WHEN ? = 1 THEN COALESCE(published_since, updated_at) ELSE updated_at END
+	AND updated_at)
 	OR EXISTS (
 		SELECT 1 FROM follow_push_pending p JOIN follow_push_recipients r
 			ON r.target_kind = p.target_kind AND r.target_id = p.target_id
@@ -235,6 +237,7 @@ export async function hasActivePushFollow(
 export async function isFollowDeliveryCurrent(
 	db: D1Database,
 	follow: FollowRecord,
+	published: boolean,
 	owner?: string,
 ) {
 	const row = await db
@@ -246,8 +249,9 @@ export async function isFollowDeliveryCurrent(
 		.bind(
 			follow.id,
 			follow.followerOrgId,
-			follow.updatedAt,
 			owner ?? null,
+			follow.updatedAt,
+			published ? 1 : 0,
 			owner ?? null,
 		)
 		.first()
@@ -263,6 +267,7 @@ export async function pauseFollow(
 		>
 		pausedAt: string
 		reason: FollowPauseReason
+		published?: boolean
 		deliveryOwner?: string
 	},
 ): Promise<void> {
@@ -281,8 +286,9 @@ export async function pauseFollow(
 			input.follow.id,
 			input.follow.creatorUserId,
 			input.follow.creatorProfileId,
-			input.follow.updatedAt,
 			input.deliveryOwner ?? null,
+			input.follow.updatedAt,
+			input.published ? 1 : 0,
 			input.deliveryOwner ?? null,
 		)
 		.run()
@@ -445,8 +451,9 @@ export async function insertFollowRecentUpdate(
 			input.createdAt,
 			input.followId,
 			input.followerOrgId,
-			input.followRevision ?? null,
 			input.deliveryOwner ?? null,
+			input.followRevision ?? null,
+			input.detail.event === 'published' ? 1 : 0,
 			input.deliveryOwner ?? null,
 		)
 		.run()
@@ -617,6 +624,7 @@ export async function markFollowDeliverySkip(
 		follow: FollowRecord
 		reason: string
 		skippedAt: string
+		published?: boolean
 		deliveryOwner?: string
 	},
 ): Promise<void> {
@@ -631,8 +639,9 @@ export async function markFollowDeliverySkip(
 			input.reason,
 			input.skippedAt,
 			input.follow.id,
-			input.follow.updatedAt,
 			input.deliveryOwner ?? null,
+			input.follow.updatedAt,
+			input.published ? 1 : 0,
 			input.deliveryOwner ?? null,
 			input.skippedAt,
 		)
@@ -893,7 +902,7 @@ export async function listFollowPushRecipients(
 			r.total_commits_count, r.retained_count, r.outcome
 		FROM follow_push_recipients r JOIN follows f ON f.id = r.follow_id
 		WHERE r.target_kind = ? AND r.target_id = ? AND r.window_started_at = ?
-			AND r.follow_id > ? AND r.outcome IS NOT 'done'
+			AND r.follow_id > ? AND r.outcome IS NOT 'done' AND r.outcome IS NOT 'failed'
 			AND f.status = 'active' AND f.pushed_enabled = 1 AND f.updated_at = r.follow_revision
 		ORDER BY r.follow_id LIMIT ?`,
 		)
@@ -949,6 +958,47 @@ export async function pinFollowPushName(
 		.first<{ delivery_name: string }>()
 	if (!saved) throw new Error('Follow push delivery ownership changed')
 	return saved.delivery_name
+}
+
+// A permanently broken subscriber must not keep every later push in the
+// successor window. Count only failures the current owner actually observed.
+const maxFollowHandlerAttempts = 5
+
+export async function recordFollowPushFailure(
+	db: D1Database,
+	window: FollowPushPending,
+	follow: FollowRecord,
+) {
+	if (!window.deliveryOwner) return false
+	const row = await db
+		.prepare(
+			`UPDATE follow_push_recipients SET delivery_failures = delivery_failures + 1,
+			outcome = CASE WHEN delivery_failures + 1 >= ? THEN 'failed' END
+		WHERE target_kind = ? AND target_id = ? AND window_started_at = ?
+			AND follow_id = ? AND outcome IS NULL AND EXISTS (
+				SELECT 1 FROM follow_push_pending
+				WHERE target_kind = ? AND target_id = ? AND delivery_owner = ?
+			)
+		RETURNING delivery_failures`,
+		)
+		.bind(
+			maxFollowHandlerAttempts,
+			window.targetKind,
+			window.targetId,
+			window.windowStartedAt,
+			follow.id,
+			window.targetKind,
+			window.targetId,
+			window.deliveryOwner,
+		)
+		.first<{ delivery_failures: number }>()
+	if (!row || row.delivery_failures < maxFollowHandlerAttempts) return false
+	console.error('follow-push-handler-exhausted', {
+		followId: follow.id,
+		attempts: row.delivery_failures,
+		windowStartedAt: window.windowStartedAt,
+	})
+	return true
 }
 
 export async function saveFollowPushOutcome(
@@ -1103,6 +1153,7 @@ export async function ensureFollowTables(db: D1Database) {
 			paused_reason TEXT,
 			published_enabled INTEGER NOT NULL DEFAULT 1,
 			pushed_enabled INTEGER NOT NULL DEFAULT 1,
+			published_since TEXT,
 			last_delivery_skip_reason TEXT,
 			last_delivery_skip_at TEXT,
 			created_at TEXT NOT NULL,
@@ -1147,11 +1198,24 @@ export async function ensureFollowTables(db: D1Database) {
 			updated_at TEXT NOT NULL,
 			total_commits_count INTEGER NOT NULL,
 			retained_count INTEGER NOT NULL,
-			outcome TEXT CHECK (outcome IN ('recent', 'zero_credits', 'done')),
+			delivery_failures INTEGER NOT NULL DEFAULT 0,
+			outcome TEXT CHECK (outcome IN ('recent', 'zero_credits', 'done', 'failed')),
 			FOREIGN KEY (target_kind, target_id) REFERENCES follow_push_pending(target_kind, target_id) ON DELETE CASCADE,
 			PRIMARY KEY (target_kind, target_id, window_started_at, follow_id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS follow_push_recipients_follow_idx ON follow_push_recipients(follow_id)`,
+		`CREATE TRIGGER IF NOT EXISTS follow_preserve_published_revision
+AFTER UPDATE OF updated_at ON follows
+WHEN OLD.published_since IS NOT NULL OR OLD.pushed_enabled <> NEW.pushed_enabled
+BEGIN
+	UPDATE follows SET published_since = CASE
+		WHEN OLD.status = 'active' AND NEW.status = 'active'
+			AND OLD.published_enabled = 1 AND NEW.published_enabled = 1
+			AND OLD.pushed_enabled <> NEW.pushed_enabled
+			AND OLD.creator_user_id = NEW.creator_user_id AND OLD.creator_profile_id IS NEW.creator_profile_id
+		THEN COALESCE(OLD.published_since, OLD.updated_at)
+	END WHERE id = NEW.id;
+END`,
 		`CREATE TRIGGER IF NOT EXISTS follow_push_preserve_enabled_audience
 AFTER UPDATE OF published_enabled ON follows
 WHEN OLD.status = 'active' AND NEW.status = 'active'

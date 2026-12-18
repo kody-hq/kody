@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
+	countResolvedListingReports,
 	deleteCommunityListing,
 	getCommunityListingPresence,
 	getCommunityReportById,
@@ -190,13 +191,13 @@ test('a failed publish can restore only an unmoderated listing', async () => {
 		license, pinned_commit, status
 	) VALUES ('listing-1', 'owner-1', 'package-1', 'source-1', 'pkg', 'Pkg',
 		'Description', 'MIT', 'commit-1', 'delisted')`)
-	const restore = () =>
+	const restore = (expectedResolvedReports = 0) =>
 		updateCommunityListing(db, {
 			listingId: 'listing-1',
 			ownerUserId: 'owner-1',
 			status: 'active',
 			requireStatus: 'delisted',
-			requireUnmoderated: true,
+			expectedResolvedReports,
 		})
 	await insertCommunityReport(db, reportRow('report-1', 'reporter-1'))
 	expect(await restore()).toBe(true)
@@ -226,6 +227,21 @@ test('a failed publish can restore only an unmoderated listing', async () => {
 			.prepare("SELECT status FROM community_listings WHERE id = 'listing-1'")
 			.get(),
 	).toEqual({ status: 'delisted' })
+
+	// A later release can restore a listing reactivated after that decision.
+	sqlite.exec("UPDATE community_listings SET status = 'active'")
+	const previous = await countResolvedListingReports(db, 'listing-1')
+	expect(previous).toBe(1)
+	expect(
+		await updateCommunityListing(db, {
+			listingId: 'listing-1',
+			ownerUserId: 'owner-1',
+			expectedResolvedReports: previous,
+			status: 'delisted',
+			requireStatus: 'active',
+		}),
+	).toBe(true)
+	expect(await restore(previous)).toBe(true)
 })
 
 test('a retained tombstone blocks a hard delete until permanent removal allows cleanup to resume', async () => {

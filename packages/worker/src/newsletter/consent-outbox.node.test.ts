@@ -1,6 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { setMarketingOptIn } from '#worker/admin/marketing.ts'
+import {
+	updateNotificationCategory,
+	updateNotificationPreference,
+} from '#worker/app/account-notifications.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -237,6 +241,97 @@ test('a verified account is announced with its sign-up choice, or with none', as
 	sqlite.prepare(`UPDATE users SET email_verified_at = NULL`).run()
 	await recordMarketingVerifiedAccount({ env, stableUserId: accountId, now })
 	expect(outbox()).toEqual([])
+})
+
+test.each([true, false])(
+	'a verified account changing newsletter settings before dispatch announces the saved choice (%s)',
+	async (enabled) => {
+		vi.useFakeTimers({ now, toFake: ['Date'] })
+		onTestFinished(() => {
+			vi.useRealTimers()
+		})
+		const { env, sqlite, outbox, sent } = setup()
+		if (enabled) sqlite.exec('DELETE FROM notification_preferences')
+		await recordMarketingVerifiedAccount({ env, stableUserId: accountId, now })
+		const original = outbox()[0]!
+		const account = { env, userId: accountId, enabled }
+		await updateNotificationPreference({
+			...account,
+			kind: 'connect_agent',
+			channel: 'email',
+		})
+		expect(outbox()).toEqual([original])
+		if (enabled) {
+			await updateNotificationPreference({
+				...account,
+				kind: 'newsletter',
+				channel: 'email',
+			})
+		} else {
+			await updateNotificationCategory({ ...account, categoryId: 'tips' })
+		}
+		expect(outbox()).toHaveLength(2)
+		const replacement = outbox().find((row) => row.id !== original.id)!
+		expect(sent).toEqual(
+			[original, replacement].map(({ id }) => ({
+				kind: 'marketing-consent-outbox',
+				outboxId: id,
+			})),
+		)
+		mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([
+			{ status: 200, body: {} },
+		])
+		// The old opt-in must stay suppressed after the opt-out has been removed.
+		const order = enabled ? [original, replacement] : [replacement, original]
+		for (const row of order) {
+			await deliverMarketingConsentOutboxRow({ env, outboxId: row.id })
+		}
+		expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledOnce()
+		const [event] = mocks.dispatchAdminPackageSubscriptionEvent.mock
+			.calls[0] as [Dispatch]
+		expect(event.getParams()).toMatchObject({
+			event_id: replacement.id,
+			subscriber: { stable_user_id: accountId },
+			consent: {
+				opted_in: enabled,
+				source: 'settings',
+				occurred_at: now.toISOString(),
+			},
+		})
+		expect(outbox()).toEqual([])
+	},
+)
+
+test('settings roll back with a failed consent record and skip stale or unverified changes', async () => {
+	vi.useFakeTimers({ now, toFake: ['Date'] })
+	onTestFinished(() => {
+		vi.useRealTimers()
+	})
+	const { env, sqlite, outbox, sent } = setup()
+	const preference = () =>
+		sqlite.prepare('SELECT enabled FROM notification_preferences').get()
+	const disable = () =>
+		updateNotificationPreference({
+			env,
+			userId: accountId,
+			kind: 'newsletter',
+			channel: 'email',
+			enabled: false,
+		})
+	sqlite.exec(`CREATE TRIGGER fail_settings_event BEFORE INSERT ON marketing_consent_outbox
+		BEGIN SELECT RAISE(ABORT, 'event unavailable'); END`)
+	await expect(disable()).rejects.toThrow('event unavailable')
+	expect(preference()).toEqual({ enabled: 1 })
+	sqlite.exec(`DROP TRIGGER fail_settings_event;
+		UPDATE notification_preferences SET updated_at = '2099-01-01', source = 'settings'`)
+	await disable()
+	expect(preference()).toEqual({ enabled: 1 })
+	sqlite.exec(`UPDATE notification_preferences SET updated_at = '2026-01-01';
+		UPDATE users SET email_verified_at = NULL`)
+	await disable()
+	expect(preference()).toEqual({ enabled: 0 })
+	expect(outbox()).toEqual([])
+	expect(sent).toEqual([])
 })
 
 test('a row whose recipient is gone is dropped without dispatching', async () => {

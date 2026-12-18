@@ -87,6 +87,12 @@ type Recipient = {
 	unsubscribed: boolean
 }
 
+// Confirming on an existing account stores email_link. A later, independent
+// signed link has the same source but its own choice time.
+const inheritedNewsletterChoiceSql = `np.enabled = 1
+	AND np.source IN ('newsletter_page', 'email_link')
+	AND np.updated_at IN (s.confirmed_at, s.updated_at)`
+
 /**
  * Recipients are verified live users plus confirmed public sign-ups
  * (`newsletter_signups`) whose address has no verified account. A sign-up that
@@ -120,9 +126,7 @@ export async function listMarketingRecipients(input: {
 			 LEFT JOIN newsletter_signups s
 				ON s.email = u.email AND s.status = 'confirmed'
 				AND s.source = 'newsletter_page'
-				AND (np.updated_at IS NULL
-					OR (np.enabled = 1 AND np.source IN ('newsletter_page', 'email_link')
-						AND np.updated_at IN (s.confirmed_at, s.updated_at)))
+				AND (np.updated_at IS NULL OR (${inheritedNewsletterChoiceSql}))
 			 WHERE u.deleted_at IS NULL AND u.deleting_at IS NULL
 				AND u.email_verified_at IS NOT NULL
 				AND u.stable_user_id > ?
@@ -241,6 +245,23 @@ export async function setMarketingOptIn(input: {
 		// Advance its ordering timestamp without rewriting confirmation history.
 		const status = input.opted_in ? 'confirmed' : 'unsubscribed'
 		if (input.occurred_at) {
+			if (input.opted_in) {
+				// Check inheritance against the previous signup time before moving
+				// either timestamp. Both updates share the same transaction.
+				statements.push(
+					db
+						.prepare(
+							`UPDATE notification_preferences AS np SET updated_at = ?
+							 FROM users u JOIN newsletter_signups s ON s.email = u.email
+							 WHERE s.stable_id = ? AND s.status = 'confirmed' AND s.source = 'newsletter_page'
+							   AND julianday(s.updated_at) < julianday(?)
+							   AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+							   AND np.user_id = u.stable_user_id AND np.kind = 'newsletter' AND np.channel = 'email'
+							   AND ${inheritedNewsletterChoiceSql} AND julianday(np.updated_at) < julianday(?)`,
+						)
+						.bind(updatedAt, recipient, updatedAt, updatedAt),
+				)
+			}
 			statements.push(
 				db
 					.prepare(
@@ -250,24 +271,6 @@ export async function setMarketingOptIn(input: {
 					)
 					.bind(updatedAt, recipient, status, updatedAt),
 			)
-			if (input.opted_in) {
-				// Keep an already inherited opt-in in step with an accepted repeat.
-				// Never turn an account opt-out back on via the public sign-up id.
-				statements.push(
-					db
-						.prepare(
-							`UPDATE notification_preferences SET updated_at = ?
-							 WHERE changes() = 1 AND kind = 'newsletter' AND channel = 'email' AND enabled = 1
-							   AND source IN ('newsletter_page', 'email_link') AND julianday(updated_at) < julianday(?)
-							   AND user_id IN (
-							     SELECT u.stable_user_id FROM users u JOIN newsletter_signups s ON s.email = u.email
-							     WHERE s.stable_id = ? AND s.source = 'newsletter_page'
-							       AND u.email_verified_at IS NOT NULL AND u.deleted_at IS NULL AND u.deleting_at IS NULL
-							   )`,
-						)
-						.bind(updatedAt, updatedAt, recipient),
-				)
-			}
 		}
 		statements.push(
 			db

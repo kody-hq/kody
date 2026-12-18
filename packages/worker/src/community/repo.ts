@@ -377,6 +377,22 @@ export async function insertCommunityListing(
 	}
 }
 
+/** Closed reports are retained with the listing. Count them before releasing
+ * its URL so an earlier decision cannot be mistaken for a later delist. */
+export async function countResolvedListingReports(
+	db: D1Database,
+	listingId: string,
+) {
+	const row = await db
+		.prepare(
+			"SELECT COUNT(*) AS total FROM community_reports WHERE listing_id = ? AND status = 'resolved'",
+		)
+		.bind(listingId)
+		.first<{ total: number }>()
+	if (!row) throw new Error('Could not read community listing report history.')
+	return row.total
+}
+
 export async function updateCommunityListing(
 	db: D1Database,
 	input: {
@@ -399,7 +415,7 @@ export async function updateCommunityListing(
 		/** Only update while the listing is still pinned to this commit. */
 		requirePinnedCommit?: string
 		/** A failed URL handoff must not undo an administrator's decision. */
-		requireUnmoderated?: boolean
+		expectedResolvedReports?: number
 	},
 	commit?: (statement: D1PreparedStatement) => Promise<boolean>,
 ): Promise<boolean> {
@@ -441,16 +457,22 @@ export async function updateCommunityListing(
 	const statusClause =
 		(input.requireStatus != null ? ' AND status = ?' : '') +
 		(input.requirePinnedCommit != null ? ' AND pinned_commit = ?' : '') +
-		(input.requireUnmoderated
+		(input.expectedResolvedReports != null
 			? ` AND NOT EXISTS (
 			SELECT 1 FROM community_reports AS report
 			WHERE report.listing_id = community_listings.id
-				AND (report.pending_action IS NOT NULL OR report.status = 'resolved')
-		)`
+				AND report.pending_action IS NOT NULL
+		) AND (
+			SELECT COUNT(*) FROM community_reports AS report
+			WHERE report.listing_id = community_listings.id AND report.status = 'resolved'
+		) = ?`
 			: '')
 	const statusBindings = [
 		...(input.requireStatus != null ? [input.requireStatus] : []),
 		...(input.requirePinnedCommit != null ? [input.requirePinnedCommit] : []),
+		...(input.expectedResolvedReports != null
+			? [input.expectedResolvedReports]
+			: []),
 	]
 
 	const statement = db

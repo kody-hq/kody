@@ -7,6 +7,7 @@ import {
 	hasAppDb,
 	hasActivePushFollow,
 	listFollowPushRecipients,
+	recordFollowPushFailure,
 	saveFollowPushOutcome,
 	settleFollowPushWindow,
 	upsertFollowPushPending,
@@ -144,7 +145,10 @@ export async function flushPendingWindow(input: {
 					now,
 					pushed,
 				})
-				if (result === 'retry') complete = false
+				if (result === 'handler_failed') {
+					if (!(await recordFollowPushFailure(db, pushed, follow)))
+						complete = false
+				} else if (result === 'retry') complete = false
 				else await saveFollowPushOutcome(db, pushed, follow, 'done')
 			}
 			if (page.length < pageSize) return complete

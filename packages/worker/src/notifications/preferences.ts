@@ -152,6 +152,8 @@ export type NotificationPreferenceChange = {
 	enabled: boolean
 }
 
+type EnqueueConsentChange = (outboxId: string, now: Date) => Promise<void>
+
 const replacePreferenceSql = `DO UPDATE SET
 	enabled = excluded.enabled,
 	source = excluded.source,
@@ -205,6 +207,7 @@ export async function setNotificationPreferences(
 		changes: ReadonlyArray<NotificationPreferenceChange>
 		source: NotificationPreferenceSource
 		now?: Date
+		enqueueConsentChange?: EnqueueConsentChange
 	},
 ): Promise<number> {
 	for (const change of input.changes) {
@@ -215,7 +218,8 @@ export async function setNotificationPreferences(
 		}
 	}
 	if (input.changes.length === 0) return 0
-	const updatedAt = (input.now ?? new Date()).toISOString()
+	const now = input.now ?? new Date()
+	const updatedAt = now.toISOString()
 	const statements = input.changes.map((change) => {
 		const conflict =
 			change.kind === 'newsletter' && change.channel === 'email'
@@ -236,17 +240,37 @@ export async function setNotificationPreferences(
 				updatedAt,
 			)
 	})
-	if (
-		input.changes.some(
-			({ kind, channel, enabled }) =>
-				kind === 'newsletter' && channel === 'email' && !enabled,
-		)
-	) {
+	const newsletter = input.changes.findLast(
+		({ kind, channel }) => kind === 'newsletter' && channel === 'email',
+	)
+	if (newsletter && !newsletter.enabled) {
 		statements.push(
 			mirrorNewsletterOptOut(db, { userId: input.userId, updatedAt }),
 		)
 	}
+	// A settings choice can supersede a queued verification announcement.
+	// Record its replacement in this batch only if the choice won the write.
+	const outboxId =
+		newsletter && input.source === 'settings' ? crypto.randomUUID() : null
+	if (outboxId) {
+		statements.push(
+			db
+				.prepare(
+					`INSERT INTO marketing_consent_outbox (id, recipient_id, opted_in, source, occurred_at, created_at)
+					 SELECT ?, u.stable_user_id, np.enabled, np.source, np.updated_at, ?
+					 FROM users u JOIN notification_preferences np ON np.user_id = u.stable_user_id
+					 WHERE u.stable_user_id = ? AND u.deleted_at IS NULL AND u.deleting_at IS NULL
+					   AND u.email_verified_at IS NOT NULL
+					   AND np.kind = 'newsletter' AND np.channel = 'email'
+					   AND np.source = 'settings' AND np.updated_at = ?`,
+				)
+				.bind(outboxId, updatedAt, input.userId, updatedAt),
+		)
+	}
 	const results = await db.batch(statements)
+	if (outboxId && results.at(-1)?.meta.changes === 1) {
+		await input.enqueueConsentChange?.(outboxId, now)
+	}
 	// Count changed preference cells only, even when a signup was mirrored.
 	return results
 		.slice(0, input.changes.length)
@@ -261,6 +285,7 @@ export async function setNotificationCategory(
 		categoryId: NotificationCategoryId
 		enabled: boolean
 		now?: Date
+		enqueueConsentChange?: EnqueueConsentChange
 	},
 ) {
 	await setNotificationPreferences(db, {
@@ -271,6 +296,7 @@ export async function setNotificationCategory(
 		})),
 		source: 'settings',
 		now: input.now,
+		enqueueConsentChange: input.enqueueConsentChange,
 	})
 }
 

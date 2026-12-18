@@ -30,11 +30,29 @@ CREATE TABLE follow_push_recipients (
 	updated_at TEXT NOT NULL,
 	total_commits_count INTEGER NOT NULL,
 	retained_count INTEGER NOT NULL,
-	outcome TEXT CHECK (outcome IN ('recent', 'zero_credits', 'done')),
+	delivery_failures INTEGER NOT NULL DEFAULT 0,
+	outcome TEXT CHECK (outcome IN ('recent', 'zero_credits', 'done', 'failed')),
 	FOREIGN KEY (target_kind, target_id) REFERENCES follow_push_pending(target_kind, target_id) ON DELETE CASCADE,
 	PRIMARY KEY (target_kind, target_id, window_started_at, follow_id)
 );
 CREATE INDEX follow_push_recipients_follow_idx ON follow_push_recipients(follow_id);
+
+-- Keep the first revision in an uninterrupted series of push-only edits.
+-- A publication may have read any revision in that interval. A pause,
+-- retarget or change to published delivery ends the interval.
+ALTER TABLE follows ADD COLUMN published_since TEXT;
+CREATE TRIGGER follow_preserve_published_revision
+AFTER UPDATE OF updated_at ON follows
+WHEN OLD.published_since IS NOT NULL OR OLD.pushed_enabled <> NEW.pushed_enabled
+BEGIN
+	UPDATE follows SET published_since = CASE
+		WHEN OLD.status = 'active' AND NEW.status = 'active'
+			AND OLD.published_enabled = 1 AND NEW.published_enabled = 1
+			AND OLD.pushed_enabled <> NEW.pushed_enabled
+			AND OLD.creator_user_id = NEW.creator_user_id AND OLD.creator_profile_id IS NEW.creator_profile_id
+		THEN COALESCE(OLD.published_since, OLD.updated_at)
+	END WHERE id = NEW.id;
+END;
 
 -- Changing only published delivery preserves both push windows, including
 -- a push already being handled. Never reattach a paused or retargeted revision.

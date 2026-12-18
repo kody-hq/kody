@@ -590,7 +590,10 @@ window (`push.commits_truncated` when `total_commits_count` is larger). Once
 delivery starts, later pushes collect in a second window until the first
 finishes. A new or resumed follow only receives pushes collected while its
 current subscription was active. An interrupted delivery can repeat, so
-deduplicate by `event_id`.
+deduplicate by `event_id`. Incomplete subscription discovery and handler
+failures retry with the same delivery keys. After five failed attempts for one
+follow, Kody logs the failure and advances that window so later pushes can reach
+other subscribers. Failed handlers never create a Recent update.
 
 Package follows also need `package:read` on the package; repo follows need
 org-wide `package:read` in the owner org (package grants and preset names do not

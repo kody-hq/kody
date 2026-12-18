@@ -367,6 +367,74 @@ test.each([1, 2])(
 	},
 )
 
+function changeEvents(
+	db: D1Database,
+	publishedEnabled: boolean,
+	pushedEnabled: boolean,
+) {
+	return setFollowEvents(db, {
+		id: 'follow-a',
+		publishedEnabled,
+		pushedEnabled,
+		updatedAt: now.toISOString(),
+	})
+}
+
+test.each(['recent', 'handled', 'zero_credits'])(
+	'changing only pushes preserves a publication during discovery (%s)',
+	async (result) => {
+		const db = await seed()
+		const invoke = vi.fn(async () => ({
+			status: result === 'zero_credits' ? 429 : 200,
+			body: {},
+		}))
+		await deliverPublished(
+			db,
+			hooks({
+				loadSubscriptions: async () => {
+					await changeEvents(db, true, false)
+					await changeEvents(db, true, true)
+					return result === 'recent' ? [] : [subscriber]
+				},
+				invoke,
+			}),
+		)
+		expect(invoke).toHaveBeenCalledTimes(result === 'recent' ? 0 : 1)
+		expect(
+			await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		).toHaveLength(result === 'recent' ? 1 : 0)
+		expect(await getFollowForOrg(db, record('follow-a', orgA))).toMatchObject({
+			lastDeliverySkipReason: result === 'zero_credits' ? 'zero_credits' : null,
+		})
+	},
+)
+
+test.each(['pause', 'retarget', 'disable'])(
+	'a %s between push edits invalidates an in-flight publication',
+	async (change) => {
+		const db = await seed()
+		await changeEvents(db, true, false)
+		const follow = (await getFollowForOrg(db, record('follow-a', orgA)))!
+		const deliveryHooks = hooks({
+			loadSubscriptions: async () => {
+				await changeEvents(db, true, true)
+				if (change === 'pause') {
+					await pauseAndResume(db, (await getFollowForOrg(db, follow))!)
+				} else if (change === 'retarget') {
+					await retargetFollowCreator(db, { ...follow, creatorUserId: 'other' })
+				} else {
+					await changeEvents(db, false, true)
+					await changeEvents(db, true, true)
+				}
+				await changeEvents(db, true, false)
+				return [subscriber]
+			},
+		})
+		await deliverPublished(db, deliveryHooks, [follow])
+		expect(deliveryHooks.invoke).not.toHaveBeenCalled()
+	},
+)
+
 test('a Recent write finishing after a pause and resume belongs to the old follow', async () => {
 	const db = await seed()
 	await deliverPublished(
@@ -958,6 +1026,82 @@ test.each([200, 429])(
 		).toHaveLength(1)
 	},
 )
+
+test.each(['throw', 'incomplete discovery', 'response'] as const)(
+	'a push retries %s with a stable key and does not revisit completed recipients',
+	async (failure) => {
+		const { db, pending, run, subscriptions } = await seedExpiringPush()
+		silenceExpectedConsoleErrors([
+			'follow-subscription-invoke-failed',
+			'follow-subscription-discovery-incomplete',
+		])
+		let initial = true
+		subscriptions.mockImplementation(async ({ userId }) => ({
+			subscriptions: userId === orgA ? [subscriber] : [],
+			discoveryErrors:
+				userId === orgA && initial && failure === 'incomplete discovery'
+					? [new Error('manifest temporarily unavailable')]
+					: [],
+		}))
+		const invoke = vi
+			.spyOn(packageInvocations, 'invokePackageSubscription')
+			.mockResolvedValue({ status: 200, body: {} })
+		onTestFinished(() => {
+			invoke.mockRestore()
+		})
+		if (failure === 'throw')
+			invoke.mockRejectedValueOnce(new Error('temporarily unavailable'))
+		if (failure === 'response')
+			invoke.mockResolvedValueOnce({ status: 503, body: {} })
+		expect((await run()).flushed).toBe(0)
+		expect((await getFollowPushPending(db, pending))?.afterCommit).toBe(
+			pending.afterCommit,
+		)
+		expect(
+			await db
+				.prepare(
+					"SELECT delivery_failures, outcome FROM follow_push_recipients WHERE follow_id = 'follow-a'",
+				)
+				.first(),
+		).toEqual({ delivery_failures: 1, outcome: null })
+		initial = false
+		expect((await run()).flushed).toBe(1)
+		expect(invoke).toHaveBeenCalledTimes(2)
+		expect(invoke.mock.calls[1]![0].idempotencyKey).toBe(
+			invoke.mock.calls[0]![0].idempotencyKey,
+		)
+		expect(
+			subscriptions.mock.calls.filter(([input]) => input.userId === orgB),
+		).toHaveLength(1)
+		expect(
+			await listFollowRecentUpdates(db, { followerOrgId: orgA, limit: 10 }),
+		).toHaveLength(0)
+	},
+)
+
+test('a persistently failing handler cannot hold the next window indefinitely', async () => {
+	const { db, pending, run, subscriptions } = await seedExpiringPush()
+	silenceExpectedConsoleErrors(['follow-push-handler-exhausted'])
+	subscriptions.mockImplementation(async ({ userId }) => ({
+		subscriptions: userId === orgA ? [subscriber] : [],
+		discoveryErrors: [],
+	}))
+	const invoke = vi
+		.spyOn(packageInvocations, 'invokePackageSubscription')
+		.mockResolvedValue({ status: 503, body: {} })
+	onTestFinished(() => {
+		invoke.mockRestore()
+	})
+	await receivePush(db, 4, now)
+	expect(invoke).toHaveBeenCalledOnce()
+	for (let i = 0; i < 3; i++) expect((await run()).flushed).toBe(0)
+	expect((await run()).flushed).toBe(1)
+	expect(invoke).toHaveBeenCalledTimes(5)
+	expect((await getFollowPushPending(db, pending))?.afterCommit).toBe('c4')
+	invoke.mockResolvedValue({ status: 200, body: {} })
+	expect((await run(new Date(now.getTime() + 360_000))).flushed).toBe(1)
+	expect(invoke).toHaveBeenCalledTimes(6)
+})
 
 test('a renamed target keeps the original push payload if the completion write was interrupted', async () => {
 	const { db, run, subscriptions, targetLookup } = await seedExpiringPush()
