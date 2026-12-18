@@ -1346,6 +1346,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			record('busy')
 			return { outcome: 'busy' }
 		}
+		// Waiting for an earlier abort can consume the entire acceptance
+		// window. This says nothing about whether the daemon responds.
+		if (now >= input.request.acceptBy) {
+			record('timeout')
+			return { outcome: 'timeout', code: 'timeout' }
+		}
 		if (existing.state !== null && isState(runDispatchState, existing.state))
 			nextState(runDispatchState, existing.state, { type: 'OFFER' })
 		this.ctx.storage.sql.exec(
@@ -1377,6 +1383,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			)
 		})
 		let answer: OfferAnswer
+		let sentInTime = false
 		try {
 			// A reset loses the in-memory timer. The alarm must still release the slot.
 			await this.#ensureAlarm(input.request.acceptBy + ecpCommitGraceMs)
@@ -1394,6 +1401,8 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					? { hopRecordingExpiresAt: input.hopRecordingExpiresAt }
 					: {}),
 			})
+			// Signing and other queued frames can also consume that window.
+			sentInTime = sent && Date.now() < input.request.acceptBy
 			answer = sent ? await accepted : null
 		} finally {
 			// Hold the run ID until this dispatch resumes, even if an earlier
@@ -1415,7 +1424,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			this.#setRunState(lease.runId, timedOut ? 'aborted' : 'rejected')
 			record(timedOut ? 'timeout' : 'rejected')
 			if (timedOut) {
-				this.#markUnanswered(live.ws)
+				if (sentInTime) this.#markUnanswered(live.ws)
 				await this.#abortOffer(live.ws, lease.runId)
 			}
 			return {
@@ -1606,7 +1615,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			runId,
 			sid,
 		)
-		const task = this.#send(ws, 'run.abort', { runId })
+		// This can itself run in the alarm that consumed the last wake-up.
+		const task = this.#ensureAlarm(Date.now() + queuedRetryMs)
+			.then(() => this.#send(ws, 'run.abort', { runId }))
 			.then(() => {
 				// A send failure closes the socket, releasing its uncommitted holds.
 				this.#forgetAbort(runId, sid)
@@ -1686,15 +1697,21 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	// Scheduled records reject a second finish, including a retry after a
 	// reset between the remote write and local acknowledgement.
-	async #terminalRecordStatus(handle: RunRecordHandle) {
+	async #terminalRecord(handle: RunRecordHandle) {
 		const record = await withDeadline(
 			{ label: 'run_log.get_run', timeoutMs: outboundTimeoutMs.durableObject },
 			() =>
 				runLogRpc({ env: this.env, userId: handle.userId }).getRun({
 					runId: handle.id,
 				}),
-		)
-		return record?.run.status === 'running' ? undefined : record?.run.status
+		).catch((error: unknown) => {
+			// The alarm owns the retry. A failed read of one outcome must
+			// not stop cancellation, notification or the next settlement.
+			reportHandledError('execution-context-terminal-record-read', error)
+			return null
+		})
+		if (!record || record.run.status === 'running') return undefined
+		return { status: record.run.status, finishedAt: record.run.finishedAt }
 	}
 
 	#settlingQueueFailures = new Set<string>()
@@ -1734,18 +1751,19 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					status: 'error',
 					error,
 				})
-				if (!finished && !(await this.#terminalRecordStatus(handle))) return
+				if (!finished && !(await this.#terminalRecord(handle))) return
 				this.ctx.storage.sql.exec(
 					'UPDATE queued_failures SET run_record_json = NULL WHERE run_id = ?',
 					runId,
 				)
 			}
 			if (
-				await this.#finishAttachedParentRunRecord(
+				(await this.#finishAttachedParentRunRecord(
 					runId,
 					{ status: 'error', error },
 					metadataForFailure,
-				)
+				)) &&
+				!this.#attachedParentRunRecord(runId)
 			) {
 				this.ctx.storage.sql.exec(
 					'DELETE FROM queued_failures WHERE run_id = ?',
@@ -2701,6 +2719,16 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			input.runId,
 			JSON.stringify(input.parentRunRecord),
 		)
+		if (
+			this.ctx.storage.sql
+				.exec('SELECT 1 FROM queued_failures WHERE run_id = ?', input.runId)
+				.toArray().length
+		) {
+			// Join the durable settlement. The current owner (or its retry)
+			// finishes this parent with the original error and metadata.
+			await this.#settleQueuedFailure(input.runId)
+			return { attached: true }
+		}
 		const run = this.#run(input.runId)
 		const queuedUntil = this.ctx.storage.sql
 			.exec<{
@@ -2805,6 +2833,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	): Promise<boolean> {
 		const parentHandle = this.#attachedParentRunRecord(runId)
 		if (!parentHandle) return true
+		const original = JSON.stringify(parentHandle)
 		if (metadataTransform) {
 			parentHandle.context.metadata = metadataTransform(
 				parentHandle.context.metadata ?? {},
@@ -2812,6 +2841,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		let finished = false
 		let status = input.status
+		let finishedAt = new Date().toISOString()
 		try {
 			finished = await finishRunRecord({
 				env: this.env,
@@ -2819,9 +2849,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				...input,
 			})
 			if (!finished && this.#settlingQueueFailures.has(runId)) {
-				const recorded = await this.#terminalRecordStatus(parentHandle)
+				const recorded = await this.#terminalRecord(parentHandle)
 				if (recorded) {
-					status = recorded
+					status = recorded.status
+					// Replaying a terminal record must not give the old job
+					// occurrence a newer timestamp than a subsequent success.
+					finishedAt = recorded.finishedAt ?? parentHandle.startedAt
 					finished = true
 				}
 			}
@@ -2851,7 +2884,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					userId: parentHandle.userId,
 					jobId,
 					lastRunStatus: jobStatus,
-					lastRunAt: nowIso,
+					lastRunAt: finishedAt,
 					updatedAt: nowIso,
 				})
 			} catch (error) {
@@ -2872,8 +2905,9 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				runId,
 			)
 			this.ctx.storage.sql.exec(
-				`DELETE FROM parent_run_records WHERE run_id = ?`,
+				`DELETE FROM parent_run_records WHERE run_id = ? AND handle_json = ?`,
 				runId,
+				original,
 			)
 		})
 		return true
@@ -3673,6 +3707,14 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		for (const row of failures) await this.#settleQueuedFailure(row.run_id)
 		await this.#expireQueued(now)
 		if (this.#liveSocket()) await this.#drainQueue()
+		// Another event can have queued a release while this alarm drained.
+		if (
+			this.ctx.storage.sql
+				.exec('SELECT 1 FROM pending_aborts LIMIT 1')
+				.toArray().length
+		) {
+			await this.#ensureAlarm(Date.now() + queuedRetryMs)
+		}
 		const offeredUntil = this.ctx.storage.sql
 			.exec<{ at: number | null }>(
 				`SELECT MIN(accept_by) AS at FROM runs WHERE state = 'dispatched'`,

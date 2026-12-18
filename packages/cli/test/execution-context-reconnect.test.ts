@@ -234,7 +234,7 @@ async function startDaemon(
 		abort.abort()
 		return await stopped
 	}
-	return { kody, runs, lines, stop }
+	return { kody, runs, lines, stop, stopped }
 }
 
 async function acceptedOffer(
@@ -434,6 +434,38 @@ for (const startAck of [false, true]) {
 		}
 	})
 
+	test(`a replaced daemon stands down with a queued ${frameType}`, async () => {
+		const { kody, runs, stop, stopped } = await startDaemon(2)
+		try {
+			const runId = 'run_queued'
+			const socket = await acceptedOffer(kody, runId, startAck)
+			await socket.push(...runFrames('run_active'))
+			await until(() => runs.started.includes('run_active'), 'active run')
+
+			// Kody replaces this connection while state.update is being
+			// verified and the accepted offer's final frame is queued behind it.
+			socket.addEventListener(
+				'message',
+				() =>
+					queueMicrotask(() =>
+						SilentSocket.prototype.close.call(socket, 1012, 'replaced'),
+					),
+				{ once: true },
+			)
+			await socket.push(
+				{ t: 'state.update', body: {} },
+				{ t: frameType, body: { runId } },
+			)
+			// Observe the daemon's own exit before requesting any test shutdown.
+			assert.equal(await stopped, 'replaced')
+			assert.deepEqual(runs.started, ['run_active'])
+			assert.deepEqual(runs.aborted, ['run_active'])
+			assert.equal(kody.sockets.length, 1)
+		} finally {
+			await stop()
+		}
+	})
+
 	for (const close of ['heartbeat', 'drop']) {
 		test(`a ${frameType} queued behind another frame survives a ${close} during verification`, async (t) => {
 			t.mock.timers.enable({ apis: ['setInterval'] })
@@ -482,6 +514,82 @@ for (const startAck of [false, true]) {
 		})
 	}
 }
+
+test('the final limit update precedes a queued commit on a dropped connection', async () => {
+	const { kody, runs, lines, stop } = await startDaemon(1, {
+		closeSettleMs: 5000,
+	})
+	try {
+		const runId = 'run_updated'
+		const socket = await acceptedOffer(kody, runId)
+		socket.addEventListener(
+			'message',
+			() => queueMicrotask(() => socket.drop()),
+			{ once: true },
+		)
+		await socket.push(
+			{
+				t: 'grant.update',
+				body: { grantVersion: 2, grant: { limits: { maxConcurrent: 2 } } },
+			},
+			{ t: 'run.commit', body: { runId } },
+		)
+		await until(
+			() => lines.some((line) => line.includes('Disconnected (1006)')),
+			'drain queued update',
+			2000,
+		)
+		const updated = lines.findIndex((line) =>
+			line.includes('changed max-concurrent from 1 to 2'),
+		)
+		assert.ok(updated >= 0)
+		assert.ok(
+			updated < lines.findIndex((line) => line.includes('Running run_updated')),
+		)
+		assert.deepEqual(runs.started, [runId])
+		assert.equal(socket.sentTypes().includes('grant.ack'), false)
+		assert.equal(
+			lines.some((line) => line.includes('Frame error:')),
+			false,
+		)
+	} finally {
+		await stop()
+	}
+})
+
+test('a verified revoke during close stops the daemon before reconnecting', async () => {
+	const { kody, runs, lines, stop, stopped } = await startDaemon(1, {
+		closeSettleMs: 5000,
+	})
+	try {
+		const runId = 'run_revoked'
+		const socket = await acceptedOffer(kody, runId)
+		socket.addEventListener(
+			'message',
+			() => queueMicrotask(() => socket.drop()),
+			{ once: true },
+		)
+		await socket.push(
+			{ t: 'revoke', body: {} },
+			{ t: 'run.commit', body: { runId } },
+		)
+		await until(
+			() => lines.some((line) => line.includes('This context was revoked')),
+			'handle revoke',
+			2000,
+		)
+		// A transport close can arrive before the revoke is verified.
+		assert.equal(await stopped, 'revoked')
+		assert.equal(
+			lines.some((line) => line.includes('Reconnecting.')),
+			false,
+		)
+		assert.deepEqual(runs.started, [])
+		assert.equal(kody.sockets.length, 1)
+	} finally {
+		await stop()
+	}
+})
 
 test('a commit first received after close begins cannot join the queue', async (t) => {
 	t.mock.timers.enable({ apis: ['setInterval'] })

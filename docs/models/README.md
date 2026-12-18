@@ -34,8 +34,13 @@ Set `CHECKER=everystate` to cross-check the same expectations with everystate
 The script runs one configuration at a time with one worker, a 256 MiB V8
 old-space limit and a 60 second timeout per check. Traces stay in a temporary
 directory. Each control must fail on its named property. A timeout, a different
-violation or an unexpected pass fails the command. Add each new configuration to
-[check.sh](./check.sh). This is an opt-in local check.
+violation or an unexpected pass fails the command. Register new checks in a text
+file under [expectations](./expectations/). Use one line per configuration, with
+a directory, module and configuration basename separated by spaces. For a
+negative control, append the exact kind and name of the expected violation. For
+example, `dispatch Dispatch LateAccept Invariant NoExpiredCommit` checks that
+removing the deadline guard reproduces an expired commit. These checks are
+opt-in.
 
 - [Dispatch](./dispatch/Dispatch.tla) checks the queue handoff in
   `ExecutionContextSessionV1Base.dispatch`. The guarded model passes. Removing
@@ -47,11 +52,18 @@ violation or an unexpected pass fails the command. Add each new configuration to
   queue entries until it writes their outcomes. Dropping each guard separately
   reproduces a stale start, a lost start or a lost outcome.
 - [Offer release](./dispatch/OfferRelease.tla) follows a retry that shares its
-  predecessor's run ID. The session records an abort for the original socket and
-  flushes it before a retry. The CLI drains verified frames already queued when
-  closing. Removing any of those three guards fails. Progress assumes that a
-  pending send and queued verification eventually run within the close budget.
-  With no fairness, both checkers report a stalled trace.
+  predecessor's run ID. The session records an abort for the original socket,
+  arms a retry alarm and flushes it before a retry. The CLI drains verified
+  frames queued before a reconnectable close. A replacement daemon ends that
+  reporting path, so the old one stands down. Removing any of those four guards
+  fails. Progress assumes that a pending send and queued verification eventually
+  run within the close budget. With no fairness, both checkers report a stalled
+  trace.
+- [Failure replay](./dispatch/FailureReplay.tla) checks that a late automation
+  parent receives the original queue error and that replay of an older failure
+  cannot replace a newer job result. The model assumes the parent eventually
+  attaches and the record and job writes can finish. The controls try a generic
+  error, a new timestamp on retry and an unconditional job update.
 - [Inbound storage](./inbound-storage/InboundStorage.tla) checks
   `claimSystemInboundDeliveryStorage`. The guarded model passes. Without
   checking the lease on readback, a delayed worker adopts its retry's lease.

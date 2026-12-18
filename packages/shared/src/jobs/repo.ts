@@ -855,8 +855,9 @@ export async function recordDeferredJobTerminalStatusRow(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE jobs SET
-				last_run_status = ?, last_run_at = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+				last_run_status = ?, last_run_at = ?, updated_at = MAX(updated_at, ?)
+			WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+				AND (last_run_at IS NULL OR last_run_at < ?)`,
 		)
 		.bind(
 			input.lastRunStatus,
@@ -864,6 +865,7 @@ export async function recordDeferredJobTerminalStatusRow(input: {
 			input.updatedAt,
 			input.jobId,
 			input.userId,
+			input.lastRunAt,
 		)
 		.run()
 	return (result.meta.changes ?? 0) > 0

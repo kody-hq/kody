@@ -803,6 +803,7 @@ export async function runDaemonConnection(
 	url.searchParams.set('ticket', ticket)
 	const ws = new Socket(url.toString())
 	let welcomed = false
+	let connectionEnded = false
 	const effectiveFsNow = async () => {
 		if (!input.fs) return emptyEffectiveFs
 		try {
@@ -844,7 +845,9 @@ export async function runDaemonConnection(
 	}
 	const applyFs = async () => {
 		if (!input.fs) return
-		state.hostFs = await effectiveFsNow()
+		const next = await effectiveFsNow()
+		if (connectionEnded) return
+		state.hostFs = next
 		for (const mount of state.hostFs.mounts) {
 			input.log(
 				`Host folder ${mount.path} is available to runs (${mount.mode}).`,
@@ -950,7 +953,6 @@ export async function runDaemonConnection(
 	const reporter = async (finished: HostCommandFinished) => {
 		await send('command.finished', finished)
 	}
-	let connectionEnded = false
 	let rearmHeartbeat: ((pingMs: number, pongTimeoutMs: number) => void) | null =
 		null
 	const status = () => ({
@@ -1258,6 +1260,9 @@ export async function runDaemonConnection(
 				state.grantFs = grantFsOf(body.grant)
 				const before = JSON.stringify(capabilities())
 				const limitsChanged = applyLimits(body.grant)
+				// A queued start still needs this update, even when the socket
+				// can no longer carry capabilities, acknowledgements or status.
+				if (closing) return applyFs()
 				await refreshFs(before)
 				await send('grant.ack', { grantVersion: body.grantVersion }, frame.seq)
 				if (limitsChanged) await send('status', status())
@@ -1382,6 +1387,7 @@ export async function runDaemonConnection(
 		let settleTimer: ReturnType<typeof setTimeout> | undefined
 		let inbound = Promise.resolve()
 		let drainFinalFrames = false
+		let revoked = false
 		let recordingDrainTimer: ReturnType<typeof setTimeout> | undefined
 		let recordingDrainExpired = false
 		const finish = (code: number, reason: string) => {
@@ -1412,11 +1418,13 @@ export async function runDaemonConnection(
 				input.connection.connected = false
 				input.connection.since = Date.now()
 			}
-			resolve({ code, reason })
+			resolve(revoked ? { code: 1000, reason: 'revoked' } : { code, reason })
 		}
 		// Freeze the queue before calling close(). Only an accepted offer that
 		// can carry over a reconnect needs a chance to receive its final frame.
 		const beginClose = (code: number, reason: string) => {
+			// A verified revoke can finish behind an earlier transport close.
+			if (reason === 'revoked') revoked = true
 			if (!settleTimer) {
 				drainFinalFrames =
 					!!carried && [...runs.values()].some((run) => !run.committed)
@@ -1425,6 +1433,8 @@ export async function runDaemonConnection(
 					input.closeSettleMs ?? closeSettleMs,
 				)
 			}
+			// A 1012 replacement ends the reconnect loop. This daemon aborts
+			// its runs on exit and has no next connection to report new work.
 			if (
 				code === frameRejectedCloseCode ||
 				reason === 'shutdown' ||
@@ -1549,6 +1559,7 @@ export async function runDaemonConnection(
 				verified.frame.t !== 'run.start' &&
 				verified.frame.t !== 'run.abort' &&
 				verified.frame.t !== 'run.cancel' &&
+				verified.frame.t !== 'grant.update' &&
 				verified.frame.t !== 'revoke'
 			)
 				return

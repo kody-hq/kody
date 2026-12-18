@@ -55,50 +55,18 @@ check() {
   if [[ ${TRACE:-} == 1 ]]; then cat "$work/log"; fi
 }
 
-check approval-request ApprovalRequest ApprovalRequest
-check approval-request ApprovalRequest BlindReplace 'Invariant StableId'
-check plan-transfer PlanTransfer PlanTransfer
-check plan-transfer PlanTransfer SeparateChecks 'Invariant OneTransferPerOrg'
-check dispatch Dispatch Dispatch
-check dispatch Dispatch LateAccept 'Invariant NoExpiredCommit'
-check dispatch Dispatch LateRemoval 'Invariant NoExpiredCommit'
-check inbound-storage InboundStorage InboundStorage
-check inbound-storage InboundStorage UncheckedRead 'Invariant OwnLeaseOnly'
-check factory-ledger FactoryLedger FactoryLedger 'Invariant OneOwner'
-check factory-ledger FactoryLedger FactoryLedgerExpiry 'Invariant OneOwner'
-check factory-ledger FactoryLedger FactoryLedgerFallback 'Invariant OneOwner'
-check factory-ledger FactoryLedger FactoryLedgerFixed
-check factory-ledger FactoryLedger FactoryLedgerFixedExpiry
-check factory-ledger FactoryLedger FactoryLedgerPlainWriter 'Invariant ClaimKept'
-check files-transfer FilesTransfer EarlyRelease 'Action property NoEarlyRelease'
-check files-transfer FilesTransfer FilesTransfer
-check files-transfer FilesTransfer StaleRetry 'Invariant CommitMatchesAttempt'
-check files-transfer FilesTransfer UndrainedWriter 'Invariant NoLostWrites'
-check guest-claim GuestClaim GuestClaim 'Invariant SlugIsUsername'
-check guest-claim GuestClaim GuestClaimCodes
-check guest-claim GuestClaim GuestClaimFixed
-check integration-refresh IntegrationRefresh IntegrationRefresh
-check integration-refresh IntegrationRefresh IntegrationRefreshExpiry 'Invariant NoFalseReconnect'
-check integration-refresh IntegrationRefresh IntegrationRefreshNoLease 'Invariant NoFalseReconnect'
-check move-card MoveCard MoveCard 'Invariant ToldMeansMoved'
-check move-card MoveCard MoveCardFixed
-check move-card MoveCard MoveCardFixedPersisted
-check move-card MoveCard MoveCardPersisted 'Action property OnlyValidMoves'
-check publish-pointer MCPublishPointer MCPublishPointer 'Action property NoBackwardMove'
-check publish-pointer MCPublishPointer MCPublishPointerFixed
-check publish-pointer MCPublishPointer MCPublishPointerRetry 'Invariant SnapshotServed'
-check publish-pointer MCPublishPointer MCPublishPointerRetryFixed
-
-check dispatch OfferRecovery OfferRecovery
-check dispatch OfferRecovery ResumeBeforeReply 'Invariant PauseIsFinal'
-check dispatch OfferRecovery ExpireLocally 'Invariant CommitDelivered'
-check dispatch OfferRecovery ResetBeforeWrite 'Invariant Recoverable'
-
-check dispatch OfferRelease OfferRelease
-check dispatch OfferRelease LostAbort 'Invariant SlotRecoverable'
-check dispatch OfferRelease LateAbort 'Invariant OwnHold'
-check dispatch OfferRelease SkipVerified 'Invariant FinalFrame'
-check dispatch OfferRelease NoFairness 'Temporal property Drained'
+# Plain data keeps expectations reviewable independently of shell code.
+# The final field is the exact property that a negative control violates.
+for list in expectations/*.txt; do
+  while read -r dir spec config property || [[ -n $dir ]]; do
+    if [[ -z $dir || $dir == '#'* ]]; then continue; fi
+    if [[ ! $dir =~ ^[a-z0-9-]+$ || ! $spec =~ ^[a-zA-Z][a-zA-Z0-9_]*$ || ! $config =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
+      echo "Invalid entry in $list: $dir $spec $config" >&2
+      exit 2
+    fi
+    check "$dir" "$spec" "$config" "$property"
+  done <"$list"
+done
 
 if (( count == 0 )); then echo "Unknown model directory: $filter" >&2; exit 2; fi
 for config in */*.cfg; do
