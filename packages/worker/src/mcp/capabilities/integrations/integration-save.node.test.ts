@@ -26,6 +26,7 @@ import {
 } from '#worker/integrations/platform-apps.ts'
 import {
 	getJoinedIntegration,
+	upsertOauthAppWithoutConnection,
 	upsertPlatformIntegration,
 } from '#worker/integrations/service.ts'
 
@@ -511,4 +512,73 @@ test('integrationSave changes scopes on one platform connection only and persist
 		name: 'spotify',
 	})
 	expect(joined?.connection.accountLabel).toBe('me@kentcdodds.com')
+})
+
+test('integrationSave, integrationGet, and integrationList persist and clear authFailureDetection on user apps', async () => {
+	const { env } = createEnv()
+	const as = ctx(env, 'user-rule')
+	const rule = {
+		json: {
+			equals: { ok: false },
+			field: 'error',
+			values: ['invalid_auth', 'token_expired'],
+		},
+		htmlResponseHosts: ['files.example.com'],
+	}
+
+	const saved = await integrationSaveCapability.handler(
+		{ ...spotifyBase, authFailureDetection: rule },
+		as,
+	)
+	expect(saved.integration.authFailureDetection).toEqual(rule)
+
+	const got = await integrationGetCapability.handler({ name: 'spotify' }, as)
+	expect(got.integration?.authFailureDetection).toEqual(rule)
+
+	// Partial update omitting authFailureDetection preserves the rule.
+	const preserved = await integrationSaveCapability.handler(
+		{ name: 'spotify', accountLabel: 'work' },
+		as,
+	)
+	expect(preserved.integration.authFailureDetection).toEqual(rule)
+
+	// Website save (upsertOauthAppWithoutConnection) omitting authFailureDetection preserves the rule.
+	const websiteSaved = await upsertOauthAppWithoutConnection({
+		env,
+		userId: 'user-rule',
+		appSlug: 'spotify',
+		config: {
+			name: spotifyBase.name,
+			tokenUrl: spotifyBase.tokenUrl,
+			apiBaseUrl: spotifyBase.apiBaseUrl,
+			flow: spotifyBase.flow,
+			clientId: spotifyBase.clientId,
+			authorization: spotifyBase.authorization,
+		},
+	})
+	expect(websiteSaved.slug).toBe('spotify')
+	expect(websiteSaved.authFailureDetection).toEqual(rule)
+
+	// Website save omitting both appSlug and authFailureDetection still reuses the existing app.
+	const websiteReused = await upsertOauthAppWithoutConnection({
+		env,
+		userId: 'user-rule',
+		config: {
+			name: 'spotify-work',
+			tokenUrl: spotifyBase.tokenUrl,
+			apiBaseUrl: spotifyBase.apiBaseUrl,
+			flow: spotifyBase.flow,
+			clientId: spotifyBase.clientId,
+			authorization: spotifyBase.authorization,
+		},
+	})
+	expect(websiteReused.slug).toBe('spotify')
+	expect(websiteReused.authFailureDetection).toEqual(rule)
+
+	// Explicit null clears the rule.
+	const cleared = await integrationSaveCapability.handler(
+		{ name: 'spotify', authFailureDetection: null },
+		as,
+	)
+	expect(cleared.integration.authFailureDetection).toBeUndefined()
 })

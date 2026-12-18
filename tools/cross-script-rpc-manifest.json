@@ -2946,6 +2946,15 @@
 		"packages/worker/src/files/transfer-fence.ts:FilesTransferFence": [
 			"export type FilesTransferFence = {\n    id: string;\n    role: 'source' | 'target';\n};"
 		],
+		"packages/worker/src/integrations/auth-failure-detection-match.ts:AuthFailureDetectionRule": [
+			"export type AuthFailureDetectionRule = {\n    json?: JsonAuthFailureRule;\n    htmlResponseHosts?: Array<string>;\n}; /* resolves: packages/worker/src/integrations/auth-failure-detection-match.ts:JsonAuthFailureRule */"
+		],
+		"packages/worker/src/integrations/auth-failure-detection-match.ts:JsonAuthFailureRule": [
+			"export type JsonAuthFailureRule = {\n    equals?: Record<string, JsonAuthFailureScalar>;\n    field?: string;\n    values?: Array<string>;\n}; /* resolves: packages/worker/src/integrations/auth-failure-detection-match.ts:JsonAuthFailureScalar */"
+		],
+		"packages/worker/src/integrations/auth-failure-detection-match.ts:JsonAuthFailureScalar": [
+			"type JsonAuthFailureScalar = string | number | boolean | null;"
+		],
 		"packages/worker/src/mcp-client/connection-episodes.ts:McpServerConnectionEvent": [
 			"export type McpServerConnectionEvent = {\n    topic: McpServerConnectionEventTopic;\n    eventId: string;\n    episodeId: string;\n    serverId: string;\n    serverName: string;\n    state: McpServerConnectionState;\n    previousState: McpServerConnectionState | 'unknown';\n    observedAt: string;\n}; /* resolves: packages/worker/src/mcp-client/connection-episodes.ts:McpServerConnectionEventTopic, packages/worker/src/mcp-client/types.ts:McpServerConnectionState, packages/worker/src/mcp-client/types.ts:McpServerConnectionState */"
 		],
@@ -3010,7 +3019,7 @@
 			"export type CapabilityDomain = string;"
 		],
 		"packages/worker/src/mcp/capabilities/integrations/integration-runtime-config.ts:IntegrationRuntimeConfig": [
-			"export type IntegrationRuntimeConfig = {\n    name: string;\n    apiBaseUrl: string | null;\n    requiredHosts: Array<string>;\n    editHostsHref?: string | null;\n};"
+			"export type IntegrationRuntimeConfig = {\n    name: string;\n    apiBaseUrl: string | null;\n    requiredHosts: Array<string>;\n    editHostsHref?: string | null;\n    authFailureDetection?: AuthFailureDetectionRule | null;\n}; /* resolves: packages/worker/src/integrations/auth-failure-detection-match.ts:AuthFailureDetectionRule */"
 		],
 		"packages/worker/src/mcp/capabilities/types.ts:Capability": [
 			"export type Capability<TResult = CapabilityResult> = {\n    name: string;\n    domain: CapabilityDomain;\n    description: string;\n    keywords: Array<string>;\n    readOnly: boolean;\n    idempotent: boolean;\n    destructive: boolean;\n    orgPermission: SurfacePermission;\n    contextRuns: CapabilityContextRunsPolicy;\n    requiresLivePerson: 'always' | 'by-input' | 'never';\n    requiredRole?: RoleName;\n    requiredPermission?: PermissionString;\n    featureFlag?: FeatureFlagKey;\n    source: CapabilitySource;\n    mcpServer?: CapabilityMcpServerMetadata;\n    inputSchema: CapabilityJsonSchema;\n    outputSchema?: JsonSchemaToolDescriptor['outputSchema'];\n    inputTypeDefinition: string;\n    outputTypeDefinition?: string;\n    handler: (args: Record<string, unknown>, ctx: CapabilityContext) => Promise<TResult>;\n}; /* resolves: packages/worker/src/mcp/capabilities/types.ts:CapabilityResult, packages/worker/src/mcp/capabilities/domain-metadata.ts:CapabilityDomain, packages/worker/src/authorization/authorize.ts:SurfacePermission, packages/worker/src/mcp/capabilities/types.ts:CapabilityContextRunsPolicy, packages/worker/universal/permissions.ts:RoleName, packages/worker/universal/permissions.ts:PermissionString, packages/worker/universal/feature-flags/registry.ts:FeatureFlagKey, packages/worker/src/mcp/capabilities/types.ts:CapabilitySource, packages/worker/src/mcp/capabilities/types.ts:CapabilityMcpServerMetadata, packages/worker/src/mcp/capabilities/types.ts:CapabilityJsonSchema, packages/worker/src/mcp/capabilities/types.ts:CapabilityContext */"

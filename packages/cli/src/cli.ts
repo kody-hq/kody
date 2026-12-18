@@ -2595,15 +2595,19 @@ async function dispatch(
 				const { publishGitSizes } = await import('./publish-git-sizes.js')
 				const [assets, tree, git] = await Promise.all([
 					discoverAssetSizes(process.cwd()),
-					collectPackageCheckFiles(process.cwd()),
+					collectPackageCheckFiles(process.cwd(), {
+						includeTrackedNodeModules: true,
+					}),
 					publishGitSizes(process.cwd()),
 				])
 				if (assets && !assets.tracked) tree.externalAssets = assets.manifest
+				const source = sourceSizes(tree)
+				if (!json) writeErr(`Filtered source files: ${source.files}\n`)
 				write(
 					JSON.stringify(
 						{
 							git,
-							...sourceSizes(tree),
+							...source,
 							external_bytes: assets?.tracked ? 0 : (assets?.total ?? 0),
 							asset_largest: assets?.manifest.files
 								.sort((a, b) => b.bytes - a.bytes)

@@ -24,6 +24,7 @@ import {
 import type { Capability } from '#mcp/capabilities/types.ts'
 import { canonicalIntegrationName } from './integration-shared.ts'
 import { resolveOAuthHostEditHref } from '#worker/credentials/oauth-host-edit-href.ts'
+import type { AuthFailureDetectionRule } from '#worker/integrations/auth-failure-detection-match.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 
 export type IntegrationRuntimeConfig = {
@@ -32,6 +33,7 @@ export type IntegrationRuntimeConfig = {
 	requiredHosts: Array<string>
 	/** Null for a built-in connection whose hosts cannot be edited. */
 	editHostsHref?: string | null
+	authFailureDetection?: AuthFailureDetectionRule | null
 }
 
 async function toRuntimeConfig(
@@ -39,6 +41,7 @@ async function toRuntimeConfig(
 		name: string
 		apiBaseUrl?: string | null
 		requiredHosts?: Array<string>
+		authFailureDetection?: AuthFailureDetectionRule | null
 		credentialId?: string
 		platform?: boolean
 	} | null,
@@ -62,6 +65,9 @@ async function toRuntimeConfig(
 		apiBaseUrl: integration.apiBaseUrl ?? null,
 		requiredHosts: [...(integration.requiredHosts ?? [])],
 		...(editHostsHref !== undefined ? { editHostsHref } : {}),
+		...(integration.authFailureDetection
+			? { authFailureDetection: integration.authFailureDetection }
+			: {}),
 	}
 }
 
