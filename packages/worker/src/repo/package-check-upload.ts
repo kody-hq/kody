@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
-import { isGeneratedAssetPath } from '@kody-internal/shared/publish-assets.ts'
+import { isExternalAssetDirectory } from '@kody-internal/shared/package-app-assets-declaration.ts'
 import {
 	getPackageAppAssetsDeclaration,
 	parseAuthoredPackageJson,
@@ -120,7 +120,7 @@ function checkedAssetDirectory(value: unknown, files: Record<string, string>) {
 		})
 		const declaration = getPackageAppAssetsDeclaration(manifest)
 		if (
-			!isGeneratedAssetPath(assets.directory) ||
+			!isExternalAssetDirectory(assets.directory) ||
 			!matchesAssetDeclaration(assets, declaration)
 		) {
 			throw new PackageCheckUploadError(

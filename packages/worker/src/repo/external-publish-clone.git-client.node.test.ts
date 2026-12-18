@@ -236,6 +236,49 @@ for (const refusePinnedWant of [false, true]) {
 }
 
 test.skipIf(!gitAvailable)(
+	'deepening a pinned commit follows its parents even when main cannot reach it',
+	{ timeout: 60_000 },
+	async () => {
+		server.refusePinnedWant = false
+		const repo = path.join(root, 'repo')
+		const side = git(repo, [
+			'commit-tree',
+			'HEAD^{tree}',
+			'-p',
+			commits[1]!,
+			'-m',
+			'side',
+		])
+		git(repo, ['branch', 'side', side])
+		const pinned = git(repo, [
+			'commit-tree',
+			'HEAD^{tree}',
+			'-p',
+			side,
+			'-m',
+			'pinned',
+		])
+		git(repo, ['branch', 'pinned', pinned])
+		const clone = await cloneMeasured('pinned on another branch', pinned)
+		expect(clone.headCommit).toBe(commits.at(-1))
+		expect(server.uploadPacks).toBe(1)
+		await expect(
+			clone.isAncestorCommit({
+				ancestor: commits[0]!,
+				descendant: pinned,
+			}),
+		).resolves.toBe(true)
+		expect(server.uploadPacks).toBe(2)
+		await expect(
+			clone.isAncestorCommit({
+				ancestor: commits.at(-1)!,
+				descendant: pinned,
+			}),
+		).resolves.toBe(false)
+	},
+)
+
+test.skipIf(!gitAvailable)(
 	'an unknown commit falls back and stays a caller-facing missing commit',
 	{ timeout: 60_000 },
 	async () => {

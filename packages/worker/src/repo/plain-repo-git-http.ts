@@ -174,26 +174,6 @@ export function buildPlainRepoGitHttpRemote(input: {
 
 const plainRepoGitHttpHeadersTimeoutMs = 120_000
 
-async function fetchWithHeadersTimeout(
-	url: string,
-	init: RequestInit,
-	timeoutMs = plainRepoGitHttpHeadersTimeoutMs,
-): Promise<Response> {
-	const controller = new AbortController()
-	const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
-	const signal = init.signal
-		? AbortSignal.any([controller.signal, init.signal])
-		: controller.signal
-	try {
-		const response = await fetch(url, { ...init, signal })
-		clearTimeout(timeoutId)
-		return response
-	} catch (error) {
-		clearTimeout(timeoutId)
-		throw error
-	}
-}
-
 function notFoundResponse() {
 	return new Response('Not Found', {
 		status: 404,
@@ -654,27 +634,41 @@ async function proxyArtifactsGitRequest(input: {
 		token: input.token,
 	})
 
-	const init: RequestInit = {
-		method: input.request.method,
-		headers,
-	}
+	// Bound the negotiation read and the upstream request by the same
+	// deadline. Once headers arrive, a large pack may stream for longer.
+	const controller = new AbortController()
+	const timeout = setTimeout(
+		() => controller.abort(),
+		plainRepoGitHttpHeadersTimeoutMs,
+	)
+	const signal = AbortSignal.any([input.request.signal, controller.signal])
 	let shallowDiscovery = false
-	if (input.parsed.kind === 'upload-pack' && input.request.body) {
-		// Only inspect bounded negotiation data. A larger request continues
-		// streaming unchanged, as do protocol v2 commands.
-		const request = await readStreamWithCap(input.request.body, 1024 * 1024)
-		if (request.kind === 'complete') {
-			shallowDiscovery = summarizeUploadPackRequest(
-				request.bytes,
-			).shallowDiscovery
-			init.body = Uint8Array.from(request.bytes)
-		} else {
-			init.body = streamPrefixThenReader(request.prefix, request.reader)
-			;(init as RequestInit & { duplex: 'half' }).duplex = 'half'
+	let upstream: Response
+	try {
+		const init: RequestInit = { method: input.request.method, headers, signal }
+		if (input.parsed.kind === 'upload-pack' && input.request.body) {
+			// Only inspect bounded negotiation data. A larger request continues
+			// streaming unchanged, as do protocol v2 commands.
+			const request = await readStreamWithCap(
+				input.request.body,
+				1024 * 1024,
+				signal,
+			)
+			if (request.kind === 'complete') {
+				shallowDiscovery = summarizeUploadPackRequest(
+					request.bytes,
+				).shallowDiscovery
+				init.body = Uint8Array.from(request.bytes)
+			} else {
+				init.body = streamPrefixThenReader(request.prefix, request.reader)
+				;(init as RequestInit & { duplex: 'half' }).duplex = 'half'
+			}
 		}
-	}
 
-	const upstream = await fetchWithHeadersTimeout(upstreamUrl, init)
+		upstream = await fetch(upstreamUrl, init)
+	} finally {
+		clearTimeout(timeout)
+	}
 	if (upstream.ok && shallowDiscovery) {
 		return shallowDiscoveryResponse(
 			upstream,

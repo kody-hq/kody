@@ -310,6 +310,37 @@ test('plain repo depth discovery stops at the framed flush, even across chunks',
 	)
 })
 
+test('the headers deadline cancels a stalled upload-pack negotiation read', async () => {
+	resetMocks()
+	seedPlainRepo()
+	const cancel = vi.fn()
+	const request = new Request(
+		`https://kody.codes/git/sources/${sourceId}.git/git-upload-pack`,
+		{
+			method: 'POST',
+			headers: { Authorization: `Bearer ${artifactToken}` },
+			body: new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('0008'))
+				},
+				cancel,
+			}),
+			duplex: 'half',
+		} as RequestInit,
+	)
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+	try {
+		const response = handlePlainRepoGitHttpRequest(request, testEnv())
+		await vi.advanceTimersByTimeAsync(119_999)
+		expect(cancel).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+		expect(cancel).toHaveBeenCalledTimes(1)
+		expect((await response)?.status).toBe(503)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
 test('proxy forwards gzip-encoded upload-pack requests to Artifacts decoded', async () => {
 	resetMocks()
 	seedPlainRepo()

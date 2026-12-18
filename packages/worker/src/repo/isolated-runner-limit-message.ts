@@ -255,9 +255,9 @@ function repoCheckStepShrinkAdvice(step: RepoCheckStep | null) {
 	switch (step) {
 		case 'clone':
 			return (
-				'Kody reads the Git tree and downloads the source files kept by `.kodyignore`. ' +
-				'List large files with `git ls-tree -r -l HEAD | sort -k4 -n | tail`, ' +
-				'add files publish does not need to `.kodyignore` next to package.json, and push again.'
+				'List large files with `git ls-tree -r -l HEAD | sort -k4 -n | tail`. ' +
+				'On Kody, add files publish does not need to `.kodyignore` next to package.json and push again. ' +
+				'Git-only remotes transfer the pack before filtering. For those remotes, remove unnecessary files from the Git tip or use Kody’s Artifacts binding.'
 			)
 		case 'staging':
 			return `Kody stages the published source files for the publish steps. ${publishSourceFilesAdvice}`

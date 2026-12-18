@@ -17,9 +17,9 @@ category: platform
 Keep originals such as artwork, test fixtures, and design files in the repo.
 List the inputs the running package does not need in `.kodyignore` next to
 `package.json`. Publish reads that file at the requested commit, pages through
-the Git tree, and fetches only the files it keeps. A large history or ignored
-art directory does not need to fit in a Worker. Git still transfers the inputs
-when you push or clone.
+the Git tree, and fetches the files it keeps, including the targets of any
+retained file symlinks. A large history or ignored art directory does not need
+to fit in a Worker. Git still transfers the inputs when you push or clone.
 
 For example, track `art/` and your Worker in `kody/worker.ts`. Build the browser
 output into `kody/public/` and set `kody.app.assets` to `"./kody/public"`. Put

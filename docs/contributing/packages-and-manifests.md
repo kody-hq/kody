@@ -686,9 +686,10 @@ Publish, offloaded build verification, and approval checks use the native
 Check the exact branch advertisement against the expected head, pin the
 requested commit, and walk commit metadata across all merge parents. The
 [source reader](../../packages/worker/src/repo/artifact-publish-source.ts) reads
-`.kodyignore` first, pages the tree, and batches retained blob reads. Ignored
-build inputs and previous versions stay out of the Worker. The same reader
-recovers missing published snapshots. Git-only development remotes still use the
+`.kodyignore` first, pages the tree, and batches retained blob reads. A retained
+file symlink pulls in its target bytes under the link path, even when the target
+path is ignored. The same reader recovers missing published snapshots. Git-only
+development remotes still use the
 [bounded checkout](../../packages/worker/src/repo/external-publish-clone.ts)
 with a 20 MiB pack budget. Each history fetch replaces the previous pack.
 

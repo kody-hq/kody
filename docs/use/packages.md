@@ -1010,12 +1010,13 @@ git diff <origin_commit> <listing_pinned_commit>
 
 ## Package size limits and `.kodyignore`
 
-`kody dev check` predicts a `git push` publish: it applies `.kodyignore` to the
-working tree, sends the remaining source (binary included), and runs the same
-checks (lint, manifest, docs, dependencies, typecheck) in the same kind of
-isolate. It then builds every runtime artifact as the publish rebuild does (4
-targets per isolate, 2 isolates at a time, stopping after a failed wave,
-skipping unchanged targets) and saves nothing.
+In a Git checkout, `kody dev check` starts with tracked files and untracked
+files that Git does not ignore. It applies `.kodyignore`, sends the remaining
+source (binary included), and runs the same checks as publish (lint, manifest,
+docs, dependencies, typecheck) in the same kind of isolate. It then builds every
+runtime artifact as the publish rebuild does (4 targets per isolate, 2 isolates
+at a time, stopping after a failed wave, skipping unchanged targets) and saves
+nothing.
 
 **Run shape.** The CLI uploads the tree (`POST /v1/packages/check-uploads`),
 calls `packageCheck({ upload_id })` (returns
@@ -1050,11 +1051,13 @@ A retained symlink must resolve to a tracked file in that commit.
   finalizing, rebuild), what to shrink and the largest unimported files. Usage
   varies between runs, so shrink rather than retry.
 
-**`.kodyignore`** (next to `package.json`, `.gitignore` syntax) drops files
-before publish downloads their contents. Ignored files stay in Git and count
-toward pushes. They are excluded from source checks and the published snapshot.
-Kody always keeps `package.json` and `.kodyignore`. Ignoring imported code fails
-bundle validation. Kody ignores `package.json#files`.
+**`.kodyignore`** (next to `package.json`, `.gitignore` syntax) filters paths
+before publish downloads their contents. Ignored paths stay in Git and count
+toward pushes. If a retained symlink points to an ignored file, publish reads
+the target and counts its bytes under the symlink's path. To exclude those bytes
+too, ignore the symlink. Kody always keeps `package.json` and `.kodyignore`.
+Ignoring imported code fails bundle validation. Kody ignores
+`package.json#files`.
 
 ```gitignore
 fixtures/

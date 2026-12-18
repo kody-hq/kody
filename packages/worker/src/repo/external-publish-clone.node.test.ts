@@ -414,7 +414,11 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	})
 	expect(gitMocks.fetch).toHaveBeenCalledTimes(1)
 	expect(gitMocks.fetch).toHaveBeenLastCalledWith(
-		expect.objectContaining({ ref: 'main', singleBranch: true, depth: 16 }),
+		expect.objectContaining({
+			ref: 'commit-head',
+			singleBranch: true,
+			depth: 16,
+		}),
 	)
 	await expect(
 		cloned.isAncestorCommit({

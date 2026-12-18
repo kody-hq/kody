@@ -1,3 +1,4 @@
+import { resolvePinnedGitFile } from '@kody-internal/shared/pinned-git-file.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { McpCallerError } from '#worker/errors/caller-error.ts'
 import { isTypeDeclarationFilePath } from '#worker/package-runtime/static-kody-imports.ts'
@@ -46,41 +47,12 @@ async function readBlob(
 
 /** Match checkout's file symlinks without ever reading outside this commit. */
 async function resolveFile(tree: PinnedTree, entry: ArtifactTreeItem) {
-	const seen = new Set<string>()
-	let current = entry
-	while (current.type === 'symlink') {
-		if (seen.has(current.path) || (current.size ?? 0) > 4096) {
-			throw new McpCallerError(
-				`Tracked symlink "${entry.path}" has a circular or invalid target.`,
-			)
-		}
-		seen.add(current.path)
-		const target = await (await readBlob(tree.objects, current)).text()
-		const parts = current.path.split('/').slice(0, -1)
-		let outside = target.startsWith('/')
-		for (const part of target.split('/')) {
-			if (!part || part === '.') continue
-			if (part === '..') {
-				if (!parts.pop()) outside = true
-			} else parts.push(part)
-		}
-		const next =
-			outside || parts.includes('.git') || !target || !parts.length
-				? null
-				: await findEntry(tree, parts.join('/'))
-		if (!next || next.type === 'tree' || next.type === 'gitlink') {
-			const reason = outside
-				? 'outside the repo'
-				: next
-					? 'a directory'
-					: 'missing from the commit'
-			throw new McpCallerError(
-				`Tracked symlink "${entry.path}" points to "${target}", which is ${reason}. Commit the file it points to or list the symlink in .kodyignore.`,
-			)
-		}
-		current = next
-	}
-	return { ...current, path: entry.path }
+	const resolved = await resolvePinnedGitFile(entry, {
+		lookup: (path) => findEntry(tree, path),
+		readTarget: (link) => readBlob(tree.objects, link),
+		invalid: (message) => new McpCallerError(message),
+	})
+	return { ...resolved, path: entry.path }
 }
 
 const maxBatchBytes = 1024 * 1024

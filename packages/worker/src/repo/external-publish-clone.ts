@@ -419,7 +419,7 @@ async function fetchPinnedCommitIntoWorkspace(input: {
 	const { pack, shallows } = reader.finish()
 
 	await git.init({ fs: input.fs, dir: input.dir, defaultBranch: input.branch })
-	// Later deepening fetches the branch through the `origin` refspec.
+	// Later deepening reuses origin but requests the same commit by SHA.
 	await git.addRemote({
 		fs: input.fs,
 		dir: input.dir,
@@ -533,6 +533,7 @@ export async function cloneExternalPublishWorkspace(input: {
 		}
 	}
 
+	const fetchedByCommit = workspace !== null
 	if (!workspace) {
 		try {
 			workspace = await runArtifactsGitWithRetry(async () => {
@@ -592,6 +593,9 @@ export async function cloneExternalPublishWorkspace(input: {
 		}
 	}
 	const clonedWorkspace = workspace
+	// Each replacement pack must include the original history, even when
+	// the branch moves. Branch-only clones start from the tip they cloned.
+	const historyTip = fetchedByCommit ? input.checkoutCommit : headCommit
 
 	// Git-only remotes may resend the entire tree on each deepen.
 	const boundedHistoryHttp: typeof http = {
@@ -657,7 +661,7 @@ export async function cloneExternalPublishWorkspace(input: {
 								http: boundedHistoryHttp,
 								dir,
 								url: authenticatedRemote,
-								ref: input.branch,
+								ref: historyTip ?? input.branch,
 								singleBranch: true,
 								depth: fetchedDepth,
 								onAuth() {
@@ -771,15 +775,12 @@ export async function cloneExternalPublishWorkspace(input: {
 			// `git.log` array for long histories (peak memory during publish).
 			// A shallow walk stops at the boundary, so deepen and walk again.
 			for (;;) {
-				// An older pinned commit can be beyond this round's depth.
-				const found =
-					(fetchedDepth === 1 || (await hasCommit(descendant))) &&
-					(await git.isDescendent({
-						fs: clonedWorkspace.fs,
-						dir,
-						oid: descendant,
-						ancestor,
-					}))
+				const found = await git.isDescendent({
+					fs: clonedWorkspace.fs,
+					dir,
+					oid: descendant,
+					ancestor,
+				})
 				if (found || !(await deepen())) return found
 			}
 		},

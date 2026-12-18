@@ -372,7 +372,7 @@ const asset = {
 	sha256: 'a'.repeat(64),
 }
 
-test.each(['public', 'kody/public'])(
+test.each(['public', 'kody/public', '.output/public'])(
 	'checks external %s metadata without staging asset bytes',
 	async (directory) => {
 		const files = appFiles(directory)
@@ -408,6 +408,16 @@ test('a check cannot bypass asset validation with a mismatched, unsafe, or empty
 	const directory = 'kody/public'
 	const files = appFiles(directory)
 	const external = { directory, immutable: ['assets'], files: [asset] }
+	for (const unsafe of ['.git', 'node_modules/public', 'unsafe\nroot']) {
+		const outcome = await run({
+			files: appFiles(unsafe),
+			external_assets: { ...external, directory: unsafe },
+		})
+		expect(outcome.result?.checks[0]).toMatchObject({
+			kind: 'manifest',
+			ok: false,
+		})
+	}
 	for (const change of [
 		{ directory: 'other' },
 		{ immutable: [] },

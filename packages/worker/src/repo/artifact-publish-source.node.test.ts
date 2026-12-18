@@ -145,6 +145,7 @@ test('uses only the nested root ignore file, preserving other paths and resolvin
 		{ path: 'art/banner.png', data: 'outside' },
 		{ path: 'app/.kodyignore', data: 'art/\n' },
 		{ path: 'app/package.json', data: '{}' },
+		{ path: 'app/art', type: 'tree' },
 		{ path: 'app/art/types.d.mts', size: 300 },
 		{ path: 'app/art/index.ts', data: 'export default 5' },
 		{ path: 'app/art/missing', type: 'symlink' },
@@ -162,16 +163,48 @@ test('uses only the nested root ignore file, preserving other paths and resolvin
 	})
 })
 
+test('expands intermediate links before .. and reads only the real target under a retained name', async () => {
+	const { collect, objects } = fixture([
+		{ path: '.kodyignore', data: 'art/\n' },
+		{ path: 'index.ts', type: 'symlink', data: 'art/link/../value.ts' },
+		{ path: 'art', type: 'tree' },
+		{ path: 'art/link', type: 'symlink', data: 'sub/deeper' },
+		{ path: 'art/sub', type: 'tree' },
+		{ path: 'art/sub/deeper', type: 'tree' },
+		// Lexical normalization would choose this unavailable decoy.
+		{ path: 'art/value.ts', size: maxRepoSourceFileBytes + 1 },
+		{ path: 'art/sub/value.ts', data: 'export default 1' },
+	])
+	expect((await collect()).files).toEqual({
+		'.kodyignore': 'art/\n',
+		'index.ts': 'export default 1',
+	})
+	expect(objects.readBlob).toHaveBeenCalledTimes(4)
+})
+
+test('bounds symlink reads even without a size in the tree listing', async () => {
+	const { collect, entries } = fixture([
+		{ path: 'loop', type: 'symlink', data: 'x'.repeat(4097) },
+	])
+	delete entries[0]!.size
+	await expect(collect()).rejects.toThrow(/excessively long/)
+})
+
 test.each([
 	['/etc/file', 'outside'],
 	['../outside', 'outside'],
 	['./missing', 'missing'],
+	['missing/../file', 'missing'],
+	['file/../file', 'not a directory'],
+	['file/', 'not a directory'],
+	['file\0', 'invalid'],
 	['dir', 'directory'],
 	['loop', 'circular'],
 ])('rejects a tracked link to %s', async (target, reason) => {
 	const { collect } = fixture([
 		{ path: 'loop', type: 'symlink', data: target },
 		{ path: 'dir', type: 'tree' },
+		{ path: 'file', data: 'present' },
 	])
 	await expect(collect()).rejects.toThrow(reason)
 })

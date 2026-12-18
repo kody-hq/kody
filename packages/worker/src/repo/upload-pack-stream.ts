@@ -47,6 +47,7 @@ export function shallowDiscoveryResponse(upstream: Response, headers: Headers) {
 export async function readStreamWithCap(
 	stream: ReadableStream<Uint8Array> | null,
 	cap: number,
+	signal?: AbortSignal,
 ): Promise<
 	| { kind: 'complete'; bytes: Uint8Array }
 	| {
@@ -55,21 +56,32 @@ export async function readStreamWithCap(
 			reader: ReadableStreamDefaultReader<Uint8Array>
 	  }
 > {
+	signal?.throwIfAborted()
 	if (!stream) return { kind: 'complete', bytes: new Uint8Array() }
 	const reader = stream.getReader()
 	const chunks: Array<Uint8Array> = []
 	let size = 0
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		if (!value || value.byteLength === 0) continue
-		chunks.push(value)
-		size += value.byteLength
-		if (size > cap) {
-			return { kind: 'overflow', prefix: concatChunks(chunks, size), reader }
-		}
+	const abort = () => {
+		// Cancel releases a pending read, even when the producer stalls.
+		void reader.cancel(signal?.reason).catch(() => {})
 	}
-	return { kind: 'complete', bytes: concatChunks(chunks, size) }
+	signal?.addEventListener('abort', abort, { once: true })
+	try {
+		for (;;) {
+			const { done, value } = await reader.read()
+			signal?.throwIfAborted()
+			if (done) break
+			if (!value || value.byteLength === 0) continue
+			chunks.push(value)
+			size += value.byteLength
+			if (size > cap) {
+				return { kind: 'overflow', prefix: concatChunks(chunks, size), reader }
+			}
+		}
+		return { kind: 'complete', bytes: concatChunks(chunks, size) }
+	} finally {
+		signal?.removeEventListener('abort', abort)
+	}
 }
 
 function concatChunks(chunks: Array<Uint8Array>, size: number) {
