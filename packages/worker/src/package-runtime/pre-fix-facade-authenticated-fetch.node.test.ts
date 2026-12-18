@@ -5,6 +5,7 @@ import path, { dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, expect, test } from 'vitest'
+import { oauthGrantHeaderName } from '#mcp/oauth-grant-response.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createKodyRuntimeExternalsPlugin } from './module-graph-bundle-builders.ts'
 import {
@@ -262,7 +263,15 @@ async function runServed(bundle: string, packageIds: Array<string>) {
 					},
 				}),
 				fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-					viaBinding.push({ packageId, url: new Request(input, init).url })
+					const request = new Request(input, init)
+					viaBinding.push({ packageId, url: request.url })
+					if (request.url === 'https://auth.example.com/token') {
+						expect(request.headers.get(oauthGrantHeaderName)).toBe('1')
+						return Response.json(
+							{ ok: true },
+							{ headers: { [oauthGrantHeaderName]: '1' } },
+						)
+					}
 					return Response.json({ ok: true })
 				},
 			},
