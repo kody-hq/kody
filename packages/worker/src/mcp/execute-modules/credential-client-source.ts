@@ -25,11 +25,6 @@ export const credentialClientToolNames = {
 
 export function createCredentialClientRuntimeSource() {
 	return `
-const __kodyFreezeCredentialClient = Object.freeze;
-const __kodyDefineCredentialProperty = Object.defineProperty;
-const __kodyArrayFromCredentialClients = Array.from;
-const __kodyDefineCredentialValue = (target, key, value, enumerable = false) =>
-  __kodyDefineCredentialProperty(target, key, { __proto__: null, value, enumerable });
 function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFetch, __kodyCredentialOptions) {
   const handleHeader = ${JSON.stringify(credentialClientHeaderName)};
   const codePattern = /^\\[([a-z_]+)\\] /;
@@ -299,5 +294,10 @@ function __kodyCreateCredentialRuntime(__kodyCredentialCall, __kodyCredentialFet
   };
   return { credential: __kodyFreezeCredentialClient(credential), credentials };
 }
+const __kodyFreezeCredentialClient = Object.freeze;
+const __kodyDefineCredentialProperty = Object.defineProperty;
+const __kodyArrayFromCredentialClients = Array.from;
+const __kodyDefineCredentialValue = (target, key, value, enumerable = false) =>
+  __kodyDefineCredentialProperty(target, key, { __proto__: null, value, enumerable });
 	`.trim()
 }
