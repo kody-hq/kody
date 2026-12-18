@@ -314,20 +314,24 @@ They do not need a Kody daemon.
    and credentials. The provider and its runners can supply executable server
    code as well as public files. Kody verifies the source and upload hashes but
    cannot prove the runner compiled that code from the source.
-2. As an owner, call `buildProviderBind`
-   ([capability](../../packages/worker/src/mcp/capabilities/packages/build-provider.ts))
-   with `provider_package_id` and the exact published `provider_commit`.
-   Explicitly grant this authority with `approve_executable_builds: true`. Set
-   `target_package_id` to limit it to one app. Omit the target to set the org
-   default. Publishing a provider alone grants nothing. Choose a `priority` from
-   0 (first, the default) to 7 (last). Binding at an occupied priority replaces
-   that approval. Review and bind again after changing provider code.
+2. As an owner, open the org's **Settings** page and choose **Add provider**
+   under **Build providers**. Pick the provider package, the app it applies to
+   (or the org default) and a priority, then review the published commit and
+   approve it. Agents can do the same with `buildProviderBind`
+   ([capability](../../packages/worker/src/mcp/capabilities/packages/build-provider.ts)):
+   pass `provider_package_id`, the exact published `provider_commit`, and
+   `approve_executable_builds: true`. Set `target_package_id` to limit it to one
+   app, or omit it for the org default. Publishing a provider alone grants
+   nothing. Choose a `priority` from 0 (first, the default) to 7 (last). Binding
+   at an occupied priority replaces that approval. A provider can appear once in
+   each list. Review and bind again after changing provider code.
 3. Push the app source and run `kody package publish @you/site`. An explicit
    context or a context in the app's publish settings takes precedence. An app
    list replaces the entire org list. Kody asks approved providers in order.
    When all decline, Kody follows the existing execution context chain and Cloud
    rules. An error or a failed build stops the publish.
-4. Use `buildProviderList` to inspect bindings. Call `buildProviderUnbind` with
+4. The **Build providers** panel lists every binding and removes them. Agents
+   use `buildProviderList` to inspect bindings and `buildProviderUnbind` with
    the target and priority to remove one entry. Omitting priority removes the
    entire list for that target. Removing the last app entry restores org
    defaults.

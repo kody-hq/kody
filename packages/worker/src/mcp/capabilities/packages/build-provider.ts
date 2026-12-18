@@ -1,21 +1,13 @@
-import { getSecretAuthorityScope } from '#worker/secrets/secret-authority.ts'
 import { z } from 'zod'
 import { requireInteractiveMcpCaller } from '../meta/require-interactive-caller.ts'
+import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import {
-	isAuthorizedOwner,
-	isLivePersonRequest,
-} from '#worker/authorization/authorize.ts'
-import { McpCallerError } from '#worker/errors/caller-error.ts'
-import {
-	orgAuditWriterFromCaller,
-	runAppDbBatchWithOrgAudit,
-} from '#worker/orgs/org-audit.ts'
-import { getSavedPackageById } from '#worker/package-registry/repo.ts'
-import { buildProvidersEnabled } from '#worker/publish-offload/flag.ts'
-import {
-	loadBuildProvider,
-	type BuildBinding,
-} from '#worker/publish-offload/provider-binding.ts'
+	bindBuildProvider,
+	listBuildProviderBindings,
+	maxBuildProviderPriority,
+	requireBuildProviderOwner,
+	unbindBuildProvider,
+} from '#worker/publish-offload/build-provider-admin.ts'
 import { defineDomainCapability } from '../define-domain-capability.ts'
 import { capabilityDomainNames } from '../domain-metadata.ts'
 import { requireMcpRequest } from '../meta/require-user.ts'
@@ -26,25 +18,10 @@ async function owner(ctx: CapabilityContext) {
 		ctx.callerContext,
 		'Manage builders in an interactive session outside package code.',
 	)
-	const request = requireMcpRequest(ctx.callerContext)
-	const actor = request.actor
-	if (
-		!actor ||
-		getSecretAuthorityScope()?.currentPackageId ||
-		request.credential.profileId ||
-		request.attribution.kind !== 'user' ||
-		!isLivePersonRequest(request) ||
-		!(await isAuthorizedOwner({ env: ctx.env, request }, 'org:write'))
-	)
-		throw new McpCallerError(
-			'Only a signed-in org owner can manage build providers.',
-		)
-
-	if (
-		!(await buildProvidersEnabled(ctx.env.APP_DB, actor.userId, request.org.id))
-	)
-		throw new McpCallerError('Build providers are disabled.')
-	return { orgId: request.org.id, personId: actor.userId }
+	return requireBuildProviderOwner({
+		env: ctx.env,
+		request: requireMcpRequest(ctx.callerContext),
+	})
 }
 
 const common = {
@@ -64,7 +41,7 @@ const priority = z
 	.number()
 	.int()
 	.min(0)
-	.max(7)
+	.max(maxBuildProviderPriority)
 	.describe(
 		'Try lower numbers first. Binding replaces the provider at that priority.',
 	)
@@ -105,65 +82,18 @@ export const buildProviderBindCapability = defineDomainCapability(
 		outputSchema: binding,
 		async handler(args, ctx) {
 			const { orgId, personId } = await owner(ctx)
-			const db = ctx.env.APP_DB
-			const targetId = args.target_package_id ?? ''
-			if (
-				targetId &&
-				(targetId === args.provider_package_id ||
-					!(await getSavedPackageById(db, {
-						userId: orgId,
-						packageId: targetId,
-					})))
-			)
-				throw new McpCallerError('Choose another app in this org.')
-			const { provider, commit } = await loadBuildProvider(
-				ctx.env,
-				ctx.callerContext.baseUrl,
-				orgId,
-				args.provider_package_id,
-			)
-			if (commit !== args.provider_commit)
-				throw new McpCallerError(
-					'Review the currently published provider commit before enabling it.',
-				)
-			const approvedAt = new Date().toISOString()
-			const row = {
-				priority: args.priority ?? 0,
-				target_package_id: targetId,
-				provider_id: provider,
-				provider_package_id: args.provider_package_id,
-				provider_commit: commit,
-				approved_by_user_id: personId,
-				approved_at: approvedAt,
-			}
-			await runAppDbBatchWithOrgAudit({
-				appDb: db,
+			return bindBuildProvider({
+				env: ctx.env,
+				baseUrl: ctx.callerContext.baseUrl,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-				statements: [
-					db
-						.prepare(`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at,priority)
- VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`)
-						.bind(
-							orgId,
-							targetId,
-							provider,
-							args.provider_package_id,
-							commit,
-							personId,
-							approvedAt,
-							row.priority,
-						),
-				],
-				event: {
-					orgId,
-					action: 'build_provider.bind',
-					details: {
-						...row,
-						approve_executable_builds: args.approve_executable_builds,
-					},
-				},
+				orgId,
+				personId,
+				providerPackageId: args.provider_package_id,
+				providerCommit: args.provider_commit,
+				targetPackageId: args.target_package_id ?? '',
+				priority: args.priority ?? 0,
+				approveExecutableBuilds: args.approve_executable_builds,
 			})
-			return row
 		},
 	},
 )
@@ -182,41 +112,20 @@ export const buildProviderUnbindCapability = defineDomainCapability(
 				.number()
 				.int()
 				.min(0)
-				.max(7)
+				.max(maxBuildProviderPriority)
 				.optional()
 				.describe('Omit to remove all providers for this target.'),
 		}),
 		outputSchema: z.object({ removed: z.boolean() }),
 		async handler(args, ctx) {
 			const { orgId } = await owner(ctx)
-			const db = ctx.env.APP_DB
-			const targetId = args.target_package_id ?? ''
-			const { changed } = await runAppDbBatchWithOrgAudit({
-				appDb: db,
+			return unbindBuildProvider({
+				db: ctx.env.APP_DB,
 				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
-				statements: [
-					db
-						.prepare(
-							'DELETE FROM build_provider_bindings WHERE org_id=? AND target_package_id=? AND (? IS NULL OR priority=?)',
-						)
-						.bind(
-							orgId,
-							targetId,
-							args.priority ?? null,
-							args.priority ?? null,
-						),
-				],
-				onlyIfChanged: true,
-				event: {
-					orgId,
-					action: 'build_provider.unbind',
-					details: {
-						target_package_id: targetId,
-						priority: args.priority ?? null,
-					},
-				},
+				orgId,
+				targetPackageId: args.target_package_id ?? '',
+				priority: args.priority ?? null,
 			})
-			return { removed: changed }
 		},
 	},
 )
@@ -233,12 +142,11 @@ export const buildProviderListCapability = defineDomainCapability(
 		outputSchema: z.object({ bindings: z.array(binding) }),
 		async handler(_args, ctx) {
 			const { orgId } = await owner(ctx)
-			const rows = await ctx.env.APP_DB.prepare(
-				'SELECT priority,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at FROM build_provider_bindings WHERE org_id=? ORDER BY target_package_id,priority',
-			)
-				.bind(orgId)
-				.all<BuildBinding>()
-			return { bindings: rows.results }
+			return {
+				bindings: (await listBuildProviderBindings(ctx.env.APP_DB, orgId)).map(
+					({ approval_id: _approvalId, ...row }) => row,
+				),
+			}
 		},
 	},
 )
