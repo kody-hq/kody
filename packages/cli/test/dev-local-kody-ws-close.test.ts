@@ -160,6 +160,7 @@ export function handleRealtimeEvent(payload: {
 		: undefined
 	let kody: LocalKody | undefined
 	let server: PackageAppDevServer | undefined
+	const openSockets: Array<WebSocket> = []
 	try {
 		const started = await startLocalKodyPackageAppDev({
 			manifest,
@@ -185,6 +186,7 @@ export function handleRealtimeEvent(payload: {
 		]) {
 			// Client-initiated close(1000, 'done') after ready + echo.
 			const client = await openSocket(`${wsOrigin}${path}`)
+			openSockets.push(client.ws)
 			assert.deepEqual(await client.nextMessage(`ready ${path}`), {
 				ready: true,
 				facet: expectedFacet,
@@ -216,6 +218,7 @@ export function handleRealtimeEvent(payload: {
 
 			// Worker-initiated close with code 1000.
 			const worker = await openSocket(`${wsOrigin}${path}`)
+			openSockets.push(worker.ws)
 			assert.deepEqual(await worker.nextMessage(`worker ready ${path}`), {
 				ready: true,
 				facet: expectedFacet,
@@ -245,15 +248,31 @@ export function handleRealtimeEvent(payload: {
 			)
 		}
 	} finally {
-		await server?.close()
-		await kody?.close()
-		await auth.closeMock?.()
+		for (const ws of openSockets) {
+			if (
+				ws.readyState === WebSocket.OPEN ||
+				ws.readyState === WebSocket.CONNECTING
+			) {
+				try {
+					ws.close()
+				} catch {
+					// Best-effort cleanup so proxy shutdown does not stall on failure.
+				}
+			}
+		}
+		await Promise.allSettled([
+			kody?.close(),
+			server?.close(),
+			auth.closeMock?.(),
+		])
 		if (previousCache === undefined) delete process.env.KODY_CACHE_DIR
 		else process.env.KODY_CACHE_DIR = previousCache
 		if (previousStub === undefined) delete process.env.KODY_DEV_STUB_RUNTIME
 		else process.env.KODY_DEV_STUB_RUNTIME = previousStub
-		await rm(scratch, { recursive: true, force: true, maxRetries: 10 })
-		await rm(cache, { recursive: true, force: true, maxRetries: 10 })
+		await Promise.allSettled([
+			rm(scratch, { recursive: true, force: true, maxRetries: 10 }),
+			rm(cache, { recursive: true, force: true, maxRetries: 10 }),
+		])
 	}
 }
 
