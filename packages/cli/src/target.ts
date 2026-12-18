@@ -15,7 +15,7 @@ export type KodyTarget = 'prod' | 'mock'
 export type TargetAwareCommand = 'dev' | 'execute' | 'search' | 'whoami'
 
 /** Default target when neither flag nor env is set. */
-export function defaultTargetFor(command: TargetAwareCommand): KodyTarget {
+function defaultTargetFor(command: TargetAwareCommand): KodyTarget {
 	switch (command) {
 		case 'dev':
 			return 'mock'
