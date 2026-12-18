@@ -38,6 +38,11 @@ import {
 	type PlatformOauthApp,
 } from './platform-apps.ts'
 import {
+	normalizeAuthFailureDetectionRule,
+	serializeAuthFailureDetectionRule,
+	type AuthFailureDetectionRule,
+} from './auth-failure-detection.ts'
+import {
 	addPlatformIntegrationRequiredHosts,
 	clearIntegrationRefreshToken,
 	countConnectionsForApp,
@@ -115,6 +120,7 @@ export type OauthAppConfigInput = {
 		scopeSeparator?: string | null
 		extraAuthorizeParams?: Record<string, string>
 	} | null
+	authFailureDetection?: AuthFailureDetectionRule | null
 }
 
 type OauthAppWriteConfig = {
@@ -127,6 +133,7 @@ type OauthAppWriteConfig = {
 	tokenExchangeStyle?: NonNullable<IntegrationConfig['tokenExchangeStyle']>
 	deviceAuthorizationUrl?: string | null
 	authorization?: NonNullable<IntegrationConfig['authorization']>
+	authFailureDetection?: AuthFailureDetectionRule | null
 }
 
 function toIntegrationConfig(
@@ -153,6 +160,7 @@ function toIntegrationConfig(
 		tokenExchangeStyle: app.tokenExchangeStyle,
 		deviceAuthorizationUrl: app.deviceAuthorizationUrl,
 		authorization,
+		authFailureDetection: app.authFailureDetection,
 		...usageFields(connection),
 	})
 }
@@ -187,6 +195,7 @@ function toPlatformIntegrationConfig(
 			tokenExchangeStyle: app.tokenExchangeStyle,
 			deviceAuthorizationUrl: app.deviceAuthorizationUrl,
 			authorization,
+			authFailureDetection: app.authFailureDetection,
 			...usageFields(connection),
 		}),
 		platform: true,
@@ -1355,6 +1364,9 @@ function oauthAppWriteConfigFromIntegration(
 			? { deviceAuthorizationUrl: config.deviceAuthorizationUrl }
 			: {}),
 		...(config.authorization ? { authorization: config.authorization } : {}),
+		...(config.authFailureDetection
+			? { authFailureDetection: config.authFailureDetection }
+			: {}),
 	}
 }
 
@@ -1405,6 +1417,9 @@ function normalizeOauthAppConfig(
 			throw new Error(deviceUrlError)
 		}
 	}
+	const authFailureDetection = normalizeAuthFailureDetectionRule(
+		value.authFailureDetection,
+	)
 	return {
 		name: preferredSlug,
 		tokenUrl,
@@ -1415,6 +1430,7 @@ function normalizeOauthAppConfig(
 		...(tokenExchangeStyle ? { tokenExchangeStyle } : {}),
 		...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
 		...(authorization ? { authorization } : {}),
+		...(authFailureDetection ? { authFailureDetection } : {}),
 	}
 }
 
@@ -1488,6 +1504,7 @@ async function findOauthAppMatchingConfig(input: {
 		tokenExchangeStyle: appTupleFields.token_exchange_style,
 		scopeSeparator: appTupleFields.scope_separator,
 		extraAuthorizeParamsJson: appTupleFields.extra_authorize_params_json,
+		authFailureDetectionJson: appTupleFields.auth_failure_detection_json,
 	})
 }
 
@@ -1536,6 +1553,9 @@ async function resolveOrCreateOauthApp(input: {
 			row.token_exchange_style = app.tokenExchangeStyle
 			row.scope_separator = app.scopeSeparator
 			row.extra_authorize_params_json = JSON.stringify(app.extraAuthorizeParams)
+			row.auth_failure_detection_json = serializeAuthFailureDetectionRule(
+				app.authFailureDetection,
+			)
 		}
 		await upsertOauthApp({
 			db,
@@ -1830,6 +1850,9 @@ function buildOauthAppRow(input: {
 		scope_separator: authorization?.scopeSeparator ?? null,
 		extra_authorize_params_json: JSON.stringify(
 			authorization?.extraAuthorizeParams ?? {},
+		),
+		auth_failure_detection_json: serializeAuthFailureDetectionRule(
+			input.config.authFailureDetection,
 		),
 		created_at: input.createdAt,
 		updated_at: input.updatedAt,

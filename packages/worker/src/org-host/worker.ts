@@ -1,4 +1,7 @@
-import { inspectSlackJson } from '../mcp/execute-modules/kody-runtime-utils.ts'
+import {
+	inspectJsonAuthFailure,
+	type JsonAuthFailureRule,
+} from '../mcp/execute-modules/kody-runtime-utils.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { redactEchoedSecrets, withLanding } from '../secrets/echo-redaction.ts'
 import { encodeFetchResult } from './fetch-result.ts'
@@ -13,9 +16,13 @@ export class OrgHost extends WorkerEntrypoint<{ orgId: string }> {
 			throw new Error('Org host identity mismatch.')
 	}
 
-	async inspectSlackJson(orgId: string, response: Response) {
+	async inspectJsonAuthFailure(
+		orgId: string,
+		response: Response,
+		rule: JsonAuthFailureRule,
+	) {
 		this.#check(orgId)
-		return inspectSlackJson(response)
+		return inspectJsonAuthFailure(response, rule)
 	}
 
 	redact(

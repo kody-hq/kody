@@ -312,11 +312,11 @@ export async function prepareOAuthCopy(input: {
 				user_id, slug, provider, label, client_id, client_secret_encrypted,
 				token_url, authorize_url, device_authorization_url, api_base_url,
 				flow, use_pkce, token_exchange_style, scope_separator, extra_authorize_params_json,
-				created_at, updated_at
+				auth_failure_detection_json, created_at, updated_at
 			)
 			SELECT ?, slug, provider, label, client_id, ?, token_url, authorize_url,
 				device_authorization_url, api_base_url, flow, use_pkce, token_exchange_style,
-				scope_separator, extra_authorize_params_json, ?, ?
+				scope_separator, extra_authorize_params_json, auth_failure_detection_json, ?, ?
 			FROM user_oauth_apps WHERE user_id = ? AND slug = ? AND deleted_at IS NULL`,
 				)
 				.bind(owner, secret, now, now, source.user_id, app.slug),

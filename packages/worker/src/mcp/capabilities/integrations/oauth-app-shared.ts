@@ -4,6 +4,7 @@ import type {
 	UserOauthApp,
 	UserOauthAppWithConnectionCount,
 } from '#worker/integrations/types.ts'
+import { authFailureDetectionRuleSchema } from '#worker/integrations/auth-failure-detection.ts'
 import {
 	integrationFlowValues,
 	tokenExchangeStyleValues,
@@ -33,6 +34,7 @@ export const oauthAppPublicSchema = z.object({
 	tokenExchangeStyle: z.enum(tokenExchangeStyleValues).nullable(),
 	scopeSeparator: z.string().nullable(),
 	extraAuthorizeParams: z.record(z.string(), z.string()),
+	authFailureDetection: authFailureDetectionRuleSchema.nullable(),
 	connectionCount: z.number().int().nonnegative(),
 	connections: z.array(oauthAppConnectionRefSchema),
 	logoPath: z.string().nullable().optional(),
@@ -66,6 +68,7 @@ export function toOauthAppPublic(
 		tokenExchangeStyle: app.tokenExchangeStyle,
 		scopeSeparator: app.scopeSeparator,
 		extraAuthorizeParams: app.extraAuthorizeParams,
+		authFailureDetection: app.authFailureDetection ?? null,
 		connectionCount,
 		connections,
 		logoPath: logoPaths.logoPath,

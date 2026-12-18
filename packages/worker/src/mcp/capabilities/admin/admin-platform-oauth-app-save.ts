@@ -19,6 +19,7 @@ import {
 	renamePlatformOauthApp,
 	upsertPlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
+import { authFailureDetectionRuleSchema } from '#worker/integrations/auth-failure-detection.ts'
 import {
 	adminMutationCapabilityAccess,
 	auditAdminCapabilityInvocation,
@@ -82,6 +83,12 @@ const inputSchema = z
 			.optional()
 			.describe('Minimal scopes the connect flow requests by default.'),
 		requiredHosts: z.array(z.string()).optional(),
+		authFailureDetection: authFailureDetectionRuleSchema
+			.nullable()
+			.optional()
+			.describe(
+				'Optional declarative rule for detecting non-401 auth failures (JSON body checks or HTML login response hosts) that should trigger token refresh. Omit to keep the stored value, pass null to clear.',
+			),
 		enabled: z
 			.boolean()
 			.optional()
@@ -180,6 +187,7 @@ export const adminPlatformOauthAppSaveCapability = defineDomainCapability(
 								allowedScopes: args.allowedScopes,
 								defaultScopes: args.defaultScopes,
 								requiredHosts: args.requiredHosts,
+								authFailureDetection: args.authFailureDetection,
 								enabled: args.enabled,
 								visibility: args.visibility,
 							},

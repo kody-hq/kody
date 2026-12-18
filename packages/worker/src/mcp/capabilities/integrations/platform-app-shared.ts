@@ -4,6 +4,7 @@ import {
 	platformOauthAppVisibilityValues,
 	type PlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
+import { authFailureDetectionRuleSchema } from '#worker/integrations/auth-failure-detection.ts'
 import {
 	integrationFlowValues,
 	tokenExchangeStyleValues,
@@ -35,6 +36,7 @@ export const platformOauthAppPublicSchema = z.object({
 	allowedScopes: z.array(z.string()),
 	defaultScopes: z.array(z.string()),
 	requiredHosts: z.array(z.string()),
+	authFailureDetection: authFailureDetectionRuleSchema.nullable(),
 	enabled: z.boolean(),
 	visibility: z.enum(platformOauthAppVisibilityValues),
 	/** Relative serving path of the operator-uploaded logo, or null. */
@@ -68,6 +70,7 @@ export function toPlatformOauthAppPublic(
 		allowedScopes: app.allowedScopes,
 		defaultScopes: app.defaultScopes,
 		requiredHosts: app.requiredHosts,
+		authFailureDetection: app.authFailureDetection ?? null,
 		enabled: app.enabled,
 		visibility: app.visibility,
 		logoPath: buildPlatformOauthAppLogoPath(app),
