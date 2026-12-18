@@ -563,10 +563,6 @@ async function handleOperation(input: {
 		const billingOrgId =
 			ctx.callerContext.request?.org.id ??
 			personalOrgIdForPerson(ctx.callerContext.user)
-		publishCapabilityProxyCpuMarker({
-			orgId: billingOrgId,
-			route: cpuBudgetRoute,
-		})
 		await pushServerTiming(serverTiming, 'cpuBudget', () =>
 			gateCapabilityProxyCpuBudget({
 				env: input.env,
@@ -574,6 +570,10 @@ async function handleOperation(input: {
 				route: cpuBudgetRoute,
 			}),
 		)
+		publishCapabilityProxyCpuMarker({
+			orgId: billingOrgId,
+			route: cpuBudgetRoute,
+		})
 	}
 	const guestExpiresAt = ctx.callerContext.user?.guestExpiresAt
 	if (
