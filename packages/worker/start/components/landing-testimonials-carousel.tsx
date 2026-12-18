@@ -428,18 +428,24 @@ function armTestimonialsMotion(
 		captureScrollerPointer(event.pointerId)
 	}
 
-	function endPointerGesture(event: PointerEvent) {
-		const current = uiState<LandingPointerState>(gesture.getSnapshot())
-		if (current.status === 'idle' || current.pointerId !== event.pointerId)
-			return
+	function releaseGesture(pointerId: number) {
 		sendUiEvent(gesture, {
 			...({
 				type: 'RELEASE',
 				data: uiContext({ status: 'idle' }).data,
 			} as Parameters<typeof gesture.send>[0]),
-			requestId: event.pointerId,
+			requestId: pointerId,
 		})
-		releaseCapturedPointer(event.pointerId)
+		releaseCapturedPointer(pointerId)
+		// Resume may have been requested while the pointer blocked playback.
+		schedule()
+	}
+
+	function endPointerGesture(event: PointerEvent) {
+		const current = uiState<LandingPointerState>(gesture.getSnapshot())
+		if (current.status === 'idle' || current.pointerId !== event.pointerId)
+			return
+		releaseGesture(event.pointerId)
 		if (event.type === 'pointercancel') return
 		const finished = finishPointerGesture({
 			startX: current.startX,
@@ -451,7 +457,15 @@ function armTestimonialsMotion(
 			samples: current.samples,
 			dragging: current.status === 'drag',
 		})
-		if (!finished.dragging) return
+		if (!finished.dragging) {
+			// Pointer focus fires on press. Move the link only after hit testing
+			// the release so that the original click can still reach it.
+			const focused = cards.findIndex((card) =>
+				card.contains(document.activeElement),
+			)
+			if (focused >= 0) center(focused)
+			return
+		}
 		suppressClick = true
 		if (finished.offsetDelta !== 0) {
 			offset += finished.offsetDelta
@@ -505,14 +519,7 @@ function armTestimonialsMotion(
 					} as Parameters<typeof gesture.send>[0]),
 					requestId: event.pointerId,
 				})
-				sendUiEvent(gesture, {
-					...({
-						type: 'RELEASE',
-						data: uiContext({ status: 'idle' }).data,
-					} as Parameters<typeof gesture.send>[0]),
-					requestId: event.pointerId,
-				})
-				releaseCapturedPointer(event.pointerId)
+				releaseGesture(event.pointerId)
 				return
 			}
 			beginHorizontalDrag(event)

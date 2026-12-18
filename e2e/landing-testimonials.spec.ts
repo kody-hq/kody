@@ -118,6 +118,58 @@ test('keyboard navigation keeps the selected testimonial and focus across motion
 	await expect(cards).toHaveAccessibleName('Testimonial 3 of 8')
 })
 
+test('a clipped link stays under the pointer until release, then comes fully into view', async ({
+	page,
+}) => {
+	const { cards, next } = await openTestimonials(page, 'no-preference')
+	await next.press('Enter')
+	const link = cards.first().getByRole('link').first()
+	const box = await link.boundingBox()
+	if (!box) throw new Error('Missing testimonial link')
+	await link.dispatchEvent('wheel', { deltaX: box.x + box.width / 2 })
+	await link.evaluate((node) => {
+		node.addEventListener(
+			'click',
+			(event) => {
+				event.preventDefault()
+				node.setAttribute('data-clicked', 'true')
+			},
+			{ once: true },
+		)
+	})
+	await page.mouse.move(box.width / 4, box.y + box.height / 2)
+	await page.mouse.down()
+	await expect(link).toBeFocused()
+	await expect(link).not.toBeInViewport({ ratio: 1 })
+	await page.mouse.up()
+	await expect(link).toHaveAttribute('data-clicked', 'true')
+	await expect(link).toBeFocused()
+	await expect(link).toBeInViewport({ ratio: 1 })
+})
+
+test('resuming during a pending touch takes effect after a tap, cancellation, or vertical scroll', async ({
+	page,
+}) => {
+	const { carousel, cards, resume, pause } = await openTestimonials(
+		page,
+		'no-preference',
+	)
+	const strip = carousel.locator('.landing-testimonials-fade')
+	const touch = { pointerType: 'touch', pointerId: 7 }
+	const transform = () => cards.first().evaluate((card) => card.style.transform)
+	for (const end of ['pointerup', 'pointercancel', 'pointermove']) {
+		await strip.dispatchEvent('pointerdown', touch)
+		await resume.press('Enter')
+		await expect(pause).toBeVisible()
+		await strip.dispatchEvent(end, {
+			...touch,
+			clientY: end === 'pointermove' ? 30 : 0,
+		})
+		const start = await transform()
+		await expect.poll(transform).not.toBe(start)
+	}
+})
+
 test.describe('touch navigation', () => {
 	test.use({ hasTouch: true, isMobile: true })
 

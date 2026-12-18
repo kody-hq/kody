@@ -2650,7 +2650,9 @@ html.is-settled {
 	outline-offset: 3px;
 }
 
-.landing-testimonials-marquee[data-mode] .landing-testimonials-nav {
+/* page-init.js sets html.js before paint. Reserve the controls and a single
+   row of quotes while hydration is pending, keeping the full list without JS. */
+html.js .landing-testimonials-nav {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -2673,14 +2675,54 @@ html.is-settled {
 	display: none;
 }
 
-.landing-testimonials-marquee[data-mode] .landing-testimonials-track {
+html.js .landing-testimonials-track {
+	display: grid;
+	grid-template: 1fr / 1fr;
 	gap: 0;
 }
 
-.landing-testimonials-marquee[data-mode]
-	.landing-testimonial-card:not([hidden]) {
+html.js .landing-testimonial-card:not([hidden]) {
+	grid-area: 1 / 1;
 	display: flex;
 	flex-direction: column;
+}
+
+html.js .landing-testimonial-person {
+	margin-top: auto;
+	padding-top: 1.35rem;
+}
+
+html.js
+	.landing-testimonials-marquee:not([data-mode])
+	.landing-testimonials-nav,
+html.js
+	.landing-testimonials-marquee:not([data-mode])
+	.landing-testimonial-card:not(:first-child) {
+	visibility: hidden;
+}
+
+/* After hydration the mode change handler preserves focus before hiding cards. */
+@media (prefers-reduced-motion: reduce) {
+	html.js
+		.landing-testimonials-marquee:not([data-mode])
+		.landing-testimonial-card:not(:first-child) {
+		display: none;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	html.js
+		.landing-testimonials-marquee:not([data-mode])
+		.landing-testimonials-fade {
+		padding-block: 0.4rem;
+	}
+
+	html.js
+		.landing-testimonials-marquee:not([data-mode])
+		.landing-testimonial-card {
+		justify-self: center;
+		width: min(32rem, 82vw);
+	}
 }
 
 .landing-testimonials-marquee[data-mode='motion'] {
@@ -2709,21 +2751,10 @@ html.is-settled {
 	);
 }
 
-.landing-testimonials-marquee[data-mode='motion'] .landing-testimonials-track {
-	display: grid;
-	grid-template: 1fr / 1fr;
-}
-
 .landing-testimonials-marquee[data-mode='motion'] .landing-testimonial-card {
-	grid-area: 1 / 1;
 	justify-self: start;
 	width: min(32rem, 82vw);
 	will-change: transform;
-}
-
-.landing-testimonials-marquee[data-mode='motion'] .landing-testimonial-person {
-	margin-top: auto;
-	padding-top: 1.35rem;
 }
 
 .landing-ecosystem {
