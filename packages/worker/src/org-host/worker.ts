@@ -1,6 +1,9 @@
 import { storageSqlBatchQueryIssue } from '@kody-internal/shared/storage-sql-batch.ts'
 import { selectMcpTool, type McpToolNames } from './mcp-tools.ts'
-import { inspectSlackJson } from '../mcp/execute-modules/kody-runtime-utils.ts'
+import {
+	inspectJsonAuthFailure,
+	type JsonAuthFailureRule,
+} from '../mcp/execute-modules/kody-runtime-utils.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { redactEchoedSecrets, withLanding } from '../secrets/echo-redaction.ts'
 import { encodeFetchResult } from './fetch-result.ts'
@@ -49,9 +52,13 @@ export class OrgHost extends WorkerEntrypoint<{ orgId: string }> {
 		return selectMcpTool(servers, serverName, toolName)
 	}
 
-	async inspectSlackJson(orgId: string, response: Response) {
+	async inspectJsonAuthFailure(
+		orgId: string,
+		response: Response,
+		rule: JsonAuthFailureRule,
+	) {
 		this.#check(orgId)
-		return inspectSlackJson(response)
+		return inspectJsonAuthFailure(response, rule)
 	}
 
 	redact(

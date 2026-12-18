@@ -512,3 +512,39 @@ test('integrationSave changes scopes on one platform connection only and persist
 	})
 	expect(joined?.connection.accountLabel).toBe('me@kentcdodds.com')
 })
+
+test('integrationSave, integrationGet, and integrationList persist and clear authFailureDetection on user apps', async () => {
+	const { env } = createEnv()
+	const as = ctx(env, 'user-rule')
+	const rule = {
+		json: {
+			equals: { ok: false },
+			field: 'error',
+			values: ['invalid_auth', 'token_expired'],
+		},
+		htmlResponseHosts: ['files.example.com'],
+	}
+
+	const saved = await integrationSaveCapability.handler(
+		{ ...spotifyBase, authFailureDetection: rule },
+		as,
+	)
+	expect(saved.integration.authFailureDetection).toEqual(rule)
+
+	const got = await integrationGetCapability.handler({ name: 'spotify' }, as)
+	expect(got.integration?.authFailureDetection).toEqual(rule)
+
+	// Partial update omitting authFailureDetection preserves the rule.
+	const preserved = await integrationSaveCapability.handler(
+		{ name: 'spotify', accountLabel: 'work' },
+		as,
+	)
+	expect(preserved.integration.authFailureDetection).toEqual(rule)
+
+	// Explicit null clears the rule.
+	const cleared = await integrationSaveCapability.handler(
+		{ name: 'spotify', authFailureDetection: null },
+		as,
+	)
+	expect(cleared.integration.authFailureDetection).toBeUndefined()
+})
