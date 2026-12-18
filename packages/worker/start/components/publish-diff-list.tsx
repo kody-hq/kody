@@ -2,7 +2,13 @@
 import type { CSSObject } from '@emotion/react'
 import type { AccountPackagePublishDiffFile } from '#universal/loader-data.ts'
 import { reviewFilename } from '#universal/review-filename.ts'
-import { colors, spacing, typography } from '#universal/styles/tokens.ts'
+import {
+	colors,
+	radius,
+	spacing,
+	typography,
+} from '#universal/styles/tokens.ts'
+import { renderIcon } from './icon.tsx'
 
 export function PublishDiffList(props: {
 	files: Array<AccountPackagePublishDiffFile>
@@ -33,30 +39,36 @@ export function PublishDiffList(props: {
 					{props.omittedCount === 1 ? '' : 's'} omitted.
 				</p>
 			) : null}
-			{props.files.map((file) => (
-				<details
-					key={file.path}
-					data-testid="package-publish-diff-file"
-					data-status={file.status}
-					css={diffFileCss}
-				>
-					<summary css={diffSummaryCss}>
-						<span css={diffStatusCss}>{file.status}</span>
-						<code css={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
-							{reviewFilename(file.path)}
-						</code>
-					</summary>
-					{file.binary ? (
-						<PublishDiffBinaryChange binary={file.binary} />
-					) : file.patch ? (
-						<pre css={diffPatchCss}>{file.patch}</pre>
-					) : (
-						<p css={{ margin: 0, color: colors.textMuted }}>
-							Preview unavailable for this file.
-						</p>
-					)}
-				</details>
-			))}
+			{props.files.length > 0 ? (
+				<ul aria-label="Changed files" css={diffFilesCss}>
+					{props.files.map((file) => (
+						<li key={file.path}>
+							<details
+								data-testid="package-publish-diff-file"
+								data-status={file.status}
+								css={diffFileCss}
+							>
+								<summary css={diffSummaryCss}>
+									{renderIcon('chevron-right')}
+									<span css={diffStatusCss}>{file.status}</span>
+									<code css={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
+										{reviewFilename(file.path)}
+									</code>
+								</summary>
+								{file.binary ? (
+									<PublishDiffBinaryChange binary={file.binary} />
+								) : file.patch ? (
+									<pre css={diffPatchCss}>{file.patch}</pre>
+								) : (
+									<p css={diffUnavailableCss}>
+										Preview unavailable for this file.
+									</p>
+								)}
+							</details>
+						</li>
+					))}
+				</ul>
+			) : null}
 		</section>
 	)
 }
@@ -110,22 +122,44 @@ const diffBinaryCss: CSSObject = {
 	},
 }
 
-const diffFileCss: CSSObject = {
+const diffFilesCss: CSSObject = {
 	margin: 0,
-	borderRadius: '0.55rem',
+	padding: 0,
+	listStyle: 'none',
+	borderRadius: radius.md,
 	border: `1px solid ${colors.border}`,
 	backgroundColor: colors.background,
+	overflow: 'hidden',
+	'& > li + li': { borderBlockStart: `1px solid ${colors.border}` },
+}
+
+const diffFileCss: CSSObject = {
+	'&[open] > summary > [data-icon]': { transform: 'rotate(90deg)' },
 }
 
 const diffSummaryCss: CSSObject = {
 	display: 'flex',
 	alignItems: 'center',
 	gap: spacing.xs,
-	padding: `${spacing.xs} ${spacing.sm}`,
+	padding: spacing.sm,
 	cursor: 'pointer',
 	color: colors.text,
+	'&::-webkit-details-marker': { display: 'none' },
+	'&:hover': { backgroundColor: colors.primarySoftest },
+	'&:focus-visible': {
+		outline: `2px solid ${colors.primary}`,
+		outlineOffset: '-2px',
+	},
+	'& > [data-icon]': {
+		flexShrink: 0,
+		color: colors.textMuted,
+		'@media (prefers-reduced-motion: no-preference)': {
+			transition: 'transform 150ms ease',
+		},
+	},
 	'& code': {
 		font: `500 0.85rem/1.3 ${typography.fontFamilyMono}`,
+		overflowWrap: 'anywhere',
 	},
 }
 
@@ -146,4 +180,11 @@ const diffPatchCss: CSSObject = {
 	font: `400 0.78rem/1.45 ${typography.fontFamilyMono}`,
 	whiteSpace: 'pre-wrap',
 	color: colors.text,
+}
+
+const diffUnavailableCss: CSSObject = {
+	margin: 0,
+	padding: spacing.sm,
+	borderTop: `1px solid ${colors.border}`,
+	color: colors.textMuted,
 }

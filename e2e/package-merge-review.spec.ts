@@ -223,7 +223,8 @@ export default (input) => kody.packageGetGitRemote({ name: input.name, scope: 'w
 		git('fetch', remote.remote, 'HEAD')
 		git('switch', '-c', branch, 'FETCH_HEAD')
 		await writeFile(join(dir, 'README.md'), '# Proposed README\n')
-		git('add', 'README.md')
+		await writeFile(join(dir, 'review-notes.md'), '# Review notes\n')
+		git('add', 'README.md', 'review-notes.md')
 		git(
 			'-c',
 			`user.name=${remote.git_author.name}`,
@@ -312,6 +313,28 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 	await test.step('shows merge progress, recovers from an error, and reports success', async () => {
 		await requestLink.click()
 		const merge = page.getByTestId('package-merge-request-merge')
+		const diff = page.getByTestId('package-publish-diff')
+		await page
+			.locator('[data-page-section="Published tree vs merge result"]')
+			.scrollIntoViewIfNeeded()
+		const files = diff.getByRole('list', { name: 'Changed files' })
+		await expect(files.getByRole('listitem')).toHaveCount(2)
+		const readme = files
+			.getByTestId('package-publish-diff-file')
+			.filter({ hasText: 'README.md' })
+		const summary = readme.locator('summary')
+		const chevron = summary.locator('[data-icon="chevron-right"]')
+		await expect(chevron).toBeVisible()
+		await expect(chevron).toHaveCSS('transform', 'none')
+		await summary.press('Enter')
+		await expect(readme.locator('pre')).toBeVisible()
+		await expect(chevron).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)')
+		await page.screenshot({
+			path: testInfo.outputPath('merge-request-diff.png'),
+		})
+		await summary.press('Enter')
+		await expect(readme.locator('pre')).toBeHidden()
+		await expect(chevron).toHaveCSS('transform', 'none')
 		const detail = page.getByTestId('package-merge-request-detail')
 		const progress = detail
 			.getByRole('status')
