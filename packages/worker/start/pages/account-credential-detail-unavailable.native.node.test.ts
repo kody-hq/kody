@@ -249,6 +249,37 @@ test('vault detail shows local reads unavailable when its load failed', async ()
 	expect(html).toContain('data-testid="local-reads-unavailable"')
 })
 
+test('vault detail recommends an individual Key before widening vault fill placement', async () => {
+	const html = await renderStartPage(
+		renderVaultCredentialDetail({
+			binding: {
+				id: 'vault-1',
+				providerId: 'external-vault',
+				provider: null,
+				packageId: 'pkg-1',
+				doorSecretName: 'VAULT_TOKEN',
+				placement: null,
+				updatedAt: '2026-10-11T00:00:00.000Z',
+			},
+			packageName: 'vault-access',
+			orgSlug: 'example',
+		}),
+	)
+	expect(html).toContain('id="fill-placement"')
+	expect(html).toMatch(
+		/<a[^>]*href="\/@example\/-\/secret-providers\?binding=vault-1#create-vault-key"[^>]*>Create a vault-backed Key<\/a>/,
+	)
+	expect(html.replaceAll('<!-- -->', '')).toContain(
+		'Provider connection: The unlock token <strong>VAULT_TOKEN</strong> in vault-access unlocks access to the external vault.',
+	)
+	expect(html).toContain(
+		'<strong>Vault-wide defaults:</strong> Widening fill placement here widens permissions for every value fetched directly from this vault.',
+	)
+	expect(html).toContain(
+		'<strong>Individual vault-backed Keys:</strong> If only one item needs a different placement, such as request body fill, create a Key instead. A Key pins one vault item field to approved hosts and has its own fill placement. Each package also needs a grant for that item field.',
+	)
+})
+
 test('the credential page shows the local reads state and links to it', async () => {
 	const html = await renderStartPage(
 		renderCredentialDetail({
