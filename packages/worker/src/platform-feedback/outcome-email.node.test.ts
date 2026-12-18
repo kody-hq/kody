@@ -246,9 +246,7 @@ test('platform feedback outcome emails thread to the acknowledgement Message-ID 
 
 	expect(await send(env, { id: 'feedback-threaded' })).toEqual({ sent: true })
 	const threaded = lastSentEmail()
-	expect(threaded.subject).toBe(
-		`Re: Kody feedback: ${feedback.summary} (ref feedback-threaded)`,
-	)
+	expect(threaded.subject).toBe(`Re: Kody feedback: ${feedback.summary}`)
 	expect(threaded.headers).toEqual({
 		'In-Reply-To': ackId,
 		References: ackId,

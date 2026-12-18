@@ -288,9 +288,7 @@ test('transactional emails escape untrusted content and put action URLs in both 
 		summary: hostileSummary,
 		includeTitleInSubject: true,
 	})
-	expect(genericResolved.subject).toBe(
-		`Re: Kody feedback: ${hostileSummary} (ref feedback-1)`,
-	)
+	expect(genericResolved.subject).toBe(`Re: Kody feedback: ${hostileSummary}`)
 	expect(genericResolved.html).not.toContain('<script>')
 	expect(genericResolved.html).toContain(
 		'&lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt;Setup is confusing',

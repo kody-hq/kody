@@ -5,14 +5,19 @@ import {
 	normalizeRfcMessageId,
 } from './email-threading.ts'
 
-test('feedback subjects retain the reference even when two items share a title', () => {
-	const summary = 'Setup'
+test('feedback subjects distinguish different titles without including the reference', () => {
 	expect(
-		buildPlatformFeedbackEmailSubject({ feedbackId: 'item-1', summary }),
-	).toBe('Kody feedback: Setup (ref item-1)')
+		buildPlatformFeedbackEmailSubject({
+			feedbackId: 'item-1',
+			summary: 'Setup',
+		}),
+	).toBe('Kody feedback: Setup')
 	expect(
-		buildPlatformFeedbackEmailSubject({ feedbackId: 'item-2', summary }),
-	).toBe('Kody feedback: Setup (ref item-2)')
+		buildPlatformFeedbackEmailSubject({
+			feedbackId: 'item-2',
+			summary: 'Search',
+		}),
+	).toBe('Kody feedback: Search')
 })
 
 test('feedback subjects collapse header controls and whitespace without escaping the title', () => {
@@ -21,24 +26,24 @@ test('feedback subjects collapse header controls and whitespace without escaping
 			feedbackId: 'item-1',
 			summary: '  Setup\r\nBcc: fake\0\t &\u0085 <steps>\u2028 \u00a0 done  ',
 		}),
-	).toBe('Kody feedback: Setup Bcc: fake & <steps> done (ref item-1)')
+	).toBe('Kody feedback: Setup Bcc: fake & <steps> done')
 })
 
-test('feedback subjects truncate on a Unicode character boundary and retain the reference', () => {
+test('feedback subjects truncate on a Unicode character boundary', () => {
 	const prefix = '📌'.repeat(79)
 	expect(
 		buildPlatformFeedbackEmailSubject({
 			feedbackId: 'item-1',
 			summary: prefix + 'x',
 		}),
-	).toBe(`Kody feedback: ${prefix}x (ref item-1)`)
+	).toBe(`Kody feedback: ${prefix}x`)
 	expect(
 		buildPlatformFeedbackEmailSubject({
 			feedbackId: 'item-1',
 			summary: prefix + ' more',
 			reply: true,
 		}),
-	).toBe(`Re: Kody feedback: ${prefix}… (ref item-1)`)
+	).toBe(`Re: Kody feedback: ${prefix}…`)
 })
 
 test('feedback subjects without a usable title use a distinct reference', () => {
@@ -75,10 +80,10 @@ test('normalizeRfcMessageId wraps bare ids and rejects unusable values', () => {
 test('follow-up mail meta threads when an acknowledgement Message-ID is stored', () => {
 	const meta = buildPlatformFeedbackFollowUpMailMeta({
 		acknowledgementMessageId: 'ack@cf.example',
-		subject: 'Re: Kody feedback: Setup (ref item-1)',
+		subject: 'Re: Kody feedback: Setup',
 	})
 	expect(meta).toEqual({
-		subject: 'Re: Kody feedback: Setup (ref item-1)',
+		subject: 'Re: Kody feedback: Setup',
 		threaded: true,
 		headers: {
 			'In-Reply-To': '<ack@cf.example>',
@@ -88,7 +93,7 @@ test('follow-up mail meta threads when an acknowledgement Message-ID is stored',
 })
 
 test('follow-up mail meta keeps the subject without usable threading headers', () => {
-	const subject = 'Re: Kody feedback: Setup (ref item-1)'
+	const subject = 'Re: Kody feedback: Setup'
 	expect(
 		buildPlatformFeedbackFollowUpMailMeta({
 			acknowledgementMessageId: null,

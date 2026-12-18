@@ -28,11 +28,10 @@ export function buildPlatformFeedbackEmailSubject(input: {
 					.join('')
 					.trimEnd() + '…'
 			: title
-	const reference = `(ref ${singleLineSubjectText(input.feedbackId)})`
 	const prefix = input.reply ? 'Re: Kody feedback' : 'Kody feedback'
 	return excerpt
-		? `${prefix}: ${excerpt} ${reference}`
-		: `${prefix} ${reference}`
+		? `${prefix}: ${excerpt}`
+		: `${prefix} (ref ${singleLineSubjectText(input.feedbackId)})`
 }
 
 /** Normalize a provider Message-ID into RFC angle-bracket form, or null. */

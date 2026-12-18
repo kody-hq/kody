@@ -456,9 +456,7 @@ test('meta submit and billing cancellation both send one acknowledgement through
 	await drainDispatchQueue(env, queueBodies)
 	expect(sent).toHaveLength(1)
 	expect(sent[0]?.to).toBe('meta@example.com')
-	expect(sent[0]?.subject).toBe(
-		`Kody feedback: Meta path acknowledgement (ref ${metaResult.feedback_id})`,
-	)
+	expect(sent[0]?.subject).toBe('Kody feedback: Meta path acknowledgement')
 	expect(sent[0]?.text).toContain(metaResult.feedback_id)
 	expect(sent[0]?.text).toContain('metaPlatformFeedbackGet')
 	for (const body of [sent[0]?.html, sent[0]?.text]) {
