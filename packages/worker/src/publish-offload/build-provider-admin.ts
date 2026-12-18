@@ -89,6 +89,11 @@ export async function bindBuildProvider(input: {
 	targetPackageId: string
 	priority: number
 	approveExecutableBuilds: true
+	/**
+	 * The slot the owner saw: an approval id it may replace, or null for an
+	 * empty slot. Undefined replaces whatever holds the priority (MCP).
+	 */
+	expectedApprovalId?: string | null
 }): Promise<BuildProviderBindingView> {
 	const db = input.env.APP_DB
 	const targetId = input.targetPackageId
@@ -128,15 +133,18 @@ export async function bindBuildProvider(input: {
 		approved_by_user_id: input.personId,
 		approved_at: new Date().toISOString(),
 	}
+	const checkSlot = input.expectedApprovalId !== undefined
+	let changed: boolean
 	try {
-		await runAppDbBatchWithOrgAudit({
+		;({ changed } = await runAppDbBatchWithOrgAudit({
 			appDb: db,
 			audit: input.audit,
 			statements: [
 				db
 					.prepare(
 						`INSERT INTO build_provider_bindings (org_id,target_package_id,provider_id,provider_package_id,provider_commit,approved_by_user_id,approved_at,priority)
-	 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))`,
+	 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(org_id,target_package_id,priority) DO UPDATE SET provider_id=excluded.provider_id,provider_package_id=excluded.provider_package_id,provider_commit=excluded.provider_commit,approved_by_user_id=excluded.approved_by_user_id,approved_at=excluded.approved_at,approval_id=lower(hex(randomblob(16)))
+ WHERE ? = 0 OR build_provider_bindings.approval_id IS ?`,
 					)
 					.bind(
 						input.orgId,
@@ -147,6 +155,8 @@ export async function bindBuildProvider(input: {
 						input.personId,
 						row.approved_at,
 						row.priority,
+						checkSlot ? 1 : 0,
+						input.expectedApprovalId ?? null,
 					),
 			],
 			event: {
@@ -157,7 +167,8 @@ export async function bindBuildProvider(input: {
 					approve_executable_builds: input.approveExecutableBuilds,
 				},
 			},
-		})
+			onlyIfChanged: true,
+		}))
 	} catch (error) {
 		// A concurrent bind can slip past the check above; name it instead of leaking SQL.
 		if (
@@ -168,6 +179,11 @@ export async function bindBuildProvider(input: {
 			throw duplicateProviderError(null)
 		throw error
 	}
+	// Insert and upsert always change a row, so no change means the slot moved.
+	if (!changed)
+		throw new McpCallerError(
+			'That priority changed since you reviewed it. Check the list and review again.',
+		)
 	return row
 }
 

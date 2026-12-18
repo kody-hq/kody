@@ -99,6 +99,10 @@ export const bindBuildProviderPackage = createServerFn({ method: 'POST' })
 			targetPackageId: z.string().trim(),
 			priority,
 			approveExecutableBuilds: z.literal(true),
+			expectedApprovalId: z
+				.string()
+				.regex(/^[a-f0-9]{32}$/)
+				.nullable(),
 		}),
 	)
 	.handler(async ({ data }) => {
@@ -123,6 +127,7 @@ export const bindBuildProviderPackage = createServerFn({ method: 'POST' })
 					targetPackageId: data.targetPackageId,
 					priority: data.priority,
 					approveExecutableBuilds: data.approveExecutableBuilds,
+					expectedApprovalId: data.expectedApprovalId,
 				})
 			}),
 		)

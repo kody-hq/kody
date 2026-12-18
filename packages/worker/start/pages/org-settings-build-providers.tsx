@@ -399,13 +399,19 @@ function AddProviderDialog({
 							targetPackageId: target,
 							priority,
 							approveExecutableBuilds: true,
+							expectedApprovalId: occupied?.approval_id ?? null,
 						},
 						{
 							onSuccess: (row) =>
 								onAdded(
 									`${row.provider_id} approved at priority ${row.priority}.`,
 								),
-							onError: (failure) => setError(failure.message),
+							onError: (failure) => {
+								// A moved slot or a new provider commit needs a fresh review.
+								setReview(null)
+								setApproved(false)
+								setError(failure.message)
+							},
 						},
 					)
 				}}

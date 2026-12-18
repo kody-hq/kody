@@ -243,3 +243,33 @@ test('unbind with an approval id removes only that approval', async () => {
 		}),
 	).resolves.toEqual({ removed: true })
 })
+
+test('a bind with an expected slot refuses when the slot moved', async () => {
+	// The owner saw an empty slot, but another approval landed there.
+	await bind({ priority: 5 })
+	await expect(
+		bind({
+			providerPackageId: 'other',
+			priority: 5,
+			expectedApprovalId: null,
+		}),
+	).rejects.toThrow('That priority changed since you reviewed it.')
+	const [seen] = await listBuildProviderBindings(env.APP_DB, orgId)
+	await expect(
+		bind({
+			providerPackageId: 'other',
+			priority: 5,
+			expectedApprovalId: 'f'.repeat(32),
+		}),
+	).rejects.toThrow('That priority changed since you reviewed it.')
+	await expect(
+		bind({
+			providerPackageId: 'other',
+			priority: 5,
+			expectedApprovalId: seen?.approval_id ?? null,
+		}),
+	).resolves.toMatchObject({ provider_package_id: 'other', priority: 5 })
+	await expect(
+		bind({ targetPackageId: 'site', expectedApprovalId: null }),
+	).resolves.toMatchObject({ target_package_id: 'site' })
+})
