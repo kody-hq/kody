@@ -116,7 +116,10 @@ Avoid `page.locator('css')` unless no accessible alternative exists.
   reusing a server with `PLAYWRIGHT_BASE_URL`, set the same `PLAYWRIGHT_PORT` so
   spec helpers open its D1. `KODY_E2E_WEB_SERVER=1` disables the Cloudflare
   inspector and gives Playwright a separate Vite cache and server lock in
-  `node_modules/.vite-e2e` so `dev:ensure` can keep running during validation
+  `node_modules/.vite-e2e` (or `node_modules/.vite-e2e-<port>` on another
+  `PLAYWRIGHT_PORT`) plus per-port generated Wrangler configs
+  (`wrangler-local-e2e[-<port>].generated.json`) so `dev:ensure` and parallel
+  Playwright servers on different ports can keep running during validation
   (#3731). The wrapper restarts Vite once if the first process exits before
   Playwright reaches `/health`, and retries `migrate:e2e` once after resetting
   the disposable persist for the active port (`.wrangler/state/e2e` on 3847,

@@ -13,15 +13,26 @@ import {
 	type StorageSqlValue,
 } from './storage-runner-sql-dump.ts'
 
+function toSqliteParams(
+	params: ReadonlyArray<StorageSqlValue>,
+): Array<SQLInputValue> {
+	// Node 26.5's node:sqlite rejects raw ArrayBuffer parameters and requires
+	// an ArrayBufferView such as Uint8Array.
+	return params.map((param) =>
+		param instanceof ArrayBuffer ? new Uint8Array(param) : param,
+	)
+}
+
 function createExec(db: DatabaseSync): StorageSqlExec {
 	return (query, ...params) => {
 		const statement = db.prepare(query)
+		const sqliteParams = toSqliteParams(params)
 		const isRead = /^\s*(select|pragma|with)\b/i.test(query)
 		const rows = isRead
-			? (statement.all(...(params as Array<SQLInputValue>)) as Array<
+			? (statement.all(...sqliteParams) as Array<
 					Record<string, StorageSqlValue>
 				>)
-			: (statement.run(...(params as Array<SQLInputValue>)), [])
+			: (statement.run(...sqliteParams), [])
 		const columnNames = isRead
 			? statement.columns().map((column) => column.name)
 			: []
@@ -591,7 +602,7 @@ test('WITHOUT ROWID keyset paging preserves non-finite REAL keys, 64-bit integer
 		const statement = db.prepare(query)
 		statement.setReadBigInts(true)
 		const rows = statement
-			.all(...(params as Array<SQLInputValue>))
+			.all(...toSqliteParams(params))
 			.map((row) =>
 				Object.fromEntries(
 					Object.entries(row).map(([key, value]) => [

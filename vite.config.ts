@@ -18,6 +18,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import {
 	collectLocalOriginDevVars,
+	localE2eViteCacheDir,
 	localGeneratedConfigBasename,
 	writeLocalOriginDevConfig,
 } from './tools/local-origin-dev-config.ts'
@@ -212,10 +213,11 @@ export default defineConfig(async ({ command }) => {
 	return {
 		base: '/',
 		// Vite stores its dev-server lock with the dependency cache. Playwright
-		// must be able to start alongside the developer's running origin.
+		// must be able to start alongside the developer's running origin and
+		// alongside another Playwright server on a different PLAYWRIGHT_PORT.
 		cacheDir:
 			command === 'serve' && process.env.KODY_E2E_WEB_SERVER === '1'
-				? 'node_modules/.vite-e2e'
+				? localE2eViteCacheDir(process.env)
 				: undefined,
 		publicDir: 'packages/worker/public',
 		define: {

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { writeGeneratedConfig } from './write-generated-config.ts'
 import path from 'node:path'
+import { defaultE2eWebServerPort } from './check-stale-local-migrations.ts'
 import { parseJsonc } from './ci/resource-utils.ts'
 
 type JsonRecord = Record<string, unknown>
@@ -72,18 +73,34 @@ function asRecord(value: unknown): JsonRecord {
 /** Default generated config next to the committed wrangler jsonc. */
 const localDevGeneratedConfigBasename = 'wrangler-local-dev.generated.json'
 
-/**
- * E2E webServer writes a separate basename so a concurrent `dev:ensure` Vite
- * does not reload E2E-generated bindings (#3731 / Devin on #3745).
- */
-const localE2eGeneratedConfigBasename = 'wrangler-local-e2e.generated.json'
+function e2ePortSuffix(env: NodeJS.ProcessEnv): string {
+	const port = env.PLAYWRIGHT_PORT?.trim()
+	if (!port || port === defaultE2eWebServerPort || !/^\d+$/.test(port)) {
+		return ''
+	}
+	return `-${port}`
+}
 
+/**
+ * E2E webServer writes a separate basename (scoped by `PLAYWRIGHT_PORT` for
+ * non-default ports) so concurrent Playwright servers and `dev:ensure` Vite do
+ * not overwrite each other's generated bindings (#3731).
+ */
 export function localGeneratedConfigBasename(
 	env: NodeJS.ProcessEnv = process.env,
 ) {
 	return env.KODY_E2E_WEB_SERVER === '1'
-		? localE2eGeneratedConfigBasename
+		? `wrangler-local-e2e${e2ePortSuffix(env)}.generated.json`
 		: localDevGeneratedConfigBasename
+}
+
+/**
+ * Vite stores its dev-server lock with the dependency cache. Scope the E2E
+ * cache dir by `PLAYWRIGHT_PORT` for non-default ports so parallel Playwright
+ * servers in the same checkout do not contend on one cache directory.
+ */
+export function localE2eViteCacheDir(env: NodeJS.ProcessEnv = process.env) {
+	return `node_modules/.vite-e2e${e2ePortSuffix(env)}`
 }
 
 export async function writeLocalOriginDevConfig({
