@@ -16,6 +16,7 @@ const pageNavigationItems = [
 	'email',
 	'execution-contexts',
 	'experiments',
+	'feedback',
 	'feature-flags',
 	'files',
 	'follows',

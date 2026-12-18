@@ -99,6 +99,7 @@ import {
 const allowedLinkProtocols = new Set(['http:', 'https:', 'mailto:'])
 
 export type RenderMarkdownOptions = {
+	rawHtml?: 'sanitize' | 'text'
 	/**
 	 * Added to each heading's authored depth before rendering (clamped to
 	 * h2–h6, so page-owned h1 is never emitted). Defaults to 2 — the README
@@ -162,6 +163,7 @@ type ResolvedRenderOptions = Required<Omit<RenderMarkdownOptions, 'fences'>> & {
 }
 
 const defaultRenderOptions = {
+	rawHtml: 'sanitize' as const,
 	headingOffset: 2,
 	linkRel: 'noopener noreferrer nofollow ugc',
 	linkPolicy: 'untrusted' as const,
@@ -625,6 +627,13 @@ function renderToken(
 		}
 		case 'html':
 		case 'inlineHtml': {
+			if (options.rawHtml === 'text') {
+				return token.type === 'html' ? (
+					<pre key={key}>{token.value}</pre>
+				) : (
+					token.value
+				)
+			}
 			const anchor =
 				token.type === 'html' &&
 				options.linkPolicy === 'first-party' &&
@@ -739,6 +748,9 @@ function renderTokens(
 	insideParagraph = false,
 ): Array<ReactNode> {
 	if (!tokens) return []
+	if (options.rawHtml === 'text') {
+		return tokens.map((token, index) => renderToken(token, index, options))
+	}
 	const normalizedTokens = inlineOnly
 		? tokens
 		: hoistTrailingBlockClosingHtml(tokens)

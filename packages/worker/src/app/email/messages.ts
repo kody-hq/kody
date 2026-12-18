@@ -3,6 +3,7 @@ import { platformFeedbackAcknowledgementSubject } from '#worker/platform-feedbac
 import type { PlatformFeedbackOutcomeStatus } from '#worker/platform-feedback/types.ts'
 import { ERROR_AGENT_PROMPT_ATTR } from '#universal/error-agent-prompt.ts'
 import { buildBillingFailureAgentPrompt } from '#universal/error-agent-prompt-presets.ts'
+import { routes } from '#universal/routes.ts'
 import { formatCappedPercent } from '#universal/usage-presentation.ts'
 
 function billingFailurePromptBlocks(
@@ -972,24 +973,50 @@ export function buildUserErrorRateEmail(input: {
 export function buildPlatformFeedbackAcknowledgementEmail(input: {
 	appBaseUrl: string
 	feedbackId: string
+	content?: { summary: string; details: string }
 }) {
 	const feedbackId = input.feedbackId.trim()
+	const body = [
+		'Thanks for telling us. We received your note and will take a look.',
+	]
+	if (input.content) {
+		const details = Array.from(input.content.details.trim())
+		const previewLength = 600
+		const truncated = details.length > previewLength
+		const preview = truncated
+			? details.slice(0, previewLength).join('').trimEnd() + '…'
+			: details.join('')
+		body.push(
+			`Title: ${input.content.summary.trim()}`,
+			...preview
+				.split(/\n\s*\n/)
+				.map((paragraph) => paragraph.replace(/\s+/g, ' ').trim()),
+		)
+		if (truncated) body.push('Open your feedback to read the full details.')
+	}
+	body.push('Your agent can check status anytime with metaPlatformFeedbackGet.')
 	return renderTransactionalEmail({
 		appBaseUrl: input.appBaseUrl,
 		subject: platformFeedbackAcknowledgementSubject,
-		preheader: 'Thanks — we have your note and will take a look.',
+		preheader: 'Thanks. We have your note and will take a look.',
 		heading: 'We got your feedback',
-		body: [
-			'Thanks for telling us. We received your note and will take a look.',
-			`Your feedback id is ${feedbackId}.`,
-			'Your agent can check status anytime with metaPlatformFeedbackGet.',
-		],
-		footnote: "You're receiving this because you sent Kody platform feedback.",
+		body,
+		action: platformFeedbackEmailAction(input.appBaseUrl, feedbackId),
+		footnote: `You're receiving this because you sent Kody platform feedback. Reference: ${feedbackId}`,
 	})
+}
+
+function platformFeedbackEmailAction(appBaseUrl: string, feedbackId: string) {
+	return {
+		label: 'View your feedback',
+		url: new URL(routes.accountFeedbackDetail.href({ feedbackId }), appBaseUrl)
+			.href,
+	}
 }
 
 export function buildPlatformFeedbackOutcomeEmail(input: {
 	appBaseUrl: string
+	feedbackId: string
 	status: PlatformFeedbackOutcomeStatus
 	summary: string
 	userMessage?: string
@@ -1019,13 +1046,14 @@ export function buildPlatformFeedbackOutcomeEmail(input: {
 			'Thanks for taking the time to tell us. Notes like yours help us make Kody better.',
 			'If you have more to share, tell your agent you want to send more Kody feedback.',
 		],
+		action: platformFeedbackEmailAction(input.appBaseUrl, input.feedbackId),
 		footnote: "You're receiving this because you sent Kody platform feedback.",
 	})
 }
 
 const platformFeedbackFollowUpCopy = {
 	subject: 'A follow-up on your Kody feedback',
-	preheader: 'Thanks for telling us — here is a follow-up.',
+	preheader: 'Thanks for telling us. Here is a follow-up.',
 	decision: (summary: string) =>
 		`Here is a follow-up on your feedback about "${summary}".`,
 }
@@ -1035,14 +1063,14 @@ function platformFeedbackOutcomeCopy(status: PlatformFeedbackOutcomeStatus) {
 		case 'resolved':
 			return {
 				subject: 'We resolved your Kody feedback',
-				preheader: 'Thanks for telling us — here is what happened.',
+				preheader: 'Thanks for telling us. Here is what happened.',
 				decision: (summary: string) =>
 					`We resolved your feedback about "${summary}".`,
 			}
 		case 'dismissed':
 			return {
 				subject: 'An update on your Kody feedback',
-				preheader: 'Thanks for telling us — here is what happened.',
+				preheader: 'Thanks for telling us. Here is what happened.',
 				decision: (summary: string) =>
 					`We reviewed your feedback about "${summary}" and closed it without a product change this time.`,
 			}
