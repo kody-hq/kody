@@ -159,8 +159,9 @@ test('a clipped link keeps its click target and comes into view even after a mis
 	await expect(link).toBeInViewport({ ratio: 1 })
 	await expect(link).not.toHaveAttribute('data-clicked', 'true')
 
-	await next.focus()
+	// The second press is on the same link, so it won't fire focusin again.
 	await clipLink()
+	await expect(link).toBeFocused()
 	await page.mouse.move(box.width / 4, box.y + box.height / 2)
 	await page.mouse.down()
 	await expect(link).toBeFocused()
@@ -206,7 +207,18 @@ test.describe('touch navigation', () => {
 			'no-preference',
 		)
 		await next.focus()
+		// CDP swipes use viewport coordinates. Keep both the swipe and its
+		// follow-up tap on screen before taking those coordinates.
+		await carousel.evaluate(async (node) => {
+			await document.fonts.ready
+			node.scrollIntoView({ behavior: 'instant', block: 'center' })
+			await new Promise<void>((resolve) =>
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+			)
+		})
 		const strip = carousel.locator('.landing-testimonials-fade')
+		await expect(strip).toBeInViewport({ ratio: 0.99 })
+		await expect(next).toBeInViewport({ ratio: 1 })
 		const box = await strip.boundingBox()
 		if (!box) throw new Error('Missing testimonial strip')
 		const positions = () =>
@@ -243,30 +255,72 @@ test.describe('touch navigation', () => {
 	})
 })
 
-test('the quotes remain scrollable if the bootstrap runs but the client bundle fails', async ({
+test('the native strip works without the client bundle and keeps its place when the bundle loads', async ({
 	page,
 }) => {
-	await page.route('**/*', (route) => {
+	let release = () => {}
+	const held = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	await page.route('**/*', async (route) => {
 		const request = route.request()
 		if (
 			request.resourceType() === 'script' &&
-			!new URL(request.url()).pathname.endsWith('/page-init.js')
+			!/\/(?:page-init|emotion-style-hoist)\.js$/.test(
+				new URL(request.url()).pathname,
+			)
 		)
-			return route.abort()
+			await held
 		return route.continue()
 	})
-	await page.goto('/')
-	await expect(page.locator('html')).toHaveClass(/\bjs\b/)
 	const carousel = page.getByRole('group', { name: 'Testimonials' })
-	await expect(carousel.getByRole('button')).toHaveCount(0)
-	const links = carousel.getByRole('link')
-	await expect(links).toHaveCount(12)
-	await links.first().focus()
-	for (const link of (await links.all()).slice(1)) {
-		await page.keyboard.press('Tab')
-		await expect(link).toBeFocused()
-		await expect(link).toBeInViewport({ ratio: 1 })
+	const chosen = carousel.getByRole('article', { name: 'Testimonial 4 of 8' })
+	try {
+		await page.goto('/', { waitUntil: 'commit' })
+		await expect(page.locator('html')).toHaveClass(/\bjs\b/)
+		const links = carousel.getByRole('link')
+		await expect(links).toHaveCount(12)
+		await expect(carousel.getByRole('button')).toHaveCount(0)
+		await links.first().focus()
+		for (const link of (await links.all()).slice(1)) {
+			await page.keyboard.press('Tab')
+			await expect(link).toBeFocused()
+			await expect(link).toBeInViewport({ ratio: 1 })
+		}
+		await links.last().blur()
+		await chosen.evaluate((card) =>
+			card.scrollIntoView({
+				inline: 'start',
+				block: 'nearest',
+				behavior: 'instant',
+			}),
+		)
+		// scrollLeft rounds the fractional card width to a device pixel.
+		await expect(chosen).toBeInViewport({ ratio: 0.99 })
+	} finally {
+		release()
+		await page.unrouteAll({ behavior: 'wait' })
 	}
+	await waitForClientHydration(page)
+	// The router restores the page's vertical scroll position on startup.
+	// Reveal the group without scrolling an individual card into view.
+	await carousel.scrollIntoViewIfNeeded()
+	await expect(carousel.getByRole('article').first()).toHaveAccessibleName(
+		'Testimonial 4 of 8',
+	)
+	await expect(chosen).toBeInViewport({ ratio: 1 })
+	await expect(
+		carousel.getByRole('button', { name: 'Resume testimonials' }),
+	).toBeVisible()
+	await carousel.getByRole('button', { name: 'Next testimonial' }).focus()
+	await page.keyboard.press('Tab')
+	await expect(chosen.getByRole('link').first()).toBeFocused()
+	await chosen.getByRole('link').first().blur()
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await expect(carousel.getByRole('article')).toHaveCount(1)
+	await expect(carousel.getByRole('article')).toHaveAccessibleName(
+		'Testimonial 4 of 8',
+	)
 })
 
 test.describe('without JavaScript', () => {

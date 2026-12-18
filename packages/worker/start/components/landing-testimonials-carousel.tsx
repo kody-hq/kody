@@ -117,8 +117,16 @@ function armTestimonialsEnhance(
 	if (!previous || !next || !toggle || !status || cards.length === 0) return
 
 	const preference = matchMedia('(prefers-reduced-motion: reduce)')
+	// Read the native strip once, before data-mode replaces its scroll layout.
+	// Later preference changes use the live selection or the focused link.
+	const initialScroll = track.scrollLeft
 	let index = 0
-	let paused = root.contains(document.activeElement)
+	if (initialScroll > 0 && cards[0] && cards[1]) {
+		const stride = cards[1].offsetLeft - cards[0].offsetLeft
+		if (stride > 0)
+			index = Math.min(cards.length - 1, Math.round(initialScroll / stride))
+	}
+	let paused = initialScroll > 0 || root.contains(document.activeElement)
 	let motion: ReturnType<typeof armTestimonialsMotion> | undefined
 
 	const setPaused = (value: boolean) => {
@@ -211,13 +219,21 @@ function armTestimonialsEnhance(
 			if (target === toggle && !target.matches(':focus-visible')) return
 			setPaused(true)
 			const focused = cards.findIndex((card) => card.contains(target))
-			if (focused >= 0 && !motion?.deferFocus(focused)) show(focused)
+			if (focused >= 0 && !motion?.pointerActive()) show(focused)
 		},
 		{ signal },
 	)
 
 	root.setAttribute('aria-roledescription', 'carousel')
 	changeMode()
+	if (initialScroll > 0 && index > 0) {
+		// Let hydration finish attaching the original list before reordering
+		// its tab stops. Never move a link the reader has already focused.
+		requestAnimationFrame(() => {
+			if (!signal.aborted && !track.contains(document.activeElement))
+				setFirst(index)
+		})
+	}
 	preference.addEventListener('change', changeMode, { signal })
 	signal.addEventListener(
 		'abort',
@@ -254,7 +270,9 @@ function armTestimonialsMotion(
 	const gesture = createActor(landingPointerState).start()
 	let coastVelocity = 0
 	let suppressClick = false
-	let deferredFocus: { pointerId: number; index: number } | undefined
+	// A vertical scroll hands off the gesture before the physical press ends.
+	let pressedPointerId: number | undefined
+	let focusFrame = 0
 
 	// Step from the nearest quote even when the reader pauses mid-swipe.
 	function currentIndex() {
@@ -331,13 +349,6 @@ function armTestimonialsMotion(
 
 	function pointerActive() {
 		return uiState<LandingPointerState>(gesture.getSnapshot()).status !== 'idle'
-	}
-
-	function deferFocus(index: number) {
-		const current = uiState<LandingPointerState>(gesture.getSnapshot())
-		if (current.status === 'idle') return false
-		deferredFocus = { pointerId: current.pointerId, index }
-		return true
 	}
 
 	function schedule() {
@@ -496,6 +507,9 @@ function armTestimonialsMotion(
 			})
 		)
 			return
+		// A new press takes over any pending reveal, even on the same link.
+		cancelAnimationFrame(focusFrame)
+		pressedPointerId = event.pointerId
 		suppressClick = false
 		pause()
 		recordPointerSamples(event)
@@ -538,16 +552,18 @@ function armTestimonialsMotion(
 	}
 
 	function onPointerEnd(event: PointerEvent) {
+		if (pressedPointerId !== event.pointerId) return
+		pressedPointerId = undefined
 		endPointerGesture(event)
-		if (deferredFocus?.pointerId !== event.pointerId) return
-		const { index } = deferredFocus
-		deferredFocus = undefined
 		if (suppressClick) return
-		// Let mouseup and click hit the original target. A release outside the
-		// link or a cancelled press can leave focus behind without a click.
-		requestAnimationFrame(() => {
-			if (signal.aborted || pointerActive() || playing) return
-			if (cards[index]?.contains(document.activeElement)) center(index)
+		// An already-focused link gets no focusin. Check focus at release and
+		// let mouseup and click hit the original target before moving it.
+		const link = document.activeElement
+		if (!(link instanceof HTMLAnchorElement) || !track.contains(link)) return
+		focusFrame = requestAnimationFrame(() => {
+			if (signal.aborted || playing || document.activeElement !== link) return
+			const index = cards.findIndex((card) => card.contains(link))
+			if (index >= 0) center(index)
 		})
 	}
 
@@ -629,11 +645,12 @@ function armTestimonialsMotion(
 	return {
 		currentIndex,
 		center,
-		deferFocus,
+		pointerActive,
 		setPlaying,
 		dispose() {
 			controller.abort()
 			cancelAnimationFrame(raf)
+			cancelAnimationFrame(focusFrame)
 			visibilityObserver?.disconnect()
 			const current = uiState<LandingPointerState>(gesture.getSnapshot())
 			if (current.status !== 'idle') releaseCapturedPointer(current.pointerId)
