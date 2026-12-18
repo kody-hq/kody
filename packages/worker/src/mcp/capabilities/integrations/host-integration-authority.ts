@@ -1,7 +1,8 @@
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { HostIntegrationAuthority } from '#mcp/execute-modules/kody-runtime-utils.ts'
-import { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
+import { assertCallerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
 import type { PackageStamp } from '#worker/credentials/package-stamp.ts'
+import { integrationGetCapability } from './integration-get.ts'
 import { readIntegrationRuntimeConfig } from './integration-runtime-config.ts'
 import { refreshIntegrationTokenForPackage } from './integration-token-refresh.ts'
 
@@ -20,20 +21,15 @@ export function createHostIntegrationAuthority(input: {
 	const { env, callerContext, packageStamp } = input
 	return {
 		async readConfig(providerName) {
-			const { capabilityMap } = await getCapabilityRegistryForContext({
-				env,
+			await assertCallerCanAccessCapability(
 				callerContext,
-			})
-			const integrationGet = capabilityMap.integrationGet
-			if (!integrationGet) {
-				throw new Error(
-					'createAuthenticatedFetch is not available in this sandbox.',
-				)
-			}
+				integrationGetCapability,
+				{ env },
+			)
 			const { integration } = await readIntegrationRuntimeConfig({
 				env,
 				callerContext,
-				integrationGet,
+				integrationGet: integrationGetCapability,
 				packageStamp,
 				args: { name: providerName },
 			})

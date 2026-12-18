@@ -1,4 +1,4 @@
-import { Buffer } from 'node:buffer'
+import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
 	BoundedBodyTooLargeError,
 	readBoundedBodyBytes,
@@ -25,10 +25,6 @@ export async function encodeFetchResult(response: Response) {
 		status: response.status,
 		statusText: response.statusText,
 		headers,
-		bodyBase64: Buffer.from(
-			buffer.buffer,
-			buffer.byteOffset,
-			buffer.byteLength,
-		).toString('base64'),
+		bodyBase64: bytesToBase64(buffer),
 	}
 }

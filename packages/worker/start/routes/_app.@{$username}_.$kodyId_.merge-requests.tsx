@@ -1,6 +1,9 @@
 /** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
-import { packageMergeRequestQuery } from '../package-merge-request-query.ts'
+import {
+	packageMergeRequestQuery,
+	invalidateWorkspaceOpenMergeRequests,
+} from '../package-merge-request-query.ts'
 import { loadPageQuery, usePageQuery } from '../page-query.ts'
 import { PackageMergeRequestListRoute } from '../pages/package-merge-request.tsx'
 
@@ -33,9 +36,19 @@ function Page() {
 			username={params.username}
 			kodyId={params.kodyId}
 			data={data.data}
-			onOpened={() =>
-				queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true })
-			}
+			onOpened={async () => {
+				await Promise.all([
+					queryClient.invalidateQueries({
+						queryKey: query.queryKey,
+						exact: true,
+					}),
+					invalidateWorkspaceOpenMergeRequests(
+						queryClient,
+						actorKey,
+						params.username,
+					),
+				])
+			}}
 		/>
 	)
 }

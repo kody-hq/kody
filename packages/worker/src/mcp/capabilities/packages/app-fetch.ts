@@ -165,11 +165,15 @@ function nextRedirectRequest(input: {
 	}
 }
 
+const utf8FatalDecoder = new TextDecoder('utf-8', {
+	fatal: true,
+	ignoreBOM: true,
+})
+const utf8Encoder = new TextEncoder()
+
 function decodeUtf8Body(bytes: Uint8Array) {
 	try {
-		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-			bytes,
-		)
+		return utf8FatalDecoder.decode(bytes)
 	} catch {
 		return null
 	}
@@ -197,18 +201,33 @@ function isTextualResponse(response: Response) {
 	)
 }
 
-export function encodeAppFetchBody(response: Response, bytes: Uint8Array) {
-	const text = decodeUtf8Body(bytes)
+export function encodeAppFetchBody(
+	response: Response,
+	bytes: Uint8Array,
+	options?: { maxBase64SourceBytes?: number },
+) {
 	if (
 		isTextualResponse(response) === true ||
-		(!response.headers.has('Content-Type') && text !== null)
+		!response.headers.has('Content-Type')
 	) {
-		if (text === null) {
-			return { body: bytesToBase64(bytes), encoding: 'base64' as const }
+		const text = decodeUtf8Body(bytes)
+		if (text !== null) {
+			return { body: text, encoding: 'text' as const, base64Truncated: false }
 		}
-		return { body: text, encoding: 'text' as const }
 	}
-	return { body: bytesToBase64(bytes), encoding: 'base64' as const }
+	const cap = options?.maxBase64SourceBytes
+	if (cap !== undefined && bytes.byteLength > cap) {
+		return {
+			body: bytesToBase64(bytes.subarray(0, cap)),
+			encoding: 'base64' as const,
+			base64Truncated: true,
+		}
+	}
+	return {
+		body: bytesToBase64(bytes),
+		encoding: 'base64' as const,
+		base64Truncated: false,
+	}
 }
 
 export async function readResponseBodyWithTruncation(
@@ -216,12 +235,11 @@ export async function readResponseBodyWithTruncation(
 	maxBytes: number,
 ): Promise<{ bytes: Uint8Array; truncated: boolean }> {
 	if (response.body == null) {
-		const text = await response.text()
-		const bytes = new TextEncoder().encode(text)
+		const bytes = new Uint8Array(await response.arrayBuffer())
 		if (bytes.byteLength <= maxBytes) {
 			return { bytes, truncated: false }
 		}
-		return { bytes: bytes.slice(0, maxBytes), truncated: true }
+		return { bytes: bytes.subarray(0, maxBytes), truncated: true }
 	}
 
 	const reader = response.body.getReader()
@@ -240,7 +258,7 @@ export async function readResponseBodyWithTruncation(
 			if (totalBytes + value.byteLength > maxBytes) {
 				const remaining = maxBytes - totalBytes
 				if (remaining > 0) {
-					chunks.push(value.slice(0, remaining))
+					chunks.push(value.subarray(0, remaining))
 					totalBytes += remaining
 				}
 				truncated = true
@@ -257,6 +275,13 @@ export async function readResponseBodyWithTruncation(
 		throw error
 	}
 
+	if (chunks.length === 0) {
+		return { bytes: new Uint8Array(0), truncated }
+	}
+	if (chunks.length === 1) {
+		return { bytes: chunks[0]!, truncated }
+	}
+
 	const merged = new Uint8Array(totalBytes)
 	let offset = 0
 	for (const chunk of chunks) {
@@ -268,7 +293,8 @@ export async function readResponseBodyWithTruncation(
 
 function assertRequestBodyWithinLimit(body: string | undefined) {
 	if (body == null) return
-	const byteLength = new TextEncoder().encode(body).byteLength
+	if (body.length * 3 <= appFetchDefaultMaxBodyBytes) return
+	const byteLength = utf8Encoder.encode(body).byteLength
 	if (byteLength > appFetchDefaultMaxBodyBytes) {
 		throw new McpCallerError(
 			`appFetch request body exceeds ${appFetchDefaultMaxBodyBytes} bytes. Send a smaller body.`,
@@ -500,23 +526,23 @@ export const appFetchCapability = defineDomainCapability(
 				response,
 				maxBytes,
 			)
-			const encoded = encodeAppFetchBody(response, bytes)
-			const maxBase64SourceBytes = Math.floor(maxBytes / 4) * 3
 			// Base64 only has to fit the cap where the body lands in an agent's
 			// context. A larger requested cap counts the bytes written to disk.
-			const encodedBodyTooLarge =
-				maxBytes <= appFetchDefaultMaxBodyBytes &&
-				encoded.encoding === 'base64' &&
-				bytes.byteLength > maxBase64SourceBytes
-			const body = encodedBodyTooLarge
-				? bytesToBase64(bytes.slice(0, maxBase64SourceBytes))
-				: encoded.body
+			const maxBase64SourceBytes =
+				maxBytes <= appFetchDefaultMaxBodyBytes
+					? Math.floor(maxBytes / 4) * 3
+					: undefined
+			const encoded = encodeAppFetchBody(
+				response,
+				bytes,
+				maxBase64SourceBytes !== undefined ? { maxBase64SourceBytes } : {},
+			)
 			return {
 				status: response.status,
 				headers: collectSafeResponseHeaders(response),
-				body,
+				body: encoded.body,
 				body_encoding: encoded.encoding,
-				truncated: truncated || encodedBodyTooLarge,
+				truncated: truncated || encoded.base64Truncated,
 				redirected: redirects.length > 0,
 				url: hop.url,
 				redirects,

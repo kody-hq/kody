@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import type { EntitySourceRow } from './types.ts'
+import { isArtifactsGitTransientRemapError } from './artifacts-git-retry.ts'
 import { buildSourceRecoveryProblemMessage } from './source-safety-policy.ts'
 import { buildArtifactsHeadChangedBeforePublishMessage } from './publish-concurrency-caller-error.ts'
 import {
@@ -97,3 +98,35 @@ test('clone failures and storage failures stay different kinds', () => {
 	)
 	expect(storageFailure).toEqual({ kind: 'storage' })
 })
+
+test.each([
+	['missing_page', true],
+	['incomplete_tree', true],
+	['path_mismatch', false],
+	['tree_hash_mismatch', false],
+] as const)(
+	'classifies a tree read with reason %s (retryable=%s)',
+	(reason, retryable) => {
+		const error = new Error(
+			`Artifacts returned an incomplete or inconsistent Git tree. reason=${reason} recursive=true depth=0 continuation=false`,
+		)
+		expect(
+			classifyExternalPublishCloneError(
+				error,
+				publishedSource.published_commit!,
+			).kind,
+		).toBe(retryable ? 'rethrow' : 'source_recovery')
+		expect(
+			isArtifactsGitTransientRemapError(
+				new Error('Publish failed', { cause: error }),
+			),
+		).toBe(retryable)
+		expect(
+			isArtifactsGitTransientRemapError(
+				new Error(
+					`Publish workflow: Failed while checking and recording the source commit: ${error.message} Package state: unknown. Job rebind: unknown.`,
+				),
+			),
+		).toBe(retryable)
+	},
+)

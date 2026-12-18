@@ -44,9 +44,12 @@ export type CapabilityProxyGatewayFetchRequest = {
 	}
 }
 
-export function parseCapabilityProxyGatewayFetchArgs(
+function parseCapabilityProxyGatewayFetchArgsInternal(
 	args: ReadonlyArray<unknown>,
-): CapabilityProxyGatewayFetchRequest {
+): {
+	parsed: CapabilityProxyGatewayFetchRequest
+	decodedBodyBytes: Uint8Array<ArrayBuffer> | undefined
+} {
 	const first = args[0]
 	if (first == null || typeof first !== 'object' || Array.isArray(first)) {
 		throw invalidRequest(
@@ -108,6 +111,7 @@ export function parseCapabilityProxyGatewayFetchArgs(
 	}
 	let body: string | undefined
 	let bodyBase64: string | undefined
+	let decodedBodyBytes: Uint8Array<ArrayBuffer> | undefined
 	let byteLength = 0
 	if (hasBody) {
 		body = request.body as string
@@ -115,7 +119,8 @@ export function parseCapabilityProxyGatewayFetchArgs(
 	} else if (hasBodyBase64) {
 		bodyBase64 = request.bodyBase64 as string
 		try {
-			byteLength = base64ToBytes(bodyBase64).byteLength
+			decodedBodyBytes = base64ToBytes(bodyBase64)
+			byteLength = decodedBodyBytes.byteLength
 		} catch {
 			throw invalidRequest(
 				'gatewayFetch request.bodyBase64 is not valid base64.',
@@ -128,15 +133,24 @@ export function parseCapabilityProxyGatewayFetchArgs(
 		)
 	}
 	return {
-		...(packageId ? { packageId } : {}),
-		request: {
-			url,
-			method,
-			...(headers ? { headers } : {}),
-			...(body !== undefined ? { body } : {}),
-			...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+		parsed: {
+			...(packageId ? { packageId } : {}),
+			request: {
+				url,
+				method,
+				...(headers ? { headers } : {}),
+				...(body !== undefined ? { body } : {}),
+				...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+			},
 		},
+		decodedBodyBytes,
 	}
+}
+
+export function parseCapabilityProxyGatewayFetchArgs(
+	args: ReadonlyArray<unknown>,
+): CapabilityProxyGatewayFetchRequest {
+	return parseCapabilityProxyGatewayFetchArgsInternal(args).parsed
 }
 
 export async function runCapabilityProxyGatewayFetch(input: {
@@ -145,7 +159,8 @@ export async function runCapabilityProxyGatewayFetch(input: {
 	callMap?: CredentialCallMap | null
 	orgHost?: OrgHostClient
 }): Promise<Response> {
-	const call = parseCapabilityProxyGatewayFetchArgs(input.args)
+	const { parsed: call, decodedBodyBytes } =
+		parseCapabilityProxyGatewayFetchArgsInternal(input.args)
 	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
 		? await authorizeLocalExecutePackageBinding({
@@ -164,10 +179,7 @@ export async function runCapabilityProxyGatewayFetch(input: {
 		packageId: null,
 		storageId: existingStorage?.storageId ?? null,
 	}
-	const requestBody =
-		call.request.bodyBase64 !== undefined
-			? base64ToBytes(call.request.bodyBase64)
-			: call.request.body
+	const requestBody = decodedBodyBytes ?? call.request.body
 	const headers = new Headers(call.request.headers)
 	headers.delete(secretAuthorityHeaderName)
 	const response = await executeGatewayFetch({

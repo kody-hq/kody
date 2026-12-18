@@ -16,6 +16,7 @@ import {
 import { listPublicProfilePackages as listPublicProfilePackageRows } from '#worker/community/profile-repo.ts'
 import { buildOrgAvatarUrl } from '#worker/orgs/org-avatar.ts'
 import type { OrgBinding } from '#worker/orgs/repo.ts'
+import { listOrgOpenPackageMergeRequests } from '#worker/package-capabilities/merge-requests-repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type { ProfileLoaderData } from '#universal/loader-data.ts'
 
@@ -150,13 +151,23 @@ export async function loadOrgRepositoriesData(
 		query: string
 		limit?: number
 		includeSignifierCounts?: boolean
+		includeOpenMergeRequests?: boolean
 	},
-): Promise<ProfileLoaderData> {
+): Promise<
+	ProfileLoaderData & {
+		openMergeRequests?: Array<{
+			id: string
+			title: string
+			kodyId: string
+			packageName: string
+		}>
+	}
+> {
 	const orgId = input.binding.org.id
 	const slug = input.binding.org.slug ?? ''
 	const query = input.query.trim()
 	const limit = input.limit
-	const [org, access, repositories] = await Promise.all([
+	const [org, access, repositories, openMergeRequests] = await Promise.all([
 		input.env.APP_DB.prepare(
 			`SELECT display_name, avatar_key, created_at FROM orgs WHERE id = ? AND deleted_at IS NULL`,
 		)
@@ -179,6 +190,9 @@ export async function loadOrgRepositoriesData(
 			includePrivate: true,
 			includeSignifierCounts: input.includeSignifierCounts,
 		}),
+		input.includeOpenMergeRequests
+			? listOrgOpenPackageMergeRequests(input.env.APP_DB, orgId)
+			: undefined,
 	])
 	const canReadPlainRepos = canReadPrivatePlainRepos(access)
 	const allVisible = repositories.filter((pkg) =>
@@ -217,6 +231,27 @@ export async function loadOrgRepositoriesData(
 				})
 			}
 			return orgPackageItem(pkg, access, orgId, slug)
+		}),
+		...(openMergeRequests && {
+			openMergeRequests: openMergeRequests
+				.filter(
+					({ packageId, packageName }) =>
+						checkPermission(
+							access,
+							'package:read',
+							packageResource({
+								id: packageId,
+								userId: orgId,
+								label: packageName,
+							}),
+						).allowed,
+				)
+				.map(({ id, title, kodyId, packageName }) => ({
+					id,
+					title,
+					kodyId,
+					packageName,
+				})),
 		}),
 		activity: null,
 		query: query || null,

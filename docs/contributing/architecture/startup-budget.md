@@ -81,10 +81,20 @@ non-library caller to find which of our modules imported it.
 
 1. **Capability domains load lazily.**
    `packages/worker/src/mcp/capabilities/builtin-domains.ts` loads each
-   `{domain}/domain.ts` through dynamic `import()` and `getStaticRegistry()` is
-   async. The registry itself comes from `capability-manifest.generated.mjs`, an
-   allowlisted additional module, so search and listings evaluate no domain
-   module and dispatch loads the called domain on demand. Both loads use
+   `{domain}/domain.ts` through dynamic `import()`, and the static registry
+   loaders are async. Registry data comes from sliced allowlisted additional
+   modules under `packages/worker/src/mcp/capabilities/manifest/`
+   (`index.generated.mjs` for non-admin metadata and field names,
+   `admin-index.generated.mjs` for admin metadata and field names, and
+   per-domain `domain-<name>.generated.mjs` detail modules for JSON Schemas and
+   type definitions), loaded through
+   `packages/worker/src/capability-manifest-module.ts`. `/mcp` requests build
+   the registry from index data via `getStaticCapabilityIndexRegistry()`
+   (`buildCapabilityRegistryFromIndex()`) and hydrate per-domain details on
+   demand; `getStaticRegistry()` assembles all index and detail slices for
+   full-schema consumers such as OpenAPI generation. Search and listings
+   evaluate no domain module, and dispatch loads the called domain on demand.
+   Both loads use
    [isolate memoization](../../../packages/worker/src/isolate-memo.ts), which
    retries rejected loads and pending loads whose owning request has ended.
    Direct Wrangler/esbuild worker builds keep domain code in the same bundle and
@@ -181,12 +191,19 @@ so the longer boot allowance does not loosen it. Refresh the patch when bumping
 Wrangler.
 
 [`reportStartupBundleOverages`](../../../tools/startup-bundle-overage-report.ts)
-logs byte overages as warnings locally and as `Startup budget overage: <worker>`
-annotations in GitHub Actions. It appends a table when `GITHUB_STEP_SUMMARY` is
-set and does not file issues. Byte overages do **not** fail 🧹 Static / ✅
-Validate or block 🚀 Deploy. Deferred-source and additional-module regressions
-still fail hard. Shrink the graph when you can; raise the committed budget (with
-a notes ledger entry) when the growth is intentional.
+logs entry-byte overages as warnings locally and as
+`Startup budget overage: <worker>` annotations in GitHub Actions. It appends a
+table when `GITHUB_STEP_SUMMARY` is set and does not file issues. Entry-byte
+overages do **not** fail 🧹 Static / ✅ Validate or block 🚀 Deploy.
+`originTotalServerBytes` (total origin `dist/server` JS modules),
+deferred-source regressions, and additional-module regressions still fail hard.
+Heavy file engines (workbook and presentation) stay out of the origin server
+bundle by building as separate Dynamic Worker bundles served from `ASSETS` under
+`/_kody/engines/` and loaded through
+`packages/worker/src/files/origin-engine-loader.ts`
+(`workbook-engine-worker.ts`, `presentation-engine-worker.ts`,
+`origin-engine-artifacts.ts`). Shrink the graph when you can; raise the
+committed budget (with a notes ledger entry) when the growth is intentional.
 
 When a change buys headroom, lower the budget in the same PR.
 

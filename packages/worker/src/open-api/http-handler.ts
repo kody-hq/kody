@@ -29,7 +29,8 @@ import {
 	withAccountWriteLease,
 	withRunAccountWriteLease,
 } from '#worker/account/deletion-state.ts'
-import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
+import { getStaticCapabilityIndexRegistry } from '#mcp/capabilities/registry.ts'
+import { loadBuiltinCapabilityDetail } from '#mcp/capabilities/builtin-domains.ts'
 import { isReadOnlyStorageSqlQuery } from '#worker/storage-runner.ts'
 import { redeemCliCredentialBootstrap } from '#worker/api-tokens/cli-credential-bootstrap.ts'
 import {
@@ -64,7 +65,7 @@ import { handlePackagePreviewApi } from '#worker/package-previews/http.ts'
 import {
 	buildOpenApiDocument,
 	kodyApiVersion,
-	resolveApiOperation,
+	resolveNativeApiOperation,
 } from './document.ts'
 import {
 	ApiError,
@@ -99,6 +100,7 @@ import {
 } from './native-output-check.ts'
 import {
 	apiOperationUsesQueryInputs,
+	capabilityNameForOperation,
 	isCapabilityProxyGatewayFetchOperation,
 	matchApiRoute,
 	type ApiOperation,
@@ -122,11 +124,73 @@ const readOnlyPackageHostToolNames = new Set([
 	'packageSecretHas',
 ])
 
-function isReadOnlyCapabilityProxyCall(
+const nonReadOnlyCapabilityProxyFastPaths = new Set([
+	'packageStorageSqlBatch',
+	'packageStorageSet',
+	'packageStorageDelete',
+	'packageStorageClear',
+	'packageEventDispatch',
+	'authenticatedFetch',
+	'gatewayFetch',
+	'oauthClientCredentials',
+])
+
+async function findIndexedCapability(name: string) {
+	const nonAdminRegistry = await getStaticCapabilityIndexRegistry({
+		includeAdmin: false,
+	})
+	if (Object.hasOwn(nonAdminRegistry.capabilityMap, name)) {
+		return nonAdminRegistry.capabilityMap[name]
+	}
+	const fullRegistry = await getStaticCapabilityIndexRegistry({
+		includeAdmin: true,
+	})
+	return Object.hasOwn(fullRegistry.capabilityMap, name)
+		? fullRegistry.capabilityMap[name]
+		: undefined
+}
+
+type ResolvedHttpOperation = {
+	permission: SurfacePermission
+	readOnly: boolean
+	inputSchema: Record<string, unknown>
+}
+
+async function resolveHttpOperation(
+	operation: ApiOperation,
+): Promise<ResolvedHttpOperation> {
+	if (operation.kind === 'native') {
+		return resolveNativeApiOperation(operation)
+	}
+	const capabilityName = capabilityNameForOperation(operation)
+	const capability = await findIndexedCapability(capabilityName)
+	if (!capability) {
+		throw new Error(
+			`Open API operation "${operation.operationId}" has no capability "${capabilityName}".`,
+		)
+	}
+	let inputSchema: Record<string, unknown> = {}
+	if (apiOperationUsesQueryInputs(operation.method)) {
+		const detail = await loadBuiltinCapabilityDetail(
+			capability.domain,
+			capability.name,
+		)
+		if (detail?.inputSchema) {
+			inputSchema = detail.inputSchema as Record<string, unknown>
+		}
+	}
+	return {
+		permission:
+			operation.deprecatedForward?.permission ?? capability.orgPermission,
+		readOnly: capability.readOnly,
+		inputSchema,
+	}
+}
+
+async function isReadOnlyCapabilityProxyCall(
 	operationId: string,
 	params: Record<string, unknown>,
-	staticRegistry: Awaited<ReturnType<typeof getStaticRegistry>>,
-): boolean {
+): Promise<boolean> {
 	if (operationId !== 'capabilityProxyCall') return false
 	const path = params.path
 	if (!Array.isArray(path) || path.length !== 2 || path[0] !== 'kody') {
@@ -134,7 +198,7 @@ function isReadOnlyCapabilityProxyCall(
 	}
 	const name = path[1]
 	if (typeof name !== 'string') return false
-	if (name === 'packageStorageSqlBatch') return false
+	if (nonReadOnlyCapabilityProxyFastPaths.has(name)) return false
 	if (readOnlyPackageHostToolNames.has(name)) return true
 	if (name === 'packageStorageSql') {
 		const args = params.args
@@ -148,9 +212,7 @@ function isReadOnlyCapabilityProxyCall(
 			isReadOnlyStorageSqlQuery(first.query)
 		)
 	}
-	const capability = Object.hasOwn(staticRegistry.capabilityMap, name)
-		? staticRegistry.capabilityMap[name]
-		: undefined
+	const capability = await findIndexedCapability(name)
 	if (capability?.readOnly !== true) return false
 	return !operationNeedsAccountWriteLease({
 		readOnly: true,
@@ -305,10 +367,7 @@ async function handleOperation(input: {
 				'Do not send Authorization on the OIDC token exchange; the CI OIDC JWT in subject_token is the credential.',
 			)
 		}
-		const resolved = resolveApiOperation(
-			matchedOperation,
-			await getStaticRegistry(),
-		)
+		const resolved = await resolveHttpOperation(matchedOperation)
 		const params = await readOperationParams({
 			request: input.request,
 			url: input.url,
@@ -352,10 +411,7 @@ async function handleOperation(input: {
 				'Do not send Authorization on bootstrap redeem; the one-shot code is the credential.',
 			)
 		}
-		const resolved = resolveApiOperation(
-			matchedOperation,
-			await getStaticRegistry(),
-		)
+		const resolved = await resolveHttpOperation(matchedOperation)
 		const params = await readOperationParams({
 			request: input.request,
 			url: input.url,
@@ -472,8 +528,7 @@ async function handleOperation(input: {
 	ctx.serverTiming = serverTiming
 	ctx.clientIp = getRequestIp(input.request)
 	ctx.clientCapabilities = readClientCapabilities(input.request.headers)
-	const staticRegistry = await getStaticRegistry()
-	const resolved = resolveApiOperation(matchedOperation, staticRegistry)
+	const resolved = await resolveHttpOperation(matchedOperation)
 	// Authorize before param parse so under-scoped tokens get 403
 	// insufficient_scope instead of 400 parse errors. CapabilityProxy
 	// preflight failures meter here (one event); invoke still meters the hop
@@ -567,11 +622,7 @@ async function handleOperation(input: {
 	}
 	const writes =
 		operationNeedsAccountWriteLease(resolved) &&
-		!isReadOnlyCapabilityProxyCall(
-			matchedOperation.operationId,
-			params,
-			staticRegistry,
-		)
+		!(await isReadOnlyCapabilityProxyCall(matchedOperation.operationId, params))
 	if (!writes) {
 		if (checksAccountStateHere(ctx)) {
 			await pushServerTiming(serverTiming, 'accountState', () =>
@@ -633,7 +684,7 @@ async function handleCapabilityProxyGatewayFetchStream(input: {
 	waitUntil: (promise: Promise<unknown>) => void
 	startedAt: number
 	operationId: string
-	resolved: ReturnType<typeof resolveApiOperation>
+	resolved: ResolvedHttpOperation
 }) {
 	const userId = personalOrgIdForPerson(input.ctx.callerContext.user)
 	const run = () =>

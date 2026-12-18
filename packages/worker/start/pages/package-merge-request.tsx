@@ -1,5 +1,6 @@
 /** @jsxImportSource @emotion/react */
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Popover } from '@base-ui/react/popover'
 import { useLocation, useRouter } from '@tanstack/react-router'
 import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
@@ -7,6 +8,10 @@ import { Badge } from '../components/badge.tsx'
 import { Field } from '../components/field.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Input, Textarea } from '../components/input.tsx'
+import {
+	overlayPopupCss,
+	overlayPositionerCss,
+} from '../components/overlay-styles.ts'
 import { SiteLink } from '../components/site-link.tsx'
 import { routes } from '#universal/routes.ts'
 import { withInstallOrg } from '#universal/community-search.ts'
@@ -285,6 +290,8 @@ function MergeRequestListItem(props: {
 type MergeAction = 'merge' | 'approve-credentials' | 'finish-publishing'
 type PendingAction = MergeAction | 'description' | 'reject'
 type MergeResult = Awaited<ReturnType<typeof mergePackageMergeRequest>>
+const publishChecksId = 'package-merge-request-publish-checks'
+
 export function PackageMergeRequestDetailRoute(props: {
 	username: string
 	kodyId: string
@@ -301,7 +308,6 @@ export function PackageMergeRequestDetailRoute(props: {
 	const { data } = props
 	const { request } = data
 	const [description, setDescription] = useState(request.description)
-	const [rejectReason, setRejectReason] = useState('')
 	const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
 	const [message, setMessage] = useState<string | null>(null)
 	const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
@@ -327,6 +333,8 @@ export function PackageMergeRequestDetailRoute(props: {
 				: null,
 		check: checkPackagePublishCommit,
 	})
+	const checksRunning = checks.status === 'running'
+	const checksFailed = checks.status === 'failed'
 	const currentHref = router.state.location.href
 	const detailItems: Array<{ label: string; value: ReactNode }> = [
 		{ label: 'Branch', value: <code>{request.branch}</code> },
@@ -401,8 +409,7 @@ export function PackageMergeRequestDetailRoute(props: {
 		}
 	}
 
-	async function submitReject() {
-		if (!window.confirm(`Rejecting deletes branch ${request.branch}.`)) return
+	async function submitReject(reason: string) {
 		setPendingAction('reject')
 		setMessage(null)
 		try {
@@ -410,15 +417,13 @@ export function PackageMergeRequestDetailRoute(props: {
 				data: {
 					packageId: data.package.id,
 					requestId: request.id,
-					reason: rejectReason,
+					...(reason ? { reason } : {}),
 				},
 			})
 			await props.onChanged()
 			await router.navigate({
 				href: listHref,
 			})
-		} catch (error) {
-			setMessage(errorMessage(error, 'Unable to reject this request.'))
 		} finally {
 			setPendingAction(null)
 		}
@@ -494,13 +499,20 @@ export function PackageMergeRequestDetailRoute(props: {
 					</section>
 				) : null}
 				<section
-					data-testid="package-merge-request-publish-checks"
-					css={panelCss}
+					id={publishChecksId}
+					data-testid={publishChecksId}
+					css={[panelCss, checksRunning && runningChecksCss]}
 				>
-					<h2 css={sectionHeadingCss}>Publish checks</h2>
+					<h2 css={[sectionHeadingCss, mergingLabelCss]}>
+						{checksRunning ? (
+							<span css={inlineSpinnerCss} aria-hidden="true" />
+						) : null}
+						Publish checks
+					</h2>
 					<PublishChecksPanel
 						state={checks}
 						locked={Boolean(data.package.lockedAt)}
+						action="Merge"
 					/>
 				</section>
 				{props.diff}
@@ -534,48 +546,51 @@ export function PackageMergeRequestDetailRoute(props: {
 						{data.viewerCanPublish || data.viewerCanReject ? (
 							<div css={reviewActionsCss}>
 								{data.viewerCanPublish ? (
-									<Button
-										type="button"
-										data-testid="package-merge-request-merge"
-										variant="primary"
-										disabled={busy || checks.status === 'running'}
-										onClick={() => void submitMerge('merge')}
-									>
-										{pendingAction === 'merge' ? <MergingLabel /> : 'Merge'}
-									</Button>
+									<div css={mergeActionCss}>
+										<Button
+											type="button"
+											data-testid="package-merge-request-merge"
+											variant="primary"
+											disabled={busy || checksRunning}
+											aria-describedby={
+												checksRunning || checksFailed
+													? 'package-merge-request-checks-hint'
+													: undefined
+											}
+											onClick={() => void submitMerge('merge')}
+										>
+											{pendingAction === 'merge' ? <MergingLabel /> : 'Merge'}
+										</Button>
+										{checksRunning || checksFailed ? (
+											<p
+												id="package-merge-request-checks-hint"
+												css={checksHintCss}
+											>
+												<SiteLink
+													href={`#${publishChecksId}`}
+													css={checksHintLinkCss}
+												>
+													{checksRunning ? (
+														<span css={inlineSpinnerCss} aria-hidden="true" />
+													) : null}
+													{checksRunning
+														? 'Publish checks running...'
+														: 'Branch publish checks failed.'}
+												</SiteLink>
+												{checksFailed
+													? ' Merge checks the merge result.'
+													: null}
+											</p>
+										) : null}
+									</div>
 								) : null}
 								{data.viewerCanReject ? (
-									<form
-										aria-label="Reject merge request"
-										onSubmit={(event) => {
-											event.preventDefault()
-											void submitReject()
-										}}
-										css={rejectFormCss}
-									>
-										<Field label="Optional reason">
-											<Input
-												id="package-merge-request-reject-input"
-												data-testid="package-merge-request-reject-input"
-												type="text"
-												value={rejectReason}
-												maxLength={200}
-												onChange={(event) =>
-													setRejectReason(event.currentTarget.value)
-												}
-											/>
-										</Field>
-										<Button
-											type="submit"
-											variant="secondary"
-											disabled={busy}
-											data-testid="package-merge-request-reject"
-										>
-											{pendingAction === 'reject'
-												? 'Rejecting...'
-												: 'Reject request'}
-										</Button>
-									</form>
+									<RejectRequestPopover
+										branch={request.branch}
+										busy={busy}
+										rejecting={pendingAction === 'reject'}
+										onReject={submitReject}
+									/>
 								) : null}
 							</div>
 						) : null}
@@ -648,6 +663,113 @@ export function PackageMergeRequestDetailRoute(props: {
 	)
 }
 
+function RejectRequestPopover(props: {
+	branch: string
+	busy: boolean
+	rejecting: boolean
+	onReject: (reason: string) => Promise<void>
+}) {
+	const [open, setOpen] = useState(false)
+	const [reason, setReason] = useState('')
+	const [error, setError] = useState<string | null>(null)
+	const trigger = useRef<HTMLButtonElement>(null)
+
+	async function reject() {
+		setError(null)
+		try {
+			await props.onReject(reason.trim())
+		} catch (error) {
+			setError(errorMessage(error, 'Unable to reject this request.'))
+		}
+	}
+
+	return (
+		<Popover.Root
+			modal="trap-focus"
+			open={open}
+			onOpenChange={(nextOpen, details) => {
+				if (props.rejecting) {
+					details.cancel()
+					return
+				}
+				if (nextOpen) {
+					setReason('')
+					setError(null)
+				}
+				setOpen(nextOpen)
+			}}
+		>
+			<Popover.Trigger
+				ref={trigger}
+				render={<Button variant="secondary" />}
+				disabled={props.busy}
+				data-testid="package-merge-request-reject"
+			>
+				Reject request
+			</Popover.Trigger>
+			<Popover.Portal>
+				<Popover.Positioner
+					align="start"
+					sideOffset={8}
+					css={overlayPositionerCss}
+				>
+					<Popover.Popup
+						data-testid="package-merge-request-reject-popover"
+						finalFocus={trigger}
+						css={rejectPopoverCss}
+					>
+						<Popover.Title css={sectionHeadingCss}>
+							Reject merge request?
+						</Popover.Title>
+						<Popover.Description css={mutedTextCss}>
+							Rejecting deletes the branch <code>{props.branch}</code>.
+						</Popover.Description>
+						<Field label="Optional reason">
+							<Input
+								id="package-merge-request-reject-input"
+								data-testid="package-merge-request-reject-input"
+								type="text"
+								value={reason}
+								maxLength={200}
+								readOnly={props.rejecting}
+								onChange={(event) => setReason(event.currentTarget.value)}
+							/>
+						</Field>
+						{error ? (
+							<Alert
+								tone="error"
+								data-testid="package-merge-request-message"
+								role="alert"
+							>
+								{error}
+							</Alert>
+						) : null}
+						<div css={rejectPopoverActionsCss}>
+							<Popover.Close
+								render={<Button variant="secondary" />}
+								disabled={props.rejecting}
+							>
+								Cancel
+							</Popover.Close>
+							<Button
+								type="button"
+								variant="danger"
+								disabled={props.busy}
+								pending={props.rejecting}
+								pendingLabel="Rejecting..."
+								data-testid="package-merge-request-reject-now"
+								onClick={() => void reject()}
+							>
+								Reject now
+							</Button>
+						</div>
+					</Popover.Popup>
+				</Popover.Positioner>
+			</Popover.Portal>
+		</Popover.Root>
+	)
+}
+
 function MergingLabel() {
 	return (
 		<span css={mergingLabelCss}>
@@ -673,7 +795,7 @@ function MergeResultNotice(props: { result: MergeResult }) {
 			break
 		case 'checks_failed':
 			message =
-				'Publish checks failed. Review the check results before merging.'
+				'Publish checks failed on the merge result. Review the check results before merging.'
 			break
 		case 'main_not_published':
 			message = `Main must be published before this request can be merged. Main: ${props.result.current_base_commit ?? 'none'}; published: ${props.result.published_commit ?? 'none'}.`
@@ -810,6 +932,11 @@ const panelCss = {
 	backgroundColor: colors.surface,
 }
 
+const runningChecksCss = {
+	borderColor: colors.primary,
+	backgroundColor: colors.primarySoft,
+}
+
 const formCss = {
 	display: 'grid',
 	gap: spacing.xs,
@@ -833,16 +960,42 @@ const reviewActionsCss = {
 	gap: spacing.lg,
 }
 
-const rejectFormCss = {
+const mergeActionCss = {
 	...actionsCss,
-	alignItems: 'flex-end',
+	alignItems: 'center',
+}
+
+const checksHintCss = {
+	margin: 0,
+	fontSize: typography.fontSize.sm,
+	color: colors.textMuted,
+}
+
+const rejectPopoverCss = {
+	...overlayPopupCss,
+	display: 'grid',
 	gap: spacing.sm,
+	padding: spacing.md,
+	width: '22rem',
+	maxHeight: 'var(--available-height)',
+	overflowWrap: 'anywhere' as const,
+	fontSize: typography.fontSize.sm,
+}
+
+const rejectPopoverActionsCss = {
+	...actionsCss,
+	justifyContent: 'flex-end',
 }
 
 const mergingLabelCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	gap: spacing.xs,
+}
+
+const checksHintLinkCss = {
+	...mergingLabelCss,
+	color: colors.primaryText,
 }
 
 const backLinkCss = {

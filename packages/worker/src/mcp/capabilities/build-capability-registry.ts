@@ -217,6 +217,68 @@ export function buildCapabilityRegistry(
 	}
 }
 
+/**
+ * Extends an already-built registry (typically an isolate-memoized static
+ * registry or index registry) with additional dynamic domains (e.g.
+ * synthesized MCP servers) without re-normalizing or rebuilding the base
+ * domains and capabilities.
+ */
+export function extendCapabilityRegistry(
+	base: BuiltCapabilityRegistry,
+	extraDomains: ReadonlyArray<DomainSpec>,
+	options?: { includeToolDescriptors?: boolean },
+): BuiltCapabilityRegistry {
+	if (extraDomains.length === 0) return base
+	const extra = buildCapabilityRegistry(extraDomains)
+	const existingDomains = new Set<string>([
+		...base.capabilityDomains.map((domain) => domain.name),
+		...base.capabilityList.map((capability) => capability.domain),
+	])
+	for (const domain of extra.capabilityDomains) {
+		if (existingDomains.has(domain.name)) {
+			throw new Error(`Duplicate domain registration: ${domain.name}`)
+		}
+	}
+	for (const capability of extra.capabilityList) {
+		if (existingDomains.has(capability.domain)) {
+			throw new Error(`Duplicate domain registration: ${capability.domain}`)
+		}
+	}
+	const duplicateNames = extra.capabilityList
+		.map((capability) => capability.name)
+		.filter((name) => name in base.capabilityMap)
+	if (duplicateNames.length > 0) {
+		throw new Error(`Duplicate capability names: ${duplicateNames.join(', ')}`)
+	}
+	const includeToolDescriptors = options?.includeToolDescriptors ?? true
+	return {
+		capabilityList: [...base.capabilityList, ...extra.capabilityList],
+		capabilityDomains: [...base.capabilityDomains, ...extra.capabilityDomains],
+		capabilityDomainDescriptionsByName: {
+			...base.capabilityDomainDescriptionsByName,
+			...extra.capabilityDomainDescriptionsByName,
+		},
+		capabilityMap: {
+			...base.capabilityMap,
+			...extra.capabilityMap,
+		},
+		capabilitySpecs: {
+			...base.capabilitySpecs,
+			...extra.capabilitySpecs,
+		},
+		capabilityToolDescriptors: includeToolDescriptors
+			? {
+					...base.capabilityToolDescriptors,
+					...extra.capabilityToolDescriptors,
+				}
+			: {},
+		capabilityHandlers: {
+			...base.capabilityHandlers,
+			...extra.capabilityHandlers,
+		},
+	}
+}
+
 function createCapabilityMap(capabilities: Array<Capability>) {
 	const entries = capabilities.map(
 		(capability) => [capability.name, capability] as const,

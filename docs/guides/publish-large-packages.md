@@ -39,8 +39,11 @@ Public and private apps use the same upload and storage system. Publishing new
 assets for a public app requires the `build-providers` flag. Kody checks that
 the app is still public and the serving commit is approved before looking up an
 anonymous request in the shared cache. Only releases published with public
-approval can supply older files to a public app. Making an app private cannot
-recall files people already downloaded or cached in their browser.
+approval can supply older files to a public app
+([immutable asset tests](../../packages/worker/src/package-runtime/package-app-immutable-assets.node.test.ts),
+[asset release history tests](../../packages/worker/src/publish-offload/asset-upload.node.test.ts)).
+Making an app private cannot recall files people already downloaded or cached in
+their browser.
 
 For a prebuilt app, build the browser files on your machine. Declare the output
 as `kody.app.assets` in package.json. For example, use `"./dist"` for Vite.
@@ -169,7 +172,10 @@ directly from Kody's files and writes to internal storage. It needs no upload
 ticket. Cloud can bundle a package but cannot run a project's
 `kody:build-assets` script. For that, select a Mac or approve a package builder.
 A Mac advertises asset support only with git, Seatbelt and the operator's
-package setting. The daemon checks the exact package before running its script.
+package setting
+([build contract tests](../../packages/worker/src/publish-offload/build-contract.node.test.ts)).
+The daemon checks the exact package before running its script
+([`buildContextAssets`](../../packages/cli/src/execution-context/build-assets.ts)).
 
 Kody checks that all requested bundles were stored before switching the live
 version. A cloud retry can reuse eligible cloud bundles. A new upload must
@@ -304,13 +310,14 @@ They do not need a Kody daemon.
    and credentials. The provider and its runners can supply executable server
    code as well as public files. Kody verifies the source and upload hashes but
    cannot prove the runner compiled that code from the source.
-2. As an owner, call `buildProviderBind` with `provider_package_id` and the
-   exact published `provider_commit`. Explicitly grant this authority with
-   `approve_executable_builds: true`. Set `target_package_id` to limit it to one
-   app. Omit the target to set the org default. Publishing a provider alone
-   grants nothing. Choose a `priority` from 0 (first, the default) to 7 (last).
-   Binding at an occupied priority replaces that approval. Review and bind again
-   after changing provider code.
+2. As an owner, call `buildProviderBind`
+   ([capability](../../packages/worker/src/mcp/capabilities/packages/build-provider.ts))
+   with `provider_package_id` and the exact published `provider_commit`.
+   Explicitly grant this authority with `approve_executable_builds: true`. Set
+   `target_package_id` to limit it to one app. Omit the target to set the org
+   default. Publishing a provider alone grants nothing. Choose a `priority` from
+   0 (first, the default) to 7 (last). Binding at an occupied priority replaces
+   that approval. Review and bind again after changing provider code.
 3. Push the app source and run `kody package publish @you/site`. An explicit
    context or a context in the app's publish settings takes precedence. An app
    list replaces the entire org list. Kody asks approved providers in order.
@@ -347,8 +354,9 @@ commit through the build flow instead.
 
 A sealed upload can only be used once the provider accepts the job and Kody
 releases it under the original approval. Changing or removing that approval
-invalidates the release on the next publish or bundle verification. This does
-not take down an already published site.
+invalidates the release on the next publish or bundle verification
+([provider dispatch tests](../../packages/worker/src/publish-offload/provider-dispatch.node.test.ts)).
+This does not take down an already published site.
 
 Kody calls the default export of `./buildProvider` with `buildId`, `packageId`,
 `packageName`, `commit`, `assetDirectory`, `builderVersion`, optional
