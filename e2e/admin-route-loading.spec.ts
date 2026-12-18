@@ -1,6 +1,6 @@
 import { seedStableUserIdFromEmail } from '../tools/seed-sql.ts'
 import { executeE2eD1Command } from './d1-utils.ts'
-import { expect, test } from './playwright-utils.ts'
+import { expect, test, waitForClientHydration } from './playwright-utils.ts'
 
 test('admin documents render their first panel for a signed-in admin', async ({
 	page,
@@ -69,6 +69,9 @@ test('only inbound system email offers spam and archive actions', async ({
 	`)
 	try {
 		await page.goto(`/admin/system-email?view=all&messageId=${inbound}`)
+		// SSR exposes the link while Vite is still compiling the admin client.
+		// Exercise the hydrated navigation before tearing down this page.
+		await waitForClientHydration(page)
 		await expect(
 			page.getByRole('button', { name: 'Mark as spam' }),
 		).toBeVisible()
@@ -77,6 +80,7 @@ test('only inbound system email offers spam and archive actions', async ({
 		).toBeVisible()
 
 		await page.getByRole('link', { name: /Sent reply/ }).click()
+		await waitForClientHydration(page)
 		await expect(
 			page.getByRole('heading', { name: 'Sent reply' }),
 		).toBeVisible()
