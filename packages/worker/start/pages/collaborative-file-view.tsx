@@ -198,12 +198,13 @@ function CollaborationView({
 		count: number,
 		beforeId?: string,
 	) {
-		const rewrite = beforeId
-			? await import('#universal/workbook-sheet-references.ts').then(
-					({ loadWorkbookLineInsertionRewriter }) =>
-						loadWorkbookLineInsertionRewriter(),
-				)
-			: undefined
+		const rewrite =
+			beforeId && !import.meta.env.SSR
+				? await import('#universal/workbook-sheet-references.ts').then(
+						({ loadWorkbookLineInsertionRewriter }) =>
+							loadWorkbookLineInsertionRewriter(),
+					)
+				: undefined
 		await saveWorkbookStructure((workbook) => {
 			const change = {
 				sheet_id: sheetId,
@@ -221,6 +222,9 @@ function CollaborationView({
 	}
 
 	async function deleteWorkbookLinesOnline(change: WorkbookDeleteLines) {
+		if (import.meta.env.SSR) {
+			throw new Error('Workbook edits require the browser.')
+		}
 		const { loadWorkbookLineReferenceRewriter } =
 			await import('#universal/workbook-sheet-references.ts')
 		const rewrite = await loadWorkbookLineReferenceRewriter()
@@ -230,6 +234,9 @@ function CollaborationView({
 	}
 
 	async function deleteWorkbookSheetOnline(sheetId: string) {
+		if (import.meta.env.SSR) {
+			throw new Error('Workbook edits require the browser.')
+		}
 		const { loadWorkbookSheetReferenceRewriter } =
 			await import('#universal/workbook-sheet-references.ts')
 		const rewrite = await loadWorkbookSheetReferenceRewriter()

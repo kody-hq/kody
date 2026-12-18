@@ -21,6 +21,21 @@ export async function preparePublicPresentation(
 		const result = await appCompute().redactPresentationTimeline(timelineHtml)
 		if (!result.ok) throw new Error(result.message)
 		return JSON.stringify({ ...deck, timelineHtml: result.value })
+	} else if (
+		typeof __KODY_ORIGIN_ENGINE_LOADER__ !== 'undefined' &&
+		__KODY_ORIGIN_ENGINE_LOADER__
+	) {
+		const { deck, timelineHtml } = projectWorkspacePresentationForAudience(
+			content,
+			approvedSnapshots,
+		)
+		if (!needsPublicTimelineRedaction(timelineHtml))
+			return JSON.stringify({ ...deck, timelineHtml })
+		const { presentationEngine } = await import('./origin-engine-loader.ts')
+		const result =
+			await presentationEngine().redactPresentationTimeline(timelineHtml)
+		if (!result.ok) throw new Error(result.message)
+		return JSON.stringify({ ...deck, timelineHtml: result.value })
 	} else {
 		const { publicWorkspacePresentation } =
 			await import('#universal/public-workspace-presentation.ts')
@@ -42,6 +57,19 @@ export async function validatePresentationTimeline(
 		return readBundleJson<
 			Awaited<ReturnType<typeof importHyperFramesPresentation>>
 		>(result.value)
+	} else if (
+		typeof __KODY_ORIGIN_ENGINE_LOADER__ !== 'undefined' &&
+		__KODY_ORIGIN_ENGINE_LOADER__
+	) {
+		const { presentationEngine } = await import('./origin-engine-loader.ts')
+		const result = await presentationEngine().importHyperFrames(
+			fileId,
+			html,
+			undefined,
+			requiredSceneIds,
+		)
+		if (!result.ok) throw new Error(result.message)
+		return result.value
 	} else {
 		const { importHyperFramesPresentation } =
 			await import('./hyperframes-import.ts')

@@ -588,6 +588,19 @@ export const filesDomain = defineDomain({
 						imported = await readBundleJson<
 							Awaited<ReturnType<typeof importHyperFramesType>>
 						>(result.value)
+					} else if (
+						typeof __KODY_ORIGIN_ENGINE_LOADER__ !== 'undefined' &&
+						__KODY_ORIGIN_ENGINE_LOADER__
+					) {
+						const { presentationEngine } =
+							await import('#worker/files/origin-engine-loader.ts')
+						const result = await presentationEngine().importHyperFrames(
+							file.file_id,
+							html,
+							assets,
+						)
+						if (!result.ok) throw new Error(result.message)
+						imported = result.value
 					} else {
 						const { importHyperFramesPresentation } =
 							await import('#worker/files/hyperframes-import.ts')
