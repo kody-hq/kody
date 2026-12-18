@@ -677,6 +677,43 @@ test('cleanup lists each page once per phase and refreshes queue IDs after Worke
 	])
 })
 
+test('a failed queue listing leaves later cleanup attempts free to recover in each phase', async () => {
+	consoleError.mockImplementation(() => {})
+	const workerName = 'kody-pr-9-rehearsal'
+	const { queueNames } = planPreviewOriginQueues(workerName)
+	const requests: Array<string> = []
+	let listings = 0
+	using _cloudflare = stubCloudflare(async (input, init) => {
+		const path = new URL(String(input)).pathname.split('/queues')[1]
+		if (path === '') {
+			// Fail the first listing in each phase. The next queue can recover.
+			if (++listings % 2 === 1) return authForbiddenResponse()
+			return Response.json({
+				success: true,
+				result: [{ queue_name: queueNames.at(-1), queue_id: 'last' }],
+			})
+		}
+		requests.push(`${init?.method} ${path}`)
+		return Response.json({
+			success: true,
+			result: [{ consumer_id: 'consumer' }],
+		})
+	})
+	await expect(
+		cleanupPreviewResources({
+			workerName,
+			dryRun: false,
+			only: new Set(queueNames.map((name) => `queue ${name}`)),
+		}),
+	).rejects.toThrow('Preview cleanup failed for 2 resource(s)')
+	expect(listings).toBe(4)
+	expect(requests).toEqual([
+		'GET /last/consumers',
+		'DELETE /last/consumers/consumer',
+		'DELETE /last',
+	])
+})
+
 test('non-empty preview R2 buckets are emptied then deleted', async () => {
 	consoleError.mockImplementation(() => {})
 	const deletedObjectUrls: Array<string> = []

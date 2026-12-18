@@ -1198,20 +1198,20 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 	// Independent leftovers (R2 / KV / D1 / Artifacts) run after that chain so
 	// a Worker 504 cannot strand them. Permanent failures are recorded and the
 	// rest of the sweep continues.
-	// List this fleet's queues once per phase, only if cleanup owns a queue.
+	// Cache only a successful listing so a later queue can retry after an error.
 	// Refresh after deleting Workers to pick up changes during the teardown.
 	async function cleanQueues(phase: 'consumers' | 'queues') {
 		const remove =
 			phase === 'consumers' ? removePreviewQueueConsumers : deletePreviewQueue
-		let inventory: ReturnType<typeof listCloudflareQueues> | undefined
+		let existingQueues: PreviewQueueInput['existingQueues'] = options.dryRun
+			? []
+			: undefined
 		for (const name of queuePlan.queueNames) {
 			const key = `queue ${name}`
 			await attempt(
 				phase === 'consumers' ? `queue consumers ${name}` : key,
 				async () => {
-					const existingQueues = options.dryRun
-						? []
-						: await (inventory ??= listCloudflareQueues(queueClient))
+					existingQueues ??= await listCloudflareQueues(queueClient)
 					await remove({ ...queueClient, name, existingQueues })
 				},
 				key,
