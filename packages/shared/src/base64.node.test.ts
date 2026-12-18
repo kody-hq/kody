@@ -21,6 +21,10 @@ test('base64 and base64url round-trip standard, url-safe, and utf8 inputs', () =
 	}
 
 	expect(new TextDecoder().decode(base64UrlToBytes('aGVsbG8='))).toBe('hello')
+	expect(base64UrlToBytes(bytesToBase64(urlBytes))).toEqual(urlBytes)
+	expect(base64UrlToBytes(bytesToBase64(urlBytes).replaceAll('=', ''))).toEqual(
+		urlBytes,
+	)
 
 	const utf8Encoded = utf8ToBase64Url('kody ✓')
 	expect(new TextDecoder().decode(base64UrlToBytes(utf8Encoded))).toBe('kody ✓')

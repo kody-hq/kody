@@ -70,7 +70,11 @@ export function base64UrlToBytes(value: string) {
 	const nativeFromBase64 = (Uint8Array as Uint8ArrayConstructorWithBase64)
 		.fromBase64
 	if (typeof nativeFromBase64 === 'function') {
-		return nativeFromBase64(value, { alphabet: 'base64url' })
+		if (!value.includes('+') && !value.includes('/')) {
+			return nativeFromBase64(value, { alphabet: 'base64url' })
+		}
+		const normalized = value.replaceAll('-', '+').replaceAll('_', '/')
+		return nativeFromBase64(normalized)
 	}
 	const normalized = value.replaceAll('-', '+').replaceAll('_', '/')
 	const padded = normalized.padEnd(
