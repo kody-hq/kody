@@ -290,6 +290,8 @@ function MergeRequestListItem(props: {
 type MergeAction = 'merge' | 'approve-credentials' | 'finish-publishing'
 type PendingAction = MergeAction | 'description' | 'reject'
 type MergeResult = Awaited<ReturnType<typeof mergePackageMergeRequest>>
+const publishChecksId = 'package-merge-request-publish-checks'
+
 export function PackageMergeRequestDetailRoute(props: {
 	username: string
 	kodyId: string
@@ -331,6 +333,8 @@ export function PackageMergeRequestDetailRoute(props: {
 				: null,
 		check: checkPackagePublishCommit,
 	})
+	const checksRunning = checks.status === 'running'
+	const checksFailed = checks.status === 'failed'
 	const currentHref = router.state.location.href
 	const detailItems: Array<{ label: string; value: ReactNode }> = [
 		{ label: 'Branch', value: <code>{request.branch}</code> },
@@ -495,13 +499,20 @@ export function PackageMergeRequestDetailRoute(props: {
 					</section>
 				) : null}
 				<section
-					data-testid="package-merge-request-publish-checks"
-					css={panelCss}
+					id={publishChecksId}
+					data-testid={publishChecksId}
+					css={[panelCss, checksRunning && runningChecksCss]}
 				>
-					<h2 css={sectionHeadingCss}>Publish checks</h2>
+					<h2 css={[sectionHeadingCss, mergingLabelCss]}>
+						{checksRunning ? (
+							<span css={inlineSpinnerCss} aria-hidden="true" />
+						) : null}
+						Publish checks
+					</h2>
 					<PublishChecksPanel
 						state={checks}
 						locked={Boolean(data.package.lockedAt)}
+						action="Merge"
 					/>
 				</section>
 				{props.diff}
@@ -535,15 +546,43 @@ export function PackageMergeRequestDetailRoute(props: {
 						{data.viewerCanPublish || data.viewerCanReject ? (
 							<div css={reviewActionsCss}>
 								{data.viewerCanPublish ? (
-									<Button
-										type="button"
-										data-testid="package-merge-request-merge"
-										variant="primary"
-										disabled={busy || checks.status === 'running'}
-										onClick={() => void submitMerge('merge')}
-									>
-										{pendingAction === 'merge' ? <MergingLabel /> : 'Merge'}
-									</Button>
+									<div css={mergeActionCss}>
+										<Button
+											type="button"
+											data-testid="package-merge-request-merge"
+											variant="primary"
+											disabled={busy || checksRunning}
+											aria-describedby={
+												checksRunning || checksFailed
+													? 'package-merge-request-checks-hint'
+													: undefined
+											}
+											onClick={() => void submitMerge('merge')}
+										>
+											{pendingAction === 'merge' ? <MergingLabel /> : 'Merge'}
+										</Button>
+										{checksRunning || checksFailed ? (
+											<p
+												id="package-merge-request-checks-hint"
+												css={checksHintCss}
+											>
+												<SiteLink
+													href={`#${publishChecksId}`}
+													css={checksHintLinkCss}
+												>
+													{checksRunning ? (
+														<span css={inlineSpinnerCss} aria-hidden="true" />
+													) : null}
+													{checksRunning
+														? 'Publish checks running...'
+														: 'Branch publish checks failed.'}
+												</SiteLink>
+												{checksFailed
+													? ' Merge checks the merge result.'
+													: null}
+											</p>
+										) : null}
+									</div>
 								) : null}
 								{data.viewerCanReject ? (
 									<RejectRequestPopover
@@ -756,7 +795,7 @@ function MergeResultNotice(props: { result: MergeResult }) {
 			break
 		case 'checks_failed':
 			message =
-				'Publish checks failed. Review the check results before merging.'
+				'Publish checks failed on the merge result. Review the check results before merging.'
 			break
 		case 'main_not_published':
 			message = `Main must be published before this request can be merged. Main: ${props.result.current_base_commit ?? 'none'}; published: ${props.result.published_commit ?? 'none'}.`
@@ -893,6 +932,11 @@ const panelCss = {
 	backgroundColor: colors.surface,
 }
 
+const runningChecksCss = {
+	borderColor: colors.primary,
+	backgroundColor: colors.primarySoft,
+}
+
 const formCss = {
 	display: 'grid',
 	gap: spacing.xs,
@@ -916,6 +960,17 @@ const reviewActionsCss = {
 	gap: spacing.lg,
 }
 
+const mergeActionCss = {
+	...actionsCss,
+	alignItems: 'center',
+}
+
+const checksHintCss = {
+	margin: 0,
+	fontSize: typography.fontSize.sm,
+	color: colors.textMuted,
+}
+
 const rejectPopoverCss = {
 	...overlayPopupCss,
 	display: 'grid',
@@ -936,6 +991,11 @@ const mergingLabelCss = {
 	display: 'inline-flex',
 	alignItems: 'center',
 	gap: spacing.xs,
+}
+
+const checksHintLinkCss = {
+	...mergingLabelCss,
+	color: colors.primaryText,
 }
 
 const backLinkCss = {
