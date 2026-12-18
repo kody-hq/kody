@@ -149,7 +149,7 @@ test('runCapabilityProxyGatewayFetch verifies package stamp but does not grant s
 	expect(gatewayArg.props.storageContext.packageId).toBeNull()
 	expect(gatewayArg.request.headers.get('x-kody-secret-authority')).toBeNull()
 	expect(result.status).toBe(200)
-	expect(JSON.parse(atob(result.bodyBase64))).toEqual({ ok: true })
+	expect(await result.json()).toEqual({ ok: true })
 })
 
 test('runCapabilityProxyGatewayFetch propagates missing-secret caller errors from the gateway', async () => {

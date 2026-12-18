@@ -1,3 +1,4 @@
+import type { OrgHostClient } from '#worker/org-host/loader.ts'
 import { getLiveOrgMembership } from '#worker/orgs/org-members-list.ts'
 import {
 	loadPackageAppRunsAs,
@@ -301,6 +302,7 @@ export async function executeGatewayFetch(input: {
 	props: FetchGatewayProps
 	request: Request
 	globalFetch?: typeof fetch
+	orgHost?: OrgHostClient
 	waitUntil?: (promise: Promise<unknown>) => void
 	/** Override {@link outboundFetchTimeoutMs}. Tests use short values. */
 	timeoutMs?: number
@@ -337,6 +339,8 @@ async function fetchThroughGateway(
 	recordExternalWrite: (upstream: Response) => Promise<void>,
 ): Promise<Response> {
 	const resolved = await applyPackageAppVisitTicketToGateway(input)
+	if (input.orgHost && input.orgHost.orgId !== resolved.props.request?.org.id)
+		throw new Error('Org host identity mismatch.')
 	const devOutboundFetch = resolved.globalFetch
 		? null
 		: kodyDevOutboundFetch(resolved.env)
@@ -573,7 +577,9 @@ async function fetchThroughGateway(
 			)
 		}
 		let redacted = withPathSegmentEncodingWarning(
-			redactEchoedSecrets(response, substitutedValues),
+			input.orgHost && substitutedValues.length > 0
+				? await input.orgHost.redact(response, substitutedValues)
+				: redactEchoedSecrets(response, substitutedValues),
 			pathSegmentEncodedNames,
 		)
 		const legacyWarningHeader = 'x-kody-legacy-credential-warning'

@@ -1,3 +1,4 @@
+import { proxyOrgHost } from '../org-host/loader.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
@@ -37,7 +38,10 @@ import {
 import { ApiError, invalidRequest, notFound, toApiError } from './errors.ts'
 import { serializeMcpCallerError } from '#worker/errors/caller-error.ts'
 import { maxApiRequestBodyBytes } from './request-params.ts'
-import { runCapabilityProxyAuthenticatedFetch } from './capability-proxy-authenticated-fetch.ts'
+import {
+	runCapabilityProxyAuthenticatedFetch,
+	serializeAuthenticatedFetchResponse,
+} from './capability-proxy-authenticated-fetch.ts'
 import {
 	authorizeContextCommand,
 	authorizeContextFolder,
@@ -365,18 +369,27 @@ async function callKodyPath(input: {
 			}),
 		)
 	}
-	if (path.length === 2 && name === 'authenticatedFetch') {
+	if (
+		path.length === 2 &&
+		(name === 'authenticatedFetch' || name === 'gatewayFetch')
+	) {
 		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
-			invokeCapability(() =>
-				runCapabilityProxyAuthenticatedFetch({ ctx, args }),
-			),
-		)
-	}
-	if (path.length === 2 && name === 'gatewayFetch') {
-		return pushServerTiming(ctx.serverTiming, 'dispatch', () =>
-			invokeCapability(() =>
-				runCapabilityProxyGatewayFetch({ ctx, args, callMap }),
-			),
+			invokeCapability(async () => {
+				const orgHost = await proxyOrgHost(
+					ctx.env.LOADER,
+					requireMcpRequest(ctx.callerContext).org.id,
+				)
+				const response =
+					name === 'authenticatedFetch'
+						? await runCapabilityProxyAuthenticatedFetch({ ctx, args, orgHost })
+						: await runCapabilityProxyGatewayFetch({
+								ctx,
+								args,
+								callMap,
+								orgHost,
+							})
+				return serializeAuthenticatedFetchResponse(response, orgHost)
+			}),
 		)
 	}
 	if (path.length === 2 && name === 'oauthClientCredentials') {

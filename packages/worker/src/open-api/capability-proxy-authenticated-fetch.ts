@@ -1,8 +1,9 @@
-import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
+import { EncodedProxyResult, type OrgHostClient } from '../org-host/loader.ts'
+import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import {
-	BoundedBodyTooLargeError,
-	readBoundedBodyBytes,
-} from '#mcp/capabilities/integrations/read-bounded-body.ts'
+	capabilityProxyAuthenticatedFetchMaxBodyBytes,
+	encodeFetchResult,
+} from '../org-host/fetch-result.ts'
 import { createAuthenticatedFetch } from '#mcp/execute-modules/kody-runtime-utils.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { createHostIntegrationAuthority } from '#mcp/capabilities/integrations/host-integration-authority.ts'
@@ -27,7 +28,7 @@ import { invalidRequest } from './errors.ts'
  * bundler provenance may skip Use via package attachment.
  */
 
-export const capabilityProxyAuthenticatedFetchMaxBodyBytes = 4 * 1024 * 1024
+export { capabilityProxyAuthenticatedFetchMaxBodyBytes }
 
 export type CapabilityProxyAuthenticatedFetchRequest = {
 	providerName: string
@@ -175,7 +176,8 @@ async function authorizeAuthenticatedFetchPackageId(input: {
 export async function runCapabilityProxyAuthenticatedFetch(input: {
 	ctx: ApiInvocationContext
 	args: ReadonlyArray<unknown>
-}): Promise<CapabilityProxyAuthenticatedFetchResult> {
+	orgHost?: OrgHostClient
+}): Promise<Response> {
 	const call = parseCapabilityProxyAuthenticatedFetchArgs(input.args)
 	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
@@ -192,6 +194,7 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
 		packageStamp: claimedPackageStamp(stampedPackageId),
 	})
+
 	const existingStorage = input.ctx.callerContext.storageContext
 	const storageContext = {
 		sessionId: existingStorage?.sessionId ?? null,
@@ -204,6 +207,7 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 		const headers = new Headers(request.headers)
 		headers.delete(secretAuthorityHeaderName)
 		return executeGatewayFetch({
+			orgHost: input.orgHost,
 			env: input.ctx.env,
 			props: {
 				workflowStepRunId: capabilityProxyWorkflowStepRunId(input.ctx),
@@ -232,34 +236,19 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 		headers: call.request.headers,
 		body: requestBody,
 	})
-	return serializeAuthenticatedFetchResponse(response)
+	return response
 }
 
 export async function serializeAuthenticatedFetchResponse(
 	response: Response,
-): Promise<CapabilityProxyAuthenticatedFetchResult> {
-	let buffer: Uint8Array
-	try {
-		buffer = await readBoundedBodyBytes(
-			response,
-			capabilityProxyAuthenticatedFetchMaxBodyBytes,
+	orgHost?: OrgHostClient,
+): Promise<CapabilityProxyAuthenticatedFetchResult | EncodedProxyResult> {
+	const result = orgHost
+		? await orgHost.serialize(response)
+		: await encodeFetchResult(response)
+	if (!result)
+		throw invalidRequest(
+			`authenticatedFetch response body exceeds ${capabilityProxyAuthenticatedFetchMaxBodyBytes} bytes for local execute. Use a smaller response projection, or cloud execute for large payloads.`,
 		)
-	} catch (error) {
-		if (error instanceof BoundedBodyTooLargeError) {
-			throw invalidRequest(
-				`authenticatedFetch response body exceeds ${capabilityProxyAuthenticatedFetchMaxBodyBytes} bytes for local execute. Use a smaller response projection, or cloud execute for large payloads.`,
-			)
-		}
-		throw error
-	}
-	const headers: Record<string, string> = {}
-	response.headers.forEach((value, key) => {
-		headers[key] = value
-	})
-	return {
-		status: response.status,
-		statusText: response.statusText,
-		headers,
-		bodyBase64: bytesToBase64(buffer),
-	}
+	return result instanceof Response ? new EncodedProxyResult(result) : result
 }

@@ -7,7 +7,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
 import type { ApiInvocationContext } from './context.ts'
-import { runCapabilityProxyAuthenticatedFetch } from './capability-proxy-authenticated-fetch.ts'
+import {
+	runCapabilityProxyAuthenticatedFetch,
+	serializeAuthenticatedFetchResponse,
+} from './capability-proxy-authenticated-fetch.ts'
 import { runCapabilityProxyOauthClientCredentials } from './capability-proxy-oauth-client-credentials.ts'
 import { createCapabilityProxyPackageHostTools } from './capability-proxy-package-grants.ts'
 import { runCapabilityProxyCall } from './capability-proxy.ts'
@@ -257,16 +260,18 @@ const packageOperations = [
 	{
 		name: 'authenticatedFetch',
 		run: async (db: D1Database, packageId: string) =>
-			runCapabilityProxyAuthenticatedFetch({
-				ctx: createContext(db),
-				args: [
-					{
-						providerName: 'test',
-						packageId,
-						request: { url: 'https://api.example.test/resource' },
-					},
-				],
-			}),
+			serializeAuthenticatedFetchResponse(
+				await runCapabilityProxyAuthenticatedFetch({
+					ctx: createContext(db),
+					args: [
+						{
+							providerName: 'test',
+							packageId,
+							request: { url: 'https://api.example.test/resource' },
+						},
+					],
+				}),
+			),
 		expected: {
 			status: 200,
 			statusText: '',

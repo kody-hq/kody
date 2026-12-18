@@ -1,3 +1,4 @@
+import { buildOrgHost } from './tools/build-org-host.ts'
 import { officeViewers } from './tools/vite-office-viewers.ts'
 import {
 	buildServedPublishBuilder,
@@ -219,6 +220,7 @@ export default defineConfig(async ({ command }) => {
 		publicDir: 'packages/worker/public',
 		define: {
 			__KODY_APP_COMMIT_SHA__: JSON.stringify(bakedAppCommitSha),
+			__KODY_ORG_HOST_SOURCE__: JSON.stringify(await buildOrgHost()),
 			...publishBuilderDefines,
 		},
 		environments: {
