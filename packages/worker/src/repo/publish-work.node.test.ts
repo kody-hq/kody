@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest'
 import * as warnings from '#worker/credentials/credential-allowed-packages-publish-warning.ts'
 import * as mounts from '#worker/package-runtime/secret-mount-compat.ts'
 import { readPublishedCredentialStamp } from '#worker/package-runtime/published-runtime-artifacts.ts'
+import { createSnapshotFilesWorkspace } from './checks.ts'
 import {
 	bindPublishHeavyWork,
 	createIsolatedPublishWorkRunner,
@@ -310,6 +311,34 @@ test('the snapshot check workspace passes binary blobs by size only, except .was
 		'src/og/wasm/yoga.wasm',
 	])
 })
+
+test.each([
+	['publish snapshot', createPublishSnapshotCheckWorkspace],
+	['in-memory snapshot', createSnapshotFilesWorkspace],
+] as const)(
+	'%s glob scopes nested roots and preserves root-level walks',
+	async (_, createWorkspace) => {
+		const files = {
+			'package.json': '{}',
+			'packages/demo/package.json': '{}',
+			'packages/demo/.kodyignore': '',
+			'packages/demo/src/index.ts': 'export {}',
+			'packages/demo-other/index.ts': 'export {}',
+		}
+		const workspace = createWorkspace(files)
+
+		expect(
+			(await workspace.glob('packages/demo/**/*')).map(({ path }) => path),
+		).toEqual([
+			'packages/demo/package.json',
+			'packages/demo/.kodyignore',
+			'packages/demo/src/index.ts',
+		])
+		expect((await workspace.glob('**/*')).map(({ path }) => path)).toEqual(
+			Object.keys(files),
+		)
+	},
+)
 
 function createFakeNamespace(
 	handler: (input: {

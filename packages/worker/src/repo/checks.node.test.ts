@@ -315,6 +315,33 @@ test('runRepoChecks skips .kodyignore matches before checks and publish caps', a
 	).toBe(false)
 })
 
+test('runRepoChecks counts only files under a nested source root even when glob returns the entire repo', async () => {
+	const root = 'packages/demo'
+	const packageJson = manifest('nested-demo')
+	const files = new Map<string, string>([
+		...Array.from(
+			{ length: repoChecksSourceMaxFiles + 1 },
+			(_, index) => [`${root}-other/file-${index}.txt`, 'x'] as const,
+		),
+		[`${root}/package.json`, packageJson],
+		[`${root}/src/index.ts`, ready],
+		['package.json', '{}'],
+	])
+	const { result, glob } = await runChecks(files, {
+		manifestPath: `${root}/package.json`,
+		sourceRoot: `/${root}/`,
+	})
+
+	expect(glob).toHaveBeenCalledWith('packages/demo/**/*')
+	expect(result.ok).toBe(true)
+	expect(result.sourceFiles).toEqual({
+		'AGENTS.md': expect.any(String),
+		'README.md': expect.any(String),
+		'package.json': packageJson,
+		'src/index.ts': ready,
+	})
+})
+
 test('runRepoChecks warns when .kodyignore hides declaration files tsconfig may need', async () => {
 	const files = packageFiles(manifest('ignored-declarations'), {
 		'.kodyignore': '**/__tests__/\n',
@@ -375,6 +402,35 @@ test('runRepoSourceWalkChecks counts .kodyignore matches for plain repos', async
 
 	expect(result.ok).toBe(false)
 	expect(result.message).toContain('file publish check limit')
+})
+
+test('runRepoSourceWalkChecks skips out-of-root files before reading or sizing them', async () => {
+	const path = '/packages/demo/src/index.ts'
+	const readFile = vi.fn(async () => ready)
+	const stat = vi.fn(async () => ({ size: ready.length }))
+	const result = await runRepoSourceWalkChecks({
+		workspace: {
+			readFile,
+			stat,
+			glob: async () => [
+				...Array.from({ length: repoChecksSourceMaxFiles + 1 }, (_, index) => ({
+					path: `/packages/demo-other/file-${index}.txt`,
+					type: 'file',
+				})),
+				{ path: '/packages/demo', type: 'file' },
+				{ path, type: 'file' },
+			],
+		},
+		sourceRoot: '/packages/demo/',
+	})
+
+	expect(result).toEqual({
+		ok: true,
+		message: 'Validated 1 source file(s) within size limits.',
+		sourceFiles: { 'src/index.ts': ready },
+	})
+	expect(readFile.mock.calls).toEqual([[path]])
+	expect(stat.mock.calls).toEqual([[path]])
 })
 
 test('runRepoChecks strips repo-session workspace prefixes from package snapshot paths', async () => {

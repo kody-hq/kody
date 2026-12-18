@@ -29,6 +29,7 @@ import type {
 } from '#worker/package-registry/types.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import {
+	globSnapshotCheckFiles,
 	runRepoChecks,
 	type RepoCheckKind,
 	type RepoCheckResult,
@@ -336,11 +337,8 @@ export function createPublishSnapshotCheckWorkspace(
 			if (!file || !isSnapshotBinaryFile(file.path, file.content)) return null
 			return { size: file.content.length }
 		},
-		async glob() {
-			return Object.keys(files).map((path) => ({
-				path,
-				type: 'file' as const,
-			}))
+		async glob(pattern?: string) {
+			return globSnapshotCheckFiles(files, pattern)
 		},
 	}
 }
