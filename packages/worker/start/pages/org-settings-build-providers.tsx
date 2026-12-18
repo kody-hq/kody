@@ -67,14 +67,14 @@ export function OrgSettingsBuildProviders({
 		tone: 'info' | 'error'
 	} | null>(null)
 	const [adding, setAdding] = useState<{ target: string } | null>(null)
-	const [removing, setRemoving] = useState<{
-		target: string
-		priority: number | null
-		/** The approval the owner clicked; null clears the whole app list. */
-		approvalId: string | null
-		/** Rows left in this list after the removal. */
-		remaining: number
-	} | null>(null)
+	// One row carries the approval the owner clicked; clearing a list has none.
+	const [removing, setRemoving] = useState<
+		| ({ target: string; remaining: number } & (
+				| { priority: number; approvalId: string }
+				| { priority: null; approvalId: null }
+		  ))
+		| null
+	>(null)
 	const unbind = useMutation(
 		orgDomainMutationOptions(
 			client,
@@ -274,12 +274,19 @@ export function OrgSettingsBuildProviders({
 							if (!removing) return
 							setMessage(null)
 							unbind.mutate(
-								{
-									orgSlug,
-									targetPackageId: removing.target,
-									priority: removing.priority,
-									approvalId: removing.approvalId,
-								},
+								removing.priority === null
+									? {
+											orgSlug,
+											targetPackageId: removing.target,
+											priority: null,
+											approvalId: null,
+										}
+									: {
+											orgSlug,
+											targetPackageId: removing.target,
+											priority: removing.priority,
+											approvalId: removing.approvalId,
+										},
 								{
 									onSuccess: (result) => {
 										setRemoving(null)

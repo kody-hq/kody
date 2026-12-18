@@ -135,15 +135,22 @@ export const bindBuildProviderPackage = createServerFn({ method: 'POST' })
 
 export const unbindBuildProviderPackage = createServerFn({ method: 'POST' })
 	.validator(
-		z.object({
-			orgSlug,
-			targetPackageId: z.string().trim(),
-			priority: priority.nullable(),
-			approvalId: z
-				.string()
-				.regex(/^[a-f0-9]{32}$/)
-				.nullable(),
-		}),
+		// One row needs the approval the owner clicked; clearing a list has none.
+		// MCP keeps its priority-only contract.
+		z.union([
+			z.object({
+				orgSlug,
+				targetPackageId: z.string().trim(),
+				priority,
+				approvalId: z.string().regex(/^[a-f0-9]{32}$/),
+			}),
+			z.object({
+				orgSlug,
+				targetPackageId: z.string().trim(),
+				priority: z.null(),
+				approvalId: z.null(),
+			}),
+		]),
 	)
 	.handler(async ({ data }) => {
 		const [
