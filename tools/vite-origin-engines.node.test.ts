@@ -175,6 +175,15 @@ test('workbook-engine bundle runs formula evaluation and re2js inside workerd', 
 		null,
 	])
 	expect(badResult.ok).toBe(false)
+
+	const copied = await callEngine<
+		Awaited<ReturnType<WorkbookEngineRpc['appendCopiedSheet']>>
+	>('WORKBOOK', 'appendCopiedSheet', [initial, initial, sheet.id])
+	if (!copied.ok) throw new Error(`appendCopiedSheet failed: ${copied.message}`)
+	const merged = readWorkspaceWorkbook(copied.value.content)
+	expect(merged.sheets).toHaveLength(2)
+	expect(merged.sheets[1]!.id).toBe(copied.value.sheetId)
+	expect(merged.sheets[1]!.name).not.toBe(sheet.name)
 })
 
 test('presentation-engine bundle runs parse5 and postcss inside workerd', async () => {

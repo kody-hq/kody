@@ -20,6 +20,11 @@ export type WorkbookEngineRpc = {
 	patch(
 		...args: Parameters<typeof applyWorkbookPatch>
 	): Promise<RpcResult<Awaited<ReturnType<typeof applyWorkbookPatch>>>>
+	appendCopiedSheet(
+		targetContent: string,
+		sourceContent: string,
+		sourceSheetId: string,
+	): Promise<RpcResult<{ content: string; sheetId: string }>>
 }
 
 export type PresentationEngineRpc = {
