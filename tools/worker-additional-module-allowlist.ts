@@ -20,7 +20,30 @@ export const guideGeneratedModuleNames = [
  * main script and loaded through `import()` (see `builtin-domains.ts`).
  */
 export const committedGeneratedEsModuleNames = [
-	'capability-manifest.generated.mjs',
+	'index.generated.mjs',
+	'admin-index.generated.mjs',
+	'domain-access.generated.mjs',
+	'domain-account.generated.mjs',
+	'domain-admin.generated.mjs',
+	'domain-apps.generated.mjs',
+	'domain-community.generated.mjs',
+	'domain-coding.generated.mjs',
+	'domain-email.generated.mjs',
+	'domain-executionContexts.generated.mjs',
+	'domain-files.generated.mjs',
+	'domain-follow.generated.mjs',
+	'domain-integrations.generated.mjs',
+	'domain-jobs.generated.mjs',
+	'domain-mcpServers.generated.mjs',
+	'domain-meta.generated.mjs',
+	'domain-profiles.generated.mjs',
+	'domain-orgs.generated.mjs',
+	'domain-packages.generated.mjs',
+	'domain-repo.generated.mjs',
+	'domain-runs.generated.mjs',
+	'domain-secrets.generated.mjs',
+	'domain-storage.generated.mjs',
+	'domain-webhooks.generated.mjs',
 ] as const
 
 export const workerBundlerSourceEntries = {

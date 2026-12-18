@@ -52,10 +52,6 @@ const outputSchema = z.object({
 		.optional(),
 })
 
-type CapabilitySummary = z.infer<typeof capabilitySummarySchema>
-type CapabilityDetail = z.infer<typeof capabilityDetailSchema>
-type ListedCapability = CapabilitySummary | CapabilityDetail
-
 function compareCapabilities(
 	a: { domain: string; name: string },
 	b: { domain: string; name: string },
@@ -65,10 +61,10 @@ function compareCapabilities(
 	)
 }
 
-function applyDomainFilter(
-	capabilities: Array<ListedCapability>,
+function applyDomainFilter<T extends { domain: string }>(
+	capabilities: Array<T>,
 	domain: string | undefined,
-) {
+): Array<T> {
 	if (!domain) return capabilities
 	return capabilities.filter((capability) => capability.domain === domain)
 }
@@ -115,6 +111,8 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 			// Avoid a module cycle: registry -> builtin domains -> meta domain -> this file.
 			const { getCapabilityRegistryForContext } =
 				await import('#mcp/capabilities/registry.ts')
+			const { loadBuiltinDomainDetails } =
+				await import('#mcp/capabilities/builtin-domains.ts')
 			const { filterCapabilityRegistryMcpServersForCaller } =
 				await import('#mcp/capabilities/access-control.ts')
 			const { listVisibleEnabledMcpServerRefsCached } =
@@ -168,45 +166,68 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 					domains,
 				}
 			}
-			const allCapabilities = Object.values(registry.capabilitySpecs)
-				.map((spec) =>
-					args.detail
-						? {
-								name: spec.name,
-								domain: spec.domain,
-								description: spec.description,
-								keywords: spec.keywords,
-								readOnly: spec.readOnly,
-								idempotent: spec.idempotent,
-								destructive: spec.destructive,
-								source: spec.source,
-								...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
-								requiredInputFields: spec.requiredInputFields,
-								inputTypeDefinition: spec.inputTypeDefinition,
-								...(spec.outputTypeDefinition
-									? { outputTypeDefinition: spec.outputTypeDefinition }
-									: {}),
-								inputFields: spec.inputFields,
-								outputFields: spec.outputFields,
-							}
-						: {
-								name: spec.name,
-								domain: spec.domain,
-								description: spec.description,
-								keywords: spec.keywords,
-								readOnly: spec.readOnly,
-								idempotent: spec.idempotent,
-								destructive: spec.destructive,
-								source: spec.source,
-								...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
-								requiredInputFields: spec.requiredInputFields,
-							},
-				)
-				.sort(compareCapabilities)
-			const filteredCapabilities = applyDomainFilter(
-				allCapabilities,
+			const filteredSpecs = applyDomainFilter(
+				Object.values(registry.capabilitySpecs),
 				args.domain,
 			)
+			const detailsByDomain = args.detail
+				? new Map(
+						await Promise.all(
+							[
+								...new Set(
+									filteredSpecs
+										.filter(
+											(spec) =>
+												!spec.inputTypeDefinition && spec.source === 'builtin',
+										)
+										.map((spec) => spec.domain),
+								),
+							].map(
+								async (domain) =>
+									[domain, await loadBuiltinDomainDetails(domain)] as const,
+							),
+						),
+					)
+				: null
+			const filteredCapabilities = filteredSpecs
+				.map((spec) => {
+					if (!args.detail) {
+						return {
+							name: spec.name,
+							domain: spec.domain,
+							description: spec.description,
+							keywords: spec.keywords,
+							readOnly: spec.readOnly,
+							idempotent: spec.idempotent,
+							destructive: spec.destructive,
+							source: spec.source,
+							...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
+							requiredInputFields: spec.requiredInputFields,
+						}
+					}
+					const detail = detailsByDomain?.get(spec.domain)?.[spec.name]
+					const inputTypeDefinition =
+						spec.inputTypeDefinition || detail?.inputTypeDefinition || ''
+					const outputTypeDefinition =
+						spec.outputTypeDefinition ?? detail?.outputTypeDefinition
+					return {
+						name: spec.name,
+						domain: spec.domain,
+						description: spec.description,
+						keywords: spec.keywords,
+						readOnly: spec.readOnly,
+						idempotent: spec.idempotent,
+						destructive: spec.destructive,
+						source: spec.source,
+						...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
+						requiredInputFields: spec.requiredInputFields,
+						inputTypeDefinition,
+						...(outputTypeDefinition ? { outputTypeDefinition } : {}),
+						inputFields: spec.inputFields,
+						outputFields: spec.outputFields,
+					}
+				})
+				.sort(compareCapabilities)
 			return {
 				total: filteredCapabilities.length,
 				capabilities: filteredCapabilities,

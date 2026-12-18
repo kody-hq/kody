@@ -17,7 +17,7 @@ import {
 	listScannableModulePaths,
 	parseModule,
 } from '#worker/credentials/module-placeholder-scan.ts'
-import { getStaticRegistry } from '#worker/mcp/capabilities/registry.ts'
+import { getStaticCapabilityIndexRegistry } from '#worker/mcp/capabilities/registry.ts'
 import { logOrgAuditEvent } from '#worker/orgs/org-audit.ts'
 import {
 	collectModuleKodyCalls,
@@ -299,7 +299,9 @@ export async function reconcilePackageAppProfile(input: {
 		importNodesCache,
 		actorPersonId: personIdFromStored(input.publisherId),
 	})
-	const registry = await getStaticRegistry()
+	const registry = await getStaticCapabilityIndexRegistry({
+		includeAdmin: true,
+	})
 	const needs = packageAppProfileNeeds({
 		orgId,
 		packageId,
