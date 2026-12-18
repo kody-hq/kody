@@ -43,9 +43,6 @@ status-probes SyntheticBudget SyntheticBudget
 status-probes SyntheticBudget PostpaidProbe Invariant HourlyBudget
 backup-writes ExportRetry ExportRetry
 backup-writes ExportRetry BodyIsSyntax Invariant RetryTransient
-backup-writes LegacyForce LegacyForce
-backup-writes LegacyForce IgnoreLegacy Invariant HonorRequest
-backup-writes LegacyForce TemporaryOverride Invariant KeepMode
 alert-window IndexRepair IndexRepair
 alert-window IndexRepair SkipIndex Invariant Discoverable
 alert-window IndexRepair ReplayDelivery Invariant NoResend
@@ -57,3 +54,21 @@ restore-lease ReportReplacement ReportReplacement
 restore-lease ReportReplacement IgnoreConflict Invariant Recorded
 restore-lease ReportReplacement IgnoreCommitted Invariant Recorded
 restore-lease ReportReplacement AcceptAfterLoss Invariant OwnerOnly
+backup-writes FirstMetadata FirstMetadata
+backup-writes FirstMetadata StaleInitial Invariant ModeMatches
+backup-writes FirstMetadata KeepInitial Invariant ModeMatches
+job-transfer JobUndo JobUndo
+job-transfer JobUndo NoUndo Invariant Restored
+job-transfer JobUndo ReverseForward Invariant Restored
+job-transfer JobUndo StealClaim Invariant RespectLease
+job-transfer JobUndo LateJobMove Invariant Restored
+job-transfer JobUndo EarlyGuestRetry Invariant ReadyForRetry
+backup-writes LegacyForce LegacyForce
+backup-writes LegacyForce IgnoreLegacy Invariant HonorRequest
+backup-writes LegacyForce TemporaryOverride Invariant KeepMode
+backup-writes LegacyForce LateMarker Invariant NoSplit
+backup-writes LegacyForce LostModeCreate Invariant HonorRequest
+backup-writes LegacyForce LateUpgrade Invariant KeepMode
+job-transfer JobSnapshot JobSnapshot
+job-transfer JobSnapshot AllowPending Invariant MoveTogether
+job-transfer JobSnapshot MissReturn Invariant MoveTogether

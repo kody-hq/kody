@@ -34,8 +34,16 @@ its weekday `daily` tier, and later delta nights chain back to it.
 An interrupted tick can leave a normal decision before it writes any night
 metadata. During a rollback, the older operator route can still accept a full
 base request for that day. On redeploy, the walker checks the original request
-key and upgrades the saved decision using its ETag before starting a walk. A new
-request after redeploy cannot change a normal decision.
+key and all source metadata. It upgrades an unstarted night using the saved
+decision’s ETag, including when a concurrent writer created the normal decision.
+If an older request arrives after a normal walk has started, the night stays
+normal. Request a full base for the next unstarted day. A new request after
+redeploy cannot change a normal decision.
+
+If a delayed first metadata write wins a conditional create, let the next tick
+retry. The walker can correct an uncheckpointed record. It stops on conflicting
+modes across sources or a mismatch with an existing walk checkpoint. Preserve
+the mode file, source metadata and cursor together when investigating.
 
 A replacement walker may find a staged part with different bytes. It writes a
 [digest-qualified copy](../../../packages/worker/src/dr/d1-paced-staging-parts.ts)

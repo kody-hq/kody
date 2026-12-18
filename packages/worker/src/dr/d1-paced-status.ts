@@ -500,7 +500,7 @@ export async function handleD1PacedForceFullBaseRequest(
 			)
 		}
 		await lease.assertHeld()
-		if (!(await choosePacedD1NightMode(client, day, now))) {
+		if (!(await choosePacedD1NightMode(client, day, sources, now))) {
 			return Response.json(
 				{
 					ok: false,

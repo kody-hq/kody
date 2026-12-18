@@ -638,6 +638,7 @@ async function loadOrCreateNightMeta(input: {
 	day: string
 	now: Date
 	forceFullBase: boolean
+	hasCheckpoint: boolean
 	prev: PrevNight | null
 	schema: PacedD1SchemaSnapshot
 }): Promise<NightMeta> {
@@ -654,7 +655,16 @@ async function loadOrCreateNightMeta(input: {
 				parsed.schemaStableDuringWalk = false
 			}
 			parsed.forceFullBase = parsed.forceFullBase === true
-			return parsed
+			if (parsed.forceFullBase === input.forceFullBase) return parsed
+			if (parsed.forceFullBase) {
+				throw new Error(`Conflicting paced backup mode for ${key}`)
+			}
+		}
+		// Permanent: a metadata PUT can outlive the lease that authorized it.
+		// A late normal write can race a full-base decision. The old holder
+		// cannot reserve a cursor, so only replace uncheckpointed data.
+		if (input.hasCheckpoint || !existing.etag) {
+			throw new Error(`Cannot replace paced backup metadata for ${key}`)
 		}
 	}
 	const meta: NightMeta = {
@@ -680,6 +690,7 @@ async function loadOrCreateNightMeta(input: {
 	}
 	await input.s3.put(key, `${JSON.stringify(meta)}\n`, {
 		contentType: 'application/json',
+		...(existing?.etag ? { ifMatch: existing.etag } : { ifNoneMatch: '*' }),
 	})
 	return meta
 }
@@ -1172,6 +1183,7 @@ async function workSourceTick(input: {
 		day: input.day,
 		now: input.now,
 		forceFullBase: input.forceFullBase,
+		hasCheckpoint: observed !== null,
 		prev,
 		schema,
 	})
@@ -1844,7 +1856,7 @@ export async function runD1PacedBackupTick(input: {
 			}
 		}
 
-		const forceFullBase = await choosePacedD1NightMode(s3, day)
+		const forceFullBase = await choosePacedD1NightMode(s3, day, sources)
 		const fullBaseNight = pacedD1ForcesFullBase(day) || forceFullBase
 		const timeBudgetMs =
 			input.timeBudgetMs ??

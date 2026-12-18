@@ -17,6 +17,9 @@ import {
 import { runD1PacedBackupTick } from './d1-paced-backup.ts'
 import { handleD1PacedForceFullBaseRequest } from './d1-paced-status.ts'
 import {
+	appId,
+	jobsId,
+	sourcesJson,
 	day,
 	at,
 	createMemoryS3,
@@ -242,6 +245,240 @@ test('a legacy operator request made during rollback wins over an unstarted norm
 			true,
 		)
 	}
+})
+
+function createEnvWithUnboundJobs() {
+	return createEnv({
+		DR_D1_PACED_SOURCES: sourcesJson([
+			{ binding: 'APP_DB', name: 'kody', id: appId },
+			{ binding: 'JOBS_DB', name: 'jobs', id: jobsId },
+		]),
+	})
+}
+
+test.each([false, true])(
+	'a legacy marker respects the started mode of a temporarily unbound source (forced: %s)',
+	async (forceFullBase) => {
+		const { client } = createMemoryS3()
+		const env = createEnvWithUnboundJobs()
+		const modeKey = pacedD1NightModeKey(day)
+		await client.put(modeKey, JSON.stringify({ day, forceFullBase: false }))
+		const legacyKey = pacedD1ForceFullBaseRequestKey(day)
+		// The old walker can start before the marker lands or after it.
+		if (forceFullBase) await client.put(legacyKey, '{}')
+		await client.put(
+			pacedD1StagingNightMetaKey(day, 'jobs'),
+			JSON.stringify({ day, forceFullBase }),
+		)
+		if (!forceFullBase) await client.put(legacyKey, '{}')
+		await runD1PacedBackupTick({
+			env,
+			now: at('01:05'),
+			s3: client,
+			day,
+			walkerOpts: fastWalker,
+		})
+		for (const key of [modeKey, pacedD1StagingNightMetaKey(day, 'kody')]) {
+			expect(JSON.parse((await client.getText(key))!.text).forceFullBase).toBe(
+				forceFullBase,
+			)
+		}
+	},
+)
+
+test('conflicting source modes stop a legacy upgrade before choosing a mode', async () => {
+	const { client } = createMemoryS3()
+	await client.put(pacedD1ForceFullBaseRequestKey(day), '{}')
+	await client.put(
+		pacedD1StagingNightMetaKey(day, 'kody'),
+		JSON.stringify({ day, forceFullBase: true }),
+	)
+	await client.put(
+		pacedD1StagingNightMetaKey(day, 'jobs'),
+		JSON.stringify({ day, forceFullBase: false }),
+	)
+	await expect(
+		runD1PacedBackupTick({
+			env: createEnvWithUnboundJobs(),
+			now: at('01:05'),
+			s3: client,
+			day,
+			walkerOpts: fastWalker,
+		}),
+	).rejects.toThrow('Conflicting paced backup modes')
+	expect(await client.getText(pacedD1NightModeKey(day))).toBeNull()
+})
+
+test('a losing mode create rechecks the legacy request and the winning version', async () => {
+	const { client } = createMemoryS3()
+	const modeKey = pacedD1NightModeKey(day)
+	await client.put(pacedD1ForceFullBaseRequestKey(day), '{}')
+	const normal = JSON.stringify({ day, forceFullBase: false })
+	const versions: Array<string | undefined> = []
+	await runD1PacedBackupTick({
+		env: createEnv(),
+		now: at('01:05'),
+		s3: {
+			...client,
+			async put(key, body, options) {
+				if (key === modeKey) {
+					versions.push(options?.ifNoneMatch ?? options?.ifMatch)
+					if (versions.length === 1) await client.put(key, normal)
+				}
+				return client.put(key, body, options)
+			},
+		},
+		day,
+		walkerOpts: fastWalker,
+	})
+	expect(versions).toEqual(['*', etagFor(encode(normal))])
+	for (const key of [modeKey, pacedD1StagingNightMetaKey(day, 'kody')]) {
+		expect(JSON.parse((await client.getText(key))!.text).forceFullBase).toBe(
+			true,
+		)
+	}
+})
+
+async function interruptNormalStart() {
+	const { client } = createMemoryS3()
+	const env = createEnv()
+	const metaKey = pacedD1StagingNightMetaKey(day, 'kody')
+	const modeKey = pacedD1NightModeKey(day)
+	const tick = (s3: typeof client) =>
+		runD1PacedBackupTick({
+			env,
+			now: at('01:05'),
+			s3,
+			day,
+			walkerOpts: fastWalker,
+		})
+	// Deliver a PUT the previous holder sent before losing the lane.
+	const delayWrite = async (target: string) => {
+		let deliver!: () => ReturnType<typeof client.put>
+		await expect(
+			tick({
+				...client,
+				async put(key, body, options) {
+					if (key === target) {
+						if (key === metaKey) expect(options?.ifNoneMatch).toBe('*')
+						else expect(options?.ifMatch).toBeTruthy()
+						deliver = () => client.put(key, body, options)
+						throw new Error('lost lane')
+					}
+					return client.put(key, body, options)
+				},
+			}),
+		).rejects.toThrow('lost lane')
+		return deliver
+	}
+	const deliverMeta = await delayWrite(metaKey)
+	await client.put(pacedD1ForceFullBaseRequestKey(day), '{}')
+	return { client, metaKey, modeKey, tick, deliverMeta, delayWrite }
+}
+
+test.each(['before', 'after'] as const)(
+	'a normal metadata PUT arriving %s the forced write cannot change the walk',
+	async (when) => {
+		const { client, metaKey, modeKey, tick, deliverMeta } =
+			await interruptNormalStart()
+		let initialVersion: string | null = null
+		let firstWrite = true
+		await tick({
+			...client,
+			async put(key, body, options) {
+				if (key === modeKey && when === 'before') {
+					initialVersion = (await deliverMeta()).etag
+				}
+				if (key === metaKey && firstWrite) {
+					firstWrite = false
+					if (when === 'before') {
+						expect(initialVersion).toBeTruthy()
+						expect(options?.ifMatch).toBe(initialVersion)
+					}
+				}
+				return client.put(key, body, options)
+			},
+		})
+		expect(firstWrite).toBe(false)
+		if (when === 'after')
+			await expect(deliverMeta()).rejects.toBeInstanceOf(
+				DrBackupPreconditionFailedError,
+			)
+		expect(
+			JSON.parse((await client.getText(metaKey))!.text).forceFullBase,
+		).toBe(true)
+	},
+)
+
+test.each(['normal', 'forced'] as const)(
+	'a delayed upgrade racing a normal start settles on %s mode before reserving the cursor',
+	async (winner) => {
+		const { client, metaKey, modeKey, tick, deliverMeta, delayWrite } =
+			await interruptNormalStart()
+		// A second holder saw no metadata and sent its upgrade. A third
+		// holder now sees the first holder's normal metadata.
+		const deliverUpgrade = await delayWrite(modeKey)
+		await deliverMeta()
+		const cursorKey = pacedD1StagingProgressKey(day, 'kody')
+		let reserved = false
+		await tick({
+			...client,
+			async put(key, body, options) {
+				if (key === modeKey && winner === 'forced') await deliverUpgrade()
+				if (key === cursorKey && !reserved) {
+					reserved = true
+					if (winner === 'normal') {
+						await expect(deliverUpgrade()).rejects.toBeInstanceOf(
+							DrBackupPreconditionFailedError,
+						)
+					}
+				}
+				return client.put(key, body, options)
+			},
+		})
+		expect(reserved).toBe(true)
+		for (const key of [modeKey, metaKey]) {
+			expect(JSON.parse((await client.getText(key))!.text).forceFullBase).toBe(
+				winner === 'forced',
+			)
+		}
+	},
+)
+
+test('a conflicting force decision cannot reset an already checkpointed normal walk', async () => {
+	const { client } = createMemoryS3()
+	const env = createEnv()
+	const cursorKey = pacedD1StagingProgressKey(day, 'kody')
+	const metaKey = pacedD1StagingNightMetaKey(day, 'kody')
+	const tick = (s3: typeof client) =>
+		runD1PacedBackupTick({
+			env,
+			now: at('01:05'),
+			s3,
+			day,
+			walkerOpts: fastWalker,
+		})
+	await expect(
+		tick({
+			...client,
+			async put(key, body, options) {
+				const result = await client.put(key, body, options)
+				if (key === cursorKey) throw new Error('stopped after reservation')
+				return result
+			},
+		}),
+	).rejects.toThrow('stopped after reservation')
+	const cursor = await client.getText(cursorKey)
+	const meta = await client.getText(metaKey)
+	await client.put(
+		pacedD1NightModeKey(day),
+		JSON.stringify({ day, forceFullBase: true }),
+	)
+	await expect(tick(client)).rejects.toThrow(
+		'Cannot replace paced backup metadata',
+	)
+	expect(await client.getText(cursorKey)).toEqual(cursor)
+	expect(await client.getText(metaKey)).toEqual(meta)
 })
 
 function forceFullBaseRequest(day: string, secret = 'restore-secret') {
