@@ -243,12 +243,14 @@ export type LocalUserBundle = {
  */
 export async function bundleLocalUserModuleWithInputs(
 	modulePath: string,
+	settings?: { preserveSymlinks?: boolean },
 ): Promise<LocalUserBundle> {
 	const entry = resolve(modulePath)
 	const wasmModules = new Map<string, BundledWasmModule>()
 	const wasmInputs = new Set<string>()
 	const options = {
 		...localBundleOptions(entry, wasmModules, wasmInputs),
+		preserveSymlinks: settings?.preserveSymlinks ?? false,
 		metafile: true as const,
 	}
 	let result: esbuild.BuildResult<{ metafile: true; write: false }>

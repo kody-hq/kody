@@ -946,13 +946,8 @@ function formatPublishChecksRunFailure(error: unknown): string {
 	return `could not run: ${message}${facts.length > 0 ? ` (${facts.join(', ')})` : ''}. Pass --debug for the HTTP details, or --offline to run only the local checks.`
 }
 
-/**
- * The one git-push publish phase a working-tree check cannot run: cloning the
- * pushed commit from Artifacts. Everything after the clone runs as publish
- * runs it (see docs/use/packages.md, "What kody dev check runs").
- */
-const devCheckCloneGapDetail =
-	'checked the working tree as a git-push publish snapshot. Not run: cloning the pushed commit from Artifacts (push and pack limits apply at `git push`), and the rebuilt artifacts are not saved.'
+const devCheckSnapshotDetail =
+	'checked the working tree as a git-push publish snapshot. Git push, remote commit and history checks, and asset uploads only run when pushing or publishing. Rebuilt artifacts are not saved.'
 
 const devCheckOfflineDetail =
 	'skipped (--offline). Only local checks ran; publish runs the full publish checks and can still refuse this package.'
@@ -1122,7 +1117,11 @@ export async function runDevCheck(input: {
 		modulePath: string,
 	): Promise<void> => {
 		try {
-			const bundled = await bundleLocalUserModuleWithInputs(modulePath)
+			// Publish resolves a tracked file link into the snapshot at the
+			// link's own path, even if its target is excluded by .kodyignore.
+			const bundled = await bundleLocalUserModuleWithInputs(modulePath, {
+				preserveSymlinks: true,
+			})
 			const unpublished = unpublishedBundleInputPaths({
 				absoluteInputs: bundled.inputs,
 				packageRoot: manifest.root,
@@ -1251,8 +1250,29 @@ export async function runDevCheck(input: {
 	let publishChecksError:
 		| ({ message: string } & PublishChecksFailureMeta)
 		| null = null
+	let externalAssets: PackageCheckFiles['externalAssets']
+	if (manifest.app?.assets) {
+		try {
+			const { discoverCheckAssets } = await import('./publish-assets.js')
+			externalAssets = await discoverCheckAssets(manifest.root, snapshotPaths)
+			if (externalAssets)
+				push(
+					'app.assets',
+					true,
+					`${externalAssets.files.length} generated ${externalAssets.files.length === 1 ? 'file' : 'files'} in ${externalAssets.directory}`,
+				)
+		} catch (error) {
+			push(
+				'app.assets',
+				false,
+				error instanceof Error ? error.message : String(error),
+			)
+		}
+	}
 	if (input.offline) {
 		push('publish checks', true, devCheckOfflineDetail, 'warning')
+	} else if (checks.some((check) => check.name === 'app.assets' && !check.ok)) {
+		push('publish checks', false, 'skipped until the app assets are ready.')
 	} else if (!input.runPublishChecks) {
 		push(
 			'publish checks',
@@ -1262,6 +1282,7 @@ export async function runDevCheck(input: {
 	} else {
 		try {
 			const tree = await collectPackageCheckFiles(manifest.root)
+			if (externalAssets) tree.externalAssets = externalAssets
 			const outcome = await runPublishChecksWithRetry({
 				run: () => input.runPublishChecks!(tree),
 				stderr: input.io.stderr,
@@ -1282,7 +1303,7 @@ export async function runDevCheck(input: {
 			for (const notice of outcome.notices ?? []) {
 				push('unmappable credentials', true, notice, 'warning')
 			}
-			push('publish checks', true, devCheckCloneGapDetail)
+			push('publish checks', true, devCheckSnapshotDetail)
 		} catch (error) {
 			publishChecksError = {
 				message: error instanceof Error ? error.message : String(error),

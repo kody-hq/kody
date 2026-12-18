@@ -2,16 +2,19 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
@@ -39,6 +42,7 @@ import {
 	runLocalPublishBuild,
 } from '../src/local-publish-build.js'
 import { OpenApiError } from '../src/open-api-client.js'
+import { publishGitSizes } from '../src/publish-git-sizes.js'
 import { ensureWorkerdBinary } from '../src/workerd-binary.js'
 
 function git(dir: string, ...args: Array<string>) {
@@ -152,6 +156,175 @@ const ticket = (commit: string) => ({
 	ticket: 'kpb_ticket',
 })
 
+test('local builds omit ignored source before sending blobs to the builder and protect tracked build output', async (t) => {
+	const { dir, commit } = repo({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+		'.kodyignore': '*.png\nout/\n',
+		'original.png': 'tracked image',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const server = fakeServer()
+	const loadBuilder = async () => {
+		const builder = await fakeBuilder()
+		return {
+			...builder,
+			buildPublishTargets: async (
+				args: Parameters<typeof builder.buildPublishTargets>[0],
+			) => {
+				assert.deepEqual(args.files.map((f) => f.path).sort(), [
+					'.kodyignore',
+					'index.ts',
+					'package.json',
+				])
+				return builder.buildPublishTargets(args)
+			},
+		}
+	}
+	const options = { dir, apiUrl: 'https://kody.test', loadBuilder }
+	await buildWorkingTreeLocally({ ...options, packageId: 'pkg-1' })
+	await runLocalPublishBuild({
+		...options,
+		ticket: ticket(commit),
+		fetchFn: server.fetchFn,
+	})
+	mkdirSync(join(dir, 'out'))
+	git(dir, 'mv', 'original.png', 'out/original.png')
+	writeFileSync(
+		join(dir, 'package.json'),
+		JSON.stringify({
+			scripts: { 'kody:build-assets': 'build' },
+			kody: { app: { assets: './out' } },
+		}),
+	)
+	git(dir, 'commit', '-am', 'tracked output')
+	await assert.rejects(
+		runLocalPublishBuild({
+			...options,
+			ticket: ticket(git(dir, 'rev-parse', 'HEAD')),
+			fetchFn: server.fetchFn,
+			prebuiltDirectory: 'out',
+		}),
+		/untracked assets/,
+	)
+})
+
+test('a partial clone keeps ignored blobs on the remote during a pinned build', async (t) => {
+	const { dir, commit } = repo({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+		'.kodyignore': '*.png\n',
+		'original.png': 'ignored artwork',
+	})
+	const partial = mkdtempSync(join(tmpdir(), 'kody-publish-partial-'))
+	t.after(() => {
+		for (const path of [dir, partial])
+			rmSync(path, { recursive: true, force: true })
+	})
+	git(dir, 'config', 'uploadpack.allowFilter', 'true')
+	git(dir, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+	git(
+		partial,
+		'clone',
+		'-q',
+		'--no-checkout',
+		'--filter=blob:none',
+		pathToFileURL(dir).href,
+		'.',
+	)
+	// --batch-all-objects inspects the object store without fetching.
+	const stored = () =>
+		new Set(
+			git(
+				partial,
+				'cat-file',
+				'--batch-all-objects',
+				'--batch-check=%(objectname)',
+			).split('\n'),
+		)
+	const art = git(dir, 'rev-parse', 'HEAD:original.png')
+	const source = git(dir, 'rev-parse', 'HEAD:index.ts')
+	const before = stored()
+	assert.ok(!before.has(art))
+	assert.ok(!before.has(source))
+	const sizes = await publishGitSizes(partial)
+	assert.ok(sizes && 'unavailable' in sizes)
+	assert.deepEqual(stored(), before)
+	await runLocalPublishBuild({
+		dir: partial,
+		freshClone: true,
+		ticket: ticket(commit),
+		apiUrl: 'https://kody.test',
+		fetchFn: fakeServer().fetchFn,
+		loadBuilder: fakeBuilder,
+	})
+	const after = stored()
+	assert.ok(after.has(source))
+	assert.ok(!after.has(art))
+})
+
+test('a pinned build limits Git symlink data even without blob sizes in the tree listing', async (t) => {
+	const { dir } = repo({ 'package.json': '{}' })
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const target = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+		cwd: dir,
+		input: 'a'.repeat(4097),
+		encoding: 'utf8',
+	}).trim()
+	git(dir, 'update-index', '--add', '--cacheinfo', `120000,${target},index.ts`)
+	git(dir, 'commit', '-qm', 'invalid symlink')
+	await assert.rejects(
+		runLocalPublishBuild({
+			dir,
+			freshClone: true,
+			ticket: ticket(git(dir, 'rev-parse', 'HEAD')),
+			apiUrl: 'https://kody.test',
+			fetchFn: fakeServer().fetchFn,
+			loadBuilder: fakeBuilder,
+		}),
+		/index.ts.*excessively long/,
+	)
+})
+
+test('a pinned local build resolves intermediate symlinks before .. without including ignored files', async (t) => {
+	const { dir } = repo({ 'package.json': '{}', '.kodyignore': 'art/\n' })
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	mkdirSync(join(dir, 'art/sub/deeper'), { recursive: true })
+	writeFileSync(join(dir, 'art/sub/deeper/child'), 'tracked')
+	writeFileSync(join(dir, 'art/value.ts'), 'decoy')
+	writeFileSync(join(dir, 'art/sub/value.ts'), 'export default 1')
+	symlinkSync('sub/deeper', join(dir, 'art/link'))
+	symlinkSync('art/link/../value.ts', join(dir, 'index.ts'))
+	git(dir, 'add', '.')
+	git(dir, 'commit', '-qm', 'linked source')
+	const builder = await fakeBuilder()
+	await runLocalPublishBuild({
+		dir,
+		ticket: ticket(git(dir, 'rev-parse', 'HEAD')),
+		apiUrl: 'https://kody.test',
+		fetchFn: fakeServer().fetchFn,
+		loadBuilder: async () => ({
+			...builder,
+			async buildPublishTargets(args) {
+				assert.deepEqual(
+					Object.fromEntries(
+						args.files.map(({ path, base64 }) => [
+							path,
+							Buffer.from(base64, 'base64').toString(),
+						]),
+					),
+					{
+						'package.json': '{}',
+						'.kodyignore': 'art/\n',
+						'index.ts': 'export default 1',
+					},
+				)
+				return builder.buildPublishTargets(args)
+			},
+		}),
+	})
+})
+
 test('local publish build uploads content-addressed chunks and seals the manifest', async () => {
 	const { dir, commit } = repo({
 		'package.json': '{}',
@@ -175,6 +348,41 @@ test('local publish build uploads content-addressed chunks and seals the manifes
 	assert.deepEqual(sealed.files.map((file) => file.path).sort(), [
 		'index.ts',
 		'package.json',
+	])
+})
+
+test('a nested publish build filters only the pinned source root', async (t) => {
+	const { dir } = repo({
+		'original.txt': 'outside the source root',
+		'.kodyignore': '*.ts\n',
+	})
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	mkdirSync(join(dir, 'pkg'))
+	writeFileSync(join(dir, 'pkg/package.json'), '{}')
+	writeFileSync(join(dir, 'pkg/.kodyignore'), '*.txt\n')
+	writeFileSync(join(dir, 'pkg/original.txt'), 'ignored build input')
+	writeFileSync(join(dir, 'pkg/index.ts'), 'export default 1')
+	git(dir, 'add', '.')
+	git(dir, 'commit', '-qm', 'nested source')
+	const server = fakeServer()
+	await runLocalPublishBuild({
+		dir,
+		ticket: {
+			...ticket(git(dir, 'rev-parse', 'HEAD')),
+			sourceRoot: '/pkg/',
+			manifestPath: 'pkg/package.json',
+		},
+		apiUrl: 'https://kody.test',
+		fetchFn: server.fetchFn,
+		loadBuilder: fakeBuilder,
+	})
+	const sealed = server.sealed() as { files: Array<{ path: string }> }
+	assert.deepEqual(sealed.files.map((file) => file.path).sort(), [
+		'.kodyignore',
+		'original.txt',
+		'pkg/.kodyignore',
+		'pkg/index.ts',
+		'pkg/package.json',
 	])
 })
 
@@ -600,6 +808,7 @@ test('--build local never builds or uploads a commit Kody does not confirm', asy
  * unless the request carries `authorization`, like a Kody minted remote.
  */
 async function authenticatedGitRemote(bareDir: string, authorization: string) {
+	let requestedProtocol: string | undefined
 	const server = createServer((request, response) => {
 		if (request.headers.authorization !== authorization) {
 			response.writeHead(401, { 'www-authenticate': 'Basic realm="kody"' })
@@ -607,6 +816,7 @@ async function authenticatedGitRemote(bareDir: string, authorization: string) {
 			return
 		}
 		const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+		requestedProtocol ??= String(request.headers['git-protocol'] ?? '')
 		const backend = spawn('git', ['http-backend'], {
 			env: {
 				...process.env,
@@ -643,6 +853,7 @@ async function authenticatedGitRemote(bareDir: string, authorization: string) {
 	const { port } = server.address() as AddressInfo
 	return {
 		url: `http://127.0.0.1:${port}/${basename(bareDir)}`,
+		protocol: () => requestedProtocol,
 		close: () => new Promise((resolve) => server.close(resolve)),
 	}
 }
@@ -800,6 +1011,55 @@ test('the context clone token goes in git config env, never argv or the URL', ()
 		`Authorization: Basic ${Buffer.from('x:art_secret').toString('base64')}`,
 	)
 	assert.equal(env.GIT_TERMINAL_PROMPT, '0')
+})
+
+test('a context requests protocol v2 directly from Artifacts even on a machine configured for v0', async (t) => {
+	const { dir, remote, commit } = repoWithKodyRemote({
+		'package.json': '{}',
+		'index.ts': 'export default 1',
+	})
+	const upstream = await authenticatedGitRemote(
+		remote,
+		`Basic ${Buffer.from('x:context-token').toString('base64')}`,
+	)
+	const previous = process.env.GIT_CONFIG_GLOBAL
+	t.after(async () => {
+		if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL
+		else process.env.GIT_CONFIG_GLOBAL = previous
+		await upstream.close()
+		for (const path of [dir, remote])
+			rmSync(path, { recursive: true, force: true })
+	})
+	const config = join(dir, '.git', 'runner.gitconfig')
+	writeFileSync(config, '[protocol]\n\tversion = 0\n')
+	process.env.GIT_CONFIG_GLOBAL = config
+	const upload = fakeServer()
+	const built = await runContextPublishBuild({
+		source: {
+			kind: 'publish-build',
+			buildId: 'pb_1',
+			packageId: 'pkg-1',
+			packageName: '@probe/package',
+			commit,
+			builderVersion: publishBuilderVersion,
+			plan: {
+				manifestSha256: createHash('sha256').update('{}').digest('hex'),
+				rootManifest: {},
+				artifactTargets: [],
+				typecheckTargets: [],
+			},
+			clone: { remote: upstream.url, token: 'context-token', expiresAt: '' },
+			upload: { path: '/v1/publish-builds/pb_1', ticket: 'kpb_ticket' },
+		},
+		userId: 'user-1',
+		apiUrl: 'https://kody.test',
+		fetchFn: upload.fetchFn,
+		loadBuilder: fakeBuilder,
+	})
+	assert.equal(upstream.protocol(), 'version=2')
+	assert.equal(built.commit, commit)
+	assert.equal(built.targets, 1)
+	assert.ok(upload.sealed())
 })
 
 test('dev check with offline and local build typechecks ESM callables with the frozen builder without fetching', async (t) => {
@@ -1197,7 +1457,7 @@ test(
 	'context builds upload generated assets without credentials or a Git change',
 	{ skip: process.platform !== 'darwin' },
 	async (t) => {
-		const { dir, commit } = repo({
+		const { dir } = repo({
 			'package.json': JSON.stringify({
 				name: '@probe/site',
 				version: '1.0.0',
@@ -1215,12 +1475,20 @@ test(
 				packages: { '': { name: 'site', version: '1.0.0' } },
 			}),
 			'app.ts': 'export default {fetch(){return new Response("ok")}}',
+			'.kodyignore': 'art.txt\nlinked.txt\ndangling.txt\npackage-lock.json\n',
+			'art.txt': 'hello',
 			'build.cjs': `const fs=require('node:fs')
  if(process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID || process.env.KODY_SANDBOX!=='seatbelt') throw Error('unsafe environment')
  fs.mkdirSync('dist')
- fs.writeFileSync('dist/index.html','hello')
+ if(fs.lstatSync('linked.txt').isSymbolicLink() || fs.existsSync('dangling.txt')) throw Error('unexpected link')
+ fs.writeFileSync('dist/index.html',fs.readFileSync('linked.txt'))
  fs.writeFileSync('dist/large.bin',Buffer.alloc(17*1024*1024,7))`,
 		})
+		symlinkSync('art.txt', join(dir, 'linked.txt'))
+		symlinkSync('missing.txt', join(dir, 'dangling.txt'))
+		git(dir, 'add', '.')
+		git(dir, 'commit', '-qm', 'ignored build links')
+		const commit = git(dir, 'rev-parse', 'HEAD')
 		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
 		t.after(() => {
 			rmSync(dir, { recursive: true, force: true })
@@ -1270,7 +1538,21 @@ test(
 				userId: 'user',
 				apiUrl: 'https://kody.test',
 				fetchFn: server.fetchFn,
-				loadBuilder: () => loadPublishBuilder(),
+				loadBuilder: async () => {
+					const builder = await loadPublishBuilder()
+					return {
+						...builder,
+						buildPublishTargets(input) {
+							assert.ok(
+								!input.files.some(
+									(f) =>
+										f.path.endsWith('.txt') || f.path === 'package-lock.json',
+								),
+							)
+							return builder.buildPublishTargets(input)
+						},
+					}
+				},
 			})
 		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'different'
 		await assert.rejects(build, /context operator/)
@@ -1278,6 +1560,8 @@ test(
 		await build()
 		const sha = createHash('sha256').update('hello').digest('hex')
 		assert.equal(server.sealed()?.assets, undefined)
+		const sealed = server.sealed() as { files: Array<{ path: string }> }
+		assert.ok(!sealed.files.some((file) => file.path === 'art.txt'))
 		assert.equal(server.assetFiles.get(sha)?.toString(), 'hello')
 		assert.equal(
 			[...server.assetFiles.values()].some(
@@ -1402,6 +1686,53 @@ test('external CI uploads only the declared output for the requested commit', as
 		await assert.rejects(upload({}), /regular build files/)
 	}
 })
+
+test(
+	'context asset builds refuse a lockfile that cannot be materialized',
+	{ skip: process.platform !== 'darwin' },
+	async (t) => {
+		const { buildContextAssets } =
+			await import('../src/execution-context/build-assets.js')
+		const previous = process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+		process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = 'lock-test'
+		t.after(() => {
+			if (previous === undefined)
+				delete process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID
+			else process.env.KODY_CONTEXT_ASSET_BUILD_PACKAGE_ID = previous
+		})
+		const manifest = Buffer.from(
+			JSON.stringify({
+				scripts: { 'kody:build-assets': 'exit 73' },
+				kody: { app: { assets: 'dist' } },
+			}),
+		)
+		for (const path of ['package-lock.json', 'pnpm-lock.yaml']) {
+			await assert.rejects(
+				buildContextAssets({
+					packageId: 'lock-test',
+					directory: 'dist',
+					manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+					tree: [
+						{ path: 'package.json', bytes: manifest },
+						// A broken pnpm lockfile must not switch the build to npm.
+						...(path === 'pnpm-lock.yaml'
+							? [{ path: 'package-lock.json', bytes: Buffer.from('{}') }]
+							: []),
+						{ path, readBytes: async () => null },
+						{
+							path: 'unrelated',
+							readBytes: async () => assert.fail('read past missing lockfile'),
+						},
+					],
+					upload: async () => assert.fail('unexpected upload'),
+				}),
+				{
+					message: `The committed ${path} must resolve to a regular file before building assets.`,
+				},
+			)
+		}
+	},
+)
 
 test(
 	'cancelling a context asset build stops the process group and clears scratch files',

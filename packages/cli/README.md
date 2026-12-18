@@ -158,7 +158,9 @@ kody dev job heartbeat
 kody dev webhook ping --body ./fixture.json
 kody dev emit demo.event --body ./event.json
 kody dev check
+kody dev check --build local
 kody dev check --offline
+kody package publish --dry-run
 kody execute --local --target mock --invoke ./greet --params '{"name":"Sam"}'
 ```
 
@@ -169,9 +171,19 @@ preview. For a CLI built from this repo, run
 directory containing `dist/index.js`. Unimplemented mock routes return
 `not_implemented_in_mock`.
 
+Build Git-ignored `kody.app.assets` before running `dev` or `dev check`. The dev
+server serves these files directly from disk at `/_assets/`. Set
+`kody.dev.prebuild` to regenerate them when the dev server rebuilds.
+
 `dev check` checks bundles and snapshot membership and contacts the publish
-checker. `--offline` skips that last check; `--debug` shows its HTTP status,
-error code, and request ID. Jobs run once, not on a schedule.
+checker. The CLI sends generated asset paths, sizes, and SHA-256 hashes to the
+checker. Publish uploads the generated files. `--offline` skips the server
+checks. `--debug` shows the HTTP status, error code, and request ID.
+
+`package publish --dry-run` measures a depth-one Git pack of HEAD separately
+from the working tree's filtered source, encoded check upload, and generated
+assets. A push can be smaller when the remote already has some objects, or
+larger when it includes history. Publish reads the filtered Git tree.
 
 `--reset-storage` on mock `dev`, `execute`, or `search` removes the local
 session and, in a package checkout, that package's local state. Stop any process

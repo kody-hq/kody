@@ -116,7 +116,9 @@ export async function receiveBuildAssets(
 	}
 }
 
-type File = { path: string; bytes: Buffer }
+type File =
+	| { path: string; bytes: Buffer }
+	| { path: string; readBytes: () => Promise<Buffer | null> }
 export async function buildContextAssets(input: {
 	signal?: AbortSignal
 	upload: (root: string) => Promise<void>
@@ -139,21 +141,20 @@ export async function buildContextAssets(input: {
 	const manifest = input.tree.find((file) => file.path === 'package.json')
 	if (
 		!manifest ||
+		!('bytes' in manifest) ||
 		createHash('sha256').update(manifest.bytes).digest('hex') !==
 			input.manifestSha256 ||
 		assetBuildDirectory(manifest.bytes.toString()) !== input.directory
 	)
 		throw new Error('The build plan does not match package.json.')
-	const manager = input.tree.some((file) => file.path === 'pnpm-lock.yaml')
-		? 'pnpm'
-		: 'npm'
-	if (
-		manager === 'npm' &&
-		!input.tree.some((file) => file.path === 'package-lock.json')
-	)
+	const lockfile =
+		input.tree.find((file) => file.path === 'pnpm-lock.yaml') ??
+		input.tree.find((file) => file.path === 'package-lock.json')
+	if (!lockfile)
 		throw new Error(
 			'Commit pnpm-lock.yaml or package-lock.json before building assets.',
 		)
+	const manager = lockfile.path === 'pnpm-lock.yaml' ? 'pnpm' : 'npm'
 	const cwd = await realpath(await mkdtemp(join(tmpdir(), 'kody-assets-')))
 	try {
 		for (const file of input.tree) {
@@ -172,9 +173,19 @@ export async function buildContextAssets(input: {
 				file.path.startsWith(input.directory + '/')
 			)
 				throw new Error('Use a clean Git tree without generated assets.')
+			// Materialize ignored build inputs one at a time after validating
+			// the destination and before letting package code run.
+			const bytes = 'bytes' in file ? file.bytes : await file.readBytes()
+			if (bytes === null) {
+				if (file === lockfile)
+					throw new Error(
+						`The committed ${file.path} must resolve to a regular file before building assets.`,
+					)
+				continue
+			}
 			const dest = join(cwd, file.path)
 			await mkdir(dirname(dest), { recursive: true })
-			await writeFile(dest, file.bytes, { flag: 'wx' })
+			await writeFile(dest, bytes, { flag: 'wx' })
 		}
 		const bin = dirname(process.execPath)
 		if (dirname(bin) === '/')

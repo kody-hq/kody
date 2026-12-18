@@ -10,6 +10,26 @@ import {
 
 type Call = { method: string; path: string; body: unknown }
 
+test('a generated asset manifest travels only on the durable check upload', async () => {
+	const api = createApi([{ status: 'complete' }], { ok: true, checks: [] })
+	const externalAssets = {
+		directory: 'kody/public',
+		immutable: ['images'],
+		files: [{ path: 'images/a.png', bytes: 12, sha256: 'b'.repeat(64) }],
+	}
+	const files = { 'package.json': '{}' }
+	await runDurablePackageCheck({
+		...api.client,
+		tree: { files, binaryFiles: {}, binaryContents: {}, externalAssets },
+	})
+	assert.deepEqual(api.calls[0]?.body, {
+		files,
+		binary_contents: {},
+		external_assets: externalAssets,
+	})
+	assert.deepEqual(api.calls[1]?.body, { upload_id: 'pcu_1' })
+})
+
 /**
  * A fake API for a token with package scopes only: `packageRunResult` answers
  * with each queued run in turn (and the result once the run is terminal),

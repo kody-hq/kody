@@ -1018,6 +1018,13 @@ runtime artifact as the publish rebuild does (4 targets per isolate, 2 isolates
 at a time, stopping after a failed wave, skipping unchanged targets) and saves
 nothing.
 
+If `kody.app.assets` points to a Git-ignored directory, generate those files
+before checking. The CLI hashes them locally. The server checks the directory,
+immutable prefixes, paths, lengths, and SHA-256 metadata against the same rules
+as publish. The files upload only at publish time. Missing or empty output fails
+the check. Both `./public` and nested paths such as `./kody/public` work. See
+[measuring Git, source, and asset sizes](../guides/publish-large-packages.md#app-assets-outside-git).
+
 **Run shape.** The CLI uploads the tree (`POST /v1/packages/check-uploads`),
 calls `packageCheck({ upload_id })` (returns
 `{ status: "dispatched", workflow_id }`) and polls `packageRunResult`

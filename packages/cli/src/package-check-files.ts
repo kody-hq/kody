@@ -16,9 +16,10 @@ import {
 	realpath,
 	stat,
 } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import ignore from 'ignore'
+import { packageGitEnv } from './package-git-env.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -30,6 +31,20 @@ export type PackageCheckFiles = {
 	binaryFiles: Record<string, number>
 	/** The same binary files: relative path to base64 contents. */
 	binaryContents: Record<string, string>
+	/** Generated app output is checked by manifest and uploaded only at publish. */
+	externalAssets?: {
+		directory: string
+		immutable: Array<string>
+		files: Array<{ path: string; bytes: number; sha256: string }>
+	}
+}
+
+export function packageCheckBody(tree: PackageCheckFiles) {
+	return {
+		files: tree.files,
+		binary_contents: tree.binaryContents,
+		...(tree.externalAssets && { external_assets: tree.externalAssets }),
+	}
 }
 
 async function listGitFiles(root: string): Promise<Array<string> | null> {
@@ -37,11 +52,35 @@ async function listGitFiles(root: string): Promise<Array<string> | null> {
 		const { stdout } = await execFileAsync(
 			'git',
 			['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-			{ cwd: root, maxBuffer: 64 * 1024 * 1024 },
+			{ cwd: root, env: packageGitEnv(), maxBuffer: 64 * 1024 * 1024 },
 		)
 		return stdout.split('\0').filter((path) => path.length > 0)
-	} catch {
+	} catch (error) {
+		// Falling back to a filesystem walk inside a checkout could upload
+		// ignored output and local secrets if Git cannot read a large index.
+		if ((await gitTopLevel(root)) !== null || (await hasGitMetadata(root)))
+			throw new Error(
+				'Git could not list the package files. Check `git ls-files --cached --others --exclude-standard` before retrying.',
+				{ cause: error },
+			)
 		return null
+	}
+}
+
+// A moved worktree can have a broken .git file. In that case even rev-parse
+// fails, and a nested package would otherwise include its ignored files.
+async function hasGitMetadata(root: string) {
+	let dir = await realpath(root)
+	for (;;) {
+		try {
+			await lstat(join(dir, '.git'))
+			return true
+		} catch (error) {
+			if (!isMissingPathError(error)) throw error
+		}
+		const parent = dirname(dir)
+		if (parent === dir) return false
+		dir = parent
 	}
 }
 
@@ -50,7 +89,7 @@ async function gitTopLevel(root: string): Promise<string | null> {
 		const { stdout } = await execFileAsync(
 			'git',
 			['rev-parse', '--show-toplevel'],
-			{ cwd: root },
+			{ cwd: root, env: packageGitEnv() },
 		)
 		return stdout.trim() || null
 	} catch {
@@ -91,10 +130,17 @@ export function createKodyIgnoreMatcher(
 	content: string | null | undefined,
 ): ((relativePath: string) => boolean) | null {
 	if (content == null || content.trim() === '') return null
-	const matcher = ignore().add(content)
+	let matcher = ignore().add(content)
+	let cachedPaths = 0
 	return (relativePath) => {
 		const path = relativePath.replace(/^\/+/, '')
 		if (path === '' || neverKodyIgnored.has(path)) return false
+		// Match the Worker's bounded cache when walking large input trees.
+		if (cachedPaths === 1000) {
+			matcher = ignore().add(matcher)
+			cachedPaths = 0
+		}
+		cachedPaths++
 		try {
 			return matcher.ignores(path)
 		} catch {
@@ -112,23 +158,87 @@ async function readKodyIgnore(root: string) {
 }
 
 /**
- * Relative paths in the publish snapshot file set (git tracked + untracked
- * non-ignored, or a full walk when not in git), minus `.kodyignore` matches,
- * which publish never reads or keeps. Same path set
- * {@link collectPackageCheckFiles} reads; does not load file contents.
+ * Use the same file and link checks as {@link collectPackageCheckFiles}
+ * without loading the file contents. Apply .kodyignore to Git's tracked
+ * and non-ignored untracked paths, or to a directory walk outside Git.
  */
 export async function listPackageCheckPaths(
 	root: string,
 ): Promise<Array<string>> {
-	const paths = (await listGitFiles(root)) ?? (await walkFiles(root))
-	const isKodyIgnored = createKodyIgnoreMatcher(await readKodyIgnore(root))
+	const paths: Array<string> = []
+	for await (const { path } of packageCheckEntries(root)) paths.push(path)
 	return paths
+}
+
+async function* packageCheckEntries(root: string) {
+	const listed = await listGitFiles(root)
+	const paths = listed ?? (await walkFiles(root))
+	const isKodyIgnored = createKodyIgnoreMatcher(await readKodyIgnore(root))
+	const filtered = paths
 		.filter(
 			(path) =>
 				!path.split('/').some((segment) => skippedDirectories.has(segment)) &&
 				!isKodyIgnored?.(path),
 		)
 		.sort()
+	let gitRoot: string | undefined
+	let eligible: Set<string> | undefined
+	const checkedDirectories = new Set<string>(['.'])
+	for (const path of filtered) {
+		const fullPath = join(root, path)
+		let entryStat: Awaited<ReturnType<typeof lstat>>
+		try {
+			entryStat = await lstat(fullPath)
+		} catch (error) {
+			// Tracked but deleted in the working tree: git would not push it.
+			if (isMissingPathError(error)) continue
+			throw error
+		}
+		// A directory replaced by a link can leave tracked children in the
+		// index. lstat on the file alone follows every parent link, including
+		// a Git-ignored one. A Git tree cannot have children under a symlink.
+		let directory = dirname(path)
+		while (!checkedDirectories.has(directory)) {
+			if ((await lstat(join(root, directory))).isSymbolicLink())
+				throw new Error(
+					`The tracked file "${path}" is under a directory symlink. Restore the directory or remove the file from the index.`,
+				)
+			checkedDirectories.add(directory)
+			directory = dirname(directory)
+		}
+		if (entryStat.isSymbolicLink()) {
+			gitRoot ??= await realpath((await gitTopLevel(root)) ?? root)
+			const target = await readlink(fullPath)
+			let resolved: string
+			try {
+				resolved = await realpath(fullPath)
+			} catch {
+				throw new Error(
+					formatTrackedSymlinkError({ path, target, reason: 'missing' }),
+				)
+			}
+			if (isAbsolute(target) || !isInsideRoot(gitRoot, resolved)) {
+				throw new Error(
+					formatTrackedSymlinkError({ path, target, reason: 'outside' }),
+				)
+			}
+			// A retained link may read a tracked .kodyignore target. A local
+			// Git-ignored secret (or a directory) can never be its published file.
+			eligible ??= new Set(
+				(await realpath(root)) === gitRoot
+					? listed
+					: await listGitFiles(gitRoot),
+			)
+			const file = relative(gitRoot, resolved).split(sep).join('/')
+			if (!eligible.has(file) || !(await stat(resolved)).isFile())
+				throw new Error(
+					formatTrackedSymlinkError({ path, target, reason: 'missing' }),
+				)
+		} else if (!entryStat.isFile()) {
+			continue
+		}
+		yield { path, fullPath }
+	}
 }
 
 /**
@@ -201,45 +311,15 @@ export async function collectPackageCheckFiles(
 		preserveByteOrderMark?: boolean
 	},
 ): Promise<PackageCheckFiles> {
-	const paths = await listPackageCheckPaths(root)
-	const realRoot = await realpath((await gitTopLevel(root)) ?? root)
 	const includeBinaryContents = options?.includeBinaryContents !== false
 	const decoder = options?.preserveByteOrderMark
 		? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 		: utf8
-	const files: Record<string, string> = {}
-	const binaryFiles: Record<string, number> = {}
-	const binaryContents: Record<string, string> = {}
-	for (const path of paths) {
-		const fullPath = join(root, path)
-		let entryStat: Awaited<ReturnType<typeof lstat>>
-		try {
-			entryStat = await lstat(fullPath)
-		} catch (error) {
-			// Tracked but deleted in the working tree: git would not push it.
-			if (isMissingPathError(error)) continue
-			throw error
-		}
-		if (entryStat.isSymbolicLink()) {
-			const target = await readlink(fullPath)
-			let resolved: string
-			try {
-				resolved = await realpath(fullPath)
-			} catch {
-				throw new Error(
-					formatTrackedSymlinkError({ path, target, reason: 'missing' }),
-				)
-			}
-			if (!isInsideRoot(realRoot, resolved)) {
-				throw new Error(
-					formatTrackedSymlinkError({ path, target, reason: 'outside' }),
-				)
-			}
-			const targetStat = await stat(resolved)
-			if (!targetStat.isFile()) continue
-		} else if (!entryStat.isFile()) {
-			continue
-		}
+	// Git paths such as __proto__ must become own data properties.
+	const files = new Map<string, string>()
+	const binaryFiles = new Map<string, number>()
+	const binaryContents = new Map<string, string>()
+	for await (const { path, fullPath } of packageCheckEntries(root)) {
 		let bytes: Buffer
 		try {
 			bytes = await readFile(fullPath)
@@ -248,20 +328,24 @@ export async function collectPackageCheckFiles(
 			throw error
 		}
 		if (path.toLowerCase().endsWith('.wasm')) {
-			binaryFiles[path] = bytes.byteLength
+			binaryFiles.set(path, bytes.byteLength)
 			if (includeBinaryContents) {
-				binaryContents[path] = bytes.toString('base64')
+				binaryContents.set(path, bytes.toString('base64'))
 			}
 			continue
 		}
 		try {
-			files[path] = decoder.decode(bytes)
+			files.set(path, decoder.decode(bytes))
 		} catch {
-			binaryFiles[path] = bytes.byteLength
+			binaryFiles.set(path, bytes.byteLength)
 			if (includeBinaryContents) {
-				binaryContents[path] = bytes.toString('base64')
+				binaryContents.set(path, bytes.toString('base64'))
 			}
 		}
 	}
-	return { files, binaryFiles, binaryContents }
+	return {
+		files: Object.fromEntries(files),
+		binaryFiles: Object.fromEntries(binaryFiles),
+		binaryContents: Object.fromEntries(binaryContents),
+	}
 }
