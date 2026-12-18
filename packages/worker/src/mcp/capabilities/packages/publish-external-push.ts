@@ -2178,7 +2178,7 @@ export const publishExternalPushCapability = defineDomainCapability(
 					await notePackageAppPublishRequester({
 						db: ctx.env.APP_DB,
 						scope: { orgId: owner.ownerUserId, packageId },
-						personId: user.userId,
+						personId: publishRequesterPersonId(ctx.callerContext),
 						commit: newCommit,
 					})
 					return {
