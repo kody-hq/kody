@@ -99,6 +99,13 @@ function authForbiddenResponse() {
 	)
 }
 
+function unavailableResponse() {
+	return Response.json(
+		{ success: false, errors: [{ message: 'no healthy upstream' }] },
+		{ status: 503 },
+	)
+}
+
 /** Fails the first wrangler call matching `when` with `stderr`, then succeeds. */
 function failWranglerOnce(
 	when: (argv: Array<string>) => boolean,
@@ -601,7 +608,12 @@ test('permanent queue auth failure still attempts later independent resources an
 	expect(calls.some((call) => call.startsWith('r2 bucket delete '))).toBe(true)
 	expect(calls).toContain('d1 list --json')
 	expect(calls).toContain('kv namespace list')
-	expect(cloudflare.fetchMock).toHaveBeenCalled()
+	// Permanent auth failures get one listing per phase, without retries.
+	expect(
+		cloudflare.fetchMock.mock.calls.filter(([url]) =>
+			new URL(String(url)).pathname.endsWith('/queues'),
+		),
+	).toHaveLength(2)
 })
 
 test('already-missing preview resources are successful and idempotent', async () => {
@@ -677,17 +689,108 @@ test('cleanup lists each page once per phase and refreshes queue IDs after Worke
 	])
 })
 
-test('a failed queue listing leaves later cleanup attempts free to recover in each phase', async () => {
+test('a sustained queue outage leaves retry time for Workers and R2', async () => {
+	consoleError.mockImplementation(() => {})
+	const workerName = 'kody-pr-9-rehearsal'
+	const { queueNames } = planPreviewOriginQueues(workerName)
+	let elapsed = 0
+	let listings = 0
+	using _cloudflare = stubCloudflare(async (input) => {
+		if (!new URL(String(input)).pathname.endsWith('/queues'))
+			return emptyQueueListResponse()
+		listings++
+		return unavailableResponse()
+	})
+	const attempts = { worker: 0, r2: 0 }
+	spawnSync.mockImplementation((_command, args) => {
+		const kind = args?.[0] === 'delete' ? 'worker' : 'r2'
+		return ++attempts[kind] === 1
+			? wranglerResult(1, 'Gateway Timeout [code: 504]\n')
+			: wranglerResult(0)
+	})
+	await expect(
+		cleanupPreviewResources({
+			workerName,
+			dryRun: false,
+			only: new Set([
+				...queueNames.map((name) => `queue ${name}`),
+				`worker ${workerName}`,
+				`r2 ${workerName}-email-blobs`,
+			]),
+			now: () => elapsed,
+			sleep: async (ms) => {
+				elapsed += ms
+			},
+		}),
+	).rejects.toThrow(
+		`Preview cleanup failed for ${queueNames.length * 2} resource(s)`,
+	)
+	expect(attempts).toEqual({ worker: 2, r2: 2 })
+	expect(listings).toBe(10)
+	expect(elapsed).toBe(32_000)
+})
+
+test('a slow queue listing is aborted once per phase and cleanup continues', async () => {
+	consoleError.mockImplementation(() => {})
+	const workerName = 'kody-pr-9-rehearsal'
+	const { queueNames } = planPreviewOriginQueues(workerName)
+	const deadlines: Array<AbortController> = []
+	using timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+		const controller = new AbortController()
+		deadlines.push(controller)
+		return controller.signal
+	})
+	using cloudflare = stubCloudflare(async (_input, init) => {
+		deadlines.at(-1)?.abort()
+		init?.signal?.throwIfAborted()
+		return emptyQueueListResponse()
+	})
+	spawnSync.mockImplementation((_command, args) =>
+		alreadyMissingWrangler(args as Array<string>),
+	)
+	await expect(
+		cleanupPreviewResources({
+			workerName,
+			dryRun: false,
+			only: new Set([
+				...queueNames.map((name) => `queue ${name}`),
+				`d1 ${workerName}-db`,
+			]),
+			sleep: async () => {},
+		}),
+	).rejects.toThrow(
+		`Preview cleanup failed for ${queueNames.length * 2} resource(s)`,
+	)
+	expect(timeout.mock.calls).toEqual([[30_000], [30_000]])
+	expect(cloudflare.fetchMock).toHaveBeenCalledTimes(2)
+	expect(wranglerCalls()).toContain('d1 list --json')
+})
+
+test('a fresh listing after page retries recovers all owned queues in each phase', async () => {
 	consoleError.mockImplementation(() => {})
 	const workerName = 'kody-pr-9-rehearsal'
 	const { queueNames } = planPreviewOriginQueues(workerName)
 	const requests: Array<string> = []
 	let listings = 0
 	using _cloudflare = stubCloudflare(async (input, init) => {
-		const path = new URL(String(input)).pathname.split('/queues')[1]
+		const url = new URL(String(input))
+		const path = url.pathname.split('/queues')[1]
 		if (path === '') {
-			// Fail the first listing in each phase. The next queue can recover.
-			if (++listings % 2 === 1) return authForbiddenResponse()
+			if (url.searchParams.get('page') === '1') {
+				listings++
+				return Response.json({
+					success: true,
+					result: [
+						{
+							queue_name: queueNames[0],
+							queue_id: listings % 2 ? 'stale' : 'first',
+						},
+						{ queue_name: queueNames[1], queue_id: 'unowned' },
+					],
+					result_info: { total_pages: 2 },
+				})
+			}
+			if (listings % 2) return unavailableResponse()
 			return Response.json({
 				success: true,
 				result: [{ queue_name: queueNames.at(-1), queue_id: 'last' }],
@@ -699,17 +802,19 @@ test('a failed queue listing leaves later cleanup attempts free to recover in ea
 			result: [{ consumer_id: 'consumer' }],
 		})
 	})
-	await expect(
-		cleanupPreviewResources({
-			workerName,
-			dryRun: false,
-			only: new Set(queueNames.map((name) => `queue ${name}`)),
-		}),
-	).rejects.toThrow('Preview cleanup failed for 2 resource(s)')
+	await cleanupPreviewResources({
+		workerName,
+		dryRun: false,
+		only: new Set([`queue ${queueNames[0]}`, `queue ${queueNames.at(-1)}`]),
+		sleep: async () => {},
+	})
 	expect(listings).toBe(4)
 	expect(requests).toEqual([
+		'GET /first/consumers',
+		'DELETE /first/consumers/consumer',
 		'GET /last/consumers',
 		'DELETE /last/consumers/consumer',
+		'DELETE /first',
 		'DELETE /last',
 	])
 })

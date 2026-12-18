@@ -1522,6 +1522,7 @@ type CloudflareApiRequestInput = {
 	body?: Record<string, unknown>
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
+	signal?: AbortSignal
 	sleep?: (ms: number) => Promise<void>
 	maxAttempts?: number
 	deadlineMs?: number
@@ -1547,7 +1548,9 @@ async function cloudflareApiRequestOnce<T>(input: CloudflareApiRequestInput) {
 				...(input.body ? { 'Content-Type': 'application/json' } : {}),
 			},
 			...(input.body ? { body: JSON.stringify(input.body) } : {}),
-			signal: abortController.signal,
+			signal: input.signal
+				? AbortSignal.any([input.signal, abortController.signal])
+				: abortController.signal,
 		})
 		const text = await response.text()
 		const trimmed = text.trim()
@@ -1611,6 +1614,7 @@ export async function cloudflareApiRequest<T>(
 					? Number.POSITIVE_INFINITY
 					: input.deadlineMs - now()
 			if (
+				input.signal?.aborted ||
 				!isRetryableCloudflareApiError(error) ||
 				attempt === maxAttempts ||
 				timeLeft < cloudflareApiRetryBaseDelayMs
@@ -2352,6 +2356,7 @@ export async function listCloudflareQueues(input: {
 	queueNames?: ReadonlyArray<string>
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
+	signal?: AbortSignal
 	sleep?: (ms: number) => Promise<void>
 	deadlineMs?: number
 	now?: () => number
