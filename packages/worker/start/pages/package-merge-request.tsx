@@ -4,6 +4,7 @@ import { useLocation, useRouter } from '@tanstack/react-router'
 import { Alert } from '../components/alert.tsx'
 import { Button } from '../components/button.tsx'
 import { Badge } from '../components/badge.tsx'
+import { Field } from '../components/field.tsx'
 import { renderIcon } from '../components/icon.tsx'
 import { Input, Textarea } from '../components/input.tsx'
 import { SiteLink } from '../components/site-link.tsx'
@@ -518,17 +519,56 @@ export function PackageMergeRequestDetailRoute(props: {
 				) : null}
 				{request.status === 'open' ? (
 					<>
-						{data.viewerCanPublish ? (
+						{data.viewerCanPublish || data.viewerCanReject ? (
+							<div css={reviewActionsCss}>
+								{data.viewerCanPublish ? (
+									<Button
+										type="button"
+										data-testid="package-merge-request-merge"
+										variant="primary"
+										disabled={busy || checks.status === 'running'}
+										onClick={() => void submitMerge('merge')}
+									>
+										{pendingAction === 'merge' ? <MergingLabel /> : 'Merge'}
+									</Button>
+								) : null}
+								{data.viewerCanReject ? (
+									<form
+										aria-label="Reject merge request"
+										onSubmit={(event) => {
+											event.preventDefault()
+											void submitReject()
+										}}
+										css={rejectFormCss}
+									>
+										<Field label="Optional reason">
+											<Input
+												id="package-merge-request-reject-input"
+												data-testid="package-merge-request-reject-input"
+												type="text"
+												value={rejectReason}
+												maxLength={200}
+												onChange={(event) =>
+													setRejectReason(event.currentTarget.value)
+												}
+											/>
+										</Field>
+										<Button
+											type="submit"
+											variant="secondary"
+											disabled={busy}
+											data-testid="package-merge-request-reject"
+										>
+											{pendingAction === 'reject'
+												? 'Rejecting...'
+												: 'Reject request'}
+										</Button>
+									</form>
+								) : null}
+							</div>
+						) : null}
+						{data.viewerCanPublish && mergeFollowUp ? (
 							<div css={actionsCss}>
-								<Button
-									type="button"
-									data-testid="package-merge-request-merge"
-									variant="primary"
-									disabled={busy || checks.status === 'running'}
-									onClick={() => void submitMerge('merge')}
-								>
-									{pendingAction === 'merge' ? <MergingLabel /> : 'Merge'}
-								</Button>
 								{mergeFollowUp?.status === 'credential_needs_approval' ? (
 									<section
 										data-testid="package-merge-request-credential-confirm"
@@ -576,39 +616,6 @@ export function PackageMergeRequestDetailRoute(props: {
 									</Button>
 								) : null}
 							</div>
-						) : null}
-						{data.viewerCanReject ? (
-							<form
-								onSubmit={(event) => {
-									event.preventDefault()
-									void submitReject()
-								}}
-								css={formCss}
-							>
-								<label htmlFor="package-merge-request-reject-input">
-									Optional reason
-								</label>
-								<Input
-									id="package-merge-request-reject-input"
-									data-testid="package-merge-request-reject-input"
-									type="text"
-									value={rejectReason}
-									maxLength={200}
-									onChange={(event) =>
-										setRejectReason(event.currentTarget.value)
-									}
-								/>
-								<Button
-									type="submit"
-									variant="secondary"
-									disabled={busy}
-									data-testid="package-merge-request-reject"
-								>
-									{pendingAction === 'reject'
-										? 'Rejecting...'
-										: 'Reject request'}
-								</Button>
-							</form>
 						) : null}
 					</>
 				) : null}
@@ -801,6 +808,18 @@ const actionsCss = {
 	display: 'flex',
 	flexWrap: 'wrap' as const,
 	gap: spacing.xs,
+}
+
+const reviewActionsCss = {
+	...actionsCss,
+	alignItems: 'flex-end',
+	gap: spacing.lg,
+}
+
+const rejectFormCss = {
+	...actionsCss,
+	alignItems: 'flex-end',
+	gap: spacing.sm,
 }
 
 const mergingLabelCss = {

@@ -336,6 +336,17 @@ export default (input) => kody.packageUpdate({ package_id: input.id, changes: { 
 		await expect(readme.locator('pre')).toBeHidden()
 		await expect(chevron).toHaveCSS('transform', 'none')
 		const detail = page.getByTestId('package-merge-request-detail')
+		const reject = detail.getByRole('form', { name: 'Reject merge request' })
+		await expect(
+			reject.getByRole('textbox', { name: 'Optional reason' }),
+		).toBeVisible()
+		await expect(
+			reject.getByRole('button', { name: 'Reject request' }),
+		).toBeVisible()
+		await merge.scrollIntoViewIfNeeded()
+		await page.screenshot({
+			path: testInfo.outputPath('merge-request-actions.png'),
+		})
 		const progress = detail
 			.getByRole('status')
 			.filter({ hasText: 'Merging...' })
