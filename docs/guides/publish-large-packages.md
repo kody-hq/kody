@@ -122,8 +122,10 @@ directly from Kody's files and writes to internal storage. It needs no upload
 ticket. Cloud can bundle a package but cannot run a project's
 `kody:build-assets` script. For that, select a Mac or approve a package builder.
 A Mac advertises asset support only with git, Seatbelt and the operator's
-package setting. The daemon checks the exact package before running its script
+package setting
 ([build contract tests](../../packages/worker/src/publish-offload/build-contract.node.test.ts)).
+The daemon checks the exact package before running its script
+([`buildContextAssets`](../../packages/cli/src/execution-context/build-assets.ts)).
 
 Kody checks that all requested bundles were stored before switching the live
 version. A cloud retry can reuse eligible cloud bundles. A new upload must
