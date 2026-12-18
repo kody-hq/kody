@@ -273,9 +273,12 @@ an app acts as: publish again as that person. Contracts:
 [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
 
 - A literal `kody.mcp.<server>.<tool>(input)` counts as `mcp:<server>:<tool>`.
-  Run-time server or tool names, unresolved package imports and computed
-  `import()` make the scan uncertain (`kody dev check` counts each).
-  Internet-visible apps use the publish's capability approval. An
+  In addition to the tool capability, the package needs a `kody.credentials`
+  slot keyed by the server name (for example, `home` for
+  `mcp:home:court_get_status`). Run-time server or tool names, unresolved
+  package imports and computed `import()` make the scan uncertain
+  (`kody dev check` counts each). Internet-visible apps use the publish's
+  capability approval. An
   [uncertain private publish](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
   asks for review when it needs access its profile lacks. People with
   `package:publish` see an
