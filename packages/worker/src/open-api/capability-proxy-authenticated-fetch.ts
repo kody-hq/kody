@@ -51,9 +51,12 @@ export type CapabilityProxyAuthenticatedFetchResult = {
 	bodyBase64: string
 }
 
-export function parseCapabilityProxyAuthenticatedFetchArgs(
+function parseCapabilityProxyAuthenticatedFetchArgsInternal(
 	args: ReadonlyArray<unknown>,
-): CapabilityProxyAuthenticatedFetchRequest {
+): {
+	parsed: CapabilityProxyAuthenticatedFetchRequest
+	decodedBodyBytes: Uint8Array<ArrayBuffer> | undefined
+} {
 	const first = args[0]
 	if (first == null || typeof first !== 'object' || Array.isArray(first)) {
 		throw invalidRequest(
@@ -124,31 +127,40 @@ export function parseCapabilityProxyAuthenticatedFetchArgs(
 	const body = typeof request.body === 'string' ? request.body : undefined
 	const bodyBase64 =
 		typeof request.bodyBase64 === 'string' ? request.bodyBase64 : undefined
+	let decodedBodyBytes: Uint8Array<ArrayBuffer> | undefined
 	if (body !== undefined) {
 		assertBodyByteLength(new TextEncoder().encode(body).byteLength)
 	}
 	if (bodyBase64 !== undefined) {
-		let decoded: Uint8Array
 		try {
-			decoded = base64ToBytes(bodyBase64)
+			decodedBodyBytes = base64ToBytes(bodyBase64)
 		} catch {
 			throw invalidRequest(
 				'authenticatedFetch request.bodyBase64 is not valid base64.',
 			)
 		}
-		assertBodyByteLength(decoded.byteLength)
+		assertBodyByteLength(decodedBodyBytes.byteLength)
 	}
 	return {
-		providerName,
-		...(packageId ? { packageId } : {}),
-		request: {
-			url,
-			method,
-			...(headers ? { headers } : {}),
-			...(body !== undefined ? { body } : {}),
-			...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+		parsed: {
+			providerName,
+			...(packageId ? { packageId } : {}),
+			request: {
+				url,
+				method,
+				...(headers ? { headers } : {}),
+				...(body !== undefined ? { body } : {}),
+				...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+			},
 		},
+		decodedBodyBytes,
 	}
+}
+
+export function parseCapabilityProxyAuthenticatedFetchArgs(
+	args: ReadonlyArray<unknown>,
+): CapabilityProxyAuthenticatedFetchRequest {
+	return parseCapabilityProxyAuthenticatedFetchArgsInternal(args).parsed
 }
 
 function assertBodyByteLength(byteLength: number) {
@@ -178,7 +190,8 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 	args: ReadonlyArray<unknown>
 	orgHost?: OrgHostClient
 }): Promise<Response> {
-	const call = parseCapabilityProxyAuthenticatedFetchArgs(input.args)
+	const { parsed: call, decodedBodyBytes } =
+		parseCapabilityProxyAuthenticatedFetchArgsInternal(input.args)
 	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
 		? await authorizeAuthenticatedFetchPackageId({
@@ -227,10 +240,7 @@ export async function runCapabilityProxyAuthenticatedFetch(input: {
 		call.providerName,
 		{ fetch: gatewayFetch },
 	)
-	const requestBody =
-		call.request.bodyBase64 !== undefined
-			? base64ToBytes(call.request.bodyBase64)
-			: call.request.body
+	const requestBody = decodedBodyBytes ?? call.request.body
 	const response = await authenticatedFetch(call.request.url, {
 		method: call.request.method,
 		headers: call.request.headers,

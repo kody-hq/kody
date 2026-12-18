@@ -66,6 +66,13 @@ export async function readBoundedBodyBytes(
 		throw error
 	}
 
+	if (chunks.length === 0) {
+		return new Uint8Array(0)
+	}
+	if (chunks.length === 1) {
+		return chunks[0]!
+	}
+
 	const bytes = new Uint8Array(totalBytes)
 	let offset = 0
 	for (const chunk of chunks) {

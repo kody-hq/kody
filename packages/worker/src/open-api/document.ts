@@ -281,23 +281,34 @@ function describeDeprecatedForward(
 	return `Deprecated: use \`${forward.capability}\` (${replacement.method} ${replacement.path})${fixedInputs} instead; this route is removed after ${forward.sunset}.\n\n${description}`
 }
 
+const resolvedNativeApiOperations = new Map<string, ResolvedApiOperation>()
+
+export function resolveNativeApiOperation(
+	operation: Extract<ApiOperation, { kind: 'native' }>,
+): ResolvedApiOperation {
+	const cached = resolvedNativeApiOperations.get(operation.operationId)
+	if (cached) return cached
+	const definition = nativeApiOperationDefinitions[operation.operationId]
+	const resolved: ResolvedApiOperation = {
+		operation,
+		description: definition.description,
+		inputSchema: z.toJSONSchema(definition.inputSchema) as JsonSchema,
+		outputSchema: z.toJSONSchema(definition.outputSchema) as JsonSchema,
+		permission: operation.permission,
+		readOnly: definition.readOnly,
+		featureFlag: null,
+	}
+	resolvedNativeApiOperations.set(operation.operationId, resolved)
+	return resolved
+}
+
 export function resolveApiOperation(
 	operation: ApiOperation,
 	registry: BuiltCapabilityRegistry,
 ): ResolvedApiOperation {
 	switch (operation.kind) {
-		case 'native': {
-			const definition = nativeApiOperationDefinitions[operation.operationId]
-			return {
-				operation,
-				description: definition.description,
-				inputSchema: z.toJSONSchema(definition.inputSchema) as JsonSchema,
-				outputSchema: z.toJSONSchema(definition.outputSchema) as JsonSchema,
-				permission: operation.permission,
-				readOnly: definition.readOnly,
-				featureFlag: null,
-			}
-		}
+		case 'native':
+			return resolveNativeApiOperation(operation)
 		case 'capability': {
 			const capabilityName = capabilityNameForOperation(operation)
 			const capability = registry.capabilityMap[capabilityName]

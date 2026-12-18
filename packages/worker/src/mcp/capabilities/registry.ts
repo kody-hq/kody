@@ -2,6 +2,7 @@ import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildCapabilityRegistry,
 	buildCapabilityRegistryFromIndex,
+	extendCapabilityRegistry,
 	type BuiltCapabilityRegistry,
 } from './build-capability-registry.ts'
 import {
@@ -112,18 +113,15 @@ async function buildCapabilityRegistryForDynamicSources(input: {
 			}),
 		)
 		.flatMap((domain) => (domain ? [domain.domain] : []))
-	if (synthesizedDomains.length === 0) {
-		return getStaticCapabilityIndexRegistry({
-			includeAdmin: input.includeAdmin,
-		})
-	}
-	const builtinIndexDomains = await loadBuiltinDomainIndex({
+	const indexRegistry = await getStaticCapabilityIndexRegistry({
 		includeAdmin: input.includeAdmin,
 	})
-	return buildCapabilityRegistryFromIndex(
-		builtinIndexDomains,
-		synthesizedDomains,
-	)
+	if (synthesizedDomains.length === 0) {
+		return indexRegistry
+	}
+	return extendCapabilityRegistry(indexRegistry, synthesizedDomains, {
+		includeToolDescriptors: false,
+	})
 }
 
 function filterRegistryForContext(input: {
