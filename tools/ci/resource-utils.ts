@@ -1522,6 +1522,7 @@ type CloudflareApiRequestInput = {
 	body?: Record<string, unknown>
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
+	signal?: AbortSignal
 	sleep?: (ms: number) => Promise<void>
 	maxAttempts?: number
 	deadlineMs?: number
@@ -1547,7 +1548,9 @@ async function cloudflareApiRequestOnce<T>(input: CloudflareApiRequestInput) {
 				...(input.body ? { 'Content-Type': 'application/json' } : {}),
 			},
 			...(input.body ? { body: JSON.stringify(input.body) } : {}),
-			signal: abortController.signal,
+			signal: input.signal
+				? AbortSignal.any([input.signal, abortController.signal])
+				: abortController.signal,
 		})
 		const text = await response.text()
 		const trimmed = text.trim()
@@ -1611,6 +1614,7 @@ export async function cloudflareApiRequest<T>(
 					? Number.POSITIVE_INFINITY
 					: input.deadlineMs - now()
 			if (
+				input.signal?.aborted ||
 				!isRetryableCloudflareApiError(error) ||
 				attempt === maxAttempts ||
 				timeLeft < cloudflareApiRetryBaseDelayMs
@@ -2349,8 +2353,10 @@ export async function ensureDmarcEmailRoutingRule(input: {
 export async function listCloudflareQueues(input: {
 	accountId: string
 	apiToken: string
+	queueNames?: ReadonlyArray<string>
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
+	signal?: AbortSignal
 	sleep?: (ms: number) => Promise<void>
 	deadlineMs?: number
 	now?: () => number
@@ -2360,9 +2366,13 @@ export async function listCloudflareQueues(input: {
 	let page = 1
 	let totalPages = 1
 	do {
+		const params = new URLSearchParams({ page: String(page), per_page: '100' })
+		// Wrangler uses repeated name filters. Keep other fleets' creates and
+		// deletes from shifting our queues between pages during a rehearsal.
+		for (const name of input.queueNames ?? []) params.append('name', name)
 		const payload = await cloudflareApiRequest<Array<CloudflareQueue>>({
 			...input,
-			pathname: `/queues?page=${page}&per_page=100`,
+			pathname: `/queues?${params}`,
 		})
 		queues.push(...(payload.result ?? []))
 		totalPages = Math.max(1, payload.result_info?.total_pages ?? 1)
@@ -2467,6 +2477,7 @@ export async function removeCloudflareQueueConsumers(input: {
 	apiToken: string
 	name: string
 	dryRun: boolean
+	existingQueues?: ReadonlyArray<CloudflareQueue>
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
 	sleep?: (ms: number) => Promise<void>
@@ -2478,9 +2489,9 @@ export async function removeCloudflareQueueConsumers(input: {
 		console.error(`[dry-run] remove Queue consumers: ${input.name}`)
 		return
 	}
-	const queue = (await listCloudflareQueues(input)).find(
-		(candidate) => candidate.queue_name === input.name,
-	)
+	const queue = (
+		input.existingQueues ?? (await listCloudflareQueues(input))
+	).find((candidate) => candidate.queue_name === input.name)
 	if (!queue) {
 		console.error(
 			`Queue already deleted (no consumers to remove): ${input.name}`,
@@ -2550,6 +2561,7 @@ export async function deleteCloudflareQueue(input: {
 	apiToken: string
 	name: string
 	dryRun: boolean
+	existingQueues?: ReadonlyArray<CloudflareQueue>
 	apiBaseUrl?: string
 	fetcher?: typeof fetch
 	sleep?: (ms: number) => Promise<void>
@@ -2561,9 +2573,9 @@ export async function deleteCloudflareQueue(input: {
 		console.error(`[dry-run] delete Queue: ${input.name}`)
 		return
 	}
-	const queue = (await listCloudflareQueues(input)).find(
-		(candidate) => candidate.queue_name === input.name,
-	)
+	const queue = (
+		input.existingQueues ?? (await listCloudflareQueues(input))
+	).find((candidate) => candidate.queue_name === input.name)
 	if (!queue) {
 		console.error(`Queue already deleted: ${input.name}`)
 		return

@@ -45,6 +45,7 @@ import {
 	truncateWithSuffix,
 	writeGeneratedWranglerConfig,
 } from './resource-utils.ts'
+import { isRetryableCloudflareApiError } from './retry-classifiers.ts'
 import {
 	deleteVectorizeIndex,
 	ensureVectorizeIndex,
@@ -130,6 +131,9 @@ export function assertPreviewResourceName(
 
 /** Default wall-clock budget for Cloudflare cleanup inside the 4-minute job. */
 export const previewCleanupBudgetMsDefault = 150_000
+
+// Bound all pages and retries in one phase to one normal request timeout.
+const queueInventoryBudgetMs = 30_000
 
 type CliOptions = {
 	workerName: string
@@ -851,6 +855,7 @@ async function ensurePreviewResources(options: CliOptions) {
 	const queueClient = {
 		accountId: accountId ?? 'dry-run-account',
 		apiToken: apiToken ?? 'dry-run-token',
+		queueNames: queuePlan.queueNames,
 		dryRun: options.dryRun,
 	}
 	// Refuse to provision more Workers when the account is near the Durable
@@ -1164,6 +1169,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 	const queueClient = {
 		accountId: accountId ?? 'dry-run-account',
 		apiToken: apiToken ?? 'dry-run-token',
+		queueNames: queuePlan.queueNames,
 		dryRun: options.dryRun,
 		fetcher: options.fetcher,
 		...retry,
@@ -1189,6 +1195,31 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		}
 	}
 
+	// Give a transient failure one fresh listing after the API's normal retries.
+	// Share that limit across the phase so an outage can't spend the cleanup
+	// budget once per queue. The signal also bounds requests already in flight.
+	async function listCleanupQueues() {
+		if (options.dryRun) return []
+		const client = {
+			...queueClient,
+			deadlineMs: Math.min(deadlineMs, now() + queueInventoryBudgetMs),
+			signal: AbortSignal.timeout(queueInventoryBudgetMs),
+		}
+		try {
+			return await listCloudflareQueues(client)
+		} catch (error) {
+			if (
+				!isRetryableCloudflareApiError(error) ||
+				client.signal.aborted ||
+				now() >= client.deadlineMs
+			) {
+				throw error
+			}
+			console.error('Retrying preview queue listing from the first page.')
+			return listCloudflareQueues({ ...client, maxAttempts: 1 })
+		}
+	}
+
 	// Order matters, both directions: a Worker cannot be deleted while it is
 	// registered as a queue consumer (code 10064), and a queue cannot be
 	// deleted while a Worker still binds it as a producer (400 "still
@@ -1196,18 +1227,30 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 	// Independent leftovers (R2 / KV / D1 / Artifacts) run after that chain so
 	// a Worker 504 cannot strand them. Permanent failures are recorded and the
 	// rest of the sweep continues.
-	for (const name of queuePlan.queueNames) {
-		await attempt(
-			`queue consumers ${name}`,
-			async () => {
-				await removePreviewQueueConsumers({
-					...queueClient,
-					name,
-				})
-			},
-			`queue ${name}`,
-		)
+	// Refresh after deleting Workers to pick up changes during the teardown.
+	async function cleanQueues(phase: 'consumers' | 'queues') {
+		const remove =
+			phase === 'consumers' ? removePreviewQueueConsumers : deletePreviewQueue
+		// Start only for an in-scope queue. If even the fresh listing fails,
+		// report each affected queue without restarting the phase's retries.
+		let inventory: ReturnType<typeof listCleanupQueues> | undefined
+		for (const name of queuePlan.queueNames) {
+			const key = `queue ${name}`
+			await attempt(
+				phase === 'consumers' ? `queue consumers ${name}` : key,
+				async () => {
+					inventory ??= listCleanupQueues()
+					await remove({
+						...queueClient,
+						name,
+						existingQueues: await inventory,
+					})
+				},
+				key,
+			)
+		}
 	}
+	await cleanQueues('consumers')
 	for (const workerName of workerNames) {
 		await attempt(`worker ${workerName}`, async () => {
 			await deletePreviewWorkerScript({
@@ -1217,14 +1260,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 			})
 		})
 	}
-	for (const name of queuePlan.queueNames) {
-		await attempt(`queue ${name}`, async () => {
-			await deletePreviewQueue({
-				...queueClient,
-				name,
-			})
-		})
-	}
+	await cleanQueues('queues')
 	for (const name of [
 		communityAssetsBucketName,
 		emailBlobsBucketName,

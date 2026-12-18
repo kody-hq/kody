@@ -16,17 +16,22 @@ const deployWorkflowPrefixes = [
 
 const deployScriptPrefixes = ['tools/ci/', 'patches/wrangler+'] as const
 
+export const packageAppRehearsalPaths = [
+	'tools/ci/package-app-release.ts',
+	'tools/build-app-front.ts',
+	'packages/worker/src/package-app-front.ts',
+	'packages/worker/src/package-app-http.ts',
+	'packages/worker/src/app-compute-worker.ts',
+	'packages/worker/src/app-compute-binding.ts',
+]
+
 const deployScriptExactPaths = new Set([
 	'wrangler-env.ts',
 	'tools/deploy.ts',
 	'tools/node-runtime.ts',
 	'tools/origin-worker-config.ts',
 	'tools/check-worker-startup-bundles.ts',
-	'tools/build-app-front.ts',
-	'packages/worker/src/package-app-front.ts',
-	'packages/worker/src/package-app-http.ts',
-	'packages/worker/src/app-compute-worker.ts',
-	'packages/worker/src/app-compute-binding.ts',
+	...packageAppRehearsalPaths,
 	'tools/check-deploy-guardrails.ts',
 	'tools/check-workflow-refs.ts',
 	'tools/retain-client-assets.ts',

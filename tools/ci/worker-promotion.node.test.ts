@@ -70,6 +70,25 @@ test('runs inert uploads in parallel, promotes in order and tolerates one failed
 	])
 })
 
+test('a failed upload waits for its siblings and prevents all promotion', async () => {
+	const { operations, events } = fixture({
+		async upload(worker) {
+			if (worker === 'runtime') throw new Error('upload failed')
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			events.push(`finished ${worker}`)
+			return 'uploaded'
+		},
+	})
+	await expect(runWorkerPromotion(operations)).rejects.toThrow(
+		'Could not prepare candidate Worker: runtime',
+	)
+	expect(events).toEqual([
+		'starting tuple',
+		'finished platform',
+		'finished origin',
+	])
+})
+
 test('a broken candidate does not promote, freeze, or log a successful tuple', async () => {
 	const { operations, events } = fixture({
 		async probe() {

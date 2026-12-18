@@ -1,10 +1,9 @@
-import { appendFileSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { isExecutedDirectly } from '../node-runtime.ts'
 
 /**
  * GitHub shows at most 10 warning annotations per step, so Validate
  * writes every oxlint finding, counted by rule, to the step summary.
- * Forward oxlint's GitHub annotations unchanged and count the same findings.
  */
 function lintWarningSummary(output: string) {
 	const rules = new Map<string, { count: number; first: string }>()
@@ -38,8 +37,5 @@ function lintWarningSummary(output: string) {
 }
 
 if (isExecutedDirectly(import.meta.url)) {
-	const output = readFileSync(0, 'utf8')
-	process.stdout.write(output)
-	if (process.env.GITHUB_STEP_SUMMARY)
-		appendFileSync(process.env.GITHUB_STEP_SUMMARY, lintWarningSummary(output))
+	process.stdout.write(lintWarningSummary(readFileSync(0, 'utf8')))
 }

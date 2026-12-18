@@ -50,8 +50,13 @@ async function smoke() {
 		// The Intel macOS runner can spend most of the default 30s on a cold
 		// Electron start before the first window opens.
 		const page = await app.firstWindow({ timeout: 120_000 })
-		await page.waitForURL('https://kody.codes/**')
-		await page.waitForLoadState('domcontentloaded')
+		// A slow asset can hold the window load event after the app is usable.
+		await page.waitForURL('https://kody.codes/**', {
+			waitUntil: 'domcontentloaded',
+		})
+		await page
+			.locator('html[data-hydrated="true"]')
+			.waitFor({ state: 'attached' })
 		const result = await app.evaluate(
 			async ({ app: electronApp, BrowserWindow, Menu }) => {
 				const window = BrowserWindow.getAllWindows()[0]

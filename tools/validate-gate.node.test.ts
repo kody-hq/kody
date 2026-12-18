@@ -1,5 +1,30 @@
+import { execFileSync } from 'node:child_process'
 import { expect, test } from 'vitest'
 import { validateConcurrency, validatePlan } from './validate-gate.ts'
+
+test('interrupting local validation fails both active and queued checks', () => {
+	// Deliver Ctrl+C inside a child so the test runner stays alive.
+	const script = `
+		import { runValidatePool } from './tools/run-validate.ts'
+		const pool = runValidatePool({
+			maxProcesses: 1,
+			legs: ['active', 'queued'].map(name => ({
+				name, command: 'node -e "setTimeout(() => {}, 3000)"',
+			})),
+		})
+		process.emit('SIGINT', 'SIGINT')
+		console.log(JSON.stringify(await pool))
+	`
+	const output = execFileSync(
+		process.execPath,
+		['--input-type=module', '-e', script],
+		{ encoding: 'utf8' },
+	)
+	expect(JSON.parse(output.trim().split('\n').at(-1)!)).toEqual({
+		ok: false,
+		failed: ['active (interrupted)', 'queued (interrupted)'],
+	})
+})
 
 test('local validation runs the two Vite builds one at a time and profiles the checked bundle', () => {
 	const inventories = [4, 16].map((cores) => {
