@@ -147,4 +147,23 @@ export const sessionDoMigrations: ReadonlyArray<DoMigration> = [
 			addColumnIfMissing(sql, 'queued_failures', 'ended_at', 'INTEGER')
 		},
 	},
+	{
+		// A parent can arrive after the queue entry and the pending
+		// notification are gone. Retain only the outcome, never the request.
+		id: '0008-queued-outcomes',
+		up(sql) {
+			sql.exec(`CREATE TABLE IF NOT EXISTS queued_outcomes (
+				run_id TEXT PRIMARY KEY,
+				requester_user_id TEXT NOT NULL,
+				message TEXT NOT NULL,
+				name TEXT NOT NULL,
+				reason TEXT,
+				ended_at INTEGER NOT NULL,
+				parent_run_id TEXT
+			)`)
+			sql.exec(
+				'CREATE INDEX IF NOT EXISTS queued_outcomes_ended ON queued_outcomes (ended_at)',
+			)
+		},
+	},
 ]

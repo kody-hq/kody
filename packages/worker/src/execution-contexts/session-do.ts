@@ -76,6 +76,7 @@ import {
 import {
 	ensureRunRecordStarted,
 	finishRunRecord,
+	recoverQueuedRunTerminal,
 	runLogRpc,
 } from '#worker/run-records/service.ts'
 import type { CredentialCallMapJson } from '#worker/credentials/credential-call-map.ts'
@@ -1227,10 +1228,16 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	// A busy or rejected answer would let routing try this run on another target.
 	#runAdmission(runId: string, operation: 'dispatch' | 'handoff' | 'enqueue') {
 		const row = this.ctx.storage.sql
-			.exec<{ state: string | null; queued: number; settling: number }>(
+			.exec<{
+				state: string | null
+				queued: number
+				settling: number
+				ended: number
+			}>(
 				`SELECT (SELECT state FROM runs WHERE run_id = ?1) AS state,
 				 EXISTS(SELECT 1 FROM queued WHERE run_id = ?1) AS queued,
-				 EXISTS(SELECT 1 FROM queued_failures WHERE run_id = ?1) AS settling`,
+				 EXISTS(SELECT 1 FROM queued_failures WHERE run_id = ?1) AS settling,
+				 EXISTS(SELECT 1 FROM queued_outcomes WHERE run_id = ?1) AS ended`,
 				runId,
 			)
 			.one()
@@ -1239,6 +1246,7 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				'The queued run has ended and its failure is being recorded.',
 			)
 		}
+		if (row.ended) throw new Error('The queued run has ended.')
 		if (row.queued && operation === 'dispatch') {
 			throw new Error('This run is already queued for dispatch.')
 		}
@@ -1697,27 +1705,38 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				Date.now(),
 				runId,
 			)
+			// Keep a bounded outcome for a parent that has not arrived yet.
+			// No request, credentials or record handles outlive settlement.
+			this.ctx.storage.sql.exec(
+				`INSERT INTO queued_outcomes (run_id, requester_user_id, message, name, reason, ended_at)
+				 SELECT f.run_id, json_extract(q.lease_json, '$.requester.userId'), f.message, f.name, f.reason, f.ended_at
+				 FROM queued q JOIN queued_failures f ON q.run_id = f.run_id
+				 WHERE f.run_id = ? AND f.ended_at IS NOT NULL
+				 ON CONFLICT(run_id) DO NOTHING`,
+				runId,
+			)
 			this.ctx.storage.sql.exec('DELETE FROM queued WHERE run_id = ?', runId)
 		})
 	}
 
-	// Replayed records reject a second finish, including a retry after a
-	// reset between the remote write and local acknowledgement.
-	async #terminalRecord(handle: RunRecordHandle) {
-		const record = await withDeadline(
-			{ label: 'run_log.get_run', timeoutMs: outboundTimeoutMs.durableObject },
-			() =>
-				runLogRpc({ env: this.env, userId: handle.userId }).getRun({
-					runId: handle.id,
-				}),
-		).catch((error: unknown) => {
+	// The handle stays durable through notification handoff. If a remote
+	// write already won, preserve it and resume its pending handoff only.
+	async #terminalRecord(
+		handle: RunRecordHandle,
+		error: unknown,
+		finishedAt: string,
+	) {
+		return await recoverQueuedRunTerminal({
+			env: this.env,
+			handle,
+			error,
+			finishedAt,
+		}).catch((error: unknown) => {
 			// The alarm owns the retry. A failed read of one outcome must
 			// not stop cancellation, notification or the next settlement.
 			reportHandledError('execution-context-terminal-record-read', error)
-			return null
+			return undefined
 		})
-		if (!record || record.run.status === 'running') return undefined
-		return { status: record.run.status, finishedAt: record.run.finishedAt }
 	}
 
 	#settlingQueueFailures = new Set<string>()
@@ -1765,7 +1784,15 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					skipIfTerminal: true,
 					finishedAt: finishedAt ?? handle.startedAt,
 				})
-				if (!finished && !(await this.#terminalRecord(handle))) return
+				if (
+					!finished &&
+					!(await this.#terminalRecord(
+						handle,
+						error,
+						finishedAt ?? handle.startedAt,
+					))
+				)
+					return
 				this.ctx.storage.sql.exec(
 					'UPDATE queued_failures SET run_record_json = NULL WHERE run_id = ?',
 					runId,
@@ -2739,13 +2766,33 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		runId: string
 		parentRunRecord: RunRecordHandle
 	}): Promise<{ attached: boolean }> {
-		this.ctx.storage.sql.exec(
-			`INSERT INTO parent_run_records (run_id, handle_json)
-			 VALUES (?, ?)
-			 ON CONFLICT(run_id) DO UPDATE SET handle_json = excluded.handle_json`,
-			input.runId,
-			JSON.stringify(input.parentRunRecord),
-		)
+		const attached = this.ctx.storage.transactionSync(() => {
+			const outcome = this.ctx.storage.sql
+				.exec<{ parent_run_id: string | null }>(
+					'SELECT parent_run_id FROM queued_outcomes WHERE run_id = ?',
+					input.runId,
+				)
+				.toArray()[0]
+			if (outcome?.parent_run_id === input.parentRunRecord.id) return true
+			this.ctx.storage.sql.exec(
+				`INSERT INTO parent_run_records (run_id, handle_json)
+				 VALUES (?, ?)
+				 ON CONFLICT(run_id) DO UPDATE SET handle_json = excluded.handle_json`,
+				input.runId,
+				JSON.stringify(input.parentRunRecord),
+			)
+			// Reuse the same durable settlement for parents that arrive after
+			// cleanup. If the child still needs a write, leave its handle intact.
+			if (outcome)
+				this.ctx.storage.sql.exec(
+					`INSERT INTO queued_failures (run_id,message,name,reason,ended_at)
+				 SELECT run_id,message,name,reason,ended_at FROM queued_outcomes WHERE run_id = ?
+				 ON CONFLICT(run_id) DO NOTHING`,
+					input.runId,
+				)
+			return false
+		})
+		if (attached) return { attached: true }
 		if (
 			this.ctx.storage.sql
 				.exec('SELECT 1 FROM queued_failures WHERE run_id = ?', input.runId)
@@ -2888,7 +2935,11 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				finishedAt,
 			})
 			if (!finished && input.skipIfTerminal) {
-				const recorded = await this.#terminalRecord(parentHandle)
+				const recorded = await this.#terminalRecord(
+					parentHandle,
+					input.error,
+					finishedAt,
+				)
 				if (recorded) {
 					status = recorded.status
 					// Replaying a terminal record must not give the old job
@@ -2943,6 +2994,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				JSON.stringify({ id: parentHandle.id, userId: parentHandle.userId }),
 				runId,
 			)
+			if (input.skipIfTerminal)
+				this.ctx.storage.sql.exec(
+					'UPDATE queued_outcomes SET parent_run_id = ? WHERE run_id = ?',
+					parentHandle.id,
+					runId,
+				)
 			this.ctx.storage.sql.exec(
 				`DELETE FROM parent_run_records WHERE run_id = ? AND handle_json = ?`,
 				runId,
@@ -3643,6 +3700,10 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	async purgeRequester(input: { userId: string }) {
 		this.ctx.storage.sql.exec(
+			`DELETE FROM queued_outcomes WHERE requester_user_id = ?`,
+			input.userId,
+		)
+		this.ctx.storage.sql.exec(
 			`DELETE FROM history WHERE requester_user_id = ?`,
 			input.userId,
 		)
@@ -3654,6 +3715,12 @@ class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	#pruneHistory(now: number) {
+		this.ctx.storage.sql.exec(
+			`DELETE FROM queued_outcomes WHERE ended_at < ? OR rowid NOT IN (
+				SELECT rowid FROM queued_outcomes ORDER BY ended_at DESC LIMIT ?)`,
+			now - historyRetentionMs,
+			historyMaxRows,
+		)
 		this.ctx.storage.sql.exec(
 			`DELETE FROM history WHERE dispatched_at < ?`,
 			now - historyRetentionMs,

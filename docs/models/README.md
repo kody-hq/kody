@@ -65,6 +65,9 @@ opt-in.
   the process exits. An update waits across a socket drop. The progress check
   assumes the process exits and the daemon can finish draining. Explicit
   shutdown and the update deadline can still preempt the wait.
+- [Process group](./host-drain/ProcessGroup.tla) follows a remaining POSIX child
+  after its parent closes. The grace timer and background slot survive until the
+  group is stopped. This assumes a valid group ID and an effective stop signal.
 - [Completion report](./host-drain/CompletionReport.tla) checks that a command
   report rejected by the old connection after a reconnect can use the new one.
   It assumes space in the 256-entry backlog and a successful replacement
@@ -75,6 +78,14 @@ opt-in.
   of the terminal decision. RunLog preserves the first finish on replay and D1
   advances only at a later finish time. The model assumes the parent eventually
   attaches and the record and job writes can finish.
+- [Late attachment](./dispatch/LateAttachment.tla) lets a parent arrive after
+  queue cleanup. The original failure time still orders the job outcome
+  correctly until queued history expires.
+- [Failure notice](./dispatch/FailureNotice.tla) interrupts settlement after a
+  terminal write or after a subscriber accepts the failure. The durable session
+  retries the handoff with the same run and package key. The model assumes one
+  matching subscriber, a retained key and eventual availability. Subscriber
+  discovery and handler errors remain best effort.
 - [Inbound storage](./inbound-storage/InboundStorage.tla) checks
   `claimSystemInboundDeliveryStorage`. The guarded model passes. Without
   checking the lease on readback, a delayed worker adopts its retry's lease.

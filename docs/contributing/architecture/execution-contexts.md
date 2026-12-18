@@ -85,7 +85,10 @@ per-user service. Code in `packages/cli/src/execution-context/`: `service.ts`,
   service and exit 0 (not restarted).
 - `daemon.json` (pid, version, manager) lets `kody daemon status` flag an old
   CLI. SIGTERM drains in-flight runs, so restart and update finish runs first.
-  Re-running install repairs the unit.
+  Re-running install repairs the unit. A background command keeps its slot from
+  admission through cleanup. On POSIX, if the group leader exits after TERM
+  while descendants remain, the daemon retains the five-second escalation timer
+  and the slot. Shutdown escalates immediately.
 - **Auto-update:** on start and every ~4 h (±30 min) read npm `latest` for
   `@kodycodes/cli`, verify sha512, extract into the managed store
   (`$XDG_DATA_HOME/kody/cli` on Linux, `<config>/cli` elsewhere), reuse or
@@ -396,7 +399,15 @@ preview (see the TEST ONLY rule below).
   saying it was busy.
 - Offline or unusable targets fail by default, listing skips.
   `whenOffline: "queue"` waits `queueMinutes` (default 60, max 1440), re-checks
-  access on reconnect, and fails `execution_context_queue_expired`.
+  access on reconnect, and fails `execution_context_queue_expired`. The session
+  removes the queue entry atomically with either commit or a durable failure.
+  Pending failures keep the child and parent handles until their writes and
+  notification handoffs settle. An alarm retries interrupted work with the
+  original end time and the same run and package delivery key. Delivery to
+  individual error subscribers remains best effort. `queued_outcomes` retains
+  the failure and its time separately from the request for a late parent.
+  History cleanup keeps up to 1,000 recent outcomes per session for up to 30
+  days. Requester purge removes them.
 - Runs and automations (`execution` on jobs, webhooks, subscriptions, workflow
   steps) may set `context` or `chain`; API, MCP and UI beat the manifest.
   Automations use the runner's access; unset, they run in cloud if the flag is

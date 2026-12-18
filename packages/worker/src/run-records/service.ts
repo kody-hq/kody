@@ -1206,6 +1206,46 @@ export async function getRunRecord(input: {
 	)
 }
 
+/**
+ * A queued failure owns its handle in the session until both the terminal
+ * write and notification handoff finish. A reset between them leaves the
+ * handle pending even though RunLog already fenced off a second write.
+ * Replay the saved event only for this failure. The subscriber key is the
+ * same run and package pair even if the first handoff reached the handler.
+ */
+export async function recoverQueuedRunTerminal(input: {
+	env: Env
+	handle: RunRecordHandle
+	error: unknown
+	finishedAt: string
+}) {
+	const { env, handle } = input
+	const record = await getRunRecord({
+		env,
+		userId: handle.userId,
+		runId: handle.id,
+	})
+	const run = record?.run
+	if (!run || run.status === 'running') return undefined
+	const { errorName, errorMessage } = getErrorFields(input.error)
+	if (
+		run.status === 'error' &&
+		run.finishedAt === input.finishedAt &&
+		run.errorName === errorName &&
+		run.errorMessage === errorMessage &&
+		!run.parentRunId &&
+		run.surface !== 'subscription'
+	) {
+		await dispatchTerminalRunRecordSideEffects({
+			env,
+			handle,
+			persistedRun: runLogRowFromRecord(run),
+			status: 'error',
+		})
+	}
+	return { status: run.status, finishedAt: run.finishedAt }
+}
+
 export async function getRunRecordByIdempotencyKey(input: {
 	env: Env
 	userId: OwnerId

@@ -39,6 +39,17 @@ function expectCurrentSchema(db: DatabaseSync) {
 			'ended_at',
 		]),
 	)
+	expect(tableColumnNames(sql, 'queued_outcomes')).toEqual(
+		new Set([
+			'run_id',
+			'requester_user_id',
+			'message',
+			'name',
+			'reason',
+			'ended_at',
+			'parent_run_id',
+		]),
+	)
 	expect(tableColumnNames(sql, 'pending_aborts')).toEqual(
 		new Set(['run_id', 'sid']),
 	)
@@ -54,6 +65,7 @@ function expectCurrentSchema(db: DatabaseSync) {
 			'history_dispatched',
 			'runs_state_deadline',
 			'queued_expires_at',
+			'queued_outcomes_ended',
 		]),
 	)
 }

@@ -273,6 +273,10 @@ type Job = {
 	stderr: OutputBuffer
 	done: Promise<void>
 	timer: ReturnType<typeof setTimeout> | null
+	escalation?: {
+		timer: ReturnType<typeof setTimeout>
+		afterClose?: () => void
+	}
 	error: string | null
 }
 
@@ -376,6 +380,34 @@ function killTree(child: ChildProcess, signal: NodeJS.Signals) {
 			// Already gone.
 		}
 	}
+}
+
+/** A reaped POSIX leader can leave children without inherited pipes. Only
+ * target its group. A live process with the old leader's PID means reuse. */
+function signalRemainingGroup(pid: number | undefined, signal: 0 | 'SIGKILL') {
+	if (process.platform === 'win32' || !pid) return false
+	try {
+		process.kill(pid, 0)
+		return false
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false
+	}
+	try {
+		return process.kill(-pid, signal)
+	} catch {
+		return false
+	}
+}
+
+function forceStop(job: Job) {
+	const pending = job.escalation
+	if (pending) {
+		clearTimeout(pending.timer)
+		delete job.escalation
+	}
+	if (!job.closed) killTree(job.child, 'SIGKILL')
+	else if (pending) signalRemainingGroup(job.pid, 'SIGKILL')
+	pending?.afterClose?.()
 }
 
 // taskkill /F ends a Windows process with exit code 1 and no signal; report
@@ -1247,7 +1279,20 @@ export class HostCommands {
 				if (job.closed) return
 				job.closed = true
 				if (job.timer) clearTimeout(job.timer)
-				void this.#disposeSandbox(launch, job.stderr).then(then)
+				const cleanup = () =>
+					void this.#disposeSandbox(launch, job.stderr).then(then)
+				if (job.escalation) {
+					// A parent can exit on TERM while a child in the same group
+					// ignores it. Keep the slot and the original grace deadline.
+					if (signalRemainingGroup(job.pid, 0)) {
+						job.escalation.afterClose = cleanup
+						job.escalation.timer.ref?.()
+						return
+					}
+					clearTimeout(job.escalation.timer)
+					delete job.escalation
+				}
+				cleanup()
 			}
 			child.once('error', (error) =>
 				settled(() => finish(null, null, error.message)),
@@ -1359,9 +1404,12 @@ export class HostCommands {
 			if (job.timer) clearTimeout(job.timer)
 			killTree(job.child, signal)
 			if (signal !== 'SIGKILL') {
-				job.timer = setTimeout(() => killTree(job.child, 'SIGKILL'), 5000)
-				job.timer.unref?.()
+				const timer = setTimeout(() => forceStop(job), 5000)
+				timer.unref?.()
+				job.escalation = { timer }
 			}
+		} else if (signal === 'SIGKILL' && job.escalation) {
+			forceStop(job)
 		}
 		return this.#describe(job)
 	}
@@ -1393,7 +1441,8 @@ export class HostCommands {
 			killTree(child, 'SIGKILL')
 		}
 		for (const job of this.#jobs.values()) {
-			if (job.closed || spared(job.capability !== undefined)) continue
+			if (spared(job.capability !== undefined)) continue
+			if (job.closed && !job.escalation) continue
 			if (job.state === 'running') {
 				nextState(hostCommandState, job.state, { type: 'KILL' })
 				job.state = 'killed'
@@ -1401,7 +1450,7 @@ export class HostCommands {
 			}
 			// Do not leave a child in its grace period when the daemon stops.
 			if (job.timer) clearTimeout(job.timer)
-			killTree(job.child, 'SIGKILL')
+			forceStop(job)
 		}
 	}
 

@@ -1,10 +1,11 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import type { RunRecordHandle } from './types.ts'
+import type { RunRecord, RunRecordHandle } from './types.ts'
 
 const mocks = vi.hoisted(() => ({
 	dispatchRunErrorSubscriptionEvents: vi.fn(async () => []),
+	getRun: vi.fn<() => Promise<{ run: Partial<RunRecord> } | null>>(),
 	finishRun: vi.fn(async () => ({ ok: true, wrote: true })),
 	startRun: vi.fn(async () => ({ ok: true })),
 	listRuns: vi.fn(async () => ({ runs: [], nextCursor: null })),
@@ -52,6 +53,7 @@ const {
 	beginRunRecord,
 	ensureRunRecordStarted,
 	finishRunRecord,
+	recoverQueuedRunTerminal,
 	listActivationMilestones,
 	listPackageRunSuccesses,
 	listRunRecords,
@@ -65,6 +67,7 @@ function createEnv(overrides: Partial<Env> = {}) {
 			get: () => ({
 				startRun: mocks.startRun,
 				finishRun: mocks.finishRun,
+				getRun: mocks.getRun,
 				listRuns: mocks.listRuns,
 				listPackageRunSuccesses: mocks.listPackageRunSuccesses,
 				listActivationMilestones: mocks.listActivationMilestones,
@@ -269,6 +272,71 @@ test('a replayable finish uses the original terminal time and skips notification
 		skipIfTerminal: true,
 	})
 	expect(mocks.dispatchRunErrorSubscriptionEvents).not.toHaveBeenCalled()
+})
+
+test('recovery dispatches the saved queue error without rewriting a terminal run', async () => {
+	const env = createEnv()
+	const userId = ownerIdFromStored('user-1')
+	const handle: RunRecordHandle = {
+		userId,
+		id: 'manual-error',
+		startedAt: '2026-01-01T00:00:00.000Z',
+		persistence: 'eager',
+		context: { surface: 'job', jobId: 'job-1' },
+	}
+	const error = Object.assign(new Error('maintenance'), {
+		name: 'ExecutionContextUnavailable',
+	})
+	const finishedAt = '2026-01-01T00:00:01.250Z'
+	const saved = {
+		id: handle.id,
+		status: 'error' as const,
+		surface: 'job' as const,
+		jobId: 'job-1',
+		startedAt: handle.startedAt,
+		finishedAt,
+		errorName: error.name,
+		errorMessage: error.message,
+		metadata: {},
+	}
+	const resume = () =>
+		recoverQueuedRunTerminal({ env, handle, error, finishedAt })
+	mocks.finishRun.mockClear()
+	mocks.dispatchRunErrorSubscriptionEvents.mockClear()
+	mocks.getRun.mockResolvedValueOnce({ run: saved })
+	await expect(resume()).resolves.toEqual({ status: 'error', finishedAt })
+	expect(mocks.dispatchRunErrorSubscriptionEvents).toHaveBeenCalledWith(
+		expect.objectContaining({
+			userId,
+			run: expect.objectContaining({
+				id: handle.id,
+				finishedAt,
+				errorName: error.name,
+				errorMessage: error.message,
+				jobId: 'job-1',
+			}),
+		}),
+	)
+	// An interrupted notification may be handed off again under the same key.
+	mocks.getRun.mockResolvedValueOnce({ run: saved })
+	await resume()
+	expect(mocks.dispatchRunErrorSubscriptionEvents.mock.calls[1]).toEqual(
+		mocks.dispatchRunErrorSubscriptionEvents.mock.calls[0],
+	)
+	for (const other of [
+		{ status: 'success' as const },
+		{ errorName: 'OtherError' },
+		{ finishedAt: handle.startedAt },
+		{ parentRunId: 'parent' },
+		{ surface: 'subscription' as const },
+	]) {
+		mocks.getRun.mockResolvedValueOnce({ run: { ...saved, ...other } })
+		await resume()
+	}
+	expect(mocks.dispatchRunErrorSubscriptionEvents).toHaveBeenCalledTimes(2)
+	expect(mocks.finishRun).not.toHaveBeenCalled()
+	mocks.getRun.mockResolvedValueOnce(null)
+	await expect(resume()).resolves.toBeUndefined()
 })
 
 test('finishRunRecord leaves run.error.recorded to the parent of a child run', async () => {

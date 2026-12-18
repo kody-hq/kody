@@ -54,3 +54,13 @@ host-drain HostDrain SignalIsExit Invariant Capacity
 host-drain HostDrain DrainOnDrop Invariant WaitForExit
 host-drain CompletionReport CompletionReport
 host-drain CompletionReport QueueAfterFlush Invariant NoStrandedResult
+dispatch FailureNotice FailureNotice
+dispatch FailureNotice DropAfterWrite Invariant BeforeClear
+dispatch FailureNotice NewInvocation Invariant SingleInvocation
+dispatch LateAttachment LateAttachment
+dispatch LateAttachment LoseOfflineEnd Invariant OriginalTime
+dispatch LateAttachment FallbackToStart Invariant OriginalTime
+host-drain ProcessGroup ProcessGroup
+host-drain ProcessGroup ClearOnParentExit Invariant CanEscalate
+host-drain ProcessGroup FreeOnParentExit Invariant CountSurvivor
+host-drain ProcessGroup IgnoreClosedGroup Invariant NoOrphan

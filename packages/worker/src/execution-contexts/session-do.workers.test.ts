@@ -59,6 +59,9 @@ import {
 // isolation stayed green (#4469, #4477, #4484). Stay under the workers-unit
 // 40s test budget so a slow first `run.request` is not a false flake.
 const frameWaitMs = 30_000
+// The window includes storage and signing. Only a frame sent before the
+// deadline counts as unanswered, so check receipt while the offer is live.
+const unansweredOfferWindowMs = 2_000
 
 // Queue drains look up the context row in APP_DB (#4905).
 beforeAll(async () => {
@@ -684,11 +687,10 @@ test('an unanswered run offer reads the context offline until its next heartbeat
 			runRecord: null,
 			position: 1,
 		})
-	expect(await dispatch('run_asleep', 100)).toEqual({
-		outcome: 'timeout',
-		code: 'timeout',
-	})
-	await next('run.request')
+	const asleep = dispatch('run_asleep', unansweredOfferWindowMs)
+	const first = await next('run.request')
+	expect(first.body.acceptBy).toBeGreaterThan(Date.now())
+	expect(await asleep).toEqual({ outcome: 'timeout', code: 'timeout' })
 	expect(await dispatch('run_next', frameWaitMs)).toEqual({
 		outcome: 'offline',
 	})
@@ -1070,7 +1072,13 @@ test.each(['expiry', 'pause', 'late alarm'])(
 		).toEqual({ attached: true })
 		expect(
 			(await getRunRecord({ env, userId: owner, runId: parent.id }))?.run,
-		).toMatchObject({ status: 'error', errorName: 'ExecutionContextRunFailed' })
+		).toMatchObject({
+			status: 'error',
+			errorName:
+				cause === 'pause'
+					? 'ExecutionContextUnavailable'
+					: 'ExecutionContextQueueExpired',
+		})
 		ws.close()
 	},
 	60_000,
@@ -1082,15 +1090,18 @@ test('a run queued behind an unanswered offer is rechecked soon and redispatched
 	const { stub, next, send, ws } = await connect(ecid, {
 		capabilities: { features: [ecpRunStartAckFeature, ecpSandboxFeature] },
 	})
-	expect(
-		await stub.dispatch({
-			request: { ...runRequest('run_asleep'), acceptBy: Date.now() + 100 },
-			lease: lease(ecid, 'run_asleep'),
-			runRecord: null,
-			position: 1,
-		}),
-	).toEqual({ outcome: 'timeout', code: 'timeout' })
-	await next('run.request')
+	const asleep = stub.dispatch({
+		request: {
+			...runRequest('run_asleep'),
+			acceptBy: Date.now() + unansweredOfferWindowMs,
+		},
+		lease: lease(ecid, 'run_asleep'),
+		runRecord: null,
+		position: 1,
+	})
+	const first = await next('run.request')
+	expect(first.body.acceptBy).toBeGreaterThan(Date.now())
+	expect(await asleep).toEqual({ outcome: 'timeout', code: 'timeout' })
 	const before = Date.now()
 	// A shared-org background run: the surface's 5-minute cloud budget, not
 	// the default grant's 90s.
@@ -2957,6 +2968,109 @@ test.each(['pause', 'alarm'])(
 			errorMessage: 'Original queue timeout',
 		})
 	},
+)
+
+test.each([true, false])(
+	'a late parent keeps the queue failure time (offline probe: %s)',
+	async (probe) => {
+		const ecid = 'ec_offline_parent_' + probe
+		const stub = env.EXECUTION_CONTEXT_SESSION.get(
+			env.EXECUTION_CONTEXT_SESSION.idFromName(ecid),
+		)
+		const userId = ownerIdFromStored('user_requester')
+		const parent = createRunRecordHandle({
+			env,
+			userId,
+			context: { surface: 'job', jobId: 'job-paused' },
+			startedAt: new Date(Date.now() - 60_000).toISOString(),
+		})
+		if (!parent) throw new Error('Expected a parent run record handle.')
+		const runId = 'late-queue-parent-' + probe
+		const entry = {
+			request: runRequest(runId),
+			lease: lease(ecid, runId),
+			runRecord: null,
+			requires: [],
+			position: 1,
+			expiresAt: Date.now() + 60_000,
+		}
+		if (probe)
+			await expect(stub.dispatch(entry)).resolves.toMatchObject({
+				outcome: 'offline',
+			})
+		await stub.enqueue(entry)
+		await runInDurableObject(stub, async (instance, state) => {
+			const sql = state.storage.sql
+			const pausing = instance.setPaused({
+				paused: {
+					at: new Date().toISOString(),
+					by: 'kent',
+					reason: 'disk full',
+				},
+				name: 'build-box',
+			})
+			const end = sql
+				.exec<{ ended_at: number }>(
+					'SELECT ended_at FROM queued_failures WHERE run_id = ?',
+					runId,
+				)
+				.one().ended_at
+			const finishedAt = new Date(end).toISOString()
+			await pausing
+			expect(sql.exec('SELECT run_id FROM queued_failures').toArray()).toEqual(
+				[],
+			)
+			const runtime = instance as unknown as { env: Env }
+			const original = runtime.env
+			const updates: Array<unknown> = []
+			try {
+				runtime.env = {
+					...original,
+					JOBS: {
+						async recordDeferredJobTerminalStatus(input: unknown) {
+							updates.push(input)
+							return true
+						},
+					} as unknown as Env['JOBS'],
+				}
+				expect(
+					await instance.attachParentRunRecord({
+						runId,
+						parentRunRecord: parent,
+					}),
+				).toEqual({ attached: true })
+				// A lost reply must not restart delivery for the same parent.
+				expect(
+					await instance.attachParentRunRecord({
+						runId,
+						parentRunRecord: parent,
+					}),
+				).toEqual({ attached: true })
+			} finally {
+				runtime.env = original
+			}
+			expect(updates).toEqual([
+				expect.objectContaining({
+					lastRunAt: finishedAt,
+					lastRunStatus: 'error',
+				}),
+			])
+			expect(
+				(await getRunRecord({ env, userId, runId: parent.id }))?.run,
+			).toMatchObject({
+				status: 'error',
+				errorName: 'ExecutionContextUnavailable',
+				errorMessage: expect.stringContaining('build-box was paused'),
+				finishedAt,
+			})
+			await expect(instance.enqueue(entry)).rejects.toThrow('has ended')
+			await instance.purgeRequester({ userId: entry.lease.requester.userId })
+			expect(sql.exec('SELECT run_id FROM queued_outcomes').toArray()).toEqual(
+				[],
+			)
+		})
+	},
+	60_000,
 )
 
 test('a parent attaching after a reset gets the staged error even without a queue row', async () => {

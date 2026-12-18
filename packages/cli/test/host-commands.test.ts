@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -278,6 +280,76 @@ test(
 		assert.equal(finished[0]?.signal, 'SIGKILL')
 	},
 )
+
+for (const stop of ['grace deadline', 'shutdown'] as const) {
+	test(
+		`a surviving command group holds its slot until ${stop} after its parent exits`,
+		posixOnly,
+		async (t) => {
+			const { commands, finished } = enabledCommands()
+			const { run } = runContext()
+			// A private socket lets the test observe and stop the descendant
+			// without sharing the command's pipes or signalling a PID itself.
+			const dir = mkdtempSync(join(tmpdir(), 'kody-group-'))
+			const path = join(dir, 'child.sock')
+			const peers: Array<Socket> = []
+			const server = createServer((peer) => peers.push(peer))
+			const descendant = `
+				process.on('SIGTERM', () => {})
+				const socket = require('node:net').connect(process.argv[1])
+				socket.on('close', () => process.exit(0))
+				setTimeout(() => process.exit(1), 20000)
+			`
+			const parent = `
+				require('node:child_process').spawn(process.execPath,
+					['-e', process.argv[1], process.argv[2]], { stdio: 'ignore' })
+			`
+			try {
+				await once(server.listen(path), 'listening')
+				const { commandId, pid } = await commands.start(
+					{ file: process.execPath, args: ['-e', parent, descendant, path] },
+					run,
+				)
+				assert.ok(pid)
+				await waitFor(() => peers.length === 1)
+				const signals = t.mock.method(process, 'kill')
+				commands.kill(commandId, run)
+				// Wait for the leader's close handler to probe for remaining
+				// group members, or for a premature completion.
+				await waitFor(
+					() =>
+						finished.length > 0 ||
+						signals.mock.calls.some(
+							({ arguments: [target, signal] }) =>
+								target === -pid && signal === 0,
+						),
+				)
+				assert.equal(commands.runningBackground(), 1)
+				assert.equal(commands.output(commandId, run).done, false)
+				assert.equal(peers[0]!.destroyed, false)
+				if (stop === 'shutdown') {
+					commands.killAll('shutdown')
+					assert.ok(
+						signals.mock.calls.some(
+							({ arguments: [target, signal] }) =>
+								target === -pid && signal === 'SIGKILL',
+						),
+						'shutdown escalated without waiting for the grace timer',
+					)
+				}
+				await waitFor(() => peers[0]!.destroyed && finished.length > 0)
+				assert.equal(commands.runningBackground(), 0)
+				assert.equal(finished.length, 1)
+				assert.equal(finished[0]?.reason, 'killed')
+			} finally {
+				commands.killAll('shutdown')
+				for (const peer of peers) peer.destroy()
+				server.close()
+				rmSync(dir, { recursive: true, force: true })
+			}
+		},
+	)
+}
 
 test(
 	'a late report failure goes to the already connected reporter',
