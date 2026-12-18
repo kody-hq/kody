@@ -1,3 +1,4 @@
+import type { OrgHostClient } from '../org-host/loader.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { secretAuthorityHeaderName } from '#worker/secrets/secret-authority.ts'
@@ -8,11 +9,7 @@ import {
 } from '#worker/credentials/credential-call-map.ts'
 import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import { entitlementEmailForOwner } from '#worker/request-context/owner-id.ts'
-import {
-	capabilityProxyAuthenticatedFetchMaxBodyBytes,
-	serializeAuthenticatedFetchResponse,
-	type CapabilityProxyAuthenticatedFetchResult,
-} from './capability-proxy-authenticated-fetch.ts'
+import { capabilityProxyAuthenticatedFetchMaxBodyBytes } from './capability-proxy-authenticated-fetch.ts'
 import { authorizeLocalExecutePackageBinding } from './capability-proxy-package-grants.ts'
 import { capabilityProxyWorkflowStepRunId } from './capability-proxy-workflow-step-run.ts'
 import type { ApiInvocationContext } from './context.ts'
@@ -146,7 +143,8 @@ export async function runCapabilityProxyGatewayFetch(input: {
 	ctx: ApiInvocationContext
 	args: ReadonlyArray<unknown>
 	callMap?: CredentialCallMap | null
-}): Promise<CapabilityProxyAuthenticatedFetchResult> {
+	orgHost?: OrgHostClient
+}): Promise<Response> {
 	const call = parseCapabilityProxyGatewayFetchArgs(input.args)
 	const orgUserId = requireMcpRequest(input.ctx.callerContext).org.id
 	const stampedPackageId = call.packageId
@@ -158,6 +156,7 @@ export async function runCapabilityProxyGatewayFetch(input: {
 				packageBinding: call.packageId,
 			})
 		: null
+
 	const existingStorage = input.ctx.callerContext.storageContext
 	const storageContext = {
 		sessionId: existingStorage?.sessionId ?? null,
@@ -172,6 +171,7 @@ export async function runCapabilityProxyGatewayFetch(input: {
 	const headers = new Headers(call.request.headers)
 	headers.delete(secretAuthorityHeaderName)
 	const response = await executeGatewayFetch({
+		orgHost: input.orgHost,
 		env: input.ctx.env,
 		props: {
 			workflowStepRunId: capabilityProxyWorkflowStepRunId(input.ctx),
@@ -195,5 +195,5 @@ export async function runCapabilityProxyGatewayFetch(input: {
 		}),
 		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
 	})
-	return serializeAuthenticatedFetchResponse(response)
+	return response
 }

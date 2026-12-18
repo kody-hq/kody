@@ -1,3 +1,4 @@
+import { EncodedProxyResult } from '../org-host/loader.ts'
 import {
 	handleLocalExecutePackageWasmRoute,
 	isLocalExecutePackageWasmRoute,
@@ -545,11 +546,19 @@ async function handleOperation(input: {
 			...deprecatedForwardHeaders(matchedOperation),
 			'Server-Timing': formatServerTimingHeader(serverTiming),
 		}
-		if (
-			matchedOperation.operationId === 'localExecutePackageGraph' &&
-			result instanceof Response
-		) {
-			const response = new Response(result.body, result)
+		const serialized =
+			matchedOperation.operationId === 'capabilityProxyCall' &&
+			typeof result === 'object' &&
+			result &&
+			'result' in result &&
+			result.result instanceof EncodedProxyResult
+				? result.result.response
+				: matchedOperation.operationId === 'localExecutePackageGraph' &&
+					  result instanceof Response
+					? result
+					: null
+		if (serialized) {
+			const response = new Response(serialized.body, serialized)
 			response.headers.set('Server-Timing', headers['Server-Timing'])
 			response.headers.set('Cache-Control', 'no-store')
 			return response

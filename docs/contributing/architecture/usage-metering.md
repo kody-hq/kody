@@ -317,6 +317,17 @@ never `dynamic_worker_invoke`; one-off `APP_LOADER.load()` records nothing.
 
 ### LOADER worker identity
 
+The [org host](../../../packages/worker/src/org-host/loader.ts) uses a separate
+`platform-kody-` namespace for trusted platform work. The verified request org,
+compatibility settings and bundled worker source determine reuse. Only the org
+ID lives in the cached environment. Proxy fetch responses and the values needed
+for echo redaction arrive per invocation. The host has no outbound access,
+database binding, credential store, tenant usage tail or worker-day claim. The
+proxy and gateway still meter API and outbound calls.
+[The workerd test](../../../tools/org-host.node.test.ts) checks the bindings,
+org boundary and returned bytes. Run `node tools/benchmark-org-host.ts` for heap
+snapshots and cold and warm request times.
+
 `createStableDynamicWorkerId` (`mcp/dynamic-worker-id.ts`) hashes:
 `dynamicWorkerCacheKeyVersion` (bump only for executor or identity contract
 changes), `dynamicWorkerRuntimeVersion` (bump only to evict isolates for
